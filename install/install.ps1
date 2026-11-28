@@ -485,13 +485,13 @@ public static bool LacksSse42() {
     # at the first command a person runs at a terminal, which the setup is, and records nothing
     # before it has. So this leaves no note that it was said.
     if ($joining.Count -gt 0) {
-      Write-Host "It is source-available software under the It License, which is in $license."
+      Write-Host "It is source-available software under the Sustainable Use License, which is in $license."
       Write-Host 'It is installed. Joining the other computer now.'
     } elseif ($led) {
-      Write-Quiet "Source-available under the It License, which is in $license."
+      Write-Quiet "Source-available under the Sustainable Use License, which is in $license."
       $then = $true
     } else {
-      Write-Host "It is source-available software under the It License, which is in $license."
+      Write-Host "It is source-available software under the Sustainable Use License, which is in $license."
       # Set apart from what came before it, so that how it ended and what to do next are the last things read
       Write-Host ''
       Write-Host 'It is installed. Start it, and connect your agents, with:'
