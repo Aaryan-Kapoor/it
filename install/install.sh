@@ -711,8 +711,8 @@ fi
 # joining, as it will be in every terminal opened from now on, and what was downloaded into is
 # cleared first: the joining may be at work for as long as the person takes.
 if [ "${join}" = 1 ]; then
-  if [ "${led}" = 1 ]; then quietly "Source-available under the It License, which is in ${HOME_DIR}/LICENSE.md."
-  else say "It is source-available software under the It License, which is in ${HOME_DIR}/LICENSE.md."
+  if [ "${led}" = 1 ]; then quietly "Source-available under the Sustainable Use License, which is in ${HOME_DIR}/LICENSE.md."
+  else say "It is source-available software under the Sustainable Use License, which is in ${HOME_DIR}/LICENSE.md."
   fi
   if [ -n "${stage}" ]; then rm -rf -- "${stage}" || true; stage=""; fi
   if [ "${led}" = 1 ] && ( : < /dev/tty ) 2>/dev/null; then
@@ -725,7 +725,7 @@ if [ "${join}" = 1 ]; then
 fi
 OLD_LIBC="It cannot run on this system: the backend program it runs needs version 2.35 of the system's C library (glibc), which Ubuntu 22.04, Debian 12 and Fedora 36 have, and this system has ${old_libc}. The \`it\` command itself works here, and \`it login\` joins an It that runs on another machine."
 if [ "${led}" = 0 ]; then
-  say "It is source-available software under the It License, which is in ${HOME_DIR}/LICENSE.md."
+  say "It is source-available software under the Sustainable Use License, which is in ${HOME_DIR}/LICENSE.md."
   # Set apart from what came before it, so that how it ended and what to do next are the last things read
   say ""
   if [ -n "${old_libc}" ]; then
@@ -746,7 +746,7 @@ if [ "${led}" = 0 ]; then
   say "What to ask the person first is in https://itcan.do/install.md"
   exit 0
 fi
-quietly "Source-available under the It License, which is in ${HOME_DIR}/LICENSE.md."
+quietly "Source-available under the Sustainable Use License, which is in ${HOME_DIR}/LICENSE.md."
 # Where It cannot run, no setup follows: it would only come to the same end, a few steps on
 if [ -n "${old_libc}" ]; then
   mind "${OLD_LIBC}"
