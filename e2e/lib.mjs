@@ -310,7 +310,7 @@ export function toldAboutUsage(home) {
 }
 
 /** Everything a usage event may be, said again here and not read from the program: a check of its own. */
-const AGENT_APPS = ['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'pi', 'other', 'unknown']
+const AGENT_APPS = ['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'pi', 'omp', 'other', 'unknown']
 const SCREEN_KINDS = ['phone', 'tablet', 'computer', 'tv']
 const HOW_LONG = ['under 1 second', '1 to 10 seconds', '10 to 60 seconds', '1 to 10 minutes', '10 to 60 minutes', '1 to 24 hours', 'over 24 hours']
 const HOW_MANY = ['0', '1', '2 to 5', '6 to 20', '21 to 100', 'over 100']
@@ -396,7 +396,7 @@ export const USAGE_MAY_BE = {
       ],
       ...['version', 'help', 'other'],
     ],
-    by: ['person', 'script', 'claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'pi', 'other'],
+    by: ['person', 'script', 'claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'pi', 'omp', 'other'],
     result: [
       ...['ok', 'invalid', 'limit', 'error', 'backend_program', 'unavailable', 'offline', 'busy', 'backend_silent', 'unauthenticated', 'timeout', 'stopped'],
       ...['settings', 'refused', 'record_unread', 'rate_limited', 'port_taken', 'not_set_up', 'lock_not_taken', 'lock_lost', 'checksum', 'not_found'],

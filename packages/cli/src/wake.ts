@@ -23,6 +23,7 @@ import path from 'node:path'
 import { CODEX_MIN_VERSION, CONVERSATIONS_OWN, newer, WAKE_BACK_MS, WAKE_MODES, WAKES, wakeModeBelow, wakeModeOf, wakeModeRank } from '@it/protocol'
 import { printed, runSync } from './child'
 import { harnessEnv } from './lib'
+import type { OmpResumeFlag } from './profiles'
 
 /** Why a reopened conversation ended, where a person stopped it. It is not a failure, and nothing is tried again for it. */
 export const STOPPED = 'it was stopped'
@@ -40,9 +41,39 @@ export function mayWake(switched: ReadonlyMap<string, number>, harness: string, 
 }
 
 /** What each app is called where something is said of it. */
-const APP: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', pi: 'Pi', opencode: 'OpenCode', hermes: 'Hermes', openclaw: 'OpenClaw' }
+const APP: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  pi: 'Pi',
+  omp: 'Oh My Pi',
+  opencode: 'OpenCode',
+  hermes: 'Hermes',
+  openclaw: 'OpenClaw',
+}
 /** The name each app's own command is run by. */
-export const PROGRAM: Record<string, string> = { 'claude-code': 'claude', codex: 'codex', pi: 'pi', opencode: 'opencode', hermes: 'hermes' }
+export const PROGRAM: Record<string, string> = { 'claude-code': 'claude', codex: 'codex', pi: 'pi', omp: 'omp', opencode: 'opencode', hermes: 'hermes' }
+
+/** Match OMP's recorded transcript header before giving its path to the resume picker. */
+function isOmpSession(file: string, session: string): boolean {
+  if (!path.isAbsolute(file) || !file.endsWith('.jsonl')) return false
+  try {
+    if (!statSync(file).isFile()) return false
+    const descriptor = openSync(file, 'r')
+    try {
+      const bytes = Buffer.alloc(8192)
+      const text = bytes.toString('utf8', 0, readSync(descriptor, bytes, 0, bytes.length, 0))
+      const [first, second] = text.trimStart().split('\n', 2)
+      const leading = JSON.parse(first ?? '')
+      // Recent OMP versions put a fixed-width title record before the session header.
+      const header = leading?.type === 'title' && leading.v === 1 ? JSON.parse(second ?? '') : leading
+      return header?.type === 'session' && header.id === session
+    } finally {
+      closeSync(descriptor)
+    }
+  } catch {
+    return false
+  }
+}
 
 /**
  * What a conversation is told when It reopens it, before what was done on its page: that it can
@@ -388,6 +419,8 @@ export function carrying(
     itHome: string
     command?: string
     mode?: string | null
+    ompSessionFile?: string
+    ompFlags?: OmpResumeFlag[]
     itAt?: string[]
     /** The words that start the app where its name alone does not, as on Windows (see `windowsProgram`), and null where it was not found. */
     start?: string[] | null
@@ -456,6 +489,15 @@ export function carrying(
     const pi = starting('pi')
     if (!pi) return `${app} was not found`
     return { argv: [...pi, '--print', '--session', session], input: text, app }
+  }
+  if (harness === 'omp') {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(session)) return odd
+    const file = has.ompSessionFile
+    if (!file || !isOmpSession(file, session)) return 'its recorded Oh My Pi transcript is missing or belongs to another session'
+    if (!has.ompFlags) return 'its Oh My Pi launch restrictions are not recorded'
+    const omp = starting('omp')
+    if (!omp) return `${app} was not found`
+    return { argv: [...omp, '--print', ...has.ompFlags, '--resume', file], input: text, app }
   }
   if (harness === 'opencode') {
     if (!/^ses_[A-Za-z0-9]{1,120}$/.test(session)) return odd

@@ -1765,6 +1765,9 @@ export const PROFILE_VARS = [
   'OPENCLAW_CONFIG_PATH',
   'PI_CODING_AGENT_DIR',
   'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_STATE_HOME',
+  'XDG_CACHE_HOME',
 ] as const
 
 /**
@@ -1897,6 +1900,7 @@ export const APP_NAMES: Record<string, string> = {
   hermes: 'Hermes',
   opencode: 'OpenCode',
   pi: 'Pi',
+  omp: 'Oh My Pi',
 }
 
 /** The conversation a command is taken to be in, and how far that is known. */
@@ -1948,9 +1952,21 @@ export function sessionAsked(
 ): Asking | undefined {
   // Every app whose mark is there, with the conversation it names, in the order of the guess
   const marked = new Map<string, string>()
+  let ancestry: readonly string[] | undefined
+  const apps = () => (ancestry ??= above())
   const pair = e.IT_HARNESS && e.IT_SESSION ? { harness: e.IT_HARNESS, id: e.IT_SESSION } : undefined
   if (pair && pair.harness !== 'claude-code') marked.set(pair.harness, pair.id)
-  for (const [name, harness] of OWN_MARKS) if (e[name] && !marked.has(harness)) marked.set(harness, e[name])
+  for (const [name, app] of OWN_MARKS) {
+    const id = e[name]
+    if (!id) continue
+    // OMP and Pi write the same variable. An inherited OMP marker can be present in Pi
+    // launched from OMP, so use the nearer of the two when it can be seen.
+    const harness =
+      app === 'pi' && (e.OMPCODE === '1' || e.IT_OMP_SESSION === id)
+        ? (apps().find((app) => app === 'pi' || app === 'omp') ?? (e.IT_PI_SESSION === id && e.IT_OMP_SESSION !== id ? 'pi' : 'omp'))
+        : app
+    if (!marked.has(harness)) marked.set(harness, id)
+  }
   if (pair && !marked.has(pair.harness)) marked.set(pair.harness, pair.id)
   if (marked.size === 0) return undefined
   const as = (harness: string, known: boolean): Asking => ({
@@ -1958,10 +1974,9 @@ export function sessionAsked(
     unsettled: known ? [] : [...marked.keys()].filter((other) => other !== harness),
   })
   if (marked.size === 1) return as(marked.keys().next().value!, true)
-  const apps = above()
-  const nearest = apps.find((app) => marked.has(app))
+  const nearest = apps().find((app) => marked.has(app))
   if (!nearest) return as(pair?.harness ?? marked.keys().next().value!, false)
-  if (pair && pair.harness !== 'claude-code' && !apps.includes(pair.harness)) return as(pair.harness, false)
+  if (pair && pair.harness !== 'claude-code' && !apps().includes(pair.harness)) return as(pair.harness, false)
   return as(nearest, true)
 }
 
@@ -2001,7 +2016,10 @@ export function piAddonHere(e: NodeJS.ProcessEnv = process.env): boolean | undef
 
 /** Whether It's add-on runs in the conversation this command was started from, where its app lets that be told (`claudeAddonHere`, `piAddonHere`). */
 export function addonHere(harness: string, e: NodeJS.ProcessEnv = process.env): boolean | undefined {
-  return harness === 'claude-code' ? claudeAddonHere(e) : harness === 'pi' ? piAddonHere(e) : undefined
+  if (harness === 'claude-code') return claudeAddonHere(e)
+  if (harness === 'pi') return piAddonHere(e)
+  if (harness === 'omp' && e.PI_SESSION_ID) return e.IT_OMP_SESSION === e.PI_SESSION_ID
+  return undefined
 }
 
 /** The agent session a command is running inside, as `sessionAsked` finds it. */

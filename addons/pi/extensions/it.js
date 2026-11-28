@@ -24,7 +24,6 @@ const IT_HOME_AT_SETUP = null
 
 const ADDON_VERSION = 'IT_ADDON_BUILD'
 const INSTANCE = randomBytes(12).toString('hex')
-const HARNESS = 'pi'
 // What the agent is told of It among its own instructions, which this add-on adds: when a page
 // is the answer. The skill says how, and an agent reads it only once it has decided to use It.
 // The same words as every add-on that says them, kept in It's protocol as `WHEN`.
@@ -41,14 +40,64 @@ const LOST_AFTER = 10
 // (/reload, /new, /resume, /fork). What must outlive a copy is kept here, once for the whole
 // Pi process: the clicks the agent already has, which must never be handed over a second time,
 // and every change of a conversation's id that the connector has not yet been told of.
-const KEY = Symbol.for('it.addon.pi')
-globalThis[KEY] ??= { given: new Set() }
-const shared = globalThis[KEY]
-// Each as { was, now }, in the order they happened
-shared.moves ??= []
-
 // One wording, made by the connector, which names each click so a repeat can be told apart
 const textOf = (clicks) => clicks.map((c) => c.text).join('\n')
+
+const OMP_RESUME_FLAGS = new Set([
+  '--no-context-files',
+  '--no-extensions',
+  '--no-judge',
+  '--no-lsp',
+  '--no-pty',
+  '--no-rules',
+  '--no-skills',
+  '--no-spotlight',
+  '--offline',
+])
+const OMP_DISPLAY_AND_SESSION_FLAGS = new Set(['--continue', '--hide-thinking', '--no-title', '--no-ui', '--print', '--print-thoughts', '-c', '-p'])
+const OMP_RESTORED_OR_DISPLAY_OPTIONS = new Set([
+  '--cwd',
+  '--max-fps',
+  '--model',
+  '--mode',
+  '--motion',
+  '--profile',
+  '--provider',
+  '--session-dir',
+  '--spinner-interval',
+  '--thinking',
+])
+
+/** Keep only restrictions that can be replayed. Unknown switches may change what a session can do. */
+function ompResumeFlags(argv) {
+  const flags = new Set()
+  for (let i = 0; i < argv.length; i++) {
+    const word = argv[i]
+    if (word === '--') break
+    // OMP exposes ACP both as a subcommand and as an output mode.
+    if (word === 'acp') return undefined
+    if (!word.startsWith('-') || word === '-') continue
+    if (OMP_RESUME_FLAGS.has(word)) {
+      flags.add(word)
+      continue
+    }
+    if (OMP_DISPLAY_AND_SESSION_FLAGS.has(word)) continue
+    const equals = word.indexOf('=')
+    const name = equals < 0 ? word : word.slice(0, equals)
+    if (name === '--resume' || name === '-r') {
+      if (equals < 0 && argv[i + 1] && !argv[i + 1].startsWith('-')) i++
+      continue
+    }
+    if (!OMP_RESTORED_OR_DISPLAY_OPTIONS.has(name)) return undefined
+    let value = equals < 0 ? undefined : word.slice(equals + 1)
+    if (equals < 0) value = argv[++i]
+    // A required value may itself start with a dash. Leave ambiguous launches queued.
+    if (!value || value.startsWith('-')) return undefined
+    // An ACP client's permissions cannot be recreated by a standalone print run.
+    if (name === '--mode' && !['text', 'rpc', 'json'].includes(value)) return undefined
+  }
+  return JSON.stringify([...flags])
+}
 
 /** The text of a message in Pi's conversation, whichever of its two shapes it has. */
 function words(message) {
@@ -156,6 +205,15 @@ function exchange(c, method, route, headers, text) {
 }
 
 export default function (pi) {
+  registerBridge(pi, 'pi')
+}
+
+export function registerBridge(pi, harness) {
+  const key = Symbol.for(`it.addon.${harness}`)
+  globalThis[key] ??= { given: new Set(), moves: [] }
+  const shared = globalThis[key]
+  const sessionMarker = harness === 'omp' ? 'IT_OMP_SESSION' : 'IT_PI_SESSION'
+  const resumeFlags = harness === 'omp' ? ompResumeFlags(process.argv.slice(2)) : undefined
   // The commands the agent runs are told where It's folder is too, when it is not the usual place: the `it` command they run must use the same one as this add-on
   if (!process.env.IT_HOME && typeof IT_HOME_AT_SETUP === 'string' && IT_HOME_AT_SETUP) process.env.IT_HOME = IT_HOME_AT_SETUP
   // And where the `it` command is. A Pi that was started from the terminal It was installed in,
@@ -178,6 +236,23 @@ export default function (pi) {
   let quiet = 0 // how many checks in a row Pi has been idle with those still not shown
   let retryAt = 0 // after a message was lost, nothing is handed over before this time
   let retryWait = 0
+  let reportedOmpLaunch = null
+
+  function ompLaunch(kept) {
+    const env = process.env
+    return {
+      HOME: os.homedir(),
+      PI_SESSION_FILE: kept,
+      PI_CONFIG_DIR: env.PI_CONFIG_DIR,
+      PI_CODING_AGENT_DIR: env.PI_CODING_AGENT_DIR,
+      OMP_PROFILE: env.OMP_PROFILE ?? env.PI_PROFILE,
+      XDG_CONFIG_HOME: env.XDG_CONFIG_HOME,
+      XDG_DATA_HOME: env.XDG_DATA_HOME,
+      XDG_STATE_HOME: env.XDG_STATE_HOME,
+      XDG_CACHE_HOME: env.XDG_CACHE_HOME,
+      IT_OMP_RESUME_FLAGS: env.PI_CONFIG_FILES ? undefined : resumeFlags,
+    }
+  }
 
   function find() {
     if (Date.now() - lookedAt < (connector ? 30000 : 3000)) return connector
@@ -320,7 +395,7 @@ export default function (pi) {
     checking = true
     try {
       if (!addon().delivery) {
-        await ask('/addon', { harness: HARNESS, instance: INSTANCE, addon: addon() })
+        await ask('/addon', { harness, instance: INSTANCE, addon: addon() })
         return
       }
       const id = ctx.sessionManager.getSessionId()
@@ -333,8 +408,19 @@ export default function (pi) {
       file = kept
       named(id)
       settle()
+      if (harness === 'omp') {
+        const context = ctx
+        const folder = context?.cwd
+        const launch = ompLaunch(kept)
+        const report = JSON.stringify({ id, folder, launch })
+        if (report !== reportedOmpLaunch) {
+          const answer = await ask('/session', { harness, session: id, folder, ompLaunch: launch })
+          if (ctx !== context || ctx?.sessionManager.getSessionId() !== id || answer?.ok !== true) return
+          reportedOmpLaunch = report
+        }
+      }
       if (!open()) {
-        await ask('/addon', { harness: HARNESS, instance: INSTANCE, addon: addon() })
+        await ask('/addon', { harness, instance: INSTANCE, addon: addon() })
         return
       }
       // The connector is told of each change of id, in the order they happened. One is
@@ -342,10 +428,10 @@ export default function (pi) {
       // now, and an id that changes again meanwhile takes nothing away from the one before.
       while (shared.moves.length) {
         const move = shared.moves[0]
-        if (!(await ask('/session', { harness: HARNESS, session: move.now, was: move.was }))) return
+        if (!(await ask('/session', { harness, session: move.now, was: move.was }))) return
         if (shared.moves[0] === move) shared.moves.shift()
       }
-      const got = await ask(`/clicks?harness=${HARNESS}&session=${encodeURIComponent(id)}`)
+      const got = await ask(`/clicks?harness=${harness}&session=${encodeURIComponent(id)}`)
       // Pi may have shut this conversation down while the connector was answering, or gone to
       // another one: what was asked for the first is not handed to the second
       if (!ctx || !got || !Array.isArray(got.clicks) || ctx.sessionManager.getSessionId() !== id) return
@@ -369,8 +455,8 @@ export default function (pi) {
   // on its pages waits for /reload, where reopening it would start a second copy beside it.
   function named(id) {
     try {
-      if (typeof id === 'string' && id) process.env.IT_PI_SESSION = id
-      else delete process.env.IT_PI_SESSION
+      if (typeof id === 'string' && id) process.env[sessionMarker] = id
+      else delete process.env[sessionMarker]
     } catch {}
   }
 
@@ -382,10 +468,16 @@ export default function (pi) {
 
   // Pi asks add-ons not to start timers until a conversation has started, because it also
   // loads them for commands that have no conversation (pi list, pi install).
-  pi.on('session_start', (_event, context) => {
+  function start(_event, context) {
+    if (harness === 'omp' && context.agent?.kind !== 'main') return
     stop()
     ctx = context
     running = false
+    sent = []
+    quiet = 0
+    retryAt = 0
+    retryWait = 0
+    reportedOmpLaunch = null
     // Whatever conversation was in this window before (/new, /resume and /fork each put another
     // one in its place) still exists and can be opened again. Its pages stay its own: the
     // connector is not told that it became this one, and a click on one of its pages waits
@@ -398,15 +490,24 @@ export default function (pi) {
     timer = setInterval(() => void check(), 1000)
     // The timer alone must never keep Pi from exiting
     timer.unref?.()
-    void check()
-  })
+    return harness === 'omp' ? check() : void check()
+  }
+  pi.on('session_start', start)
+  if (harness === 'omp') {
+    pi.on('session_switch', start)
+    pi.on('session_branch', start)
+  }
   // Said among the guidelines Pi gives its agent, once, as a turn is about to begin. A Pi from
   // before it gave an add-on those has nothing to add to, and is left as it is.
-  pi.on('before_agent_start', (event) => {
+  pi.on('before_agent_start', (event, context) => {
+    if (harness === 'omp' && context.agent?.kind !== 'main') return
     const guidelines = event?.systemPromptOptions?.promptGuidelines
     if (Array.isArray(guidelines) && !guidelines.includes(WHEN)) guidelines.push(WHEN)
+    else if (harness === 'omp' && typeof event.systemPrompt === 'string' && !event.systemPrompt.includes(WHEN))
+      return { systemPrompt: `${event.systemPrompt}\n\n${WHEN}` }
   })
   pi.on('session_shutdown', () => {
+    if (!ctx) return
     // Clicks given to Pi and not yet shown in the conversation were never reported as handed
     // over, so the connector offers them again to whoever listens next.
     stop()

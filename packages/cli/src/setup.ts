@@ -28,7 +28,7 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { CODEX_MIN_VERSION, HARNESSES, type Harness, newer as newerVersion } from '@it/protocol'
+import { CODEX_MIN_VERSION, HARNESSES, type Harness, newer as newerVersion, parseJson } from '@it/protocol'
 import type { AddonRuntime } from './addon-runtime'
 import { ADDONS, LICENSE } from './addons.generated'
 import { runSync } from './child'
@@ -93,6 +93,8 @@ export const KNOWN: Record<Harness, Known> = {
   hermes: { label: 'Hermes Agent', bin: 'hermes', min: '0.20.1' },
   opencode: { label: 'OpenCode', bin: 'opencode', min: '1.18.32' },
   pi: { label: 'Pi', bin: 'pi', min: '0.82.0' },
+  // The OMP bridge uses registerLinkScheme to distinguish the host from Pi.
+  omp: { label: 'Oh My Pi', bin: 'omp', min: '18.14.0' },
 }
 const PLUGIN = 'it-bridge'
 const MARKET = 'it'
@@ -1426,6 +1428,28 @@ async function opencodeConfig(): Promise<string> {
   return said && path.isAbsolute(said) ? said : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'opencode')
 }
 
+/** Oh My Pi resolves profiles and XDG locations itself. Use the directory it reports. */
+async function ompConfig(): Promise<string> {
+  const r = await run('omp', ['config', 'path'], 15_000)
+  if (!r.ok || !path.isAbsolute(r.out) || /[\r\n\0]/.test(r.out)) throw new Error('Oh My Pi did not report its settings folder.')
+  return r.out
+}
+
+async function ompDisabled(): Promise<boolean> {
+  const result = await run('omp', ['config', 'list', '--scope', 'global', '--json'], 15_000)
+  const parsed = result.ok ? (parseJson(result.out) as { disabledExtensions?: { value?: unknown } } | null) : null
+  const disabled = parsed?.disabledExtensions?.value
+  return Array.isArray(disabled) && disabled.includes('extension-module:it-omp')
+}
+
+/** A shared global extension directory would install the OMP extension and skill into Pi. */
+function overlapsPi(dir: string): boolean {
+  const current = harnessEnv().PI_CODING_AGENT_DIR
+  const knownPi = [path.join(os.homedir(), '.pi', 'agent'), current, ...installations('pi').map((i) => i.env?.PI_CODING_AGENT_DIR)]
+  const chosen = real(dir) ?? dir
+  return knownPi.some((pi) => pi && path.relative(chosen, real(pi) ?? pi) === '')
+}
+
 /** What has to be said about an add-on whose files this program copies into a harness's folder itself. */
 interface Copied {
   profile: readonly string[]
@@ -1766,6 +1790,15 @@ Object.assign(ADAPTERS, {
     // The skill's own folder; OpenCode's plugins and skills folders are never removed
     own: ['skills/it'],
   }),
+  omp: copied('omp', {
+    profile: [],
+    folder: ompConfig,
+    goes: (rel) => rel,
+    main: 'extensions/it-omp.js',
+    own: ['it-omp', 'skills/it'],
+    on: async () => !(await ompDisabled()),
+    off: ompDisabled,
+  }),
   // OpenClaw installs a plugin from a folder with its own command. A running gateway applies
   // the change by itself; one that is stopped picks it up when it next starts.
   openclaw: {
@@ -1900,6 +1933,7 @@ export const AFTER: Partial<Record<Harness, string>> = {
   opencode:
     'If OpenCode is open, restart it: it reads its plugins when it starts.\nA saved conversation you open in OpenCode starts listening once you send a message in it.',
   pi: 'If Pi is open, restart it or run /reload in it: it reads its extensions when it starts.',
+  omp: 'If Oh My Pi is open, restart it to load It’s add-on.',
   get codex() {
     return t3Here() ? `${CODEX_APPROVE} ${CODEX_IN_T3}` : CODEX_APPROVE
   },
@@ -2128,6 +2162,13 @@ async function look(id: Harness): Promise<Seen | HarnessStatus | null> {
       detail: `It needs ${KNOWN[id].label} ${min} or newer, and this one is ${version}. Update ${KNOWN[id].label}, then run \`it setup\` again.`,
     }
   const at = await whereNow(adapter)
+  if (id === 'omp' && at.dir && overlapsPi(at.dir))
+    return {
+      id,
+      version,
+      addon: 'error',
+      detail: 'Oh My Pi uses the same agent directory as Pi. Choose a separate Oh My Pi profile before connecting its add-on.',
+    }
   const all = installations(id)
   let was = all.find((i) => samePlace(placed(i) ?? at, at))
   // Connected in one folder only, and that folder is another than this one
@@ -2195,7 +2236,9 @@ const offDetail = (id: Harness, adapter: Pick<Adapter, 'enable'>): string =>
     ? `It’s add-on is turned off in ${KNOWN[id].label}, so nothing done on a page reaches ${KNOWN[id].label} by itself. Turn it back on under Machines on the site, or by running \`it setup\` on this machine.`
     : id === 'pi'
       ? 'It’s extension is turned off in Pi’s settings, so nothing done on a page reaches Pi by itself. Run `pi config` in a terminal on this machine and turn it back on there.'
-      : `It’s add-on is turned off in ${KNOWN[id].label}, so nothing done on a page reaches ${KNOWN[id].label} by itself. Turn it back on in ${KNOWN[id].label}.`
+      : id === 'omp'
+        ? 'It’s extension is turned off in Oh My Pi. Use /extensions in Oh My Pi to turn it back on.'
+        : `It’s add-on is turned off in ${KNOWN[id].label}, so nothing done on a page reaches ${KNOWN[id].label} by itself. Turn it back on in ${KNOWN[id].label}.`
 const statusOf = async (id: Harness): Promise<HarnessStatus | null> => {
   const seen = await look(id)
   return seen && 'status' in seen ? seen.status : seen

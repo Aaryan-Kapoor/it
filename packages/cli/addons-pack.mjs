@@ -16,6 +16,7 @@ const SKILL_AT = {
   'claude-code': 'skills/it/SKILL.md',
   codex: 'skills/it/SKILL.md',
   pi: 'skills/it/SKILL.md',
+  omp: 'skills/it/SKILL.md',
   opencode: 'skills/it/SKILL.md',
   openclaw: 'skills/it/SKILL.md',
   // Beside the plugin, not inside it: Hermes lists skills from its own skills folder only
@@ -31,6 +32,7 @@ const LICENSE_AT = {
   'claude-code': 'it-bridge/LICENSE.md',
   codex: 'LICENSE.md',
   pi: 'LICENSE.md',
+  omp: 'it-omp/LICENSE.md',
   openclaw: 'LICENSE.md',
   hermes: 'it-bridge/LICENSE.md',
 }
@@ -45,6 +47,7 @@ const LICENSE_AT = {
 const HOME_AT = {
   'claude-code': 'it-bridge/it-home.json',
   pi: 'it-home.json',
+  omp: 'it-omp/it-home.json',
   opencode: 'skills/it/it-home.json',
   openclaw: 'it-home.json',
   hermes: 'it-bridge/it-home.json',
@@ -85,6 +88,7 @@ export function packAddons({ root, skill, license }) {
   for (const id of readdirSync(root).sort()) {
     if (id === 'skill' || !statSync(path.join(root, id)).isDirectory()) continue
     const files = walk(path.join(root, id))
+    if (id === 'omp') files['it-omp/bridge.mjs'] = readFileSync(path.join(root, 'pi/extensions/it.js'), 'utf8')
     const build = digest(files)
     if (SKILL_AT[id]) files[SKILL_AT[id]] = skill
     if (LICENSE_AT[id]) files[LICENSE_AT[id]] = license

@@ -255,13 +255,13 @@ const NOTED_FOR_MS = 60 * 60_000
 export async function noteConversation(
   session: { harness: string; id: string },
   cwd = process.cwd(),
-  profile: Profile | null | undefined = profileOf(session.harness),
+  profile: Profile | null | undefined = session.harness === 'omp' ? null : profileOf(session.harness),
   /**
    * Whether It's add-on ran in the conversation when this was noted, where that is known: false
    * is kept with the note, true takes it away, and undefined leaves the note as it says.
    */
   addon?: boolean,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const key = `${session.harness}:${session.id}`
     type Note = { cwd: string; at: number; profile?: Profile; addon?: false }
@@ -269,14 +269,16 @@ export async function noteConversation(
     // A note an hour or more from the clock, either way, is written again with the time now. One
     // that says the add-on did not run is written with the time now each time it is said, since
     // the connector goes by whether it was said after the add-on was last heard from
+    // A tool can run in a different directory. Keep OMP's project folder once the host reports it.
+    const folder = (noted: Note | undefined) => (session.harness === 'omp' && profile === null && noted?.profile ? noted.cwd : cwd)
     const unchanged = (noted: Note | undefined) =>
       addon !== false &&
-      noted?.cwd === cwd &&
+      noted?.cwd === folder(noted) &&
       JSON.stringify(noted.profile) === JSON.stringify(profile ?? noted.profile) &&
       (addon === undefined || (noted.addon === false) === !addon) &&
       Math.abs(Date.now() - noted.at) < NOTED_FOR_MS
     // Hooks report the folder on every event. An unchanged note needs no lock or disk flush.
-    if (unchanged(read()[key])) return
+    if (unchanged(read()[key])) return true
     // Preserve the command's three-second chance to keep its note under contention, but
     // yield between attempts so hooks never stop the connector from answering other work.
     const until = performance.now() + 3000
@@ -286,27 +288,28 @@ export async function noteConversation(
         try {
           // Another writer may have changed the notes before this command took the lock.
           const kept = read()
-          if (unchanged(kept[key])) return
+          if (unchanged(kept[key])) return true
           const selected = profile ?? kept[key]?.profile
           const without = addon === undefined ? kept[key]?.addon === false : !addon
-          kept[key] = { cwd, at: Date.now(), ...(selected ? { profile: selected } : {}), ...(without ? { addon: false as const } : {}) }
+          kept[key] = { cwd: folder(kept[key]), at: Date.now(), ...(selected ? { profile: selected } : {}), ...(without ? { addon: false as const } : {}) }
           const newest = Object.entries(kept)
             .filter(([, noted]) => typeof noted?.cwd === 'string' && typeof noted.at === 'number')
             .sort((a, b) => b[1].at - a[1].at)
             .slice(0, CONVERSATIONS)
           writePrivate(conversationsFile(), Object.fromEntries(newest))
-          return
+          return true
         } finally {
           release()
         }
       }
       // A short jitter keeps commands that started together from retrying together.
       await sleep(5 + Math.random() * 20)
-      if (unchanged(read()[key])) return
+      if (unchanged(read()[key])) return true
     }
   } catch {
     // A note that cannot be kept keeps nothing from being published
   }
+  return false
 }
 /**
  * Whether the conversation last published a page here while It's add-on did not run in it, as

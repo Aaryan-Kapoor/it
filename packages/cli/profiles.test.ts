@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, test } from 'vitest'
-import { claudeFolder, profileEnvironment, profileOf, readProfile } from './src/profiles'
-import { carryOn } from './src/wake'
+import { claudeFolder, ompProfileFromLaunch, profileEnvironment, profileOf, readProfile } from './src/profiles'
+import { carrying, carryOn } from './src/wake'
 
 const made: string[] = []
 afterEach(() => {
@@ -14,6 +14,79 @@ const folder = () => {
   made.push(dir)
   return dir
 }
+
+test.each(['', '{"type":"title","v":1,"title":"","updatedAt":"","pad":" "}\n'])(
+  'Oh My Pi resumes an exact transcript in its recorded profile (title slot %j)',
+  (title) => {
+    const config = folder()
+    mkdirSync(path.join(config, 'profiles', 'work.dev', 'agent'), { recursive: true })
+    const id = '01a21eea-4d9e-7701-b8bb-2c104f932d58'
+    const transcript = path.join(folder(), 'saved.jsonl')
+    writeFileSync(transcript, `${title}${JSON.stringify({ type: 'session', id })}\n`)
+    const configSelector = path.relative(os.homedir(), config)
+    const flags = ['--no-rules', '--no-context-files'] as const
+    const profile = profileOf('omp', {
+      OMP_PROFILE: 'work.dev',
+      PI_CONFIG_DIR: configSelector,
+      PI_SESSION_FILE: transcript,
+      PI_SESSION_ID: id,
+      IT_OMP_SESSION: id,
+      IT_OMP_RESUME_FLAGS: JSON.stringify(flags),
+    })
+    expect(profile?.ompFlags).toEqual(flags)
+    expect(profileEnvironment('omp', profile, { OMP_PROFILE: 'default', PI_PROFILE: 'another' })).toEqual({
+      OMP_PROFILE: 'work.dev',
+      PI_CONFIG_DIR: configSelector,
+      PI_SESSION_FILE: transcript,
+    })
+    const launch = { itHome: config, ompSessionFile: transcript, ompFlags: readProfile('omp', profile)?.ompFlags }
+    expect(carrying('omp', id, 'a click', launch)).toEqual({ app: 'Oh My Pi', argv: ['omp', '--print', ...flags, '--resume', transcript], input: 'a click' })
+    expect(carrying('omp', '01a21eea-4d9e-7701-b8bb-2c104f932d59', 'a click', launch)).toMatch(/another session/)
+    rmSync(transcript)
+    expect(profileEnvironment('omp', profile, {})).toMatch(/profile is gone/)
+  },
+)
+
+test('Oh My Pi requires a matching, allowlisted snapshot of the launch options', () => {
+  expect(profileEnvironment('omp', undefined, { OMP_PROFILE: 'other' })).toMatch(/not recorded/)
+  expect(profileEnvironment('omp', profileOf('omp', {}), {})).toMatch(/cannot safely restore/)
+  const transcript = path.join(folder(), 'saved.jsonl')
+  writeFileSync(transcript, '')
+  const config = folder()
+  mkdirSync(path.join(config, 'agent'))
+  const options = {
+    PI_CONFIG_DIR: path.relative(os.homedir(), config),
+    PI_SESSION_FILE: transcript,
+    PI_SESSION_ID: 'child',
+    IT_OMP_SESSION: 'child',
+    IT_OMP_RESUME_FLAGS: '[]',
+  }
+  const profile = profileOf('omp', options)
+  expect(profile?.ompFlags).toEqual([])
+  expect(typeof profileEnvironment('omp', profile, {})).toBe('object')
+  expect(profileEnvironment('omp', { ...profile, ompFlags: undefined }, {})).toMatch(/not recorded/)
+  expect(profileEnvironment('omp', { ...profile, ompHome: undefined }, {})).toMatch(/not recorded/)
+  expect(profileEnvironment('omp', { ...profile, ompFlags: ['--auto-approve'] }, {})).toMatch(/not recorded/)
+  for (const overrides of [{ IT_OMP_SESSION: 'parent' }, { IT_OMP_RESUME_FLAGS: undefined }, { PI_CONFIG_FILES: '/settings.yml' }])
+    expect(profileEnvironment('omp', profileOf('omp', { ...options, ...overrides }), {})).toMatch(/cannot safely restore/)
+})
+
+test('Oh My Pi records its default config root and waits when the service home differs', () => {
+  const own = folder()
+  const config = path.join(own, '.omp')
+  mkdirSync(path.join(config, 'agent'), { recursive: true })
+  const transcript = path.join(own, 'saved.jsonl')
+  writeFileSync(transcript, '')
+  const launch = { HOME: own, PI_SESSION_FILE: transcript, IT_OMP_RESUME_FLAGS: '[]', SECRET_KEY: 'never kept' }
+  const profile = ompProfileFromLaunch('session', launch)
+  expect(profile.paths.PI_CONFIG_DIR).toBe(config)
+  expect(profile.ompHome).toBe(own)
+  expect(JSON.stringify(profile)).not.toContain('never kept')
+  expect(profileEnvironment('omp', profile, { HOME: own, USERPROFILE: own })).toMatchObject({ PI_CONFIG_DIR: '.omp' })
+  const other = folder()
+  expect(profileEnvironment('omp', profile, { HOME: other, USERPROFILE: other })).toMatch(/different home/)
+  expect(profileEnvironment('omp', ompProfileFromLaunch('session', { ...launch, IT_OMP_RESUME_FLAGS: undefined }), {})).toMatch(/cannot safely restore/)
+})
 
 test.each([
   ['codex', 'CODEX_HOME'],

@@ -59,7 +59,7 @@ A tap on the page hours later reopens the same agent on your computer, with what
 
 ### Whichever agent you use
 
-It works with Claude Code, Codex, T3 Code, Pi, OpenCode and Hermes Agent, and you can hand a page from one agent to another.
+It works with Claude Code, Codex, T3 Code, Pi, Oh My Pi, OpenCode and Hermes Agent. You can hand a page from one agent to another.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/agents-dark.svg">

@@ -397,7 +397,7 @@ export function newer(version: string | null | undefined, than: string | null | 
   return false
 }
 
-export const HARNESSES = ['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'pi'] as const
+export const HARNESSES = ['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'pi', 'omp'] as const
 export type Harness = (typeof HARNESSES)[number]
 /**
  * The first Codex that reports which conversations are open, so a click can tell whether its
@@ -409,7 +409,7 @@ export const CODEX_MIN_VERSION = '0.160.0'
  * command of their own for carrying a conversation on without a window. Each is reopened only
  * on a machine where the person has switched that on for it.
  */
-export const WAKES: readonly Harness[] = ['claude-code', 'codex', 'pi', 'opencode', 'hermes']
+export const WAKES: readonly Harness[] = ['claude-code', 'codex', 'pi', 'omp', 'opencode', 'hermes']
 /** One permission mode a conversation that It reopens can be run in: its name as kept, its name in the app's own words, and what it lets a reopened conversation do. */
 export interface WakeModeChoice {
   id: string
@@ -570,7 +570,7 @@ export function wakeModeOf(kept: readonly { harness: string; mode: string }[] | 
  */
 export const WAKE_NOTE_WHYS = ['refused', 'unreviewed', 'older', 'raised'] as const
 export type WakeNoteWhy = (typeof WAKE_NOTE_WHYS)[number]
-const APP_NAMES: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', pi: 'Pi', opencode: 'OpenCode', hermes: 'Hermes' }
+const APP_NAMES: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', pi: 'Pi', omp: 'Oh My Pi', opencode: 'OpenCode', hermes: 'Hermes' }
 /**
  * The agent apps whose modes a machine's It knows, and so reopens in the mode chosen, from what it
  * says (`modes`): the apps it names, and Codex alone where it says only that it knows modes, as an

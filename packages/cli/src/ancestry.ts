@@ -22,6 +22,7 @@ const PROGRAM = new Map<string, Harness>([
   ['claude', 'claude-code'],
   ['codex', 'codex'],
   ['pi', 'pi'],
+  ['omp', 'omp'],
   ['hermes', 'hermes'],
   ['opencode', 'opencode'],
   ['openclaw', 'openclaw'],
@@ -31,6 +32,7 @@ const PACKAGE: [string, Harness][] = [
   ['@openai/codex', 'codex'],
   ['@mariozechner/pi-coding-agent', 'pi'],
   ['@earendil-works/pi-coding-agent', 'pi'],
+  ['@oh-my-pi/pi-coding-agent', 'omp'],
   ['opencode-ai', 'opencode'],
   ['openclaw', 'openclaw'],
 ]

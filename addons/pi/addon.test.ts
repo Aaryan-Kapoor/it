@@ -11,7 +11,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { describeClick, WHEN } from '@it/protocol'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import addon from './extensions/it.js'
+import addon, { registerBridge } from './extensions/it.js'
 
 const TOKEN = 'ab'.repeat(24)
 
@@ -96,6 +96,8 @@ function pi(session: string, file: string | undefined = `/sessions/${session}.js
   // The id and the file are the conversation's own. Pi can give a conversation a new id and go on keeping it in the same file.
   const state = { idle: true, mode: 'tui', refuses: false, model: { id: 'stand-in' } as { id: string } | undefined, session, file }
   const ctx = {
+    agent: { kind: 'main' },
+    cwd: home,
     get mode() {
       return state.mode
     },
@@ -710,6 +712,44 @@ describe('the Pi add-on', () => {
     expect(questions.put).toBe(0)
     expect(asked).toEqual([])
     expect(p.sent).toEqual([])
+  })
+})
+
+describe('Oh My Pi Auto-wake restrictions', () => {
+  it.each([
+    { args: [], flags: [] },
+    { args: ['--no-rules', '--no-context-files', '--mode', 'rpc'], flags: ['--no-rules', '--no-context-files'] },
+    { args: ['--offline', '--', '--config'], flags: ['--offline'] },
+    { args: ['--approval-mode=always-ask'], flags: undefined },
+    { args: ['--no-extensions', '-e', '/custom/extension.js'], flags: undefined },
+    { args: ['--mode', 'acp'], flags: undefined },
+    { args: ['--profile', 'team.dev', 'acp'], flags: undefined },
+    { args: ['--session-dir', '--', '--no-rules'], flags: undefined },
+    { args: ['--plan', 'standin/plan'], flags: undefined },
+    { args: ['--slow', 'standin/slow'], flags: undefined },
+    { args: ['--smol=standin/fast'], flags: undefined },
+  ])('reports replayable restrictions for $args', async ({ args, flags }) => {
+    await connect()
+    const original = process.argv
+    try {
+      process.argv = ['node', 'omp', ...args]
+      const app = pi('omp-session', undefined, (api) => registerBridge(api, 'omp'))
+      app.start()
+      expect(process.env.IT_OMP_SESSION).toBe('omp-session')
+      await until(() => asked.some((q) => q.path === '/session'))
+      const report = asked.find((q) => q.path === '/session')?.body
+      expect(report).toMatchObject({
+        harness: 'omp',
+        session: 'omp-session',
+        folder: home,
+        ompLaunch: { PI_SESSION_FILE: '/sessions/omp-session.jsonl' },
+      })
+      expect(report.ompLaunch.IT_OMP_RESUME_FLAGS).toBe(flags === undefined ? undefined : JSON.stringify(flags))
+      app.shutdown()
+      expect(process.env.IT_OMP_SESSION).toBeUndefined()
+    } finally {
+      process.argv = original
+    }
   })
 })
 

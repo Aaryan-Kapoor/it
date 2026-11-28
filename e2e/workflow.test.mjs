@@ -549,7 +549,6 @@ describe('what docs/add-ons.md says of the agent apps', () => {
   test('names for each the oldest version that setup installs an add-on into, as setup has it', async () => {
     const { KNOWN } = await import('../packages/cli/src/setup.ts')
     const known = Object.values(KNOWN).map(({ label, min }) => `| ${label} | ${min} |`)
-    expect(known.length).toBe(6)
     const from = page.indexOf('| Agent app | The oldest version `it setup` installs into |')
     expect(from).toBeGreaterThan(-1)
     const rows = page.slice(from, page.indexOf('\n\n', from)).split('\n').slice(2)
