@@ -30,6 +30,7 @@ const LABEL: Record<string, string> = {
   hermes: 'Hermes Agent',
   opencode: 'OpenCode',
   pi: 'Pi',
+  omp: 'Oh My Pi',
 }
 
 interface Harness {

@@ -50,7 +50,7 @@ A nonempty record that cannot be read still stops reporting until you clear it. 
 
 Each event is a name, the hour it happened in, an id of its own, and the properties in this table. Every property is one of the listed values: there is no free text anywhere in an event, and the program refuses to send an event that holds anything else. Where a number is counted it is sent as a band, never as the number.
 
-The agent apps are named as `claude-code`, `codex`, `openclaw`, `hermes`, `opencode` and `pi`. An app It does not know is `other`, and `unknown` means the command was not run inside any.
+The agent apps are named as `claude-code`, `codex`, `openclaw`, `hermes`, `opencode`, `pi` and `omp`. An app It does not know is `other`, and `unknown` means the command was not run inside any.
 
 | Event | Sent when | Properties and their possible values |
 |---|---|---|

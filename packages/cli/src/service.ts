@@ -285,6 +285,9 @@ export function environment(from: NodeJS.ProcessEnv = process.env): Record<strin
     'IT_EXPERIMENTAL',
     'IT_TELEMETRY_URL',
     'IT_SHELL_ENV',
+    'PI_CONFIG_DIR',
+    'OMP_PROFILE',
+    'PI_PROFILE',
     ...PROFILE_VARS,
   ])
     if (from[k]) out[k] = from[k]!

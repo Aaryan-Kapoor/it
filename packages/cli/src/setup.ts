@@ -19,6 +19,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmdirSync,
@@ -28,7 +29,9 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { CODEX_MIN_VERSION, HARNESSES, type Harness, newer as newerVersion } from '@it/protocol'
+import { fileURLToPath } from 'node:url'
+import { parseEnv } from 'node:util'
+import { CODEX_MIN_VERSION, HARNESSES, type Harness, newer as newerVersion, parseJson } from '@it/protocol'
 import type { AddonRuntime } from './addon-runtime'
 import { ADDONS, LICENSE } from './addons.generated'
 import { runSync } from './child'
@@ -36,6 +39,7 @@ import { claudeDefaultFolder } from './claude-open'
 import { CODEX_RULES, CODEX_RULES_REL, codexConfig, codexRulesWarning } from './codex-settings'
 import { harnessEnv, home, inHome, Problem, readJson, rename, VERSION, writePrivate } from './lib'
 import { checkHardLinks, keepOriginal, putAbsent, removeOriginal, removeOwnOriginals, restoreAbsent, withoutFileWait } from './preserve'
+import { validOmpProfile } from './profiles'
 import { alone as oneAtATime } from './serve/backend'
 
 /**
@@ -93,6 +97,8 @@ export const KNOWN: Record<Harness, Known> = {
   hermes: { label: 'Hermes Agent', bin: 'hermes', min: '0.20.1' },
   opencode: { label: 'OpenCode', bin: 'opencode', min: '1.18.32' },
   pi: { label: 'Pi', bin: 'pi', min: '0.82.0' },
+  // The OMP bridge uses registerLinkScheme to distinguish the host from Pi.
+  omp: { label: 'Oh My Pi', bin: 'omp', min: '18.14.0' },
 }
 const PLUGIN = 'it-bridge'
 const MARKET = 'it'
@@ -798,6 +804,18 @@ const piListed = (list: string): boolean => {
 }
 /** The add-on's one extension, as a filter in Pi's settings names it, from the package's own folder. */
 const PI_EXTENSION = 'extensions/it.js'
+/** Pi expands the agent-directory override before joining paths below it. */
+function piAgentPath(said: string): string | undefined {
+  if (said === '~') return os.homedir()
+  if (said.startsWith('~/') || (process.platform === 'win32' && said.startsWith('~\\'))) return path.join(os.homedir(), said.slice(2))
+  if (!said.startsWith('file://')) return said
+  try {
+    return fileURLToPath(said)
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Whether Pi's settings filter the add-on's extension out of the package in this It folder, as
  * `pi config` does when the person turns it off: an empty list of extensions, or patterns that
@@ -808,7 +826,8 @@ const PI_EXTENSION = 'extensions/it.js'
 function piOff(list: string, at: Place): boolean {
   if (!list.split('\n').some((line) => line.trim().endsWith(' (filtered)'))) return false
   const said = at.env.PI_CODING_AGENT_DIR
-  const agent = path.resolve(said ? said.replace(/^~(?=$|[\\/])/, os.homedir()) : path.join(os.homedir(), '.pi', 'agent'))
+  const agent = said ? piAgentPath(said) : path.join(os.homedir(), '.pi', 'agent')
+  if (agent === undefined) return false
   const packages = readJson<{ packages?: unknown }>(path.join(agent, 'settings.json'))?.packages
   if (!Array.isArray(packages)) return false
   const root = path.resolve(addonDir('pi'))
@@ -1426,6 +1445,166 @@ async function opencodeConfig(): Promise<string> {
   return said && path.isAbsolute(said) ? said : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'opencode')
 }
 
+function readOmpEnv(file: string): NodeJS.ProcessEnv {
+  try {
+    if (statSync(file, { throwIfNoEntry: false })?.isFile()) return parseEnv(readFileSync(file, 'utf8'))
+  } catch {
+    // OMP also ignores .env files it cannot read.
+  }
+  return {}
+}
+
+/** Resolve OMP's agent directory without a config command: even `config path` can migrate settings.json. */
+function ompTarget(): { dir: string; profile: string; env: NodeJS.ProcessEnv } | string {
+  const env = harnessEnv()
+  const profile = (env.OMP_PROFILE ?? env.PI_PROFILE ?? '').trim() || 'default'
+  if (!validOmpProfile(profile)) return 'Oh My Pi’s profile name is not valid. Check OMP_PROFILE and PI_PROFILE.'
+  const cwd = process.cwd()
+  const project = readOmpEnv(path.join(cwd, '.env'))
+  const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
+  const missing = [
+    !env[homeKey] && homeKey,
+    !env.PI_CONFIG_DIR && 'PI_CONFIG_DIR',
+    profile === 'default' && !env.PI_CODING_AGENT_DIR && 'PI_CODING_AGENT_DIR',
+  ].filter((key): key is string => Boolean(key))
+  if (!env.OMP_PROFILE || missing.length) {
+    // Bun source runs load project dotenv before selecting a profile and config root;
+    // release binaries load only .env later. Don't guess a destination if they could differ.
+    const mode = `.env.${env.NODE_ENV || 'development'}`
+    for (const name of ['.env', mode, '.env.local', `${mode}.local`]) {
+      const values = name === '.env' ? project : readOmpEnv(path.join(cwd, name))
+      const candidate = values.OMP_PROFILE ?? (env.PI_PROFILE ? undefined : values.PI_PROFILE)
+      if (!env.OMP_PROFILE && candidate !== undefined && (candidate.trim() || 'default') !== profile)
+        return 'A project .env file can change the Oh My Pi profile. Set OMP_PROFILE explicitly, then run setup again.'
+      const key = missing.find((key) => values[key] !== undefined)
+      if (key) return `A project .env file can change the Oh My Pi settings folder. Set ${key} explicitly, then run setup again.`
+    }
+  }
+  const home = env[homeKey] || os.homedir()
+  const config = env.PI_CONFIG_DIR || '.omp'
+  const root = path.join(home, config, ...(profile === 'default' ? [] : ['profiles', profile]))
+  const legacy = env.PI_PROFILE?.trim()
+  let override = profile === 'default' ? env.PI_CODING_AGENT_DIR : undefined
+  if (validOmpProfile(legacy) && legacy !== 'default' && override === path.join(home, config, 'profiles', legacy, 'agent')) override = undefined
+  const agent = override ? path.resolve(override) : path.join(root, 'agent')
+
+  // OMP loads these files after selecting the profile. Nonempty inherited values win;
+  // within a file an OMP_ setting also supplies its PI_ alias.
+  let configName = env.PI_CONFIG_DIR
+  let finalHome = env[homeKey]
+  let fileProfile: string | undefined
+  for (const base of new Set([cwd, agent, root, home])) {
+    if (configName && finalHome && profile !== 'default') break
+    const values = base === cwd ? project : readOmpEnv(path.join(base, '.env'))
+    configName ||= values.OMP_CONFIG_DIR ?? values.PI_CONFIG_DIR
+    finalHome ||= values[homeKey]
+    if (profile === 'default') {
+      override ||= values.OMP_CODING_AGENT_DIR ?? values.PI_CODING_AGENT_DIR
+      fileProfile ||= values.OMP_PROFILE ?? values.PI_PROFILE
+    }
+  }
+  configName ||= '.omp'
+  finalHome ||= home
+  if (!path.isAbsolute(finalHome)) return 'Oh My Pi’s home directory is not an absolute path.'
+  const base = path.join(finalHome, configName)
+  const derived = path.join(base, ...(profile === 'default' ? [] : ['profiles', profile]), 'agent')
+  const savedProfile = fileProfile?.trim()
+  if (validOmpProfile(savedProfile) && savedProfile !== 'default' && override === path.join(base, 'profiles', savedProfile, 'agent')) override = undefined
+  const dir = override ? path.resolve(override) : derived
+  if (/[\r\n\0]/.test(dir)) return 'Oh My Pi’s settings folder has an invalid path.'
+  return {
+    dir,
+    profile,
+    // Pin the same location for the later settings query, even if a .env file changes.
+    env: { ...env, [homeKey]: finalHome, PI_CONFIG_DIR: configName, OMP_PROFILE: profile, PI_PROFILE: profile, PI_CODING_AGENT_DIR: dir },
+  }
+}
+
+async function ompDisabled(at: Place): Promise<boolean | undefined> {
+  const target = ompTarget()
+  if (typeof target === 'string' || target.dir !== at.dir || piOverlap(target.dir)) return undefined
+  const result = await run('omp', ['--profile', target.profile, 'config', 'list', '--scope', 'global', '--json'], 15_000, target.env)
+  if (!result.ok) return undefined
+  const parsed = parseJson(result.out)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+  if (!('disabledExtensions' in parsed) || !Object.hasOwn(parsed, 'disabledExtensions')) return false
+  const entry = parsed.disabledExtensions
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry) || !('value' in entry)) return undefined
+  const { value } = entry
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) return undefined
+  return value.includes('extension-module:it-omp')
+}
+
+/** A shared global extension directory would install the OMP extension and skill into Pi. */
+function piOverlap(dir: string): 'shared' | 'unresolved' | undefined {
+  function canonical(absolute: string): string | undefined {
+    try {
+      return realpathSync.native(absolute)
+    } catch {
+      // Missing directories still have a destination if their links can be followed.
+    }
+    const separators = process.platform === 'win32' ? /[\\/]+/ : /\/+/
+    let physical = path.parse(absolute).root
+    const pending = absolute.slice(physical.length).split(separators).reverse()
+    let links = 0
+    try {
+      // Walk from the physical parent so a dangling link's relative target is read
+      // in the right directory, without collapsing '..' across another symlink.
+      for (let part = pending.pop(); part !== undefined; part = pending.pop()) {
+        if (!part || part === '.') continue
+        if (part === '..') {
+          physical = path.dirname(physical)
+          continue
+        }
+        const next = path.join(physical, part)
+        const entry = lstatSync(next, { throwIfNoEntry: false })
+        if (!entry?.isSymbolicLink()) {
+          if (entry && !entry.isDirectory()) return undefined
+          physical = entry ? realpathSync.native(next) : next
+          continue
+        }
+        if (++links > 40) return undefined // A cycle or a chain too long to trust.
+        const target = readlinkSync(next)
+        const root = path.parse(target).root
+        if (root) {
+          if (!path.isAbsolute(target)) return undefined
+          physical = path.resolve(physical, root)
+        }
+        pending.push(...target.slice(root.length).split(separators).reverse())
+      }
+      return physical
+    } catch {
+      return undefined
+    }
+  }
+  const chosen = canonical(path.resolve(dir))
+  if (chosen === undefined) return 'unresolved'
+  const current = harnessEnv().PI_CODING_AGENT_DIR
+  const knownPi = [path.join(os.homedir(), '.pi', 'agent'), current, ...installations('pi').map((i) => i.env?.PI_CODING_AGENT_DIR)]
+  let unresolved = false
+  for (const pi of knownPi) {
+    if (!pi) continue
+    const configured = piAgentPath(pi)
+    const physical = configured === undefined ? undefined : canonical(path.resolve(configured))
+    if (physical === undefined) unresolved = true
+    else {
+      if (chosen === physical) return 'shared'
+      if (chosen.normalize('NFD').toLowerCase() === physical.normalize('NFD').toLowerCase()) {
+        // Existing directories can prove their identity. A missing name cannot prove its volume's case rules.
+        try {
+          const a = statSync(chosen, { bigint: true, throwIfNoEntry: false })
+          const b = statSync(physical, { bigint: true, throwIfNoEntry: false })
+          if (!a || !b) unresolved = true
+          else if (a.dev === b.dev && a.ino === b.ino) return 'shared'
+        } catch {
+          unresolved = true
+        }
+      }
+    }
+  }
+  return unresolved ? 'unresolved' : undefined
+}
+
 /** What has to be said about an add-on whose files this program copies into a harness's folder itself. */
 interface Copied {
   profile: readonly string[]
@@ -1766,6 +1945,19 @@ Object.assign(ADAPTERS, {
     // The skill's own folder; OpenCode's plugins and skills folders are never removed
     own: ['skills/it'],
   }),
+  omp: copied('omp', {
+    profile: [],
+    folder: async () => {
+      const target = ompTarget()
+      if (typeof target === 'string') throw new Error(target)
+      return target.dir
+    },
+    goes: (rel) => rel,
+    main: 'extensions/it-omp.js',
+    own: ['it-omp', 'skills/it'],
+    on: async (at) => (await ompDisabled(at)) === false,
+    off: async (at) => (await ompDisabled(at)) === true,
+  }),
   // OpenClaw installs a plugin from a folder with its own command. A running gateway applies
   // the change by itself; one that is stopped picks it up when it next starts.
   openclaw: {
@@ -1900,6 +2092,7 @@ export const AFTER: Partial<Record<Harness, string>> = {
   opencode:
     'If OpenCode is open, restart it: it reads its plugins when it starts.\nA saved conversation you open in OpenCode starts listening once you send a message in it.',
   pi: 'If Pi is open, restart it or run /reload in it: it reads its extensions when it starts.',
+  omp: 'If Oh My Pi is open, restart it to load It’s add-on.',
   get codex() {
     return t3Here() ? `${CODEX_APPROVE} ${CODEX_IN_T3}` : CODEX_APPROVE
   },
@@ -2004,8 +2197,9 @@ async function whereNow(adapter: Pick<Adapter, 'profile' | 'folder'> | undefined
   // Each is noted by its whole address. One that depends on where a command is run from would
   // lead a later command, run from somewhere else, to another folder. One that begins with a
   // tilde is the harness's own to read, and is kept as it was written.
-  const whole = (said: string) => (path.isAbsolute(said) || said.startsWith('~') ? said : path.resolve(said))
-  const env = Object.fromEntries((adapter?.profile ?? []).flatMap((k) => (process.env[k] ? [[k, whole(process.env[k]!)]] : [])))
+  const whole = (key: string, said: string) =>
+    path.isAbsolute(said) || said.startsWith('~') || (key === 'PI_CODING_AGENT_DIR' && said.startsWith('file://')) ? said : path.resolve(said)
+  const env = Object.fromEntries((adapter?.profile ?? []).flatMap((k) => (process.env[k] ? [[k, whole(k, process.env[k]!)]] : [])))
   return adapter?.folder ? { env, dir: path.resolve(await adapter.folder()) } : { env }
 }
 
@@ -2046,12 +2240,13 @@ const installationFolders = (id: Harness, i: Installation) => {
   // An empty saved environment means the default profile. No saved environment means its place is unknown.
   const state = id === 'openclaw' && i.env ? (env.OPENCLAW_STATE_DIR ?? path.join(env.OPENCLAW_HOME ?? os.homedir(), '.openclaw')) : undefined
   return [
-    ...Object.entries(env)
-      .filter(([key]) => !OPENCLAW_VARS.includes(key as (typeof OPENCLAW_VARS)[number]))
-      .map(([, folder]) => folder),
-    ...(state ? [state] : []),
-    ...(i.dir ? [i.dir] : []),
-  ].map((folder) => reached(path.resolve(folder.replace(/^~(?=$|[\\/])/, os.homedir()))))
+    ...Object.entries(env).filter(([key]) => !OPENCLAW_VARS.includes(key as (typeof OPENCLAW_VARS)[number])),
+    ...(state ? [['', state] as const] : []),
+    ...(i.dir ? [['', i.dir] as const] : []),
+  ].map(([key, folder]) => {
+    const local = key === 'PI_CODING_AGENT_DIR' ? piAgentPath(folder) : folder.replace(/^~(?=$|[\\/])/, () => os.homedir())
+    return local === undefined ? 'closed' : reached(path.resolve(local))
+  })
 }
 
 /** Whether every folder an installation was made in is seen to be gone, and the add-on with it. One that cannot be looked at is not known to be. */
@@ -2127,7 +2322,24 @@ async function look(id: Harness): Promise<Seen | HarnessStatus | null> {
       addon: 'too_old',
       detail: `It needs ${KNOWN[id].label} ${min} or newer, and this one is ${version}. Update ${KNOWN[id].label}, then run \`it setup\` again.`,
     }
-  const at = await whereNow(adapter)
+  let at: Place
+  try {
+    at = await whereNow(adapter)
+  } catch (error) {
+    if (id !== 'omp' || !(error instanceof Error)) throw error
+    return { id, version, addon: 'error', detail: error.message }
+  }
+  const overlap = id === 'omp' && at.dir ? piOverlap(at.dir) : undefined
+  if (overlap)
+    return {
+      id,
+      version,
+      addon: 'error',
+      detail:
+        overlap === 'shared'
+          ? 'Oh My Pi uses the same agent directory as Pi. Choose a separate Oh My Pi profile before connecting its add-on.'
+          : 'It could not check whether Oh My Pi and Pi use separate agent directories. Check their paths before connecting the Oh My Pi add-on.',
+    }
   const all = installations(id)
   let was = all.find((i) => samePlace(placed(i) ?? at, at))
   // Connected in one folder only, and that folder is another than this one
@@ -2195,7 +2407,9 @@ const offDetail = (id: Harness, adapter: Pick<Adapter, 'enable'>): string =>
     ? `It’s add-on is turned off in ${KNOWN[id].label}, so nothing done on a page reaches ${KNOWN[id].label} by itself. Turn it back on under Machines on the site, or by running \`it setup\` on this machine.`
     : id === 'pi'
       ? 'It’s extension is turned off in Pi’s settings, so nothing done on a page reaches Pi by itself. Run `pi config` in a terminal on this machine and turn it back on there.'
-      : `It’s add-on is turned off in ${KNOWN[id].label}, so nothing done on a page reaches ${KNOWN[id].label} by itself. Turn it back on in ${KNOWN[id].label}.`
+      : id === 'omp'
+        ? 'It’s extension is turned off in Oh My Pi. Use /extensions in Oh My Pi to turn it back on.'
+        : `It’s add-on is turned off in ${KNOWN[id].label}, so nothing done on a page reaches ${KNOWN[id].label} by itself. Turn it back on in ${KNOWN[id].label}.`
 const statusOf = async (id: Harness): Promise<HarnessStatus | null> => {
   const seen = await look(id)
   return seen && 'status' in seen ? seen.status : seen
@@ -2384,7 +2598,7 @@ export async function connect(
     newer = true
     return before
   }
-  if (doing === 'leave switched off' && before.addon === 'disabled') return before
+  if (doing === 'leave switched off' && (before.addon === 'disabled' || id === 'omp')) return before
   if (doing === 'leave switched off')
     return {
       ...before,

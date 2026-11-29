@@ -200,6 +200,8 @@ export const notLoadedHere = (f: Facts): boolean =>
 export const piNotLoadedHere = (f: Facts): boolean =>
   f.session?.harness === 'pi' && f.addonHere === false && f.route?.connected === true && !f.route.listening && f.route.runtime !== 'incompatible'
 
+const OMP_RESTART = 'Restart Oh My Pi and reopen this conversation to load It’s add-on.'
+
 /**
  * Whether what the person does arrives by itself, by which way, and what to do, from what It
  * knows of the conversation. In a Codex conversation that is not held in a thread of T3 Code,
@@ -306,6 +308,7 @@ function arrivesAsIs(f: Facts): Arrives {
       `Nothing the person does on ${on} arrives here by itself yet: It’s add-on is not running in this Pi conversation, as happens when the conversation was already open when the add-on was installed. ${tell} From then on what they do arrives by itself. Until then, wait for it.`,
     )
   }
+  if (harness === 'omp' && f.addonHere === false) return not(`It’s add-on is not running in this Oh My Pi conversation. Tell the person: “${OMP_RESTART}”`)
   if (harness === 'claude-code' && f.addonHere === true)
     return unknown(
       `It’s add-on runs in this conversation, and It has not heard from it in the last few seconds: \`${itForAgent()} status\` says why, such as a proxy that keeps the add-on from reaching It.`,
@@ -357,6 +360,7 @@ export function setupLine(f: {
   if (f.session.harness === 'codex' && f.codexPending) return held ? T3_CODEX : heldNowhere(f.route, f.t3) ? CODEX_RESTART : CODEX_RESTART_OR_T3
   // Pi has no thread of T3 Code to take what the person does there another way
   if (f.session.harness === 'pi' && f.addonHere === false) return PI_RELOAD
+  if (f.session.harness === 'omp' && f.addonHere === false) return OMP_RESTART
   return undefined
 }
 

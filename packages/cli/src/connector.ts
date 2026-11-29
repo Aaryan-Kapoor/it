@@ -75,7 +75,7 @@ import {
 } from './lib'
 import { incompatible } from './login'
 import { opencodePlugins, opencodeRefusedAt, unchangedSince } from './opencode-refused'
-import { claudeFolder, profileEnvironment, profileOf, readProfile } from './profiles'
+import { claudeFolder, ompProfileFromLaunch, profileEnvironment, profileOf, readProfile } from './profiles'
 import { addonMarks, conversationFolder, conversationProfile, forgetAddonMark, noteConversation, publishedWithoutAddon } from './publish'
 import { alone, lockHeld } from './serve/backend'
 import * as service from './service'
@@ -700,6 +700,7 @@ export const OPEN_WITHOUT_ADDON =
  */
 export const PI_OPEN_WITHOUT_ADDON =
   'its conversation is open without It’s add-on, as when it was open before It was installed, so It did not start a second copy of it: type /reload in it, or open it again if you closed it, and what you did reaches it'
+const OMP_OPEN_WITHOUT_ADDON = 'its Oh My Pi conversation is open without It’s add-on. Restart Oh My Pi and reopen the conversation to receive what you did'
 /**
  * What the page says of why a conversation could not be reopened, where its app's last words
  * show that the app is signed out on this machine (`signedOut`): in It's words, and not the
@@ -711,8 +712,8 @@ export { CODEX_INTERRUPTED }
 /** What the page says after why a Pi conversation could not be reopened, where it has not loaded It's add-on either (`notLoadedToo`). */
 export const PI_NOT_LOADED =
   'Its conversation has not loaded It’s add-on either, as when it was open before It was installed: if it is still open, type /reload in it, and what you did reaches it'
-/** What a conversation of an app is told to have typed in it to load It's add-on, where it was open before the add-on was installed. */
-const reloadIn = (harness: string) => (harness === 'pi' ? '/reload' : '/reload-plugins')
+const OMP_NOT_LOADED = 'Its conversation has not loaded It’s add-on. Restart Oh My Pi and reopen the conversation to receive what you did'
+const reloadAdvice = (harness: string) => (harness === 'pi' ? 'type /reload in it' : harness === 'omp' ? 'restart Oh My Pi' : 'type /reload-plugins in it')
 /** How many held-back clicks one call tells It of, which takes no more (`delivery.holdBack`). */
 const HOLD_AT_ONCE = 50
 /** The longest a connector waits before it tries again to tell It why a click is held back. */
@@ -723,7 +724,7 @@ const DOOR_WAIT_MS = 2 * 60_000
 type TellWay = 'kept' | 'woken'
 /** Why a conversation could not be reopened, and then that it has not loaded It's add-on, together in what the backend keeps, in the words for its app. */
 export const notLoadedToo = (why: string, harness = 'claude-code'): string => {
-  const advice = harness === 'pi' ? PI_NOT_LOADED : NOT_LOADED
+  const advice = harness === 'pi' ? PI_NOT_LOADED : harness === 'omp' ? OMP_NOT_LOADED : NOT_LOADED
   const room = 300 - advice.length - 2
   return `${why.length > room ? `${why.slice(0, room - 1)}…` : why}. ${advice}`
 }
@@ -842,6 +843,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       (w) => waitedFor(w, click) && (now - w.seen < WAIT_MS || (now - (w.endedAt ?? w.seen) < WAIT_AGAIN_MS && !heardFrom(click))),
     )
   const held = new Map<string, Held>()
+  const unsavedOmpLaunches = new Map<string, object>()
+  const ompLaunchUnrecorded = 'Oh My Pi’s latest launch settings have not been recorded; open the conversation to receive its clicks'
   /** Handed to an agent, and not yet confirmed to It: confirmed again and again until it is. */
   const toConfirm = new Map<string, string>()
   const confirmed = new Set<string>()
@@ -2914,8 +2917,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     // With what the person's shell gives a program, where this is the background service: an
     // app that takes its key from there cannot be reopened without it
     await shellLearned()
-    const env = profileEnvironment(now.harness, conversationProfile(now) ?? conversationProfile(session), harnessEnv())
+    if (now.harness === 'omp' && unsavedOmpLaunches.has(key)) return ompLaunchUnrecorded
+    const profile = conversationProfile(now) ?? conversationProfile(session)
+    const env = profileEnvironment(now.harness, profile, harnessEnv())
     if (typeof env === 'string') return env
+    const ompFlags = now.harness === 'omp' ? readProfile('omp', profile)?.ompFlags : undefined
     // In the mode chosen for it under Machines, as far as this app here can be: for Codex, without
     // its reviewer where this Codex may not have one
     const codexVersion = found.find((h) => h.id === 'codex')?.version
@@ -2930,6 +2936,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           ? { start: windowsProgram(PROGRAM[now.harness] ?? now.harness, env.PATH ?? env.Path ?? '', existsSync, (f) => readFileSync(f, 'utf8')) }
           : {}),
         itHome: home(),
+        ...(now.harness === 'omp' ? { ompSessionFile: env.PI_SESSION_FILE, ompFlags } : {}),
         // The mode the conversation was last in, and where `it` is installed
         mode:
           now.harness === 'claude-code'
@@ -3285,37 +3292,38 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * by the mark alone, and only while the mark is newer than the last word from its add-on: one
    * that published without the add-on after its add-on was heard from, as where the add-on was
    * switched off and Pi reloaded, is open without it all the same. Its add-on heard from after
-   * the mark takes the mark away on the disk (`forgetPiMarks`), so a restart of the connector
+   * the mark takes the mark away on the disk (`forgetPollMarks`), so a restart of the connector
    * does not bring it back. Codex, OpenCode and Hermes are never taken to be: Codex says by its
    * own locks who has a conversation open, and Auto-wake waits for OpenCode and Hermes while any
    * of them with the add-on is heard from (`blocksWake`).
    */
   const unloaded = (session: { harness: string; id: string }, open: readonly OpenClaude[]): boolean => {
     const key = keyOf(session.harness, session.id)
-    if (session.harness === 'pi') {
-      const since = addonMarks('pi').get(session.id)
+    if (session.harness === 'pi' || session.harness === 'omp') {
+      const since = addonMarks(session.harness).get(session.id)
       return since !== undefined && ![key, follow(key)].some((k) => (sessions.get(k)?.seen ?? 0) > since)
     }
     const marked = publishedWithoutAddon(session) && ![key, follow(key)].some((k) => heardBefore.has(k) || sessions.has(k))
     return session.harness === 'claude-code' && (marked || notLoadedNow(open).some((c) => follow(keyOf(c.harness, c.sessionId)) === follow(key)))
   }
   /**
-   * The Pi conversations whose note is being taken away at this moment (`forgetPiMarks`), each
+   * The Pi and Oh My Pi conversations whose note is being taken away at this moment, each
    * with the time of the latest word from the add-on that came while it was: once the one under
    * way is over, the note is looked at again by that time, so that no word is passed over.
    */
-  const piForgetting = new Map<string, number | undefined>()
-  /** Takes away one Pi conversation's note, as of `heard`, and again as of any later word that came meanwhile. */
-  const forgetPiMark = (mark: string, heard: number) => {
-    if (piForgetting.has(mark)) {
-      piForgetting.set(mark, Math.max(piForgetting.get(mark) ?? 0, heard))
+  const forgettingPollMarks = new Map<string, number | undefined>()
+  /** Takes away a conversation's note, as of `heard`, and again as of any later word that came meanwhile. */
+  const forgetPollMark = (harness: string, id: string, heard: number) => {
+    const mark = keyOf(harness, id)
+    if (forgettingPollMarks.has(mark)) {
+      forgettingPollMarks.set(mark, Math.max(forgettingPollMarks.get(mark) ?? 0, heard))
       return
     }
-    piForgetting.set(mark, undefined)
-    void forgetAddonMark({ harness: 'pi', id: mark.slice(mark.indexOf(':') + 1) }, heard).finally(() => {
-      const later = piForgetting.get(mark)
-      piForgetting.delete(mark)
-      if (later !== undefined && !over) forgetPiMark(mark, later)
+    forgettingPollMarks.set(mark, undefined)
+    void forgetAddonMark({ harness, id }, heard).finally(() => {
+      const later = forgettingPollMarks.get(mark)
+      forgettingPollMarks.delete(mark)
+      if (later !== undefined && !over) forgetPollMark(harness, id, later)
     })
   }
   /**
@@ -3326,11 +3334,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * over: a page published while it listens (by an add-on of an earlier build, which does not
    * name its conversation for its commands) stops counting against it at the next.
    */
-  const forgetPiMarks = (key: string) => {
+  const forgetPollMarks = (harness: string, key: string) => {
     const now = Date.now()
-    for (const [id, at] of addonMarks('pi')) {
-      const mark = keyOf('pi', id)
-      if (at <= now && follow(mark) === follow(key)) forgetPiMark(mark, now)
+    for (const [id, at] of addonMarks(harness)) {
+      const mark = keyOf(harness, id)
+      if (at <= now && follow(mark) === follow(key)) forgetPollMark(harness, id, now)
     }
   }
   /**
@@ -3417,10 +3425,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
                 `a codex conversation (${short(keyOf(first.harness, first.id))}) is open and its last turn was interrupted, so Codex would keep a click in its queue until the next message there; its page says to send one`,
               )
             // Said in the log when the reopening was held back for it (`t3HoldsBack`)
-            else if (reason !== null && reason !== T3_CHECKING)
+            else if (reason === OPEN_WITHOUT_ADDON || reason === PI_OPEN_WITHOUT_ADDON || reason === OMP_OPEN_WITHOUT_ADDON)
               seldom(
                 `shut:${keyOf(first.harness, first.id)}`,
-                `${a(first.harness)} conversation (${short(keyOf(first.harness, first.id))}) is open without It’s add-on, so it is not reopened; its page says to type ${reloadIn(first.harness)} in it`,
+                `${a(first.harness)} conversation (${short(keyOf(first.harness, first.id))}) is open without It’s add-on, so it is not reopened; its page says to ${reloadAdvice(first.harness)}`,
               )
           },
           (err) => {
@@ -3470,21 +3478,32 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     }
   }
   /**
-   * Whether a click is kept from reopening its conversation, because the conversation is open
-   * without It's add-on (`unloaded`). Reopened, it would run as a second copy of the one the
+   * Whether a click is kept from reopening its conversation. If the conversation is open
+   * without It's add-on (`unloaded`), reopening would run a second copy of the one the
    * person has open, and in Pi its turn would fork the conversation's history from the one on
    * screen. The click waits instead, and reaches the conversation as soon as the person types
    * /reload-plugins in it, or /reload in Pi, which its page says for as long as it waits, as why
-   * it was not woken. One no longer kept from it has that taken away from its page.
+   * it was not woken. An unrestorable OMP launch waits for its open session too.
    */
   const keptShut = (click: Offered, open: readonly OpenClaude[]): boolean => {
-    if (!unloaded(click.session!, open)) {
-      // What T3 Code's word holds back is told, and taken away, by `t3HoldsBack` and the pass
-      if (click.heldBack !== undefined && click.heldBack !== T3_CHECKING) tellHeld(click, null)
-      return false
+    const session = click.session!
+    const harness = session.harness
+    if (unloaded(session, open)) {
+      tellHeld(click, harness === 'pi' ? PI_OPEN_WITHOUT_ADDON : harness === 'omp' ? OMP_OPEN_WITHOUT_ADDON : OPEN_WITHOUT_ADDON)
+      return true
     }
-    tellHeld(click, click.session!.harness === 'pi' ? PI_OPEN_WITHOUT_ADDON : OPEN_WITHOUT_ADDON)
-    return true
+    if (harness === 'omp') {
+      const key = follow(keyOf(harness, session.id))
+      const profile = conversationProfile({ harness, id: threadOf(key) }) ?? conversationProfile(session)
+      const restored = unsavedOmpLaunches.has(key) ? ompLaunchUnrecorded : profileEnvironment(harness, profile, harnessEnv())
+      if (typeof restored === 'string') {
+        tellHeld(click, restored)
+        return true
+      }
+    }
+    // What T3 Code's word holds back is told, and taken away, by `t3HoldsBack` and the pass
+    if (click.heldBack !== undefined && click.heldBack !== T3_CHECKING) tellHeld(click, null)
+    return false
   }
   /** Whether anybody was at the page for any click that is waiting for a click's conversation. One such, and the conversation is reopened as for a person, whatever else waits in front of it. */
   const someoneThere = (click: Offered, offered = inbox) =>
@@ -4552,7 +4571,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             `unconnected:${agentOf(harness)}`,
             `${a(agentOf(harness))} conversation asked for its clicks, and that app is not connected here; it is given none`,
           )
-        return [200, url.pathname === '/session' ? { ok: true } : { clicks: [] }]
+        return [200, url.pathname === '/session' ? { ok: !Object.hasOwn(body, 'ompLaunch') } : { clicks: [] }]
       }
       const runtime = body.addon === undefined ? undefined : heardAddon(harness, body.instance, body.addon)
       const blocked = body.addon !== undefined && runtime?.state !== 'active'
@@ -4568,7 +4587,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         readProfile(harness, body.profile) ??
         readProfile(harness, conversationProfile({ harness, id })) ??
         (previous ? readProfile(harness, conversationProfile(previous)) : undefined)
-      if (typeof body.folder === 'string' && body.folder.length <= 4096 && path.isAbsolute(body.folder))
+      if (harness === 'omp' && Object.hasOwn(body, 'ompLaunch')) {
+        if (typeof body.folder !== 'string' || body.folder.length > 4096 || body.folder.includes('\0') || !path.isAbsolute(body.folder))
+          return [400, { error: 'give the Oh My Pi project folder' }]
+        const launch = ompProfileFromLaunch(id, body.ompLaunch)
+        unsavedOmpLaunches.set(key, launch)
+        if (!(await noteConversation({ harness, id }, body.folder, launch, true))) return [503, { error: 'the Oh My Pi launch could not be recorded' }]
+        if (unsavedOmpLaunches.get(key) === launch) unsavedOmpLaunches.delete(key)
+      } else if (typeof body.folder === 'string' && body.folder.length <= 4096 && path.isAbsolute(body.folder))
         void noteConversation({ harness, id }, body.folder, profile ?? null)
       else if (previous && !conversationProfile({ harness, id })) {
         const folder = conversationFolder(previous)
@@ -4632,7 +4658,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (typeof body.turn === 'boolean') turnsSaid.set(key, { on: body.turn, at: Date.now() })
       if (typeof body.busy === 'boolean' || typeof body.turn === 'boolean') turnSeen(key)
       if (isNew && (harness === 'codex' || harness === 'claude-code')) noteHeard(key)
-      if (harness === 'pi') forgetPiMarks(key)
+      if (harness === 'pi' || harness === 'omp') forgetPollMarks(harness, key)
       // A conversation that had not loaded the add-on and is heard from now has: the site is told at once
       if (isNew && harness === 'claude-code') void reportNotLoaded()
       // The harness as It knows it, and never as whoever asked spelled it

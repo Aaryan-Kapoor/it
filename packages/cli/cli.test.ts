@@ -1207,6 +1207,18 @@ describe('which conversation a command is run in', () => {
     expect(currentSession({ IT_HARNESS: 'pi' }, never)).toBeUndefined()
   })
 
+  test('Pi and Oh My Pi route the shared session variable to the nearest app', () => {
+    const omp = { OMPCODE: '1', PI_SESSION_ID: 'inner', IT_OMP_SESSION: 'inner', IT_PI_SESSION: 'outer' }
+    const pi = { OMPCODE: '1', PI_SESSION_ID: 'inner', IT_OMP_SESSION: 'outer', IT_PI_SESSION: 'inner' }
+    expect(currentSession(omp, () => ['omp', 'pi'])).toEqual({ harness: 'omp', id: 'inner' })
+    expect(currentSession(pi, () => ['pi', 'omp'])).toEqual({ harness: 'pi', id: 'inner' })
+    expect(currentSession(omp, unseen)).toEqual({ harness: 'omp', id: 'inner' })
+    expect(currentSession(pi, unseen)).toEqual({ harness: 'pi', id: 'inner' })
+    const claude = { CLAUDE_CODE_SESSION_ID: 'claude', IT_HARNESS: 'claude-code', IT_SESSION: 'claude' }
+    expect(currentSession({ ...omp, ...claude }, () => ['omp', 'claude-code'])).toEqual({ harness: 'omp', id: 'inner' })
+    expect(currentSession({ ...omp, ...claude }, () => ['claude-code', 'omp'])).toEqual({ harness: 'claude-code', id: 'claude' })
+  })
+
   // What each app leaves in the environment of the commands its agent runs. Claude Code is
   // there twice: with It's add-on, which notes the conversation as a pair, and without it.
   const marks: Record<string, { app: string; env: (id: string) => Record<string, string> }> = {
@@ -2331,6 +2343,7 @@ describe('add-ons carried by the CLI', () => {
     const at: Record<string, string> = {
       'claude-code': 'it-bridge/LICENSE.md',
       pi: 'LICENSE.md',
+      omp: 'it-omp/LICENSE.md',
       openclaw: 'LICENSE.md',
       hermes: 'it-bridge/LICENSE.md',
     }
@@ -2351,7 +2364,7 @@ describe('add-ons carried by the CLI', () => {
     // And every file of ours that a harness runs says so in its first lines, OpenCode's one file included
     for (const [id, addon] of Object.entries(ADDONS))
       for (const [name, text] of Object.entries(addon.files))
-        if (/\.(js|py)$/.test(name))
+        if (/\.(m?js|py)$/.test(name))
           expect(text.split('\n').slice(0, 2).join(' '), `${id}/${name}`).toMatch(/Copyright \(c\) 2026 Aaryan Kapoor\. .*It License 1\.1\..*LICENSE\.md/)
   })
   test('a package.json names the license, in every package', () => {
