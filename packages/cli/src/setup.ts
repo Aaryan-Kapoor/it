@@ -1445,7 +1445,7 @@ async function opencodeConfig(): Promise<string> {
   return said && path.isAbsolute(said) ? said : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'opencode')
 }
 
-function readOmpEnv(file: string): Record<string, string> {
+function readOmpEnv(file: string): NodeJS.ProcessEnv {
   try {
     if (statSync(file, { throwIfNoEntry: false })?.isFile()) return parseEnv(readFileSync(file, 'utf8'))
   } catch {
@@ -1461,17 +1461,25 @@ function ompTarget(): { dir: string; profile: string; env: NodeJS.ProcessEnv } |
   if (!validOmpProfile(profile)) return 'Oh My Pi’s profile name is not valid. Check OMP_PROFILE and PI_PROFILE.'
   const cwd = process.cwd()
   const project = readOmpEnv(path.join(cwd, '.env'))
-  if (!env.OMP_PROFILE) {
-    // Bun source runs load project dotenv before selecting a profile; release binaries do not.
-    // Do not guess which profile is active when those two startup modes could disagree.
+  const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
+  const missing = [
+    !env[homeKey] && homeKey,
+    !env.PI_CONFIG_DIR && 'PI_CONFIG_DIR',
+    profile === 'default' && !env.PI_CODING_AGENT_DIR && 'PI_CODING_AGENT_DIR',
+  ].filter((key): key is string => Boolean(key))
+  if (!env.OMP_PROFILE || missing.length) {
+    // Bun source runs load project dotenv before selecting a profile and config root;
+    // release binaries load only .env later. Don't guess a destination if they could differ.
     const mode = `.env.${env.NODE_ENV || 'development'}`
-    for (const values of [project, ...[mode, '.env.local', `${mode}.local`].map((name) => readOmpEnv(path.join(cwd, name)))]) {
+    for (const name of ['.env', mode, '.env.local', `${mode}.local`]) {
+      const values = name === '.env' ? project : readOmpEnv(path.join(cwd, name))
       const candidate = values.OMP_PROFILE ?? (env.PI_PROFILE ? undefined : values.PI_PROFILE)
-      if (candidate !== undefined && (candidate.trim() || 'default') !== profile)
+      if (!env.OMP_PROFILE && candidate !== undefined && (candidate.trim() || 'default') !== profile)
         return 'A project .env file can change the Oh My Pi profile. Set OMP_PROFILE explicitly, then run setup again.'
+      const key = missing.find((key) => values[key] !== undefined)
+      if (key) return `A project .env file can change the Oh My Pi settings folder. Set ${key} explicitly, then run setup again.`
     }
   }
-  const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
   const home = env[homeKey] || os.homedir()
   const config = env.PI_CONFIG_DIR || '.omp'
   const root = path.join(home, config, ...(profile === 'default' ? [] : ['profiles', profile]))

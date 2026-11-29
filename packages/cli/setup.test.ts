@@ -594,6 +594,27 @@ test('Oh My Pi requires an explicit profile when project dotenv can select a dif
   expect(existsSync(extension)).toBe(true)
 })
 
+test.each([
+  { file: '.env.local', key: 'PI_CONFIG_DIR' },
+  { file: '.env.production', key: 'PI_CONFIG_DIR' },
+  { file: '.env.local', key: process.platform === 'win32' ? 'USERPROFILE' : 'HOME' },
+])('Oh My Pi requires an explicit $key when $file can change the settings folder', async ({ file, key }) => {
+  const extension = ompAt()
+  const project = path.join(person, 'project')
+  put(path.join(project, file), `${key}="${path.join(person, 'elsewhere')}"\n`)
+  vi.spyOn(process, 'cwd').mockReturnValue(project)
+  vi.stubEnv('NODE_ENV', 'production')
+  vi.stubEnv(key, undefined)
+
+  expect(await connect('omp', () => {})).toMatchObject({ addon: 'error', detail: expect.stringContaining(`Set ${key} explicitly`) })
+  expect(commands('omp')).toEqual(['--version'])
+  expect(existsSync(extension)).toBe(false)
+
+  vi.stubEnv(key, key === 'PI_CONFIG_DIR' ? '.omp' : person)
+  expect(await connect('omp', () => {})).toMatchObject({ addon: 'connected' })
+  expect(existsSync(extension)).toBe(true)
+})
+
 test('Oh My Pi refuses to create a missing agent path that could differ from Pi’s only by case', async () => {
   const extension = ompAt()
   vi.stubEnv('PI_CODING_AGENT_DIR', path.join(person, '.omp', 'profiles', 'WORK', 'agent'))
