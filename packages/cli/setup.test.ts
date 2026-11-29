@@ -418,6 +418,55 @@ test('a discovery pass shares plugin answers and a later pass observes installat
   await oneLook('not_connected')
 })
 
+const OMP_CONFIG_LIST = 'omp config list --scope global --json'
+function ompAt(dir: string) {
+  vi.stubEnv('IT_HARNESSES', 'omp')
+  mkdirSync(dir)
+  replies.set('omp --version', '19.2.1')
+  replies.set('omp config path', dir)
+  replies.set(OMP_CONFIG_LIST, '{}')
+  return path.join(dir, 'extensions/it-omp.js')
+}
+
+test.each(['current', 'recorded'])('Oh My Pi refuses a shared agent directory from a %s Pi tilde path', async (source) => {
+  const extension = ompAt(path.join(person, 'shared-agent'))
+  if (source === 'current') vi.stubEnv('PI_CODING_AGENT_DIR', '~/shared-agent')
+  else put(stampFile('pi'), JSON.stringify({ installs: [{ version: 'test', at: 1, env: { PI_CODING_AGENT_DIR: '~/shared-agent' } }] }))
+
+  expect(await connect('omp', () => {})).toMatchObject({
+    addon: 'error',
+    detail: 'Oh My Pi uses the same agent directory as Pi. Choose a separate Oh My Pi profile before connecting its add-on.',
+  })
+  expect(existsSync(extension)).toBe(false)
+})
+
+test('Oh My Pi reports a connection only when its configuration confirms the add-on is on', async () => {
+  const extension = ompAt(path.join(person, 'omp-agent'))
+  expect(await connect('omp', () => {})).toMatchObject({ addon: 'connected' })
+  const installed = read(extension)
+
+  replies.set(OMP_CONFIG_LIST, '{"disabledExtensions":{"value":["extension-module:another"]}}')
+  expect(await statusOf('omp')).toMatchObject({ addon: 'connected' })
+  replies.set(OMP_CONFIG_LIST, '{"disabledExtensions":{"value":["extension-module:it-omp"]}}')
+  expect(await statusOf('omp')).toMatchObject({ addon: 'disabled', detail: expect.stringContaining('/extensions') })
+
+  failing.push(OMP_CONFIG_LIST)
+  expect(await statusOf('omp')).toMatchObject({ addon: 'not_connected' })
+  const retried = await connect('omp', () => {})
+  expect(retried.addon).toBe('not_connected')
+  expect(retried.detail ?? '').not.toMatch(/switched off/i)
+  expect(read(extension)).toBe(installed)
+  failing.pop()
+
+  for (const invalid of ['{', '[]', 'null', 'true', '{"disabledExtensions":{"value":"not-a-list"}}', '{"disabledExtensions":{"value":[1]}}']) {
+    replies.set(OMP_CONFIG_LIST, invalid)
+    expect(await statusOf('omp'), invalid).toMatchObject({ addon: 'not_connected' })
+    expect(read(extension)).toBe(installed)
+  }
+  replies.set(OMP_CONFIG_LIST, '{}')
+  expect(await statusOf('omp')).toMatchObject({ addon: 'connected' })
+})
+
 describe('an add-on whose files It copies into an app’s folder', () => {
   test.each(
     ['file', 'directory'].flatMap((kind) =>

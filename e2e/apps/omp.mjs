@@ -348,7 +348,11 @@ try {
   if (serve && serve.exitCode === null && serve.signalCode === null) {
     serve.kill('SIGTERM')
     const bounded = pause(5000, false, { ref: false })
-    if ((await Promise.race([serveExit.then(() => true), bounded])) === false) failure ??= new Error('The isolated service did not stop')
+    if ((await Promise.race([serveExit.then(() => true), bounded])) === false) {
+      failure ??= new Error('The isolated service did not stop')
+      serve.kill('SIGKILL')
+      await serveExit
+    }
   }
   await Promise.all([browser?.close(), model?.close()])
   if (!serve || serve.exitCode !== null || serve.signalCode !== null) rmSync(root, { recursive: true, force: true })

@@ -1435,19 +1435,28 @@ async function ompConfig(): Promise<string> {
   return r.out
 }
 
-async function ompDisabled(): Promise<boolean> {
+async function ompDisabled(): Promise<boolean | undefined> {
   const result = await run('omp', ['config', 'list', '--scope', 'global', '--json'], 15_000)
-  const parsed = result.ok ? (parseJson(result.out) as { disabledExtensions?: { value?: unknown } } | null) : null
-  const disabled = parsed?.disabledExtensions?.value
-  return Array.isArray(disabled) && disabled.includes('extension-module:it-omp')
+  if (!result.ok) return undefined
+  const parsed = parseJson(result.out)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
+  if (!('disabledExtensions' in parsed) || !Object.hasOwn(parsed, 'disabledExtensions')) return false
+  const entry = parsed.disabledExtensions
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry) || !('value' in entry)) return undefined
+  const { value } = entry
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string')) return undefined
+  return value.includes('extension-module:it-omp')
 }
 
 /** A shared global extension directory would install the OMP extension and skill into Pi. */
 function overlapsPi(dir: string): boolean {
+  function canonical(said: string): string {
+    return real(said.replace(/^~(?=$|[\\/])/, () => os.homedir()))
+  }
   const current = harnessEnv().PI_CODING_AGENT_DIR
   const knownPi = [path.join(os.homedir(), '.pi', 'agent'), current, ...installations('pi').map((i) => i.env?.PI_CODING_AGENT_DIR)]
-  const chosen = real(dir) ?? dir
-  return knownPi.some((pi) => pi && path.relative(chosen, real(pi) ?? pi) === '')
+  const chosen = canonical(dir)
+  return knownPi.some((pi) => pi && path.relative(chosen, canonical(pi)) === '')
 }
 
 /** What has to be said about an add-on whose files this program copies into a harness's folder itself. */
@@ -1796,8 +1805,8 @@ Object.assign(ADAPTERS, {
     goes: (rel) => rel,
     main: 'extensions/it-omp.js',
     own: ['it-omp', 'skills/it'],
-    on: async () => !(await ompDisabled()),
-    off: ompDisabled,
+    on: async () => (await ompDisabled()) === false,
+    off: async () => (await ompDisabled()) === true,
   }),
   // OpenClaw installs a plugin from a folder with its own command. A running gateway applies
   // the change by itself; one that is stopped picks it up when it next starts.
@@ -2427,7 +2436,7 @@ export async function connect(
     newer = true
     return before
   }
-  if (doing === 'leave switched off' && before.addon === 'disabled') return before
+  if (doing === 'leave switched off' && (before.addon === 'disabled' || id === 'omp')) return before
   if (doing === 'leave switched off')
     return {
       ...before,

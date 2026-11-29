@@ -60,13 +60,43 @@ function isOmpSession(file: string, session: string): boolean {
     if (!statSync(file).isFile()) return false
     const descriptor = openSync(file, 'r')
     try {
-      const bytes = Buffer.alloc(8192)
-      const text = bytes.toString('utf8', 0, readSync(descriptor, bytes, 0, bytes.length, 0))
-      const [first, second] = text.trimStart().split('\n', 2)
-      const leading = JSON.parse(first ?? '')
-      // Recent OMP versions put a fixed-width title record before the session header.
-      const header = leading?.type === 'title' && leading.v === 1 ? JSON.parse(second ?? '') : leading
-      return header?.type === 'session' && header.id === session
+      const chunk = 8192
+      const limit = 1024 * 1024 // OMP's prefix cap, including the optional title.
+      let bytes = Buffer.allocUnsafe(chunk)
+      let used = 0
+      let start = 0
+      let scanned = 0
+      let eof = false
+      let titled = false
+      for (;;) {
+        while (scanned < used && bytes[scanned] !== 0x0a) scanned++
+        if (scanned < used || eof) {
+          if (start === used) return false
+          const text = bytes.toString('utf8', start, scanned)
+          start = scanned < used ? ++scanned : scanned
+          const line = titled ? text : text.trimStart()
+          if (!line && !titled) continue
+          const record = JSON.parse(line)
+          if (!titled && record?.type === 'title' && record.v === 1) {
+            titled = true
+            continue
+          }
+          return record?.type === 'session' && record.id === session
+        }
+        if (used === limit) {
+          if (fstatSync(descriptor).size !== used) return false
+          eof = true
+          continue
+        }
+        if (used === bytes.length) {
+          const grown = Buffer.allocUnsafe(Math.min(bytes.length * 2, limit))
+          bytes.copy(grown, 0, 0, used)
+          bytes = grown
+        }
+        const read = readSync(descriptor, bytes, used, Math.min(chunk, bytes.length - used), used)
+        used += read
+        eof = read === 0
+      }
     } finally {
       closeSync(descriptor)
     }

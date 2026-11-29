@@ -15,37 +15,89 @@ const folder = () => {
   return dir
 }
 
-test.each(['', '{"type":"title","v":1,"title":"","updatedAt":"","pad":" "}\n'])(
-  'Oh My Pi resumes an exact transcript in its recorded profile (title slot %j)',
-  (title) => {
-    const config = folder()
-    mkdirSync(path.join(config, 'profiles', 'work.dev', 'agent'), { recursive: true })
-    const id = '01a21eea-4d9e-7701-b8bb-2c104f932d58'
-    const transcript = path.join(folder(), 'saved.jsonl')
-    writeFileSync(transcript, `${title}${JSON.stringify({ type: 'session', id })}\n`)
-    const configSelector = path.relative(os.homedir(), config)
-    const flags = ['--no-rules', '--no-context-files'] as const
-    const profile = profileOf('omp', {
-      OMP_PROFILE: 'work.dev',
-      PI_CONFIG_DIR: configSelector,
-      PI_SESSION_FILE: transcript,
-      PI_SESSION_ID: id,
-      IT_OMP_SESSION: id,
-      IT_OMP_RESUME_FLAGS: JSON.stringify(flags),
-    })
-    expect(profile?.ompFlags).toEqual(flags)
-    expect(profileEnvironment('omp', profile, { OMP_PROFILE: 'default', PI_PROFILE: 'another' })).toEqual({
-      OMP_PROFILE: 'work.dev',
-      PI_CONFIG_DIR: configSelector,
-      PI_SESSION_FILE: transcript,
-    })
-    const launch = { itHome: config, ompSessionFile: transcript, ompFlags: readProfile('omp', profile)?.ompFlags }
-    expect(carrying('omp', id, 'a click', launch)).toEqual({ app: 'Oh My Pi', argv: ['omp', '--print', ...flags, '--resume', transcript], input: 'a click' })
-    expect(carrying('omp', '01a21eea-4d9e-7701-b8bb-2c104f932d59', 'a click', launch)).toMatch(/another session/)
-    rmSync(transcript)
-    expect(profileEnvironment('omp', profile, {})).toMatch(/profile is gone/)
-  },
-)
+const OMP_SESSION_ID = '01a21eea-4d9e-7701-b8bb-2c104f932d58'
+const OMP_TITLE = '{"type":"title","v":1,"title":"","updatedAt":"","pad":" "}\n'
+
+test.each(['', OMP_TITLE])('Oh My Pi resumes an exact transcript in its recorded profile (title slot %j)', (title) => {
+  const config = folder()
+  mkdirSync(path.join(config, 'profiles', 'work.dev', 'agent'), { recursive: true })
+  const id = OMP_SESSION_ID
+  const transcript = path.join(folder(), 'saved.jsonl')
+  writeFileSync(transcript, `${title}${JSON.stringify({ type: 'session', id })}\n`)
+  const configSelector = path.relative(os.homedir(), config)
+  const flags = ['--no-rules', '--no-context-files'] as const
+  const profile = profileOf('omp', {
+    OMP_PROFILE: 'work.dev',
+    PI_CONFIG_DIR: configSelector,
+    PI_SESSION_FILE: transcript,
+    PI_SESSION_ID: id,
+    IT_OMP_SESSION: id,
+    IT_OMP_RESUME_FLAGS: JSON.stringify(flags),
+  })
+  expect(profile?.ompFlags).toEqual(flags)
+  expect(profileEnvironment('omp', profile, { OMP_PROFILE: 'default', PI_PROFILE: 'another' })).toEqual({
+    OMP_PROFILE: 'work.dev',
+    PI_CONFIG_DIR: configSelector,
+    PI_SESSION_FILE: transcript,
+  })
+  const launch = { itHome: config, ompSessionFile: transcript, ompFlags: readProfile('omp', profile)?.ompFlags }
+  expect(carrying('omp', id, 'a click', launch)).toEqual({ app: 'Oh My Pi', argv: ['omp', '--print', ...flags, '--resume', transcript], input: 'a click' })
+  expect(carrying('omp', '01a21eea-4d9e-7701-b8bb-2c104f932d59', 'a click', launch)).toMatch(/another session/)
+  rmSync(transcript)
+  expect(profileEnvironment('omp', profile, {})).toMatch(/profile is gone/)
+})
+
+function ompHeader(cwd: string, directories: number) {
+  return JSON.stringify({
+    type: 'session',
+    id: OMP_SESSION_ID,
+    timestamp: '2026-01-01T00:00:00.000Z',
+    cwd,
+    additionalDirectories: Array.from({ length: directories }, (_, i) => path.join(cwd, `${i}-${'é'.repeat(110)}`)),
+  })
+}
+
+test.each([
+  { layout: 'plain', prefix: '', end: '\n' },
+  { layout: 'title-prefixed without a final newline', prefix: OMP_TITLE, end: '' },
+])('Oh My Pi resumes a large $layout transcript header', ({ prefix, end }) => {
+  const cwd = folder()
+  const transcript = path.join(cwd, 'saved.jsonl')
+  const header = ompHeader(cwd, 40)
+  expect(Buffer.byteLength(header)).toBeGreaterThan(8192)
+  writeFileSync(transcript, `${prefix}${header}${end}`)
+
+  expect(carrying('omp', OMP_SESSION_ID, 'a click', { itHome: cwd, ompSessionFile: transcript, ompFlags: [] })).toEqual({
+    app: 'Oh My Pi',
+    argv: ['omp', '--print', '--resume', transcript],
+    input: 'a click',
+  })
+})
+
+test('Oh My Pi refuses a transcript header above its prefix cap', () => {
+  const cwd = folder()
+  const transcript = path.join(cwd, 'saved.jsonl')
+  const header = ompHeader(cwd, 6000)
+  expect(Buffer.byteLength(header)).toBeGreaterThan(1024 * 1024)
+  writeFileSync(transcript, `${header}\n`)
+
+  expect(carrying('omp', OMP_SESSION_ID, 'a click', { itHome: cwd, ompSessionFile: transcript, ompFlags: [] })).toBe(
+    'its recorded Oh My Pi transcript is missing or belongs to another session',
+  )
+})
+
+test('Oh My Pi accepts an unterminated header at the prefix cap only at EOF', () => {
+  const cwd = folder()
+  const transcript = path.join(cwd, 'saved.jsonl')
+  const header = ompHeader(cwd, 40)
+  const prefix = `${header}${' '.repeat(1024 * 1024 - Buffer.byteLength(header))}`
+  const launch = { itHome: cwd, ompSessionFile: transcript, ompFlags: [] }
+  writeFileSync(transcript, prefix)
+  expect(carrying('omp', OMP_SESSION_ID, 'a click', launch)).toMatchObject({ argv: ['omp', '--print', '--resume', transcript] })
+
+  writeFileSync(transcript, `${prefix}\n`)
+  expect(carrying('omp', OMP_SESSION_ID, 'a click', launch)).toBe('its recorded Oh My Pi transcript is missing or belongs to another session')
+})
 
 test('Oh My Pi requires a matching, allowlisted snapshot of the launch options', () => {
   expect(profileEnvironment('omp', undefined, { OMP_PROFILE: 'other' })).toMatch(/not recorded/)
