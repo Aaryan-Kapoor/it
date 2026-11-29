@@ -1452,15 +1452,14 @@ async function ompDisabled(): Promise<boolean | undefined> {
 /** A shared global extension directory would install the OMP extension and skill into Pi. */
 function piOverlap(dir: string): 'shared' | 'unresolved' | undefined {
   function canonical(said: string): string | undefined {
-    const expanded = said.replace(/^~(?=$|[\\/])/, () => os.homedir())
-    const windows = process.platform === 'win32'
-    const absolute = windows ? path.resolve(expanded) : path.isAbsolute(expanded) ? expanded : `${process.cwd()}/${expanded}`
+    // Pi joins its configured directory with the paths it loads, normalizing '..'.
+    const absolute = path.resolve(said.replace(/^~(?=$|[\\/])/, () => os.homedir()))
     try {
       return realpathSync.native(absolute)
     } catch {
       // Missing directories still have a destination if their links can be followed.
     }
-    const separators = windows ? /[\\/]+/ : /\/+/
+    const separators = process.platform === 'win32' ? /[\\/]+/ : /\/+/
     let physical = path.parse(absolute).root
     const pending = absolute.slice(physical.length).split(separators).reverse()
     let links = 0

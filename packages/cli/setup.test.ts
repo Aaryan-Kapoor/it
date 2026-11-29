@@ -454,6 +454,30 @@ test.each(['OMP', 'Pi'])('Oh My Pi refuses a missing shared directory when %s us
   expect(existsSync(path.join(parent, relative))).toBe(false)
 })
 
+test('Oh My Pi compares Pi’s tilde path after Pi normalizes parent segments', async () => {
+  const target = path.join(person, 'profiles', 'work')
+  mkdirSync(target, { recursive: true })
+  symlinkSync(target, path.join(person, 'pi-alias'), 'junction')
+  vi.stubEnv('PI_CODING_AGENT_DIR', '~/pi-alias/../agent')
+  const extension = ompAt(path.join(person, 'agent'))
+
+  expect(await connect('omp', () => {})).toMatchObject({ addon: 'error', detail: expect.stringContaining('same agent directory as Pi') })
+  expect(existsSync(extension)).toBe(false)
+})
+
+test.skipIf(process.platform === 'win32')('Oh My Pi follows links before applying parent segments in symlink targets', async () => {
+  const profiles = path.join(person, 'profiles')
+  const work = path.join(profiles, 'work')
+  mkdirSync(work, { recursive: true })
+  symlinkSync(work, path.join(person, 'hop'), 'dir')
+  symlinkSync('hop/../missing', path.join(person, 'pi-alias'), 'dir')
+  vi.stubEnv('PI_CODING_AGENT_DIR', '~/pi-alias/agent')
+  const extension = ompAt(path.join(profiles, 'missing', 'agent'))
+
+  expect(await connect('omp', () => {})).toMatchObject({ addon: 'error', detail: expect.stringContaining('same agent directory as Pi') })
+  expect(existsSync(extension)).toBe(false)
+})
+
 test.each(['shared', 'separate'])('Oh My Pi checks a %s agent directory through a dangling Pi symlink', async (profile) => {
   const target = path.join(person, 'profiles', 'work')
   const alias = path.join(person, 'pi-alias')
