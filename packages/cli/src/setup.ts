@@ -2151,12 +2151,13 @@ const installationFolders = (id: Harness, i: Installation) => {
   // An empty saved environment means the default profile. No saved environment means its place is unknown.
   const state = id === 'openclaw' && i.env ? (env.OPENCLAW_STATE_DIR ?? path.join(env.OPENCLAW_HOME ?? os.homedir(), '.openclaw')) : undefined
   return [
-    ...Object.entries(env)
-      .filter(([key]) => !OPENCLAW_VARS.includes(key as (typeof OPENCLAW_VARS)[number]))
-      .map(([, folder]) => folder),
-    ...(state ? [state] : []),
-    ...(i.dir ? [i.dir] : []),
-  ].map((folder) => reached(path.resolve(folder.replace(/^~(?=$|[\\/])/, os.homedir()))))
+    ...Object.entries(env).filter(([key]) => !OPENCLAW_VARS.includes(key as (typeof OPENCLAW_VARS)[number])),
+    ...(state ? [['', state] as const] : []),
+    ...(i.dir ? [['', i.dir] as const] : []),
+  ].map(([key, folder]) => {
+    const local = key === 'PI_CODING_AGENT_DIR' ? piAgentPath(folder) : folder.replace(/^~(?=$|[\\/])/, () => os.homedir())
+    return local === undefined ? 'closed' : reached(path.resolve(local))
+  })
 }
 
 /** Whether every folder an installation was made in is seen to be gone, and the add-on with it. One that cannot be looked at is not known to be. */

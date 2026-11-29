@@ -1962,6 +1962,18 @@ describe('where an add-on was installed', () => {
     expect([...kept.pi!.get(first)!.packages!]).toEqual([])
   })
 
+  test('Pi removes its registration from a still-existing agent directory recorded as a file URL', async () => {
+    const first = path.join(tmp, 'Pi profile #1')
+    vi.stubEnv('PI_CODING_AGENT_DIR', pathToFileURL(first).href)
+    expect(await connect('pi', () => {})).toMatchObject({ addon: 'connected' })
+    const packages = kept.pi!.get(first)!.packages!
+    expect([...packages]).toEqual([path.join(process.env.IT_HOME!, 'addons', 'pi')])
+
+    vi.stubEnv('PI_CODING_AGENT_DIR', path.join(tmp, 'other'))
+    expect(await disconnect('pi', () => {})).toBe(true)
+    expect([...packages]).toEqual([])
+  })
+
   test.each([
     ['claude-code', 'claude', 'unknown'],
     ['claude-code', 'claude', 'present'],
