@@ -30,6 +30,7 @@ import {
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseEnv } from 'node:util'
 import { CODEX_MIN_VERSION, HARNESSES, type Harness, newer as newerVersion, parseJson } from '@it/protocol'
 import type { AddonRuntime } from './addon-runtime'
 import { ADDONS, LICENSE } from './addons.generated'
@@ -38,6 +39,7 @@ import { claudeDefaultFolder } from './claude-open'
 import { CODEX_RULES, CODEX_RULES_REL, codexConfig, codexRulesWarning } from './codex-settings'
 import { harnessEnv, home, inHome, Problem, readJson, rename, VERSION, writePrivate } from './lib'
 import { checkHardLinks, keepOriginal, putAbsent, removeOriginal, removeOwnOriginals, restoreAbsent, withoutFileWait } from './preserve'
+import { validOmpProfile } from './profiles'
 import { alone as oneAtATime } from './serve/backend'
 
 /**
@@ -1443,15 +1445,62 @@ async function opencodeConfig(): Promise<string> {
   return said && path.isAbsolute(said) ? said : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'opencode')
 }
 
-/** Oh My Pi resolves profiles and XDG locations itself. Use the directory it reports. */
-async function ompConfig(): Promise<string> {
-  const r = await run('omp', ['config', 'path'], 15_000)
-  if (!r.ok || !path.isAbsolute(r.out) || /[\r\n\0]/.test(r.out)) throw new Error('Oh My Pi did not report its settings folder.')
-  return r.out
+/** Resolve OMP's agent directory without a config command: even `config path` can migrate settings.json. */
+function ompTarget(): { dir: string; profile: string; env: NodeJS.ProcessEnv } | undefined {
+  const env = harnessEnv()
+  const profile = (env.OMP_PROFILE ?? env.PI_PROFILE ?? '').trim() || 'default'
+  if (!validOmpProfile(profile)) return undefined
+  const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
+  const home = env[homeKey] || os.homedir()
+  const config = env.PI_CONFIG_DIR || '.omp'
+  const root = path.join(home, config, ...(profile === 'default' ? [] : ['profiles', profile]))
+  const legacy = env.PI_PROFILE?.trim()
+  let override = profile === 'default' ? env.PI_CODING_AGENT_DIR : undefined
+  if (validOmpProfile(legacy) && legacy !== 'default' && override === path.join(home, config, 'profiles', legacy, 'agent')) override = undefined
+  const agent = override ? path.resolve(override) : path.join(root, 'agent')
+
+  // OMP loads these files after selecting the profile. Nonempty inherited values win;
+  // within a file an OMP_ setting also supplies its PI_ alias.
+  let configName = env.PI_CONFIG_DIR
+  let finalHome = env[homeKey]
+  let fileProfile: string | undefined
+  for (const base of new Set([process.cwd(), agent, root, home])) {
+    if (configName && finalHome && profile !== 'default') break
+    const file = path.join(base, '.env')
+    try {
+      if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue
+      const values = parseEnv(readFileSync(file, 'utf8'))
+      configName ||= values.OMP_CONFIG_DIR ?? values.PI_CONFIG_DIR
+      finalHome ||= values[homeKey]
+      if (profile === 'default') {
+        override ||= values.OMP_CODING_AGENT_DIR ?? values.PI_CODING_AGENT_DIR
+        fileProfile ||= values.OMP_PROFILE ?? values.PI_PROFILE
+      }
+    } catch {
+      // OMP also ignores .env files it cannot read.
+    }
+  }
+  configName ||= '.omp'
+  finalHome ||= home
+  if (!path.isAbsolute(finalHome)) return undefined
+  const base = path.join(finalHome, configName)
+  const derived = path.join(base, ...(profile === 'default' ? [] : ['profiles', profile]), 'agent')
+  const savedProfile = fileProfile?.trim()
+  if (validOmpProfile(savedProfile) && savedProfile !== 'default' && override === path.join(base, 'profiles', savedProfile, 'agent')) override = undefined
+  const dir = override ? path.resolve(override) : derived
+  if (/[\r\n\0]/.test(dir)) return undefined
+  return {
+    dir,
+    profile,
+    // Pin the same location for the later settings query, even if a .env file changes.
+    env: { ...env, [homeKey]: finalHome, PI_CONFIG_DIR: configName, OMP_PROFILE: profile, PI_PROFILE: profile, PI_CODING_AGENT_DIR: dir },
+  }
 }
 
-async function ompDisabled(): Promise<boolean | undefined> {
-  const result = await run('omp', ['config', 'list', '--scope', 'global', '--json'], 15_000)
+async function ompDisabled(at: Place): Promise<boolean | undefined> {
+  const target = ompTarget()
+  if (!target || target.dir !== at.dir || piOverlap(target.dir)) return undefined
+  const result = await run('omp', ['--profile', target.profile, 'config', 'list', '--scope', 'global', '--json'], 15_000, target.env)
   if (!result.ok) return undefined
   const parsed = parseJson(result.out)
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
@@ -1862,12 +1911,16 @@ Object.assign(ADAPTERS, {
   }),
   omp: copied('omp', {
     profile: [],
-    folder: ompConfig,
+    folder: async () => {
+      const target = ompTarget()
+      if (!target) throw new Error('It could not find Oh My Pi’s settings folder. Check its profile and try again.')
+      return target.dir
+    },
     goes: (rel) => rel,
     main: 'extensions/it-omp.js',
     own: ['it-omp', 'skills/it'],
-    on: async () => (await ompDisabled()) === false,
-    off: async () => (await ompDisabled()) === true,
+    on: async (at) => (await ompDisabled(at)) === false,
+    off: async (at) => (await ompDisabled(at)) === true,
   }),
   // OpenClaw installs a plugin from a folder with its own command. A running gateway applies
   // the change by itself; one that is stopped picks it up when it next starts.

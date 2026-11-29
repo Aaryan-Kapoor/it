@@ -419,21 +419,26 @@ test('a discovery pass shares plugin answers and a later pass observes installat
   await oneLook('not_connected')
 })
 
-const OMP_CONFIG_LIST = 'omp config list --scope global --json'
-function ompAt(dir: string) {
+const OMP_CONFIG_LIST = 'omp --profile work config list --scope global --json'
+function ompAt(root = path.join(person, '.omp')) {
   vi.stubEnv('IT_HARNESSES', 'omp')
+  vi.stubEnv('HOME', person)
+  vi.stubEnv('USERPROFILE', person)
+  vi.stubEnv('PI_CONFIG_DIR', path.relative(person, root) || '.')
+  vi.stubEnv('OMP_PROFILE', 'work')
+  vi.stubEnv('PI_PROFILE', undefined)
   replies.set('omp --version', '19.2.1')
-  replies.set('omp config path', dir)
   replies.set(OMP_CONFIG_LIST, '{}')
-  return path.join(dir, 'extensions/it-omp.js')
+  return path.join(root, 'profiles', 'work', 'agent', 'extensions/it-omp.js')
 }
 
 test.each(['current', 'recorded'])('Oh My Pi refuses a shared agent directory from a %s Pi tilde path', async (source) => {
-  const dir = path.join(person, 'shared-agent')
-  mkdirSync(dir)
-  const extension = ompAt(dir)
-  if (source === 'current') vi.stubEnv('PI_CODING_AGENT_DIR', '~/shared-agent')
-  else put(stampFile('pi'), JSON.stringify({ installs: [{ version: 'test', at: 1, env: { PI_CODING_AGENT_DIR: '~/shared-agent' } }] }))
+  const extension = ompAt()
+  const dir = path.join(person, '.omp', 'profiles', 'work', 'agent')
+  mkdirSync(dir, { recursive: true })
+  const tilde = '~/.omp/profiles/work/agent'
+  if (source === 'current') vi.stubEnv('PI_CODING_AGENT_DIR', tilde)
+  else put(stampFile('pi'), JSON.stringify({ installs: [{ version: 'test', at: 1, env: { PI_CODING_AGENT_DIR: tilde } }] }))
 
   expect(await connect('omp', () => {})).toMatchObject({
     addon: 'error',
@@ -443,12 +448,12 @@ test.each(['current', 'recorded'])('Oh My Pi refuses a shared agent directory fr
 })
 
 test.each(['OMP', 'Pi'])('Oh My Pi refuses a missing shared directory when %s uses a symlinked parent', async (aliasOf) => {
-  const parent = path.join(person, 'profiles')
-  const alias = path.join(person, 'profiles-alias')
+  const parent = path.join(person, 'config')
+  const alias = path.join(person, 'config-alias')
   mkdirSync(parent)
   symlinkSync(parent, alias, 'junction')
-  const relative = path.join('work', 'agent')
-  ompAt(path.join(aliasOf === 'OMP' ? alias : parent, relative))
+  const relative = path.join('profiles', 'work', 'agent')
+  ompAt(aliasOf === 'OMP' ? alias : parent)
   vi.stubEnv('PI_CODING_AGENT_DIR', path.join(aliasOf === 'Pi' ? alias : parent, relative))
 
   expect(await connect('omp', () => {})).toMatchObject({ addon: 'error', detail: expect.stringContaining('same agent directory as Pi') })
@@ -456,13 +461,14 @@ test.each(['OMP', 'Pi'])('Oh My Pi refuses a missing shared directory when %s us
 })
 
 test.each(['current', 'recorded'])('Oh My Pi refuses a shared agent directory from a %s Pi file URL', async (source) => {
-  const dir = path.join(person, 'agent #1')
+  const root = path.join(person, 'profile #1')
+  const dir = path.join(root, 'profiles', 'work', 'agent')
   vi.stubEnv('PI_CODING_AGENT_DIR', pathToFileURL(dir).href)
   if (source === 'recorded') {
     expect(await connect('pi', () => {})).toMatchObject({ addon: 'connected' })
     vi.stubEnv('PI_CODING_AGENT_DIR', undefined)
   }
-  const extension = ompAt(dir)
+  const extension = ompAt(root)
 
   expect(await connect('omp', () => {})).toMatchObject({ addon: 'error', detail: expect.stringContaining('same agent directory as Pi') })
   expect(existsSync(extension)).toBe(false)
@@ -470,7 +476,7 @@ test.each(['current', 'recorded'])('Oh My Pi refuses a shared agent directory fr
 
 test('Oh My Pi refuses installation when Pi’s file URL cannot be decoded', async () => {
   vi.stubEnv('PI_CODING_AGENT_DIR', 'file:///agent%2Fwork')
-  const extension = ompAt(path.join(person, 'agent'))
+  const extension = ompAt()
 
   expect(await connect('omp', () => {})).toMatchObject({
     addon: 'error',
@@ -483,33 +489,34 @@ test('Oh My Pi compares Pi’s tilde path after Pi normalizes parent segments', 
   const target = path.join(person, 'profiles', 'work')
   mkdirSync(target, { recursive: true })
   symlinkSync(target, path.join(person, 'pi-alias'), 'junction')
-  vi.stubEnv('PI_CODING_AGENT_DIR', '~/pi-alias/../agent')
-  const extension = ompAt(path.join(person, 'agent'))
+  vi.stubEnv('PI_CODING_AGENT_DIR', '~/pi-alias/../.omp/profiles/work/agent')
+  const extension = ompAt()
 
   expect(await connect('omp', () => {})).toMatchObject({ addon: 'error', detail: expect.stringContaining('same agent directory as Pi') })
   expect(existsSync(extension)).toBe(false)
 })
 
 test.skipIf(process.platform === 'win32')('Oh My Pi follows links before applying parent segments in symlink targets', async () => {
-  const profiles = path.join(person, 'profiles')
-  const work = path.join(profiles, 'work')
-  mkdirSync(work, { recursive: true })
-  symlinkSync(work, path.join(person, 'hop'), 'dir')
-  symlinkSync('hop/../missing', path.join(person, 'pi-alias'), 'dir')
+  const root = path.join(person, 'config')
+  const hop = path.join(root, 'profiles', 'nested', 'existing')
+  mkdirSync(hop, { recursive: true })
+  symlinkSync(hop, path.join(person, 'hop'), 'dir')
+  symlinkSync('hop/../../work', path.join(person, 'pi-alias'), 'dir')
   vi.stubEnv('PI_CODING_AGENT_DIR', '~/pi-alias/agent')
-  const extension = ompAt(path.join(profiles, 'missing', 'agent'))
+  const extension = ompAt(root)
 
   expect(await connect('omp', () => {})).toMatchObject({ addon: 'error', detail: expect.stringContaining('same agent directory as Pi') })
   expect(existsSync(extension)).toBe(false)
 })
 
 test.each(['shared', 'separate'])('Oh My Pi checks a %s agent directory through a dangling Pi symlink', async (profile) => {
-  const target = path.join(person, 'profiles', 'work')
+  const root = path.join(person, 'shared')
+  const target = path.join(root, 'profiles', 'work')
   const alias = path.join(person, 'pi-alias')
   if (process.platform === 'win32') symlinkSync(target, alias, 'junction')
   else symlinkSync(path.relative(person, target), alias, 'dir')
   vi.stubEnv('PI_CODING_AGENT_DIR', path.join(alias, 'agent'))
-  const extension = ompAt(path.join(profile === 'shared' ? target : path.join(person, 'omp'), 'agent'))
+  const extension = ompAt(profile === 'shared' ? root : path.join(person, 'omp'))
 
   const result = await connect('omp', () => {})
   if (profile === 'shared') {
@@ -528,7 +535,7 @@ test('Oh My Pi refuses installation when a Pi symlink cycle prevents an overlap 
   symlinkSync(second, first, 'junction')
   symlinkSync(first, second, 'junction')
   vi.stubEnv('PI_CODING_AGENT_DIR', path.join(first, 'agent'))
-  const extension = ompAt(path.join(person, 'omp', 'agent'))
+  const extension = ompAt()
 
   expect(await connect('omp', () => {})).toMatchObject({
     addon: 'error',
@@ -537,10 +544,56 @@ test('Oh My Pi refuses installation when a Pi symlink cycle prevents an overlap 
   expect(existsSync(extension)).toBe(false)
 })
 
+test('Oh My Pi refuses a shared default agent directory before it can migrate Pi settings', async () => {
+  ompAt()
+  const shared = path.join(person, '.pi', 'agent')
+  const settings = path.join(shared, 'settings.json')
+  const original = '{"theme":"dark"}'
+  put(settings, original)
+  vi.stubEnv('OMP_PROFILE', '')
+  vi.stubEnv('PI_PROFILE', 'other')
+  vi.stubEnv('PI_CODING_AGENT_DIR', shared)
+  replies.set('omp --version', '18.14.0')
+
+  expect(await connect('omp', () => {})).toMatchObject({ addon: 'error', detail: expect.stringContaining('same agent directory as Pi') })
+  expect(commands('omp')).toEqual(['--version'])
+  expect(read(settings)).toBe(original)
+  expect(existsSync(path.join(shared, 'settings.json.bak'))).toBe(false)
+  expect(existsSync(path.join(shared, 'config.yml'))).toBe(false)
+  expect(existsSync(path.join(shared, 'extensions', 'it-omp.js'))).toBe(false)
+})
+
+test('Oh My Pi checks a default agent directory supplied by its dotenv files before initializing settings', async () => {
+  ompAt()
+  vi.stubEnv('OMP_PROFILE', undefined)
+  const shared = path.join(person, '.pi', 'agent')
+  put(path.join(person, '.omp', 'agent', '.env'), `OMP_CODING_AGENT_DIR="${shared}"\n`)
+  const settings = path.join(shared, 'settings.json')
+  const original = '{"theme":"dark"}'
+  put(settings, original)
+
+  expect(await connect('omp', () => {})).toMatchObject({ addon: 'error', detail: expect.stringContaining('same agent directory as Pi') })
+  expect(commands('omp')).toEqual(['--version'])
+  expect(read(settings)).toBe(original)
+})
+
+test.each([
+  { profile: ' work ', legacy: 'other', selected: 'work' },
+  { profile: undefined, legacy: 'other', selected: 'other' },
+])('Oh My Pi connects to the $selected named profile despite the default agent override', async ({ profile, legacy, selected }) => {
+  ompAt()
+  vi.stubEnv('OMP_PROFILE', profile)
+  vi.stubEnv('PI_PROFILE', legacy)
+  vi.stubEnv('PI_CODING_AGENT_DIR', path.join(person, '.pi', 'agent'))
+  replies.set(`omp --profile ${selected} config list --scope global --json`, '{}')
+
+  expect(await connect('omp', () => {})).toMatchObject({ addon: 'connected' })
+  expect(existsSync(path.join(person, '.omp', 'profiles', selected, 'agent', 'extensions', 'it-omp.js'))).toBe(true)
+  expect(existsSync(path.join(person, '.pi', 'agent', 'extensions', 'it-omp.js'))).toBe(false)
+})
+
 test('Oh My Pi reports a connection only when its configuration confirms the add-on is on', async () => {
-  const dir = path.join(person, 'omp-agent')
-  mkdirSync(dir)
-  const extension = ompAt(dir)
+  const extension = ompAt()
   expect(await connect('omp', () => {})).toMatchObject({ addon: 'connected' })
   const installed = read(extension)
 

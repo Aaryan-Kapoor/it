@@ -248,7 +248,7 @@ Pi loads its extensions as it starts, so a conversation that was already open wh
 
 ### Oh My Pi
 
-Run `it setup --only omp`, then restart OMP. Setup installs the extension and the `it` skill in the directory `omp config path` reports. For a named profile, run `OMP_PROFILE=work it setup --only omp` with your profile name. If OMP shares Pi’s agent directory, use a separate OMP profile. Pi and OMP have separate connections in It. `it setup --without omp` disconnects OMP. If you disabled It’s extension in Oh My Pi, use `/extensions` to turn it back on.
+Run `it setup --only omp`, then restart OMP. Setup installs the extension and the `it` skill in the selected OMP profile. For a named profile, run `OMP_PROFILE=work it setup --only omp` with your profile name. If OMP shares Pi’s agent directory, use a separate OMP profile. Pi and OMP have separate connections in It. `it setup --without omp` disconnects OMP. If you disabled It’s extension in Oh My Pi, use `/extensions` to turn it back on.
 
 A page click can start a turn in an idle OMP session or join work already in progress. Auto-wake resumes the exact saved transcript in its last reported profile and reapplies discovery restrictions such as `--no-rules` and `--no-context-files`. OMP reports its settings again when you reopen or switch sessions. Clicks wait for the open session when It cannot restore its settings. This includes ephemeral and ACP sessions, launches with custom config overlays, approval flags or model-role overrides, and sessions started with a different home directory from It. You can turn off Auto-wake for Oh My Pi under Machines.
 

@@ -22,7 +22,7 @@ export interface Profile {
   ompFlags?: OmpResumeFlag[]
 }
 
-const validOmpProfile = (value: unknown): value is string =>
+export const validOmpProfile = (value: unknown): value is string =>
   typeof value === 'string' &&
   /^[a-z0-9][a-z0-9._-]{0,63}$/.test(value) &&
   !value.endsWith('.') &&
