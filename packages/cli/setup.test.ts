@@ -421,7 +421,6 @@ test('a discovery pass shares plugin answers and a later pass observes installat
 const OMP_CONFIG_LIST = 'omp config list --scope global --json'
 function ompAt(dir: string) {
   vi.stubEnv('IT_HARNESSES', 'omp')
-  mkdirSync(dir)
   replies.set('omp --version', '19.2.1')
   replies.set('omp config path', dir)
   replies.set(OMP_CONFIG_LIST, '{}')
@@ -429,7 +428,9 @@ function ompAt(dir: string) {
 }
 
 test.each(['current', 'recorded'])('Oh My Pi refuses a shared agent directory from a %s Pi tilde path', async (source) => {
-  const extension = ompAt(path.join(person, 'shared-agent'))
+  const dir = path.join(person, 'shared-agent')
+  mkdirSync(dir)
+  const extension = ompAt(dir)
   if (source === 'current') vi.stubEnv('PI_CODING_AGENT_DIR', '~/shared-agent')
   else put(stampFile('pi'), JSON.stringify({ installs: [{ version: 'test', at: 1, env: { PI_CODING_AGENT_DIR: '~/shared-agent' } }] }))
 
@@ -440,8 +441,23 @@ test.each(['current', 'recorded'])('Oh My Pi refuses a shared agent directory fr
   expect(existsSync(extension)).toBe(false)
 })
 
+test.each(['OMP', 'Pi'])('Oh My Pi refuses a missing shared directory when %s uses a symlinked parent', async (aliasOf) => {
+  const parent = path.join(person, 'profiles')
+  const alias = path.join(person, 'profiles-alias')
+  mkdirSync(parent)
+  symlinkSync(parent, alias, 'junction')
+  const relative = path.join('work', 'agent')
+  ompAt(path.join(aliasOf === 'OMP' ? alias : parent, relative))
+  vi.stubEnv('PI_CODING_AGENT_DIR', path.join(aliasOf === 'Pi' ? alias : parent, relative))
+
+  expect(await connect('omp', () => {})).toMatchObject({ addon: 'error', detail: expect.stringContaining('same agent directory as Pi') })
+  expect(existsSync(path.join(parent, relative))).toBe(false)
+})
+
 test('Oh My Pi reports a connection only when its configuration confirms the add-on is on', async () => {
-  const extension = ompAt(path.join(person, 'omp-agent'))
+  const dir = path.join(person, 'omp-agent')
+  mkdirSync(dir)
+  const extension = ompAt(dir)
   expect(await connect('omp', () => {})).toMatchObject({ addon: 'connected' })
   const installed = read(extension)
 

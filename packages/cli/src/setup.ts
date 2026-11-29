@@ -1451,7 +1451,19 @@ async function ompDisabled(): Promise<boolean | undefined> {
 /** A shared global extension directory would install the OMP extension and skill into Pi. */
 function overlapsPi(dir: string): boolean {
   function canonical(said: string): string {
-    return real(said.replace(/^~(?=$|[\\/])/, () => os.homedir()))
+    const absolute = path.resolve(said.replace(/^~(?=$|[\\/])/, () => os.homedir()))
+    // The agent directory may not exist yet, but its parents can already be symlinks.
+    let ancestor = absolute
+    for (;;) {
+      try {
+        const physical = realpathSync(ancestor)
+        return ancestor === absolute ? physical : path.join(physical, path.relative(ancestor, absolute))
+      } catch {
+        const parent = path.dirname(ancestor)
+        if (parent === ancestor) return absolute
+        ancestor = parent
+      }
+    }
   }
   const current = harnessEnv().PI_CODING_AGENT_DIR
   const knownPi = [path.join(os.homedir(), '.pi', 'agent'), current, ...installations('pi').map((i) => i.env?.PI_CODING_AGENT_DIR)]
