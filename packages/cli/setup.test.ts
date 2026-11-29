@@ -454,6 +454,40 @@ test.each(['OMP', 'Pi'])('Oh My Pi refuses a missing shared directory when %s us
   expect(existsSync(path.join(parent, relative))).toBe(false)
 })
 
+test.each(['shared', 'separate'])('Oh My Pi checks a %s agent directory through a dangling Pi symlink', async (profile) => {
+  const target = path.join(person, 'profiles', 'work')
+  const alias = path.join(person, 'pi-alias')
+  if (process.platform === 'win32') symlinkSync(target, alias, 'junction')
+  else symlinkSync(path.relative(person, target), alias, 'dir')
+  vi.stubEnv('PI_CODING_AGENT_DIR', path.join(alias, 'agent'))
+  const extension = ompAt(path.join(profile === 'shared' ? target : path.join(person, 'omp'), 'agent'))
+
+  const result = await connect('omp', () => {})
+  if (profile === 'shared') {
+    expect(result).toMatchObject({ addon: 'error', detail: expect.stringContaining('same agent directory as Pi') })
+    expect(existsSync(extension)).toBe(false)
+  } else {
+    expect(result).toMatchObject({ addon: 'connected' })
+    expect(existsSync(extension)).toBe(true)
+  }
+  expect(existsSync(target)).toBe(false)
+})
+
+test('Oh My Pi refuses installation when a Pi symlink cycle prevents an overlap check', async () => {
+  const first = path.join(person, 'first')
+  const second = path.join(person, 'second')
+  symlinkSync(second, first, 'junction')
+  symlinkSync(first, second, 'junction')
+  vi.stubEnv('PI_CODING_AGENT_DIR', path.join(first, 'agent'))
+  const extension = ompAt(path.join(person, 'omp', 'agent'))
+
+  expect(await connect('omp', () => {})).toMatchObject({
+    addon: 'error',
+    detail: expect.stringContaining('could not check whether Oh My Pi and Pi use separate agent directories'),
+  })
+  expect(existsSync(extension)).toBe(false)
+})
+
 test('Oh My Pi reports a connection only when its configuration confirms the add-on is on', async () => {
   const dir = path.join(person, 'omp-agent')
   mkdirSync(dir)

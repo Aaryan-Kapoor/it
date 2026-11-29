@@ -19,6 +19,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmdirSync,
@@ -1449,26 +1450,62 @@ async function ompDisabled(): Promise<boolean | undefined> {
 }
 
 /** A shared global extension directory would install the OMP extension and skill into Pi. */
-function overlapsPi(dir: string): boolean {
-  function canonical(said: string): string {
-    const absolute = path.resolve(said.replace(/^~(?=$|[\\/])/, () => os.homedir()))
-    // The agent directory may not exist yet, but its parents can already be symlinks.
-    let ancestor = absolute
-    for (;;) {
-      try {
-        const physical = realpathSync(ancestor)
-        return ancestor === absolute ? physical : path.join(physical, path.relative(ancestor, absolute))
-      } catch {
-        const parent = path.dirname(ancestor)
-        if (parent === ancestor) return absolute
-        ancestor = parent
+function piOverlap(dir: string): 'shared' | 'unresolved' | undefined {
+  function canonical(said: string): string | undefined {
+    const expanded = said.replace(/^~(?=$|[\\/])/, () => os.homedir())
+    const windows = process.platform === 'win32'
+    const absolute = windows ? path.resolve(expanded) : path.isAbsolute(expanded) ? expanded : `${process.cwd()}/${expanded}`
+    try {
+      return realpathSync.native(absolute)
+    } catch {
+      // Missing directories still have a destination if their links can be followed.
+    }
+    const separators = windows ? /[\\/]+/ : /\/+/
+    let physical = path.parse(absolute).root
+    const pending = absolute.slice(physical.length).split(separators).reverse()
+    let links = 0
+    try {
+      // Walk from the physical parent so a dangling link's relative target is read
+      // in the right directory, without collapsing '..' across another symlink.
+      for (let part = pending.pop(); part !== undefined; part = pending.pop()) {
+        if (!part || part === '.') continue
+        if (part === '..') {
+          physical = path.dirname(physical)
+          continue
+        }
+        const next = path.join(physical, part)
+        const entry = lstatSync(next, { throwIfNoEntry: false })
+        if (!entry?.isSymbolicLink()) {
+          if (entry && !entry.isDirectory()) return undefined
+          physical = entry ? realpathSync.native(next) : next
+          continue
+        }
+        if (++links > 40) return undefined // A cycle or a chain too long to trust.
+        const target = readlinkSync(next)
+        const root = path.parse(target).root
+        if (root) {
+          if (!path.isAbsolute(target)) return undefined
+          physical = path.resolve(physical, root)
+        }
+        pending.push(...target.slice(root.length).split(separators).reverse())
       }
+      return physical
+    } catch {
+      return undefined
     }
   }
+  const chosen = canonical(dir)
+  if (chosen === undefined) return 'unresolved'
   const current = harnessEnv().PI_CODING_AGENT_DIR
   const knownPi = [path.join(os.homedir(), '.pi', 'agent'), current, ...installations('pi').map((i) => i.env?.PI_CODING_AGENT_DIR)]
-  const chosen = canonical(dir)
-  return knownPi.some((pi) => pi && path.relative(chosen, canonical(pi)) === '')
+  let unresolved = false
+  for (const pi of knownPi) {
+    if (!pi) continue
+    const physical = canonical(pi)
+    if (physical === undefined) unresolved = true
+    else if (path.relative(chosen, physical) === '') return 'shared'
+  }
+  return unresolved ? 'unresolved' : undefined
 }
 
 /** What has to be said about an add-on whose files this program copies into a harness's folder itself. */
@@ -2183,12 +2220,16 @@ async function look(id: Harness): Promise<Seen | HarnessStatus | null> {
       detail: `It needs ${KNOWN[id].label} ${min} or newer, and this one is ${version}. Update ${KNOWN[id].label}, then run \`it setup\` again.`,
     }
   const at = await whereNow(adapter)
-  if (id === 'omp' && at.dir && overlapsPi(at.dir))
+  const overlap = id === 'omp' && at.dir ? piOverlap(at.dir) : undefined
+  if (overlap)
     return {
       id,
       version,
       addon: 'error',
-      detail: 'Oh My Pi uses the same agent directory as Pi. Choose a separate Oh My Pi profile before connecting its add-on.',
+      detail:
+        overlap === 'shared'
+          ? 'Oh My Pi uses the same agent directory as Pi. Choose a separate Oh My Pi profile before connecting its add-on.'
+          : 'It could not check whether Oh My Pi and Pi use separate agent directories. Check their paths before connecting the Oh My Pi add-on.',
     }
   const all = installations(id)
   let was = all.find((i) => samePlace(placed(i) ?? at, at))
