@@ -577,6 +577,34 @@ test('Oh My Pi checks a default agent directory supplied by its dotenv files bef
   expect(read(settings)).toBe(original)
 })
 
+test('Oh My Pi requires an explicit profile when project dotenv can select a different one', async () => {
+  const extension = ompAt()
+  const project = path.join(person, 'project')
+  put(path.join(project, '.env'), 'OMP_PROFILE=work\n')
+  vi.spyOn(process, 'cwd').mockReturnValue(project)
+  vi.stubEnv('OMP_PROFILE', undefined)
+
+  expect(await connect('omp', () => {})).toMatchObject({ addon: 'error', detail: expect.stringContaining('Set OMP_PROFILE explicitly') })
+  expect(commands('omp')).toEqual(['--version'])
+  expect(existsSync(extension)).toBe(false)
+  expect(existsSync(path.join(person, '.omp', 'agent'))).toBe(false)
+
+  vi.stubEnv('OMP_PROFILE', 'work')
+  expect(await connect('omp', () => {})).toMatchObject({ addon: 'connected' })
+  expect(existsSync(extension)).toBe(true)
+})
+
+test('Oh My Pi refuses to create a missing agent path that could differ from Pi’s only by case', async () => {
+  const extension = ompAt()
+  vi.stubEnv('PI_CODING_AGENT_DIR', path.join(person, '.omp', 'profiles', 'WORK', 'agent'))
+
+  expect(await connect('omp', () => {})).toMatchObject({
+    addon: 'error',
+    detail: expect.stringContaining('could not check whether Oh My Pi and Pi use separate agent directories'),
+  })
+  expect(existsSync(extension)).toBe(false)
+})
+
 test.each([
   { profile: ' work ', legacy: 'other', selected: 'work' },
   { profile: undefined, legacy: 'other', selected: 'other' },

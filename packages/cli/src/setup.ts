@@ -1445,11 +1445,32 @@ async function opencodeConfig(): Promise<string> {
   return said && path.isAbsolute(said) ? said : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'opencode')
 }
 
+function readOmpEnv(file: string): Record<string, string> {
+  try {
+    if (statSync(file, { throwIfNoEntry: false })?.isFile()) return parseEnv(readFileSync(file, 'utf8'))
+  } catch {
+    // OMP also ignores .env files it cannot read.
+  }
+  return {}
+}
+
 /** Resolve OMP's agent directory without a config command: even `config path` can migrate settings.json. */
-function ompTarget(): { dir: string; profile: string; env: NodeJS.ProcessEnv } | undefined {
+function ompTarget(): { dir: string; profile: string; env: NodeJS.ProcessEnv } | string {
   const env = harnessEnv()
   const profile = (env.OMP_PROFILE ?? env.PI_PROFILE ?? '').trim() || 'default'
-  if (!validOmpProfile(profile)) return undefined
+  if (!validOmpProfile(profile)) return 'Oh My Pi’s profile name is not valid. Check OMP_PROFILE and PI_PROFILE.'
+  const cwd = process.cwd()
+  const project = readOmpEnv(path.join(cwd, '.env'))
+  if (!env.OMP_PROFILE) {
+    // Bun source runs load project dotenv before selecting a profile; release binaries do not.
+    // Do not guess which profile is active when those two startup modes could disagree.
+    const mode = `.env.${env.NODE_ENV || 'development'}`
+    for (const values of [project, ...[mode, '.env.local', `${mode}.local`].map((name) => readOmpEnv(path.join(cwd, name)))]) {
+      const candidate = values.OMP_PROFILE ?? (env.PI_PROFILE ? undefined : values.PI_PROFILE)
+      if (candidate !== undefined && (candidate.trim() || 'default') !== profile)
+        return 'A project .env file can change the Oh My Pi profile. Set OMP_PROFILE explicitly, then run setup again.'
+    }
+  }
   const homeKey = process.platform === 'win32' ? 'USERPROFILE' : 'HOME'
   const home = env[homeKey] || os.homedir()
   const config = env.PI_CONFIG_DIR || '.omp'
@@ -1464,31 +1485,25 @@ function ompTarget(): { dir: string; profile: string; env: NodeJS.ProcessEnv } |
   let configName = env.PI_CONFIG_DIR
   let finalHome = env[homeKey]
   let fileProfile: string | undefined
-  for (const base of new Set([process.cwd(), agent, root, home])) {
+  for (const base of new Set([cwd, agent, root, home])) {
     if (configName && finalHome && profile !== 'default') break
-    const file = path.join(base, '.env')
-    try {
-      if (!statSync(file, { throwIfNoEntry: false })?.isFile()) continue
-      const values = parseEnv(readFileSync(file, 'utf8'))
-      configName ||= values.OMP_CONFIG_DIR ?? values.PI_CONFIG_DIR
-      finalHome ||= values[homeKey]
-      if (profile === 'default') {
-        override ||= values.OMP_CODING_AGENT_DIR ?? values.PI_CODING_AGENT_DIR
-        fileProfile ||= values.OMP_PROFILE ?? values.PI_PROFILE
-      }
-    } catch {
-      // OMP also ignores .env files it cannot read.
+    const values = base === cwd ? project : readOmpEnv(path.join(base, '.env'))
+    configName ||= values.OMP_CONFIG_DIR ?? values.PI_CONFIG_DIR
+    finalHome ||= values[homeKey]
+    if (profile === 'default') {
+      override ||= values.OMP_CODING_AGENT_DIR ?? values.PI_CODING_AGENT_DIR
+      fileProfile ||= values.OMP_PROFILE ?? values.PI_PROFILE
     }
   }
   configName ||= '.omp'
   finalHome ||= home
-  if (!path.isAbsolute(finalHome)) return undefined
+  if (!path.isAbsolute(finalHome)) return 'Oh My Pi’s home directory is not an absolute path.'
   const base = path.join(finalHome, configName)
   const derived = path.join(base, ...(profile === 'default' ? [] : ['profiles', profile]), 'agent')
   const savedProfile = fileProfile?.trim()
   if (validOmpProfile(savedProfile) && savedProfile !== 'default' && override === path.join(base, 'profiles', savedProfile, 'agent')) override = undefined
   const dir = override ? path.resolve(override) : derived
-  if (/[\r\n\0]/.test(dir)) return undefined
+  if (/[\r\n\0]/.test(dir)) return 'Oh My Pi’s settings folder has an invalid path.'
   return {
     dir,
     profile,
@@ -1499,7 +1514,7 @@ function ompTarget(): { dir: string; profile: string; env: NodeJS.ProcessEnv } |
 
 async function ompDisabled(at: Place): Promise<boolean | undefined> {
   const target = ompTarget()
-  if (!target || target.dir !== at.dir || piOverlap(target.dir)) return undefined
+  if (typeof target === 'string' || target.dir !== at.dir || piOverlap(target.dir)) return undefined
   const result = await run('omp', ['--profile', target.profile, 'config', 'list', '--scope', 'global', '--json'], 15_000, target.env)
   if (!result.ok) return undefined
   const parsed = parseJson(result.out)
@@ -1564,7 +1579,20 @@ function piOverlap(dir: string): 'shared' | 'unresolved' | undefined {
     const configured = piAgentPath(pi)
     const physical = configured === undefined ? undefined : canonical(path.resolve(configured))
     if (physical === undefined) unresolved = true
-    else if (path.relative(chosen, physical) === '') return 'shared'
+    else {
+      if (chosen === physical) return 'shared'
+      if (chosen.normalize('NFD').toLowerCase() === physical.normalize('NFD').toLowerCase()) {
+        // Existing directories can prove their identity. A missing name cannot prove its volume's case rules.
+        try {
+          const a = statSync(chosen, { bigint: true, throwIfNoEntry: false })
+          const b = statSync(physical, { bigint: true, throwIfNoEntry: false })
+          if (!a || !b) unresolved = true
+          else if (a.dev === b.dev && a.ino === b.ino) return 'shared'
+        } catch {
+          unresolved = true
+        }
+      }
+    }
   }
   return unresolved ? 'unresolved' : undefined
 }
@@ -1913,7 +1941,7 @@ Object.assign(ADAPTERS, {
     profile: [],
     folder: async () => {
       const target = ompTarget()
-      if (!target) throw new Error('It could not find Oh My Pi’s settings folder. Check its profile and try again.')
+      if (typeof target === 'string') throw new Error(target)
       return target.dir
     },
     goes: (rel) => rel,
@@ -2286,7 +2314,13 @@ async function look(id: Harness): Promise<Seen | HarnessStatus | null> {
       addon: 'too_old',
       detail: `It needs ${KNOWN[id].label} ${min} or newer, and this one is ${version}. Update ${KNOWN[id].label}, then run \`it setup\` again.`,
     }
-  const at = await whereNow(adapter)
+  let at: Place
+  try {
+    at = await whereNow(adapter)
+  } catch (error) {
+    if (id !== 'omp' || !(error instanceof Error)) throw error
+    return { id, version, addon: 'error', detail: error.message }
+  }
   const overlap = id === 'omp' && at.dir ? piOverlap(at.dir) : undefined
   if (overlap)
     return {
