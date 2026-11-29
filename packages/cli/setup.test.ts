@@ -25,6 +25,7 @@ import fs, {
 import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { HARNESSES, type Harness } from '@it/protocol'
 import { build } from 'esbuild'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -98,7 +99,7 @@ const folderOf = (bin: string, env: NodeJS.ProcessEnv = process.env): string =>
   ({
     claude: env.CLAUDE_CONFIG_DIR ?? path.join(person, '.claude'),
     codex: env.CODEX_HOME ?? path.join(person, '.codex'),
-    pi: env.PI_CODING_AGENT_DIR ?? path.join(person, '.pi'),
+    pi: env.PI_CODING_AGENT_DIR?.startsWith('file://') ? fileURLToPath(env.PI_CODING_AGENT_DIR) : (env.PI_CODING_AGENT_DIR ?? path.join(person, '.pi')),
     opencode: path.join(env.XDG_CONFIG_HOME ?? path.join(person, '.config'), 'opencode'),
     openclaw: env.OPENCLAW_STATE_DIR ?? path.join(env.OPENCLAW_HOME ?? person, '.openclaw'),
     hermes: env.HERMES_HOME ?? path.join(person, '.hermes'),
@@ -452,6 +453,30 @@ test.each(['OMP', 'Pi'])('Oh My Pi refuses a missing shared directory when %s us
 
   expect(await connect('omp', () => {})).toMatchObject({ addon: 'error', detail: expect.stringContaining('same agent directory as Pi') })
   expect(existsSync(path.join(parent, relative))).toBe(false)
+})
+
+test.each(['current', 'recorded'])('Oh My Pi refuses a shared agent directory from a %s Pi file URL', async (source) => {
+  const dir = path.join(person, 'agent #1')
+  vi.stubEnv('PI_CODING_AGENT_DIR', pathToFileURL(dir).href)
+  if (source === 'recorded') {
+    expect(await connect('pi', () => {})).toMatchObject({ addon: 'connected' })
+    vi.stubEnv('PI_CODING_AGENT_DIR', undefined)
+  }
+  const extension = ompAt(dir)
+
+  expect(await connect('omp', () => {})).toMatchObject({ addon: 'error', detail: expect.stringContaining('same agent directory as Pi') })
+  expect(existsSync(extension)).toBe(false)
+})
+
+test('Oh My Pi refuses installation when Pi’s file URL cannot be decoded', async () => {
+  vi.stubEnv('PI_CODING_AGENT_DIR', 'file:///agent%2Fwork')
+  const extension = ompAt(path.join(person, 'agent'))
+
+  expect(await connect('omp', () => {})).toMatchObject({
+    addon: 'error',
+    detail: expect.stringContaining('could not check whether Oh My Pi and Pi use separate agent directories'),
+  })
+  expect(existsSync(extension)).toBe(false)
 })
 
 test('Oh My Pi compares Pi’s tilde path after Pi normalizes parent segments', async () => {

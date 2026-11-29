@@ -29,6 +29,7 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { CODEX_MIN_VERSION, HARNESSES, type Harness, newer as newerVersion, parseJson } from '@it/protocol'
 import type { AddonRuntime } from './addon-runtime'
 import { ADDONS, LICENSE } from './addons.generated'
@@ -801,6 +802,18 @@ const piListed = (list: string): boolean => {
 }
 /** The add-on's one extension, as a filter in Pi's settings names it, from the package's own folder. */
 const PI_EXTENSION = 'extensions/it.js'
+/** Pi expands the agent-directory override before joining paths below it. */
+function piAgentPath(said: string): string | undefined {
+  if (said === '~') return os.homedir()
+  if (said.startsWith('~/') || (process.platform === 'win32' && said.startsWith('~\\'))) return path.join(os.homedir(), said.slice(2))
+  if (!said.startsWith('file://')) return said
+  try {
+    return fileURLToPath(said)
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Whether Pi's settings filter the add-on's extension out of the package in this It folder, as
  * `pi config` does when the person turns it off: an empty list of extensions, or patterns that
@@ -811,7 +824,8 @@ const PI_EXTENSION = 'extensions/it.js'
 function piOff(list: string, at: Place): boolean {
   if (!list.split('\n').some((line) => line.trim().endsWith(' (filtered)'))) return false
   const said = at.env.PI_CODING_AGENT_DIR
-  const agent = path.resolve(said ? said.replace(/^~(?=$|[\\/])/, os.homedir()) : path.join(os.homedir(), '.pi', 'agent'))
+  const agent = said ? piAgentPath(said) : path.join(os.homedir(), '.pi', 'agent')
+  if (agent === undefined) return false
   const packages = readJson<{ packages?: unknown }>(path.join(agent, 'settings.json'))?.packages
   if (!Array.isArray(packages)) return false
   const root = path.resolve(addonDir('pi'))
@@ -1451,9 +1465,7 @@ async function ompDisabled(): Promise<boolean | undefined> {
 
 /** A shared global extension directory would install the OMP extension and skill into Pi. */
 function piOverlap(dir: string): 'shared' | 'unresolved' | undefined {
-  function canonical(said: string): string | undefined {
-    // Pi joins its configured directory with the paths it loads, normalizing '..'.
-    const absolute = path.resolve(said.replace(/^~(?=$|[\\/])/, () => os.homedir()))
+  function canonical(absolute: string): string | undefined {
     try {
       return realpathSync.native(absolute)
     } catch {
@@ -1493,14 +1505,15 @@ function piOverlap(dir: string): 'shared' | 'unresolved' | undefined {
       return undefined
     }
   }
-  const chosen = canonical(dir)
+  const chosen = canonical(path.resolve(dir))
   if (chosen === undefined) return 'unresolved'
   const current = harnessEnv().PI_CODING_AGENT_DIR
   const knownPi = [path.join(os.homedir(), '.pi', 'agent'), current, ...installations('pi').map((i) => i.env?.PI_CODING_AGENT_DIR)]
   let unresolved = false
   for (const pi of knownPi) {
     if (!pi) continue
-    const physical = canonical(pi)
+    const configured = piAgentPath(pi)
+    const physical = configured === undefined ? undefined : canonical(path.resolve(configured))
     if (physical === undefined) unresolved = true
     else if (path.relative(chosen, physical) === '') return 'shared'
   }
@@ -2095,8 +2108,9 @@ async function whereNow(adapter: Pick<Adapter, 'profile' | 'folder'> | undefined
   // Each is noted by its whole address. One that depends on where a command is run from would
   // lead a later command, run from somewhere else, to another folder. One that begins with a
   // tilde is the harness's own to read, and is kept as it was written.
-  const whole = (said: string) => (path.isAbsolute(said) || said.startsWith('~') ? said : path.resolve(said))
-  const env = Object.fromEntries((adapter?.profile ?? []).flatMap((k) => (process.env[k] ? [[k, whole(process.env[k]!)]] : [])))
+  const whole = (key: string, said: string) =>
+    path.isAbsolute(said) || said.startsWith('~') || (key === 'PI_CODING_AGENT_DIR' && said.startsWith('file://')) ? said : path.resolve(said)
+  const env = Object.fromEntries((adapter?.profile ?? []).flatMap((k) => (process.env[k] ? [[k, whole(k, process.env[k]!)]] : [])))
   return adapter?.folder ? { env, dir: path.resolve(await adapter.folder()) } : { env }
 }
 
