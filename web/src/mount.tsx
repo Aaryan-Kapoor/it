@@ -1250,7 +1250,10 @@ export function Mount({
     // refused and not the address, so what was asked for cannot be opened from here. The page is
     // shown again instead, rather than left as an error page. The browser says that it refused a
     // moment after the error page has loaded, or before, so the two are taken in either order,
-    // and each goes with one of the other at most.
+    // and each goes with one of the other at most. A policy that only reports refuses nothing, and
+    // is not taken for a refusal: an extension such as NoScript sets one on every document and
+    // frame, and the browser reports each frame of the page against it as the frame loads, which
+    // would otherwise show the page again every time it is shown.
     let refusedAt = Number.NEGATIVE_INFINITY
     let loadedAt = Number.NEGATIVE_INFINITY
     const together = () => {
@@ -1260,7 +1263,8 @@ export function Mount({
       showAgain()
     }
     const frameRefused = (e: Event) => {
-      if ((e as SecurityPolicyViolationEvent).effectiveDirective !== 'frame-src') return
+      const violation = e as SecurityPolicyViolationEvent
+      if (violation.effectiveDirective !== 'frame-src' || violation.disposition === 'report') return
       refusedAt = Date.now()
       together()
     }
