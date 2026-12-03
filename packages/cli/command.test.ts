@@ -386,6 +386,21 @@ sys.stdout.buffer.write(shown)
 sys.exit(os.waitstatus_to_exitcode(status))
 `
 /**
+ * Says how a text that was shown differs from the one that was expected: the length of each,
+ * where they first differ, and a little of each from there, so that a failure says whether the
+ * text was cut short or changed.
+ */
+function howTheyDiffer(shown: string, expected: string): string {
+  let at = 0
+  while (at < shown.length && at < expected.length && shown[at] === expected[at]) at++
+  const from = Math.max(0, at - 40)
+  return [
+    `${shown.length} characters were shown and ${expected.length} were expected, and they first differ at ${at}`,
+    `shown from ${from}: ${JSON.stringify(shown.slice(from, at + 80))}`,
+    `expected from ${from}: ${JSON.stringify(expected.slice(from, at + 80))}`,
+  ].join('; ')
+}
+/**
  * Runs the program at a terminal of its own, with nobody typing, and gives everything it showed
  * there, as a person would read it: what it printed and what it said along the way, in the
  * order they came. Usage reporting is off, so that the line a first command at a terminal says
@@ -3082,7 +3097,7 @@ describe.skipIf(process.platform === 'win32')('`it tour` for an agent and for a 
       ] as const) {
         const shown = await atTerminal(m, [...words], env)
         expect(shown.code, `${words.join(' ')} ${JSON.stringify(env)}`).toBe(0)
-        expect(shown.shown === GUIDE, `${words.join(' ')} ${JSON.stringify(env)}`).toBe(true)
+        expect(shown.shown === GUIDE, `${words.join(' ')} ${JSON.stringify(env)}: ${howTheyDiffer(shown.shown, GUIDE)}`).toBe(true)
       }
     },
   )
