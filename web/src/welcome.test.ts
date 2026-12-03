@@ -269,6 +269,62 @@ describe('the first screen, where no agent app is connected', () => {
     expect(host.textContent).toContain('No agent app is connected yet. Connect one')
   })
 
+  test('the tour’s button and its words are there once an agent waits, whichever the backend says first: how the tour stands, or which apps there are', async () => {
+    const found = [{ harnesses: [{ id: 'codex', addon: 'not_connected' }], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    const waits = { ...NOBODY, waitingUntil: NOW + 10_000, by: 'pi' }
+    const again = async () => {
+      const { Grid } = await import('./pages')
+      await act(async () => root.render(createElement(Grid, { pages: [], owner: true, query: '', onQuery: () => {} })))
+    }
+    /** What the backend says, one thing after another, before the agent is known to wait and as it is. */
+    const orders: { tour: Record<string, unknown> | undefined; machines: typeof machines }[][] = [
+      // The apps first, so that the screen first says to connect Codex, and then the agent that waits
+      [
+        { tour: { ...NOBODY }, machines: found },
+        { tour: waits, machines: found },
+      ],
+      // The agent that waits first, and the apps after
+      [
+        { tour: waits, machines: undefined },
+        { tour: waits, machines: found },
+      ],
+      // Nothing at all, then the tour as nobody waits for it, then the apps, then the agent
+      [
+        { tour: undefined, machines: undefined },
+        { tour: { ...NOBODY }, machines: undefined },
+        { tour: { ...NOBODY }, machines: found },
+        { tour: waits, machines: found },
+      ],
+      // Nothing at all, then the apps before the tour is known, then the agent
+      [
+        { tour: undefined, machines: undefined },
+        { tour: undefined, machines: found },
+        { tour: waits, machines: found },
+      ],
+    ]
+    for (const [first, ...then] of orders) {
+      ;[tour, machines] = [first!.tour, first!.machines]
+      asked.length = 0
+      await shown()
+      for (const step of then) {
+        ;[tour, machines] = [step.tour, step.machines]
+        await again()
+      }
+      // The one way in is the tour’s button, with what it does said beside it, and nothing else to press in its place
+      expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('It is ready to show pages')
+      expect([...host.querySelectorAll('.hello-say .hello-go')].map((go) => [go.tagName, go.textContent])).toEqual([['BUTTON', 'Take the tour']])
+      expect(host.textContent).toContain('Pi is ready, and shows you round in a couple of minutes, on this screen.')
+      expect(host.textContent).not.toContain('Connect it, and ask your agent for the tour')
+      await act(async () => button('Take the tour')!.click())
+      expect(asked).toEqual(['tour:ask'])
+      expect(host.textContent).toContain('Pi is starting the tour. It comes up here by itself.')
+      await act(async () => root.unmount())
+      host.remove()
+    }
+    // A screen for afterEach to take away
+    await shown()
+  })
+
   test('is not said before it is known which apps there are, nor on a screen that is not the owner’s', async () => {
     machines = undefined
     await shown()
