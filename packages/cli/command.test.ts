@@ -404,7 +404,9 @@ function howTheyDiffer(shown: string, expected: string): string {
  * Runs the program at a terminal of its own, with nobody typing, and gives everything it showed
  * there, as a person would read it: what it printed and what it said along the way, in the
  * order they came. Usage reporting is off, so that the line a first command at a terminal says
- * of it is not among them.
+ * of it is not among them. A terminal ends each line it shows with a carriage return before the
+ * new line, and on macOS it puts a second one there now and then, where its queue filled as it
+ * wrote the first: a person sees one line end however many there are, and so does this.
  */
 function atTerminal(m: { home: string; it: string; bin: string }, args: string[], env: Record<string, string> = {}, runtime = process.execPath) {
   return new Promise<{ code: number | null; shown: string }>((resolve) => {
@@ -412,7 +414,7 @@ function atTerminal(m: { home: string; it: string; bin: string }, args: string[]
       python!,
       ['-c', AT_A_TERMINAL, runtime, program, ...args],
       { cwd: m.home, env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_ENABLED: 'false', ...env }, timeout: 60_000 },
-      (err, out) => resolve({ code: err ? ((err as { code?: number }).code ?? null) : 0, shown: String(out).replace(/\r\n/g, '\n') }),
+      (err, out) => resolve({ code: err ? ((err as { code?: number }).code ?? null) : 0, shown: String(out).replace(/\r+\n/g, '\n') }),
     )
     child.stdin?.end()
   })
