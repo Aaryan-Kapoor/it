@@ -47,6 +47,7 @@ import { VERSION } from './src/lib'
 import { aloneAt } from './src/serve/backend'
 import { instanceName } from './src/serve/config'
 import { afterHermes } from './src/setup'
+import { GUIDE } from './src/tour'
 import { bases, holdBase } from './test-ports'
 import { standInZsh, zsh } from './test-zsh'
 
@@ -2976,6 +2977,59 @@ describe.skipIf(process.platform === 'win32' || !python)('the lists a person ask
       await b.close()
     }
   })
+})
+
+describe.skipIf(process.platform === 'win32')('`it tour` for an agent and for a person', () => {
+  test('read by anything that is not a terminal, it prints the guide byte for byte, and so it does with --guide', async () => {
+    const m = machine(false)
+    for (const words of [['tour'], ['tour', '--guide']]) {
+      const ran = await run(m, words)
+      expect([ran.code, ran.err], words.join(' ')).toEqual([0, ''])
+      expect(ran.out === GUIDE, words.join(' ')).toBe(true)
+    }
+    // An agent's conversation without a terminal is given it the same
+    const agent = await run(m, ['tour'], { IT_HARNESS: 'pi', IT_SESSION: 'conversation-1' })
+    expect(agent.out === GUIDE).toBe(true)
+    // --guide is for the guide alone, and the tour's other commands refuse it
+    for (const words of [
+      ['tour', 'show', 'menu', '--guide'],
+      ['tour', 'clear', '--guide'],
+      ['tour', 'next', '--guide'],
+    ]) {
+      const ran = await run(m, words)
+      expect([ran.code, error(ran).code, error(ran).message]).toEqual([2, 'invalid', `\`it ${words[0]} ${words[1]}\` does not take --guide.`])
+    }
+  })
+
+  test.skipIf(!python)(
+    'a person at a terminal is told that their agent gives the tour, and the guide is printed for an agent there and with --guide',
+    async () => {
+      const m = machine(false)
+      const person = await atTerminal(m, ['tour'])
+      expect([person.code, person.shown]).toEqual([
+        0,
+        [
+          'The tour is given by your agent, on your screen, and takes a couple of minutes. To start it, say this to your agent:',
+          '',
+          '  Give me the It tour.',
+          '',
+          'An agent that wants the guide it follows prints it with `it tour --guide`.',
+          '',
+        ].join('\n'),
+      ])
+      for (const [words, env] of [
+        [['tour', '--guide'], {}],
+        [['tour', '--json'], {}],
+        [['tour'], { IT_HARNESS: 'pi', IT_SESSION: 'conversation-1' }],
+        [['tour'], { PI_SESSION_ID: 'a-conversation' }],
+        [['tour'], { CODEX_THREAD_ID: 'a-thread' }],
+      ] as const) {
+        const shown = await atTerminal(m, [...words], env)
+        expect(shown.code, `${words.join(' ')} ${JSON.stringify(env)}`).toBe(0)
+        expect(shown.shown === GUIDE, `${words.join(' ')} ${JSON.stringify(env)}`).toBe(true)
+      }
+    },
+  )
 })
 
 describe.skipIf(process.platform === 'win32' || process.platform !== 'linux')('an account that stays after logout because It asked', () => {

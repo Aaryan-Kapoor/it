@@ -743,7 +743,7 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   serve: [0, 'serve [--log <file>]'],
   service: [1, 'service install | uninstall | status | logs'],
   skill: [0, 'skill'],
-  tour: [3, "tour [--wait] [show <name> | show next | answer <action-id> [- | '<json>' | --file <path>] | next | clear]"],
+  tour: [3, "tour [--wait | --guide] [show <name> | show next | answer <action-id> [- | '<json>' | --file <path>] | next | clear]"],
   telemetry: [1, 'telemetry [on | off]'],
   upgrade: [0, 'upgrade [--check]'],
   updates: [1, 'updates [on | off]'],
@@ -1283,10 +1283,20 @@ async function tourAnswer(a: Args, counted: (code?: string) => void) {
   })
 }
 
+/** What a person who types `it tour` at a terminal is told, in place of the guide an agent follows. */
+const TOUR_FOR_A_PERSON = [
+  'The tour is given by your agent, on your screen, and takes a couple of minutes. To start it, say this to your agent:',
+  '',
+  '  Give me the It tour.',
+  '',
+  'An agent that wants the guide it follows prints it with `it tour --guide`.',
+]
+
 /**
  * The tour an agent gives of It. With nothing after it, the guide is printed for the agent to
- * follow. `show` publishes one of the tour's pages and brings it up, starting afresh each time,
- * and `clear` removes every page of the tour and nothing else.
+ * follow, and a person at a terminal is told how to ask their agent for the tour. `show`
+ * publishes one of the tour's pages and brings it up, starting afresh each time, and `clear`
+ * removes every page of the tour and nothing else.
  *
  * Which things the person has been shown is kept in the menu's own state, as `seen`, so that
  * the menu marks them when it is shown again, and `show next` is the next of them that has
@@ -1294,10 +1304,14 @@ async function tourAnswer(a: Args, counted: (code?: string) => void) {
  * what comes next is the ending.
  */
 async function tour(a: Args, counted: (code?: string) => void) {
-  const USAGE = "tour [--wait] [show <name> | show next | answer <action-id> [- | '<json>'] | next | clear]"
+  const USAGE = "tour [--wait | --guide] [show <name> | show next | answer <action-id> [- | '<json>'] | next | clear]"
   const what = a._[0]
   if (a.flags.wait === true && what === undefined) return tourWhenAsked(a)
-  if (what === undefined) return written(process.stdout, GUIDE)
+  // A person who types `it tour` at a terminal is told where the tour is given. The guide is for
+  // the agent that gives it, and is printed for anything else, and with --guide wherever it is
+  // run: an agent app It does not know may give its commands a terminal, and would otherwise be
+  // taken for a person
+  if (what === undefined) return a.flags.guide !== true && forPerson(a) ? tell(TOUR_FOR_A_PERSON) : written(process.stdout, GUIDE)
   if (what === 'answer' || what === 'next') return tourAnswer(a, counted)
   if (what === 'clear') {
     const cleared = await call<{ requested: { slug: string; job: string }[]; kept: string[]; seen: number }>('mutation', api.tour.clear, {})
@@ -3679,7 +3693,10 @@ This machine
   it skill                       Print the instructions an agent needs to use It.
   it tour [show <name> | clear]  Print the tour an agent gives of It. With show, bring up one of
                                  its pages, or with show next the next one not yet seen, and
-                                 with clear, remove them all.
+                                 with clear, remove them all. Run by a person at a terminal,
+                                 it says how to ask an agent for the tour instead.
+  it tour --guide                Print the guide an agent follows to give the tour, wherever
+                                 it is run.
   it tour --wait [--timeout <seconds>]
                                  Wait until the person presses "Take the tour" on the site, and
                                  print the tour then. For an agent that has just installed It.

@@ -26,6 +26,7 @@ export const BOOLEAN = new Set([
   'supervised',
   'refresh',
   'everywhere',
+  'guide',
 ])
 /** The switches that take a value: every other name a command line gives is refused, so that a misspelt one is never taken for nothing and the word after it never lost. */
 export const VALUED = new Set([
@@ -91,7 +92,7 @@ export const OPTIONS: Record<string, readonly string[]> = {
   serve: ['log', 'supervised'],
   service: [],
   skill: [],
-  tour: ['wait', 'timeout'],
+  tour: ['wait', 'guide', 'timeout'],
   'tour show': ['agent', 'param', 'on', 'on-id', 'everywhere'],
   'tour clear': [],
   'tour answer': ['file', 'wait', 'no-wait', 'timeout'],
