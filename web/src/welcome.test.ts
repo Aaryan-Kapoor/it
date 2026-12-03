@@ -10,14 +10,16 @@ const NOW = Date.now()
 const NOBODY = { waitingUntil: null, by: null, askedAt: null, takenAt: null, doneAt: null }
 /** What the backend says of the tour and of the machines, which each test sets before the screen is drawn. */
 let tour: Record<string, unknown> | undefined
-let machines: {
-  wanted?: string[]
-  harnesses: { id: string; addon: string; detail?: string }[]
-  lastSeenAt?: number
-  connectorVersion?: string | null
-  off?: boolean
-  paused?: string | null
-}[]
+let machines:
+  | {
+      wanted?: string[]
+      harnesses: { id: string; addon: string; detail?: string }[]
+      lastSeenAt?: number
+      connectorVersion?: string | null
+      off?: boolean
+      paused?: string | null
+    }[]
+  | undefined
 /** What the backend was asked to do, and what it answers an asking for the tour with. */
 const asked: string[] = []
 let waitingWhenAsked = true
@@ -106,7 +108,7 @@ describe('the way into the tour, for someone with no pages', () => {
     await shown()
     const { Grid } = await import('./pages')
     /** What the first screen says is listening, of a machine as the backend then gives it. */
-    const said = async (machine: Partial<(typeof machines)[number]>) => {
+    const said = async (machine: Partial<NonNullable<typeof machines>[number]>) => {
       machines = [{ harnesses: [{ id: 'claude-code', addon: 'connected' }], lastSeenAt: NOW, connectorVersion: '0.1.22', ...machine }]
       await act(async () => root.render(createElement(Grid, { pages: [], owner: true, query: '', onQuery: () => {} })))
       // Its app is connected all the same, and is not said to want connecting
@@ -137,7 +139,8 @@ describe('the way into the tour, for someone with no pages', () => {
   test('disconnecting an app takes precedence over its last connected inventory report', async () => {
     machines = [{ wanted: [], harnesses: [{ id: 'claude-code', addon: 'connected' }], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
     await shown()
-    expect(host.textContent).toContain('No agent app is connected yet. Connect one')
+    expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('No agent app is connected yet')
+    expect(host.querySelector('a.hello-go')!.textContent).toBe('Connect Claude Code')
     expect(host.textContent).not.toContain('is listening')
   })
 
@@ -182,6 +185,133 @@ describe('the way into the tour, for someone with no pages', () => {
     await shown(false)
     expect(host.querySelector('.hello-setup')).toBeNull()
     expect(host.textContent).toContain('Say this to your agent')
+  })
+})
+
+describe('the first screen, where no agent app is connected', () => {
+  /** The way into the tour, as a screen with an agent at hand gives it: that is what must not be the main instruction here. */
+  const asksForAnAgent = () => host.textContent!.includes('Say this to your agent') || host.textContent!.includes('Give me the It tour.')
+
+  test('where none was found, says so first, names the apps It connects to, and gives the command that connects one', async () => {
+    machines = [{ harnesses: [], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    await shown()
+    expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('No agent app is connected yet')
+    expect(host.querySelector('.hello-lede')!.textContent).toBe(
+      'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes, OpenCode and Pi.',
+    )
+    expect(host.querySelector('.hello-say .hello-label')!.textContent).toBe('Install one, then run this in a terminal')
+    expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')
+    expect(host.textContent).toContain('Any other agent can use It too: give it what it skill prints.')
+    expect(asksForAnAgent()).toBe(false)
+    expect(host.textContent).not.toContain('Open your agent to start')
+    expect(host.textContent).not.toContain('Or ask for this')
+    // Nor is the person sent to the Machines page, where there is nothing to connect
+    expect([...host.querySelectorAll('a')].map((a) => a.getAttribute('href'))).not.toContain('/machines')
+    // What else a setup at a terminal would have asked is still there
+    expect([...host.querySelectorAll('.hello-setup a')].map((a) => a.textContent)).toEqual(['Add your phone or another screen'])
+    expect(button('Skip the tour')).toBeDefined()
+  })
+
+  test('where one that It can connect is too old or held back, it is spoken of as where none was found', async () => {
+    machines = [
+      {
+        harnesses: [
+          { id: 'pi', addon: 'too_old' },
+          { id: 'openclaw', addon: 'unavailable' },
+        ],
+        lastSeenAt: NOW,
+        connectorVersion: '0.1.22',
+      },
+    ]
+    await shown()
+    expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')
+    expect(asksForAnAgent()).toBe(false)
+  })
+
+  test('where apps were found and not connected, leads to connecting them, as the main thing on the screen', async () => {
+    machines = [
+      {
+        harnesses: [
+          { id: 'codex', addon: 'not_connected' },
+          { id: 'pi', addon: 'not_connected' },
+        ],
+        lastSeenAt: NOW,
+        connectorVersion: '0.1.22',
+      },
+    ]
+    await shown()
+    expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('No agent app is connected yet')
+    expect(host.querySelector('.hello-lede')!.textContent).toBe(
+      'Codex and Pi are on this machine and not connected to It. Connect them, and ask your agent for the tour: it builds a page here, and what you do on the page goes back to it.',
+    )
+    const go = host.querySelector('.hello-say a.hello-go')!
+    expect([go.textContent, go.getAttribute('href')]).toEqual(['Connect Codex and Pi', '/machines'])
+    expect(asksForAnAgent()).toBe(false)
+    // Said once, as the main thing, and not again among the quiet lines under it
+    expect([...host.querySelectorAll('.hello-setup a')].map((a) => a.textContent)).toEqual(['Add your phone or another screen'])
+  })
+
+  test('an agent waiting to give the tour, as one in an app It does not connect to can, keeps the tour’s button as it is', async () => {
+    machines = [{ harnesses: [], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    tour = { ...NOBODY, waitingUntil: NOW + 10_000, by: 'claude-code' }
+    await shown()
+    expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('It is ready to show pages')
+    expect(host.querySelector('.hello-say .copyable')).toBeNull()
+    await act(async () => button('Take the tour')!.click())
+    expect(asked).toEqual(['tour:ask'])
+    // And while it brings the tour up, though it waits no longer
+    tour = { ...tour, waitingUntil: null, askedAt: NOW, takenAt: NOW }
+    const { Grid } = await import('./pages')
+    await act(async () => root.render(createElement(Grid, { pages: [], owner: true, query: '', onQuery: () => {} })))
+    expect(host.textContent).toContain('Claude Code is starting the tour. It comes up here by itself.')
+    expect(host.textContent).not.toContain('Install one, then run this in a terminal')
+    // The small line that no app is connected stays where it was
+    expect(host.textContent).toContain('No agent app is connected yet. Connect one')
+  })
+
+  test('is not said before it is known which apps there are, nor on a screen that is not the owner’s', async () => {
+    machines = undefined
+    await shown()
+    expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('It is ready to show pages')
+    expect(host.textContent).toContain('Say this to your agent')
+    await act(async () => root.unmount())
+    host.remove()
+    machines = [{ harnesses: [], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    await shown(false)
+    expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('It is ready to show pages')
+    expect(host.textContent).toContain('Say this to your agent')
+  })
+
+  test('once the tour is over, the things to ask for are put under how to connect an app', async () => {
+    tour = { ...NOBODY, doneAt: NOW - 1000 }
+    machines = [{ harnesses: [], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    await shown()
+    expect(host.querySelector('.starters-h')!.textContent).toBe('No agent app is connected yet')
+    const ledes = [...host.querySelectorAll('.starters-lede')].map((p) => p.textContent)
+    expect(ledes).toEqual([
+      'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes, OpenCode and Pi.',
+      'Once one is connected, these are a few things to ask it for:',
+    ])
+    expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')
+    expect(host.textContent).not.toContain('Say what you want in its chat')
+    expect(host.textContent).not.toContain('No agent app is connected yet. Connect one')
+    // Found and not connected, they are to be connected
+    await act(async () => root.unmount())
+    host.remove()
+    machines = [{ harnesses: [{ id: 'codex', addon: 'not_connected' }], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    await shown()
+    expect(host.querySelector('.starters-lede')!.textContent).toBe(
+      'Codex is on this machine and not connected to It. Connect it, and your agent makes a page here when you ask it for something to see or to use.',
+    )
+    const go = host.querySelector('.hello-say a.hello-go')!
+    expect([go.textContent, go.getAttribute('href')]).toEqual(['Connect Codex', '/machines'])
+    // And with an app connected, the screen is as it was
+    await act(async () => root.unmount())
+    host.remove()
+    machines = [{ harnesses: [{ id: 'codex', addon: 'connected' }], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    await shown()
+    expect(host.querySelector('.starters-h')!.textContent).toBe('Nothing here yet')
+    expect(host.querySelector('.hello-go')).toBeNull()
   })
 })
 

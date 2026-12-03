@@ -6,7 +6,7 @@ import { useMutation, useQuery } from 'convex/react'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { Copyable, Dialog } from './dialog'
 import type { Playing } from './film/play'
-import { agentName, api, navigate, refusal, useNow } from './lib'
+import { agentName, api, navigate, refusal, SETUP_CONNECTS, useNow } from './lib'
 import { say as toast } from './notifications'
 import { CODEX_IN_T3, CODEX_TRUST } from './readiness'
 
@@ -277,10 +277,10 @@ function useApps(owner: boolean): { connected: string[]; ready: string[]; approv
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
 
 /** A link to another part of the site, which goes there without loading the site afresh. */
-function To({ href, children }: { href: string; children: string }) {
+function To({ href, children, className = 'hello-connect' }: { href: string; children: string; className?: string }) {
   return (
     <a
-      className="hello-connect"
+      className={className}
       href={href}
       onClick={(e) => {
         e.preventDefault()
@@ -293,20 +293,71 @@ function To({ href, children }: { href: string; children: string }) {
 }
 
 /**
+ * Whether the owner has no agent app connected and no agent at hand: none is waiting to give the
+ * tour or bringing it up, as one in an app It does not connect to can be. Then nothing the screen
+ * would have the person say to an agent can work, and what it says is how to connect one. Not
+ * where it is not yet known which apps there are, nor to a screen that is not the owner's.
+ */
+const noAgent = (apps: ReturnType<typeof useApps>, tour: { waiting: boolean; coming: boolean }): boolean =>
+  apps !== undefined && apps.connected.length === 0 && !tour.waiting && !tour.coming
+
+/**
+ * What the owner is told in place of what to say to an agent, where no agent app is connected:
+ * to connect those that were found on their machines, or, where none was, which apps It connects
+ * to, how to connect one once it is installed, and that any other agent can use It all the same.
+ * `then` says what connecting one leads to on the screen it is on.
+ */
+function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof useApps>>; then: string; lede: string }) {
+  const { more } = apps
+  if (more.length > 0)
+    return (
+      <>
+        <p className={lede}>
+          {`${listed(more)} ${more.length > 1 ? 'are' : 'is'} on this machine and not connected to It. Connect ${more.length > 1 ? 'them' : 'it'}, and ${then}`}
+        </p>
+        <div className="hello-say">
+          <To href="/machines" className="hello-go">{`Connect ${listed(more)}`}</To>
+        </div>
+      </>
+    )
+  return (
+    <>
+      <p className={lede}>{`None of the agent apps It connects to was found on this machine. It connects to ${listed(SETUP_CONNECTS)}.`}</p>
+      <div className="hello-say">
+        <div className="hello-label">Install one, then run this in a terminal</div>
+        <Copyable text="it setup" />
+        <p className="hello-hint">
+          Any other agent can use It too: give it what <code>it skill</code> prints.
+        </p>
+      </div>
+    </>
+  )
+}
+
+/**
  * What a person who has no pages and has had the tour is shown: a few things to ask an agent
  * for, each to copy, and the way back into the tour.
  */
 export function Starters({ owner, notice }: { owner: boolean; notice?: ReactNode }) {
   const apps = useApps(owner)
   const [tour, setTour] = useState(false)
+  // Shown only where no agent waits to give the tour or is bringing it up
+  const none = noAgent(apps, { waiting: false, coming: false })
   return (
     <main className="starters">
       <div className="starters-in">
         {notice}
-        <h2 className="starters-h">Nothing here yet</h2>
-        <p className="starters-lede">
-          Your agent makes a page when you ask for something to see or to use. Say what you want in its chat, in your own words. A few to start from:
-        </p>
+        <h2 className="starters-h">{none ? 'No agent app is connected yet' : 'Nothing here yet'}</h2>
+        {none && apps ? (
+          <>
+            <NoAgent apps={apps} lede="starters-lede" then="your agent makes a page here when you ask it for something to see or to use." />
+            <p className="starters-lede">Once one is connected, these are a few things to ask it for:</p>
+          </>
+        ) : (
+          <p className="starters-lede">
+            Your agent makes a page when you ask for something to see or to use. Say what you want in its chat, in your own words. A few to start from:
+          </p>
+        )}
         <ul className="starters-list">
           {STARTERS.map((s) => (
             <li key={s.say}>
@@ -316,7 +367,7 @@ export function Starters({ owner, notice }: { owner: boolean; notice?: ReactNode
           ))}
         </ul>
         <p className="starters-foot">
-          {apps?.connected.length === 0 && <To href="/machines">No agent app is connected yet. Connect one</To>}
+          {apps?.connected.length === 0 && !none && <To href="/machines">No agent app is connected yet. Connect one</To>}
           <button type="button" className="link" onClick={() => setTour(true)}>
             Take the tour again
           </button>
@@ -413,10 +464,13 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
 
   const hold = useCallback((on: boolean) => playing.current?.hold(on), [])
   const up = at >= 0 ? things[at] : undefined
+  const none = noAgent(apps, tour)
   return (
     <main className="hello" data-playing={things.length ? '' : undefined}>
       <div className="hello-text">
-        <div className="hello-eyebrow">It is ready to show pages</div>
+        <div className={none ? 'hello-eyebrow hello-eyebrow--off' : 'hello-eyebrow'}>
+          {none ? 'No agent app is connected yet' : 'It is ready to show pages'}
+        </div>
         {/* What is typed here is read out once, whole: letter by letter it would be read as noise */}
         <h2 className="hello-h" aria-label="It can be anything your agent needs">
           <span aria-hidden="true">
@@ -426,7 +480,11 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
             <i className="hello-dot" />
           </span>
         </h2>
-        <p className="hello-lede">Open your agent to start. It builds a page here, and what you do on the page goes back to the agent.</p>
+        {none && apps ? (
+          <NoAgent apps={apps} lede="hello-lede" then="ask your agent for the tour: it builds a page here, and what you do on the page goes back to it." />
+        ) : (
+          <p className="hello-lede">Open your agent to start. It builds a page here, and what you do on the page goes back to the agent.</p>
+        )}
         {apps && apps.connected.length > 0 && apps.ready.length === 0 && apps.approval.length === 0 && (
           <p className="hello-hint">Your agent's machine is offline or paused. Check Machines before starting.</p>
         )}
@@ -437,10 +495,12 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
             {apps.approval.includes('Codex') && apps.t3 && ` ${CODEX_IN_T3}.`}
           </p>
         )}
-        <div className="hello-say">
-          <TourAsk tour={tour} />
-        </div>
-        {up && (
+        {!none && (
+          <div className="hello-say">
+            <TourAsk tour={tour} />
+          </div>
+        )}
+        {up && !none && (
           <div className="hello-say hello-say--quiet">
             <div className="hello-label">Or ask for this</div>
             <Copyable text={up.say} />
@@ -450,7 +510,7 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
         {owner && apps && (
           <ul className="hello-setup">
             <li>
-              {apps.connected.length === 0 ? (
+              {none ? null : apps.connected.length === 0 ? (
                 <To href="/machines">No agent app is connected yet. Connect one</To>
               ) : apps.more.length > 0 ? (
                 <To href="/machines">{`${listed(apps.more)} ${apps.more.length > 1 ? 'are' : 'is'} on this machine too. Connect ${apps.more.length > 1 ? 'them' : 'it'}`}</To>
