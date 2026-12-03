@@ -6596,6 +6596,53 @@ describe.skipIf(process.platform !== 'linux' || !python)('a setup that leads a p
     }
   })
 
+  /** Each line a setup at a terminal left standing, as a person reads it once everything drawn in its place has been. */
+  const standing = (shown: string) => shown.split('\n').map((line) => line.slice(line.lastIndexOf('\x1b[2K') + 1).trim())
+  // Said last whether It goes on running once setup ends or not: here there is no service manager, and the person is told to start it
+  const LOOKED_FOR =
+    'No agent app is connected, because none that It connects to was found on this machine. It looks for Claude Code, Codex, Hermes Agent, OpenCode and Pi: install one, then run `it setup` again to connect it. Any other agent can use It with what `it skill` prints.'
+
+  test('ends, where no agent app was found, by naming the apps It looks for and saying what to do', async () => {
+    const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
+    try {
+      const ran = await atTerminal(here.m, ['setup'], here.env)
+      const shown = standing(ran.shown)
+      expect(shown.filter((line) => line.includes('Agent apps'))).toEqual([expect.stringContaining('none found on this machine')])
+      expect(shown).toContain(LOOKED_FOR)
+      expect(ran.shown).not.toContain('Give me the It tour.')
+    } finally {
+      await here.close()
+    }
+  }, 60_000)
+
+  test('ends, where the only agent app is too old to connect, as it does where none was found', async () => {
+    const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
+    try {
+      writeFileSync(path.join(here.m.bin, 'pi'), '#!/bin/sh\necho 0.81.0\n')
+      chmodSync(path.join(here.m.bin, 'pi'), 0o755)
+      expect(standing((await atTerminal(here.m, ['setup'], here.env)).shown)).toContain(LOOKED_FOR)
+    } finally {
+      await here.close()
+    }
+  }, 60_000)
+
+  test('ends, where an agent app was found and left unconnected, by naming it and saying that `it setup` connects it', async () => {
+    const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
+    try {
+      writeFileSync(path.join(here.m.bin, 'pi'), '#!/bin/sh\necho 0.82.0\n')
+      chmodSync(path.join(here.m.bin, 'pi'), 0o755)
+      const ran = await atTerminal(here.m, ['setup', '--without', 'pi'], here.env)
+      const shown = standing(ran.shown)
+      expect(shown).toContain(
+        'No agent app is connected. Pi is on this machine: `it setup` connects it. Any other agent can use It with what `it skill` prints.',
+      )
+      expect(shown.join('\n')).not.toContain('It looks for')
+      expect(ran.shown).not.toContain('Give me the It tour.')
+    } finally {
+      await here.close()
+    }
+  }, 60_000)
+
   test('says that it is looking for the agent apps for as long as it asks each of them, and leaves no line of that behind', async () => {
     const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
     try {
