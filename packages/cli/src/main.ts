@@ -764,6 +764,33 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   save: [2, 'save <action-id> <file> [--number <n>]'],
   ack: [1, 'ack <action-id> [--failed]'],
 }
+const RUNNING =
+  '`it serve` runs It in this terminal, and `it service install | uninstall | status | logs` registers it to run in the background, takes it away, says how it is, or prints what it wrote down.'
+/**
+ * The commands that do what a person most often types another word for. A word that names no
+ * command, and is one of these, is answered with the command that does it. Nothing here runs
+ * anything.
+ */
+const NEAR: Record<string, string> = {
+  start: RUNNING,
+  stop: RUNNING,
+  restart: RUNNING,
+  run: RUNNING,
+  pair: '`it site` opens the site in a browser on this machine and pairs that browser. Other screens are paired from there.',
+  logs: '`it service logs` prints what the background service last wrote down.',
+  log: '`it service logs` prints what the background service last wrote down.',
+  install: '`it setup` sets It up on this machine and connects your agent apps.',
+  connect: '`it setup` sets It up on this machine and connects your agent apps.',
+  doctor: '`it status` says whether It is running, where its site is, and what is connected.',
+  check: '`it status` says whether It is running, where its site is, and what is connected.',
+  show: '`it open <id>` brings a page up on a display, and `it create` publishes one.',
+  publish: '`it create` publishes a page, and `it open <id>` brings it up on a display.',
+  '-V': '`it version` says which version of It this is.',
+}
+/** The refusal of a word that names no command, with the command that does what it most likely meant where there is one. */
+const noSuchCommand = (cmd: string): Problem =>
+  new Problem(`No such command: ${cmd}`, 'invalid', Object.hasOwn(NEAR, cmd) ? `${NEAR[cmd]} Run \`it help\` for every command.` : 'Run `it help`.')
+
 /**
  * Refuses a word a command has no use for. One left after a switch (`--force false`) would
  * otherwise be dropped in silence and the switch read as given, which for `ack --failed` or
@@ -3775,7 +3802,7 @@ async function main(given: string[]): Promise<void> {
   }
   // A word that names no command is refused before anything is written, the files that count usage among them
   // The table also names a command with its subcommand, as `tour show`, which is no word a command line can name
-  if (!Object.hasOwn(OPTIONS, cmd) || cmd.includes(' ')) throw new Problem(`No such command: ${cmd}`, 'invalid', 'Run `it help`.')
+  if (!Object.hasOwn(OPTIONS, cmd) || cmd.includes(' ')) throw noSuchCommand(cmd)
   noMore(cmd, a)
   if (cmd === 'setup' || cmd === 'login') checkInstallationFolder(home())
   // A rejected command changes no reporting setting either.
@@ -4434,7 +4461,7 @@ async function main(given: string[]): Promise<void> {
       return out({ id, outcome: a.flags.failed ? 'failed' : 'succeeded' })
     }
     default:
-      throw new Problem(`No such command: ${cmd}`, 'invalid', 'Run `it help`.')
+      throw noSuchCommand(cmd)
   }
 }
 

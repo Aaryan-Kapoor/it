@@ -2979,6 +2979,46 @@ describe.skipIf(process.platform === 'win32' || !python)('the lists a person ask
   })
 })
 
+describe.skipIf(process.platform === 'win32')('words a person types that It knows by other names', () => {
+  test('a word for something It does under another name is answered with the command that does it, and the refusal is otherwise as it was', async () => {
+    const m = machine(false)
+    const running =
+      '`it serve` runs It in this terminal, and `it service install | uninstall | status | logs` registers it to run in the background, takes it away, says how it is, or prints what it wrote down. Run `it help` for every command.'
+    const status = '`it status` says whether It is running, where its site is, and what is connected. Run `it help` for every command.'
+    const setup = '`it setup` sets It up on this machine and connects your agent apps. Run `it help` for every command.'
+    const logs = '`it service logs` prints what the background service last wrote down. Run `it help` for every command.'
+    for (const [word, hint] of [
+      ['start', running],
+      ['stop', running],
+      ['restart', running],
+      ['run', running],
+      [
+        'pair',
+        '`it site` opens the site in a browser on this machine and pairs that browser. Other screens are paired from there. Run `it help` for every command.',
+      ],
+      ['logs', logs],
+      ['log', logs],
+      ['install', setup],
+      ['connect', setup],
+      ['doctor', status],
+      ['check', status],
+      ['show', '`it open <id>` brings a page up on a display, and `it create` publishes one. Run `it help` for every command.'],
+      ['publish', '`it create` publishes a page, and `it open <id>` brings it up on a display. Run `it help` for every command.'],
+      ['-V', '`it version` says which version of It this is. Run `it help` for every command.'],
+      ['nonsense', 'Run `it help`.'],
+      ['Start', 'Run `it help`.'],
+    ] as const) {
+      const ran = await run(m, [word])
+      expect(ran.code, word).toBe(2)
+      expect(ran.out, word).toBe('')
+      // The JSON an agent reads keeps its shape: only the hint's words are new
+      expect(JSON.parse(ran.err.trim()), word).toEqual({ error: { code: 'invalid', message: `No such command: ${word}`, hint } })
+    }
+    // A near word runs nothing and writes nothing
+    expect(existsSync(path.join(m.it, 'usage.jsonl'))).toBe(false)
+  })
+})
+
 describe.skipIf(process.platform === 'win32')('`it tour` for an agent and for a person', () => {
   test('read by anything that is not a terminal, it prints the guide byte for byte, and so it does with --guide', async () => {
     const m = machine(false)
