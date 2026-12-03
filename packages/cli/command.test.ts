@@ -3019,6 +3019,22 @@ describe.skipIf(process.platform === 'win32')('words a person types that It know
   })
 })
 
+describe.skipIf(process.platform === 'win32')('-h after a command', () => {
+  test('does what --help after it does', async () => {
+    const m = machine(false)
+    const help = await run(m, ['--help'])
+    expect(help.out).toContain('it tour --guide')
+    for (const words of [['setup'], ['tour'], ['status'], ['tour', 'show'], ['create', 'A title']]) {
+      const long = await run(m, [...words, '--help'])
+      const short = await run(m, [...words, '-h'])
+      expect([short.code, short.out, short.err], words.join(' ')).toEqual([0, long.out, ''])
+      expect(short.out).toBe(help.out)
+    }
+    // After --, -h is a word like any other
+    expect(error(await run(m, ['status', '--', '-h'])).message).toBe('It does not know what to do with "-h".')
+  })
+})
+
 describe.skipIf(process.platform === 'win32')('`it tour` for an agent and for a person', () => {
   test('read by anything that is not a terminal, it prints the guide byte for byte, and so it does with --guide', async () => {
     const m = machine(false)

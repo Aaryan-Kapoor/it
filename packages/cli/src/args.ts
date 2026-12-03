@@ -169,6 +169,11 @@ export function parse(argv: string[]): Args {
       a._.push(...argv.slice(i + 1))
       break
     }
+    // -h after a command asks for the help, as --help does
+    if (word === '-h') {
+      a.flags.help = true
+      continue
+    }
     if (!word.startsWith('--') || word.length === 2) {
       a._.push(word)
       continue
