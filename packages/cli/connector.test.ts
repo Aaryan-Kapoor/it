@@ -111,7 +111,7 @@ const stand = vi.hoisted(() => ({
     runsAfter: null as Promise<void> | null,
     /** Every thread It asked T3 Code to launch for a workspace, what each launch answers where a test says, the conversation each thread runs, and every thread It asked T3 Code to stop. */
     launches: [] as Record<string, unknown>[],
-    launchAnswer: null as null | { failure: string; why: string },
+    launchAnswer: null as null | { failure: string; why: string } | (() => { failure: string; why: string } | { thread: string; resumed: boolean }),
     /** Where it is set, a launch is answered only once it has settled. */
     launchAfter: null as Promise<void> | null,
     conversations: new Map<string, { harness: string; id: string }>(),
@@ -174,7 +174,8 @@ vi.mock('./src/t3', async (original) => ({
   t3Launch: async (_t3: unknown, start: Record<string, unknown>) => {
     stand.t3.launches.push(start)
     await stand.t3.launchAfter
-    return stand.t3.launchAnswer ?? { thread: 'thread-launched', resumed: false }
+    const answer = typeof stand.t3.launchAnswer === 'function' ? stand.t3.launchAnswer() : stand.t3.launchAnswer
+    return answer ?? { thread: 'thread-launched', resumed: false }
   },
   t3ThreadConversation: async (_t3: unknown, thread: string) => stand.t3.conversations.get(thread),
   t3Stop: async (_t3: unknown, thread: string, what: string) => {
@@ -8877,6 +8878,53 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(existsSync(path.join(home, 'cut-off.json')) ? readFileSync(path.join(home, 'cut-off.json'), 'utf8') : '').not.toContain(KEY)
   }, 30_000)
 
+  test('a start that was handed over and never ran before a crash is ended as cut off where the app names its own conversation, and never started', async () => {
+    const app = standInApp('codex')
+    await start('socket', { wanted: ['codex'] }, (home) =>
+      writeFileSync(
+        path.join(home, 'journal.jsonl'),
+        [
+          { t: 1, event: 'start-claimed', id: 'start-1', workspace: KEY },
+          { t: 2, event: 'start-began', id: 'start-1', workspace: KEY, run: 'run-1', harness: 'codex' },
+          { t: 3, event: 'start-handed', id: 'start-1' },
+        ]
+          .map((e) => JSON.stringify(e))
+          .join('\n'),
+      ),
+    )
+    await until(() => calls('workspaces:ended').length > 0, 10_000)
+    expect(calls('workspaces:ended')[0]).toEqual({ key: KEY, run: 'run-1', outcome: 'failed', failure: 'cut_off' })
+    expect(app.started()).toBe(false)
+    expect(calls('workspaces:began')).toEqual([])
+  }, 30_000)
+
+  test('a Claude Code start that was handed over and never ran before a crash is begun again under the conversation It named, once', async () => {
+    const app = standInApp('claude')
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    const { claudeSessionFor } = await import('./src/start')
+    const click = startClick(folder, { harness: 'claude-code' })
+    stand.answer = (name) => (name === 'delivery:get' ? { ...click, delivery: 'handed_off' } : undefined)
+    await start('socket', { wanted: ['claude-code'], found: [{ id: 'claude-code', version: '2.1.400', addon: 'connected' }] }, (home) =>
+      writeFileSync(
+        path.join(home, 'journal.jsonl'),
+        [
+          { t: 2, event: 'start-began', id: 'start-1', workspace: KEY, run: 'run-1', harness: 'claude-code' },
+          { t: 3, event: 'start-handed', id: 'start-1' },
+        ]
+          .map((e) => JSON.stringify(e))
+          .join('\n'),
+      ),
+    )
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(app.read('args')).toContain(`--session-id ${claudeSessionFor(KEY)}`)
+    expect(app.started(1)).toBe(false)
+    expect(calls('workspaces:began')).toHaveLength(1)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, outcome: 'ok' })
+    // And the next connector finds nothing left to do for it
+    expect(readFileSync(path.join(home, 'journal.jsonl'), 'utf8')).toContain('"event":"start-ended"')
+  }, 30_000)
+
   test('a run whose ending the journal has and It was never told of is told as the next connector starts, once', async () => {
     await start('socket', { wanted: ['codex'] }, (home) =>
       writeFileSync(
@@ -8961,7 +9009,44 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(calls('workspaces:bind')[0]).toEqual({ key: KEY, harness: 'codex', conversation: 'thread-77' })
     await until(() => readJson<Record<string, string>>(path.join(home, 't3-threads.json'))?.['codex:thread-77'] === 'thread-launched')
     await until(() => !existsSync(path.join(home, 't3-launched.json')))
+    // A stop It names by the workspace's id, as it may in the moment before it has the conversation, still goes to the thread
+    stand.watching.get('machines:me')!({ wanted: ['codex'], stops: [] })
+    stand.watching.get('machines:me')!({ wanted: ['codex'], stops: [{ harness: 'codex', sessionId: KEY, at: Date.now() }] })
+    await until(() => stand.t3.stops.length > 0)
+    expect(stand.t3.stops[0]!.thread).toBe('thread-launched')
   }, 30_000)
+
+  test('as a thread of T3 Code whose launch T3 Code took without answering is asked after, stopped where the person stopped it meanwhile, and only then ended', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    stand.t3.running = true
+    // Every answer to the launch and to its retries is lost, until It asks again later
+    let answering = false
+    stand.t3.launchAnswer = () => (answering ? { thread: 'thread-late', resumed: true } : { failure: 't3_unanswered', why: 'T3 Code did not answer in time' })
+    const click = startClick(folder, { via: 't3' })
+    stand.answer = (name) => (name === 'delivery:get' ? { ...click, delivery: 'handed_off' } : undefined)
+    await start('socket', { wanted: ['codex'] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(click)
+    // Kept as a launch that may have happened, and the start is not ended
+    await until(() => said.some((line) => line.includes('was not answered, and is asked after')), 40_000).catch((err) => {
+      throw new Error(`${err.message}: ${said.join(' | ')}`)
+    })
+    expect(readJson<Record<string, { thread: string | null; maybe?: unknown }>>(path.join(home, 't3-launched.json'))?.[KEY]).toMatchObject({
+      thread: null,
+      maybe: { click: 'start-1' },
+    })
+    expect(calls('workspaces:ended')).toEqual([])
+    // The person stops the workspace meanwhile
+    const run = calls('workspaces:began')[0]!.run as string
+    stand.watching.get('machines:me')!({ wanted: ['codex'], runs: [{ harness: 'codex', sessionId: KEY, stop: true, run }] })
+    await pause(200)
+    // T3 Code answers the launch asked again, with the thread it had made
+    answering = true
+    await until(() => calls('workspaces:ended').length > 0, 30_000)
+    expect(stand.t3.stops.map((s) => s.thread)).toEqual(['thread-late'])
+    expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, run, outcome: 'stopped' })
+  }, 90_000)
 
   test('as a thread of T3 Code that T3 Code will not launch, or with no T3 Code running, is ended as failed with why', async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
@@ -9026,6 +9111,28 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     offer(startClick(folder, { via: 't3' }))
     await until(() => calls('workspaces:ended').length > 0, 20_000)
     expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, outcome: 'failed', failure: 't3_refused' })
+  }, 30_000)
+
+  test('a stop for a thread of T3 Code is kept until T3 Code takes it, and one asked while no connector ran is put to the thread if it is recent', async () => {
+    stand.t3.running = false
+    await start('socket', { wanted: ['codex'] }, (home) =>
+      writeFileSync(path.join(home, 't3-threads.json'), JSON.stringify({ 'codex:thread-77': 'thread-launched', 'codex:thread-78': 'thread-old' })),
+    )
+    // Asked while no connector ran: the one of a minute ago is put to its thread, the one of an hour ago is not
+    stand.watching.get('machines:me')!({
+      wanted: ['codex'],
+      stops: [
+        { harness: 'codex', sessionId: 'thread-77', at: Date.now() - 60_000 },
+        { harness: 'codex', sessionId: 'thread-78', at: Date.now() - 3_600_000 },
+      ],
+    })
+    // T3 Code is not there for a moment: nothing is lost, and the stop is put to the thread once it is
+    await pause(1500)
+    expect(stand.t3.stops).toEqual([])
+    stand.t3.running = true
+    await until(() => stand.t3.stops.length > 0, 15_000)
+    await pause(1500)
+    expect(stand.t3.stops.map((s) => s.thread)).toEqual(['thread-launched'])
   }, 30_000)
 
   test('a stop asked of a conversation that a thread of T3 Code holds is put to the thread, and none from before this connector', async () => {

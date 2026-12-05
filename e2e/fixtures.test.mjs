@@ -47,7 +47,7 @@ describe('the end-to-end run', () => {
     const displays = given(run, /\.reminders input'\)\.fill\(([^)]+)\)/g)
     const notes = given(run, /\[\s*'notify',\s*([^,\]]+)/g)
     expect(titles.length).toBeGreaterThanOrEqual(8)
-    expect(machines).toHaveLength(8)
+    expect(machines).toHaveLength(9)
     expect(displays).toHaveLength(2)
     expect(notes).toHaveLength(2)
     for (const title of titles) expect(title).toMatch(/^marked\('|PRIVATE_MARK/)

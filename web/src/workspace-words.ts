@@ -432,6 +432,14 @@ export function failureWords(
         'T3 Code refused to open its thread',
         ['other-app', 'retry'],
       )
+    case 'cut_off':
+      return w(
+        `It stopped on ${machine} just as it was starting ${app}, so ${app} may never have begun.`,
+        'Try again: It does not start the same request twice by itself.',
+        `It stopped on ${machine} before ${app} could begin`,
+        'It stopped before it began',
+        ['retry'],
+      )
     case 'machine_gone':
       return w(
         `${machine} is no longer one of your machines, so nothing more of this workspace can run there.`,
