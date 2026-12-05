@@ -8473,6 +8473,47 @@ describe('an agent app that has It’s add-on turned off', () => {
     ])
   })
 
+  test('is found on again once a conversation new to the connector speaks through the add-on, and then the route says its app is connected', async () => {
+    await start('socket', { wanted: ['claude-code'], found: OFF })
+    await until(() => said.some((line) => line.includes('addon_disabled')))
+    const route = (session: string) => local<{ connected: boolean }>(`/route?harness=claude-code&session=${session}`)
+    expect((await route('conversation-1'))?.connected).toBe(false)
+    // The person turns It's add-on on again with Claude Code's own command, and a conversation loads it and asks for its clicks
+    stand.found = [{ id: 'claude-code', version: '2.1.322', addon: 'connected' }]
+    await local('/clicks?harness=claude-code&session=conversation-1')
+    await until(async () => (await route('conversation-1'))?.connected === true, 10_000)
+    // It tells It so, and says it in the log by a code, once
+    await until(() =>
+      stand.calls.some(
+        (c) => c.name === 'machines:report' && c.args.harnesses?.some((h: { id: string; addon: string }) => h.id === 'claude-code' && h.addon === 'connected'),
+      ),
+    )
+    expect(said.filter((line) => line.includes('addon_enabled'))).toEqual(['Claude Code: addon_enabled: the app has It’s add-on on again'])
+    // It turned nothing on itself
+    expect(stand.turnedOn).toEqual([])
+  })
+
+  test('is looked for again by conversations new to the connector, no oftener than every fifteen seconds and with none forgotten, and never by one already heard from', async () => {
+    await start('socket', { wanted: ['claude-code'], found: OFF })
+    await until(() => said.some((line) => line.includes('addon_disabled')))
+    // Whatever looks the start and the person's choice of apps take are over
+    await pause(500)
+    const before = stand.detecting
+    const ask = (session: string) => local(`/clicks?harness=claude-code&session=${session}`)
+    // A conversation new to the connector is a reason to look again; a second one a moment later is one too, kept for when the fifteen seconds allow
+    await ask('old-1')
+    await until(() => stand.detecting === before + 1, 5_000)
+    await pause(2000)
+    await ask('old-2')
+    // Both go on asking every second, as a conversation that loaded the add-on before it was turned off does
+    for (let n = 0; n < 16; n++) {
+      await ask('old-1')
+      await ask('old-2')
+      await pause(1000)
+    }
+    expect(stand.detecting).toBe(before + 2)
+  }, 40_000)
+
   test('is turned back on when the person asks on the site, which is told how it went once the machine has been looked at again', async () => {
     await start('socket', { wanted: ['claude-code'], found: OFF })
     me({ turnOn: [{ harness: 'claude-code', at: Date.now(), state: 'asked' }] })

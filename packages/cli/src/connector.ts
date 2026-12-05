@@ -860,6 +860,46 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // When an add-on's speaking last had the machine looked at again, and what does the looking, once the connector has begun to report
   let lookedAgainAt = 0
   let lookAgain: () => Promise<void> = async () => {}
+  /** How many looks at the machine have begun: by this a look that was asked for is told from one passed over for a look already under way. */
+  let looksBegun = 0
+  /** How often at most a conversation new to the connector has the machine looked at again for an app whose add-on the last look found turned off. */
+  const OFF_LOOK_MS = 15_000
+  /** When that last had the machine looked at, and the look it is owed, where one came within that time. */
+  let offLookedAt = 0
+  let offLookOwed: ReturnType<typeof setTimeout> | undefined
+  /**
+   * Has the machine looked at again because a conversation that this connector had not been
+   * hearing from speaks through the add-on of an app that the last look found turned off: the
+   * person has most likely turned it on again in the app, and until a look says so, the
+   * connector, `it status` and the site go on saying that the app is not connected. No oftener
+   * than every `OFF_LOOK_MS`, since a look runs every app's own command, and none is lost to
+   * that: one that comes within the time is owed, and had once the time allows. Nor to a look
+   * that was under way, which may have begun before the add-on was on again: it is asked for
+   * anew once that one is over.
+   */
+  const lookForOn = (): void => {
+    if (offLookOwed || closing) return
+    const wait = offLookedAt + OFF_LOOK_MS - Date.now()
+    if (wait > 0) {
+      offLookOwed = setTimeout(() => {
+        offLookOwed = undefined
+        lookForOn()
+      }, wait)
+      offLookOwed.unref?.()
+      return
+    }
+    offLookedAt = Date.now()
+    const begun = looksBegun
+    void lookAgain().then(() => {
+      if (looksBegun !== begun || closing || !found.some((h) => h.addon === 'disabled' && chosen(h.id))) return
+      offLookedAt = 0
+      offLookOwed = setTimeout(() => {
+        offLookOwed = undefined
+        lookForOn()
+      }, 1000)
+      offLookOwed.unref?.()
+    })
+  }
   /**
    * Whether the person has chosen this agent app, in `it setup` or on the site. The connector
    * does nothing for an app that was not chosen: its conversations are not listened for, its
@@ -5581,6 +5621,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       const s = sessions.get(key) ?? { seen: 0, busy: false, busyAt: 0 }
       const isNew = Date.now() - s.seen > KNOWN_MS
       s.seen = Date.now()
+      // A conversation new to this connector speaks through an add-on that the last look found
+      // turned off in its app: the app has it on again, most likely, and the machine is looked at
+      // again to see. Only a conversation new to it: one that loaded the add-on before the person
+      // turned it off goes on asking every second, and says nothing new
+      if (isNew && found.some((h) => h.id === harness && h.addon === 'disabled')) lookForOn()
       if (typeof body.busy === 'boolean') {
         s.busy = body.busy
         s.busyAt = Date.now()
@@ -6274,7 +6319,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const sayOff = () => {
     for (const h of found) {
       if (h.addon !== 'disabled' || !chosen(h.id)) {
-        offSaid.delete(h.id)
+        // Said once, where it was said to be off: the app has It's add-on on again
+        if (offSaid.delete(h.id) && chosen(h.id) && (h.addon === 'connected' || h.addon === 'needs_approval'))
+          say(`${KNOWN[h.id].label}: addon_enabled: the app has It’s add-on on again`)
         continue
       }
       const at = offSaid.get(h.id)
@@ -6366,6 +6413,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // One look at a time, and the time of it noted before it starts: a harness that is slow
       // to answer must not have look after look queued up behind it
       looking = true
+      looksBegun++
       lookedAt = Date.now()
       try {
         // Every half hour what is installed is also made to match what is wanted again, in
@@ -6684,6 +6732,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   clearTimeout(firstLook)
   clearInterval(looks)
   clearInterval(fits)
+  clearTimeout(offLookOwed)
   usage.stop()
   // The conversations this connector reopened are ended with it, and everything they had
   // started: nothing It runs with nobody watching runs on once It has been stopped. What each
