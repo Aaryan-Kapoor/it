@@ -13,7 +13,7 @@ This is the one to check first, and it takes a minute. What you did is kept mean
 
 ## A start that came to nothing
 
-A workspace whose agent app could not be started, or ended before its agent joined, says so on the home and in the workspace, by one of these codes. The service's log says the same code for the start, by the workspace's id, and `it service logs` on that machine prints it. It does not read what an agent app prints, so where the app itself went wrong, the reason is in the app: start it yourself in that folder, at a terminal on that machine, and it says why.
+A workspace whose agent app could not be started, or ended before its agent joined, says so on the home and in the workspace, by one of these codes. The service's log says the same code for the start, by the workspace's id, and `it service logs` on that machine prints it. It shows nothing of what an agent app prints, so where the app itself went wrong, the reason is in the app: start it yourself in that folder, at a terminal on that machine, and it says why.
 
 | Code | What it means | What to do |
 |---|---|---|
