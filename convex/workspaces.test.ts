@@ -1360,6 +1360,115 @@ describe('the screens a workspace can be sent to', () => {
   })
 })
 
+describe('the screen a workspace is to appear on', () => {
+  const SCREEN = 'screen-display-key-0002'
+  /** The screen registers as a display of its own. */
+  async function tvOf(f: F) {
+    await f.screen.mutation(api.displays.register, { key: SCREEN, userAgent: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) Chrome/120' })
+    return (await f.owner.query(api.displays.screens, { key: DISPLAY })).find((d) => !d.here)!.id as Id<'displays'>
+  }
+  /** A page of a conversation on the laptop. */
+  const pageOf = (f: F, slug: string, conversation: string) =>
+    f.t.run((ctx) =>
+      ctx.db.insert('artifacts', {
+        userId: f.ids.user,
+        slug,
+        title: slug,
+        currentVersion: 1,
+        lastVersion: 1,
+        bytes: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        machineId: f.ids.laptop,
+        session: { harness: 'codex', id: conversation },
+      }),
+    )
+  /** The agent opens a page, with nothing said of where, which brings it up on the display the person uses. */
+  const open = (f: F, slug: string, conversation: string) => f.laptop.mutation(api.displays.show, { slug, session: { harness: 'codex', id: conversation } })
+  const showingOn = async (f: F) => (await f.screen.query(api.displays.mine, { key: SCREEN }))!.showing
+
+  test('is asked to show the workspace’s first page when its agent opens it, and then let go of', async () => {
+    const f = await fixture()
+    const tv = await tvOf(f)
+    const { key } = await f.start({ harness: 'codex', showOn: tv })
+    expect((await f.owner.query(api.workspaces.get, { key })).showOn).toBe(tv)
+    await begin(f, key, 'run-1', 'thread-tv')
+    expect(await showingOn(f)).toBeNull()
+    await pageOf(f, 'garden-plan', 'thread-tv')
+    vi.advanceTimersByTime(10)
+    await open(f, 'garden-plan', 'thread-tv')
+    expect(await showingOn(f)).toEqual({ slug: 'garden-plan', at: Date.now(), workspace: key })
+    expect((await f.owner.query(api.workspaces.get, { key })).showOn).toBeNull()
+    // Once: the next page it opens goes where the agent sends it, and the screen is not asked again
+    await pageOf(f, 'seed-list', 'thread-tv')
+    vi.advanceTimersByTime(10)
+    await open(f, 'seed-list', 'thread-tv')
+    expect((await showingOn(f))!.slug).toBe('garden-plan')
+  })
+
+  test('shows nothing where by then it is locked to another page, its pairing has ended, or the workspace was put away, and is let go of all the same', async () => {
+    const f = await fixture()
+    const tv = await tvOf(f)
+    const other = await pageOf(f, 'dinners', 'thread-elsewhere')
+    const cases: [string, () => Promise<unknown>][] = [
+      ['locked', () => f.t.run((ctx) => ctx.db.patch(tv, { lockedTo: { artifactId: other, at: Date.now() } }))],
+      ['archived', () => f.owner.mutation(api.workspaces.archive, { key: keys.at(-1)! })],
+      ['unpaired', () => f.t.run(async (ctx) => ctx.db.patch((await ctx.db.get(tv))!.sessionId, { endedAt: Date.now() }))],
+    ]
+    const keys: string[] = []
+    for (const [name, then] of cases) {
+      const { key } = await f.start({ harness: 'codex', showOn: tv })
+      keys.push(key)
+      await begin(f, key, `run-${name}`, `thread-${name}`)
+      await pageOf(f, `page-${name}`, `thread-${name}`)
+      await then()
+      await open(f, `page-${name}`, `thread-${name}`)
+      expect(await f.t.run(async (ctx) => (await ctx.db.get(tv))!.showing ?? null)).toBeNull()
+      expect(await f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect()).find((w) => w.key === key)!.showOn ?? null)).toBeNull()
+      await f.t.run((ctx) => ctx.db.patch(tv, { lockedTo: undefined }))
+    }
+  })
+
+  test('is refused at the start where it could not show it, and is the owner’s alone to choose', async () => {
+    const f = await fixture()
+    const tv = await tvOf(f)
+    const other = await pageOf(f, 'dinners', 'thread-elsewhere')
+    await f.t.run((ctx) => ctx.db.patch(tv, { lockedTo: { artifactId: other, at: Date.now() } }))
+    expect(await code(f.start({ showOn: tv }))).toBe('conflict')
+    await f.t.run((ctx) => ctx.db.patch(tv, { lockedTo: undefined }))
+    // A display that is someone else's is no display to this person, as one that is gone is
+    const theirs = await f.t.run(async (ctx) => {
+      const user = await ctx.db.insert('users', { subject: 'someone-else', createdAt: Date.now() })
+      const d = (await ctx.db.get(tv))!
+      const { _id, _creationTime, ...rest } = d
+      return ctx.db.insert('displays', { ...rest, userId: user, key: 'their-display-key-0001' })
+    })
+    expect(await code(f.start({ showOn: theirs }))).toBe('not_found')
+    await f.t.run(async (ctx) => ctx.db.patch((await ctx.db.get(tv))!.sessionId, { endedAt: Date.now() }))
+    expect(await code(f.start({ showOn: tv }))).toBe('unavailable')
+    expect(await f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect()).length)).toBe(0)
+  })
+
+  test('can be chosen again before the workspace has a page, or taken back, and with a page shows it at once', async () => {
+    const f = await fixture()
+    const tv = await tvOf(f)
+    const { key } = await f.start({ harness: 'codex' })
+    expect(await f.owner.mutation(api.workspaces.showOn, { key, displayId: tv })).toEqual({ shown: false, waiting: true })
+    expect((await f.owner.query(api.workspaces.get, { key })).showOn).toBe(tv)
+    expect(await f.owner.mutation(api.workspaces.showOn, { key, displayId: null })).toEqual({ shown: false, waiting: false })
+    expect((await f.owner.query(api.workspaces.get, { key })).showOn).toBeNull()
+    await begin(f, key, 'run-1', 'thread-later')
+    await pageOf(f, 'garden-plan', 'thread-later')
+    await open(f, 'garden-plan', 'thread-later')
+    expect(await showingOn(f)).toBeNull()
+    vi.advanceTimersByTime(10)
+    expect(await f.owner.mutation(api.workspaces.showOn, { key, displayId: tv })).toEqual({ shown: true, waiting: false })
+    expect(await showingOn(f)).toEqual({ slug: 'garden-plan', at: Date.now(), workspace: key })
+    expect(await code(f.screen.mutation(api.workspaces.showOn, { key, displayId: tv }))).toBe('forbidden')
+    expect(await code(f.laptop.mutation(api.workspaces.showOn, { key, displayId: tv }))).toBe('forbidden')
+  })
+})
+
 describe('files sent with a start and with what is typed to a workspace', () => {
   const PHOTO = { name: 'bed-sketch.jpg', type: 'image/jpeg', size: 402_311, sha256: 'a'.repeat(64) }
   const SHEET = { name: 'seeds.csv', type: 'text/csv', size: 120, sha256: 'b'.repeat(64) }

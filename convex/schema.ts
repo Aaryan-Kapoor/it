@@ -663,6 +663,11 @@ export default defineSchema({
     /** The display it was started from. */
     startedOn: v.optional(v.id('displays')),
     /**
+     * The display the person chose for it to appear on, which is asked to show its page once its
+     * conversation opens one, and then let go of. Set with its start, or afterwards before it has a page.
+     */
+    showOn: v.optional(v.id('displays')),
+    /**
      * Set while its start waits for the files the person sent with it: what they asked, and the
      * files' record (`attachments`). A workspace so held is nobody's to see, type to or begin
      * until its start is recorded, which takes the files once they have all arrived, and is

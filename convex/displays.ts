@@ -840,7 +840,12 @@ export const show = mutation({
     const took = mine && aimed.to.length ? (await takePage(ctx, artifact, machine, mine, agent)).took : false
     // Opened by the conversation that has it, which may be one a workspace runs in: the workspace shows it from now on
     const now = mine ? await ctx.db.get(artifact._id) : null
-    if (now && mine && now.machineId === machine._id && now.session?.harness === mine.harness && now.session.id === mine.id) await opened(ctx, now)
+    if (now && mine && now.machineId === machine._id && now.session?.harness === mine.harness && now.session.id === mine.id)
+      await opened(
+        ctx,
+        now,
+        aimed.to.map((d) => d._id),
+      )
     // The page's address, as a publish gives it: the site's on this computer, and the link at
     // the place the owner chose for links where It can be reached there. An agent gives it to the
     // person where no display brought the page up, or where it went to one they may not be at

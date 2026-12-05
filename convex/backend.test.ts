@@ -4521,6 +4521,7 @@ describe('displays and machines', () => {
         'workspaces.ask',
         'displays.screens',
         'displays.showOn',
+        'workspaces.showOn',
         'workspaces.files',
       ],
       now: expect.any(Number),

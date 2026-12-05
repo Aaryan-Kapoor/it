@@ -52,12 +52,13 @@ import { dropStopped, madeAt, madeOf, noLongerWaiting, record, replayAllowed, st
 import { prefixOf, STOPS_KEPT, stopConversation } from './artifacts'
 import { removeLater } from './content'
 import { asked, takeFiles } from './files'
-import { findDisplay, ownMachine, requireBrowser, requireMachine, requireOwner } from './lib/authz'
+import { stillPaired } from './lib/aim'
+import { findDisplay, ownDisplay, ownMachine, requireBrowser, requireMachine, requireOwner } from './lib/authz'
 import { fail } from './lib/errors'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { bump } from './lib/tally'
-import { pageSlugOf, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
+import { pageSlugOf, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
 import { RUNS_MOST } from './machines'
 import { session } from './schema'
 import { turnOf } from './turns'
@@ -224,6 +225,8 @@ async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
     waitsOn,
     ask: askOf(now),
     pinned: ws.pinned === true,
+    // The screen the person chose for it to appear on, which is asked to show its page when its agent opens one
+    showOn: ws.showOn ?? null,
     // The steps of its start, each when it first happened: the person asked (the start was made),
     // its machine took the start, the start's run began, It learned the conversation, its agent
     // first said something through It, and how the start's run ended, with the app's exit code
@@ -291,6 +294,9 @@ async function addMessage(
  * `files.prepare` again, which finds them whole. Asked again with `attachment`, the start is made
  * with them, and the workspace is there from then on. Files that never all arrive go after the
  * days any click's do, and the workspace with them.
+ *
+ * `showOn` is a display of the person's that the workspace is to appear on: once its agent opens
+ * a page, that display is asked to show it (`opened`).
  */
 export const start = mutation({
   args: {
@@ -303,6 +309,8 @@ export const start = mutation({
     displayKey: v.string(),
     clientId: v.string(),
     expectedSession: v.optional(v.string()),
+    /** The display the workspace is to appear on, once its agent opens a page. */
+    showOn: v.optional(v.id('displays')),
     /** The files sent with what was asked, each with its name, kind, size and checksum, as `files.prepare` takes them. */
     files: v.optional(v.array(asked)),
     /** The files' record, once `files.prepare` has found them all whole: the start is made with them. */
@@ -351,6 +359,14 @@ export const start = mutation({
     if (!connected) fail('invalid', 'That agent app is not connected to It on that machine.', { notConnected: true })
     if (!(machine.starts ?? []).includes(startRoute(args.harness, args.via)))
       fail('invalid', 'That machine cannot start that agent app from It. Update It there.', { cannotStart: true })
+    // The screen it is to appear on is refused now for what would keep it from showing the
+    // workspace's page then, as `displays.showOn` refuses it: a screen whose pairing has ended, or
+    // one locked to a page, which the workspace's page, not made yet, is not
+    if (args.showOn !== undefined) {
+      const d = await ownDisplay(ctx, userId, args.showOn)
+      if (!(await stillPaired(ctx, d))) fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
+      if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+    }
     const sent = args.files?.length ? args.files : undefined
     const payload: StartPayload = {
       workspace: '',
@@ -400,6 +416,7 @@ export const start = mutation({
       page: pageId,
       clientId: args.clientId,
       ...(display ? { startedOn: display._id } : {}),
+      ...(args.showOn !== undefined ? { showOn: args.showOn } : {}),
       createdAt: now,
       updatedAt: now,
     })
@@ -558,6 +575,39 @@ export const list = query({
       out.push(await summary(ctx, ws, machines.get(ws.machineId) ?? null))
     }
     return out.sort((a, b) => b.updatedAt - a.updatedAt)
+  },
+})
+
+/**
+ * The person chooses the display a workspace is to appear on. Where its agent has opened a page,
+ * that display is asked to show it now, as `displays.showOn` does, and refused as that refuses;
+ * where it has none yet, the choice is kept in place of any made before, and the display is
+ * asked once the page is opened. A `displayId` of null takes back a choice that waits.
+ */
+export const showOn = mutation({
+  args: { key: v.string(), displayId: v.union(v.id('displays'), v.null()), expectedSession: v.optional(v.string()) },
+  handler: async (ctx, { key, displayId, expectedSession }) => {
+    const { user } = await requireOwner(ctx, expectedSession)
+    const ws = await ownWorkspace(ctx, user._id, key)
+    await rateLimit(ctx, 'show', user._id)
+    if (displayId === null) {
+      if (ws.showOn !== undefined) await ctx.db.patch(ws._id, { showOn: undefined })
+      return { shown: false, waiting: false }
+    }
+    const d = await ownDisplay(ctx, user._id, displayId)
+    const face = await faceOf(ctx, ws)
+    if (face) {
+      const came = await showOnDisplay(ctx, d, face)
+      if (came === 'notPaired') fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
+      if (came === 'locked') fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+      if (ws.showOn !== undefined) await ctx.db.patch(ws._id, { showOn: undefined })
+      log('display.shown_by_person', { userId: user._id, displayId: d._id })
+      return { shown: true, waiting: false }
+    }
+    if (!(await stillPaired(ctx, d))) fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
+    if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+    if (ws.showOn !== d._id) await ctx.db.patch(ws._id, { showOn: d._id })
+    return { shown: false, waiting: true }
   },
 })
 
