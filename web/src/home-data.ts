@@ -333,6 +333,10 @@ export function whenAgo(at: number, now: number): string {
   return /min|h|days|wk$/.test(short) ? `${short} ago` : short
 }
 
+/** A system as a person calls it. */
+export const systemName = (s: string | null | undefined): string =>
+  s ? (({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' } as Record<string, string>)[s] ?? s) : ''
+
 /** Words joined as a sentence joins them: "a", "a and b", "a, b and c". */
 export const andList = (words: readonly string[]): string => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : (words[0] ?? ''))
 

@@ -41,6 +41,7 @@ import {
   shortPath,
   startingChoices,
   startRefusal,
+  systemName,
   whenAgo,
 } from './home-data'
 import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
@@ -95,10 +96,6 @@ const MODE_ICON: Record<string, GlyphName> = {
   ask: 'ask',
   'read-only': 'plan',
 }
-
-/** A system as a person calls it. */
-const systemName = (s: string | null | undefined): string =>
-  s ? (({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' } as Record<string, string>)[s] ?? s) : ''
 
 // ---------- the picker's choices ----------
 

@@ -19,6 +19,7 @@ import {
   type ScreenRow,
   screenOf,
   seeAll,
+  systemName,
   troubleOf,
   type WorkspaceRow,
   whenAgo,
@@ -58,8 +59,6 @@ function Marked({ text, marks }: { text: string; marks: [number, number][] }) {
 }
 
 const icon = (name: GlyphName) => <Glyph name={name} size={16} />
-const systemName = (s: string | null | undefined): string =>
-  s ? (({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' } as Record<string, string>)[s] ?? s) : ''
 
 export function Switcher({ owner, pages, onClose, startable }: { owner: boolean; pages: PageRow[]; onClose: () => void; startable: boolean }) {
   const workspaces = useQuery(api.workspaces.list, startable ? {} : 'skip') as WorkspaceRow[] | undefined
