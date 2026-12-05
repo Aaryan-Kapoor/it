@@ -60,6 +60,8 @@ const view = (m: Doc<'machines'>) => ({
   // The starts its connector says it can make (`startRoute`), and the folders its conversations ran in, newest first
   starts: m.starts ?? [],
   folders: m.folders ?? [],
+  // The models and the efforts a start may choose, by the route of each way of starting: a route with none offers no choice
+  startModels: m.startModels ?? {},
   // How many conversations open there have not loaded It's add-on: `it status` says so
   notLoaded: m.offAt === undefined ? (m.notLoaded ?? []).length : 0,
 })

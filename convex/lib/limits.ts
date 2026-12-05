@@ -90,6 +90,8 @@ const RULES = {
   workspaceRun: { perMinute: 120, burst: 60 },
   /** A connector's report of its machine's folders, by machine. */
   folders: { perMinute: 12, burst: 6 },
+  /** A connector's report of the models and the efforts its machine offers for a start, by machine. */
+  startModels: { perMinute: 12, burst: 6 },
 } as const
 export type Rule = keyof typeof RULES
 

@@ -52,6 +52,12 @@ const tabReport = v.object({
   version: v.optional(v.number()),
 })
 
+/** What a machine offers to choose for one way of starting: its models, each as the app's command takes it and as a person reads it, and its efforts. */
+export const startModelOffer = v.object({
+  models: v.array(v.object({ id: v.string(), label: v.string(), efforts: v.optional(v.array(v.string())) })),
+  efforts: v.array(v.string()),
+})
+
 export default defineSchema({
   // A person. There is one, whose subject is `owner`, made when the first machine is enrolled.
   users: defineTable({
@@ -308,6 +314,12 @@ export default defineSchema({
     starts: v.optional(v.array(v.string())),
     /** The folders its conversations have run in, newest first, as its connector last said: what the start box offers for this machine. */
     folders: v.optional(v.array(v.object({ path: v.string(), name: v.string(), at: v.number() }))),
+    /**
+     * The models and the efforts a start may choose, by the route of each way of starting, as its
+     * connector last said (`StartModels`, kept as `startModelsOf` cleans it). A start chooses a
+     * model or an effort only where this offers it for its route.
+     */
+    startModels: v.optional(v.record(v.string(), startModelOffer)),
     /** The conversations this machine is running now because It reopened them, each since when, and whether someone has asked for it to be stopped. */
     runs: v.optional(
       v.array(
@@ -638,6 +650,9 @@ export default defineSchema({
     folder: v.string(),
     /** One of `startModes(harness)`, or absent for the app's default. */
     mode: v.optional(v.string()),
+    /** The model and the effort chosen for its start, as its machine offered them, or absent for the app's own default. */
+    model: v.optional(v.string()),
+    effort: v.optional(v.string()),
     title: v.string(),
     /** Who last named it: a name the person gave is not replaced by one the agent gives. */
     titledBy: v.optional(v.union(v.literal('person'), v.literal('agent'))),

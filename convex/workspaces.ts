@@ -36,7 +36,9 @@ import {
   type StartFailure,
   type StartPayload,
   startHow,
+  startChoiceOffered,
   startModeOf,
+  startModelsOf,
   startModes,
   startPayloadOf,
   startRoute,
@@ -62,7 +64,7 @@ import { log } from './lib/log'
 import { bump } from './lib/tally'
 import { faceOnBinding, pageSlugOf, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
 import { RUNS_MOST } from './machines'
-import { session } from './schema'
+import { session, startModelOffer } from './schema'
 import { turnOf } from './turns'
 
 /** The letters a workspace's id is made of: 32 of them, so that each of its twenty is five random bits. */
@@ -307,6 +309,9 @@ export const start = mutation({
     via: v.optional(v.literal('t3')),
     folder: v.string(),
     mode: v.optional(v.string()),
+    /** The model and the effort chosen, each one its machine offers for this way of starting (`startModels`), or absent for the app's own default. */
+    model: v.optional(v.string()),
+    effort: v.optional(v.string()),
     prompt: v.string(),
     displayKey: v.string(),
     clientId: v.string(),
@@ -367,6 +372,9 @@ export const start = mutation({
     if (!connected) fail('invalid', 'That agent app is not connected to It on that machine.', { notConnected: true })
     if (!(machine.starts ?? []).includes(startRoute(args.harness, args.via)))
       fail('invalid', 'That machine cannot start that agent app from It. Update It there.', { cannotStart: true })
+    // A model and an effort only as that machine last said it offers them for this way of starting
+    if (!startChoiceOffered(machine.startModels, startRoute(args.harness, args.via), args.model, args.effort))
+      fail('invalid', 'That machine does not offer that model or effort for that agent app. Choose another, or the default.', { notOffered: true })
     // The screen it is to appear on is refused now for what would keep it from showing the
     // workspace's page then, as `displays.showOn` refuses it: a screen whose pairing has ended, or
     // one locked to a page, which the workspace's page, not made yet, is not
@@ -382,6 +390,8 @@ export const start = mutation({
       ...(args.via ? { via: args.via } : {}),
       folder,
       ...(mode !== undefined ? { mode } : {}),
+      ...(args.model !== undefined ? { model: args.model } : {}),
+      ...(args.effort !== undefined ? { effort: args.effort } : {}),
       prompt,
     }
     // What a start carries is held to what any action may carry, with the list of its files counted
@@ -420,6 +430,8 @@ export const start = mutation({
       ...(args.via ? { via: args.via } : {}),
       folder,
       ...(mode !== undefined ? { mode } : {}),
+      ...(args.model !== undefined ? { model: args.model } : {}),
+      ...(args.effort !== undefined ? { effort: args.effort } : {}),
       title: titleOf(prompt),
       page: pageId,
       clientId: args.clientId,
@@ -456,6 +468,8 @@ async function begin(ctx: MutationCtx, ws: Doc<'workspaces'>, page: Doc<'artifac
     ...(ws.via ? { via: ws.via } : {}),
     folder: ws.folder,
     ...(ws.mode !== undefined ? { mode: ws.mode } : {}),
+    ...(ws.model !== undefined ? { model: ws.model } : {}),
+    ...(ws.effort !== undefined ? { effort: ws.effort } : {}),
     prompt,
   }
   const display = ws.startedOn ? await ctx.db.get(ws.startedOn) : null
@@ -488,6 +502,9 @@ async function begin(ctx: MutationCtx, ws: Doc<'workspaces'>, page: Doc<'artifac
     harness: ws.harness,
     via: ws.via ?? null,
     mode: ws.mode ?? null,
+    // Whether a model or an effort was chosen, and never which
+    model: ws.model !== undefined,
+    effort: ws.effort !== undefined,
     files: files?.files.length ?? 0,
   })
 }
@@ -1327,6 +1344,22 @@ export const ended = mutation({
     if (start && start.route !== 'stopped') await ctx.db.patch(start._id, { outcome: as === 'failed' ? 'failed' : 'succeeded', settledAt: now })
     log('workspace.ended', { workspaceId: ws._id, machineId: machine._id, outcome: as, failure: code ?? null })
     return { stopped }
+  },
+})
+
+/**
+ * The connector's report of the models and the efforts its machine offers for a start, by the
+ * route of each way of starting. It replaces what it said before, and is kept as `startModelsOf`
+ * cleans it.
+ */
+export const models = mutation({
+  args: { startModels: v.record(v.string(), startModelOffer) },
+  handler: async (ctx, { startModels: said }) => {
+    const { machine } = await requireMachine(ctx)
+    await rateLimit(ctx, 'startModels', machine._id)
+    const kept = startModelsOf(said)
+    if (JSON.stringify(kept) !== JSON.stringify(machine.startModels ?? {})) await ctx.db.patch(machine._id, { startModels: kept })
+    return { kept: Object.keys(kept).length }
   },
 })
 

@@ -19,6 +19,8 @@ import {
   START,
   START_PROMPT_EDGE,
   screenShape,
+  startChoiceOffered,
+  startModelsOf,
   startPayloadOf,
   type WorkspaceFacts,
   workspaceStatus,
@@ -201,6 +203,55 @@ describe('what the protocol says of a workspace', () => {
     expect(startPayloadOf('{')).toBeNull()
     expect(isWorkspaceId('wabcdefghijklmnop23')).toBe(true)
     expect(isWorkspaceId('Wabcdefghijklmnop23')).toBe(false)
+  })
+
+  test('a start carries a model and an effort only for an app that chooses them, and only as one word', () => {
+    const start = { workspace: 'wabcdefghijklmnop23', harness: 'codex', folder: '/srv/app', prompt: 'Fix the build' }
+    expect(startPayloadOf({ ...start, model: 'gpt-6.2-sol', effort: 'high' })).toEqual({ ...start, model: 'gpt-6.2-sol', effort: 'high' })
+    expect(startPayloadOf({ ...start, harness: 'claude-code', via: 't3', model: 'claude-opus-5-5' })).toMatchObject({ model: 'claude-opus-5-5' })
+    expect(startPayloadOf({ ...start, harness: 'pi', model: 'some-model' })).toBeNull()
+    expect(startPayloadOf({ ...start, model: '--yolo' })).toBeNull()
+    expect(startPayloadOf({ ...start, effort: 'high max' })).toBeNull()
+    expect(startPayloadOf({ ...start, model: 7 })).toBeNull()
+  })
+
+  test('what a machine offers is kept only for the apps that choose, and a choice is taken only where it is offered', () => {
+    const offers = startModelsOf({
+      codex: {
+        models: [
+          { id: 'gpt-6.2-sol', label: ' GPT-6.2-Sol ', efforts: ['low', 'high', 'ultra'] },
+          { id: 'gpt-6-luna', label: 'GPT-6-Luna', efforts: ['low', 'high'] },
+          { id: 'gpt-6-luna', label: 'Again' },
+          { id: '--bad', label: 'Bad' },
+        ],
+        efforts: ['low', 'high', 'ultra', 'two words'],
+      },
+      'claude-code': { models: [{ id: 'opus', label: '' }], efforts: [] },
+      't3:codex': { models: [], efforts: [] },
+      pi: { models: [{ id: 'x', label: 'X' }], efforts: [] },
+      't3:pi': { models: [{ id: 'x', label: 'X' }], efforts: [] },
+      hermes: 'nonsense',
+    })
+    expect(Object.keys(offers)).toEqual(['claude-code', 'codex'])
+    expect(offers).toEqual({
+      codex: {
+        models: [
+          { id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['low', 'high', 'ultra'] },
+          { id: 'gpt-6-luna', label: 'GPT-6-Luna', efforts: ['low', 'high'] },
+        ],
+        efforts: ['low', 'high', 'ultra'],
+      },
+      'claude-code': { models: [{ id: 'opus', label: 'opus' }], efforts: [] },
+    })
+    expect(startModelsOf(null)).toEqual({})
+    expect(startChoiceOffered(offers, 'codex')).toBe(true)
+    expect(startChoiceOffered(offers, 'codex', 'gpt-6.2-sol', 'ultra')).toBe(true)
+    expect(startChoiceOffered(offers, 'codex', undefined, 'ultra')).toBe(true)
+    expect(startChoiceOffered(offers, 'codex', 'gpt-6-luna', 'ultra')).toBe(false)
+    expect(startChoiceOffered(offers, 'codex', 'gpt-7')).toBe(false)
+    expect(startChoiceOffered(offers, 'claude-code', 'opus', 'high')).toBe(false)
+    expect(startChoiceOffered(offers, 't3:codex', 'gpt-6.2-sol')).toBe(false)
+    expect(startChoiceOffered(undefined, 'codex', 'gpt-6.2-sol')).toBe(false)
   })
 
   test('a started agent is told where it is and how to answer, and then the prompt, set apart', () => {
@@ -537,6 +588,47 @@ describe('what the connector is offered', () => {
     ).toMatchObject({
       off: true,
     })
+  })
+
+  test('a start may choose a model and an effort its machine offers for that way of starting, and nothing else', async () => {
+    const f = await fixture()
+    const said = await f.laptop.mutation(api.workspaces.models, {
+      startModels: {
+        codex: { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['low', 'high'] }, { id: 'gpt-6-luna', label: 'GPT-6-Luna' }], efforts: ['low', 'high', 'max'] },
+        'claude-code': { models: [{ id: 'opus', label: 'Opus' }], efforts: ['high'] },
+        pi: { models: [{ id: 'x', label: 'X' }], efforts: [] },
+      },
+    })
+    expect(said).toEqual({ kept: 2 })
+    // The site reads it with the machine, beside what it can start
+    const mine = (await f.owner.query(api.machines.list, {})).find((m) => m.id === f.ids.laptop)!
+    expect(Object.keys(mine.startModels)).toEqual(['claude-code', 'codex'])
+    expect((await f.owner.query(api.machines.list, {})).find((m) => m.id === f.ids.studio)!.startModels).toEqual({})
+    const { key } = await f.start({ harness: 'codex', model: 'gpt-6.2-sol', effort: 'high' })
+    expect(await f.workspace(key)).toMatchObject({ model: 'gpt-6.2-sol', effort: 'high' })
+    const click = (await f.inbox()).clicks.find((c) => c.name === START && c.workspace === key)!
+    expect(startPayloadOf(click.payload)).toMatchObject({ harness: 'codex', model: 'gpt-6.2-sol', effort: 'high' })
+    // Neither chosen: the start carries neither, and the app runs with its own default
+    const plain = await f.start({ harness: 'codex' })
+    const plainClick = (await f.inbox()).clicks.find((c) => c.name === START && c.workspace === plain.key)!
+    expect(startPayloadOf(plainClick.payload)).not.toHaveProperty('model')
+    expect(startPayloadOf(plainClick.payload)).not.toHaveProperty('effort')
+    // A model, or an effort, that machine does not offer for that way of starting is refused
+    for (const over of [
+      { harness: 'codex', model: 'gpt-7' },
+      { harness: 'codex', model: 'gpt-6.2-sol', effort: 'max' },
+      { harness: 'codex', effort: 'ultra' },
+      { harness: 'claude-code', model: 'sonnet' },
+      { harness: 'codex', via: 't3', model: 'gpt-6.2-sol' },
+      { harness: 'pi', model: 'x' },
+      { harness: 'codex', model: '--yolo' },
+    ])
+      expect(await code(f.start(over)), JSON.stringify(over)).toBe('invalid')
+    expect(await code(f.start({ harness: 'codex', machineId: f.ids.studio, model: 'gpt-6.2-sol' }))).toBe('invalid')
+    // A model with no efforts of its own takes any its way of starting offers
+    expect(await code(f.start({ harness: 'codex', model: 'gpt-6-luna', effort: 'max' }))).toBe('ok')
+    // Only a machine says what it offers
+    expect(await code(f.owner.mutation(api.workspaces.models, { startModels: {} }))).not.toBe('ok')
   })
 
   test('a start with no mode runs in the one chosen for that app on its machine, settled at the start, and is reopened in that one', async () => {

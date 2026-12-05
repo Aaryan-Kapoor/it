@@ -863,7 +863,8 @@ const choices = (said: unknown, most: number): string[] =>
 export function startModelsOf(said: unknown): StartModels {
   const out: StartModels = {}
   if (!said || typeof said !== 'object' || Array.isArray(said)) return out
-  for (const [route, offer] of Object.entries(said as Record<string, unknown>)) {
+  // In the order of the routes' names, which is the order the backend keeps a record's keys in
+  for (const [route, offer] of Object.entries(said as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (!choosesModel(route) || !offer || typeof offer !== 'object') continue
     const o = offer as { models?: unknown; efforts?: unknown }
     const seen = new Set<string>()
