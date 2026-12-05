@@ -1791,10 +1791,46 @@ export function proxiedForClaude(env: NodeJS.ProcessEnv): boolean {
 
 export function harnessEnv(): NodeJS.ProcessEnv {
   const keep = new Set<string>(PROFILE_VARS)
-  const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => keep.has(k) || !/^(CLAUDE|CODEX_|IT_SESSION$|IT_HARNESS$)/.test(k)))
+  const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => keep.has(k) || !/^(CLAUDE|CODEX_)/.test(k)))
   // And what the person's shell has that this program was not started with, where it was asked.
-  // An app this program starts, as a conversation It reopens, runs `it` by its name alone.
-  return itFirst({ ...own, ...fromShell })
+  // An app this program starts, as a conversation It reopens, runs `it` by its name alone. What
+  // marks a conversation is taken out of both: a shell started from inside an agent's
+  // conversation has that conversation's marks as well.
+  return itFirst(withoutMarks({ ...own, ...fromShell }))
+}
+
+/**
+ * What says, in a command's environment, which conversation the command runs in, or which run or
+ * workspace of It's it belongs to: each agent app's own mark (`OWN_MARKS`), the pair It's add-ons
+ * write, Pi's add-on's note, Hermes's word that it answers one question and ends, a reopened run's
+ * name, and the three that bind a workspace It started (`WORKSPACE_VARS`). This program may itself
+ * be running inside a conversation, or inside a run It started, and an app it starts is a
+ * conversation of its own: with any of these in its environment, the `it` its agent runs would
+ * act for the conversation this program was started from, or bind a workspace to the wrong one.
+ * And Electron's switch that has a program of its run as Node, which T3 Code's server is started
+ * with, and which would have any Electron app an agent starts do the same.
+ */
+export const SESSION_MARKS: readonly string[] = [
+  'CODEX_THREAD_ID',
+  'OPENCLAW_SESSION_ID',
+  'HERMES_SESSION_ID',
+  'HERMES_SINGLE_QUERY_SESSION',
+  'OPENCODE_SESSION_ID',
+  'PI_SESSION_ID',
+  'CLAUDE_CODE_SESSION_ID',
+  'IT_HARNESS',
+  'IT_SESSION',
+  'IT_PI_SESSION',
+  'IT_RUN',
+  'IT_WORKSPACE',
+  'IT_WORKSPACE_FOR',
+  'IT_WORKSPACE_SESSION',
+  'ELECTRON_RUN_AS_NODE',
+]
+/** An environment without any of `SESSION_MARKS`, however its names are written on Windows, where a variable's name is the same in any capitals. */
+export function withoutMarks(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  const marks = new Set(SESSION_MARKS)
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !marks.has(platform === 'win32' ? k.toUpperCase() : k)))
 }
 
 /**
@@ -1963,6 +1999,54 @@ export function sessionAsked(
   if (!nearest) return as(pair?.harness ?? marked.keys().next().value!, false)
   if (pair && pair.harness !== 'claude-code' && !apps.includes(pair.harness)) return as(pair.harness, false)
   return as(nearest, true)
+}
+
+/**
+ * The pattern of a workspace's id, as the backend makes one: `w` and then 16 to 32 lower-case
+ * letters and digits. (`WORKSPACE_ID` in the protocol package says the same.)
+ */
+export const WORKSPACE_ID = /^w[a-z0-9]{16,32}$/
+/**
+ * The variables an agent app that It starts for a workspace is given: the workspace's id, the app
+ * It started, and, where It chose the conversation's id itself (Claude Code's), that id. The `it`
+ * command the agent runs reads them (`workspaceAsked`), and binds the workspace to its own
+ * conversation only where they say that this conversation is the one It started.
+ */
+export const WORKSPACE_VARS = { id: 'IT_WORKSPACE', app: 'IT_WORKSPACE_FOR', session: 'IT_WORKSPACE_SESSION' } as const
+
+/** A workspace It started, and the conversation an `it` command runs in, which the command tells It is the workspace's. */
+export interface Binding {
+  workspace: string
+  conversation: { harness: string; id: string }
+}
+
+/**
+ * The workspace this command's conversation was started for, with the conversation, or nothing.
+ * An app It starts for a workspace hands the variables It gave it to everything it starts, so
+ * they reach commands of other conversations too: of a helper the agent starts, and of another
+ * agent app started from inside this one, which runs a conversation of its own and must not take
+ * the workspace. So the workspace is given with the conversation only where all of this holds:
+ *
+ * - its id has the shape a workspace's id has, and the app It started is named;
+ * - the conversation the command runs in is known (`sessionAsked`), and is not a choice among
+ *   the marks of several apps;
+ * - it is a conversation of the app It started: a different app started from inside it is not;
+ * - and where It chose the conversation's id itself, it is that very conversation: a second
+ *   conversation of the same app, started from inside the first, has an id of its own.
+ *
+ * Where It could not choose the id (every app but Claude Code), a second conversation of the
+ * same app started inside the first one can still be taken for it, if it runs `it` before the
+ * first one ever does: the backend binds a workspace once, to the first conversation that says it
+ * is the workspace's, and refuses every other.
+ */
+export function workspaceAsked(e: NodeJS.ProcessEnv = process.env, asked: Asking | undefined = sessionAsked(e)): Binding | undefined {
+  const workspace = e[WORKSPACE_VARS.id]
+  const app = e[WORKSPACE_VARS.app]
+  if (!workspace || !WORKSPACE_ID.test(workspace) || !app) return undefined
+  if (!asked || asked.unsettled.length > 0 || asked.session.harness !== app) return undefined
+  const chosen = e[WORKSPACE_VARS.session]
+  if (chosen && chosen !== asked.session.id) return undefined
+  return { workspace, conversation: { harness: asked.session.harness, id: asked.session.id } }
 }
 
 /**

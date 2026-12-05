@@ -40,7 +40,14 @@ export function mayWake(switched: ReadonlyMap<string, number>, harness: string, 
 }
 
 /** What each app is called where something is said of it. */
-const APP: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', pi: 'Pi', opencode: 'OpenCode', hermes: 'Hermes', openclaw: 'OpenClaw' }
+export const APP: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  pi: 'Pi',
+  opencode: 'OpenCode',
+  hermes: 'Hermes',
+  openclaw: 'OpenClaw',
+}
 /** The name each app's own command is run by. */
 export const PROGRAM: Record<string, string> = { 'claude-code': 'claude', codex: 'codex', pi: 'pi', opencode: 'opencode', hermes: 'hermes' }
 
@@ -337,6 +344,8 @@ export interface Carrying {
   mode?: string
   /** For Claude Code, what the bar above the page is to say of that mode: see `claudeReopening`. */
   note?: ClaudeNote | null
+  /** What the command is given in its environment beside what every run is given, as a run It starts for a workspace is (see `starting`). */
+  env?: Record<string, string>
 }
 
 /**
@@ -474,6 +483,14 @@ export function carrying(
   return `It has no way to reopen a conversation of ${app}`
 }
 
+/** A length of time as it is said in a sentence, in whole hours where it is some, and otherwise in minutes: "an hour", "8 hours", "30 minutes". */
+export function inWords(ms: number): string {
+  const HOUR = 3_600_000
+  if (ms >= HOUR && ms % HOUR === 0) return ms === HOUR ? 'an hour' : `${ms / HOUR} hours`
+  const minutes = Math.max(1, Math.round(ms / 60_000))
+  return minutes === 1 ? 'a minute' : `${minutes} minutes`
+}
+
 let runs = 0
 /** The end of a file, as text: as much of it as a last line could be in. */
 function tail(file: string, bytes = 4096): string {
@@ -543,11 +560,21 @@ export function signedOut(harness: string, words: string): boolean {
 export function carryOn(
   how: Carrying,
   cwd: string,
-  /** `run` is this run's own name, which no other run of the conversation has: what the run starts carries it on, and is found by it wherever it goes. */
-  marks: { harness: string; session: string; run?: string },
+  /**
+   * `run` is this run's own name, which no other run of the conversation has: what the run starts
+   * carries it on, and is found by it wherever it goes. `session` is the conversation's id, which
+   * a run It starts for a workspace may not have yet: such a run is marked by its `workspace`.
+   */
+  marks: { harness: string; session?: string; run?: string; workspace?: string },
   opts: {
     env?: NodeJS.ProcessEnv
+    /**
+     * How long it may run, fifteen minutes unless said. With `quiet`, it is the most it may run,
+     * and it is ended sooner where nothing has been heard of it for `quiet.ms`: `quiet.heard`
+     * says when something last was, as a time on this machine's clock.
+     */
     patience?: number
+    quiet?: { ms: number; heard: () => number }
     signal?: AbortSignal
     said?: (words: string) => void
     keepIn?: string
@@ -605,9 +632,12 @@ export function carryOn(
       // was started, and an app that believes PWD over the folder it is in (OpenCode does)
       // would hold the conversation in one folder and wait for it in another, and never end.
       PWD: cwd,
-      IT_HARNESS: marks.harness,
-      IT_SESSION: marks.session,
+      // A run whose conversation has no id yet is given none: the pair would be believed over
+      // the app's own word for the conversation it is in (see `sessionAsked`)
+      ...(marks.session ? { IT_HARNESS: marks.harness, IT_SESSION: marks.session } : {}),
       ...(marks.run ? { IT_RUN: marks.run } : {}),
+      ...how.env,
+      ...(marks.workspace ? { IT_WORKSPACE: marks.workspace } : {}),
     }
     const start = windows ? keeper(how.argv, job, env, told ?? undefined) : { file: how.argv[0]!, args: how.argv.slice(1), env }
     if (typeof start === 'string') {
@@ -655,6 +685,7 @@ export function carryOn(
     const cgroup = windows ? undefined : cgroupOf('self')
     /** Ends what is left of the run, by its number and by its name: see `endTree`. */
     const endLeft = () => endTree(child.pid!, since!, { ...marks, run: windows ? job : marks.run, told: SINCE_TOLD, ...(cgroup ? { cgroup } : {}) })
+    const begun = Date.now()
     let ending = false
     const exited = new Promise<boolean>((done) => child.once('exit', () => done(true)))
     const quit = (why: string | null) => {
@@ -695,11 +726,25 @@ export function carryOn(
       quit(STOPPED)
     }
     opts.signal?.addEventListener('abort', stop, { once: true })
-    const timer = setTimeout(() => {
+    const quiet = opts.quiet
+    const due = () => {
+      let why = `${how.app} had not finished in fifteen minutes`
+      if (quiet) {
+        const now = Date.now()
+        const until = Math.min(begun + patience, Math.max(begun, quiet.heard()) + quiet.ms)
+        // Heard of since it was last looked at: it goes on, until the next time it may have been quiet for long enough
+        if (until > now) {
+          timer = setTimeout(due, until - now)
+          return
+        }
+        why =
+          now >= begun + patience ? `${how.app} had not finished in ${inWords(patience)}` : `${how.app} had said nothing through It for ${inWords(quiet.ms)}`
+      }
       // Said before it is ended, to whoever keeps the notes: only where this is what ends it, and not a stop that came first
       if (!ending && !stopped) opts.overtime?.()
-      quit(`${how.app} had not finished in fifteen minutes`)
-    }, patience)
+      quit(why)
+    }
+    let timer = setTimeout(due, quiet ? Math.min(quiet.ms, patience) : patience)
     // What the app says of how it started is looked at as it is printed, all of it, a part at a
     // time, for as long as it runs: where that ends the run, it ends there. It is a safeguard and
     // no barrier, since the app may already have begun its turn by the time it says so
@@ -863,7 +908,7 @@ export function carryOn(
 export async function endTree(
   pid: number,
   since: string,
-  of?: { harness: string; session: string; boot?: string; told?: number; run?: string; cgroup?: string },
+  of?: { harness: string; session?: string; workspace?: string; boot?: string; told?: number; run?: string; cgroup?: string },
 ): Promise<'ended' | 'gone' | 'unknown'> {
   if (process.platform === 'win32') return since === IN_JOB && of?.run ? endJob(of.run) : 'unknown'
   // Noted before the machine was last started: nothing of it is left, whatever has its number now
@@ -1532,8 +1577,10 @@ function inGroup(group: number): number[] | null {
  * is: read from what the process was started with, as the system keeps it for the user whose
  * process it is. Null where that cannot be read.
  */
-function belongs(pid: number, of: { harness: string; session: string }): boolean | null {
-  const marks = [`IT_HARNESS=${of.harness}`, `IT_SESSION=${of.session}`]
+function belongs(pid: number, of: { harness: string; session?: string; workspace?: string }): boolean | null {
+  // A run It started for a workspace whose conversation had no id yet is marked by the workspace
+  const marks = of.session ? [`IT_HARNESS=${of.harness}`, `IT_SESSION=${of.session}`] : of.workspace ? [`IT_WORKSPACE=${of.workspace}`] : null
+  if (!marks) return null
   if (process.platform === 'linux')
     try {
       const has = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0')
