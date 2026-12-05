@@ -8,7 +8,7 @@ import type { AddressInfo, Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, test } from 'vitest'
-import { launchIds, t3Launch, t3ModelFor, t3ProjectFor, t3RuntimeMode, t3ThreadConversation } from './src/t3'
+import { launchIds, t3Launch, t3ModelFor, t3ProjectFor, t3RuntimeMode, t3Stop, t3ThreadConversation } from './src/t3'
 
 const scratch = mkdtempSync(path.join(os.tmpdir(), 'it-t3-launch-'))
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
@@ -342,6 +342,27 @@ describe.skipIf(process.platform === 'win32')('launching a workspace’s thread,
     try {
       expect(await t3Launch(server.t3, start('wlaunchlaunchprotoc3'), 'linux')).toEqual({ failure: 't3_unreachable', why: 'T3 Code could not be asked' })
       expect(server.requests).toHaveLength(0)
+    } finally {
+      server.close()
+    }
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('stopping a thread, as T3 Code’s own Stop does', () => {
+  test('is one stop over T3 Code’s socket, named so that the same stop asked again is the same command, and says why where T3 Code refuses it', async () => {
+    const server = await standIn(shell)
+    try {
+      expect(await t3Stop(server.t3, 'thread-7', 'codex:a-conversation:1')).toBeNull()
+      expect(server.requests).toHaveLength(1)
+      const [request] = server.requests
+      expect(request!.tag).toBe('orchestration.dispatchCommand')
+      expect(request!.payload).toMatchObject({ type: 'thread.stop', threadId: 'thread-7', reason: 'Stopped from It' })
+      expect(await t3Stop(server.t3, 'thread-7', 'codex:a-conversation:1')).toBeNull()
+      expect(server.requests[1]!.payload.commandId).toBe(request!.payload.commandId)
+      expect(await t3Stop(server.t3, 'thread-7', 'codex:a-conversation:2')).toBeNull()
+      expect(server.requests[2]!.payload.commandId).not.toBe(request!.payload.commandId)
+      server.will('refuse')
+      expect(await t3Stop(server.t3, 'thread-7', 'codex:a-conversation:3')).toBe('T3 Code refused the stop')
     } finally {
       server.close()
     }

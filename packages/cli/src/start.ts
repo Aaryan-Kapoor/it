@@ -7,29 +7,29 @@
 import { createHash } from 'node:crypto'
 import { statSync } from 'node:fs'
 import path from 'node:path'
-import { newer, WAKE_MODES } from '@it/protocol'
+import { type Harness, LIMITS, newer, STARTS, WAKE_MODES } from '@it/protocol'
 import { readJson, WORKSPACE_ID, WORKSPACE_VARS } from './lib'
 import { conversationsFile } from './publish'
 import { KNOWN } from './setup'
 import { APP, type Carrying, CODEX_NOT_REVIEWED, CODEX_REVIEWED, claudeReopening, codexMode, WOKEN_POWERSHELL } from './wake'
 
-/** The most characters a person's prompt may have. (`LIMITS.startPrompt` in the protocol package says the same.) */
-export const START_PROMPT_MOST = 16_000
+/** The most characters a person's prompt may have. */
+export const START_PROMPT_MOST = LIMITS.startPrompt
 /** Room beside the prompt for It's own words to the agent: how it was started, and its mode. */
 const START_NOTE_MOST = 8_000
-/** The most characters a folder's path may have. (`LIMITS.folderPath` in the protocol package.) */
-export const FOLDER_PATH_MOST = 1024
-/** The most folders a machine reports. (`LIMITS.machineFolders` in the protocol package.) */
-export const MACHINE_FOLDERS_MOST = 40
+/** The most characters a folder's path may have. */
+export const FOLDER_PATH_MOST = LIMITS.folderPath
+/** The most folders a machine reports. */
+export const MACHINE_FOLDERS_MOST = LIMITS.machineFolders
 
 /**
- * The agent apps It starts a conversation of with the app's own command. (`STARTS` in the protocol
- * package says `'command'` for each of these.) OpenClaw is not among them: its add-on is the only
- * way It has into a gateway, it has never been run by one, and OpenClaw's plugin interface as It
+ * The agent apps It starts a conversation of with the app's own command: those `STARTS` in the
+ * protocol package says `'command'` for. OpenClaw is not among them: its add-on is the only way
+ * It has into a gateway, it has never been run by one, and OpenClaw's plugin interface as It
  * knows it says nothing of beginning a conversation from outside it. T3 Code starts Claude Code
  * and Codex itself, when It asks it to launch a thread (`t3Launch` in `t3.ts`).
  */
-export const STARTED_BY_COMMAND = ['claude-code', 'codex', 'pi', 'opencode', 'hermes'] as const
+export const STARTED_BY_COMMAND: readonly Harness[] = (Object.keys(STARTS) as Harness[]).filter((h) => STARTS[h] === 'command')
 
 /**
  * Why a workspace's agent app could not be started, as a code the backend keeps and the site

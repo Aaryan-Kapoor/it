@@ -29,6 +29,22 @@ export async function workspaceOf(ctx: QueryCtx, machineId: Id<'machines'>, harn
 }
 
 /**
+ * The workspace a click is offered to its machine under (an action's `workspaceId`), beside the
+ * conversation it is addressed to: the one whose own record it is on, for a start and for what
+ * is typed to or answered in a workspace; and, for a click on a page of a workspace's
+ * conversation, that workspace, where the site saw a sign that the person had just used the page
+ * (`attended`). Such a click reopens the workspace's conversation as what is typed to it does,
+ * whether or not Auto-wake is on. What a page sent with no sign of anyone at it is offered under
+ * none, and waits as it does on any page, for Auto-wake and its limits.
+ */
+export async function offeredUnder(ctx: QueryCtx, page: Doc<'artifacts'> | null, attended: boolean | undefined): Promise<Id<'workspaces'> | undefined> {
+  if (!page) return undefined
+  if (page.workspace !== undefined) return page.workspace
+  if (attended !== true || !page.machineId || !page.session) return undefined
+  return (await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id))?._id
+}
+
+/**
  * A conversation that a workspace runs in carries on as another, on the same machine or another
  * (`artifacts.carryOn`, `machines.inherit`): the workspace goes with its own record.
  */

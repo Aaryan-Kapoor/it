@@ -859,6 +859,7 @@ export function startPayloadOf(payload: unknown): StartPayload | null {
  * - `t3_no_project`: T3 Code has no project for the folder, and could not make one.
  * - `t3_no_model`: T3 Code has no model for that app.
  * - `t3_mode`: T3 Code would not run the thread in that mode.
+ * - `t3_refused`: T3 Code refused to launch the thread, as where it runs no conversation of that app.
  * - `exited`: the app ended badly before its agent joined the workspace.
  * - `timed_out`: the app ran for longer than a start may.
  * - `never_joined`: the app ended well, and its agent never ran \`it\` in that conversation.
@@ -876,6 +877,7 @@ export const START_FAILURES = [
   't3_no_project',
   't3_no_model',
   't3_mode',
+  't3_refused',
   'exited',
   'timed_out',
   'never_joined',

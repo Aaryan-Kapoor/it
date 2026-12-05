@@ -577,7 +577,11 @@ export default defineSchema({
      * recorded before It numbered them.
      */
     seq: v.optional(v.number()),
-    /** The workspace whose own it is, where it is its start or what the person typed to it: the inbox offers these to the workspace's machine by themselves. */
+    /**
+     * The workspace it is offered under (`offeredUnder`): the one whose own it is, where it is its
+     * start or what the person typed to it, and the one whose conversation a page belongs to, where
+     * the person did it on that page. The inbox offers these to the workspace's machine by themselves.
+     */
     workspaceId: v.optional(v.id('workspaces')),
   })
     .index('by_artifact_client', ['artifactId', 'clientActionId'])

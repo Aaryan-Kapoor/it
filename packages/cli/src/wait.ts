@@ -1,4 +1,4 @@
-import { MESSAGE, NOUN, parseJson } from '@it/protocol'
+import { ANSWER, answerPayloadOf, MESSAGE, NOUN, parseJson } from '@it/protocol'
 import { type Args, text } from './args'
 import { local } from './connector'
 import { api, call, end, handed, live, Problem, sessionAsked, sessionNote, translate, written } from './lib'
@@ -30,6 +30,8 @@ export interface Listed {
   displayId?: string
   /** Its place among the actions waiting on its page, where it was read a page at a time (`delivery.waitingPage`). */
   cursor?: string
+  /** The workspace whose own it is, where it was done in It and not on a page: a start, or what the person typed to the workspace. */
+  workspace?: string
 }
 /** A click as this program prints it for an agent. */
 export const printed = (c: Listed) => ({
@@ -44,12 +46,34 @@ export const printed = (c: Listed) => ({
   // What the person typed in the box above the page is told as that, with where to answer it: an
   // agent that only ever reads this, and not the words an add-on is given, would otherwise take
   // it for one more thing the page sent, and answer it in a chat the person is not looking at
-  ...(c.name === MESSAGE
+  // Typed to the workspace this conversation is, where no page is named: answered on the agent's page or in the workspace
+  ...(c.workspace ? { workspace: c.workspace } : {}),
+  // The person's answer to a question the agent asked with `it ask`: which question, and what they chose
+  ...(c.name === ANSWER && c.workspace
+    ? (() => {
+        const a = answerPayloadOf(c.payload)
+        return {
+          answeredByTheUser: true,
+          ...(a ? { question: a.question, value: a.value, label: a.label } : {}),
+          answer: `They answered the question you asked in It with \`it ask\`, and are looking at It, not at the chat: go on as their answer says, and say what you do there, on your ${NOUN.one} or with \`it say "…"\`.`,
+        }
+      })()
+    : {}),
+  // What they typed while a question of the agent's was open, in place of answering it: that question is closed
+  ...(c.name === MESSAGE && c.workspace && typeof (parseJson(c.payload) as { asked?: unknown } | null)?.asked === 'string'
+    ? { typedInPlaceOf: (parseJson(c.payload) as { asked: string }).asked }
+    : {}),
+  ...(c.name === MESSAGE && c.workspace
     ? {
         typedByTheUser: true,
-        answer: `They typed this in the box above the ${NOUN.one} and are looking at that ${NOUN.one}, not at the chat: answer there, by changing the ${NOUN.one} or with \`it say ${c.artifact} "…"\`.`,
+        answer: `They typed this to you in It, in your workspace, and are looking at It, not at the chat: answer there, by changing your ${NOUN.one} or with \`it say "…"\`.`,
       }
-    : {}),
+    : c.name === MESSAGE
+      ? {
+          typedByTheUser: true,
+          answer: `They typed this in the box above the ${NOUN.one} and are looking at that ${NOUN.one}, not at the chat: answer there, by changing the ${NOUN.one} or with \`it say ${c.artifact} "…"\`.`,
+        }
+      : {}),
   // Which version of the page, and which revision of its state, the person was looking at
   ...(c.version === undefined ? {} : { version: c.version }),
   ...(c.stateRevision === undefined ? {} : { stateRevision: c.stateRevision }),

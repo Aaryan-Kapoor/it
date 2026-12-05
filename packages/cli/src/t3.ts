@@ -1066,3 +1066,20 @@ export async function t3ThreadConversation(t3: T3, thread: string, signal: Abort
   const snapshot = await ask(t3, 'GET', `/api/orchestration/threads/${encodeURIComponent(thread)}/bounded`, signal)
   return conversationsOf(snapshot, thread).now ?? undefined
 }
+
+/**
+ * Asks T3 Code to stop a thread, as its own Stop does: the turn that runs in it is interrupted,
+ * and what it was doing for the thread ends. It is what the person asks for when they stop, on
+ * It's site, a workspace whose conversation a thread of T3 Code holds. Null once T3 Code has taken
+ * it, and otherwise why it did not, in words that hold nothing of the thread. `what` names the
+ * stop, so that one asked again after no answer is the same command to T3 Code.
+ */
+export async function t3Stop(t3: T3, thread: string, what: string): Promise<string | null> {
+  const answer = await overSocket(t3, 'orchestration.dispatchCommand', {
+    type: 'thread.stop',
+    commandId: idOf(['it', 'stop', thread, what]),
+    threadId: thread,
+    reason: 'Stopped from It',
+  })
+  return 'value' in answer ? null : answer.why.replace('what It asked', 'the stop')
+}

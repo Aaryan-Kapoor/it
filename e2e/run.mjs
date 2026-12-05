@@ -7095,6 +7095,186 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   }
 
   // ------------------------------------------------------------------
+  section('An agent started from It')
+  // The person starts an agent from It's site, for Codex on a machine that joined. The start is
+  // made through the backend as the site makes it, by the owner's own browser, and not through the
+  // site's start box: `startOne` is where the start box takes over once the site has it. Codex is
+  // a stand-in that does what a started agent is told to do: it reads what It tells it on its
+  // input, says what it is doing and what it has to say with `it doing` and `it say`, and makes its
+  // workspace's page with `it create --open` (e2e/lib.mjs). Codex is not reopened here by
+  // Auto-wake, which is off for it on this machine: what is typed to the workspace reopens its
+  // conversation all the same.
+  {
+    const W = home('w')
+    const joined = await join(W, marked('e2e start box'))
+    noteHome(W, noteWhenSeen)
+    // A Codex of this machine's own, with nothing under It's name that another It folder put there
+    const codexHome = path.join(W, 'codex-home')
+    const folder = path.join(W, 'project')
+    mkdirSync(codexHome, { recursive: true })
+    mkdirSync(folder, { recursive: true })
+    const connectorW = startConnector(W, { CODEX_HOME: codexHome, E2E_AGENT_IT: JSON.stringify(COMMAND) })
+    await awaited('the connector of the machine that starts an agent did not start', async () => reachable((await connectorOf(W)) ?? {}), 15_000)
+    noteSecret('a connector’s token', connectorTokenIn(W))
+    const box = began(await launch())
+    await pairAsOwner(box.page)
+    const ownerToken = async () => (await sessionOf(box.page)).token
+    const displayKey = await box.page.evaluate(() => localStorage.getItem('it.display'))
+    const chose = await answerTo('mutation', 'machines:toggle', { machineId: joined.machine, harness: 'codex', on: true }, await ownerToken())
+    const machineNow = async () => {
+      const said = await ask('query', 'machines:list', {}, await ownerToken())
+      return said.ok ? said.value.find((m) => m.id === joined.machine) : undefined
+    }
+    const canStart = await until(async () => (await machineNow())?.starts?.includes('codex'), 90_000, 500)
+    check(
+      'a machine whose Codex is connected says that the site can start Codex there',
+      chose === 'answered' && Boolean(canStart),
+      `${chose} ${JSON.stringify((await machineNow())?.starts)} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    /** A start, as the site's start box makes it: on that machine, in Codex, in the folder, with what the person typed. */
+    const startOne = async (prompt) =>
+      ask(
+        'mutation',
+        'workspaces:start',
+        { machineId: joined.machine, harness: 'codex', folder, prompt, displayKey, clientId: `e2e-start-${randomBytes(6).toString('hex')}` },
+        await ownerToken(),
+      )
+    /**
+     * Sends a file with a start or a message, as the site's outbox does: It is told of it, it is
+     * put to the door under the grant It gives for exactly its bytes, and It is asked again, which
+     * finds it whole. Answers the attachment's id.
+     */
+    const sendFile = async (key, clientActionId, file, replayUntil) => {
+      const asked = { workspace: key, clientActionId, files: [file.said], ...(replayUntil ? { replayUntil } : {}) }
+      const first = await ask('action', 'files:prepare', asked, await ownerToken())
+      if (first.ok && !first.value.stored)
+        await fetch(`${APP}/upload/1`, {
+          method: 'PUT',
+          headers: { authorization: `Bearer ${first.value.grant}`, 'x-it-sha256': file.said.sha256 },
+          body: file.bytes,
+        })
+      const again = await ask('action', 'files:prepare', asked, await ownerToken())
+      return again.ok && again.value.stored ? again.value.id : undefined
+    }
+    const fileOf = (name, text) => {
+      const bytes = Buffer.from(text)
+      return { bytes, said: { name, type: 'text/plain', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } }
+    }
+    const workspaceOf = async (key) => {
+      const said = await ask('query', 'workspaces:get', { key }, await ownerToken())
+      return said.ok ? said.value : undefined
+    }
+    // The first is sent with a file, as the start box sends one: asked for, the file put in place, and asked for again with it
+    const withStart = fileOf('dates.txt', `the first week of May ${PRIVATE_MARK}`)
+    const startId = `e2e-start-${randomBytes(6).toString('hex')}`
+    const startArgs = {
+      machineId: joined.machine,
+      harness: 'codex',
+      folder,
+      prompt: marked('Plan a week in Lisbon'),
+      displayKey,
+      clientId: startId,
+      files: [withStart.said],
+    }
+    const asked = await ask('mutation', 'workspaces:start', startArgs, await ownerToken())
+    const attachment = asked.ok ? await sendFile(asked.value.key, startId, withStart) : undefined
+    const started = attachment ? await ask('mutation', 'workspaces:start', { ...startArgs, attachment }, await ownerToken()) : asked
+    const key = started.value?.key
+    const faced = key ? await until(async () => ((w) => (w?.bound && w.face ? w : undefined))(await workspaceOf(key)), 60_000, 500) : undefined
+    check(
+      'a start made as the site makes it ends in a workspace bound to its agent’s conversation, with the page its agent opened as its face',
+      started.ok && Boolean(faced) && faced.face.slug === `plan-${key.slice(1, 13)}`,
+      `${JSON.stringify(started)} ${JSON.stringify((await workspaceOf(key))?.status)} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    check(
+      'and what its agent said it was doing, and said to the person, is the workspace’s',
+      faced?.doing?.text === 'Reading what you asked' && faced.messages.some((m) => m.who === 'agent' && m.text === 'Here is a first plan'),
+      JSON.stringify({ doing: faced?.doing, messages: faced?.messages?.length }),
+    )
+    const savedFromStart = path.join(folder, 'sent-with-the-start.txt')
+    check(
+      'and the file sent with the start was written out by its agent with `it save`, as it is told to',
+      Boolean(attachment) && existsSync(savedFromStart) && readFileSync(savedFromStart).equals(withStart.bytes),
+      JSON.stringify({ asked: asked.ok ? 'answered' : asked.code, attachment: Boolean(attachment), saved: existsSync(savedFromStart) }),
+    )
+    const toldFile = path.join(process.env.IT_E2E_APPS, 'bin', `told-${key}.txt`)
+    const told = existsSync(toldFile) ? readFileSync(toldFile, 'utf8') : ''
+    check(
+      'and its agent was told on its input that it was started from It, with the person’s own words after It’s',
+      told.startsWith('[It] The user started you from It') && told.includes(marked('Plan a week in Lisbon')),
+      `${told.length} characters`,
+    )
+    // Once its turn is over, the person answers the question its agent asked, as the site does, and the answer reopens its conversation
+    const idle = await until(async () => (await workspaceOf(key))?.status === 'idle', 60_000, 500)
+    const question = (await workspaceOf(key))?.ask
+    // (Nothing more is asked of a workspace that was not made: the backend writes down what a call it refuses for its shape carried)
+    const nothing = { ok: false, code: 'not_made' }
+    const answered =
+      !key || !question
+        ? nothing
+        : await ask(
+            'mutation',
+            'workspaces:answer',
+            { key, ask: question?.id, choice: 'may', displayKey, clientActionId: `e2e-answer-${randomBytes(6).toString('hex')}` },
+            await ownerToken(),
+          )
+    const reopenedFile = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${key}.txt`)
+    const gotAnswer = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes('"In May" (value "may")'), 60_000, 500)
+    check(
+      'the question its agent asked is the workspace’s, and the person’s answer reaches the agent by reopening its conversation, in the words for an answer',
+      question?.question === 'Which week suits you?' && question.options.length === 2 && answered.ok && Boolean(gotAnswer),
+      `${JSON.stringify({ question, answered })} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    // And what the person types to it once that turn is over reopens it again
+    await until(async () => (await workspaceOf(key))?.status === 'idle', 60_000, 500)
+    const typedId = `e2e-typed-${randomBytes(6).toString('hex')}`
+    const typedUntil = (await ask('mutation', 'actions:replayGrant', {}, await ownerToken())).value?.until
+    const withTyped = fileOf('budget.txt', `about 900 euros ${PRIVATE_MARK}`)
+    const typedAttachment = key ? await sendFile(key, typedId, withTyped, typedUntil) : undefined
+    const typed = !key
+      ? nothing
+      : await ask(
+          'mutation',
+          'workspaces:message',
+          {
+            key,
+            text: marked('Make it cheaper'),
+            displayKey,
+            clientActionId: typedId, // As the site sends what is typed: under the deadline It gave the browser for sending it again, and with a file, as the outbox sends one            replayUntil: typedUntil,            ...(typedAttachment ? { attachment: typedAttachment } : {}),
+          },
+          await ownerToken(),
+        )
+    const reopened = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes(marked('Make it cheaper')), 60_000, 500)
+    const savedFromMessage = path.join(folder, 'sent-with-a-message.txt')
+    check(
+      'and the file sent with what they typed was written out by the reopened agent with `it save`',
+      Boolean(typedAttachment) &&
+        Boolean(await until(() => existsSync(savedFromMessage), 20_000, 250)) &&
+        readFileSync(savedFromMessage).equals(withTyped.bytes),
+      JSON.stringify({ attachment: Boolean(typedAttachment), saved: existsSync(savedFromMessage) }),
+    )
+    check(
+      'what the person types to the workspace reaches its conversation by reopening it, though Auto-wake is off for Codex there, as their words in It',
+      Boolean(idle) && typed.ok && Boolean(reopened) && readFileSync(reopenedFile, 'utf8').includes('typed this to you in It'),
+      `${JSON.stringify(typed)} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    // A long run is ended by Stop, as a reopened one is
+    const long = await startOne(marked('Plan it, and take your time'))
+    const longKey = long.value?.key
+    const working = longKey ? await until(async () => (await workspaceOf(longKey))?.status === 'working', 60_000, 500) : undefined
+    const stopping = longKey ? await ask('mutation', 'workspaces:stop', { key: longKey }, await ownerToken()) : nothing
+    const stoppedNow = await until(async () => (await workspaceOf(longKey))?.status === 'stopped', 30_000, 500)
+    check(
+      'Stop ends a workspace’s long run, and the workspace says it was stopped',
+      Boolean(working) && stopping.ok && stopping.value?.stopping === true && Boolean(stoppedNow),
+      `${JSON.stringify({ working: Boolean(working), stopping, now: (await workspaceOf(longKey))?.status })} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    await stopped(connectorW)
+    await it(W, ['logout']).catch(() => {})
+    await box.context.close().catch(() => {})
+  }
+
+  // ------------------------------------------------------------------
   section('A tab behind another')
   // What is live to a page stays live while the person looks at another tab: the page goes on
   // being given the camera's pictures and the microphone's sound, and what it records of them is

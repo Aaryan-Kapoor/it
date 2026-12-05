@@ -23,7 +23,7 @@ import { mkdir, open, rm } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { type Harness, PORTS } from '@it/protocol'
+import { type Harness, PORTS, WORKSPACE_ID } from '@it/protocol'
 import { ConvexClient, ConvexHttpClient } from 'convex/browser'
 import { anyApi } from 'convex/server'
 import { ConvexError } from 'convex/values'
@@ -2001,11 +2001,8 @@ export function sessionAsked(
   return as(nearest, true)
 }
 
-/**
- * The pattern of a workspace's id, as the backend makes one: `w` and then 16 to 32 lower-case
- * letters and digits. (`WORKSPACE_ID` in the protocol package says the same.)
- */
-export const WORKSPACE_ID = /^w[a-z0-9]{16,32}$/
+/** The pattern of a workspace's id, as the backend makes one. */
+export { WORKSPACE_ID }
 /**
  * The variables an agent app that It starts for a workspace is given: the workspace's id, the app
  * It started, and, where It chose the conversation's id itself (Claude Code's), that id. The `it`
