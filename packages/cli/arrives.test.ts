@@ -53,6 +53,25 @@ describe('whether what the person does arrives by itself', () => {
     expect(said.next).not.toContain('/reload-plugins')
   })
 
+  test('in a conversation It started from a workspace, by It reopening it, wherever no add-on or thread takes it first: the agent ends its turn', () => {
+    const codex = { harness: 'codex', id: 'thread-1' }
+    const said = arrives({ session: codex, addonHere: undefined, route: route(), slug: 'plan', workspace: 'wabcdefghijklmnop' })
+    expect(said).toMatchObject({ byItself: true, via: 'reopen' })
+    expect(said.next).toMatch(/^End your turn\./)
+    // What the person does on the page reopens it too, and what the page sends by itself waits for Auto-wake
+    expect(said.next).toContain('with what they do on this page')
+    expect(said.next).toContain('What the page sends by itself, with nobody at it, reaches you that way only where Auto-wake is on for Codex')
+    expect(said.next).toContain(`Do not run \`${it()} wait\``)
+    // Its add-on, listening, takes it first, and so does a thread of T3 Code
+    expect(arrives({ session: claude, addonHere: true, route: route({ listening: true, runtime: 'active' }), workspace: 'wabcdefghijklmnop' }).via).toBe(
+      'addon',
+    )
+    expect(arrives({ session: claude, addonHere: false, route: route({ thread: 'held' }), workspace: 'wabcdefghijklmnop' }).via).toBe('t3')
+    // Nothing reaches an app that is not connected, or whose add-on cannot take clicks from this It
+    expect(arrives({ session: codex, addonHere: undefined, route: route({ connected: false }), workspace: 'wabcdefghijklmnop' }).byItself).toBe(false)
+    expect(arrives({ session: codex, addonHere: undefined, route: route({ runtime: 'incompatible' }), workspace: 'wabcdefghijklmnop' }).byItself).toBe(false)
+  })
+
   test('not at all in a Claude Code conversation that has not loaded the add-on: the agent waits, and tells the person word for word to reload its plugins', () => {
     const said = arrives({ session: claude, addonHere: false, claude: '2.1.321', route: route(), slug: 'plan' })
     expect(said.byItself).toBe(false)

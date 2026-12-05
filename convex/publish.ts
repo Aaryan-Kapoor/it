@@ -208,10 +208,13 @@ export const _begin = internalMutation({
       }
     }
 
-    const mine = await ctx.db
-      .query('artifacts')
-      .withIndex('by_user_slug', (q) => q.eq('userId', user._id))
-      .take(QUOTA.artifacts + 1)
+    // Workspaces' own records are read with the pages and are none: they count against workspaces, and not here
+    const mine = (
+      await ctx.db
+        .query('artifacts')
+        .withIndex('by_user_slug', (q) => q.eq('userId', user._id))
+        .take(QUOTA.artifacts + LIMITS.workspaces + 1)
+    ).filter((a) => a.workspace === undefined)
 
     const now = Date.now()
     // Making a page of one's own is a conversation's to do: from a plain terminal there is none to keep a page for

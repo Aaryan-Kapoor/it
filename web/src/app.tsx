@@ -1,6 +1,6 @@
 // The site: pairing, this display's registration, and the frame around everything else.
 
-import { NOUN, newer, TAKES } from '@it/protocol'
+import { isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
 import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
@@ -9,6 +9,8 @@ import { IconGuide, IconMore, Mark } from './brand'
 import { Copyable } from './dialog'
 import { Finder } from './finder'
 import { leaveFullscreen } from './fullscreen'
+import { Glyph } from './glyphs'
+import { Home } from './home'
 import {
   api,
   backendTakes,
@@ -34,6 +36,7 @@ import {
   signOutLater,
   signOutTokenSpent,
   startLeaving,
+  useBackendTakes,
   usePath,
   useStored,
   wasErasedHere,
@@ -64,7 +67,9 @@ import { ServiceNotice } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession } from './session'
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
+import { Switcher } from './switcher'
 import { TourDialog, useTourOpens } from './welcome'
+import { WorkspaceView } from './workspace'
 
 export function App() {
   const { loaded, paired, user, session } = useSession()
@@ -475,6 +480,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const pages = useQuery(api.artifacts.list, {})
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
   useTourOpens(pages, path, display)
+  // Where the backend has workspaces, the site's home is the start box and what the person has going, and the grid of pages is at /pages
+  const workspaces = useBackendTakes(TAKES.workspaces)
   const [leaving, setLeaving] = useState(false)
   const [stillIn, setStillIn] = useState(false)
   // What is typed into the search, the finder and the tour's dialog, which the bar opens and the shell shows
@@ -559,7 +566,17 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // an error (seen on the slower Mac runner). Nothing was lost but the report itself, which
     // the next one put right within a minute, so it is sent once more a moment later, quietly
     return startReports(
-      (r) => askTwice(convex, (calls) => calls.mutation(api.displays.report, { key, epoch, expectedSession: session, ...r })),
+      (r) =>
+        askTwice(convex, (calls) =>
+          calls.mutation(api.displays.report, {
+            key,
+            epoch,
+            expectedSession: session,
+            ...r,
+            // How large this tab's window is, which tells the home what device to draw this screen as, where the backend takes it
+            ...(backendTakes(TAKES.screens) ? { viewport: { width: Math.max(1, Math.round(innerWidth)), height: Math.max(1, Math.round(innerHeight)) } } : {}),
+          }),
+        ),
       () => backendTakes(TAKES.displayReports),
       {
         document,
@@ -732,8 +749,14 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // The tour's dialog is the way to ask an agent for the tour, and what an agent brings up
     // after it is most often that tour: left open, it would lie over the page it asked for
     setTour(false)
+    // A page of a workspace's is shown as that workspace, with its agent's seat, and the workspace already open stays as it is
+    const workspace = (pages?.find((p) => p.slug === showing.slug) as { workspace?: string | null } | undefined)?.workspace
+    if (workspace) {
+      if (location.pathname !== `/w/${workspace}`) navigate(`/w/${workspace}`)
+      return
+    }
     navigate(`/p/${encodeURIComponent(showing.slug)}`)
-  }, [display, shownKey])
+  }, [display, shownKey, pages])
 
   const signOut = async () => {
     // The paired view goes at once. Then, as far as each can be done: nothing more is pushed
@@ -862,10 +885,17 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   if (display === undefined) return <Splash />
   if (lockedTo !== undefined && path !== `/p/${encodeURIComponent(lockedTo)}` && path !== '/settings') return <Splash />
   const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
+  // A workspace has the window to itself, as a page does
+  const workspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
+  const home = workspaces && path === '/'
   const view = (
     <Guard key={path} shown={slug}>
-      {slug ? (
+      {workspace && isWorkspaceId(workspace) ? (
+        <WorkspaceView workspaceKey={workspace} />
+      ) : slug ? (
         <PageView slug={slug} user={user} owner={owner} display={display ?? null} />
+      ) : home ? (
+        <Home owner={owner} pages={pages} displayId={display?.id} />
       ) : owner && path === '/machines' ? (
         <Machines />
       ) : owner && path === '/displays' ? (
@@ -899,21 +929,23 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     </>
   )
   return (
-    <div className="shell" data-view={slug ? 'page' : 'site'}>
-      {slug ? (
+    <div className="shell" data-view={slug || workspace ? 'page' : 'site'}>
+      {slug || workspace ? (
         <>
           {notices}
           <div className="page-container">{view}</div>
         </>
       ) : (
-        <Site>
+        <Site home={Boolean(home)}>
           <TopBar
             display={display ?? null}
             owner={owner}
             locked={lockedTo !== undefined}
             count={pages?.length}
             onSignOut={signOut}
-            search={path === '/' && (pages?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null}
+            search={path === (workspaces ? '/pages' : '/') && (pages?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null}
+            onGoTo={workspaces ? () => setFinding(true) : undefined}
+            sections={workspaces}
             onTour={() => setTour(true)}
           />
           {notices}
@@ -921,7 +953,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
         </Site>
       )}
       {/* A display locked to a page is offered no other page to find */}
-      {finding && pages && lockedTo === undefined && <Finder pages={pages} onClose={closeFinder} />}
+      {finding &&
+        pages &&
+        lockedTo === undefined &&
+        (workspaces ? <Switcher owner={owner} pages={pages} onClose={closeFinder} startable={workspaces} /> : <Finder pages={pages} onClose={closeFinder} />)}
       {tour && <TourDialog onClose={closeTour} />}
       <Toasts />
     </div>
@@ -929,10 +964,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
 }
 
 /** Everything of the site but a page that is shown: it scrolls under its own bar, which draws a line once something has passed under it. */
-function Site({ children }: { children: ReactNode }) {
+function Site({ children, home = false }: { children: ReactNode; home?: boolean }) {
   const [scrolled, setScrolled] = useState(false)
   return (
-    <div className={`site${scrolled ? ' is-scrolled' : ''}`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}>
+    <div className={`site${scrolled ? ' is-scrolled' : ''}${home ? ' site--home' : ''}`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}>
       {children}
     </div>
   )
@@ -952,7 +987,7 @@ interface Search {
 }
 
 /** The bar over the site: the name, the sections, the search, how things stand, and the few buttons. */
-function TopBar({
+export function TopBar({
   display,
   owner,
   locked = false,
@@ -960,9 +995,15 @@ function TopBar({
   search,
   onSignOut,
   onTour,
+  onGoTo,
+  sections = false,
 }: {
   display: DisplayView | null
   owner: boolean
+  /** Opens the quick switcher, where the bar offers it in place of the search. */
+  onGoTo?: () => void
+  /** Whether the site has its home of workspaces, with the pages at a section of their own. */
+  sections?: boolean
   /** Whether this display is locked to a page: the bar then offers no other part of the site. */
   locked?: boolean
   count: number | undefined
@@ -986,7 +1027,7 @@ function TopBar({
     document.addEventListener('mousedown', away)
     return () => document.removeEventListener('mousedown', away)
   }, [menu])
-  const tab = (href: string, label: string) => (
+  const tab = (href: string, label: string, n?: number) => (
     <a
       className="grid-chip"
       href={href}
@@ -997,6 +1038,7 @@ function TopBar({
       }}
     >
       {label}
+      {n !== undefined && <span className="grid-chip-n">{n}</span>}
     </a>
   )
   return (
@@ -1014,7 +1056,14 @@ function TopBar({
         </a>
         {!locked && (
           <nav aria-label="Sections">
-            {tab('/', NOUN.Many)}
+            {sections ? (
+              <>
+                {tab('/', 'Home')}
+                {tab('/pages', NOUN.Many, count)}
+              </>
+            ) : (
+              tab('/', NOUN.Many)
+            )}
             {owner && tab('/machines', 'Machines')}
             {owner && tab('/displays', 'Displays')}
           </nav>
@@ -1039,6 +1088,13 @@ function TopBar({
             ⌘K
           </button>
         </span>
+      )}
+      {onGoTo && !search && !locked && (
+        <button type="button" className="bar-goto" onClick={onGoTo} aria-label="Go to a workspace, page or screen">
+          <Glyph name="search" />
+          <span className="bar-goto-words">Go to a workspace, page or screen</span>
+          <span className="bar-goto-kbd">⌘K</span>
+        </button>
       )}
       <div className={`grid-meta${live ? ' online' : ''}`}>
         {newer(service?.version, version) && <Updated to={service?.version as string} />}

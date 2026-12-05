@@ -109,13 +109,14 @@ describe.skipIf(process.platform === 'win32')('a person who erases everything wh
   })
 
   test('has what the connector wrote down of their conversations on its way out removed as well, once the connector has stopped', async () => {
-    const [folders, heard, cutOff, threads, asked, unclaimed] = [
+    const [folders, heard, cutOff, threads, asked, unclaimed, launched] = [
       'conversations.json',
       'heard.json',
       'cut-off.json',
       't3-threads.json',
       't3-asked.json',
       'opencode-unclaimed.json',
+      't3-launched.json',
     ].map((name) => path.join(folder, name))
     writeFileSync(path.join(folder, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'test', key: {} }))
     writeFileSync(folders!, JSON.stringify({ 'pi:a-conversation': { cwd: '/home/a person/a client of theirs', at: 1 } }))
@@ -123,6 +124,7 @@ describe.skipIf(process.platform === 'win32')('a person who erases everything wh
     writeFileSync(threads!, JSON.stringify({ 'codex:a-conversation': 'a-thread' }))
     writeFileSync(asked!, JSON.stringify({ 'codex:a-conversation': 1 }))
     writeFileSync(unclaimed!, JSON.stringify({ 'a-page': { at: 1 } }))
+    writeFileSync(launched!, JSON.stringify({ wtrip0000000000000000: { harness: 'codex', thread: 'a-thread', at: 1 } }))
     let ended = false
     const serving = serve(() => {}).then(() => {
       ended = true
@@ -130,7 +132,8 @@ describe.skipIf(process.platform === 'win32')('a person who erases everything wh
     expect(await until(() => stand.connectorRuns === 1 && stand.erased !== undefined)).toBe(true)
     // The service is told of the erasing, and removes what is written down
     await stand.erased!('the person who erased everything')
-    expect([existsSync(folders!), existsSync(heard!), existsSync(threads!), existsSync(asked!), existsSync(unclaimed!)]).toEqual([
+    expect([existsSync(folders!), existsSync(heard!), existsSync(threads!), existsSync(asked!), existsSync(unclaimed!), existsSync(launched!)]).toEqual([
+      false,
       false,
       false,
       false,

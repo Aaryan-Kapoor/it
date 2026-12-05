@@ -73,7 +73,7 @@ On a Mac, `node e2e/safari.mjs` runs Safari itself against a running stack, whic
 
 ## What makes a change easy to accept
 
-- It keeps to what It is. It connects agents that people already run, and never runs one for them. It reaches each agent app as a plugin to the unmodified program, with the app's own official commands, and wraps nobody's command. It needs nothing but the person's own machine: no account, no key from anyone, and no service that someone else runs.
+- It keeps to what It is. It connects agents that people already run, and brings no agent of its own. It starts a person's own agent app only when the person asks for it on the site, or for Auto-wake, and then with that app's own command. It talks to an agent app only through that app's own commands and through the `it` command the agent runs: it reads what an agent app prints only to tell how a run it started went, never shows it to anyone, holds no agent between its turns, and does not stand between an agent and its tools. It reaches each agent app as a plugin to the unmodified program, with the app's own official commands, and wraps nobody's command. It needs nothing but the person's own machine: no account, no key from anyone, and no service that someone else runs.
 - It keeps what is private, private. Nothing is shown to a browser that has not been paired, a page cannot reach the site or another page, and nothing a page or a person sent ever reaches a log: logs carry ids, counts, codes and reasons.
 - Where it moves a limit of what It protects, it changes the sentence in [What It protects, and what it does not](what-it-protects.md) with it.
 - It comes with a test when it adds a code path, touches a boundary someone could attack, or fixes a fault that was really hit.

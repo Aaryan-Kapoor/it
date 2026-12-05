@@ -39,6 +39,10 @@ Your agent builds the page the job needs, like a whiteboard, a floor plan or a r
   <img src="docs/assets/two-way-light.gif" alt="On a whiteboard, Claude Code circles a wrong answer and writes a hint beside it. On a floor plan, Codex moves the armchair so the door still opens." width="100%">
 </picture>
 
+### Start it from It
+
+Type what you want on It's home, add any files or pictures it needs, choose the agent app, the computer and the folder, and press Start. It starts your own Claude Code, Codex, Pi, OpenCode or Hermes Agent there, with the app's own command, and the agent answers with the page itself, with a small box beside it where you talk to it as it works.
+
 ### On the screen it belongs on
 
 Say “Hey Claude, put the PR review board up on my TV,” and there it is. Pages go on any screen you own: your laptop, your phone, your TV, or any browser you pair.

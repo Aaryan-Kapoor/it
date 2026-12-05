@@ -53,6 +53,9 @@ export const VALUED = new Set([
   'number',
   'after',
   'state-file',
+  'answer',
+  'primary',
+  'detail',
 ])
 export interface Args {
   _: string[]
@@ -71,6 +74,10 @@ export const OPTIONS: Record<string, readonly string[]> = {
   patch: ['replace', 'if-revision', 'file'],
   state: [],
   say: [],
+  doing: [],
+  title: [],
+  ask: ['answer', 'primary', 'detail', 'code'],
+  unask: [],
   open: ['on', 'on-id', 'everywhere'],
   notify: ['id', 'on', 'on-id', 'everywhere', 'sticky', 'button'],
   displays: [],

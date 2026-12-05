@@ -213,6 +213,8 @@ export default defineSchema({
     reportedAt: v.optional(v.number()),
     /** When the person last clicked, tapped or typed on the site there, to within ten seconds. */
     usedAt: v.optional(v.number()),
+    /** How large the site's window there was, in CSS pixels, as its newest tab to say so said, and when: what the home draws the display as (`screenShape`). Kept when its reports run out. */
+    viewport: v.optional(v.object({ width: v.number(), height: v.number(), at: v.number() })),
   })
     .index('by_display', ['displayId'])
     .index('by_user', ['userId'])
@@ -298,6 +300,14 @@ export default defineSchema({
      * they choose, from a browser of their own.
      */
     wakeModes: v.optional(v.array(v.object({ harness: v.string(), mode: v.string() }))),
+    /**
+     * The starts its connector can make, by their routes (`startRoute`): an app's name, or a way
+     * and an app's name, as `t3:codex`. A workspace is started on a machine only for a route it
+     * names here, as its connector last said in its report. An It from before workspaces says none.
+     */
+    starts: v.optional(v.array(v.string())),
+    /** The folders its conversations have run in, newest first, as its connector last said: what the start box offers for this machine. */
+    folders: v.optional(v.array(v.object({ path: v.string(), name: v.string(), at: v.number() }))),
     /** The conversations this machine is running now because It reopened them, each since when, and whether someone has asked for it to be stopped. */
     runs: v.optional(
       v.array(
@@ -363,6 +373,8 @@ export default defineSchema({
     machineId: v.optional(v.id('machines')),
     session: v.optional(session),
     agent: v.optional(v.string()),
+    /** When the conversation that has it last opened it (`displays.show`): a workspace bound afterwards shows the one its conversation opened last. */
+    openedAt: v.optional(v.number()),
     pinned: v.optional(v.boolean()),
     folder: v.optional(v.string()),
     order: v.optional(v.number()),
@@ -374,6 +386,14 @@ export default defineSchema({
     stoppedThrough: v.optional(v.number()),
     /** What the page's agent last said above the page, in its own words, and when. */
     said: v.optional(v.object({ text: v.string(), at: v.number() })),
+    /**
+     * Set on the one record of a workspace's own that holds what the workspace is sent (its start,
+     * and what the person types to it), so that those travel by the actions' own delivery. Such a
+     * record is never published, and is no page: nothing that finds a page by its id or its slug
+     * finds it (`ownArtifact`, `artifactBySlug`), and no list of pages shows it. Its slug is the
+     * workspace's id after a dot, which is no slug a page may have.
+     */
+    workspace: v.optional(v.id('workspaces')),
   })
     .index('by_user_slug', ['userId', 'slug'])
     .index('by_user_updated', ['userId', 'updatedAt'])
@@ -559,6 +579,14 @@ export default defineSchema({
      * recorded before It numbered them.
      */
     seq: v.optional(v.number()),
+    /** Typed above a page by a paired screen's browser, and not the owner's: never offered under a workspace as the person's words (`byPerson`). */
+    screenTyped: v.optional(v.literal(true)),
+    /**
+     * The workspace it is offered under (`offeredUnder`): the one whose own it is, where it is its
+     * start or what the person typed to it, and the one whose conversation a page belongs to, where
+     * the person did it on that page. The inbox offers these to the workspace's machine by themselves.
+     */
+    workspaceId: v.optional(v.id('workspaces')),
   })
     .index('by_artifact_client', ['artifactId', 'clientActionId'])
     // A page's waiting clicks in the order `delivery.waitingPage` reads them: those recorded
@@ -586,7 +614,135 @@ export default defineSchema({
     .index('by_delivery_created', ['delivery', 'createdAt'])
     .index('by_delivery_handed', ['delivery', 'handedAt'])
     .index('by_delivery_lease', ['delivery', 'leaseExpiresAt'])
-    .index('by_lease_machine', ['leaseMachineId', 'delivery', 'createdAt']),
+    .index('by_lease_machine', ['leaseMachineId', 'delivery', 'createdAt'])
+    // What waits for one machine's workspaces, workspace by workspace and oldest first in each.
+    // Every other click has no workspace, and stands before all of these in the index, where a
+    // read that begins after the empty id never comes to it
+    .index('by_machine_workspace', ['machineId', 'delivery', 'workspaceId', 'madeAt']),
+
+  // An agent the person started from It's site: one conversation, begun on a machine, in a
+  // folder, by one agent app, and the pages that conversation makes. What it is sent travels as
+  // actions on a record of its own (`page`). What changes as its agent works, its words and
+  // what it says it is doing, is kept apart in `workspaceNow`, so that a list of pages, which
+  // reads which workspace each belongs to, is not asked for again each time an agent says it.
+  workspaces: defineTable({
+    userId: v.id('users'),
+    /** Its id (`WORKSPACE_ID`), which the site's address and the started app carry. */
+    key: v.string(),
+    machineId: v.id('machines'),
+    harness: v.string(),
+    /** `t3` where T3 Code holds the conversation in a thread. */
+    via: v.optional(v.literal('t3')),
+    /** The app's own id for the conversation, once It knows it (`workspaces.bind`). */
+    conversation: v.optional(v.string()),
+    folder: v.string(),
+    /** One of `startModes(harness)`, or absent for the app's default. */
+    mode: v.optional(v.string()),
+    title: v.string(),
+    /** Who last named it: a name the person gave is not replaced by one the agent gives. */
+    titledBy: v.optional(v.union(v.literal('person'), v.literal('agent'))),
+    /** The record its actions are kept on. */
+    page: v.id('artifacts'),
+    /** Its start, as an action, which is recorded in the same step as the workspace is made. Its record goes a week after it was handed over, as every action's does. */
+    start: v.optional(v.id('actions')),
+    /** The id the site gave the start, by which the same start sent twice is one. */
+    clientId: v.string(),
+    /** The start's run, as its machine said it began: its name with It, and since when. */
+    run: v.optional(v.object({ name: v.string(), since: v.number() })),
+    /** How the start's run ended, as its machine said, with the app's exit code where it said one. */
+    ended: v.optional(
+      v.object({
+        at: v.number(),
+        outcome: v.union(v.literal('ok'), v.literal('failed'), v.literal('stopped')),
+        failure: v.optional(v.string()),
+        code: v.optional(v.number()),
+      }),
+    ),
+    /** When its machine first took its start, first said the start's run began, and first said which conversation it runs in: the steps of its start, for the site to time. */
+    claimedAt: v.optional(v.number()),
+    beganAt: v.optional(v.number()),
+    boundAt: v.optional(v.number()),
+    /** Set where the person pinned it to the top of their workspaces. */
+    pinned: v.optional(v.boolean()),
+    /** When the person last asked for it to stop. */
+    stoppedAt: v.optional(v.number()),
+    /** The page it shows: the one its conversation last opened. */
+    face: v.optional(v.id('artifacts')),
+    /** The display it was started from. */
+    startedOn: v.optional(v.id('displays')),
+    /**
+     * The display the person chose for it to appear on, which is asked to show its page once its
+     * conversation opens one, and then let go of. Set with its start, or afterwards before it has a page.
+     */
+    showOn: v.optional(v.id('displays')),
+    /**
+     * Set while its start waits for the files the person sent with it: what they asked, and the
+     * files' record (`attachments`). A workspace so held is nobody's to see, type to or begin
+     * until its start is recorded, which takes the files once they have all arrived, and is
+     * removed with its files where they never do.
+     */
+    held: v.optional(v.object({ attachment: v.id('attachments'), prompt: v.string() })),
+    createdAt: v.number(),
+    /** When something the person or its machine did last changed it, beside what its agent says (`workspaceNow`). */
+    updatedAt: v.number(),
+    archivedAt: v.optional(v.number()),
+  })
+    .index('by_user_key', ['userId', 'key'])
+    .index('by_user_client', ['userId', 'clientId'])
+    .index('by_user_archived', ['userId', 'archivedAt', 'updatedAt'])
+    .index('by_conversation', ['machineId', 'harness', 'conversation']),
+
+  // What a workspace's agent last said, and what it says it is doing now, each with when. One
+  // record for each workspace, written in place, with the question it has open.
+  workspaceNow: defineTable({
+    userId: v.id('users'),
+    workspaceId: v.id('workspaces'),
+    said: v.optional(v.object({ text: v.string(), at: v.number() })),
+    doing: v.optional(v.object({ text: v.string(), at: v.number() })),
+    /** How many of its messages are kept, so that the oldest past `LIMITS.workspaceMessages` go without counting them. */
+    messages: v.optional(v.number()),
+    /** When the person last typed to it, or answered it. */
+    heardAt: v.optional(v.number()),
+    /** The last few lines its agent gave of what it was doing, oldest first, `LIMITS.workspaceDoings` at most: the newest is `doing` while that is not taken away. */
+    doings: v.optional(v.array(v.object({ text: v.string(), at: v.number() }))),
+    /** When its agent first said anything through It: what it is doing, its words, or a question. */
+    firstHeardAt: v.optional(v.number()),
+    /**
+     * The question its agent asked with `it ask` that is open, and the answers it offered: one at
+     * a time, a new one closing the one before unanswered. It is closed when the person answers it,
+     * types to the workspace instead, or stops it, and when the agent takes it back.
+     */
+    ask: v.optional(
+      v.object({
+        id: v.string(),
+        question: v.string(),
+        detail: v.optional(v.string()),
+        code: v.optional(v.string()),
+        options: v.array(v.object({ value: v.string(), label: v.string(), primary: v.optional(v.boolean()) })),
+        at: v.number(),
+      }),
+    ),
+  })
+    .index('by_workspace', ['workspaceId'])
+    .index('by_user', ['userId']),
+
+  // A workspace's conversation as the site shows it: what the person typed to it, and what its
+  // agent said with `it say`. The newest `LIMITS.workspaceMessages` of each are kept.
+  workspaceMessages: defineTable({
+    userId: v.id('users'),
+    workspaceId: v.id('workspaces'),
+    who: v.union(v.literal('person'), v.literal('agent')),
+    text: v.string(),
+    at: v.number(),
+    /** The action it went as, where it is the person's. */
+    actionId: v.optional(v.id('actions')),
+    /** Where it is the person's answer to a question its agent asked: which question, in its words, and the value of the answer chosen. Its text is the answer's words. */
+    answers: v.optional(v.object({ ask: v.string(), question: v.string(), value: v.string() })),
+    /** The files the person sent with it, as its action carries them: each file's name, kind and size, in the order they are numbered from 1. */
+    files: v.optional(v.array(v.object({ name: v.string(), type: v.string(), size: v.number() }))),
+  })
+    .index('by_workspace', ['workspaceId', 'at'])
+    .index('by_user', ['userId']),
 
   // One showing of a page on a display. Each gets one ticket.
   mounts: defineTable({

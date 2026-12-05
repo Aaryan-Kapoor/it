@@ -8,7 +8,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { askTwice } from './backend'
 import { api, backendTakes, displayKey, type Id, refusal } from './lib'
 import { useLiveState } from './live'
-import { gridSlots, type Slot } from './slots'
+import { gridSlots, type Slot, type Slots } from './slots'
 
 /** How long after a picture was shown afresh, because its showing ran out, before it is shown afresh for that again. */
 const AFRESH_EVERY_MS = 60_000
@@ -26,7 +26,11 @@ function StateFor({ artifactId, port }: { artifactId: Id<'artifacts'>; port: Mes
   return null
 }
 
-export function Preview({ artifactId, title, cover }: { artifactId: Id<'artifacts'>; title: string; cover: ReactNode }) {
+/**
+ * `pool` is the set of pictures this one takes its turn among, which says how many are live at
+ * once: the grid's, unless the place it is shown in keeps a set of its own.
+ */
+export function Preview({ artifactId, title, cover, pool }: { artifactId: Id<'artifacts'>; title: string; cover: ReactNode; pool?: () => Slots }) {
   const convex = useConvex()
   const box = useRef<HTMLSpanElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
@@ -44,13 +48,13 @@ export function Preview({ artifactId, title, cover }: { artifactId: Id<'artifact
   useEffect(() => {
     const el = box.current
     if (!el) return
-    const taken = gridSlots().join(el, setMine)
+    const taken = (pool ?? gridSlots)().join(el, setMine)
     slot.current = taken
     return () => {
       slot.current = null
       taken.leave()
     }
-  }, [])
+  }, [pool])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `again` is counted up to have the picture shown afresh, and is read by nothing
   useEffect(() => {

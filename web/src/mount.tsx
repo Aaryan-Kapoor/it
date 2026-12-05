@@ -65,6 +65,7 @@ import {
 } from './media'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
+import type { SeatSpot } from './seat'
 
 type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string }
 const REMOUNT_EVERY_MS = 10_000
@@ -160,6 +161,7 @@ export function Mount({
   madeBy,
   progress,
   onFault,
+  seat,
 }: {
   artifactId: Id<'artifacts'>
   title: string
@@ -170,6 +172,13 @@ export function Mount({
   /** Told what the page's own script failed with, each time it says so. */
   /** The page's own script failed, with what it failed with; and again once its agent has been told. */
   onFault?: (message: string, agentTold: boolean) => void
+  /**
+   * Where the page is shown in its workspace, which draws the seat of its agent over it: the
+   * page's channel says the site draws a seat, the page is told whether it is shown, and where
+   * it wants it goes to the spot (seat.ts). The same spot for the whole of a showing. A page shown
+   * by itself has none, and its channel says nothing of a seat.
+   */
+  seat?: SeatSpot
 }) {
   const convex = useConvex()
   const frame = useRef<HTMLIFrameElement>(null)
@@ -206,6 +215,9 @@ export function Mount({
   titled.current = title
   /** The version of the page whose agent this showing has told that its script failed: it is told once for a version. */
   const faulted = useRef<number | null>(null)
+  /** The workspace's seat, where the page is shown in one: kept apart from the channel, as `told` is. */
+  const seatNow = useRef(seat)
+  seatNow.current = seat
   const liveState = useLiveState(artifactId)
   const again = useCallback(() => setAttempt((n) => n + 1), [])
   // What this tab shows, for what the display says of itself: this page's showing and how far it
@@ -802,6 +814,12 @@ export function Mount({
       // Only the channel of the document the frame shows now is heard: one whose document is gone was closed, and nothing on it is taken
       if (!message || typeof message !== 'object' || from !== port.current) return
       if (embeds?.take(message)) return
+      // Where the page wants the seat: only noted, and laid on the site's next frame (seat.ts). A
+      // showing with no seat said nothing of one, and what a page says of it anyway goes nowhere
+      if (message.type === 'it:seat') {
+        seatNow.current?.take(message)
+        return
+      }
       if (message.type === 'it:lapsed') {
         // The page's showing is over. Show it again. It is not let go by, since a document says
         // that its showing is over only once, and the page would stay as it is with nothing
@@ -1059,6 +1077,8 @@ export function Mount({
       port.current = null
       onItsLoad = false
       embeds?.clear()
+      // The seat floats until the next document says where it goes
+      seatNow.current?.clear()
       // And what it asked of the microphone and the camera: the next document asks for itself
       docs += 1
       if (question) {
@@ -1199,7 +1219,16 @@ export function Mount({
         // With what the site does for a page beyond what every site has done: a page's script does none of these where a site does not say so, as one open since before It was updated does not
         // `loaded` says whether the site has counted this document's own load already, as `it:loaded` says later
         ;(e.source as Window).postMessage(
-          { type: 'it:port', v: CHANNEL_VERSION, embeds: embeds !== null, media: true, sound: true, opens: true, loaded: onItsLoad },
+          {
+            type: 'it:port',
+            v: CHANNEL_VERSION,
+            embeds: embeds !== null,
+            media: true,
+            sound: true,
+            opens: true,
+            loaded: onItsLoad,
+            ...(seatNow.current ? { seat: true } : {}),
+          },
           '*',
           [channel.port2],
         )
@@ -1211,6 +1240,8 @@ export function Mount({
         if (asking) askWho(false)
         // And whether It is fullscreen, which also tells the page that the site takes its asking for it
         toPage(channel.port1, fullscreenSaid())
+        // And, in a workspace, whether the seat is drawn over the page
+        if (seatNow.current) toPage(channel.port1, { type: 'it:seat', shown: seatNow.current.shown })
       }
     }
     window.addEventListener('message', onMessage)
@@ -1293,6 +1324,7 @@ export function Mount({
       doneAsking()
       unhost?.()
       embeds?.dispose()
+      seatNow.current?.clear()
       port.current?.close()
       port.current = null
     }
@@ -1306,6 +1338,15 @@ export function Mount({
   }, [progress])
   // And so does It going fullscreen or leaving it, however that came about
   useEffect(() => onFullscreenChange(() => port.current?.postMessage(fullscreenSaid())), [])
+  // And so does whether the seat is drawn over the page, in a workspace
+  useEffect(
+    () =>
+      seat?.attach(
+        () => frame.current,
+        (message) => port.current?.postMessage(message),
+      ),
+    [seat],
+  )
 
   // The page has another owner: what is done for it under the one before is let go
   const owner = madeBy?.owner ?? ''
