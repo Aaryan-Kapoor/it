@@ -9,7 +9,7 @@ import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 
 import { AppMark, appName } from './appmark'
 import { copy, Mark } from './brand'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
-import { api, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
+import { api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
 import { Bell, say } from './notifications'
 import { MediaAllowed, MediaBar } from './recording'
 import {
@@ -301,11 +301,11 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
             {I.alert()}
           </button>
         )}
+        <MoreButton menu={p.menu} />
         <button type="button" className="ws-b" title="Open" aria-label="Open the conversation" aria-expanded={false} onClick={() => p.onOpen(true)}>
           {I.expand()}
         </button>
         {kind === 'working' && <span className="ws-prog" aria-hidden="true" />}
-        <SeatMenu {...p.menu} />
       </div>
     </section>
   )
@@ -723,7 +723,7 @@ export function SeatMenu(m: MenuProps) {
   const takesScreenList = useBackendTakes(TAKES.screens)
   const takesShowOn = useBackendTakes(TAKES.showOn)
   const takesScreens = takesScreenList && takesShowOn
-  const screens = useQuery(api.displays.screens, m.open && m.allowed.send && takesScreens ? {} : 'skip') as Screen[] | undefined
+  const screens = useQuery(api.displays.screens, m.open && m.allowed.send && takesScreens ? { key: displayKey() } : 'skip') as Screen[] | undefined
   const showOn = useMutation(api.displays.showOn)
   const lock = useAction(api.displays.lock)
   const unlock = useMutation(api.displays.unlock)
@@ -913,7 +913,7 @@ export function SeatMenu(m: MenuProps) {
           {screens !== undefined && others.length === 0 && <p className="ws-term-note">You have no other screen. Pair one under Displays.</p>}
           {others.map((d) => {
             const awake = d.awakeUntil !== null && d.awakeUntil > Date.now()
-            const here = d.shows?.slug === m.w.face?.slug
+            const here = (d.shows ?? d.asked)?.slug === m.w.face?.slug
             return (
               <button
                 key={d.id}
@@ -931,7 +931,7 @@ export function SeatMenu(m: MenuProps) {
                 }}
               >
                 <span className="ws-scr-mini" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
-                  {d.shows ? <span className="ws-scr-shows">{d.shows.title}</span> : null}
+                  {(d.shows ?? d.asked) ? <span className="ws-scr-shows">{(d.shows ?? d.asked)?.title}</span> : null}
                 </span>
                 <span>
                   <b>{d.name}</b>
@@ -944,7 +944,9 @@ export function SeatMenu(m: MenuProps) {
                           ? 'Asleep; it shows the next time it wakes'
                           : d.shows
                             ? `Showing ${d.shows.title}`
-                            : 'Showing nothing'}
+                            : d.asked
+                              ? `Shows ${d.asked.title} when it opens It`
+                              : 'Showing nothing'}
                   </small>
                 </span>
               </button>
@@ -972,6 +974,8 @@ interface Screen {
   paired: boolean
   awakeUntil: number | null
   shows: { slug: string; title: string } | null
+  /** What it was asked to show and has not said it shows yet. */
+  asked: { slug: string; title: string } | null
   lockedTo: { slug: string; title: string } | null
 }
 

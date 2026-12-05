@@ -133,6 +133,8 @@
   height: 56px;
   padding: 0 16px;
   pointer-events: none;
+  /* What scrolls up under it fades out before it reaches the title */
+  background: linear-gradient(to bottom, var(--bg) 55%, transparent);
 }
 .ws-corner > * {
   pointer-events: auto;
@@ -680,6 +682,9 @@
 .ws-dock-in textarea::placeholder,
 .ws-p-box textarea::placeholder {
   color: var(--fg-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .ws-stopb {
   display: inline-flex;
@@ -1333,14 +1338,20 @@
   bottom: auto;
   right: 0;
 }
-.ws-cap .ws-menu {
-  right: 0;
-  bottom: calc(100% + 8px);
-}
 .ws-more .ws-menu {
   top: calc(100% + 6px);
   bottom: auto;
   right: -40px;
+}
+.ws-cap .ws-more .ws-menu {
+  top: auto;
+  right: -48px;
+  bottom: calc(100% + 16px);
+}
+.ws-panel .ws-more .ws-menu {
+  max-height: calc(100vh - 150px);
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .ws-dockbox .ws-more .ws-menu {
   right: 0;
@@ -1425,6 +1436,14 @@
 .ws-sub-screens .ws-eyebrow {
   display: block;
   padding: 6px 8px 8px;
+}
+.ws-panel .ws-sub-screens {
+  position: static;
+  width: auto;
+  padding: 0 0 6px;
+  box-shadow: none;
+  background: none;
+  animation: none;
 }
 .ws-scr {
   display: grid;
