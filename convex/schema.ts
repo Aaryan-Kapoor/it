@@ -213,6 +213,8 @@ export default defineSchema({
     reportedAt: v.optional(v.number()),
     /** When the person last clicked, tapped or typed on the site there, to within ten seconds. */
     usedAt: v.optional(v.number()),
+    /** How large the site's window there was, in CSS pixels, as its newest tab to say so said, and when: what the home draws the display as (`screenShape`). Kept when its reports run out. */
+    viewport: v.optional(v.object({ width: v.number(), height: v.number(), at: v.number() })),
   })
     .index('by_display', ['displayId'])
     .index('by_user', ['userId'])
@@ -639,10 +641,21 @@ export default defineSchema({
     clientId: v.string(),
     /** The start's run, as its machine said it began: its name with It, and since when. */
     run: v.optional(v.object({ name: v.string(), since: v.number() })),
-    /** How the start's run ended, as its machine said. */
+    /** How the start's run ended, as its machine said, with the app's exit code where it said one. */
     ended: v.optional(
-      v.object({ at: v.number(), outcome: v.union(v.literal('ok'), v.literal('failed'), v.literal('stopped')), failure: v.optional(v.string()) }),
+      v.object({
+        at: v.number(),
+        outcome: v.union(v.literal('ok'), v.literal('failed'), v.literal('stopped')),
+        failure: v.optional(v.string()),
+        code: v.optional(v.number()),
+      }),
     ),
+    /** When its machine first took its start, first said the start's run began, and first said which conversation it runs in: the steps of its start, for the site to time. */
+    claimedAt: v.optional(v.number()),
+    beganAt: v.optional(v.number()),
+    boundAt: v.optional(v.number()),
+    /** Set where the person pinned it to the top of their workspaces. */
+    pinned: v.optional(v.boolean()),
     /** When the person last asked for it to stop. */
     stoppedAt: v.optional(v.number()),
     /** The page it shows: the one its conversation last opened. */
@@ -660,7 +673,7 @@ export default defineSchema({
     .index('by_conversation', ['machineId', 'harness', 'conversation']),
 
   // What a workspace's agent last said, and what it says it is doing now, each with when. One
-  // record for each workspace, written in place.
+  // record for each workspace, written in place, with the question it has open.
   workspaceNow: defineTable({
     userId: v.id('users'),
     workspaceId: v.id('workspaces'),
@@ -668,8 +681,27 @@ export default defineSchema({
     doing: v.optional(v.object({ text: v.string(), at: v.number() })),
     /** How many of its messages are kept, so that the oldest past `LIMITS.workspaceMessages` go without counting them. */
     messages: v.optional(v.number()),
-    /** When the person last typed to it. */
+    /** When the person last typed to it, or answered it. */
     heardAt: v.optional(v.number()),
+    /** The last few lines its agent gave of what it was doing, oldest first, `LIMITS.workspaceDoings` at most: the newest is `doing` while that is not taken away. */
+    doings: v.optional(v.array(v.object({ text: v.string(), at: v.number() }))),
+    /** When its agent first said anything through It: what it is doing, its words, or a question. */
+    firstHeardAt: v.optional(v.number()),
+    /**
+     * The question its agent asked with `it ask` that is open, and the answers it offered: one at
+     * a time, a new one closing the one before unanswered. It is closed when the person answers it,
+     * types to the workspace instead, or stops it, and when the agent takes it back.
+     */
+    ask: v.optional(
+      v.object({
+        id: v.string(),
+        question: v.string(),
+        detail: v.optional(v.string()),
+        code: v.optional(v.string()),
+        options: v.array(v.object({ value: v.string(), label: v.string(), primary: v.optional(v.boolean()) })),
+        at: v.number(),
+      }),
+    ),
   })
     .index('by_workspace', ['workspaceId'])
     .index('by_user', ['userId']),
@@ -684,6 +716,8 @@ export default defineSchema({
     at: v.number(),
     /** The action it went as, where it is the person's. */
     actionId: v.optional(v.id('actions')),
+    /** Where it is the person's answer to a question its agent asked: which question, in its words, and the value of the answer chosen. Its text is the answer's words. */
+    answers: v.optional(v.object({ ask: v.string(), question: v.string(), value: v.string() })),
   })
     .index('by_workspace', ['workspaceId', 'at'])
     .index('by_user', ['userId']),

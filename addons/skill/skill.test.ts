@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { JSDOM } from 'jsdom'
 import { describe, expect, onTestFinished, test } from 'vitest'
 import { RUNTIME } from '../../packages/content/src/runtime.generated'
-import { CHANNEL_VERSION, deepMerge, LIMITS, QUOTA, SHRINK, STORAGE, STORE_EVERY_MS, STORE_KEY, sizeSaid } from '../../packages/protocol/src/index'
+import { CHANNEL_VERSION, deepMerge, LIMITS, QUOTA, SEAT, SHRINK, STORAGE, STORE_EVERY_MS, STORE_KEY, sizeSaid } from '../../packages/protocol/src/index'
 
 const source = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8')
 /** What an agent reads whole each time it uses It. */
@@ -365,6 +365,18 @@ describe('the agent skill', () => {
       expect(short).toContain(attribute)
       expect(runtime).toContain(attribute)
     }
+  })
+
+  test('says how a page asks for its seat, in the names the in-page script uses and the size the site needs', () => {
+    const runtime = [source('../../packages/runtime/src/it.ts'), source('../../packages/runtime/src/seat.ts')].join('\n')
+    expect(more.page).toContain(`\`${SEAT.attribute}\``)
+    expect(more.page).toContain(`at least ${SEAT.minWidth} by ${SEAT.minHeight} pixels`)
+    for (const name of ['seat', 'onSeat']) {
+      expect(more.page).toContain(`It.${name}`)
+      expect(runtime, name).toMatch(new RegExp(`\\b${name}\\b`))
+    }
+    expect(more.page).toContain('data-it-seat')
+    expect(runtime).toContain("'data-it-seat'")
   })
 
   test('tells an agent what to do when no display took the page, and how to wait where nothing arrives by itself', () => {
