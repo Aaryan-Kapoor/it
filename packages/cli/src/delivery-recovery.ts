@@ -22,6 +22,8 @@ export interface Offered {
   retriedAt?: number
   /** Why this machine said it holds it back from reopening its conversation, as It keeps that with the click. Older backends never say. */
   heldBack?: string
+  /** The workspace whose own it is, where it was done in It and not on a page: a start (`START`), or what the person typed to the workspace. */
+  workspace?: string
 }
 export type Given = { who: string; at: number }
 export type WaitCopy = { click: Offered; key: string; given?: Given }
