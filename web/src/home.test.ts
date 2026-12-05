@@ -22,14 +22,28 @@ vi.mock('convex/react', () => ({
   useQuery: (fn: unknown, args: unknown) => (args === 'skip' ? undefined : data[getFunctionName(fn as never)]),
 }))
 const went: string[] = []
-vi.mock('./lib', async (original) => ({ ...(await original<typeof import('./lib')>()), navigate: (to: string) => void went.push(to), displayKey: () => 'display-key-0000000000' }))
+vi.mock('./lib', async (original) => ({
+  ...(await original<typeof import('./lib')>()),
+  navigate: (to: string) => void went.push(to),
+  displayKey: () => 'display-key-0000000000',
+}))
 // The pictures of pages, and the film's things, have tests of their own
 vi.mock('./preview', () => ({ Preview: () => null }))
 vi.mock('./film/tiles', () => ({ drawTiles: () => new Promise(() => {}) }))
 vi.mock('./welcome', () => ({ TourAsk: () => null, useTour: () => ({ known: true, done: true }) }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const facts = { start: 'handed_off', startStopped: false, bound: true, via: null, run: null, turn: null, ended: null, stoppedAt: null, machine: { seenAt: NOW, off: false, revoked: false } }
+const facts = {
+  start: 'handed_off',
+  startStopped: false,
+  bound: true,
+  via: null,
+  run: null,
+  turn: null,
+  ended: null,
+  stoppedAt: null,
+  machine: { seenAt: NOW, off: false, revoked: false },
+}
 const ws = (over: Record<string, unknown>) => ({
   harness: 'claude-code',
   via: null,
@@ -160,7 +174,12 @@ describe('the home', () => {
     expect(tidy.textContent).toContain('They come to 4.1 GB.')
     expect(buttons(tidy)).toEqual(['Move them', 'Not now'])
     await act(async () => [...tidy.querySelectorAll('button')].find((b) => b.textContent === 'Move them')!.click())
-    expect(asked.find((a) => a.name === 'workspaces:answer')!.args).toMatchObject({ key: 'wtidyaaaaaaaaaaaaaaa', ask: 'ask1', choice: 'move', displayKey: 'display-key-0000000000' })
+    expect(asked.find((a) => a.name === 'workspaces:answer')!.args).toMatchObject({
+      key: 'wtidyaaaaaaaaaaaaaaa',
+      ask: 'ask1',
+      choice: 'move',
+      displayKey: 'display-key-0000000000',
+    })
     expect(tidy.textContent).toContain('Sent “Move them” to Codex.')
   })
 
