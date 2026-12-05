@@ -234,6 +234,10 @@ async function typeIn(field: HTMLInputElement, text: string) {
 }
 
 beforeEach(() => {
+  // The clock stands where the workspaces below were written, so that a slow run finds the
+  // machine as recently heard from and each time as long ago as when the file was read
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
   asked.length = 0
   went.length = 0
   signedOut.length = 0
@@ -250,6 +254,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  vi.useRealTimers()
 })
 
 describe('the home', () => {
