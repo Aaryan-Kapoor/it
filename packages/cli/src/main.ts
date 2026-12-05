@@ -25,6 +25,8 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline/promises'
 import {
+  type AskRequest,
+  askFault,
   contentPort,
   describeClick,
   firstFile,
@@ -3632,6 +3634,10 @@ Workspaces (a conversation the person started from It's site)
   it doing "<text>"              A few words of what you are doing now, shown in your workspace
                                  while you work. With no text, it is taken away.
   it title "<text>"              A name for your workspace, where the person has given it none.
+  it ask "<question>" --answer <value>="<label>" […]
+                                 Ask what has no place on your ${NOUN.one}, with one to four answers
+                                 as buttons. A choice your ${NOUN.one} carries is asked there, never
+                                 here. \`it ask --help\` says how. \`it unask\` takes it back.
                                  Each answers not_found in a conversation that is no workspace.
 
 Displays
@@ -3752,6 +3758,8 @@ const BINDS = new Set([
   'say',
   'doing',
   'title',
+  'ask',
+  'unask',
   'open',
   'notify',
   'displays',
@@ -3781,15 +3789,73 @@ async function bindHere(): Promise<void> {
   ])
 }
 
+const ASK_USAGE = 'ask "<question>" --answer <value>="<label>" [--answer …] [--primary <value>] [--detail "<text>"] [--code "<text>"]'
+/** What `it ask --help` prints: how to ask, and what is never asked this way. */
+const ASK_HELP = `it ${ASK_USAGE}
+
+Ask the person something in your workspace, in the box It shows with your words, where they
+answer with one of the buttons you give. Use it only for what has no place on your ${NOUN.one}: a
+choice the ${NOUN.one} carries is asked on the ${NOUN.one}, and never here as well. One answer has one
+place.
+
+  --answer <value>="<label>"     One answer, one to four of them: the value you are told back,
+                                 in letters, digits, dots, colons, dashes and underscores, and the
+                                 words on its button, on one line.
+  --primary <value>              The answer to press first, where there is one.
+  --detail "<text>"              A sentence of what the question is about, beside it.
+  --code "<text>"                What it concerns, shown as code: a command, or a file and what
+                                 changes in it.
+
+One question is open at a time: asking another takes the open one's place. It prints the
+question's id. The person's answer reaches this conversation as a message that begins [It],
+as what they type to you does, and what they type instead closes the question. End your turn
+after asking, and do not wait for the answer.
+
+it unask [<id>]                  Take back the question that is open, or the one with that id.
+`
+
+/** What `it ask` sends: the question, its answers and what it says beside it, checked as It checks them before anything is sent. */
+async function ask(a: Args): Promise<Record<string, unknown>> {
+  const question = need(a._.join(' ') || undefined, 'the question', ASK_USAGE)
+  const options = (a.many.answer ?? []).map((given) => {
+    const at = given.indexOf('=')
+    if (at < 1) throw new Problem('An answer is given as <value>="<label>".', 'invalid', `Usage: it ${ASK_USAGE}`)
+    return { value: given.slice(0, at), label: given.slice(at + 1) }
+  })
+  const primary = text(a, 'primary')
+  if (primary !== undefined && !options.some((o) => o.value === primary))
+    throw new Problem('--primary names the value of one of the answers.', 'invalid', `Usage: it ${ASK_USAGE}`)
+  const request: AskRequest = {
+    question,
+    options: options.map((o) => (o.value === primary ? { ...o, primary: true } : o)),
+    ...(text(a, 'detail') !== undefined ? { detail: text(a, 'detail')! } : {}),
+    ...(text(a, 'code') !== undefined ? { code: text(a, 'code')! } : {}),
+  }
+  const fault = askFault(request)
+  if (fault) throw new Problem(fault, 'invalid', `Usage: it ${ASK_USAGE}`)
+  // An It that does not take questions is told so in a sentence, where it says so at its door
+  if ((await backendTakes(TAKES.asks)) === false)
+    throw new Problem(
+      'The It this machine asks is of an earlier version than this command, and takes no questions.',
+      'invalid',
+      `Ask on your ${NOUN.one} instead, or update that It with \`it upgrade\` on the machine it runs on.`,
+    )
+  const said = await workspaceSpeaks('ask', request as unknown as Record<string, unknown>)
+  return {
+    ...said,
+    next: 'The person’s answer reaches this conversation as a message that begins [It]. End your turn, and do not wait for it.',
+  }
+}
+
 /** What a workspace's agent may say of it: its words to the person, its line of what it is doing now, and the name it gives the workspace. */
-type Spoken = 'say' | 'doing' | 'title'
+type Spoken = 'say' | 'doing' | 'title' | 'ask' | 'unask'
 /**
  * Says something for the workspace this command's conversation is bound to, or was started for:
  * the agent's words (`it say "<text>"`), its line of what it is doing (`it doing`, which empty
  * takes away) or a name for the workspace (`it title`). In a conversation that is no workspace
  * It started, `not_found`, with a sentence that says so and what to do instead.
  */
-async function workspaceSpeaks(kind: Spoken, words: string): Promise<Record<string, unknown>> {
+async function workspaceSpeaks(kind: Spoken, words: string | Record<string, unknown>): Promise<Record<string, unknown>> {
   const binding = workspaceAsked()
   const conversation = binding?.conversation ?? sessionAsked()?.session
   const none = () =>
@@ -3798,23 +3864,30 @@ async function workspaceSpeaks(kind: Spoken, words: string): Promise<Record<stri
         ? 'This conversation is not one that It started from a workspace, so there is no workspace to say that in.'
         : kind === 'doing'
           ? 'This conversation is not one that It started from a workspace, so there is no workspace to say what you are doing in.'
-          : 'This conversation is not one that It started from a workspace, so there is no workspace to name.',
+          : kind === 'title'
+            ? 'This conversation is not one that It started from a workspace, so there is no workspace to name.'
+            : 'This conversation is not one that It started from a workspace, so there is no workspace to ask in.',
       'not_found',
-      kind === 'say' ? `To say something above a ${NOUN.one}, name it: \`it say <id> "<text>"\`.` : undefined,
+      kind === 'say'
+        ? `To say something above a ${NOUN.one}, name it: \`it say <id> "<text>"\`.`
+        : kind === 'ask'
+          ? `Ask on a ${NOUN.one} instead.`
+          : undefined,
     )
   if (!conversation) throw none()
   const args = {
     ...(binding ? { key: binding.workspace } : {}),
     conversation,
-    ...(kind === 'title' ? { title: words } : { text: words }),
+    ...(typeof words !== 'string' ? words : kind === 'title' ? { title: words } : { text: words }),
   }
-  const fn = kind === 'say' ? api.workspaces.say : kind === 'doing' ? api.workspaces.doing : api.workspaces.title
+  const fn = { say: api.workspaces.say, doing: api.workspaces.doing, title: api.workspaces.title, ask: api.workspaces.ask, unask: api.workspaces.unask }[kind]
   try {
     const said = await call<Record<string, unknown>>('mutation', fn, args)
     return { ...(binding ? { workspace: binding.workspace } : {}), ...said }
   } catch (err) {
     // An It too old to know workspaces has no such function, and knows of none
-    if (err instanceof Problem && err.code === 'not_found') throw none()
+    // (A question that is not open is no such thing to take back, which is said as It says it)
+    if (err instanceof Problem && err.code === 'not_found' && kind !== 'unask') throw none()
     if (/could not find/i.test(String((err as Error)?.message ?? err))) throw none()
     throw err
   }
@@ -3862,7 +3935,9 @@ async function main(given: string[]): Promise<void> {
     // `it help <word>` prints one of the parts the agent skill leaves for when it is needed.
     // Any other word after it, a command's name among them, prints the whole help as before
     const more = cmd === 'help' && a._[0] !== undefined && Object.hasOwn(MORE, a._[0]) ? MORE[a._[0]] : undefined
-    written(process.stdout, more ?? HELP)
+    // How to ask, for `it ask --help`, which the note a started agent is given points to, and `it help ask`
+    const asking = (cmd === 'ask' || (cmd === 'help' && a._[0] === 'ask' && !more)) && ASK_HELP
+    written(process.stdout, more ?? (asking || HELP))
     return
   }
   // A word that names no command is refused before anything is written, the files that count usage among them
@@ -4331,6 +4406,10 @@ async function main(given: string[]): Promise<void> {
       return out(await workspaceSpeaks('doing', a._.join(' ')))
     case 'title':
       return out(await workspaceSpeaks('title', need(a._.join(' ') || undefined, 'the name to give your workspace', 'title "<text>"')))
+    case 'ask':
+      return out(await ask(a))
+    case 'unask':
+      return out(await workspaceSpeaks('unask', a._[0] ? { ask: a._[0] } : {}))
     case 'state': {
       const slug = need(a._[0], `which ${NOUN.one}`, 'state <id>')
       const s = await call<{ json: string; revision: number }>('query', api.state.get, { slug })

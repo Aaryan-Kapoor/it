@@ -1,4 +1,4 @@
-import { MESSAGE, NOUN, parseJson } from '@it/protocol'
+import { ANSWER, answerPayloadOf, MESSAGE, NOUN, parseJson } from '@it/protocol'
 import { type Args, text } from './args'
 import { local } from './connector'
 import { api, call, end, handed, live, Problem, sessionAsked, sessionNote, translate, written } from './lib'
@@ -48,6 +48,21 @@ export const printed = (c: Listed) => ({
   // it for one more thing the page sent, and answer it in a chat the person is not looking at
   // Typed to the workspace this conversation is, where no page is named: answered on the agent's page or in the workspace
   ...(c.workspace ? { workspace: c.workspace } : {}),
+  // The person's answer to a question the agent asked with `it ask`: which question, and what they chose
+  ...(c.name === ANSWER && c.workspace
+    ? (() => {
+        const a = answerPayloadOf(c.payload)
+        return {
+          answeredByTheUser: true,
+          ...(a ? { question: a.question, value: a.value, label: a.label } : {}),
+          answer: `They answered the question you asked in It with \`it ask\`, and are looking at It, not at the chat: go on as their answer says, and say what you do there, on your ${NOUN.one} or with \`it say "…"\`.`,
+        }
+      })()
+    : {}),
+  // What they typed while a question of the agent's was open, in place of answering it: that question is closed
+  ...(c.name === MESSAGE && c.workspace && typeof (parseJson(c.payload) as { asked?: unknown } | null)?.asked === 'string'
+    ? { typedInPlaceOf: (parseJson(c.payload) as { asked: string }).asked }
+    : {}),
   ...(c.name === MESSAGE && c.workspace
     ? {
         typedByTheUser: true,

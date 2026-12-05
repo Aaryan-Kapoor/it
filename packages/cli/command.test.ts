@@ -9037,6 +9037,92 @@ describe('a conversation It started from a workspace', () => {
     }
   })
 
+  test('asks what has no place on its page, checked before anything is sent, and takes it back', async () => {
+    const m = machine()
+    const b = await backend(m, ({ path: fn }) =>
+      fn === 'workspaces:ask' ? { ask: 'ask-1', replaced: false } : fn === 'workspaces:unask' ? { withdrawn: true } : fn === 'workspaces:bind' ? {} : null,
+    )
+    // It says at its door that it takes questions
+    b.config.answer = () => ({ protocol: 1, issuer: 'http://127.0.0.1:23001', takes: Object.values(TAKES) })
+    try {
+      const asked = await run(
+        m,
+        ['ask', 'Run', 'the', 'migration?', '--answer', 'yes=Run it', '--answer', 'no=Not now', '--primary', 'yes', '--code', 'npm run migrate'],
+        { ...b.env, ...started },
+      )
+      expect([asked.code, asked.err]).toEqual([0, ''])
+      expect(printed(asked)).toMatchObject({ workspace: WORKSPACE, ask: 'ask-1', replaced: false, next: expect.stringContaining('End your turn') })
+      expect(b.asked.find((x) => x.path === 'workspaces:ask')!.args).toEqual({
+        key: WORKSPACE,
+        conversation,
+        question: 'Run the migration?',
+        options: [
+          { value: 'yes', label: 'Run it', primary: true },
+          { value: 'no', label: 'Not now' },
+        ],
+        code: 'npm run migrate',
+      })
+      // What It would refuse is refused here, in its words, and nothing is sent
+      b.asked.length = 0
+      for (const words of [
+        ['ask', 'Which?'],
+        ['ask', 'Which?', '--answer', 'a b=A'],
+        ['ask', 'Which?', '--answer', 'a=A', '--answer', 'a=Again'],
+        ['ask', 'Which?', '--answer', 'a=A', '--primary', 'b'],
+        ['ask', 'Which?', '--answer', 'noequals'],
+      ]) {
+        const refused = await run(m, words, { ...b.env, ...started })
+        expect([words, refused.code, error(refused).code]).toEqual([words, 2, 'invalid'])
+      }
+      expect(b.asked.filter((x) => x.path === 'workspaces:ask')).toEqual([])
+      expect(printed(await run(m, ['unask', 'ask-1'], { ...b.env, ...started }))).toEqual({ workspace: WORKSPACE, withdrawn: true })
+      expect(b.asked.find((x) => x.path === 'workspaces:unask')!.args).toEqual({ key: WORKSPACE, conversation, ask: 'ask-1' })
+      // How to ask, which says that a choice the page carries is asked there
+      const help = await run(m, ['ask', '--help'], b.env)
+      expect(help.out.replace(/\s+/g, ' ')).toContain('a choice the page carries is asked on the page, and never here')
+      // An It that says it takes no questions is not asked one
+      b.config.answer = () => ({ protocol: 1, issuer: 'http://127.0.0.1:23001', takes: [] })
+      b.asked.length = 0
+      const older = await run(m, ['ask', 'Which?', '--answer', 'a=A'], { ...b.env, ...started })
+      expect([older.code, error(older).message]).toEqual([2, expect.stringContaining('takes no questions')])
+      expect(b.asked.filter((x) => x.path === 'workspaces:ask')).toEqual([])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('is given the person’s answer, and what they typed in place of answering, in words an agent reads', async () => {
+    const m = machine()
+    const answer = {
+      id: 'answer-1',
+      artifact: `.${WORKSPACE}`,
+      title: '',
+      name: 'it:answer',
+      payload: JSON.stringify({ ask: 'ask-1', question: 'Which week?', value: 'may', label: 'In May' }),
+      at: 1,
+      attended: true,
+      session: conversation,
+      workspace: WORKSPACE,
+      delivery: 'pending',
+      route: null,
+      outcome: null,
+    }
+    const typed = { ...answer, id: 'typed-1', name: 'it:message', payload: JSON.stringify({ text: 'June, please', asked: 'Which week?' }) }
+    const b = await backend(m, ({ path: fn, args }) =>
+      fn === 'delivery:get' ? (args.id === 'answer-1' ? answer : typed) : fn === 'workspaces:bind' ? {} : null,
+    )
+    try {
+      const read = printed(await run(m, ['action', 'answer-1'], { ...b.env, ...started }))
+      expect(read).toMatchObject({ workspace: WORKSPACE, answeredByTheUser: true, question: 'Which week?', value: 'may', label: 'In May' })
+      expect(read.text).toContain('The user answered the question you asked in It')
+      const instead = printed(await run(m, ['action', 'typed-1'], { ...b.env, ...started }))
+      expect(instead).toMatchObject({ typedByTheUser: true, typedInPlaceOf: 'Which week?' })
+      expect(instead.text).toContain('in place of choosing one of its answers')
+    } finally {
+      await b.close()
+    }
+  })
+
   test('a page it creates and opens is shown as its own, so that the workspace shows it, and is said to reach it by being reopened', async () => {
     const m = machine()
     writeFileSync(path.join(m.home, 'plan.html'), '<h1>Lisbon</h1>')
