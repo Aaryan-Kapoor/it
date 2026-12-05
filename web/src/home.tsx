@@ -4,7 +4,7 @@
 // right their screens and machines. A screen across the room is shown the same as large things
 // to read from a sofa, with nothing to start. Every picture is the page itself, drawn small.
 import { startModes, TAKES } from '@it/protocol'
-import { useConvex, useMutation, useQuery } from 'convex/react'
+import { useMutation, useQuery } from 'convex/react'
 import {
   createContext,
   type DragEvent,
@@ -17,29 +17,25 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
-import { AppMark, appName } from './appmark'
+import { AppMark, appChoiceName, appName } from './appmark'
 import { Mark } from './brand'
 import { Copyable } from './dialog'
 import { drawTiles, type Tiles } from './film/tiles'
 import { Glyph, StopSquare } from './glyphs'
 import {
   anyConnected,
-  appChoices,
   appStanding,
   atWork,
   awake,
   byDay,
   byFolder,
-  clock,
   type DisplayRow,
   deviceOf,
-  failureWords,
   type Grouping,
   groupingFor,
   headline,
   type MachineRow,
   machineOnline,
-  newClientId,
   type PageRow,
   railLine,
   railMatches,
@@ -53,14 +49,18 @@ import {
   startRefusal,
   type WorkspaceRow,
   waitingSince,
+  whenAgo,
 } from './home-data'
 import { api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes, useNow, useStored } from './lib'
 import { say } from './notifications'
+import { thisSession } from './outbox'
 import { Preview } from './preview'
 import { Rest } from './rest'
 import { planFor, previewChoice, type Slots, slots } from './slots'
 import { StartBox, type StartBoxApi } from './startbox'
 import { TourAsk, useTour } from './welcome'
+import { NOTHING_TO_STOP, pinnedSaid, QUESTION_CLOSED, sayArchived, useRemedies } from './workspace-data'
+import { clockOf, failureOf, stepTime } from './workspace-words'
 import './home.css'
 
 /** Where it is said what It counts of its use, and how to turn that off. */
@@ -124,15 +124,14 @@ function Pic({ slug, title, rail = false, className = '' }: { slug: string; titl
  */
 function Forming({ s, now }: { s: Seen; now: number }) {
   const { w } = s
-  const app = appName(w.harness, w.via)
+  const app = appName(w.harness)
   const machine = w.machine.name ?? 'its machine'
   const f = w.facts
   const m = w.milestones
   const asked = m ? m.claimed !== null : f?.start !== 'pending'
   const began = m ? m.began !== null : Boolean(f?.run || f?.bound || f?.ended)
   // How long after the person asked each step came
-  const after = (at: number | null | undefined) => (m && at ? <span className="h-step-at">{seconds(at - m.asked)}</span> : null)
-  const ended = m?.ended
+  const after = (at: number | null | undefined) => (m && at ? <span className="h-step-at">{stepTime(at - m.asked)}</span> : null)
   return (
     <span className="h-forming" aria-hidden="true">
       <span className="h-forming-you">{w.title}</span>
@@ -150,29 +149,16 @@ function Forming({ s, now }: { s: Seen; now: number }) {
       )}
       {s.waiting === 'failed' ? (
         <span className="h-step h-step--bad">
-          <Glyph name="x" size={10} />{' '}
-          {ended && m?.began && ended.code !== null
-            ? `Stopped after ${seconds(ended.at - m.began)}, code ${ended.code}`
-            : ended?.code !== null && ended?.code !== undefined
-              ? `Stopped, code ${ended.code}`
-              : 'Could not start'}
+          <Glyph name="x" size={10} /> {failureOf(asAgain(w), s.failure).step}
         </span>
       ) : s.waiting ? (
         <span className="h-step h-step--wait">Waiting for you</span>
       ) : asked && atWork(s.status) ? (
         <span className="h-step h-step--now">{w.doing?.text ?? (began ? `${app} is reading what you asked` : `Starting ${app}`)}</span>
       ) : null}
-      {s.status === 'starting' && !began && <span className="h-step-clock">{clock(now - w.createdAt)}</span>}
+      {s.status === 'starting' && !began && <span className="h-step-clock">{clockOf(now - w.createdAt)}</span>}
     </span>
   )
-}
-
-/** A short span of time, as a step of a start is timed: "0.2 s", "14 s", "2 min". */
-function seconds(ms: number): string {
-  const s = Math.max(0, ms) / 1000
-  if (s < 10) return `${s.toFixed(1)} s`
-  if (s < 60) return `${Math.round(s)} s`
-  return `${Math.round(s / 60)} min`
 }
 
 /** A workspace's picture at any size: its page where it has one, or its conversation so far. */
@@ -204,10 +190,13 @@ function Clock({ since }: { since: number }) {
     const t = setInterval(() => setNow(serverNow()), 1000)
     return () => clearInterval(t)
   }, [])
-  return <span className="h-clock">{clock(now - since)}</span>
+  return <span className="h-clock">{clockOf(now - since)}</span>
 }
 
 const open = (key: string) => navigate(`/w/${key}`)
+
+/** A workspace as the backend lists it, with what its failure words and starting it again go by, as the workspace's own view has them. */
+const asAgain = (w: WorkspaceRow) => ({ ...w, folderPath: w.folderPath ?? w.folder, mode: w.mode ?? null, milestones: w.milestones ?? null })
 
 // ---------- the whole ----------
 
@@ -226,7 +215,7 @@ export function Home({ owner, pages, displayId }: { owner: boolean; pages: PageR
   return (
     <PagesOf.Provider value={byslug}>
       {owner ? (
-        <OwnerHome list={list} machines={machines ?? []} displays={displays} pages={pages ?? []} now={now} displayId={displayId} />
+        <OwnerHome list={list} machines={machines ?? []} displays={displays} screens={screens} pages={pages ?? []} now={now} displayId={displayId} />
       ) : (
         <ScreenHome list={list} now={now} />
       )}
@@ -238,6 +227,7 @@ function OwnerHome({
   list,
   machines,
   displays,
+  screens,
   pages,
   now,
   displayId,
@@ -245,6 +235,7 @@ function OwnerHome({
   list: WorkspaceRow[]
   machines: MachineRow[]
   displays: DisplayRow[] | undefined
+  screens: ScreenRow[] | undefined
   pages: PageRow[]
   now: number
   displayId: string | undefined
@@ -277,7 +268,7 @@ function OwnerHome({
         <div className="h-stage-in">
           <div className="h-lead">
             <Headline atWork={working.length} needs={needs.length} firstVisit={firstVisit} now={now} />
-            <StartBox machines={machines} now={now} firstVisit={firstVisit} api={box} />
+            <StartBox machines={machines} now={now} firstVisit={firstVisit} screens={screens} api={box} />
           </div>
           {firstVisit && <Connect machines={machines} now={now} />}
           {nothing && !firstVisit && own.length === 0 && <TourStrip />}
@@ -336,6 +327,8 @@ function Headline({ atWork: working, needs, firstVisit, now }: { atWork: number;
 type Chip = 'all' | 'needs' | 'work'
 
 function Rail({ seen, now, onNew }: { seen: Seen[]; now: number; onNew: () => void }) {
+  const archived = useArchivedCount()
+  const [showArchived, setShowArchived] = useState(false)
   const [typed, setTyped] = useState('')
   const [chip, setChip] = useState<Chip>('all')
   const [chosen, setChosen] = useStored('it.home.grouping')
@@ -345,6 +338,28 @@ function Rail({ seen, now, onNew }: { seen: Seen[]; now: number; onNew: () => vo
   )
   const needs = seen.filter((s) => s.waiting !== null).length
   const working = seen.filter((s) => s.waiting === null && atWork(s.status)).length
+  if (showArchived && archived)
+    return (
+      <aside className="h-rail" aria-label="Archived workspaces">
+        <div className="h-rail-head">
+          <div className="h-rail-title">
+            <button
+              type="button"
+              className="h-ib h-back"
+              title="Back to your workspaces"
+              aria-label="Back to your workspaces"
+              onClick={() => setShowArchived(false)}
+            >
+              <Glyph name="right" />
+            </button>
+            <h2>Archived</h2>
+            <span className="h-n">{archived}</span>
+          </div>
+          <p className="h-arch-note">The most lately archived first. Bring one back, and it is among your workspaces again.</p>
+        </div>
+        <ArchivedList now={now} />
+      </aside>
+    )
   return (
     <aside className="h-rail" aria-label="Workspaces">
       <div className="h-rail-head">
@@ -352,15 +367,6 @@ function Rail({ seen, now, onNew }: { seen: Seen[]; now: number; onNew: () => vo
           <h2>Workspaces</h2>
           <span className="h-n">{seen.length}</span>
           <span className="h-grow" />
-          <button
-            type="button"
-            className="h-ib"
-            title={grouping === 'day' ? 'Group by folder' : 'Group by day'}
-            aria-label={grouping === 'day' ? 'Group by folder' : 'Group by day'}
-            onClick={() => setChosen(grouping === 'day' ? 'folder' : 'day')}
-          >
-            <Glyph name="filter" />
-          </button>
           <button type="button" className="h-ib" title="New workspace (N)" aria-label="New workspace" onClick={onNew}>
             <Glyph name="plus" />
           </button>
@@ -392,6 +398,12 @@ function Rail({ seen, now, onNew }: { seen: Seen[]; now: number; onNew: () => vo
       </div>
       <RailList shown={shown} grouping={grouping} now={now} />
       <div className="h-rail-foot">
+        {archived ? (
+          <button type="button" className="h-rail-arch" onClick={() => setShowArchived(true)}>
+            <Glyph name="archive" size={13} />
+            Archived <span className="h-n">{archived}</span>
+          </button>
+        ) : null}
         <span className="h-grow" />
         <label className="h-rail-group">
           <span className="sr-only">Group by</span>
@@ -432,7 +444,10 @@ function RailList({ shown, grouping, now }: { shown: Seen[]; grouping: Grouping;
     } else if ((e.key === 'p' || e.key === 'P') && key && pins && !e.metaKey && !e.ctrlKey) {
       e.preventDefault()
       const pinned = shown.find((s) => s.w.key === key)?.w.pinned === true
-      ;(pinned ? unpin({ key }) : pin({ key })).catch((err) => say(refusal(err).message, 'error'))
+      ;(pinned ? unpin({ key }) : pin({ key })).then(
+        () => say(pinnedSaid(!pinned)),
+        (err) => say(refusal(err).message, 'error'),
+      )
     } else if ((e.key === 'r' || e.key === 'R') && key && !e.metaKey && !e.ctrlKey) {
       e.preventDefault()
       setRenaming(key)
@@ -577,61 +592,131 @@ function useArchive() {
   const unarchive = useMutation(api.workspaces.unarchive)
   return (key: string, title: string) => {
     archive({ key }).then(
-      () => undoable(`Archived “${title}”.`, () => unarchive({ key }).catch((err) => say(refusal(err).message, 'error'))),
+      () => sayArchived(title, () => unarchive({ key })),
       (err) => say(refusal(err).message, 'error'),
     )
   }
 }
 
-/** The undo that follows archiving, said in the corner for a few seconds. */
-let undoNow: ((u: { text: string; undo: () => void } | null) => void) | null = null
-const undoable = (text: string, undo: () => void) => undoNow?.({ text, undo })
-export function UndoToast() {
-  const [u, setU] = useState<{ text: string; undo: () => void } | null>(null)
-  useEffect(() => {
-    undoNow = setU
-    return () => {
-      undoNow = null
-    }
-  }, [])
-  useEffect(() => {
-    if (!u) return
-    const t = setTimeout(() => setU(null), 6000)
-    return () => clearTimeout(t)
-  }, [u])
-  if (!u) return null
+/** How many workspaces are archived, where the backend counts them, or nothing. */
+function useArchivedCount(): number | null {
+  const takes = useBackendTakes(TAKES.archived)
+  const got = useQuery(api.workspaces.archived, takes ? { numItems: 0 } : 'skip') as { count: number } | undefined
+  return got && got.count > 0 ? got.count : null
+}
+
+/** How many archived workspaces each page of them brings. */
+const ARCHIVED_PAGE = 20
+
+/** The archived workspaces, a page at a time, the most lately archived first, each of which can be brought back. */
+function ArchivedList({ now }: { now: number }) {
+  const [pages, setPages] = useState<(string | null)[]>([null])
   return (
-    <div className="h-undo" role="status">
-      <span>{u.text}</span>
-      <button
-        type="button"
-        onClick={() => {
-          u.undo()
-          setU(null)
-        }}
-      >
-        Undo
-      </button>
+    <div className="h-rail-list h-arch-list">
+      {pages.map((cursor, i) => (
+        <ArchivedPage
+          key={cursor ?? 'first'}
+          cursor={cursor}
+          last={i === pages.length - 1}
+          now={now}
+          onMore={(next) => setPages((was) => (was.includes(next) ? was : [...was, next]))}
+        />
+      ))}
     </div>
+  )
+}
+
+function ArchivedPage({ cursor, last, now, onMore }: { cursor: string | null; last: boolean; now: number; onMore: (next: string) => void }) {
+  const page = useQuery(api.workspaces.archived, { cursor, numItems: ARCHIVED_PAGE }) as
+    | { count: number; workspaces: WorkspaceRow[]; next: string | null }
+    | undefined
+  const unarchive = useMutation(api.workspaces.unarchive)
+  const [back, setBack] = useState<Set<string>>(new Set())
+  if (!page) return last ? <p className="h-rail-empty">Looking…</p> : null
+  if (!page.workspaces.length && cursor === null) return <p className="h-rail-empty">Nothing is archived.</p>
+  return (
+    <>
+      {page.workspaces.map((w) => {
+        const s = seeAll([w], now)[0]!
+        return (
+          <div key={w.key} className="h-wrow h-wrow--arch" data-key={w.key}>
+            <WorkspacePic s={s} now={now} rail className="h-wrow-pic" />
+            <a
+              className="h-wrow-text"
+              href={`/w/${w.key}`}
+              onClick={(e) => {
+                e.preventDefault()
+                open(w.key)
+              }}
+            >
+              <span className="h-wrow-title" title={w.title}>
+                <span className="h-wrow-name">{w.title}</span>
+              </span>
+              <span className="h-wrow-sub h-arch-sub">
+                {['Archived', w.archivedAt ? whenAgo(w.archivedAt, now) : null].filter(Boolean).join(' ')} · {appChoiceName(w.harness, w.via)}
+              </span>
+            </a>
+            <button
+              type="button"
+              className="h-arch-back"
+              disabled={back.has(w.key)}
+              onClick={() => {
+                setBack((b) => new Set(b).add(w.key))
+                unarchive({ key: w.key }).then(
+                  () => say(`“${w.title}” is back among your workspaces.`),
+                  (err) => {
+                    setBack((b) => {
+                      const n = new Set(b)
+                      n.delete(w.key)
+                      return n
+                    })
+                    say(refusal(err).message, 'error')
+                  },
+                )
+              }}
+            >
+              Bring back
+            </button>
+          </div>
+        )
+      })}
+      {last && page.next && (
+        <button type="button" className="h-more-rows h-arch-more" onClick={() => onMore(page.next!)}>
+          Show {Math.min(ARCHIVED_PAGE, Math.max(0, page.count - ARCHIVED_PAGE))} more
+        </button>
+      )}
+    </>
   )
 }
 
 /** The rail's rows in the stage, where the window is too narrow for the rail. */
 function RailInline({ seen, now }: { seen: Seen[]; now: number }) {
-  if (!seen.length) return null
+  const archived = useArchivedCount()
+  const [showArchived, setShowArchived] = useState(false)
+  if (!seen.length && !archived) return null
   const rows = [...seen].sort((a, b) => b.w.updatedAt - a.w.updatedAt).slice(0, 8)
   return (
     <section className="h-sec h-rail-inline" aria-label="Workspaces">
       <div className="h-sec-head">
         <h2>
-          Workspaces <span className="h-n">{seen.length}</span>
+          {showArchived ? 'Archived' : 'Workspaces'} <span className="h-n">{showArchived ? archived : seen.length}</span>
         </h2>
+        <span className="h-grow" />
+        {archived ? (
+          <button type="button" className="h-more" onClick={() => setShowArchived(!showArchived)}>
+            {showArchived ? 'Back to your workspaces' : `Archived ${archived}`}
+          </button>
+        ) : null}
       </div>
-      <div>
-        {rows.map((s) => (
-          <RailRow key={s.w.key} s={s} now={now} wide />
-        ))}
-      </div>
+      {showArchived ? (
+        <ArchivedList now={now} />
+      ) : (
+        <div>
+          {rows.map((s) => (
+            <RailRow key={s.w.key} s={s} now={now} wide />
+          ))}
+        </div>
+      )}
     </section>
   )
 }
@@ -665,7 +750,7 @@ function NeedsYou({ needs, now, machines }: { needs: Seen[]; now: number; machin
  */
 function AskCard({ s, now }: { s: Seen; now: number }) {
   const { w } = s
-  const app = appName(w.harness, w.via)
+  const app = appName(w.harness)
   const answer = useMutation(api.workspaces.answer)
   const drag = useDraggable(w)
   const [sent, setSent] = useState<string | null>(null)
@@ -681,7 +766,7 @@ function AskCard({ s, now }: { s: Seen; now: number }) {
       <WorkspacePic s={s} now={now} />
       <div className="h-ask-body">
         <div className="h-ask-who">
-          <AppMark harness={w.harness} via={w.via} size={13} />
+          <AppMark harness={w.harness} size={13} />
           <span>{s.waiting === 'ask' ? `${app} asks` : s.waiting === 'page' ? `${app} is waiting on its page` : `${app} is waiting for you`}</span>
           <span className="h-waited">
             <span className="h-dot" data-s="needs" />
@@ -715,10 +800,17 @@ function AskCard({ s, now }: { s: Seen; now: number }) {
                   className={`${o.label.length < 3 ? 'is-solo' : ''}${o.primary ? ' is-primary' : ''}`}
                   onClick={() => {
                     setSent(o.label)
-                    answer({ key: w.key, ask: ask.id, choice: o.value, displayKey: displayKey(), clientActionId: newClientId() }).catch((err) => {
+                    // One answer to one question, as the workspace's own card sends it: the same id however often it is pressed
+                    answer({
+                      key: w.key,
+                      ask: ask.id,
+                      choice: o.value,
+                      displayKey: displayKey(),
+                      clientActionId: `answer-${ask.id}`,
+                      expectedSession: thisSession(),
+                    }).catch((err) => {
                       setSent(null)
-                      const r = refusal(err) as ReturnType<typeof refusal> & { closed?: unknown }
-                      say(r.closed ? `${app} is no longer waiting for that answer.` : r.message, 'error')
+                      say((refusal(err) as { closed?: unknown }).closed ? QUESTION_CLOSED : refusal(err).message, 'error')
                     })
                   }}
                 >
@@ -737,56 +829,19 @@ function AskCard({ s, now }: { s: Seen; now: number }) {
   )
 }
 
-/** A start that failed: what happened in It's words, what to do, Try again, and one other way to start it. */
+/**
+ * A start that failed: what happened and what to do, in the same words as the workspace's own
+ * card, Try again, and one other way to start it, which opens the start box filled in.
+ */
 function FailedCard({ s, now, machines }: { s: Seen; now: number; machines: MachineRow[] }) {
   const { w } = s
-  const convex = useConvex()
-  const start = useMutation(api.workspaces.start)
-  const archive = useMutation(api.workspaces.archive)
-  const [busy, setBusy] = useState(false)
-  const [said, setSaid] = useState<string | null>(null)
-  const app = appName(w.harness, w.via)
+  const app = appName(w.harness)
   const machineName = w.machine.name ?? 'its machine'
-  const words = failureWords(s.failure, app, machineName)
+  const again = asAgain(w)
+  const words = failureOf(again, s.failure)
+  const remedies = useRemedies(again, s.failure, words, machines, now, true)
   const since = waitingSince(w, 'failed')
-  const exit = w.milestones?.ended?.code
-  // Another way to start the same thing: the same app on another machine that is on, or else another app on this one
-  const here = machines.find((m) => m.id === w.machine.id)
-  const sameElsewhere = machines.find(
-    (m) => m.id !== w.machine.id && machineOnline(m, now) && appChoices(m).some((a) => a.startable && a.harness === w.harness && a.via === w.via),
-  )
-  const otherApp = here && machineOnline(here, now) ? appChoices(here).find((a) => a.startable && (a.harness !== w.harness || a.via !== w.via)) : undefined
-  const canRetry = s.failure !== 'machine_gone' && here !== undefined && machineOnline(here, now)
-  const again = async (to: { machine: MachineRow; harness: string; via: string | null }, name: string) => {
-    setBusy(true)
-    setSaid(null)
-    try {
-      const full = (await convex.query(api.workspaces.get, { key: w.key })) as {
-        folderPath: string
-        mode: string | null
-        messages: { who: string; text: string }[]
-      }
-      const prompt = full.messages.find((m) => m.who === 'person')?.text ?? w.title
-      const sameApp = to.harness === w.harness
-      const { key } = await start({
-        machineId: to.machine.id as Id<'machines'>,
-        harness: to.harness,
-        ...(to.via === 't3' ? { via: 't3' as const } : {}),
-        // The folder goes along where it is the same machine, and the newest there where it is another
-        folder: to.machine.id === w.machine.id ? full.folderPath : (to.machine.folders?.[0]?.path ?? full.folderPath),
-        ...(sameApp && full.mode ? { mode: full.mode } : {}),
-        prompt,
-        displayKey: displayKey(),
-        clientId: newClientId(),
-      })
-      // The start that failed is put away, since the new one takes its place; it is still under Archived
-      archive({ key: w.key }).catch(() => {})
-      navigate(`/w/${key}`)
-    } catch (err) {
-      setSaid(startRefusal(refusal(err) as ReturnType<typeof refusal> & Record<string, unknown>, name, to.machine.name))
-      setBusy(false)
-    }
-  }
+  const ago = shortAge(since, now)
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the card's title is its link, which the keyboard reaches
     // biome-ignore lint/a11y/noStaticElementInteractions: a press anywhere on the card opens it, as its link does
@@ -794,11 +849,11 @@ function FailedCard({ s, now, machines }: { s: Seen; now: number; machines: Mach
       <WorkspacePic s={s} now={now} />
       <div className="h-ask-body">
         <div className="h-ask-who">
-          <AppMark harness={w.harness} via={w.via} size={13} />
+          <AppMark harness={w.harness} size={13} />
           <span>{app} could not start</span>
           <span className="h-waited">
             <span className="h-dot" data-s="failed" />
-            {shortAge(since, now) === 'now' ? 'just now' : /\d/.test(shortAge(since, now)) ? `${shortAge(since, now)} ago` : shortAge(since, now)}
+            {ago === 'now' ? 'just now' : /\d/.test(ago) ? `${ago} ago` : ago}
           </span>
         </div>
         <a
@@ -811,23 +866,26 @@ function FailedCard({ s, now, machines }: { s: Seen; now: number; machines: Mach
         >
           {[w.title, machineName, w.folder].filter(Boolean).join(' · ')}
         </a>
-        <p className="h-ask-q">{words.headline}</p>
-        <p className="h-ask-why">{said ?? (exit !== null && exit !== undefined ? `It exited with code ${exit}. ${words.todo}` : words.todo)}</p>
+        <p className="h-ask-q">{words.happened}</p>
+        <p className="h-ask-why">
+          {words.todo}
+          {remedies.filesNote && remedies.list.some((x) => x.r === 'retry') && ` ${remedies.filesNote}`}
+        </p>
         <div className="h-ask-a">
-          {canRetry && here && (
-            <button type="button" disabled={busy} onClick={() => void again({ machine: here, harness: w.harness, via: w.via }, app)}>
-              Try again
+          {remedies.list.slice(0, 2).map((x) => (
+            <button
+              type="button"
+              key={x.r}
+              disabled={remedies.busy}
+              onClick={() =>
+                void remedies
+                  .run(x.r)
+                  .catch((err) => say(startRefusal(refusal(err) as ReturnType<typeof refusal> & Record<string, unknown>, app, machineName), 'error'))
+              }
+            >
+              {x.label}
             </button>
-          )}
-          {sameElsewhere ? (
-            <button type="button" disabled={busy} onClick={() => void again({ machine: sameElsewhere, harness: w.harness, via: w.via }, app)}>
-              Start on {sameElsewhere.name} instead
-            </button>
-          ) : otherApp && here ? (
-            <button type="button" disabled={busy} onClick={() => void again({ machine: here, harness: otherApp.harness, via: otherApp.via }, otherApp.name)}>
-              Start it with {otherApp.name} instead
-            </button>
-          ) : null}
+          ))}
         </div>
       </div>
     </div>
@@ -863,8 +921,7 @@ export function Job({ s, now, big = false }: { s: Seen; now: number; big?: boole
   const stop = useMutation(api.workspaces.stop)
   const drag = useDraggable(w)
   const dragging = useDragging()
-  const app = appName(w.harness, w.via)
-  const current = w.doing?.text ?? (s.status === 'waiting' ? `Waiting for ${w.machine.name ?? 'its machine'}` : `${app} is reading what you asked`)
+  const current = railLine(s).text
   const mode = w.mode ? startModes(w.harness).find((c) => c.id === w.mode)?.label : undefined
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the title is its link, which the keyboard reaches
@@ -887,7 +944,7 @@ export function Job({ s, now, big = false }: { s: Seen; now: number; big?: boole
             disabled={s.stopping}
             onClick={() =>
               stop({ key: w.key }).then(
-                (r) => !r.stopping && say(`${app} had nothing running to stop.`),
+                (r) => !r.stopping && say(NOTHING_TO_STOP),
                 (err) => say(refusal(err).message, 'error'),
               )
             }
@@ -1073,16 +1130,19 @@ function SideBody({
             Screens <span className="h-n">{shown.length}</span>
           </h2>
           <span className="h-grow" />
-          <a
-            className="h-more"
-            href="/displays"
-            onClick={(e) => {
-              e.preventDefault()
-              navigate('/displays')
-            }}
-          >
-            Pair one <Glyph name="plus" size={11} />
-          </a>
+          {/* Pairing has one place in view: under a room of one screen, the larger way in below says it */}
+          {shown.length > 1 && (
+            <a
+              className="h-more"
+              href="/displays"
+              onClick={(e) => {
+                e.preventDefault()
+                navigate('/displays')
+              }}
+            >
+              Pair one <Glyph name="plus" size={11} />
+            </a>
+          )}
         </div>
         <div className={`h-room${order.every((d) => deviceOf(d) === 'desktop') ? ' h-room--plain' : ''}`}>
           {order.map((d) => (
@@ -1489,11 +1549,11 @@ function ScreenHome({ list, now }: { list: WorkspaceRow[]; now: number }) {
       <div className="h-tv-side">
         {needs.length > 0 && <span className="h-eyebrow">Needs you</span>}
         {needs.slice(0, 3).map((s) => {
-          const app = appName(s.w.harness, s.w.via)
+          const app = appName(s.w.harness)
           return (
             <div key={s.w.key} className={`h-tv-ask${s.waiting === 'failed' ? ' is-failed' : ''}`}>
               <div className="h-tv-who">
-                <AppMark harness={s.w.harness} via={s.w.via} size={18} />
+                <AppMark harness={s.w.harness} size={18} />
                 {s.waiting === 'failed'
                   ? `${app} could not start`
                   : s.waiting === 'page'
@@ -1504,11 +1564,7 @@ function ScreenHome({ list, now }: { list: WorkspaceRow[]; now: number }) {
                 <span className="h-tv-waited">{shortAge(waitingSince(s.w, s.waiting!), now)}</span>
               </div>
               <div className="h-tv-q">
-                {s.waiting === 'failed'
-                  ? failureWords(s.failure, app, s.w.machine.name ?? 'its machine').headline
-                  : s.waiting === 'ask'
-                    ? s.w.ask!.question
-                    : (s.w.said?.text ?? s.w.title)}
+                {s.waiting === 'failed' ? failureOf(asAgain(s.w), s.failure).happened : s.waiting === 'ask' ? s.w.ask!.question : (s.w.said?.text ?? s.w.title)}
               </div>
               <div className="h-tv-t">{s.w.title}</div>
               <div className="h-tv-hint">

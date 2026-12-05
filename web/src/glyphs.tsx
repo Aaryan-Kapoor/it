@@ -68,6 +68,8 @@ const LINES: Record<string, ReactNode> = {
     </>
   ),
   bolt: <path d="M13 3 5 13.5h6L10 21l8-10.5h-6Z" />,
+  clip: <path d="m20.5 11.5-8.3 8.3a5.3 5.3 0 0 1-7.5-7.5l8.3-8.3a3.5 3.5 0 0 1 5 5l-8.3 8.3a1.8 1.8 0 0 1-2.5-2.5l7.6-7.6" />,
+  drop: <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />,
 }
 
 export type GlyphName = keyof typeof LINES

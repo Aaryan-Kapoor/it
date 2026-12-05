@@ -253,90 +253,73 @@ export function whenAgo(at: number, now: number): string {
   return /min|h|days|wk$/.test(short) ? `${short} ago` : short
 }
 
-/** A running clock: "0:14", "6:15", "1:02:03". */
-export function clock(ms: number): string {
-  const sec = Math.max(0, Math.floor(ms / 1000))
-  const m = Math.floor(sec / 60)
-  const s = sec % 60
-  return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`
-}
-
 /** The line under a workspace's title in the rail, and the state its dot shows. */
 export function railLine(s: Seen): { state: 'needs' | 'working' | 'starting' | 'failed' | 'stopped' | 'idle'; text: string } {
-  const app = appName(s.w.harness, s.w.via)
+  const app = appName(s.w.harness)
+  const how = appChoiceName(s.w.harness, s.w.via)
   if (s.waiting === 'failed') return { state: 'failed', text: 'Could not start' }
   if (s.waiting === 'ask') return { state: 'needs', text: s.w.ask!.question }
   if (s.waiting === 'page') return { state: 'needs', text: s.w.said?.text ?? `${app} is waiting on its page` }
   if (s.waiting === 'said') return { state: 'needs', text: s.w.said?.text ?? `${app} is waiting for you` }
   if (s.status === 'waiting') return { state: 'starting', text: `Waiting for ${s.w.machine.name ?? 'its machine'} to start ${app}` }
   if (s.status === 'starting') return { state: 'starting', text: s.w.doing?.text ?? `Starting ${app}` }
-  if (s.status === 'working') return { state: 'working', text: s.w.doing?.text ?? `${app} is working` }
-  if (s.status === 'stopped') return { state: 'stopped', text: `Stopped · ${app}` }
-  return { state: 'idle', text: `${app} · ${s.w.folder}` }
-}
-
-/** Each way a start fails, in It's words: what happened, and what the person can do. */
-export function failureWords(code: StartFailure | null, app: string, machine: string): { headline: string; todo: string } {
-  switch (code) {
-    case 'exited':
-      return {
-        headline: `${app} stopped soon after it started, before it said anything.`,
-        todo: `Run ${app} in a terminal on ${machine} to see what it says, then try again.`,
-      }
-    case 'not_found':
-      return { headline: `${app} is not on ${machine} any more.`, todo: 'Open Machines, or start it with another app.' }
-    case 'too_old':
-      return { headline: `${app} on ${machine} is older than It can start.`, todo: `Update ${app} there, then try again.` }
-    case 'folder_gone':
-      return { headline: `The folder is not on ${machine}, or is not a folder.`, todo: 'Choose another folder, then try again.' }
-    case 'too_long':
-      return {
-        headline: `What you asked is longer than ${app} can be given at its start.`,
-        todo: 'Say it in fewer words, and send the rest once it has started.',
-      }
-    case 'unsupported':
-    case 'invalid':
-      return { headline: `It on ${machine} cannot start ${app} this way.`, todo: `Update It on ${machine}, or start it with another app.` }
-    case 't3_unreachable':
-      return { headline: `T3 Code’s server could not be reached on ${machine}.`, todo: 'Open T3 Code there, then try again.' }
-    case 't3_no_project':
-      return {
-        headline: `T3 Code has no project for that folder on ${machine}, and could not make one.`,
-        todo: 'Add the folder as a project in T3 Code, then try again.',
-      }
-    case 't3_no_model':
-      return { headline: `T3 Code has no model for ${app} on ${machine}.`, todo: `Choose a model for ${app} in T3 Code, then try again.` }
-    case 't3_mode':
-      return { headline: `T3 Code would not run the thread in that mode.`, todo: 'Start it in another mode.' }
-    case 'timed_out':
-      return { headline: `${app} ran for longer than a start may, and It stopped it.`, todo: 'Try again, or ask for something smaller.' }
-    case 'never_joined':
-      return {
-        headline: `${app} finished, and never said which conversation it was in.`,
-        todo: 'It may not have It’s skill there. Try again, or start it in its own window.',
-      }
-    case 'machine_gone':
-      return { headline: `${machine} was removed from It.`, todo: 'Start it on another machine.' }
-    default:
-      return { headline: `${app} could not start, and It does not know why.`, todo: 'Try again.' }
-  }
+  if (s.status === 'working') return { state: 'working', text: s.w.doing?.text ?? (s.stopping ? 'Stopping' : `${app} is working`) }
+  if (s.status === 'stopped') return { state: 'stopped', text: `Stopped · ${how}` }
+  return { state: 'idle', text: `${how} · ${s.w.folder}` }
 }
 
 /** A refusal from `workspaces.start`, in the sentence the start box says. */
 export function startRefusal(
-  said: { code: string; message?: string; notConnected?: unknown; cannotStart?: unknown; off?: unknown; paused?: unknown; retryAfterMs?: unknown },
+  said: {
+    code: string
+    message?: string
+    notConnected?: unknown
+    cannotStart?: unknown
+    off?: unknown
+    paused?: unknown
+    retryAfterMs?: unknown
+    filesGone?: unknown
+    locked?: unknown
+    notPaired?: unknown
+  },
   app: string,
   machine: string,
+  screen?: string,
 ): string {
   if (said.code === 'invalid' && said.notConnected)
     return `${app} is not connected to It on ${machine} any more. Choose another app, or connect it under Machines.`
   if (said.code === 'invalid' && said.cannotStart) return `It on ${machine} is too old to start ${app} from here. Update It there, or choose another machine.`
   if (said.code === 'unavailable' && said.paused) return `${machine} hands nothing to an agent for now. Update It there, or choose another machine.`
-  if (said.code === 'unavailable') return `${machine} is off. Start It there, or choose another machine.`
+  if (said.code === 'unavailable' && said.off) return `${machine} is off. Start It there, or choose another machine.`
+  if (said.code === 'unavailable' && said.notPaired) return `${screen ?? 'That screen'} is not paired now. Pair it again, or open the workspace here.`
+  if (said.code === 'conflict' && said.locked) return `${screen ?? 'That screen'} is locked to another page. Unlock it there, or open the workspace here.`
+  if (said.code === 'conflict' && said.filesGone) return 'The files sent with this start are not kept any more. Attach them again, and start it again.'
+  if (said.code === 'unavailable')
+    return 'It could not be reached for long enough to finish the start. Press Start again, and it goes on from where it stopped.'
   if (said.code === 'rate_limited') return 'Starts came too fast. Try again in a moment.'
   if (said.code === 'forbidden') return 'Only a browser paired as yours can start an agent.'
   if (said.code === 'not_found') return `${machine} is not one of your machines any more. Choose another.`
   return said.message || 'That did not start. Try again in a moment.'
+}
+
+// ---------- another way to start what failed ----------
+
+/**
+ * Another way to start what failed, as both its cards offer it: another app on the same machine,
+ * which can start there now, and the same app on another machine that is on.
+ */
+export function alternativesFor(
+  w: { harness: string; via: string | null; machine: { id: string } },
+  machines: readonly MachineRow[],
+  now: number,
+): { app: AppChoice | null; machine: MachineRow | null } {
+  const here = machines.find((m) => m.id === w.machine.id)
+  const app = here && machineOnline(here, now) ? (appChoices(here).find((a) => a.startable && (a.harness !== w.harness || a.via !== w.via)) ?? null) : null
+  const machine =
+    machines.find(
+      (m) => m.id !== w.machine.id && machineOnline(m, now) && appChoices(m).some((a) => a.startable && a.harness === w.harness && a.via === w.via),
+    ) ?? null
+  return { app, machine }
 }
 
 // ---------- the rail ----------
@@ -384,7 +367,7 @@ export function byFolder(seen: readonly Seen[]): { id: string; folder: string; m
 export function railMatches(w: WorkspaceRow, typed: string): boolean {
   const q = typed.trim().toLowerCase()
   if (!q) return true
-  return [w.title, w.folder, appName(w.harness, w.via), w.machine.name ?? ''].some((t) => t.toLowerCase().includes(q))
+  return [w.title, w.folder, appChoiceName(w.harness, w.via), w.machine.name ?? ''].some((t) => t.toLowerCase().includes(q))
 }
 
 // ---------- the quick switcher ----------
@@ -591,6 +574,8 @@ export interface Remembered {
   app?: Record<string, string>
   folder?: Record<string, string>
   mode?: Record<string, string>
+  /** The screen a workspace opens on, by its id, where it is not this one. */
+  where?: string
 }
 export function remembered(store: Pick<Storage, 'getItem'> | null = safeStore()): Remembered {
   try {

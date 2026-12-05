@@ -2,12 +2,18 @@
 // worked out again as time passes, the agent's recent lines, what the person types (kept in this
 // browser until It has it, as a click is), and the person's own controls over it.
 
+import { type StartFailure, TAKES } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { api, displayKey, type Id, refusal, useNow } from './lib'
-import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, thisSession, watchOutbox, workspaceOutbox } from './outbox'
+import { appChoiceName } from './appmark'
+import type { FileSaid } from './attach'
+import { alternativesFor, type MachineRow, machineOnline } from './home-data'
+import { api, backendTakes, displayKey, type Id, navigate, refusal, useBackendTakes, useNow } from './lib'
+import { say } from './notifications'
+import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, sendingProgress, thisSession, watchOutbox, workspaceOutbox } from './outbox'
 import { holdPending } from './pending'
-import { statusNow, type Workspace } from './workspace-words'
+import { openStartBox, type StartFill } from './startfill'
+import { type FailureWords, promptAgain, type Remedy, remedyLabel, statusNow, type Workspace } from './workspace-words'
 
 /** The workspace as the backend gives it, with its status as it stands by this browser's clock, looked at every second. */
 export function useWorkspace(key: string) {
@@ -26,6 +32,20 @@ export function useConnected(): boolean {
   )
 }
 
+/** What this browser holds of a message it has not seen among the workspace's own yet. */
+export interface Held {
+  id: string
+  text: string
+  at: number
+  refused?: string
+  sending: boolean
+  landed?: boolean
+  files?: FileSaid[]
+  /** How far its files have got, from 0 to 1, while they are being sent from this tab. */
+  progress?: number
+}
+const said = (f: File): FileSaid => ({ name: f.name, type: f.type || 'application/octet-stream', size: f.size })
+
 /** An id for what is typed, made once for each message, so that sending it again after a lost answer is the same message. */
 const fresh = () => `typed-${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')}`
 
@@ -40,24 +60,33 @@ export function useTyping(user: string, key: string, kept: Workspace['messages']
   useSyncExternalStore(watchOutbox, outboxChanges)
   const outbox = workspaceOutbox(key)
   const held = pendingMessages(user, outbox)
-  const [landing, setLanding] = useState<{ id: string; text: string; at: number; actionId: string }[]>([])
+  const [landing, setLanding] = useState<{ id: string; text: string; at: number; actionId: string; files: FileSaid[] }[]>([])
   const arrived = useMemo(() => new Set((kept ?? []).map((m) => m.actionId).filter(Boolean)), [kept])
   const stillLanding = landing.filter((l) => !arrived.has(l.actionId))
   useEffect(() => {
     if (stillLanding.length !== landing.length) setLanding(stillLanding)
   }, [stillLanding, landing.length])
   const send = useCallback(
-    async (text: string): Promise<boolean> => {
+    async (text: string, files: File[] = []): Promise<boolean> => {
       const typed = text.trim()
-      if (!typed) return false
+      if (!typed && !files.length) return false
       // A message refused for good stays shown until the person sends another, which takes its place
       for (const h of pendingMessages(user, outbox)) if (h.refused) dismissMessage(user, outbox, h.id)
       const id = fresh()
       const at = Date.now()
-      try {
-        const r = await messageWorkspace(convex, user, key, id, typed)
-        if (r.actionId) setLanding((was) => [...was, { id, text: typed, at, actionId: r.actionId as string }])
+      const sent = messageWorkspace(convex, user, key, id, typed, files).then((r) => {
+        if (r.actionId) setLanding((was) => [...was, { id, text: typed, at, actionId: r.actionId as string, files: files.map(said) }])
         return true
+      })
+      // Files take a while to go: once the message is kept here, the box is free for the next, and the message shows how far its files have got
+      const later = new Promise<'later'>((r) => setTimeout(() => r('later'), files.length ? 600 : 60_000))
+      try {
+        const first = await Promise.race([sent, later])
+        if (first === 'later' && pendingMessages(user, outbox).some((h) => h.id === id)) {
+          sent.catch(() => {})
+          return true
+        }
+        return await sent
       } catch (err) {
         // Kept here to be sent later, or refused and kept to be read: shown either way, and the box is cleared
         if (pendingMessages(user, outbox).some((h) => h.id === id)) return true
@@ -67,14 +96,10 @@ export function useTyping(user: string, key: string, kept: Workspace['messages']
     [convex, user, key, outbox],
   )
   return {
-    held: [...held, ...stillLanding.map((l) => ({ id: l.id, text: l.text, at: l.at, sending: true, landed: true }))] as {
-      id: string
-      text: string
-      at: number
-      refused?: string
-      sending: boolean
-      landed?: boolean
-    }[],
+    held: [
+      ...held.map((h) => ({ ...h, progress: sendingProgress(user, outbox, h.id) })),
+      ...stillLanding.map((l) => ({ id: l.id, text: l.text, at: l.at, sending: true, landed: true, files: l.files })),
+    ] as Held[],
     send,
   }
 }
@@ -117,10 +142,22 @@ export function useControls(user: string | null) {
   return { stop, stopping, rename, archive, unarchive, start, starting, pin, unpin }
 }
 
+/** What of a workspace is needed to start it again. */
+export type Again = Pick<Workspace, 'key' | 'title' | 'harness' | 'via' | 'machine' | 'folderPath' | 'mode'>
+
 /** Starts a workspace again as it was, with what was asked, in another app where one is named. Answers the new workspace's id. */
 export async function startAgain(
-  start: ReturnType<typeof useControls>['start'],
-  w: Workspace,
+  start: (args: {
+    machineId: Id<'machines'>
+    harness: string
+    via?: 't3'
+    folder: string
+    mode?: string
+    prompt: string
+    displayKey: string
+    clientId: string
+  }) => Promise<{ key: string }>,
+  w: Again,
   prompt: string,
   harness = w.harness,
   via: string | null = w.via,
@@ -138,5 +175,118 @@ export async function startAgain(
   return key
 }
 
+/** The sentence that says the files of a first try are not sent again, where there were any. */
+export function filesNotAgain(files: readonly FileSaid[]): string | null {
+  if (!files.length) return null
+  return files.length === 1
+    ? `The file sent with the first try, ${files[0]!.name}, cannot be sent again.`
+    : `The ${files.length} files sent with the first try cannot be sent again.`
+}
+
+/**
+ * What can be done about a start that failed, the same on the home's card and the workspace's:
+ * each remedy its words call for that can be done now, with its label, and doing it. Try again
+ * starts it again at once, with the whole of what was asked; the others open the home's start
+ * box filled in with it, ready to change. The files of the first try are not sent again, and
+ * `filesNote` says so where there were any.
+ */
+export function useRemedies(
+  w: Again,
+  failure: StartFailure | null,
+  words: FailureWords,
+  machines: readonly MachineRow[] | undefined,
+  now: number,
+  owner: boolean,
+) {
+  const convex = useConvex()
+  const takesPrompt = useBackendTakes(TAKES.startPrompt)
+  const asked = useQuery(api.workspaces.prompt, owner && takesPrompt ? { key: w.key } : 'skip') as { prompt: string | null; files: FileSaid[] } | undefined
+  const start = useMutation(api.workspaces.start)
+  const archive = useMutation(api.workspaces.archive)
+  const [busy, setBusy] = useState(false)
+  const alt = alternativesFor(w, machines ?? [], now)
+  const here = machines?.find((m) => m.id === w.machine.id)
+  const canRetry = failure !== 'machine_gone' && here !== undefined && machineOnline(here, now)
+  const list: { r: Remedy; label: string }[] = []
+  for (const r of words.remedies) {
+    if (!owner) break
+    if (r === 'retry' && canRetry) list.push({ r, label: remedyLabel(r) })
+    else if (r === 'other-app' && alt.app) list.push({ r, label: remedyLabel(r, appChoiceName(alt.app.harness, alt.app.via)) })
+    else if ((r === 'other-app' || r === 'machine') && alt.machine) list.push({ r: 'machine', label: remedyLabel('machine', alt.machine.name) })
+    else if (r === 'machine' || r === 'machines' || ((r === 'folder' || r === 'edit' || r === 'mode') && here)) list.push({ r, label: remedyLabel(r) })
+  }
+  const unique = list.filter((x, i) => list.findIndex((y) => y.r === x.r) === i)
+  const filesNote = filesNotAgain(asked?.files ?? [])
+
+  /** The whole of what was asked: from the backend where it says it, or else the first of the person's words it keeps. */
+  const prompt = async (): Promise<string> => {
+    if (asked?.prompt) return asked.prompt
+    if (backendTakes(TAKES.startPrompt)) {
+      const got = (await convex.query(api.workspaces.prompt, { key: w.key })) as { prompt: string | null }
+      if (got.prompt) return got.prompt
+    }
+    const full = (await convex.query(api.workspaces.get, { key: w.key })) as { messages: { who: string; text: string }[] }
+    return full.messages.find((m) => m.who === 'person')?.text ?? w.title
+  }
+  const run = async (r: Remedy, typed?: string, files: File[] = []): Promise<void> => {
+    if (r === 'machines') return navigate('/machines')
+    setBusy(true)
+    try {
+      const whole = await prompt()
+      if (r === 'retry') {
+        const key = await startAgain((args) => start(args), w, promptAgain(whole, typed ?? ''))
+        // The start that failed has its successor, and goes from the home; it is still under Archived
+        void archive({ key: w.key }).catch(() => {})
+        navigate(`/w/${key}`)
+        return
+      }
+      const base: StartFill = {
+        prompt: promptAgain(whole, typed ?? ''),
+        machineId: w.machine.id,
+        harness: w.harness,
+        via: w.via,
+        folder: w.folderPath,
+        mode: w.mode,
+        ...(filesNote
+          ? {
+              note: `${filesNote} Attach ${asked!.files.length === 1 ? 'it' : 'them'} again here to send ${asked!.files.length === 1 ? 'it' : 'them'} with the start.`,
+            }
+          : {}),
+      }
+      if (r === 'other-app' && alt.app) openStartBox({ ...base, harness: alt.app.harness, via: alt.app.via, mode: null }, files)
+      else if (r === 'machine')
+        openStartBox(alt.machine ? { ...base, machineId: alt.machine.id, folder: undefined } : { ...base, machineId: undefined, pick: 'machine' }, files)
+      else openStartBox({ ...base, ...(r === 'folder' ? { pick: 'folder' as const } : r === 'mode' ? { pick: 'mode' as const } : {}) }, files)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { list: unique, run, busy, filesNote }
+}
+
 /** What It refused something with, as a sentence for the person. */
 export const refused = (err: unknown): string => refusal(err).message
+
+/**
+ * Says that a workspace was archived, with Undo for a few seconds, which brings it back. The
+ * home and the workspace's own menu say it in the same words, in the site's own toast.
+ */
+export function sayArchived(title: string, bringBack: () => Promise<unknown>): void {
+  say(`Archived “${title}”.`, 'info', {
+    label: 'Undo',
+    run: () =>
+      void bringBack().then(
+        () => say(`“${title}” is back among your workspaces.`),
+        (err) => say(refusal(err).message, 'error'),
+      ),
+  })
+}
+
+/** What is said once a workspace is pinned or unpinned, from the home or its own menu. */
+export const pinnedSaid = (pinned: boolean): string => (pinned ? 'Pinned to the top of your workspaces.' : 'Unpinned.')
+
+/** What is said when an answer comes after its question was closed, wherever it was answered. */
+export const QUESTION_CLOSED = 'That question is no longer open.'
+
+/** What is said when Stop finds nothing running, wherever it was pressed. */
+export const NOTHING_TO_STOP = 'Nothing was running to stop.'

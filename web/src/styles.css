@@ -3146,6 +3146,17 @@ span.card-fallback {
   padding: 10px 15px;
   width: auto;
 }
+/* Words with one thing to do about them, such as Undo: the button sits after the words, on one line where it fits */
+.toast--act {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 7px 7px 15px;
+}
+.toast-own-act {
+  flex: none;
+  padding: 5px 12px;
+}
 .shell[data-view="page"] .toast-stack {
   top: calc(var(--nav-h) + 10px + env(safe-area-inset-top, 0px));
 }
@@ -4260,4 +4271,157 @@ fieldset.media-bar {
     content: attr(data-short);
     font-size: 12px;
   }
+}
+
+/* ══ Files sent with what the person types: chips in a box, tiles in the conversation ══ */
+
+.att-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.att-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 46px;
+  max-width: 280px;
+  padding: 0 8px 0 6px;
+  border-radius: 12px;
+  background: var(--panel-2);
+  font-size: 12.5px;
+  overflow: hidden;
+  animation: pill-in 0.28s var(--ease-out) both;
+}
+.att-chip--compact {
+  height: 38px;
+  max-width: 220px;
+  border-radius: 10px;
+  gap: 7px;
+}
+.att-th {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+.att-chip--compact .att-th {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+.att-th img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.att-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+.att-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.att-text small {
+  color: var(--fg-faint);
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.att-x {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: 2px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-faint);
+  transition:
+    color 0.12s var(--ease-swift),
+    background 0.12s var(--ease-swift);
+}
+.att-x:hover {
+  color: var(--fg);
+  background: var(--interactive);
+}
+.att-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+.att-bar i {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+  transition: width 0.2s var(--ease-swift);
+}
+.att-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--interactive) 88%, transparent);
+  font-size: 15px;
+  font-weight: 550;
+  pointer-events: none;
+}
+.att-sent {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.att-sent-one {
+  width: 64px;
+  height: 44px;
+  border-radius: 8px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--panel-2);
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+.att-ending {
+  font-weight: 500;
+}
+.att-sent-one img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* The words of a start on their way from the home's box to the workspace's first words */
+.carry {
+  position: fixed;
+  z-index: 2000;
+  margin: 0;
+  color: var(--fg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  box-sizing: border-box;
 }

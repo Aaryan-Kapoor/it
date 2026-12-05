@@ -5,12 +5,15 @@ import { START_FAILURES, type WorkspaceFacts } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { appChoiceName as appName } from './appmark'
+import { appChoiceName, appName } from './appmark'
+import { admit, endingOf, kindOf } from './attach'
 import { messageWorkspace, outboxBelongsTo, pendingMessages, workspaceOutbox } from './outbox'
+import { isStartFill, openStartBox, takeStartFill } from './startfill'
 import {
   allowedFor,
   conversationOf,
   deliveryOf,
+  deliverySaid,
   failureWords,
   folderSaid,
   menuFor,
@@ -148,20 +151,24 @@ describe('the steps of a start', () => {
 })
 
 describe('why a start failed', () => {
-  test('every failure code has a headline, a sentence of what It knows, and words for the seat', () => {
+  test('every failure code has a headline, a sentence of what happened and one of what to do, a step, and words for the seat', () => {
     for (const code of START_FAILURES) {
       const words = failureWords(code, { app: 'Codex', machine: 'studio', folder: '~/x', mode: 'Auto', ranMs: 2000, code: 1 })
       expect(words.headline.length, code).toBeGreaterThan(10)
-      expect(words.body, code).toMatch(/\.$/)
+      // A sentence each, which may begin with a machine's own name in its own case
+      expect(words.happened, code).toMatch(/^\S.{8,}\.$/)
+      expect(words.todo, code).toMatch(/^[A-Z].*\.$/)
+      expect(words.step, code).not.toMatch(/\.$/)
       expect(words.short.length, code).toBeGreaterThan(3)
     }
   })
 
   test('where the reason is in the app, it says that It does not read what an agent prints, and where to look', () => {
     const words = failureWords('exited', { app: 'Claude Code', machine: 'studio', folder: '~/notes/money', mode: 'Auto', ranMs: 2000, code: 1 })
-    expect(words.body).toBe(
-      'It started on studio and stopped with code 1 two seconds later, before it said anything through It. It does not read what an agent prints, so the reason is in Claude Code itself. Running Claude Code in that folder in a terminal on studio shows it.',
+    expect(`${words.happened} ${words.todo}`).toBe(
+      'Claude Code started on studio and stopped with code 1 two seconds later, before it said anything through It. It does not read what an agent prints, so the reason is in Claude Code itself. Running Claude Code in that folder in a terminal on studio shows it.',
     )
+    expect(words.step).toBe('Claude Code stopped with code 1 two seconds later, before it said anything')
     expect(words.showsInTerminal).toBe(true)
     expect(words.short).toBe('its turn ended with code 1')
     expect(failureWords('not_found', { app: 'Pi', machine: 'studio', folder: '~', mode: null, ranMs: null }).remedies).toContain('machines')
@@ -327,9 +334,93 @@ describe('what is typed to a workspace', () => {
     expect(calls).toHaveLength(1)
   })
 
-  test('the apps are named as a person calls them, and a conversation T3 Code holds is said to be in T3 Code', () => {
+  test('an app is named by what runs the agent where it acts, and by how it runs where that is read', () => {
     expect(appName('claude-code')).toBe('Claude Code')
-    expect(appName('codex', 't3')).toBe('Codex in T3 Code')
+    expect(appName('codex')).toBe('Codex')
+    expect(appChoiceName('codex', 't3')).toBe('Codex in T3 Code')
+    expect(appChoiceName('codex', null)).toBe('Codex')
     expect(appName(null)).toBe('Your agent')
+    // The agent in a T3 Code thread acts as itself, wherever its words are said
+    expect(seatLine(ws({ via: 't3', status: 'working', doing: null }), 'working', NOW).text).toBe('Claude Code is working')
+  })
+})
+
+describe('one answer, one place', () => {
+  test('the menu leaves out what is in view beside it already: Go to in the corner, and a name that renames when pressed', () => {
+    const face = { slug: 'q4', title: 'Q4', version: 1 }
+    const can = { fullscreen: true, lock: false, screens: 1 }
+    expect(menuFor(ws({ face }), allowedFor('owner'), can, { goTo: true, title: true })).toEqual([
+      ['show', 'fullscreen', 'link', 'terminal'],
+      ['pin', 'archive'],
+    ])
+    expect(menuFor(ws({ face }), allowedFor('owner'), can, { title: true }).flat()).toContain('all')
+    expect(menuFor(ws({ face }), allowedFor('owner'), can).flat()).toContain('rename')
+  })
+})
+
+describe('files sent with what is typed', () => {
+  test('each that can go is taken, and what cannot is said in a sentence: one too large, one too many, a folder', () => {
+    const f = (name: string, size: number, folder = false) => ({ name, size, folder })
+    expect(admit([], [f('a.png', 10), f('b.md', 20)])).toEqual({ taken: [f('a.png', 10), f('b.md', 20)], refused: null })
+    const big = admit([], [f('film.mov', 2 * 1024 ** 3)])
+    expect(big.taken).toEqual([])
+    expect(big.refused).toBe('“film.mov” is 2 GB, and a file that goes with a message is at most 1 GB.')
+    const many = admit(
+      Array.from({ length: 9 }, () => ({ size: 1 })),
+      [f('x', 1), f('y', 1), f('z', 1)],
+    )
+    expect(many.taken.map((t) => t.name)).toEqual(['x'])
+    expect(many.refused).toBe('At most 10 files go with one message, so 2 were left out.')
+    expect(admit([], [f('photos', 0, true)]).refused).toBe('“photos” is a folder. Add the files in it instead.')
+    // Together they may come to no more than one message carries
+    const whole = admit([{ size: 1.5 * 1024 ** 3 }], [f('rest.zip', 0.9 * 1024 ** 3)])
+    expect(whole.taken).toEqual([])
+    expect(whole.refused).toContain('the most that goes with one message')
+  })
+
+  test('a file is shown by its kind and its ending', () => {
+    expect(kindOf('image/png')).toBe('Picture')
+    expect(kindOf('application/pdf')).toBe('PDF')
+    expect(kindOf('application/octet-stream', 'home.md')).toBe('Text')
+    expect(endingOf('home.md')).toBe('MD')
+    expect(endingOf('Makefile')).toBe('FILE')
+  })
+
+  test('a message with files says what it carries, and how far its files have got while this tab sends them', () => {
+    const held = [{ id: 'x', text: '', at: NOW, sending: true, files: [{ name: 'q4.csv', type: 'text/csv', size: 2048 }], progress: 0.42 }]
+    const said = conversationOf(ws(), held, 'working', NOW + 10_000, true)
+    expect(said.at(-1)).toMatchObject({ files: [{ name: 'q4.csv', type: 'text/csv', size: 2048 }], delivery: { is: 'uploading', sent: 0.42 } })
+    expect(deliverySaid({ is: 'uploading', sent: 0.42 }, 'Claude Code')).toBe('Sending the files, 42%')
+    // What It keeps of a message says its files too
+    const kept = ws({
+      messages: [
+        {
+          id: 'm',
+          who: 'person',
+          text: 'Use these',
+          at: NOW,
+          actionId: 'a',
+          fate: null,
+          handedAt: null,
+          answers: null,
+          files: [{ name: 'a.png', type: 'image/png', size: 9 }],
+        },
+      ],
+    })
+    expect(conversationOf(kept, [], 'working', NOW, true)[0]!.files).toEqual([{ name: 'a.png', type: 'image/png', size: 9 }])
+  })
+})
+
+describe('the start box opened filled in', () => {
+  test('what it is filled in with goes with the address, is taken once, and nothing else is taken for it', () => {
+    history.replaceState(null, '', '/elsewhere')
+    openStartBox({ prompt: 'Lay out three looks', machineId: 'm1', harness: 'codex', pick: 'folder' })
+    expect(location.pathname).toBe('/')
+    expect(takeStartFill()).toEqual({ prompt: 'Lay out three looks', machineId: 'm1', harness: 'codex', pick: 'folder' })
+    expect(takeStartFill()).toBeNull()
+    expect(isStartFill({ prompt: 'x', pick: 'everything' })).toBe(false)
+    expect(isStartFill({ prompt: 3 })).toBe(false)
+    history.replaceState({ itStart: { prompt: 7 } }, '', '/')
+    expect(takeStartFill()).toBeNull()
   })
 })

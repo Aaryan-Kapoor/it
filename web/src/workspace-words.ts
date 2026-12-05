@@ -15,7 +15,7 @@ import {
   type WorkspaceWaitsOn,
   workspaceStatus,
 } from '@it/protocol'
-import { appChoiceName as appName } from './appmark'
+import { appName } from './appmark'
 
 /** A question the agent asked that has no place on its page, with its answers. */
 export type Ask = WorkspaceAsk
@@ -68,10 +68,14 @@ export interface Workspace {
     fate: MessageFate | null
     handedAt: number | null
     answers: { ask: string; question: string; value: string } | null
+    /** The files that went with it, where any did and the backend says so. */
+    files?: { name: string; type: string; size: number }[] | null
   }[]
   turn: { since: number; endedAt: number | null } | null
   run: { since: number; stopping: boolean; identity: string } | null
   startedOn: string | null
+  /** The screen it is to appear on once its agent opens a page, while that choice still waits. */
+  showOn?: string | null
   stoppedAt: number | null
   createdAt: number
   updatedAt: number
@@ -179,14 +183,14 @@ export const hasSpoken = (w: Pick<Workspace, 'doing' | 'said' | 'messages' | 'mi
  * they fold into one line.
  */
 export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Step[] {
-  const app = appName(w.harness, w.via)
+  const app = appName(w.harness)
   const machine = w.machine.name ?? 'its machine'
   const where = folderSaid(w.folderPath)
   const mode = modeLabel(w.harness, w.mode)
   const inMode = mode ? `, in ${mode}` : ''
   const m = w.milestones
   const after = (at: number | null) => (at !== null ? { at: stepTime(at - m.asked) } : {})
-  const asked = w.via === 't3' ? `Asked ${machine} to open a T3 Code thread for ${appName(w.harness)}` : `Asked ${machine} to start ${app}`
+  const asked = w.via === 't3' ? `Asked ${machine} to open a T3 Code thread for ${app}` : `Asked ${machine} to start ${app}`
   if (hasSpoken(w) && status !== 'failed') return [{ kind: 'done', text: `Started on ${machine} in ${where}${inMode}`, ...after(m.began) }]
   if (m.claimed === null && !m.ended && status !== 'stopped') {
     if (!machineOnline(w, now))
@@ -205,7 +209,7 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
     const ended = m.ended
     steps.push({
       kind: 'bad',
-      text: failureStep(w.failure ?? 'unknown', app, machine, ended && m.began !== null ? ended.at - m.began : null, ended?.code ?? null),
+      text: failureOf(w).step,
       ...after(ended?.at ?? null),
     })
     return steps
@@ -219,6 +223,27 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
   return steps
 }
 
+/**
+ * The failure words of a workspace as the backend gives it, in its list or by itself: with how
+ * long its app ran and its exit code where It knows them.
+ */
+export function failureOf(
+  w: Pick<Workspace, 'harness' | 'via' | 'machine' | 'folderPath' | 'mode' | 'failure'> & {
+    milestones?: { began: number | null; ended: { at: number; code: number | null } | null } | null
+  },
+  failure: StartFailure | null = w.failure,
+): FailureWords {
+  const m = w.milestones
+  return failureWords(failure ?? 'unknown', {
+    app: appName(w.harness),
+    machine: w.machine.name ?? 'its machine',
+    folder: folderSaid(w.folderPath),
+    mode: modeLabel(w.harness, w.mode),
+    ranMs: m?.ended && m.began !== null ? m.ended.at - m.began : null,
+    code: m?.ended?.code ?? null,
+  })
+}
+
 /** How long ago something was, in a few words. */
 export function agoSaid(at: number, now: number): string {
   const s = Math.max(0, Math.round((now - at) / 1000))
@@ -230,57 +255,50 @@ export function agoSaid(at: number, now: number): string {
   return `${Math.round(h / 24)} days ago`
 }
 
-/** The line in the steps that says how a start failed. */
-function failureStep(failure: StartFailure, app: string, machine: string, ranMs: number | null, code: number | null): string {
-  const withCode = code !== null ? ` with code ${code}` : ''
-  switch (failure) {
-    case 'exited':
-      return ranMs !== null && ranMs >= 0
-        ? `${app} stopped${withCode} ${secondsSaid(ranMs)} later, before it said anything`
-        : `${app} stopped${withCode} before it said anything`
-    case 'not_found':
-      return `${app} was not found on ${machine}`
-    case 'too_old':
-      return `${app} on ${machine} is too old for It to start`
-    case 'folder_gone':
-      return `That folder is not on ${machine}`
-    case 'timed_out':
-      return `${app} ran for longer than a start may, and It ended it`
-    case 'never_joined':
-      return `${app} finished without saying anything through It`
-    case 'machine_gone':
-      return `${machine} was removed from It`
-    case 't3_unreachable':
-      return `T3 Code could not be reached on ${machine}`
-    case 't3_no_project':
-      return 'T3 Code has no project for that folder'
-    case 't3_no_model':
-      return `T3 Code has no model for ${app}`
-    case 't3_mode':
-      return 'T3 Code would not run the thread in that mode'
-    case 'unsupported':
-      return `${machine} cannot start ${app} from It`
-    case 'too_long':
-      return 'What you asked is too long for the app’s command'
-    case 'invalid':
-      return `${machine} could not make that start`
-    default:
-      return `${app} could not start`
+/**
+ * What may be done about a failed start, besides typing to it: start it again as it was; open the
+ * home's start box filled in with what was asked, to change its folder, what was asked, its mode,
+ * its machine or its app; or go to Machines.
+ */
+export type Remedy = 'retry' | 'other-app' | 'folder' | 'edit' | 'mode' | 'machine' | 'machines'
+
+/** The words of each remedy, on the home's card and the workspace's alike. `instead` names the other app or machine where there is one. */
+export function remedyLabel(r: Remedy, instead?: string): string {
+  switch (r) {
+    case 'retry':
+      return 'Try again'
+    case 'other-app':
+      return `Start it with ${instead ?? 'another app'} instead`
+    case 'folder':
+      return 'Change the folder'
+    case 'edit':
+      return 'Change what you asked'
+    case 'mode':
+      return 'Choose another mode'
+    case 'machine':
+      return instead ? `Start on ${instead} instead` : 'Choose another machine'
+    case 'machines':
+      return 'Open Machines'
   }
 }
 
-/** What the person may do about a failure, besides typing to it. */
-export type Remedy = 'retry' | 'other-app' | 'machines'
-
-/** Why a start failed, in It's own words: a headline, what It knows in a sentence or two, and what may be done, the first of them the one to do. */
+/**
+ * Why a start failed, in It's own words. The home's card and the workspace's say the same
+ * sentences, from here: `happened` is what It knows happened, and `todo` what the person can do.
+ */
 export interface FailureWords {
+  /** The workspace's own headline for any failure. */
   headline: string
-  body: string
+  happened: string
+  todo: string
+  /** The line in the start's steps, and in the picture of its conversation. */
+  step: string
+  /** A few words for the seat's collapsed line, after "<App> stopped". */
+  short: string
+  /** What may be done, the first of them the one to do. */
   remedies: Remedy[]
   /** Whether a command run in a terminal on the machine would show what went wrong. */
   showsInTerminal: boolean
-  /** A few words for the seat's collapsed line, after "<App> stopped". */
-  short: string
 }
 
 /**
@@ -296,126 +314,133 @@ export function failureWords(
   const later = ctx.ranMs !== null && ctx.ranMs >= 0 ? ` ${secondsSaid(ctx.ranMs)} later` : ''
   const code = ctx.code !== null && ctx.code !== undefined ? ` with code ${ctx.code}` : ''
   const terminal = `It does not read what an agent prints, so the reason is in ${app} itself. Running ${app} in that folder in a terminal on ${machine} shows it.`
+  const w = (happened: string, todo: string, step: string, short: string, remedies: Remedy[], showsInTerminal = false): FailureWords => ({
+    headline,
+    happened,
+    todo,
+    step,
+    short,
+    remedies,
+    showsInTerminal,
+  })
   switch (failure) {
     case 'exited':
-      return {
-        headline,
-        body: `It started on ${machine} and stopped${code}${later}, before it said anything through It. ${terminal}`,
-        remedies: ['retry', 'other-app'],
-        showsInTerminal: true,
-        short: code ? `its turn ended${code}` : 'it ended before it said anything',
-      }
+      return w(
+        `${app} started on ${machine} and stopped${code}${later}, before it said anything through It.`,
+        terminal,
+        `${app} stopped${code}${later}, before it said anything`,
+        code ? `its turn ended${code}` : 'it ended before it said anything',
+        ['retry', 'other-app', 'folder'],
+        true,
+      )
     case 'never_joined':
-      return {
-        headline,
-        body: `It ran on ${machine} and finished without ever using It in that conversation, so It cannot tell what it did. ${terminal}`,
-        remedies: ['retry', 'other-app'],
-        showsInTerminal: true,
-        short: 'it finished without using It',
-      }
+      return w(
+        `${app} ran on ${machine} and finished without ever using It in that conversation, so It cannot tell what it did.`,
+        terminal,
+        `${app} finished without saying anything through It`,
+        'it finished without using It',
+        ['retry', 'other-app'],
+        true,
+      )
     case 'timed_out':
-      return {
-        headline,
-        body: `It ran on ${machine} for longer than a start may, and It ended it. ${terminal}`,
-        remedies: ['retry', 'other-app'],
-        showsInTerminal: true,
-        short: 'it ran too long and was ended',
-      }
+      return w(
+        `${app} ran on ${machine} for longer than a start may, and It ended it.`,
+        terminal,
+        `${app} ran for longer than a start may, and It ended it`,
+        'it ran too long and was ended',
+        ['retry', 'other-app'],
+        true,
+      )
     case 'not_found':
-      return {
-        headline,
-        body: `It could not find ${app} on ${machine}. It may have been removed or moved since It last looked. Machines says what ${machine} has.`,
-        remedies: ['other-app', 'machines'],
-        showsInTerminal: false,
-        short: `it is not on ${machine}`,
-      }
+      return w(
+        `It could not find ${app} on ${machine}. It may have been removed or moved since It last looked.`,
+        `Machines says what ${machine} has. Start it with another app, or put ${app} back and try again.`,
+        `${app} was not found on ${machine}`,
+        `it is not on ${machine}`,
+        ['other-app', 'machines'],
+      )
     case 'too_old':
-      return {
-        headline,
-        body: `${app} on ${machine} is older than It can start. Update ${app} there, then try again.`,
-        remedies: ['retry', 'other-app', 'machines'],
-        showsInTerminal: false,
-        short: 'it needs an update',
-      }
+      return w(
+        `${app} on ${machine} is older than It can start.`,
+        `Update ${app} there, then try again.`,
+        `${app} on ${machine} is too old for It to start`,
+        'it needs an update',
+        ['retry', 'other-app', 'machines'],
+      )
     case 'folder_gone':
-      return {
-        headline,
-        body: `The folder ${folder} is not on ${machine}, or it is not a folder. Start it again from the home with a folder that is there.`,
-        remedies: ['retry'],
-        showsInTerminal: false,
-        short: 'its folder is not there',
-      }
+      return w(
+        `The folder ${folder} is not on ${machine}, or it is not a folder.`,
+        'Change the folder to one that is there, and start it again.',
+        `That folder is not on ${machine}`,
+        'its folder is not there',
+        ['folder'],
+      )
     case 'unsupported':
     case 'invalid':
-      return {
-        headline,
-        body: `${machine} could not make that start. Its It may be older than this one: update It on ${machine}, then try again.`,
-        remedies: ['retry', 'machines'],
-        showsInTerminal: false,
-        short: 'its machine could not start it',
-      }
+      return w(
+        `${machine} could not make that start. Its It may be older than this one.`,
+        `Update It on ${machine}, then try again.`,
+        `${machine} could not make that start`,
+        'its machine could not start it',
+        ['retry', 'machines'],
+      )
     case 'too_long':
-      return {
-        headline,
-        body: `What you asked is longer than ${app}’s command can be given on ${machine}. Ask in fewer words, or put the rest in a file in the folder and name it.`,
-        remedies: [],
-        showsInTerminal: false,
-        short: 'what you asked is too long',
-      }
+      return w(
+        `What you asked is longer than ${app}’s command can be given on ${machine}.`,
+        'Ask in fewer words, or put the rest in a file in the folder and name it.',
+        'What you asked is too long for the app’s command',
+        'what you asked is too long',
+        ['edit'],
+      )
     case 't3_unreachable':
-      return {
-        headline,
-        body: `T3 Code’s server could not be reached on ${machine}. Open T3 Code there, then try again.`,
-        remedies: ['retry', 'other-app'],
-        showsInTerminal: false,
-        short: 'T3 Code could not be reached',
-      }
+      return w(
+        `T3 Code’s server could not be reached on ${machine}.`,
+        'Open T3 Code there, then try again.',
+        `T3 Code could not be reached on ${machine}`,
+        'T3 Code could not be reached',
+        ['retry', 'other-app'],
+      )
     case 't3_no_project':
-      return {
-        headline,
-        body: `T3 Code has no project for ${folder}, and could not make one. Add the folder as a project in T3 Code on ${machine}, then try again.`,
-        remedies: ['retry', 'other-app'],
-        showsInTerminal: false,
-        short: 'T3 Code has no project for its folder',
-      }
+      return w(
+        `T3 Code has no project for ${folder}, and could not make one.`,
+        `Add the folder as a project in T3 Code on ${machine}, then try again.`,
+        'T3 Code has no project for that folder',
+        'T3 Code has no project for its folder',
+        ['retry', 'other-app', 'folder'],
+      )
     case 't3_no_model':
-      return {
-        headline,
-        body: `T3 Code on ${machine} has no model chosen for ${app}. Choose one in T3 Code, then try again.`,
-        remedies: ['retry', 'other-app'],
-        showsInTerminal: false,
-        short: 'T3 Code has no model for it',
-      }
+      return w(
+        `T3 Code on ${machine} has no model chosen for ${app}.`,
+        'Choose one in T3 Code, then try again.',
+        `T3 Code has no model for ${app}`,
+        'T3 Code has no model for it',
+        ['retry', 'other-app'],
+      )
     case 't3_mode':
-      return {
-        headline,
-        body: `T3 Code would not run the thread${mode ? ` in ${mode}` : ''}. Start it again in another mode.`,
-        remedies: ['other-app'],
-        showsInTerminal: false,
-        short: 'T3 Code would not run it in that mode',
-      }
+      return w(
+        `T3 Code would not run the thread${mode ? ` in ${mode}` : ''}.`,
+        'Start it again in another mode.',
+        'T3 Code would not run the thread in that mode',
+        'T3 Code would not run it in that mode',
+        ['mode', 'other-app'],
+      )
     case 'machine_gone':
-      return {
-        headline,
-        body: `${machine} is no longer one of your machines, so nothing more of this workspace can run there. Start it again on another machine from the home.`,
-        remedies: [],
-        showsInTerminal: false,
-        short: `${machine} was removed`,
-      }
+      return w(
+        `${machine} is no longer one of your machines, so nothing more of this workspace can run there.`,
+        'Start it again on another machine.',
+        `${machine} was removed from It`,
+        `${machine} was removed`,
+        ['machine'],
+      )
     default:
-      return {
-        headline,
-        body: `It does not know why. ${terminal}`,
-        remedies: ['retry', 'other-app'],
-        showsInTerminal: true,
-        short: 'It does not know why',
-      }
+      return w(`${app} could not start, and It does not know why.`, terminal, `${app} could not start`, 'It does not know why', ['retry', 'other-app'], true)
   }
 }
 
 /** Where one of the person's messages has got to, as each says it under its time. */
 export type Delivery =
   | { is: 'sending' }
+  | { is: 'uploading'; sent: number }
   | { is: 'saved' }
   | { is: 'refused'; why: string }
   | { is: 'sent' }
@@ -428,6 +453,8 @@ export function deliverySaid(d: Delivery, app: string): string {
   switch (d.is) {
     case 'sending':
       return 'Sending…'
+    case 'uploading':
+      return d.sent >= 1 ? 'Files sent, waiting for It to take them' : `Sending the files, ${Math.floor(d.sent * 100)}%`
     case 'saved':
       return 'Saved on this browser, and sent when It can be reached'
     case 'refused':
@@ -485,6 +512,10 @@ export interface Said {
   first?: boolean
   /** The question it answers, where it is the person's answer to one. */
   answered?: string
+  /** The files that went with it. */
+  files?: { name: string; type: string; size: number }[]
+  /** How far its files have got, from 0 to 1, while this tab sends them. */
+  progress?: number
 }
 
 /**
@@ -493,7 +524,15 @@ export interface Said {
  */
 export function conversationOf(
   w: Workspace,
-  held: { id: string; text: string; at: number; refused?: string; sending: boolean }[],
+  held: {
+    id: string
+    text: string
+    at: number
+    refused?: string
+    sending: boolean
+    files?: { name: string; type: string; size: number }[]
+    progress?: number
+  }[],
   status: WorkspaceStatus,
   now: number,
   connected: boolean,
@@ -505,6 +544,7 @@ export function conversationOf(
       who: m.who,
       text: m.text,
       ...(m.answers ? { answered: m.answers.question } : {}),
+      ...(m.files?.length ? { files: m.files } : {}),
       at: m.at,
       ...(delivery ? { delivery } : {}),
       ...(i === 0 && m.who === 'person' ? { first: true } : {}),
@@ -516,8 +556,16 @@ export function conversationOf(
       who: 'person',
       text: h.text,
       at: h.at,
+      ...(h.files?.length ? { files: h.files } : {}),
+      ...(h.progress !== undefined ? { progress: h.progress } : {}),
       // A connection can say it is there and carry nothing, so one not taken within a few seconds is said to be kept here, until it is taken
-      delivery: h.refused ? { is: 'refused', why: h.refused } : h.sending && connected && now - h.at < ON_ITS_WAY_MS ? { is: 'sending' } : { is: 'saved' },
+      delivery: h.refused
+        ? { is: 'refused', why: h.refused }
+        : h.sending && connected && h.progress !== undefined
+          ? { is: 'uploading', sent: h.progress }
+          : h.sending && connected && now - h.at < ON_ITS_WAY_MS
+            ? { is: 'sending' }
+            : { is: 'saved' },
     })
   }
   return out
@@ -552,18 +600,9 @@ export interface SeatLine {
  * page's; then the agent's last words.
  */
 export function seatLine(w: Workspace, status: WorkspaceStatus, now: number): SeatLine {
-  const app = appName(w.harness, w.via)
+  const app = appName(w.harness)
   if (w.ask) return { kind: 'approve', text: w.ask.question }
-  if (status === 'failed') {
-    const words = failureWords(w.failure ?? 'unknown', {
-      app,
-      machine: w.machine.name ?? 'its machine',
-      folder: folderSaid(w.folderPath),
-      mode: modeLabel(w.harness, w.mode),
-      ranMs: null,
-    })
-    return { kind: 'failed', text: `${app} stopped`, after: words.short }
-  }
+  if (status === 'failed') return { kind: 'failed', text: `${app} stopped`, after: failureOf(w).short }
   if (status === 'working' || status === 'starting' || status === 'waiting') {
     if (w.doing) return { kind: 'working', text: w.doing.text }
     if (status === 'waiting')
@@ -603,21 +642,24 @@ export function allowedFor(role: 'owner' | 'screen' | null): Allowed {
 export type MenuItem = 'all' | 'show' | 'fullscreen' | 'link' | 'terminal' | 'lock' | 'rename' | 'pin' | 'archive'
 /**
  * The seat's menu for a screen and a workspace. Stop is never in it: it is always in view beside
- * the agent's state while the agent works.
+ * the agent's state while the agent works. One answer has one place: what is in view beside the
+ * menu already is not in it as well.
  */
 export function menuFor(
   w: Pick<Workspace, 'face' | 'harness' | 'via' | 'status'>,
   allowed: Allowed,
   can: { fullscreen: boolean; lock: boolean; screens: number },
+  /** What is in view beside the menu already, which it then does not repeat: Go to, and a name that renames when pressed. */
+  inView: { goTo?: boolean; title?: boolean } = {},
 ): MenuItem[][] {
-  const top: MenuItem[] = ['all']
+  const top: MenuItem[] = inView.goTo ? [] : ['all']
   if (allowed.send && w.face && can.screens > 0) top.push('show')
   if (can.fullscreen) top.push('fullscreen')
   top.push('link')
   if (allowed.terminal) top.push('terminal')
   if (can.lock && w.face) top.push('lock')
   const edit: MenuItem[] = []
-  if (allowed.rename) edit.push('rename')
+  if (allowed.rename && !inView.title) edit.push('rename')
   if (allowed.pin) edit.push('pin')
   if (allowed.archive) edit.push('archive')
   return edit.length ? [top, edit] : [top]

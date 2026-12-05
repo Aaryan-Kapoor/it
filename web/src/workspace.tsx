@@ -5,12 +5,16 @@
 // What the person types goes to the agent from the site, never from the page.
 import './workspace.css'
 
+import { TAKES } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
-import { Component, type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AppMark, appChoiceName as appName } from './appmark'
+import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { AppMark, appChoiceName, appName } from './appmark'
+import { FilesSent } from './attach'
 import { copy } from './brand'
+import { carrying, landCarry } from './carry'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
-import { api, displayKey, type Id, navigate, refusal } from './lib'
+import type { MachineRow } from './home-data'
+import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { Mount } from './mount'
@@ -21,20 +25,30 @@ import { progressFor } from './progress'
 import type { PageConnection } from './readiness'
 import { useSeat } from './seat'
 import { useSession } from './session'
-import { startAgain, useConnected, useControls, useTyping, useWorkspace } from './workspace-data'
+import {
+  type Again,
+  NOTHING_TO_STOP,
+  pinnedSaid,
+  QUESTION_CLOSED,
+  sayArchived,
+  useConnected,
+  useControls,
+  useRemedies,
+  useTyping,
+  useWorkspace,
+} from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { AskCard, HomeMark, I, type MenuProps, Rename, Seat, SeatMenu, seatClock, TypeBox, Who } from './workspace-seat'
+import { AskCard, HomeMark, I, type MenuProps, openSwitcher, Rename, Seat, SeatMenu, seatClock, TypeBox, Who } from './workspace-seat'
 import {
   allowedFor,
   clockOf,
   clockSince,
   conversationOf,
   deliverySaid,
-  failureWords,
-  folderSaid,
+  type FailureWords,
+  failureOf,
   hasSpoken,
-  modeLabel,
-  promptAgain,
+  type Remedy,
   resumeCommand,
   type Said,
   seatLine,
@@ -47,6 +61,10 @@ import {
   type Workspace,
   waitsForYou,
 } from './workspace-words'
+
+/** What the remedies of a failed start are asked of before the workspace is there, which is nothing. */
+const NO_WORKSPACE: Again = { key: '', title: '', harness: '', via: null, machine: { id: '', name: null }, folderPath: '', mode: null }
+const NO_FAILURE: FailureWords = { headline: '', happened: '', todo: '', step: '', short: '', remedies: [], showsInTerminal: false }
 
 /** The workspace at `/w/<key>`. */
 export function WorkspaceView({ workspaceKey }: { workspaceKey: string }) {
@@ -83,16 +101,17 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const { user: who, role, service } = useSession()
   const user = who ?? ''
   const allowed = allowedFor(role)
-  const { w, now, status } = useWorkspace(wkey)
+  const { w, now, status, failure } = useWorkspace(wkey)
   const doings = w?.doings ?? []
   const typing = useTyping(user, wkey, w?.messages)
   const controls = useControls(user)
   const connected = useConnected()
   const display = useQuery(api.displays.mine, { key: displayKey() })
-  const machines = useQuery(api.machines.list, allowed.retry ? {} : 'skip') as
-    | { id: string; name: string; system?: string | null; starts?: string[]; harnesses?: { id: string; addon: string }[] }[]
-    | undefined
+  const machines = useQuery(api.machines.list, allowed.retry ? {} : 'skip') as MachineRow[] | undefined
   const machine = machines?.find((m) => m.id === w?.machine.id)
+  // What can be done about a start that failed, as the home's card offers it, from the same words
+  const failed = status === 'failed' && w ? failureOf(w, failure) : null
+  const remedies = useRemedies(w ?? NO_WORKSPACE, failure, failed ?? NO_FAILURE, machines, now, allowed.retry && failed !== null)
   const slug = w?.face?.slug
   const page = useQuery(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip')
   const answer = useMutation(api.workspaces.answer)
@@ -211,7 +230,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const stop = useCallback(() => {
     if (!w || !allowed.stop) return
     void controls.stop({ key: w.key }).then(
-      (r) => r.stopping || say('Nothing was running to stop.'),
+      (r) => r.stopping || say(NOTHING_TO_STOP),
       (err) => say(refusal(err).message, 'error'),
     )
   }, [w, allowed.stop, controls])
@@ -258,13 +277,12 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
 
   if (!w || !statusNow || phase === null) return <main className="ws" ref={root} role="status" />
 
-  const app = appName(w.harness, w.via)
+  const app = appName(w.harness)
   const waits = waitsForYou(w, statusNow)
   const tone = toneOf(statusNow, waits)
   const since = clockSince(w, statusNow)
   const clock = seatClock(since, now)
   const line = seatLine(w, statusNow, now)
-  const first = w.messages.find((m) => m.who === 'person')?.text ?? w.title
   const conversationId = w.conversation
 
   const onAnswer = (value: string) => {
@@ -272,30 +290,20 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     setAnswering(true)
     // One answer to one question: the same id however often it is pressed, so that a lost answer sent again is the same answer
     answer({ key: w.key, ask: w.ask.id, choice: value, displayKey: displayKey(), clientActionId: `answer-${w.ask.id}`, expectedSession: thisSession() })
-      .catch((err: unknown) => say((refusal(err) as { closed?: boolean }).closed ? 'That question is no longer open.' : refusal(err).message, 'error'))
+      .catch((err: unknown) => say((refusal(err) as { closed?: boolean }).closed ? QUESTION_CLOSED : refusal(err).message, 'error'))
       .finally(() => setAnswering(false))
   }
-  const again = async (prompt: string, harness?: string, via?: string | null) => {
-    const key = await startAgain(controls.start, w, prompt, harness, via)
-    // The start that failed has its successor, and goes from the home
-    void controls.archive({ key: w.key }).catch(() => {})
-    navigate(`/w/${key}`)
-  }
-  const onRetry = () => void again(first).catch((err) => say(refusal(err).message, 'error'))
-  const onSend = async (text: string): Promise<boolean> => {
+  const remedy = (r: Remedy, typed?: string, files?: File[]) => remedies.run(r, typed, files).catch((err) => say(refusal(err).message, 'error'))
+  const onRetry = remedies.list.some((x) => x.r === 'retry') ? () => void remedy('retry') : null
+  const onSend = async (text: string, files: File[] = []): Promise<boolean> => {
+    // A start that failed before its conversation began has nothing for a message to go to: it is started again, with what was typed added
     if (typingStartsAgain(w, statusNow)) {
-      await again(promptAgain(first, text))
+      // With files, the home's box is opened with all of it, to be started from there, since a start again from here sends no file
+      await remedy(files.length ? 'edit' : 'retry', text, files)
       return true
     }
-    return typing.send(text)
+    return typing.send(text, files)
   }
-  // Another app on the same machine that could be started in its place, as the failure card offers
-  const instead = (() => {
-    const routes = machine?.starts ?? []
-    const mine = w.via ? `${w.via}:${w.harness}` : w.harness
-    const other = routes.find((r) => r !== mine && !r.includes(':') && (r === 'claude-code' || r === 'codex'))
-    return other ?? null
-  })()
 
   const menu: MenuProps = {
     w,
@@ -309,13 +317,13 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     },
     onPin: () =>
       void (w.pinned ? controls.unpin({ key: w.key }) : controls.pin({ key: w.key })).then(
-        () => say(w.pinned ? 'Unpinned.' : 'Pinned to the top of your workspaces.'),
+        () => say(pinnedSaid(!w.pinned)),
         (err) => say(refusal(err).message, 'error'),
       ),
     onArchive: () =>
       void controls.archive({ key: w.key }).then(
         () => {
-          say(`Archived “${w.title}”.`)
+          sayArchived(w.title, () => controls.unarchive({ key: w.key }))
           navigate('/')
         },
         (err) => say(refusal(err).message, 'error'),
@@ -404,9 +412,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
             onSend={onSend}
             onStop={stop}
             stopAsked={controls.stopping}
-            onRetry={onRetry}
-            onInstead={instead ? () => void again(first, instead, null).catch((err) => say(refusal(err).message, 'error')) : null}
-            instead={instead}
+            remedies={remedies.list}
+            onRemedy={(r) => void remedy(r)}
+            remedying={remedies.busy}
+            filesNote={remedies.filesNote}
+            failed={failed}
             onAnswer={onAnswer}
             answering={answering}
             focusDock={focusDock}
@@ -470,12 +480,14 @@ interface FormingProps {
   menu: MenuProps
   renaming: boolean
   setRenaming: (on: boolean) => void
-  onSend: (text: string) => Promise<boolean>
+  onSend: (text: string, files?: File[]) => Promise<boolean>
   onStop: () => void
   stopAsked: boolean
-  onRetry: () => void
-  onInstead: (() => void) | null
-  instead: string | null
+  remedies: { r: Remedy; label: string }[]
+  onRemedy: (r: Remedy) => void
+  remedying: boolean
+  filesNote: string | null
+  failed: FailureWords | null
   onAnswer: (value: string) => void
   answering: boolean
   focusDock: number
@@ -527,6 +539,15 @@ function Forming(p: FormingProps) {
   }, [count])
 
   const firstSaid = p.conversation.find((m) => m.first)
+  // The words typed on the home, on their way here from its start box, land on the first of these
+  const you = useRef<HTMLParagraphElement>(null)
+  const [landing, setLanding] = useState(() => carrying(w.key))
+  const firstId = firstSaid?.id
+  useLayoutEffect(() => {
+    if (!landing) return
+    if (!carrying(w.key)) setLanding(false)
+    else if (firstId && you.current) landCarry(w.key, you.current, () => setLanding(false))
+  }, [landing, firstId, w.key])
   const rest = p.conversation.filter((m) => !m.first)
   // The lines before the one it is on now: the one it is on is said large, and once only
   const before = w.doing ? p.doings.filter((d) => d.at < (w.doing?.at ?? 0)) : p.doings
@@ -555,8 +576,9 @@ function Forming(p: FormingProps) {
       <div className="ws-convo" ref={scroller}>
         <div className="ws-convo-in">
           {firstSaid && (
-            <div className="ws-you-said">
-              <p>{firstSaid.text}</p>
+            <div className={`ws-you-said${landing ? ' is-landing' : ''}`}>
+              <p ref={you}>{firstSaid.text}</p>
+              <FilesSent files={firstSaid.files} />
               <small>
                 You, {timeOf(firstSaid.at)}
                 {p.startedHere ? ' · from this screen' : ''}
@@ -565,7 +587,7 @@ function Forming(p: FormingProps) {
           )}
           <div className={`ws-agent is-${tone}`}>
             <span className="ws-agent-face" ref={p.agentFace}>
-              <AppMark harness={w.harness} via={w.via} size={17} />
+              <AppMark harness={w.harness} size={17} />
             </span>
             <div className="ws-agent-col">
               <div className="ws-agent-head">
@@ -605,7 +627,8 @@ function Forming(p: FormingProps) {
                   </p>
                 ) : (
                   <div key={m.id} className="ws-you-said ws-you-said--later">
-                    <p>{m.text}</p>
+                    {m.text && <p>{m.text}</p>}
+                    <FilesSent files={m.files} />
                     <small>
                       You, {timeOf(m.at)}
                       {m.delivery && <span className={`ws-delivery is-${m.delivery.is}`}> · {deliverySaid(m.delivery, app)}</span>}
@@ -629,9 +652,13 @@ function Forming(p: FormingProps) {
             )}
           </TypeBox>
           <div className="ws-dock-note">
-            {startsAgain || status === 'failed'
-              ? 'Typing here starts it again, with what you type added.'
-              : `When ${app} opens its page, the page takes this window and this conversation moves to its corner.`}
+            {startsAgain || status === 'failed' ? (
+              'Typing here starts it again, with what you type added.'
+            ) : (
+              <>
+                When {app} opens its page, the page takes this window and this conversation moves to its corner. <OpensOn w={w} />
+              </>
+            )}
           </div>
         </div>
       ) : (
@@ -646,9 +673,93 @@ function Forming(p: FormingProps) {
   )
 }
 
+/**
+ * The screen the workspace's page is to open on as well, while that choice still waits: chosen
+ * with its start or here, and changed here until the agent opens its page.
+ */
+function OpensOn({ w }: { w: Workspace }) {
+  const takesShowOn = useBackendTakes(TAKES.startShowOn)
+  const takesScreens = useBackendTakes(TAKES.screens)
+  const takes = takesShowOn && takesScreens
+  const screens = useQuery(api.displays.screens, takes ? { key: displayKey() } : 'skip') as
+    | { id: string; name: string; here: boolean; paired: boolean; awakeUntil: number | null; lockedTo: { title: string } | null }[]
+    | undefined
+  const choose = useMutation(api.workspaces.showOn)
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e: PointerEvent) => !(e.target instanceof Node && box.current?.contains(e.target)) && setOpen(false)
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      setOpen(false)
+    }
+    document.addEventListener('pointerdown', away)
+    document.addEventListener('keydown', key, true)
+    return () => {
+      document.removeEventListener('pointerdown', away)
+      document.removeEventListener('keydown', key, true)
+    }
+  }, [open])
+  const others = (screens ?? []).filter((d) => d.paired && !d.here)
+  if (!takes || !others.length) return null
+  const chosen = others.find((d) => d.id === w.showOn) ?? null
+  const pick = (id: string | null) => {
+    setOpen(false)
+    void choose({ key: w.key, displayId: id as Id<'displays'> | null, expectedSession: thisSession() }).then(
+      () => say(id ? `It opens on ${others.find((d) => d.id === id)?.name ?? 'that screen'} as well, once its page is ready.` : 'It opens here only.'),
+      (err) => {
+        const r = refusal(err) as ReturnType<typeof refusal> & { locked?: unknown; notPaired?: unknown }
+        say(r.locked ? 'That screen is locked to another page. Unlock it there first.' : r.message, 'error')
+      },
+    )
+  }
+  return (
+    <span className="ws-opens" ref={box}>
+      {chosen && (
+        <>
+          It opens on <b>{chosen.name}</b> as well.{' '}
+        </>
+      )}
+      <button type="button" className="ws-opens-b" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {chosen ? 'Change' : 'Open it on a screen as well'}
+      </button>
+      {open && (
+        <span className="ws-menu ws-opens-pop" role="menu" aria-label="Where its page opens">
+          <button type="button" role="menuitem" className={`ws-mi${chosen ? '' : ' is-on'}`} onClick={() => pick(null)}>
+            {I.screen()}
+            <span>Here only</span>
+            <span className="ws-mi-k">{chosen ? null : I.check()}</span>
+          </button>
+          {others.map((d) => (
+            <button
+              type="button"
+              role="menuitem"
+              key={d.id}
+              className={`ws-mi${chosen?.id === d.id ? ' is-on' : ''}`}
+              disabled={Boolean(d.lockedTo)}
+              title={d.lockedTo ? `Locked to ${d.lockedTo.title}. Unlock it there first.` : undefined}
+              onClick={() => pick(d.id)}
+            >
+              {I.screen()}
+              <span>
+                {d.name}
+                {d.lockedTo ? <small> · locked</small> : d.awakeUntil === null || d.awakeUntil < Date.now() ? <small> · asleep</small> : null}
+              </span>
+              <span className="ws-mi-k">{chosen?.id === d.id ? I.check() : null}</span>
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  )
+}
+
 /** Over the conversation before the page: the way home, the workspace's name, and Go to and More. With a page, all of it is in the seat. */
 function Corner(p: FormingProps) {
-  const { w, app } = p
+  const { w } = p
   return (
     <div className="ws-corner">
       <a
@@ -686,17 +797,11 @@ function Corner(p: FormingProps) {
         )}
         <small>
           <AppMark harness={w.harness} via={w.via} size={12} />
-          {[app, w.machine.name, w.folder].filter(Boolean).join(' · ')}
+          {[appChoiceName(w.harness, w.via), w.machine.name, w.folder].filter(Boolean).join(' · ')}
         </small>
       </div>
       <span className="ws-sp" />
-      <button
-        type="button"
-        className="ws-ib"
-        title="Go to a workspace or page (⌘K)"
-        aria-label="Go to a workspace or page"
-        onClick={() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))}
-      >
+      <button type="button" className="ws-ib" title="Go to a workspace or page (⌘K)" aria-label="Go to a workspace or page" onClick={openSwitcher}>
         {I.search()}
       </button>
       <span className="ws-corner-more">
@@ -711,24 +816,17 @@ function Corner(p: FormingProps) {
         >
           {I.more()}
         </button>
-        <SeatMenu {...p.menu} />
+        <SeatMenu {...p.menu} inView={{ goTo: true, title: p.allowed.rename }} />
       </span>
     </div>
   )
 }
 
-/** Why the start failed, in It's words, with the command that shows the rest in a terminal, and what can be done. */
+/** Why the start failed, in the same words as the home's card, with the command that shows the rest in a terminal, and what can be done. */
 function FailCard(p: FormingProps) {
-  const { w, app } = p
-  const machine = w.machine.name ?? 'its machine'
-  const words = failureWords(w.failure ?? 'unknown', {
-    app,
-    machine,
-    folder: folderSaid(w.folderPath),
-    mode: modeLabel(w.harness, w.mode),
-    ranMs: w.milestones.ended && w.milestones.began !== null ? w.milestones.ended.at - w.milestones.began : null,
-    code: w.milestones.ended?.code ?? null,
-  })
+  const { w } = p
+  const words = p.failed
+  if (!words) return null
   // Where the agent said something, its conversation is there to continue; where it did not, the app is run again as It ran it
   const command = words.showsInTerminal
     ? hasSpoken(w)
@@ -741,7 +839,9 @@ function FailCard(p: FormingProps) {
         <span className="ws-sdot" data-s="failed" />
         {words.headline}
       </h3>
-      <p>{words.body}</p>
+      <p>
+        {words.happened} {words.todo}
+      </p>
       {command && (
         <div className="ws-copy">
           <span>$</span>
@@ -751,23 +851,14 @@ function FailCard(p: FormingProps) {
           </button>
         </div>
       )}
-      {p.allowed.retry && (
+      {p.filesNote && p.remedies.some((x) => x.r === 'retry') && <p className="ws-fail-files">{p.filesNote} Try again starts it without them.</p>}
+      {p.remedies.length > 0 && (
         <div className="ws-fail-a">
-          {words.remedies.includes('retry') && (
-            <button type="button" data-primary onClick={p.onRetry}>
-              Try again
+          {p.remedies.map((x, i) => (
+            <button type="button" key={x.r} data-primary={i === 0 || undefined} disabled={p.remedying} onClick={() => p.onRemedy(x.r)}>
+              {x.label}
             </button>
-          )}
-          {words.remedies.includes('other-app') && p.onInstead && p.instead && (
-            <button type="button" onClick={p.onInstead}>
-              Start it with {appName(p.instead)} instead
-            </button>
-          )}
-          {words.remedies.includes('machines') && (
-            <button type="button" onClick={() => navigate('/machines')}>
-              Open Machines
-            </button>
-          )}
+          ))}
         </div>
       )}
     </div>

@@ -10,7 +10,7 @@ import { Copyable } from './dialog'
 import { Finder } from './finder'
 import { leaveFullscreen } from './fullscreen'
 import { Glyph } from './glyphs'
-import { Home, UndoToast } from './home'
+import { Home } from './home'
 import {
   api,
   backendTakes,
@@ -959,7 +959,6 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
         (workspaces ? <Switcher owner={owner} pages={pages} onClose={closeFinder} startable={workspaces} /> : <Finder pages={pages} onClose={closeFinder} />)}
       {tour && <TourDialog onClose={closeTour} />}
       <Toasts />
-      <UndoToast />
     </div>
   )
 }

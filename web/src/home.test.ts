@@ -13,11 +13,14 @@ const NOW = Date.now()
 const MIN = 60_000
 const asked: { name: string; args: Record<string, unknown> }[] = []
 let data: Record<string, unknown> = {}
+/** What each of the owner's calls answers, where a test says, and otherwise that a stop was asked. */
+let answers: Record<string, unknown> = {}
 vi.mock('convex/react', () => ({
-  useConvex: () => ({ query: async () => ({}) }),
+  useConvex: () => ({ query: async (fn: unknown) => data[getFunctionName(fn as never)] ?? {} }),
   useMutation: (fn: unknown) => async (args: Record<string, unknown>) => {
-    asked.push({ name: getFunctionName(fn as never), args })
-    return { stopping: true }
+    const name = getFunctionName(fn as never)
+    asked.push({ name, args })
+    return answers[name] ?? { stopping: true }
   },
   useQuery: (fn: unknown, args: unknown) => (args === 'skip' ? undefined : data[getFunctionName(fn as never)]),
 }))
@@ -105,6 +108,38 @@ const CHAIR = ws({
     { text: 'Pricing it in oak', at: NOW - 10_000 },
   ],
 })
+const WHOLE = 'Translate the onboarding pages into Spanish, keeping the product names in English, and show me each page beside the English one'
+const FAILED = ws({
+  key: 'wfailaaaaaaaaaaaaaaa',
+  title: 'Onboarding, in Spanish',
+  folderPath: '~/code/it-site',
+  mode: 'auto',
+  status: 'failed',
+  failure: 'exited',
+  facts: { ...facts, run: null, ended: { at: NOW - 25 * MIN, outcome: 'failed', failure: 'exited' } },
+  milestones: {
+    asked: NOW - 26 * MIN,
+    claimed: NOW - 26 * MIN + 300,
+    began: NOW - 26 * MIN + 1400,
+    bound: null,
+    heard: null,
+    ended: { at: NOW - 26 * MIN + 2400, outcome: 'failed', failure: 'exited', code: 1 },
+  },
+})
+const TWO_APPS = {
+  id: 'm1',
+  name: 'studio',
+  lastSeenAt: NOW,
+  connectorVersion: '0.2.0',
+  runsIt: true,
+  harnesses: [
+    { id: 'claude-code', version: '2.1.4', addon: 'connected' },
+    { id: 'codex', version: '0.167.0', addon: 'connected' },
+  ],
+  wanted: ['claude-code', 'codex'],
+  starts: ['claude-code', 'codex'],
+  folders: [{ path: '~/code/it-site', name: 'it-site', at: NOW }],
+}
 const machine = {
   id: 'm1',
   name: 'studio',
@@ -133,13 +168,14 @@ const screen = (over: Record<string, unknown>) => ({
 
 let root: Root
 let host: HTMLElement
-async function shown(owner = true) {
+async function shown(owner = true, more: string[] = []) {
   const { learnTakes } = await import('./lib')
-  learnTakes([TAKES.workspaces, TAKES.asks, TAKES.screens, TAKES.showOn])
-  const { Home, UndoToast } = await import('./home')
+  learnTakes([TAKES.workspaces, TAKES.asks, TAKES.screens, TAKES.showOn, ...more])
+  const { Home } = await import('./home')
+  const { Toasts } = await import('./notifications')
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
-  await act(async () => root.render(createElement('div', null, createElement(Home, { owner, pages: [], displayId: 'd-here' }), createElement(UndoToast))))
+  await act(async () => root.render(createElement('div', null, createElement(Home, { owner, pages: [], displayId: 'd-here' }), createElement(Toasts))))
 }
 const card = (title: string) => [...host.querySelectorAll('.h-ask')].find((c) => c.textContent?.includes(title)) as HTMLElement
 const buttons = (within: Element) => [...within.querySelectorAll('button')].map((b) => b.textContent?.trim())
@@ -147,7 +183,9 @@ const buttons = (within: Element) => [...within.querySelectorAll('button')].map(
 beforeEach(() => {
   asked.length = 0
   went.length = 0
+  answers = {}
   localStorage.clear()
+  history.replaceState(null, '', '/')
   data = {
     'workspaces:list': [LOOKS, TIDY, CHAIR],
     'machines:list': [machine],
@@ -179,6 +217,7 @@ describe('the home', () => {
       ask: 'ask1',
       choice: 'move',
       displayKey: 'display-key-0000000000',
+      clientActionId: 'answer-ask1',
     })
     expect(tidy.textContent).toContain('Sent “Move them” to Codex.')
   })
@@ -214,7 +253,8 @@ describe('the home', () => {
     expect(asked.at(-1)).toEqual({ name: 'workspaces:pin', args: { key: 'wchairaaaaaaaaaaaaaa' } })
     await act(async () => row.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', bubbles: true })))
     expect(asked.at(-1)).toEqual({ name: 'workspaces:archive', args: { key: 'wchairaaaaaaaaaaaaaa' } })
-    const undo = host.querySelector('.h-undo') as HTMLElement
+    // The site's own toast carries the way back
+    const undo = host.querySelector('.toast--act') as HTMLElement
     expect(undo.textContent).toContain('Archived “A chair for the reading nook”.')
     await act(async () => undo.querySelector('button')!.click())
     expect(asked.at(-1)).toEqual({ name: 'workspaces:unarchive', args: { key: 'wchairaaaaaaaaaaaaaa' } })
@@ -235,5 +275,65 @@ describe('the home', () => {
     expect(host.querySelector('h1')!.textContent).toBe('Nothing is running. What should we make?')
     expect(host.querySelector('.h-rail')).toBeNull()
     expect(host.querySelectorAll('.h-gal--big .h-thing').length).toBe(12)
+  })
+
+  test('a failed start says what happened in the workspace’s own words, starts again with the whole of what was asked, and says its files are not sent again', async () => {
+    data['workspaces:list'] = [FAILED]
+    data['machines:list'] = [TWO_APPS]
+    data['workspaces:prompt'] = { prompt: WHOLE, files: [{ name: 'sketch.png', type: 'image/png', size: 4000 }] }
+    answers['workspaces:start'] = { key: 'wagainaaaaaaaaaaaaaa' }
+    await shown(true, [TAKES.startPrompt])
+    const failed = card('Onboarding, in Spanish')
+    expect(failed.textContent).toContain('Claude Code could not start')
+    expect(failed.textContent).toContain('Claude Code started on studio and stopped with code 1 a second later, before it said anything through It.')
+    expect(failed.textContent).toContain('The file sent with the first try, sketch.png, cannot be sent again.')
+    expect(buttons(failed)).toEqual(['Try again', 'Start it with Codex instead'])
+    await act(async () => [...failed.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!.click())
+    expect(asked.find((a) => a.name === 'workspaces:start')!.args).toMatchObject({
+      prompt: WHOLE,
+      harness: 'claude-code',
+      folder: '~/code/it-site',
+      mode: 'auto',
+    })
+    expect(asked.find((a) => a.name === 'workspaces:archive')!.args).toEqual({ key: 'wfailaaaaaaaaaaaaaaa' })
+    expect(went).toEqual(['/w/wagainaaaaaaaaaaaaaa'])
+  })
+
+  test('“Start it with … instead” opens the start box filled in with what was asked, and starts nothing', async () => {
+    data['workspaces:list'] = [FAILED]
+    data['machines:list'] = [TWO_APPS]
+    data['workspaces:prompt'] = { prompt: WHOLE, files: [] }
+    await shown(true, [TAKES.startPrompt])
+    await act(async () => [...card('Onboarding, in Spanish').querySelectorAll('button')].find((b) => b.textContent === 'Start it with Codex instead')!.click())
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect((host.querySelector('.h-start textarea') as HTMLTextAreaElement).value).toBe(WHOLE)
+    expect(host.querySelector('[data-picker="app"]')!.textContent).toContain('Codex')
+    expect(asked.some((a) => a.name === 'workspaces:start')).toBe(false)
+  })
+
+  test('the rail’s foot says how many are archived, and opens them, each of which can be brought back', async () => {
+    data['workspaces:archived'] = {
+      count: 2,
+      workspaces: [
+        { ...CHAIR, key: 'woldaaaaaaaaaaaaaaaa', title: 'Tax documents, 2026', archivedAt: NOW - 3 * 86_400_000 },
+        { ...LOOKS, key: 'wold2aaaaaaaaaaaaaaa', title: 'Evening chess', archivedAt: NOW - 86_400_000 },
+      ],
+      next: null,
+    }
+    await shown(true, [TAKES.archived])
+    const foot = host.querySelector('.h-rail-arch') as HTMLButtonElement
+    expect(foot.textContent).toBe('Archived 2')
+    await act(async () => foot.click())
+    const rail = host.querySelector('.h-rail') as HTMLElement
+    expect(rail.getAttribute('aria-label')).toBe('Archived workspaces')
+    const rows = [...rail.querySelectorAll('.h-wrow--arch')]
+    expect(rows.map((r) => r.querySelector('.h-wrow-name')!.textContent)).toEqual(['Tax documents, 2026', 'Evening chess'])
+    expect(rows[0]!.textContent).toContain('Archived 3 days ago')
+    await act(async () => (rows[0]!.querySelector('.h-arch-back') as HTMLButtonElement).click())
+    expect(asked.at(-1)).toEqual({ name: 'workspaces:unarchive', args: { key: 'woldaaaaaaaaaaaaaaaa' } })
+    expect([...host.querySelectorAll('.toast')].map((t) => t.textContent)).toContain('“Tax documents, 2026” is back among your workspaces.')
+    // And back to the workspaces
+    await act(async () => (rail.querySelector('.h-back') as HTMLButtonElement).click())
+    expect(host.querySelector('.h-rail')!.getAttribute('aria-label')).toBe('Workspaces')
   })
 })

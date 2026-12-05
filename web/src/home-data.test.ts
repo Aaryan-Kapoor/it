@@ -9,12 +9,10 @@ import {
   askedBefore,
   byDay,
   byFolder,
-  clock,
   completePath,
   countWord,
   defaultMode,
   deviceOf,
-  failureWords,
   findIn,
   groupingFor,
   headline,
@@ -154,46 +152,17 @@ describe('the words', () => {
       text: 'Could not start',
     })
     expect(line(ws({ facts: facts({ stoppedAt: NOW - MIN }) })).text).toBe('Stopped · Claude Code')
-    expect(line(ws({ via: 't3' })).text).toBe('T3 Code · it')
+    // Where how it runs is read, a conversation a T3 Code thread holds is named by the app in the thread and the thread
+    expect(line(ws({ via: 't3' })).text).toBe('Claude Code in T3 Code · it')
     expect(line(ws({ facts: facts({ start: 'pending', bound: false }) })).text).toBe('Waiting for studio to start Claude Code')
   })
 
-  test('ages and clocks are as short as a row has room for', () => {
+  test('ages are as short as a row has room for', () => {
     expect(shortAge(NOW - 30_000, NOW)).toBe('now')
     expect(shortAge(NOW - 7 * MIN, NOW)).toBe('7 min')
     expect(shortAge(NOW - 3 * 60 * MIN, NOW)).toBe('3 h')
     expect(shortAge(NOW - 24 * 60 * MIN, NOW)).toBe('yesterday')
     expect(shortAge(NOW - 3 * 24 * 60 * MIN, NOW)).toBe('3 days')
-    expect(clock(14_000)).toBe('0:14')
-    expect(clock(372_000)).toBe('6:12')
-    expect(clock(3_723_000)).toBe('1:02:03')
-  })
-
-  test('every way a start fails has a headline and something to do, naming the app and the machine', () => {
-    for (const code of [
-      'exited',
-      'not_found',
-      'too_old',
-      'folder_gone',
-      'too_long',
-      'unsupported',
-      'invalid',
-      't3_unreachable',
-      't3_no_project',
-      't3_no_model',
-      't3_mode',
-      'timed_out',
-      'never_joined',
-      'machine_gone',
-      'unknown',
-      null,
-    ] as const) {
-      const w = failureWords(code, 'Claude Code', 'tower')
-      expect(w.headline.length, String(code)).toBeGreaterThan(10)
-      expect(w.todo.length, String(code)).toBeGreaterThan(5)
-      expect(w.headline.endsWith('.') && w.todo.endsWith('.'), String(code)).toBe(true)
-    }
-    expect(failureWords('not_found', 'Pi', 'tower').headline).toBe('Pi is not on tower any more.')
   })
 
   test('a refused start reads as what to do about it', () => {
