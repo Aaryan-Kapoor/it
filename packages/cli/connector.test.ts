@@ -8718,7 +8718,8 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(calls('delivery:handedOff')[0]).toEqual({ id: 'start-1', route: 'start' })
     expect(calls('workspaces:ended')[0]).toEqual({ key: KEY, run, outcome: 'ok', code: 0 })
     // Codex's own command, in the folder, with what It tells a started agent and the person's words on its input
-    expect(app.read('cwd').trim()).toBe(realpathOf(folder))
+    // By where each really is: macOS keeps its temporary folder behind a link, and a shell names the folder it is in by the link
+    expect(realpathOf(app.read('cwd').trim())).toBe(realpathOf(folder))
     expect(app.read('args')).toMatch(/^exec --skip-git-repo-check /)
     expect(app.read('env').trim()).toBe(`workspace=${KEY} for=codex session= it=`)
     expect(app.read('given')).toContain('[It] The user started you from It')
