@@ -6602,7 +6602,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const onTourMenu = await until(() => new URL(three.page.url()).pathname === '/p/tour-menu', 20_000, 300)
   await it(A, ['tour', 'clear'], touring)
   check(
-    'when the tour’s pages are taken away at its end, the screen goes back to the person’s pages, and with none it shows things to ask for',
+    'when the tour’s pages are taken away at its end, the screen goes back to the home, and with nothing begun it shows things to ask for',
     onTourMenu === true &&
       (await until(
         // The home, which with nothing begun shows the things It can be, each of which writes what to ask into the start box
