@@ -653,7 +653,7 @@ function ArchivedPage({ cursor, last, now, onMore }: { cursor: string | null; la
                 <span className="h-wrow-name">{w.title}</span>
               </span>
               <span className="h-wrow-sub h-arch-sub">
-                {['Archived', w.archivedAt ? whenAgo(w.archivedAt, now) : null].filter(Boolean).join(' ')} · {appChoiceName(w.harness, w.via)}
+                {[w.archivedAt ? whenAgo(w.archivedAt, now) : null, appChoiceName(w.harness, w.via)].filter(Boolean).join(' · ')}
               </span>
             </a>
             <button

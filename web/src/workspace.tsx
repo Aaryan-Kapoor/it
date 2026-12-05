@@ -658,7 +658,8 @@ function Forming(p: FormingProps) {
               'Typing here starts it again, with what you type added.'
             ) : (
               <>
-                When {app} opens its page, the page takes this window and this conversation moves to its corner. <OpensOn w={w} />
+                <span className="ws-dock-say">When {app} opens its page, the page takes this window and this conversation moves to its corner.</span>{' '}
+                <OpensOn w={w} />
               </>
             )}
           </div>

@@ -328,7 +328,7 @@ describe('the home', () => {
     expect(rail.getAttribute('aria-label')).toBe('Archived workspaces')
     const rows = [...rail.querySelectorAll('.h-wrow--arch')]
     expect(rows.map((r) => r.querySelector('.h-wrow-name')!.textContent)).toEqual(['Tax documents, 2026', 'Evening chess'])
-    expect(rows[0]!.textContent).toContain('Archived 3 days ago')
+    expect(rows[0]!.textContent).toContain('3 days ago · Claude Code')
     await act(async () => (rows[0]!.querySelector('.h-arch-back') as HTMLButtonElement).click())
     expect(asked.at(-1)).toEqual({ name: 'workspaces:unarchive', args: { key: 'woldaaaaaaaaaaaaaaaa' } })
     expect([...host.querySelectorAll('.toast')].map((t) => t.textContent)).toContain('“Tax documents, 2026” is back among your workspaces.')
