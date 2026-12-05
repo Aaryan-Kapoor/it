@@ -7191,7 +7191,14 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       : await ask(
           'mutation',
           'workspaces:message',
-          { key, text: marked('Make it cheaper'), displayKey, clientActionId: `e2e-typed-${randomBytes(6).toString('hex')}` },
+          {
+            key,
+            text: marked('Make it cheaper'),
+            displayKey,
+            clientActionId: `e2e-typed-${randomBytes(6).toString('hex')}`,
+            // As the site sends what is typed: under the deadline It gave the browser for sending it again
+            replayUntil: (await ask('mutation', 'actions:replayGrant', {}, await ownerToken())).value?.until,
+          },
           await ownerToken(),
         )
     const reopened = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes(marked('Make it cheaper')), 60_000, 500)
