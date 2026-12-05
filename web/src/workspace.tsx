@@ -57,6 +57,7 @@ import {
   startCommand,
   stateWord,
   stepsOf,
+  stoppable,
   toneOf,
   typingStartsAgain,
   type Workspace,
@@ -448,7 +449,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
           tone={tone}
           line={line}
           clock={line.kind === 'working' ? clock : null}
-          working={statusNow === 'working'}
+          working={stoppable(statusNow)}
           allowed={allowed}
           conversation={conversation}
           doings={doings}

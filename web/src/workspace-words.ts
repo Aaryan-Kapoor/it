@@ -160,6 +160,12 @@ export function toneOf(status: WorkspaceStatus, waitsForYou: boolean): Tone {
   return 'idle'
 }
 
+/**
+ * Whether there is something to stop: a run or a turn going on, or a start that is on its way,
+ * whatever the seat's line says. An agent that asked a question may still be working.
+ */
+export const stoppable = (status: WorkspaceStatus): boolean => status === 'working' || status === 'starting' || status === 'waiting'
+
 /** Whether the agent waits for the person: on a question it asked, on its page, or on its words. Never while it works. */
 export const waitsForYou = (w: Pick<Workspace, 'waitsOn'>, _status?: WorkspaceStatus): boolean => w.waitsOn !== null
 
@@ -435,10 +441,10 @@ export function failureWords(
     case 'cut_off':
       return w(
         `It stopped on ${machine} just as it was starting ${app}, so ${app} may never have begun.`,
-        'Try again: It does not start the same request twice by itself.',
+        'Try again. It never starts what you asked a second time by itself.',
         `It stopped on ${machine} before ${app} could begin`,
         'It stopped before it began',
-        ['retry'],
+        ['retry', 'other-app'],
       )
     case 'machine_gone':
       return w(
