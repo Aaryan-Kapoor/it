@@ -746,7 +746,7 @@ function MachinePicker({
       right: <StateWord tone={on ? 'ok' : 'off'} word={on ? 'Online' : m.off ? 'Off' : 'Offline'} />,
       detail: on
         ? startable.length
-          ? startable.map((a) => a.name).join(', ')
+          ? [...startable.filter((a) => !a.via).map((a) => a.name), ...(startable.some((a) => a.via) ? ['T3 Code'] : [])].join(', ')
           : 'No agent app is connected there yet.'
         : `Seen ${shortAge(m.lastSeenAt, now)} ago. It takes a start once it is back.`,
       disabled: !on,

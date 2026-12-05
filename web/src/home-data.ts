@@ -459,14 +459,14 @@ export function appChoices(m: MachineRow): AppChoice[] {
   const t3 = (['claude-code', 'codex'] as const)
     .filter((h) => starts.includes(startRoute(h, 't3')))
     .map(
-      (h): AppChoice => ({
+      (h, i): AppChoice => ({
         harness: h,
         via: 't3',
         name: appChoiceName(h, 't3'),
         word: 'Connected',
         tone: 'ok',
         startable: true,
-        detail: 'The conversation is a T3 Code thread, which you can open there too.',
+        ...(i === 0 ? { detail: 'The conversation is a T3 Code thread, which you can open there too.' } : {}),
       }),
     )
   return [...own, ...t3]

@@ -2690,3 +2690,50 @@ a.h-more:hover {
   width: 8px;
   height: 8px;
 }
+
+/* On a phone the bar's switcher is an icon beside the bell */
+@media (max-width: 520px) {
+  .bar-goto {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: end;
+    margin-right: -6px;
+  }
+  .grid-header:has(.bar-goto) .grid-meta {
+    margin-right: 36px;
+  }
+}
+
+/* The conversation so far, where its picture is small */
+@container (max-width: 200px) {
+  .h-forming {
+    gap: 5px;
+    padding: 8px 9px;
+  }
+  .h-forming-you {
+    max-width: 100%;
+    font-size: 9.5px;
+    padding: 4px 7px;
+    -webkit-line-clamp: 2;
+  }
+  .h-step {
+    font-size: 9px;
+    gap: 5px;
+  }
+}
+/* And where it is large, across the room */
+@container (min-width: 520px) {
+  .h-forming {
+    gap: 14px;
+    padding: 28px 32px;
+  }
+  .h-forming-you {
+    font-size: 17px;
+    padding: 10px 14px;
+    border-radius: 14px 14px 5px 14px;
+  }
+  .h-step {
+    font-size: 15px;
+    gap: 10px;
+  }
+}

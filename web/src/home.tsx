@@ -1307,7 +1307,9 @@ function TourStrip() {
 /** The home on a paired screen: large, to be read from across the room, with nothing to start. */
 function ScreenHome({ list, now }: { list: WorkspaceRow[]; now: number }) {
   const seen = useMemo(() => seeAll(list, now), [list, now])
-  const { needs, working, rest } = sortOut(seen)
+  const { needs, working: all, rest } = sortOut(seen)
+  // Across the room, what has a page to look at comes first
+  const working = [...all].sort((a, b) => Number(Boolean(b.w.face)) - Number(Boolean(a.w.face)))
   const h = headline(working.length, needs.length, false)
   const idle = rest.filter((s) => s.w.face).slice(0, 4)
   return (
