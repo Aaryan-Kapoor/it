@@ -7,7 +7,7 @@ import './workspace.css'
 
 import { useMutation, useQuery } from 'convex/react'
 import { anyApi } from 'convex/server'
-import { Component, type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Component, type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppMark, appName } from './appmark'
 import { copy } from './brand'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
@@ -20,6 +20,7 @@ import { refusedClick, refusedLately, thisSession } from './outbox'
 import { ActionStatus, RefusedClick, RefusedLately, type Turn, useUnreachable } from './pages'
 import { progressFor } from './progress'
 import type { PageConnection } from './readiness'
+import { useSeat } from './seat'
 import { useSession } from './session'
 import { startAgain, useConnected, useControls, useDoings, useTyping, useWorkspace } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
@@ -77,12 +78,6 @@ class NoSuchBoundary extends Component<{ children: ReactNode }, { gone: boolean 
   }
 }
 
-/** Where the page asked for the seat to be. The module that hears this from the page gives it; until it does, the seat floats in its corner. */
-const NOT_PLACED = { placed: false, style: {} as CSSProperties }
-function useSeatPlacement(): { placed: boolean; style: CSSProperties } {
-  return NOT_PLACED
-}
-
 type Phase = 'forming' | 'changing' | 'page'
 
 function WorkspaceIn({ wkey }: { wkey: string }) {
@@ -128,7 +123,9 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const faceBox = useRef<HTMLDivElement>(null)
   const cells = useRef<HTMLCanvasElement>(null)
   const agentFace = useRef<HTMLSpanElement>(null)
-  const placement = useSeatPlacement()
+  // Where the page asks for the seat (seat.ts): the workspace's own view holds both the page and the seat, and does not scroll
+  const seat = useSeat(root)
+  const placement = { placed: seat.placed, style: seat.placed ? seat.style : {} }
 
   useEffect(() => {
     if (w) document.title = `${w.title} · It`
@@ -197,6 +194,10 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     if (phase === 'forming') setSeatShown(false)
   }, [phase])
 
+  // The page is told whether the seat is drawn over it, so that it leaves room for it only then
+  const seatDrawn = Boolean(w?.face) && (phase === 'page' || seatShown)
+  useEffect(() => seat.spot.show(seatDrawn), [seat.spot, seatDrawn])
+
   // ══ What the page knows of its agent, which the bar said, and which the page is told ══
   const recent = useQuery(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip')
   const unreachable = useUnreachable()
@@ -256,7 +257,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     [w, typing.held, statusNow, now, connected],
   )
 
-  if (!w || !statusNow || phase === null) return <main className="ws" role="status" />
+  if (!w || !statusNow || phase === null) return <main className="ws" ref={root} role="status" />
 
   const app = appName(w.harness, w.via)
   const waits = waitsForYou(w, statusNow)
@@ -375,6 +376,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
               user={user}
               madeBy={{ agent: app, machine: page.machine, owner: ownerOf(page) }}
               progress={progressSaid}
+              seat={seat.spot}
               onFault={(message, agentTold) => setFault({ of: `${page.id}:${page.version}`, message, agentTold })}
             />
           ) : null}

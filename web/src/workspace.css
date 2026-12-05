@@ -1472,9 +1472,9 @@
 .ws-seat--placed {
   right: auto;
   bottom: auto;
+  /* It follows a box in a page that scrolls at up to ten moves a second: each move eases into the next */
   transition:
-    left 0.3s var(--ease-out),
-    top 0.3s var(--ease-out),
+    transform 0.1s linear,
     width 0.3s var(--ease-out),
     height 0.3s var(--ease-out);
 }
