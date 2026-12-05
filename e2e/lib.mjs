@@ -598,6 +598,7 @@ const keep = (next) => {
 const [, what, how, where] = args
 if (what === 'marketplace' && how === 'add') keep({ from: where, added: false })
 else if (what === 'marketplace' && how === 'remove') keep({ from: null, added: false })
+else if (what === 'marketplace' && how === 'list') console.log(JSON.stringify({ marketplaces: has.from ? [{ name: 'it', path: has.from }] : [] }))
 else if (what === 'add' && !has.from) process.exit(1)
 else if (what === 'add') keep({ ...has, added: true })
 else if (what === 'remove') keep({ ...has, added: false })

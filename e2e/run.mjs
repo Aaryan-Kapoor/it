@@ -7166,12 +7166,17 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     // Once its turn is over, the person answers the question its agent asked, as the site does, and the answer reopens its conversation
     const idle = await until(async () => (await workspaceOf(key))?.status === 'idle', 60_000, 500)
     const question = (await workspaceOf(key))?.ask
-    const answered = await ask(
-      'mutation',
-      'workspaces:answer',
-      { key, ask: question?.id, choice: 'may', displayKey, clientActionId: `e2e-answer-${randomBytes(6).toString('hex')}` },
-      await ownerToken(),
-    )
+    // (Nothing more is asked of a workspace that was not made: the backend writes down what a call it refuses for its shape carried)
+    const nothing = { ok: false, code: 'not_made' }
+    const answered =
+      !key || !question
+        ? nothing
+        : await ask(
+            'mutation',
+            'workspaces:answer',
+            { key, ask: question?.id, choice: 'may', displayKey, clientActionId: `e2e-answer-${randomBytes(6).toString('hex')}` },
+            await ownerToken(),
+          )
     const reopenedFile = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${key}.txt`)
     const gotAnswer = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes('"In May" (value "may")'), 60_000, 500)
     check(
@@ -7181,12 +7186,14 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
     // And what the person types to it once that turn is over reopens it again
     await until(async () => (await workspaceOf(key))?.status === 'idle', 60_000, 500)
-    const typed = await ask(
-      'mutation',
-      'workspaces:message',
-      { key, text: marked('Make it cheaper'), displayKey, clientActionId: `e2e-typed-${randomBytes(6).toString('hex')}` },
-      await ownerToken(),
-    )
+    const typed = !key
+      ? nothing
+      : await ask(
+          'mutation',
+          'workspaces:message',
+          { key, text: marked('Make it cheaper'), displayKey, clientActionId: `e2e-typed-${randomBytes(6).toString('hex')}` },
+          await ownerToken(),
+        )
     const reopened = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes(marked('Make it cheaper')), 60_000, 500)
     check(
       'what the person types to the workspace reaches its conversation by reopening it, though Auto-wake is off for Codex there, as their words in It',
@@ -7197,7 +7204,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     const long = await startOne(marked('Plan it, and take your time'))
     const longKey = long.value?.key
     const working = longKey ? await until(async () => (await workspaceOf(longKey))?.status === 'working', 60_000, 500) : undefined
-    const stopping = await ask('mutation', 'workspaces:stop', { key: longKey }, await ownerToken())
+    const stopping = longKey ? await ask('mutation', 'workspaces:stop', { key: longKey }, await ownerToken()) : nothing
     const stoppedNow = await until(async () => (await workspaceOf(longKey))?.status === 'stopped', 30_000, 500)
     check(
       'Stop ends a workspace’s long run, and the workspace says it was stopped',
