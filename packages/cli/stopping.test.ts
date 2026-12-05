@@ -86,6 +86,27 @@ describe.skipIf(process.platform === 'win32')('a service that is asked to stop w
     await ports.release()
   })
 
+  test('says it has started, and goes on to its connector, though the backend has not answered its first telling of how the door stands', async () => {
+    // The backend has just started on a busy machine, and answers nothing for a minute
+    let answer: (value: unknown) => void = () => {}
+    stand.told = [() => new Promise((resolve) => (answer = resolve))]
+    const said: string[] = []
+    let ended = false
+    const serving = serve((line) => said.push(line)).then(() => {
+      ended = true
+    })
+    const began = Date.now()
+    for (const until = Date.now() + 10_000; !said.some((line) => line.startsWith('service started')) && Date.now() < until; ) await pause(25)
+    expect(said.some((line) => line.startsWith('service started'))).toBe(true)
+    expect(Date.now() - began).toBeLessThan(5_000)
+    expect(stand.tellings).toBe(1)
+    answer(null)
+    writeFileSync(stopFile(folder), '')
+    for (const until = Date.now() + 10_000; !ended && Date.now() < until; ) await pause(25)
+    expect(ended).toBe(true)
+    await serving
+  })
+
   test('closes its door at once, though the backend has not answered what it was last told of how the door stands, and tells it nothing more', async () => {
     // As the service starts, the backend cannot be told, so the next look tells it again: and that telling is never answered
     let fail: (err: Error) => void = () => {}

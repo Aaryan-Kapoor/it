@@ -32,6 +32,9 @@ const stand = vi.hoisted(() => ({
   asking: new Map<string, any>(),
   /** What a look at this machine finds of its agent apps. */
   found: [] as { id: string; version?: string; addon: string }[],
+  /** How often the machine's agent apps were looked at, each of which runs every app's own command, and what holds a look back where a test says. */
+  detecting: 0,
+  detectHeld: null as Promise<void> | null,
   /** The folders Claude Code keeps its settings in where It's add-on was put. */
   claudeFolders: [] as string[],
   claudeScans: 0,
@@ -253,7 +256,11 @@ vi.mock('./src/setup', async (original) => {
     KNOWN,
     older,
     claudeFolders: () => stand.claudeFolders,
-    detectAll: async () => stand.found,
+    detectAll: async () => {
+      stand.detecting++
+      await stand.detectHeld
+      return stand.found
+    },
     newerProgramSeen: () => false,
     codexHooksPending: () => stand.codexPending,
     turnBackOn: async (id: string) => {
@@ -523,6 +530,8 @@ afterEach(async () => {
   stand.doorHeld = null
   stand.fast = 0
   stand.answer = null
+  stand.detecting = 0
+  stand.detectHeld = null
   stand.fetched = null
   stand.restartWay = undefined
   // A lookup a test left unanswered is answered, so that nothing of it outlasts the test
@@ -8679,6 +8688,33 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
   afterEach(() => {
     fs.readdirSync = readdir
     syncBuiltinESMExports()
+  })
+
+  test('waits for no look at the agent apps before the connector listens, and reports what it can start from that look alone', async () => {
+    // Every app's own command is slow to answer, as on a busy machine where It gives each a minute
+    let answer: () => void = () => {}
+    stand.detectHeld = new Promise((resolve) => (answer = resolve))
+    stand.found = CONNECTED
+    home = mkdtempSync(path.join(os.tmpdir(), 'it-connector-'))
+    made.push(home)
+    process.env.IT_HOME = home
+    const had = new Set(process.listeners('SIGTERM'))
+    const running = runConnector((line) => said.push(line), 0)
+    // Listening, and answering add-ons, while the look is still under way
+    await until(() => existsSync(infoFile()), 10_000)
+    expect((await local<{ ok: boolean }>('/health'))?.ok).toBe(true)
+    expect(stand.detecting).toBe(1)
+    answer()
+    await until(() => stand.watching.has('machines:me'))
+    stand.watching.get('machines:me')!({ wanted: ['codex', 'pi'] })
+    await until(() => calls('machines:report').some((r) => Array.isArray(r.starts) && r.starts.length > 0), 10_000)
+    // What it can start came from the looks it takes anyway, as it starts and as the person's choice of apps arrives: none was taken for it
+    expect(calls('machines:report').findLast((r) => Array.isArray(r.starts))!.starts).toEqual(['codex', 'pi'])
+    await pause(1500)
+    expect(stand.detecting).toBe(2)
+    const stopper = process.listeners('SIGTERM').find((l) => !had.has(l)) as (signal: string) => void
+    stopper('SIGTERM')
+    await running
   })
 
   test('is asked for, and what the machine can start is reported, only where It takes workspaces', async () => {

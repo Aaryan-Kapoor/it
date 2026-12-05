@@ -696,8 +696,13 @@ async function keptDoor(
       looking = false
     }
   }
+  // How the door stands is told the backend beside the service's way up, and never ahead of it:
+  // a backend that is slow to answer its first calls, as one is that has just started on a busy
+  // machine, held the service, and the connector after it, for as long as an asking of it may
+  // take (a minute). The site and `it network` go by what was said last meanwhile, and a telling
+  // that fails is tried again at the next look.
+  if (!stopped) void telling()
   // The service may be asked to stop before startup has returned this door's stop method.
-  if (!stopped) await unless(telling(), halted)
   if (stopped) {
     signal.removeEventListener('abort', askedToStop)
     await now.door.stop().catch(() => {})
