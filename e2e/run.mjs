@@ -110,6 +110,8 @@ function check(name, ok, detail = '') {
   console.log(verdict(name, ok, detail))
 }
 const section = (title) => console.log(`\n${title}`)
+/** The sections the bar over the site offers, by their names alone: a count beside one, as Pages has, is no part of its name. */
+const tabsOf = (p) => p.locator('header.bar nav a').evaluateAll((links) => links.map((a) => a.firstChild?.textContent ?? '').join())
 async function until(fn, ms = 10_000, every = 200) {
   const end = Date.now() + ms
   for (;;) {
@@ -1307,7 +1309,8 @@ try {
     'the address `it site` prints pairs the browser as the owner’s, and the code is gone from its address bar',
     (await until(() => paired(page), 20_000)) &&
       page.url() === `${APP}/` &&
-      (await page.locator('header.bar nav a').allInnerTexts()).join() === 'Pages,Machines,Displays' &&
+      // The home, and beside it the pages and the two sections only the owner's browser has
+      (await tabsOf(page)) === 'Home,Pages,Machines,Displays' &&
       (await sessionOf(page)).role === 'owner',
     (await page.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 200),
   )
@@ -1344,7 +1347,8 @@ try {
 
   // ------------------------------------------------------------------
   section('Showing')
-  await page.goto(`${APP}/`)
+  // The pages are listed under Pages: the site's own address is the home
+  await page.goto(`${APP}/pages`)
   check('the site lists the page', await until(() => page.locator(`a.cover[href="/p/${slug}"]`).isVisible()))
   // Everything the first tab is answered from where pages are shown is noted, with the policy each answer carried
   const fromPages = []
@@ -4107,9 +4111,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   )
   // What the site offers a screen. Its pages are waited for first: that a card has nothing to pin
   // or delete it with says something only of a card that is there
+  await two.page.goto(`${APP}/pages`)
   await awaited('the screen was not shown its pages', () => two.page.locator(`a.cover[href="/p/${slug}"]`).isVisible(), 20_000)
   const offered = {
-    tabs: (await two.page.locator('header.bar nav a').allInnerTexts()).join(),
+    tabs: await tabsOf(two.page),
     pinOrDelete: await two.page.locator('.card .tray').count(),
   }
   for (const managing of ['machines', 'displays']) {
@@ -4124,7 +4129,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   offered.buttons = (await two.page.locator('main button').allInnerTexts()).join()
   check(
     'the site offers a screen its pages and its own settings, and nothing that manages: no machines, no other displays, no pinning or deleting, no export and no erasing',
-    offered.tabs === 'Pages' &&
+    offered.tabs === 'Home,Pages' &&
       offered.pinOrDelete === 0 &&
       offered.machines === 'the pages' &&
       offered.displays === 'the pages' &&
@@ -5178,7 +5183,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     JSON.stringify({ shownWays, ...funnelSaid }),
   )
   // The owner's browser and the screen on this machine were open while the door was closed and opened: both carry on
-  await page.goto(`${APP}/`)
+  await page.goto(`${APP}/pages`)
   check(
     'and the browsers that were paired on the machine itself carry on as they were',
     (await until(() => page.locator(`a.cover[href="/p/${slug}"]`).isVisible(), 30_000)) &&
@@ -6174,7 +6179,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   section('Stopping and starting again')
   // The stack is asked to stop its service and start it on the same folder, as a machine that
   // is turned off and on again does. The service that answers afterwards is another program.
-  await page.goto(`${APP}/`)
+  await page.goto(`${APP}/pages`)
   await awaited('the owner’s browser was not shown its pages', () => page.locator(`a.cover[href="/p/${slug}"]`).isVisible(), 20_000)
   const serviceBefore = stack()?.service
   // What the backend program has kept of what happened is in its memory, and is read before it
@@ -6235,7 +6240,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     kept.pages.includes(slug) && kept.pages.includes(cslug) && kept.first === a.id && kept.second === b.machine && kept.state === DEPLOYING,
     JSON.stringify(kept),
   )
-  await page.goto(`${APP}/`)
+  await page.goto(`${APP}/pages`)
   check(
     'and the paired browser, which is still the owner’s and still lists the pages, with nothing typed or opened again',
     (await until(() => page.locator(`a.cover[href="/p/${slug}"]`).isVisible(), 30_000)) && (await paired(page)) && (await sessionOf(page)).role === 'owner',
@@ -6247,8 +6252,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
 
   // ------------------------------------------------------------------
   section('Deleting')
-  await page.goto(`${APP}/`)
-  // The front page draws each page it lists as a small live picture of it, which asks for that
+  await page.goto(`${APP}/pages`)
+  // Pages draws each page it lists as a small live picture of it, which asks for that
   // page's files as any showing of it does. The pictures are let finish first: a page deleted
   // while its picture is loading is refused a file, and the browser says so by itself
   await until(async () => {
@@ -6565,6 +6570,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
   else console.log('  skip  the connector of the machine that was enrolled anew: the quick run does not wait for a connector to look again')
   const three = began(await open('owner'))
+  await three.page.goto(`${APP}/pages`)
   check(
     'and a browser paired after that finds nothing left of what was there',
     (await until(
@@ -7268,6 +7274,116 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       'Stop ends a workspace’s long run, and the workspace says it was stopped',
       Boolean(working) && stopping.ok && stopping.value?.stopping === true && Boolean(stoppedNow),
       `${JSON.stringify({ working: Boolean(working), stopping, now: (await workspaceOf(longKey))?.status })} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    // The same, from a person's hands: the home's own start box, the workspace it opens, the change
+    // into the page its agent makes, the seat over that page, an answer and a message given there,
+    // and Stop
+    const atHome = box.page
+    const machineName = marked('e2e start box')
+    /** Starts an agent from the home's start box as a person does, and answers the workspace it opens, by its id. */
+    const startFromSite = async (prompt) => {
+      await atHome.goto(`${APP}/`)
+      const asking = atHome.getByLabel('What should the agent do?')
+      await awaited('the home did not show its start box', () => asking.isVisible(), 20_000)
+      await asking.fill(prompt)
+      const token = (name) => atHome.locator(`button[data-picker="${name}"]`)
+      const choose = async (name, text) => {
+        await token(name).click()
+        await atHome.getByRole('option').filter({ hasText: text }).first().click()
+      }
+      // The machine, of the several that are the owner's, Codex there, and the folder, typed as a person types a path
+      if (await token('machine').count()) await choose('machine', machineName)
+      await choose('app', 'Codex')
+      await token('folder').click()
+      await atHome.getByLabel('Find a folder, or type its path').fill(folder)
+      const offered = home
+        .getByRole('option')
+        .filter({ hasText: path.basename(folder) })
+        .first()
+      if (await offered.isVisible().catch(() => false)) await offered.click()
+      else await atHome.getByLabel('Find a folder, or type its path').press('Enter')
+      await atHome.getByRole('button', { name: /^Start/ }).click()
+      await until(() => /\/w\/w[a-z0-9]+$/.test(atHome.url()), 20_000, 200)
+      return /\/w\/(w[a-z0-9]+)$/.exec(atHome.url())?.[1]
+    }
+    const siteKey = await startFromSite(marked('Plan a weekend in Porto'))
+    const intoPage = siteKey
+      ? await until(
+          async () =>
+            (await home
+              .frameLocator('.ws-face iframe')
+              .locator('h1')
+              .innerText({ timeout: 1000 })
+              .catch(() => '')) === 'A plan',
+          60_000,
+          500,
+        )
+      : undefined
+    const seated = intoPage ? await until(() => atHome.locator('.ws-seat').first().isVisible(), 20_000, 250) : undefined
+    check(
+      'started from the home’s start box, the agent opens the workspace at its own address, which changes into the page its agent made, with the seat over it',
+      Boolean(siteKey) && Boolean(intoPage) && Boolean(seated) && (await workspaceOf(siteKey))?.face?.slug === `plan-${siteKey.slice(1, 13)}`,
+      `${atHome.url().replace(/#.*/, '')} ${JSON.stringify((await workspaceOf(siteKey ?? ''))?.status)} says: ${(await atHome.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)}`,
+    )
+    // The question its agent asked is answered in the seat, by the answer's own button
+    const siteReopened = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${siteKey}.txt`)
+    await home
+      .locator('.ws-seat')
+      .getByRole('button', { name: 'Open the conversation' })
+      .first()
+      .click()
+      .catch(() => {})
+    const answerButton = atHome.locator('.ws-seat').getByRole('button', { name: 'In May' }).first()
+    const offeredAnswer = await until(() => answerButton.isVisible(), 30_000, 250)
+    if (offeredAnswer) await answerButton.click()
+    const answeredHere = offeredAnswer
+      ? await until(() => existsSync(siteReopened) && readFileSync(siteReopened, 'utf8').includes('"In May" (value "may")'), 60_000, 500)
+      : undefined
+    check(
+      'the question its agent asked is shown in the seat with its own answers, and the one pressed reaches the agent',
+      Boolean(offeredAnswer) && Boolean(answeredHere),
+      `${atHome.url().replace(/#.*/, '')} says: ${(
+        await home
+          .locator('.ws-seat')
+          .first()
+          .innerText()
+          .catch(() => '')
+      )
+        .replace(/\s+/g, ' ')
+        .slice(0, 300)}`,
+    )
+    // And what is typed in the seat reaches it too
+    const typeHere = atHome.locator('.ws-seat').getByLabel('Tell Codex something').first()
+    const canType = await until(() => typeHere.isVisible(), 20_000, 250)
+    if (canType) {
+      await typeHere.fill(marked('Make it shorter'))
+      await typeHere.press('Enter')
+    }
+    const typedHere = canType
+      ? await until(() => existsSync(siteReopened) && readFileSync(siteReopened, 'utf8').includes(marked('Make it shorter')), 60_000, 500)
+      : undefined
+    check(
+      'what the person types in the seat reaches the agent, by reopening its conversation',
+      Boolean(canType) && Boolean(typedHere) && readFileSync(siteReopened, 'utf8').includes('typed this to you in It'),
+      `${atHome.url().replace(/#.*/, '')} connector said: ${connectorW.log.slice(-400)}`,
+    )
+    // A long run started there is stopped there
+    const longFromSite = await startFromSite(marked('Plan it all, and take your time'))
+    const workingThere = longFromSite ? await until(async () => (await workspaceOf(longFromSite))?.status === 'working', 60_000, 500) : undefined
+    await home
+      .locator('.ws-seat')
+      .getByRole('button', { name: 'Open the conversation' })
+      .first()
+      .click()
+      .catch(() => {})
+    const stopButton = atHome.locator('button.ws-stopb, button.ws-stopx').first()
+    const offeredStop = workingThere ? await until(() => stopButton.isVisible(), 20_000, 250) : undefined
+    if (offeredStop) await stopButton.click()
+    const stoppedThere = offeredStop ? await until(async () => (await workspaceOf(longFromSite))?.status === 'stopped', 30_000, 500) : undefined
+    check(
+      'and a long run started from the start box is ended by the Stop the workspace offers, which says it stopped',
+      Boolean(workingThere) && Boolean(offeredStop) && Boolean(stoppedThere),
+      `${JSON.stringify({ working: Boolean(workingThere), offeredStop: Boolean(offeredStop), now: (await workspaceOf(longFromSite ?? ''))?.status })}`,
     )
     await stopped(connectorW)
     await it(W, ['logout']).catch(() => {})
