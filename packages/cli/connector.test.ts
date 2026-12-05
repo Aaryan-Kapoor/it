@@ -8854,7 +8854,8 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     await until(() => calls('workspaces:ended').length > 0, 20_000)
     expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, outcome: 'ok' })
     expect(fs.statSync(folder).isDirectory()).toBe(true)
-    expect(app.read('cwd').trim()).toBe(realpathOf(folder))
+    // By where each really is: macOS keeps its temporary folder behind a link, and a shell names the folder it is in by the link
+    expect(realpathOf(app.read('cwd').trim())).toBe(realpathOf(folder))
     // Said in the log by the workspace's id, and never by the folder
     expect(said.some((line) => line.includes('folder was made'))).toBe(true)
     expect(said.join('\n')).not.toContain(folder)
