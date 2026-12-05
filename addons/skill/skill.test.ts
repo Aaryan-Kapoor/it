@@ -6,10 +6,14 @@ import { JSDOM } from 'jsdom'
 import { describe, expect, onTestFinished, test } from 'vitest'
 import { RUNTIME } from '../../packages/content/src/runtime.generated'
 import {
+  ANSWER,
+  briefClick,
   CHANNEL_VERSION,
   deepMerge,
+  describeClick,
   describeStart,
   LIMITS,
+  MESSAGE,
   QUOTA,
   SEAT,
   SHRINK,
@@ -432,17 +436,30 @@ describe('the agent skill', () => {
     expect(more.workspace).toContain('a question you had open is closed')
   })
 
-  test('says what reaches a workspace’s agent in the words It gives it, and that what is typed reopens it whether or not Auto-wake is on', () => {
-    const protocol = source('../../packages/protocol/src/index.ts')
-    for (const words of [
+  test('says what reaches a workspace’s agent in the words It gives it, files among them, and that what is typed reopens it whether or not Auto-wake is on', () => {
+    // The messages themselves, as the program words them for a typed message, an answer and a start, each with and without files
+    const base = { id: 'a1', artifact: '.wabcdefghijklmnop', title: '', at: 0, workspace: 'wabcdefghijklmnop' }
+    const photo = { name: 'receipt.jpg', type: 'image/jpeg', bytes: 120_000 }
+    const typed = { ...base, name: MESSAGE, payload: { text: 'Make it blue' } }
+    const answered = { ...base, name: ANSWER, payload: { ask: 'q1', question: 'May I write it?', value: 'yes', label: 'Write it' } }
+    const said = [describeClick(typed), briefClick(typed), describeClick(answered), briefClick(answered)]
+    const quoted = [
       '[It] The user typed this to you in It',
       '[It] typed to you in It: ',
       '[It] The user answered the question you asked in It',
       '[It] answered your question in It: ',
-    ]) {
+    ]
+    quoted.forEach((words, i) => {
+      expect(said[i]!.startsWith(words)).toBe(true)
       expect(more.workspace).toContain(`\`${words.trimEnd()}`)
-      expect(protocol).toContain(words)
-    }
+    })
+    // Files that came with what was typed, or with nothing typed, and with a start, are listed, with the command that saves one
+    expect(describeClick({ ...typed, files: [photo] })).toContain('`it save a1 <file>` writes it to a file you can open')
+    expect(describeClick({ ...typed, payload: { text: '' }, files: [photo] }).startsWith('[It] The user sent you a file in It')).toBe(true)
+    const start = describeStart({ prompt: 'p', workspace: 'wabcdefghijklmnop', folder: '/f', app: 'codex', files: [photo], action: 'a1' })
+    expect(start).toContain('`it save a1 <file>`')
+    expect(more.workspace).toContain('`[It] The user sent you')
+    expect(more.workspace).toContain('`it save <action-id> <file>`')
     // What `arrives` says in a workspace, and what the backend does
     expect(more.workspace).toContain('`arrives` in a workspace says `"via": "reopen"`')
     expect(more.waiting).toContain('`"via": "reopen"`')
