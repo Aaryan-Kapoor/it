@@ -639,14 +639,14 @@ export function allowedFor(role: 'owner' | 'screen' | null): Allowed {
 }
 
 /** One item of the seat's menu. */
-export type MenuItem = 'all' | 'show' | 'fullscreen' | 'link' | 'terminal' | 'lock' | 'rename' | 'pin' | 'archive'
+export type MenuItem = 'all' | 'show' | 'fullscreen' | 'link' | 'terminal' | 'lock' | 'rename' | 'pin' | 'archive' | 'unarchive'
 /**
  * The seat's menu for a screen and a workspace. Stop is never in it: it is always in view beside
  * the agent's state while the agent works. One answer has one place: what is in view beside the
  * menu already is not in it as well.
  */
 export function menuFor(
-  w: Pick<Workspace, 'face' | 'harness' | 'via' | 'status'>,
+  w: Pick<Workspace, 'face' | 'harness' | 'via' | 'status'> & { archivedAt?: number | null },
   allowed: Allowed,
   can: { fullscreen: boolean; lock: boolean; screens: number },
   /** What is in view beside the menu already, which it then does not repeat: Go to, and a name that renames when pressed. */
@@ -661,7 +661,8 @@ export function menuFor(
   const edit: MenuItem[] = []
   if (allowed.rename && !inView.title) edit.push('rename')
   if (allowed.pin) edit.push('pin')
-  if (allowed.archive) edit.push('archive')
+  // One that is archived is brought back from where it was put away, as the home's list of them does
+  if (allowed.archive) edit.push(w.archivedAt ? 'unarchive' : 'archive')
   return edit.length ? [top, edit] : [top]
 }
 

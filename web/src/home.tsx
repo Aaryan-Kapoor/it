@@ -59,7 +59,7 @@ import { Rest } from './rest'
 import { planFor, previewChoice, type Slots, slots } from './slots'
 import { StartBox, type StartBoxApi } from './startbox'
 import { TourAsk, useTour } from './welcome'
-import { NOTHING_TO_STOP, pinnedSaid, QUESTION_CLOSED, sayArchived, useRemedies } from './workspace-data'
+import { backSaid, NOTHING_TO_STOP, pinnedSaid, QUESTION_CLOSED, sayArchived, useRemedies } from './workspace-data'
 import { clockOf, failureOf, stepTime } from './workspace-words'
 import './home.css'
 
@@ -663,7 +663,7 @@ function ArchivedPage({ cursor, last, now, onMore }: { cursor: string | null; la
               onClick={() => {
                 setBack((b) => new Set(b).add(w.key))
                 unarchive({ key: w.key }).then(
-                  () => say(`“${w.title}” is back among your workspaces.`),
+                  () => say(backSaid(w.title)),
                   (err) => {
                     setBack((b) => {
                       const n = new Set(b)

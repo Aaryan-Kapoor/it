@@ -27,6 +27,7 @@ import { useSeat } from './seat'
 import { useSession } from './session'
 import {
   type Again,
+  backSaid,
   NOTHING_TO_STOP,
   pinnedSaid,
   QUESTION_CLOSED,
@@ -326,6 +327,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
           sayArchived(w.title, () => controls.unarchive({ key: w.key }))
           navigate('/')
         },
+        (err) => say(refusal(err).message, 'error'),
+      ),
+    onUnarchive: () =>
+      void controls.unarchive({ key: w.key }).then(
+        () => say(backSaid(w.title)),
         (err) => say(refusal(err).message, 'error'),
       ),
     faceId: page?.id ?? null,
@@ -649,7 +655,7 @@ function Forming(p: FormingProps) {
           <TypeBox app={app} onSend={p.onSend} placeholder={placeholder} className="ws-dock-in" focusKey={p.focusDock}>
             {working && p.allowed.stop && (
               <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title="Stop (⌘.)">
-                {I.stop()} <span>{p.stopAsked || w.stopping ? 'Stopping' : 'Stop'}</span>
+                {I.stop()} <span>{p.stopAsked || w.stopping ? 'Stopping…' : 'Stop'}</span>
               </button>
             )}
           </TypeBox>

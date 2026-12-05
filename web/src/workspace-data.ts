@@ -276,7 +276,7 @@ export function sayArchived(title: string, bringBack: () => Promise<unknown>): v
     label: 'Undo',
     run: () =>
       void bringBack().then(
-        () => say(`“${title}” is back among your workspaces.`),
+        () => say(backSaid(title)),
         (err) => say(refusal(err).message, 'error'),
       ),
   })
@@ -287,6 +287,9 @@ export const pinnedSaid = (pinned: boolean): string => (pinned ? 'Pinned to the 
 
 /** What is said when an answer comes after its question was closed, wherever it was answered. */
 export const QUESTION_CLOSED = 'That question is no longer open.'
+
+/** What is said once an archived workspace is brought back, from the home or its own menu. */
+export const backSaid = (title: string): string => `“${title}” is back among your workspaces.`
 
 /** What is said when Stop finds nothing running, wherever it was pressed. */
 export const NOTHING_TO_STOP = 'Nothing was running to stop.'

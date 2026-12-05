@@ -446,7 +446,7 @@ function StateStrip(p: SeatProps & { app: string }) {
         {p.clock && <span className="ws-clock">{p.clock}</span>}
         {p.allowed.stop && (
           <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title="Stop (⌘.)">
-            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping' : 'Stop'}
+            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
         <span className="ws-prog" aria-hidden="true" />
@@ -721,6 +721,8 @@ export interface MenuProps {
   onRename: (title: string) => void
   onRenameAsked: () => void
   onArchive: () => void
+  /** Brings an archived workspace back among the person's workspaces. */
+  onUnarchive: () => void
   onPin: () => void
   /** The page the workspace shows, by its id, which a screen is locked to. */
   faceId: string | null
@@ -937,6 +939,19 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
             }}
           >
             {m.w.pinned ? 'Unpin' : 'Pin to the top'}
+          </Row>
+        )
+      case 'unarchive':
+        return (
+          <Row
+            key={it}
+            icon={I.archive()}
+            onClick={() => {
+              done()
+              m.onUnarchive()
+            }}
+          >
+            Bring back
           </Row>
         )
       case 'archive':
