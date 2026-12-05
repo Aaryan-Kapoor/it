@@ -8,7 +8,9 @@ import { CODEX_MIN_VERSION, WAKE_MODES } from '@it/protocol'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import { harnessEnv, SESSION_MARKS, sessionAsked, WORKSPACE_ID, WORKSPACE_VARS, withoutMarks, workspaceAsked } from './src/lib'
 import {
+  CLAUDE_MODELS,
   claudeSessionFor,
+  codexModelOffer,
   MACHINE_FOLDERS_MOST,
   machineFolders,
   START_FAILURES,
@@ -231,6 +233,90 @@ describe('the command each agent app is started with', () => {
 
   test('an app It has no command to start a conversation of is not started: OpenClaw, T3 Code, and any other name', () => {
     for (const h of ['openclaw', 't3', 'made-up', '']) expect(refused(starting(h, { ...has, text: PROMPT })).failure, h).toBe('unsupported')
+  })
+})
+
+describe('the model and the effort a start chose', () => {
+  const argvOf = (harness: string, more: Record<string, unknown> = {}) =>
+    started(starting(harness, { ...has, text: PROMPT, version: '9.9.9', ...more })).argv
+
+  test('Claude Code is given the model and the effort chosen before the tools it allows, and neither where none was chosen', () => {
+    const argv = argvOf('claude-code', { model: 'opus', effort: 'xhigh' })
+    expect(argv.slice(argv.indexOf('--model'), argv.indexOf('--model') + 4)).toEqual(['--model', 'opus', '--effort', 'xhigh'])
+    expect(argv.indexOf('--effort')).toBeLessThan(argv.indexOf('--allowedTools'))
+    expect(argvOf('claude-code', { model: 'sonnet' })).not.toContain('--effort')
+    expect(argvOf('claude-code', { effort: 'low' })).not.toContain('--model')
+    const plain = argvOf('claude-code')
+    expect(plain).not.toContain('--model')
+    expect(plain).not.toContain('--effort')
+  })
+
+  test('Codex is given the model with `-m` and the effort as its setting, before the input, and neither where none was chosen', () => {
+    const argv = argvOf('codex', { model: 'gpt-6.2-sol', effort: 'high' })
+    expect(argv.slice(argv.indexOf('-m'), argv.indexOf('-m') + 2)).toEqual(['-m', 'gpt-6.2-sol'])
+    expect(argv[argv.indexOf('model_reasoning_effort="high"') - 1]).toBe('-c')
+    expect(argv.at(-1)).toBe('-')
+    const plain = argvOf('codex')
+    expect(plain).not.toContain('-m')
+    expect(plain.join(' ')).not.toContain('model_reasoning_effort')
+  })
+
+  test('a model or an effort that could be read as more than one word, or as a switch, starts nothing, and the apps that choose none are given neither', () => {
+    for (const h of ['claude-code', 'codex']) {
+      expect(refused(starting(h, { ...has, text: PROMPT, model: '--dangerously-skip-permissions' })).failure, h).toBe('invalid')
+      expect(refused(starting(h, { ...has, text: PROMPT, effort: 'high max' })).failure, h).toBe('invalid')
+    }
+    for (const h of ['pi', 'opencode', 'hermes']) expect(argvOf(h, { model: 'opus', effort: 'high' }).join(' '), h).not.toMatch(/opus|high/)
+  })
+
+  test('Claude Code offers the aliases and the efforts its own command takes', () => {
+    expect(CLAUDE_MODELS.models.map((m) => m.id)).toEqual(['fable', 'opus', 'sonnet', 'haiku'])
+    expect(CLAUDE_MODELS.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+  })
+
+  describe('Codex offers the models its own list on this machine names', () => {
+    let dir: string
+    beforeEach(() => {
+      dir = mkdtempSync(path.join(os.tmpdir(), 'it-codex-models-'))
+    })
+    afterEach(() => rmSync(dir, { recursive: true, force: true }))
+    const levels = (...e: string[]) => e.map((effort) => ({ effort, description: `${effort} words` }))
+
+    test('those it lists, in its order, each with the efforts it takes, and every effort any of them takes', () => {
+      const file = path.join(dir, 'models_cache.json')
+      writeFileSync(
+        file,
+        JSON.stringify({
+          fetched_at: '2026-12-05T00:00:00Z',
+          models: [
+            { slug: 'gpt-6-luna', display_name: 'GPT-6-Luna', visibility: 'list', priority: 8, supported_reasoning_levels: levels('low', 'medium', 'high') },
+            { slug: 'gpt-6.2-sol', display_name: 'GPT-6.2-Sol', visibility: 'list', priority: 1, supported_reasoning_levels: levels('low', 'high', 'ultra') },
+            { slug: 'codex-auto-review', display_name: 'Codex Auto Review', visibility: 'hide', priority: 2, supported_reasoning_levels: levels('low') },
+            { slug: '--bad', display_name: 'Bad', visibility: 'list', priority: 3 },
+            { slug: 'gpt-plain', visibility: 'list', priority: 9 },
+          ],
+        }),
+      )
+      expect(codexModelOffer(file)).toEqual({
+        models: [
+          { id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['low', 'high', 'ultra'] },
+          { id: 'gpt-6-luna', label: 'GPT-6-Luna', efforts: ['low', 'medium', 'high'] },
+          { id: 'gpt-plain', label: 'gpt-plain' },
+        ],
+        efforts: ['low', 'high', 'ultra', 'medium'],
+      })
+    })
+
+    test('nothing where the list is missing, cannot be read, or names no model, and nothing is thrown', () => {
+      const file = path.join(dir, 'models_cache.json')
+      expect(codexModelOffer(file)).toBeUndefined()
+      for (const text of ['{ not json', '[]', 'null', '{"models": "many"}', '{"models": []}', '{"models": [{"slug": "x", "visibility": "hide"}]}']) {
+        writeFileSync(file, text)
+        expect(codexModelOffer(file), text).toBeUndefined()
+      }
+      mkdirSync(path.join(dir, 'a-folder'))
+      expect(codexModelOffer(path.join(dir, 'a-folder'))).toBeUndefined()
+    })
   })
 })
 

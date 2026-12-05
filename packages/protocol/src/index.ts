@@ -332,6 +332,9 @@ export const LIMITS = {
   folderPath: 1024,
   /** How many folders a machine's report of where its conversations ran may name. */
   machineFolders: 40,
+  /** How many models a machine may offer for one way of starting, and how many efforts. */
+  startModels: 40,
+  startEfforts: 10,
   /** How many of the lines a workspace's agent gave of what it is doing are kept, the newest. */
   workspaceDoings: 5,
   /** A question a workspace's agent asks with `it ask`, in characters. */
@@ -814,6 +817,84 @@ export function startModes(harness: string): readonly WakeModeChoice[] {
 /** The mode a start runs in where none was named: the app's default, or null for an app that has no choice. */
 export const startModeOf = (harness: string, mode?: string | null): string | null => mode ?? WAKE_MODES[harness as Harness]?.default ?? null
 
+/**
+ * A model a start may choose, as a machine offers it: `id` is what the app's own command takes,
+ * and `label` what a person reads. `efforts` are those this model takes, where they are fewer
+ * than the efforts of its way of starting, as with some of Codex's models.
+ */
+export interface StartModel {
+  id: string
+  label: string
+  efforts?: string[]
+}
+/** What one way of starting offers: its models, and the app's own words for its levels of effort. */
+export interface StartModelOffer {
+  models: StartModel[]
+  efforts: string[]
+}
+/**
+ * What a machine offers to choose for a start, by the route of each way of starting
+ * (`startRoute`). A route with no entry offers no choice, and a start of it is made with the
+ * app's own default model and effort. Only Claude Code and Codex offer one, by their own command
+ * and as threads of T3 Code.
+ */
+export type StartModels = Record<string, StartModelOffer>
+/** The apps a start may choose the model and the effort of. */
+export const MODEL_CHOOSERS: readonly Harness[] = ['claude-code', 'codex']
+/**
+ * What a model's id and an effort may be: a word of letters, digits and `. _ : / -`, as each
+ * app's own names are, so that one is never read as more than one word, or as a switch, on the
+ * app's command line.
+ */
+export const START_CHOICE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/
+/** Whether a route is one that may offer a choice of model. */
+const choosesModel = (route: string): boolean => {
+  const [via, harness] = route.includes(':') ? route.split(':', 2) : [undefined, route]
+  return (MODEL_CHOOSERS as readonly string[]).includes(harness ?? '') && startHow(harness ?? '', via) !== null
+}
+/** The words of a list that are a choice It takes, each once, in their order, and no more than `most`. */
+const choices = (said: unknown, most: number): string[] =>
+  Array.isArray(said) ? [...new Set(said.filter((e): e is string => typeof e === 'string' && START_CHOICE.test(e)))].slice(0, most) : []
+/**
+ * What a machine offers, as It keeps it: only routes that may offer a choice, models whose id is a
+ * choice It takes, each once, with a label of at most eighty characters, and no more of either
+ * than `LIMITS` says. A route left with no model and no effort is left out.
+ */
+export function startModelsOf(said: unknown): StartModels {
+  const out: StartModels = {}
+  if (!said || typeof said !== 'object' || Array.isArray(said)) return out
+  for (const [route, offer] of Object.entries(said as Record<string, unknown>)) {
+    if (!choosesModel(route) || !offer || typeof offer !== 'object') continue
+    const o = offer as { models?: unknown; efforts?: unknown }
+    const seen = new Set<string>()
+    const models: StartModel[] = []
+    for (const m of Array.isArray(o.models) ? o.models : []) {
+      const { id, label, efforts } = (m ?? {}) as { id?: unknown; label?: unknown; efforts?: unknown }
+      if (typeof id !== 'string' || !START_CHOICE.test(id) || seen.has(id) || models.length >= LIMITS.startModels) continue
+      seen.add(id)
+      const named = typeof label === 'string' ? label.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
+      models.push({ id, label: named || id, ...(efforts !== undefined ? { efforts: choices(efforts, LIMITS.startEfforts) } : {}) })
+    }
+    const efforts = choices(o.efforts, LIMITS.startEfforts)
+    if (models.length || efforts.length) out[route] = { models, efforts }
+  }
+  return out
+}
+/**
+ * Whether a start of this route may choose this model and this effort, as the machine offers
+ * them: each absent, or one the route offers, and an effort among the model's own where the model
+ * names its own.
+ */
+export function startChoiceOffered(offers: StartModels | null | undefined, route: string, model?: string, effort?: string): boolean {
+  if (model === undefined && effort === undefined) return true
+  const offer = offers?.[route]
+  if (!offer) return false
+  const chosen = model === undefined ? undefined : offer.models.find((m) => m.id === model)
+  if (model !== undefined && !chosen) return false
+  if (effort === undefined) return true
+  return offer.efforts.includes(effort) && (chosen?.efforts === undefined || chosen.efforts.includes(effort))
+}
+
 /** What a start carries, as JSON text in its action: everything the machine needs to begin it. */
 export interface StartPayload {
   /** The workspace's id, which the started app is given as `IT_WORKSPACE`. */
@@ -824,6 +905,10 @@ export interface StartPayload {
   folder: string
   /** One of `startModes(harness)`, or absent for the app's default. */
   mode?: string
+  /** The model chosen, as the app's command takes it (`START_CHOICE`), or absent for the app's own default. */
+  model?: string
+  /** The effort chosen, in the app's own word for it, or absent for the app's own default. */
+  effort?: string
   /** What the person typed. */
   prompt: string
 }
@@ -831,16 +916,22 @@ export interface StartPayload {
 export function startPayloadOf(payload: unknown): StartPayload | null {
   const p = (typeof payload === 'string' ? parseJson(payload) : payload) as Record<string, unknown> | null
   if (!p || typeof p !== 'object') return null
-  const { workspace, harness, via, folder, mode, prompt } = p
+  const { workspace, harness, via, folder, mode, model, effort, prompt } = p
   if (!isWorkspaceId(workspace) || typeof harness !== 'string' || typeof folder !== 'string' || typeof prompt !== 'string') return null
   if (startHow(harness, typeof via === 'string' ? via : null) === null || (via !== undefined && typeof via !== 'string')) return null
   if (mode !== undefined && (typeof mode !== 'string' || !startModes(harness).some((c) => c.id === mode))) return null
+  // A model or an effort only for an app that takes one, and only of a shape that is one word on its command line
+  for (const choice of [model, effort])
+    if (choice !== undefined && (typeof choice !== 'string' || !START_CHOICE.test(choice) || !(MODEL_CHOOSERS as readonly string[]).includes(harness)))
+      return null
   return {
     workspace,
     harness: harness as Harness,
     ...(typeof via === 'string' ? { via: via as StartVia } : {}),
     folder,
     ...(typeof mode === 'string' ? { mode } : {}),
+    ...(typeof model === 'string' ? { model } : {}),
+    ...(typeof effort === 'string' ? { effort } : {}),
     prompt,
   }
 }

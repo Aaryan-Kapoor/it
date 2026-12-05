@@ -5,9 +5,10 @@
 // `wake.ts`), with a limit of its own (`STARTED_LIMITS`). It is also where a machine's folders
 // are listed for the site to offer.
 import { createHash } from 'node:crypto'
-import { mkdirSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, statSync } from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
-import { type Harness, LIMITS, newer, STARTS, WAKE_MODES } from '@it/protocol'
+import { type Harness, LIMITS, newer, START_CHOICE, STARTS, type StartModelOffer, startModelsOf, WAKE_MODES } from '@it/protocol'
 import { readJson, WORKSPACE_ID, WORKSPACE_VARS } from './lib'
 import { conversationsFile } from './publish'
 import { KNOWN } from './setup'
@@ -30,6 +31,52 @@ export const MACHINE_FOLDERS_MOST = LIMITS.machineFolders
  * and Codex itself, when It asks it to launch a thread (`t3Launch` in `t3.ts`).
  */
 export const STARTED_BY_COMMAND: readonly Harness[] = (Object.keys(STARTS) as Harness[]).filter((h) => STARTS[h] === 'command')
+
+/**
+ * What a start of Claude Code may choose: the aliases its command takes for the latest model of
+ * each family, and its levels of effort, as `claude --help` gives them.
+ */
+export const CLAUDE_MODELS: StartModelOffer = {
+  models: [
+    { id: 'fable', label: 'Fable' },
+    { id: 'opus', label: 'Opus' },
+    { id: 'sonnet', label: 'Sonnet' },
+    { id: 'haiku', label: 'Haiku' },
+  ],
+  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
+}
+
+/** Where Codex keeps the list of the models it can use on this machine, with the efforts each takes. */
+export const codexModelsFile = (): string => path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'models_cache.json')
+
+/**
+ * What a start of Codex may choose: the models Codex's own list on this machine shows in its
+ * picker, in its order, each with the efforts it takes, and every effort any of them takes.
+ * Nothing where the list is missing, cannot be read, or names no model It takes: It never guesses
+ * a model's name.
+ */
+export function codexModelOffer(file: string = codexModelsFile()): StartModelOffer | undefined {
+  let said: unknown
+  try {
+    said = JSON.parse(readFileSync(file, 'utf8'))
+  } catch {
+    return undefined
+  }
+  const listed = (said as { models?: unknown } | null)?.models
+  if (!Array.isArray(listed)) return undefined
+  const shown = (listed as Record<string, unknown>[])
+    .filter((m) => m && typeof m === 'object' && (m.visibility === undefined || m.visibility === 'list'))
+    .map((m, i) => ({ m, at: typeof m.priority === 'number' ? m.priority : Number.MAX_SAFE_INTEGER, i }))
+    .sort((a, b) => a.at - b.at || a.i - b.i)
+    .map(({ m }) => {
+      const levels = Array.isArray(m.supported_reasoning_levels)
+        ? (m.supported_reasoning_levels as unknown[]).map((l) => (l as { effort?: unknown } | null)?.effort)
+        : undefined
+      return { id: m.slug, label: typeof m.display_name === 'string' ? m.display_name : m.slug, ...(levels ? { efforts: levels } : {}) }
+    })
+  const efforts = shown.flatMap((m) => (m.efforts ?? []) as unknown[])
+  return startModelsOf({ codex: { models: shown, efforts } }).codex
+}
 
 /**
  * Why a workspace's agent app could not be started, as a code the backend keeps and the site
@@ -177,6 +224,10 @@ export function makeFolder(folder: string): { made: boolean } | { code: string }
  * - Pi: `pi --print`. OpenCode: `opencode run`. Hermes: `hermes chat --query-file -`. Each as it
  *   is in a window, with whatever its own settings allow. They have no modes It chooses.
  *
+ * Where the person chose a model or an effort for a start of Claude Code or Codex, the app's
+ * command is given it (Claude Code's `--model` and `--effort`, Codex's `-m` and its
+ * `model_reasoning_effort` setting), and otherwise neither, so that the app uses its own default.
+ *
  * The command is run in the folder (`carryOn` gives it as the working folder and as `PWD`), which
  * must be a whole path to a folder that is there. Every app but Claude Code chooses the new
  * conversation's id itself, and It learns it when the agent's first `it` command binds the
@@ -202,6 +253,9 @@ export function starting(
     platform?: NodeJS.Platform
     /** The mode chosen for this app's reopened conversations on this machine, as `wakeModeFor` gives it. */
     wakeMode?: string
+    /** For Claude Code and Codex: the model and the effort chosen for this start, as the app's command takes them, or none for the app's own default. */
+    model?: string | null
+    effort?: string | null
     /** For Claude Code: the modes it lately started in another mode when asked for (see `claudeReopening`). */
     refused?: ReadonlySet<string>
     /** For Claude Code: whether it would refuse Bypass Permissions here, as run by root (`claudeRefusesRoot`). */
@@ -221,6 +275,8 @@ export function starting(
     return { failure: 'invalid', why: 'the folder is not named by a whole path It takes' }
   if (!(how.isFolder ?? folderThere)(how.folder)) return { failure: 'folder_gone', why: 'the folder is not on this machine' }
   if (how.text.length > START_PROMPT_MOST + START_NOTE_MOST) return { failure: 'too_long', why: 'what the agent was to be asked is longer than It gives one' }
+  if ([how.model, how.effort].some((c) => c != null && !START_CHOICE.test(c)))
+    return { failure: 'invalid', why: 'the model or the effort chosen is not one word an app’s command takes' }
   const min = KNOWN[harness as keyof typeof KNOWN]?.min
   if (min && how.version && newer(min, how.version))
     return { failure: 'too_old', why: `${app} ${how.version} is older than ${min}, the oldest It starts, so update ${app} on this machine` }
@@ -243,7 +299,18 @@ export function starting(
     // A new conversation has no mode of its own, so the conversation's own is the app's default
     const { mode, note } = claudeReopening(chosen ?? undefined, null, { refused: how.refused, root: how.root })
     return {
-      argv: [...claude, '--print', '--session-id', session, '--permission-mode', mode, '--allowedTools', ...it],
+      argv: [
+        ...claude,
+        '--print',
+        '--session-id',
+        session,
+        '--permission-mode',
+        mode,
+        ...(how.model ? ['--model', how.model] : []),
+        ...(how.effort ? ['--effort', how.effort] : []),
+        '--allowedTools',
+        ...it,
+      ],
       input: after(startedClaudeNote(mode)),
       app,
       mode,
@@ -270,7 +337,16 @@ export function starting(
     const reviewed = mode === 'approve-for-me'
     const notes = [reviewed ? STARTED_CODEX_REVIEWED : startedCodexNote(mode), platform === 'win32' ? WOKEN_POWERSHELL : null].filter(Boolean).join('\n\n')
     return {
-      argv: [...codex, 'exec', '--skip-git-repo-check', ...sandbox, ...(reviewed ? CODEX_REVIEWED : CODEX_NOT_REVIEWED), '-'],
+      argv: [
+        ...codex,
+        'exec',
+        '--skip-git-repo-check',
+        ...sandbox,
+        ...(reviewed ? CODEX_REVIEWED : CODEX_NOT_REVIEWED),
+        ...(how.model ? ['-m', how.model] : []),
+        ...(how.effort ? ['-c', `model_reasoning_effort=${JSON.stringify(how.effort)}`] : []),
+        '-',
+      ],
       input: after(notes || null),
       app,
       mode,
