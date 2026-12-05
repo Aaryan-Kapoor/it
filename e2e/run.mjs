@@ -5937,8 +5937,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const pairedAgainFrom = Date.now()
   await pairAsOwner(page)
   nowPairedOrClosed(one)
-  // The bar over the pages names the display this browser is
-  await page.goto(`${APP}/pages`)
+  // The bar over the pages names the display this browser is. It is gone to as a person goes, by
+  // the home's link and with no load of the page, since a load would name the old session again
+  await page.locator('.hm-nav a', { hasText: 'Pages' }).click()
   check(
     'a browser that signed out is paired again with a new address from `it site`, and is the display it was',
     (await sessionOf(page)).role === 'owner' &&
