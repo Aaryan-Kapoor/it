@@ -849,10 +849,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const wakes = (harness: string, at: number) => wakesOn(process.platform, true) && mayWake(wakesNow, harness, at)
   /**
    * Whether a click may reopen its conversation: where Auto-wake is on for its app, or where it is
-   * what the person typed to a workspace begun on this machine, whose conversation is reopened for
-   * that whether or not Auto-wake is on, since they started it from It and are typing to it there.
+   * what the person typed to a workspace begun on this machine, or did on one of its pages, whose
+   * conversation is reopened for that whether or not Auto-wake is on, since they started it from
+   * It and are working in it there.
    */
-  const reopenable = (c: Offered) => (c.workspace !== undefined ? wakesOn(process.platform, true) : wakes(c.session?.harness ?? '', c.at))
+  const reopenable = (c: Offered) =>
+    c.workspace !== undefined || c.inWorkspace !== undefined ? wakesOn(process.platform, true) : wakes(c.session?.harness ?? '', c.at)
 
   const sessions = new Map<string, { seen: number; busy: boolean; busyAt: number; begunAt?: number }>()
   // A conversation that was cleared carries on under a new id; its pages follow it

@@ -9040,6 +9040,38 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     await until(() => stand.t3.stops.length > 0)
     expect(stand.t3.stops[0]!.thread).toBe('thread-launched')
   }, 30_000)
+
+  test('what the person did on a page of a workspace reopens its conversation where Auto-wake is off, and what the page sent by itself does not', async () => {
+    const app = standInApp('codex', 1)
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    await start('socket', { wanted: ['codex'] }, () => noteConversation({ harness: 'codex', id: 'thread-5' }, folder))
+    stand.closed.add('thread-5')
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    const pressed = (id: string, attended: boolean, inWorkspace?: string) => ({
+      id,
+      artifact: 'garden-plan',
+      title: 'Garden plan',
+      name: 'pick-bed',
+      payload: '{"bed":2}',
+      at: Date.now() - 1000,
+      attended,
+      session: { harness: 'codex', id: 'thread-5' },
+      version: 1,
+      ...(inWorkspace ? { inWorkspace } : {}),
+    })
+    // Sent by the page itself, with no sign of anyone at it, and Auto-wake off: it waits
+    offer(pressed('by-itself-5', false))
+    await pause(1500)
+    expect(app.started()).toBe(false)
+    // Done by the person on the workspace's page: its conversation is reopened, in the words for a page's action
+    offer(pressed('pressed-5', true, KEY))
+    await until(() => app.read('given').length > 0, 20_000)
+    expect(app.read('args')).toContain('thread-5')
+    expect(app.read('given')).toContain('pick-bed')
+    expect(app.read('given')).not.toContain('typed this to you in It')
+    expect(app.read('given')).not.toContain(KEY)
+  }, 40_000)
 })
 
 /** A folder as the system names it, through any link on the way, as a program run in it finds itself. */

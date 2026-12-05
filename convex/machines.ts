@@ -355,20 +355,27 @@ export const runBegan = mutation({
     // and is told to the machine as this run's own.
     // A click that is no longer there, or whose page is not, is not there to be reopened for
     // either: its page was deleted meanwhile, and what the stop said of it went with it.
+    const carried: Doc<'actions'>[] = []
     for (const id of ids ?? []) {
       const actionId = ctx.db.normalizeId('actions', id)
       const x = actionId ? await ctx.db.get(actionId) : null
       if (!x || x.userId !== machine.userId || !(await ctx.db.get(x.artifactId))) return { stopped: true }
       if (x.route === 'stopped' || (await stoppedSince(ctx, x))) return { stopped: true }
+      carried.push(x)
     }
     // A conversation that a workspace begun on this machine runs in is reopened for what is sent
-    // to it whether or not Auto-wake is on, since the person started it from It and types to it
+    // to it whether or not Auto-wake is on, since the person started it from It and works in it
     // there, and in the mode it was started in
     const workspace = wakesOn(machine.system, machine.reopens) ? await workspaceOf(ctx, machine._id, s.harness, s.id) : null
     // And reopening may have been switched off for this app since the machine last heard: it
     // is asked here, where it is kept, and not only of what the machine remembers of it. (A
     // connector that names no clicks is one from before this was asked, and is taken at its word)
-    if (!workspace && ids !== undefined && !(wakesOn(machine.system, machine.reopens) && (machine.wakes ?? []).some((w) => w.harness === s.harness)))
+    const wakeOn = wakesOn(machine.system, machine.reopens) && (machine.wakes ?? []).some((w) => w.harness === s.harness)
+    if (!workspace && ids !== undefined && !wakeOn) return { stopped: false, off: true }
+    // Without Auto-wake, a workspace's conversation is reopened only for what the person sent it:
+    // what they typed to it or answered there, or did on one of its pages (`offeredUnder`). What a
+    // page of it sent with no sign of anyone at it waits for Auto-wake, as on any page
+    if (workspace && ids !== undefined && !wakeOn && !carried.some((x) => x.workspaceId === workspace._id && x.attended === true))
       return { stopped: false, off: true }
     if (workspace) {
       const mode = startModeOf(s.harness, workspace.mode)

@@ -507,6 +507,21 @@ async function makeRoom(ctx: MutationCtx, userId: Id<'users'>): Promise<void> {
   log('workspace.removed', { userId, workspaceId: oldest._id, why: 'room' })
 }
 
+/**
+ * Has what waits on each page of a conversation on a machine offered again under the workspace
+ * the conversation now belongs to, or under none (`readdress`), as where a workspace is bound to
+ * it or goes. A workspace's own record is not among them.
+ */
+async function readdressPages(ctx: MutationCtx, userId: Id<'users'>, machineId: Id<'machines'>, harness: string, conversation: string): Promise<void> {
+  const pages = await ctx.db
+    .query('artifacts')
+    .withIndex('by_user_conversation', (q) => q.eq('userId', userId).eq('session.harness', harness).eq('session.id', conversation))
+    .take(QUOTA.artifacts)
+  for (const p of pages)
+    if (p.machineId === machineId && p.workspace === undefined && (p.waiting ?? 0) > 0)
+      await ctx.scheduler.runAfter(0, internal.actions.readdress, { artifactId: p._id })
+}
+
 /** Removes a workspace and everything of its own: its record of actions with what hangs off it, what its agent said, and its messages, the rest of them a batch at a time. */
 async function removeWorkspace(ctx: MutationCtx, ws: Doc<'workspaces'>): Promise<void> {
   const page = await ctx.db.get(ws.page)
@@ -529,6 +544,8 @@ async function removeWorkspace(ctx: MutationCtx, ws: Doc<'workspaces'>): Promise
   await forgetCounts(ctx, ws._id)
   await ctx.db.delete(ws._id)
   await ctx.scheduler.runAfter(0, internal.workspaces.forgetMessages, { workspaceId: ws._id })
+  // Its conversation is no workspace's any more, and what waits on its pages waits as on any page
+  if (ws.conversation !== undefined) await readdressPages(ctx, ws.userId, ws.machineId, ws.harness, ws.conversation)
 }
 
 /** A workspace whose start waited for files that will never arrive now, which goes with everything of its own. Nobody had seen it. */
@@ -915,7 +932,7 @@ export const stop = mutation({
     // A thread of T3 Code is no run of It's, and It cannot tell whether it is at work: once T3 Code
     // has launched it, a stop is always put to it, through the stops its machine is told of
     const inThread = ws.via === 't3' && begun && ws.ended !== undefined && ws.ended.outcome !== 'failed'
-    if (begun && !run && !inThread && !(turn && turn.endedAt === null) && !page.waiting) return { stopping: false }
+    if (begun && !run && !inThread && !(turn && turn.endedAt === null) && !page.waiting && !(await pagesWait(ctx, ws))) return { stopping: false }
     const now = Date.now()
     if (start && !begun) await dropStopped(ctx, start)
     await ctx.db.patch(ws._id, { stoppedAt: now, updatedAt: now })
@@ -943,6 +960,16 @@ export const stop = mutation({
     return { stopping: true }
   },
 })
+
+/** Whether anything waits on a page of a workspace's conversation, which would reopen it as what is typed to it does. */
+async function pagesWait(ctx: QueryCtx, ws: Doc<'workspaces'>): Promise<boolean> {
+  if (ws.conversation === undefined) return false
+  const pages = await ctx.db
+    .query('artifacts')
+    .withIndex('by_user_conversation', (q) => q.eq('userId', ws.userId).eq('session.harness', ws.harness).eq('session.id', ws.conversation))
+    .take(QUOTA.artifacts)
+  return pages.some((p) => p.machineId === ws.machineId && p.workspace === undefined && (p.waiting ?? 0) > 0)
+}
 
 /** Drops one batch of what waits on a workspace's own record from before a stop, and asks for the next. Answers how many it dropped. */
 async function dropOwnWaiting(ctx: MutationCtx, page: Id<'artifacts'>, at: number): Promise<number> {
@@ -1073,6 +1100,9 @@ export const bind = mutation({
     // Its own record is the conversation's, as a page that changes hands is, and what waits there goes with it
     await ctx.db.patch(ws.page, { session: { harness, id: conversation }, agent: harness })
     await ctx.scheduler.runAfter(0, internal.actions.readdress, { artifactId: ws.page })
+    // And what the person did on a page the conversation made before It knew it, as a thread of T3
+    // Code may, is offered under the workspace from now on
+    await readdressPages(ctx, ws.userId, machine._id, harness, conversation)
     log('workspace.bound', { userId: user._id, machineId: machine._id, workspaceId: ws._id, harness })
     return { bound: true, already: false }
   },
