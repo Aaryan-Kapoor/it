@@ -662,6 +662,13 @@ export default defineSchema({
     face: v.optional(v.id('artifacts')),
     /** The display it was started from. */
     startedOn: v.optional(v.id('displays')),
+    /**
+     * Set while its start waits for the files the person sent with it: what they asked, and the
+     * files' record (`attachments`). A workspace so held is nobody's to see, type to or begin
+     * until its start is recorded, which takes the files once they have all arrived, and is
+     * removed with its files where they never do.
+     */
+    held: v.optional(v.object({ attachment: v.id('attachments'), prompt: v.string() })),
     createdAt: v.number(),
     /** When something the person or its machine did last changed it, beside what its agent says (`workspaceNow`). */
     updatedAt: v.number(),
@@ -718,6 +725,8 @@ export default defineSchema({
     actionId: v.optional(v.id('actions')),
     /** Where it is the person's answer to a question its agent asked: which question, in its words, and the value of the answer chosen. Its text is the answer's words. */
     answers: v.optional(v.object({ ask: v.string(), question: v.string(), value: v.string() })),
+    /** The files the person sent with it, as its action carries them: each file's name, kind and size, in the order they are numbered from 1. */
+    files: v.optional(v.array(v.object({ name: v.string(), type: v.string(), size: v.number() }))),
   })
     .index('by_workspace', ['workspaceId', 'at'])
     .index('by_user', ['userId']),

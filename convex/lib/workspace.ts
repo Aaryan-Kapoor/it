@@ -52,3 +52,11 @@ export async function workspaceOfPage(ctx: QueryCtx, page: Doc<'artifacts'>): Pr
   if (!page.machineId || !page.session) return null
   return (await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id))?.key ?? null
 }
+
+/** A workspace of the person's by its id, whatever it stands at, or nothing. */
+export async function workspaceByKey(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<Doc<'workspaces'> | null> {
+  return ctx.db
+    .query('workspaces')
+    .withIndex('by_user_key', (q) => q.eq('userId', userId).eq('key', key))
+    .unique()
+}

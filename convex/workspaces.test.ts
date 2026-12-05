@@ -1359,3 +1359,269 @@ describe('the screens a workspace can be sent to', () => {
     expect(await code(f.owner.mutation(api.displays.showOn, { displayId: tv, slug: 'dinners' }))).toBe('unavailable')
   })
 })
+
+describe('files sent with a start and with what is typed to a workspace', () => {
+  const PHOTO = { name: 'bed-sketch.jpg', type: 'image/jpeg', size: 402_311, sha256: 'a'.repeat(64) }
+  const SHEET = { name: 'seeds.csv', type: 'text/csv', size: 120, sha256: 'b'.repeat(64) }
+  /** Stands in for the content service: whether it holds the files that are asked about, and what it was asked. */
+  let content: { calls: { op: string; body: any }[]; holds: boolean }
+  beforeEach(() => {
+    content = { calls: [], holds: false }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const op = String(url).split('/control/')[1] ?? ''
+        content.calls.push({ op, body: init?.body ? JSON.parse(String(init.body)) : null })
+        if (op === 'verify') return new Response(JSON.stringify({ ok: content.holds, missing: content.holds ? [] : ['1', '2'] }))
+        if (op === 'delete') return new Response(JSON.stringify({ removed: 1, more: false }))
+        if (op === 'revoke') return new Response(JSON.stringify({ epoch: 1 }))
+        return new Response(JSON.stringify({ ok: true }))
+      }),
+    )
+  })
+  const asClick = (c: { payload: string } & Record<string, unknown>) => ({ ...c, payload: JSON.parse(c.payload) }) as unknown as Click
+  const counts = (f: F) =>
+    f.t.run(async (ctx) => ({
+      workspaces: (await ctx.db.query('workspaces').collect()).length,
+      artifacts: (await ctx.db.query('artifacts').collect()).length,
+      attachments: (await ctx.db.query('attachments').collect()).length,
+      fileBytes: (await ctx.db.query('tallies').collect())[0]?.fileBytes ?? 0,
+    }))
+  /** Everything the site does to start a workspace with files: the start, the files taken and uploaded, and the start again with them. */
+  async function startWith(f: F, files = [PHOTO, SHEET], clientId = 'start-files-0001', over: Record<string, unknown> = {}) {
+    const held = await f.start({ clientId, files, ...over })
+    expect(held.attachment).toBeDefined()
+    const taken = await f.owner.action(api.files.prepare, { workspace: held.key, clientActionId: clientId, files })
+    content.holds = true
+    expect(await f.owner.action(api.files.prepare, { workspace: held.key, clientActionId: clientId, files })).toEqual({ id: held.attachment, stored: true })
+    content.holds = false
+    const started = await f.start({ clientId, files, attachment: held.attachment, ...over })
+    return { key: held.key, attachment: held.attachment!, taken, started }
+  }
+
+  test('a start carries them to its agent as a page’s action does, and is made only once they have all arrived', async () => {
+    const f = await fixture()
+    const clientId = 'start-files-0001'
+    const held = await f.start({ clientId, files: [PHOTO, SHEET], harness: 'codex' })
+    const key = held.key
+    // Asked again, as after a lost answer, it is the same start, still waiting for its files
+    expect(await f.start({ clientId, files: [PHOTO, SHEET], harness: 'codex' })).toEqual(held)
+    // Nobody sees it, sends it anything or begins it until its files are here
+    expect(await f.owner.query(api.workspaces.list, {})).toEqual([])
+    expect(await code(f.owner.query(api.workspaces.get, { key }))).toBe('not_found')
+    expect(await code(f.message(key, 'Hello', 'typed-too-soon'))).toBe('not_found')
+    expect((await f.inbox()).clicks).toEqual([])
+    expect(await code(f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-1' }))).toBe('not_found')
+    expect((await f.owner.mutation(api.account.exportStart, {})).workspaces).toEqual([])
+    // Its files are taken as a page's click's are: declared into a folder of their own on the workspace's own record, under the start's id
+    const taken = await f.owner.action(api.files.prepare, { workspace: key, clientActionId: clientId, files: [PHOTO, SHEET] })
+    const page = await f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect())[0]!.page)
+    expect(taken).toMatchObject({ id: held.attachment, stored: false, missing: [1, 2] })
+    expect(content.calls.filter((c) => c.op === 'stage').at(-1)!.body.prefix).toBe(`u/${f.ids.user}/${page}/f${held.attachment}/`)
+    // Not before they have all arrived
+    expect(await code(f.start({ clientId, files: [PHOTO, SHEET], harness: 'codex', attachment: held.attachment }))).toBe('unavailable')
+    // Nor with files that are not these
+    const other = await f.t.run((ctx) =>
+      ctx.db.insert('attachments', {
+        userId: f.ids.user,
+        artifactId: page,
+        clientActionId: 'another-click-01',
+        files: [],
+        bytes: 0,
+        stored: true,
+        createdAt: 1,
+      }),
+    )
+    expect(await code(f.start({ clientId, harness: 'codex', attachment: other }))).toBe('invalid')
+    expect(await code(f.start({ clientId: 'start-never-held', harness: 'codex', attachment: held.attachment }))).toBe('invalid')
+    content.holds = true
+    expect(await f.owner.action(api.files.prepare, { workspace: key, clientActionId: clientId, files: [PHOTO, SHEET] })).toEqual({
+      id: held.attachment,
+      stored: true,
+    })
+    expect(await f.start({ clientId, harness: 'codex', attachment: held.attachment })).toEqual({ key })
+    // And then it is as any start, and the same start however often it is sent
+    expect(await f.start({ clientId, harness: 'codex', attachment: held.attachment })).toEqual({ key })
+    expect(await f.start({ clientId, harness: 'codex' })).toEqual({ key })
+    expect((await f.owner.query(api.workspaces.list, {})).map((w) => [w.key, w.status])).toEqual([[key, 'waiting']])
+    const files = [
+      { name: 'bed-sketch.jpg', type: 'image/jpeg', bytes: PHOTO.size },
+      { name: 'seeds.csv', type: 'text/csv', bytes: SHEET.size },
+    ]
+    const click = (await f.inbox()).clicks.find((c) => c.name === START)!
+    expect(click).toMatchObject({ workspace: key, files })
+    // Its agent is told of them in the words a page's action has, with the command that saves one
+    const told = describeClick(asClick(click))
+    expect(told).toContain(`They sent 2 files with what they asked: 1. "bed-sketch.jpg" (image/jpeg, 393 KB); 2. "seeds.csv" (text/csv, 120 bytes).`)
+    expect(told).toContain(`\`it save ${click.id} <file> --number <n>\` writes one of them to a file you can open.`)
+    expect(told.endsWith(`${START_PROMPT_EDGE}\nPlan the vegetable garden for spring.\nThree beds, mostly tomatoes.\n${START_PROMPT_EDGE}`)).toBe(true)
+    expect(briefClick(asClick(click))).toBe(`[It] started from It, with 2 files: read what the user asked with \`it action ${click.id}\` [action ${click.id}]`)
+    // And saves one by the start's id, as a machine of the person's
+    expect(await f.laptop.action(api.files.read, { id: click.id, number: 2 })).toMatchObject({ number: 2, name: 'seeds.csv', bytes: SHEET.size })
+    // The person's message says what they sent, and so does what they asked, for starting it again
+    const got = await f.owner.query(api.workspaces.get, { key })
+    expect(got.messages[0]).toMatchObject({ who: 'person', files: files.map((x) => ({ name: x.name, type: x.type, size: x.bytes })) })
+  })
+
+  test('what is typed to a workspace carries them, with or without words, and its agent is told of them', async () => {
+    const f = await fixture()
+    const key = await idle(f, 'thread-files')
+    const send = async (clientActionId: string, files = [PHOTO, SHEET], text = 'Here is the sketch.') => {
+      const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+      const first = await f.owner.action(api.files.prepare, { workspace: key, clientActionId, files, replayUntil: until })
+      content.holds = true
+      await f.owner.action(api.files.prepare, { workspace: key, clientActionId, files, replayUntil: until })
+      content.holds = false
+      return f.owner.mutation(api.workspaces.message, { key, text, displayKey: DISPLAY, clientActionId, replayUntil: until, attachment: first.id })
+    }
+    await send('typed-with-files-1')
+    await send('typed-files-alone-1', [PHOTO], '')
+    const clicks = (await f.inbox()).clicks.filter((c) => c.name === 'it:message')
+    expect(clicks.map((c) => c.files?.length)).toEqual([2, 1])
+    const [withWords, alone] = clicks.map(asClick) as [Click, Click]
+    expect(describeClick(withWords)).toContain(
+      `"Here is the sketch." They sent 2 files with it: 1. "bed-sketch.jpg" (image/jpeg, 393 KB); 2. "seeds.csv" (text/csv, 120 bytes). \`it save ${withWords.id} <file> --number <n>\` writes one of them to a file you can open.`,
+    )
+    expect(describeClick(alone)).toContain(
+      `The user sent you a file in It, in the workspace this conversation is, with nothing typed: "bed-sketch.jpg" (image/jpeg, 393 KB). \`it save ${alone.id} <file>\` writes it to a file you can open.`,
+    )
+    expect(describeClick(alone, 0)).toContain(`with nothing typed (run \`it action ${alone.id}\` to read what it is).`)
+    expect(briefClick(withWords)).toContain(`(2 files with it: \`it action ${withWords.id}\` says what they are)`)
+    expect(briefClick(alone)).toBe(`[It] sent you a file in It: read what it is with \`it action ${alone.id}\` [action ${alone.id}]`)
+    expect(await f.laptop.action(api.files.read, { id: alone.id, number: 1 })).toMatchObject({ name: 'bed-sketch.jpg' })
+    const messages = (await f.owner.query(api.workspaces.get, { key })).messages.filter((m) => m.who === 'person').slice(1)
+    expect(messages.map((m) => [m.text, m.files?.length])).toEqual([
+      ['Here is the sketch.', 2],
+      ['', 1],
+    ])
+    // Sent again, as after a lost answer, it is the same message
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    const again = await f.owner.action(api.files.prepare, { workspace: key, clientActionId: 'typed-with-files-1', files: [PHOTO, SHEET], replayUntil: until })
+    expect(again.stored).toBe(true)
+    // Nothing typed and nothing sent is nothing to send; files not all here, or another click's, are not taken
+    expect(
+      await code(f.owner.mutation(api.workspaces.message, { key, text: ' ', displayKey: DISPLAY, clientActionId: 'typed-nothing-01', replayUntil: until })),
+    ).toBe('invalid')
+    const half = await f.owner.action(api.files.prepare, { workspace: key, clientActionId: 'typed-half-sent', files: [PHOTO], replayUntil: until })
+    const message = (clientActionId: string, attachment: Id<'attachments'>) =>
+      f.owner.mutation(api.workspaces.message, { key, text: 'x', displayKey: DISPLAY, clientActionId, replayUntil: until, attachment })
+    expect(await code(message('typed-half-sent', half.id))).toBe('unavailable')
+    expect(await code(message('typed-other-click', half.id))).toBe('invalid')
+  })
+
+  test('only the owner’s own browser sends files to a workspace, and only to one of their own', async () => {
+    const f = await fixture()
+    const key = await idle(f, 'thread-who')
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    const ask = { workspace: key, clientActionId: 'typed-from-screen', files: [PHOTO], replayUntil: until }
+    expect(await code(f.screen.action(api.files.prepare, ask))).toBe('forbidden')
+    expect(await code(f.laptop.action(api.files.prepare, ask))).toBe('forbidden')
+    expect(await code(f.owner.action(api.files.prepare, { ...ask, workspace: 'wnosuchworkspace0000' }))).toBe('not_found')
+    // A page is named, or a workspace, and not both
+    const page = await f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect())[0]!.page)
+    expect(await code(f.owner.action(api.files.prepare, { ...ask, artifactId: page }))).toBe('invalid')
+    expect(await code(f.owner.action(api.files.prepare, { clientActionId: 'neither-one-01', files: [PHOTO], replayUntil: until }))).toBe('invalid')
+    // A workspace's own record is no page to send a page's files to
+    expect(await code(f.owner.action(api.files.prepare, { artifactId: page, clientActionId: 'as-a-page-01', files: [PHOTO], replayUntil: until }))).toBe(
+      'not_found',
+    )
+  })
+
+  test('are held to what one action may carry and to what It keeps, and a start refused for them makes nothing', async () => {
+    const f = await fixture()
+    const eleven = Array.from({ length: LIMITS.actionFiles + 1 }, (_, i) => ({ ...SHEET, name: `seeds-${i}.csv` }))
+    expect(await code(f.start({ files: eleven }))).toBe('limit')
+    expect(await code(f.start({ files: [{ ...PHOTO, size: LIMITS.actionFileBytes + 1 }] }))).toBe('limit')
+    const most = Math.floor(LIMITS.actionFilesBytes / 2)
+    expect(
+      await code(
+        f.start({
+          files: [
+            { ...PHOTO, size: most },
+            { ...SHEET, size: most },
+            { ...SHEET, sha256: 'c'.repeat(64), size: most },
+          ],
+        }),
+      ),
+    ).toBe('limit')
+    expect(await code(f.start({ files: [{ ...PHOTO, sha256: 'not-a-checksum' }] }))).toBe('invalid')
+    // What It already holds of files sent from pages counts
+    await f.t.run((ctx) => ctx.db.insert('tallies', { userId: f.ids.user, waiting: 0, stagingCount: 0, stagingBytes: 0, fileBytes: 1024 ** 4 }))
+    expect(await code(f.start({ files: [PHOTO] }))).toBe('limit')
+    expect(await counts(f)).toMatchObject({ workspaces: 0, artifacts: 0, attachments: 0 })
+    // And so are the files of what is typed
+    await f.t.run(async (ctx) => {
+      for (const t of await ctx.db.query('tallies').collect()) await ctx.db.delete(t._id)
+    })
+    const key = await idle(f, 'thread-limits')
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    expect(await code(f.owner.action(api.files.prepare, { workspace: key, clientActionId: 'typed-too-many', files: eleven, replayUntil: until }))).toBe('limit')
+  })
+
+  test('a start whose files never all arrive goes with them, unseen, after the days any click’s files are kept', async () => {
+    const f = await fixture()
+    const held = await f.start({ clientId: 'start-never-sent', files: [PHOTO, SHEET] })
+    await f.owner.action(api.files.prepare, { workspace: held.key, clientActionId: 'start-never-sent', files: [PHOTO, SHEET] })
+    expect(await counts(f)).toEqual({ workspaces: 1, artifacts: 1, attachments: 1, fileBytes: PHOTO.size + SHEET.size })
+    const page = await f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect())[0]!.page)
+    vi.advanceTimersByTime((RETENTION.unattachedFileDays - 1) * DAY)
+    await f.t.mutation(internal.files.sweepUnattached, {})
+    expect((await counts(f)).workspaces).toBe(1)
+    vi.advanceTimersByTime(2 * DAY)
+    await f.t.mutation(internal.files.sweepUnattached, {})
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(await counts(f)).toEqual({ workspaces: 0, artifacts: 0, attachments: 0, fileBytes: 0 })
+    expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${page}/f${held.attachment}/`)
+    // The site sending the start with them now is told they are not with this start
+    expect(await code(f.start({ clientId: 'start-never-sent', attachment: held.attachment }))).toBe('invalid')
+  })
+
+  test('go with their action a week after it was handed over, with the workspace, and with everything when everything is erased', async () => {
+    const f = await fixture()
+    // A start's files go with its action, as any action's do
+    const { key, attachment } = await startWith(f, [PHOTO, SHEET], 'start-files-0001', { harness: 'pi' })
+    const page = await f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect()).find((w) => w.key === key)!.page)
+    await begin(f, key, 'run-1', 'pi-1')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    vi.advanceTimersByTime((RETENTION.handledActionDays + 1) * DAY)
+    await f.t.mutation(internal.retention.sweepActions, {})
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect((await counts(f)).attachments).toBe(0)
+    expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${page}/f${attachment}/`)
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { lastSeenAt: Date.now() }))
+    // A workspace that goes to make room takes its files' folder with it
+    const second = await startWith(f, [PHOTO], 'start-files-0002')
+    const secondPage = await f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect()).find((w) => w.key === second.key)!.page)
+    await f.owner.mutation(api.workspaces.archive, { key: second.key })
+    await f.t.run(async (ctx) => {
+      const ws = (await ctx.db.query('workspaces').collect()).find((w) => w.key === second.key)!
+      for (let i = 0; i < LIMITS.workspaces - 2; i++)
+        await ctx.db.insert('workspaces', {
+          ...ws,
+          _id: undefined,
+          _creationTime: undefined,
+          key: `wfill${i}`,
+          clientId: `fill-${i}-00000`,
+          archivedAt: undefined,
+        } as never)
+    })
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { lastSeenAt: Date.now() }))
+    await f.start()
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(await f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect()).some((w) => w.key === second.key))).toBe(false)
+    expect((await counts(f)).attachments).toBe(0)
+    expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${secondPage}/`)
+    // Erasing everything takes the files of every start and of every message, and their bytes with all of the person's
+    await f.t.run(async (ctx) => {
+      await ctx.db.patch(f.ids.laptop, { lastSeenAt: Date.now() })
+      for (const w of await ctx.db.query('workspaces').collect()) if (w.key.startsWith('wfill')) await ctx.db.delete(w._id)
+    })
+    const third = await startWith(f, [PHOTO], 'start-files-0003')
+    expect((await counts(f)).attachments).toBe(1)
+    await f.owner.mutation(api.account.requestDeletion, { confirm: 'erase everything', user: f.ids.user })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(await f.t.run(async (ctx) => (await ctx.db.query('attachments').collect()).length)).toBe(0)
+    expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/`)
+    expect(third.key).toMatch(/^w/)
+  })
+})

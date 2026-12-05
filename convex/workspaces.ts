@@ -24,6 +24,8 @@ import {
   ANSWER,
   answerPayloadOf,
   askFault,
+  fileName,
+  fileType,
   HARNESSES,
   LIMITS,
   MESSAGE,
@@ -47,13 +49,15 @@ import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
 import { dropStopped, madeAt, madeOf, noLongerWaiting, record, replayAllowed, stoppedSince } from './actions'
-import { STOPS_KEPT, stopConversation } from './artifacts'
+import { prefixOf, STOPS_KEPT, stopConversation } from './artifacts'
+import { removeLater } from './content'
+import { asked, takeFiles } from './files'
 import { findDisplay, ownMachine, requireBrowser, requireMachine, requireOwner } from './lib/authz'
 import { fail } from './lib/errors'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { bump } from './lib/tally'
-import { pageSlugOf, UNBOUND, workspaceOf } from './lib/workspace'
+import { pageSlugOf, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
 import { RUNS_MOST } from './machines'
 import { session } from './schema'
 import { turnOf } from './turns'
@@ -85,11 +89,10 @@ function titleOf(prompt: string): string {
   return line.length > 80 ? `${line.slice(0, 79)}…` : line
 }
 
+/** A workspace by its id, unless its start still waits for the files sent with it: such a one is nobody's to see or reach yet. */
 async function byKey(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<Doc<'workspaces'> | null> {
-  return ctx.db
-    .query('workspaces')
-    .withIndex('by_user_key', (q) => q.eq('userId', userId).eq('key', key))
-    .unique()
+  const ws = await workspaceByKey(ctx, userId, key)
+  return ws && !ws.held ? ws : null
 }
 async function ownWorkspace(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<Doc<'workspaces'>> {
   return (await byKey(ctx, userId, key)) ?? fail('not_found', 'No such workspace.')
@@ -247,6 +250,7 @@ async function addMessage(
   text: string,
   actionId?: Id<'actions'>,
   answers?: Doc<'workspaceMessages'>['answers'],
+  files?: Doc<'attachments'>['files'],
 ) {
   const at = Date.now()
   await ctx.db.insert('workspaceMessages', {
@@ -257,6 +261,7 @@ async function addMessage(
     at,
     ...(actionId ? { actionId } : {}),
     ...(answers ? { answers } : {}),
+    ...(files?.length ? { files: files.map((f) => ({ name: f.name, type: f.type, size: f.size })) } : {}),
   })
   const now = await nowOf(ctx, ws._id)
   const count = (now?.messages ?? 0) + 1
@@ -277,6 +282,15 @@ async function addMessage(
  * workspace is made with its own record and its start, an action addressed to that machine,
  * which the machine's connector takes from its inbox and runs with the app's own command. The
  * same `clientId` sent again, as after a lost answer, is the same start.
+ *
+ * Files the person sent with what they asked go with the start as files go with a page's action
+ * (files.ts). The first asking names them (`files`): the workspace is made with its record, and
+ * the files are recorded on that record under the start's id, but the start is not made, and
+ * nobody sees the workspace. The answer gives the files' record (`attachment`), and the site
+ * uploads them as for any action: `files.prepare` with the workspace, the uploads, and
+ * `files.prepare` again, which finds them whole. Asked again with `attachment`, the start is made
+ * with them, and the workspace is there from then on. Files that never all arrive go after the
+ * days any click's do, and the workspace with them.
  */
 export const start = mutation({
   args: {
@@ -289,8 +303,12 @@ export const start = mutation({
     displayKey: v.string(),
     clientId: v.string(),
     expectedSession: v.optional(v.string()),
+    /** The files sent with what was asked, each with its name, kind, size and checksum, as `files.prepare` takes them. */
+    files: v.optional(v.array(asked)),
+    /** The files' record, once `files.prepare` has found them all whole: the start is made with them. */
+    attachment: v.optional(v.id('attachments')),
   },
-  handler: async (ctx, args): Promise<{ key: string }> => {
+  handler: async (ctx, args): Promise<{ key: string; attachment?: Id<'attachments'> }> => {
     const c = await requireOwner(ctx, args.expectedSession)
     const userId = c.user._id
     if (!CLIENT_ID.test(args.clientId)) fail('invalid', 'That is not a start id.')
@@ -298,7 +316,19 @@ export const start = mutation({
       .query('workspaces')
       .withIndex('by_user_client', (q) => q.eq('userId', userId).eq('clientId', args.clientId))
       .unique()
-    if (again) return { key: again.key }
+    if (again) {
+      if (!again.held) return { key: again.key }
+      // Its files are still to come: the start is made with them, and only once they are all here
+      if (args.attachment === undefined) return { key: again.key, attachment: again.held.attachment }
+      if (args.attachment !== again.held.attachment) fail('invalid', 'Those files were not sent with this start.')
+      const files = await ctx.db.get(again.held.attachment)
+      if (!files) fail('conflict', 'The files sent with this start are not kept any more. Start it again.', { filesGone: true })
+      if (!files.stored) fail('unavailable', 'The files sent with this start have not all arrived yet.')
+      const page = (await ctx.db.get(again.page)) ?? fail('not_found', 'No such workspace.')
+      await begin(ctx, again, page, again.held.prompt, files)
+      return { key: again.key }
+    }
+    if (args.attachment !== undefined) fail('invalid', 'Those files were not sent with this start.')
     const machine = await ownMachine(ctx, userId, args.machineId)
     if (machine.revoked) fail('not_found', 'No such machine.')
     if (!(HARNESSES as readonly string[]).includes(args.harness) || startHow(args.harness, args.via) === null)
@@ -321,6 +351,7 @@ export const start = mutation({
     if (!connected) fail('invalid', 'That agent app is not connected to It on that machine.', { notConnected: true })
     if (!(machine.starts ?? []).includes(startRoute(args.harness, args.via)))
       fail('invalid', 'That machine cannot start that agent app from It. Update It there.', { cannotStart: true })
+    const sent = args.files?.length ? args.files : undefined
     const payload: StartPayload = {
       workspace: '',
       harness: args.harness as StartPayload['harness'],
@@ -329,17 +360,22 @@ export const start = mutation({
       ...(args.mode !== undefined ? { mode: args.mode } : {}),
       prompt,
     }
-    // What a start carries is held to what any action may carry: a prompt of many characters that each take several bytes is refused sooner
-    if (new TextEncoder().encode(JSON.stringify({ ...payload, workspace: 'w'.repeat(33) })).length > LIMITS.actionPayloadBytes)
-      fail('limit', `What you ask is too long to send: at most ${LIMITS.actionPayloadBytes / 1024} KB.`)
+    // What a start carries is held to what any action may carry, with the list of its files counted
+    // in as `record` counts it: a prompt of many characters that each take several bytes is refused sooner
+    const listed = sent ? JSON.stringify(sent.map((f) => ({ name: fileName(f.name), type: fileType(f.type), size: f.size, sha256: f.sha256 }))) : ''
+    if (new TextEncoder().encode(JSON.stringify({ ...payload, workspace: 'w'.repeat(33) }) + listed).length > LIMITS.actionPayloadBytes)
+      fail(
+        'limit',
+        `What you ask is too long to send: at most ${LIMITS.actionPayloadBytes / 1024} KB${sent ? ', with the names of its files counted in' : ''}.`,
+      )
     await rateLimit(ctx, 'start', userId)
     await makeRoom(ctx, userId)
 
     let key = newKey()
-    while (await byKey(ctx, userId, key)) key = newKey()
+    while (await workspaceByKey(ctx, userId, key)) key = newKey()
     const now = Date.now()
     const display = await findDisplay(ctx, c, args.displayKey)
-    const page = await ctx.db.insert('artifacts', {
+    const pageId = await ctx.db.insert('artifacts', {
       userId,
       slug: pageSlugOf(key),
       title: '',
@@ -361,37 +397,75 @@ export const start = mutation({
       folder,
       ...(args.mode !== undefined ? { mode: args.mode } : {}),
       title: titleOf(prompt),
-      page,
+      page: pageId,
       clientId: args.clientId,
       ...(display ? { startedOn: display._id } : {}),
       createdAt: now,
       updatedAt: now,
     })
-    await ctx.db.patch(page, { workspace: workspaceId })
-    const { actionId } = await record(ctx, (await ctx.db.get(page))!, {
-      ...(display ? { displayId: display._id } : {}),
-      clientActionId: args.clientId,
-      name: START,
-      payload: JSON.stringify({ ...payload, workspace: key }),
-      contentVersion: 0,
-      title: '',
-      attended: true,
-      workspace: workspaceId,
-    })
-    const ws = (await ctx.db.get(workspaceId))!
-    await ctx.db.patch(workspaceId, { start: actionId })
-    await addMessage(ctx, ws, 'person', prompt, actionId)
-    // The folder is the first the machine offers from now on, before its connector next says which it has
+    await ctx.db.patch(pageId, { workspace: workspaceId })
+    const page = (await ctx.db.get(pageId))!
+    if (sent) {
+      // Its files are recorded on its own record under the start's id, as a page's click's are,
+      // and held to every rule of them; the start waits for them, and nobody sees it meanwhile
+      await rateLimit(ctx, 'attachAsk', userId)
+      const taken = await takeFiles(ctx, page, args.clientId, sent)
+      await ctx.db.patch(workspaceId, { held: { attachment: taken.id, prompt } })
+      log('workspace.held', { userId, workspaceId, machineId: machine._id, files: sent.length })
+      return { key, attachment: taken.id }
+    }
+    await begin(ctx, (await ctx.db.get(workspaceId))!, page, prompt, null)
+    return { key }
+  },
+})
+
+/**
+ * Makes a workspace's start: the action its machine's connector takes and begins, with the files
+ * sent with it where there were any, and the person's prompt as the first of its messages. The
+ * folder is the first its machine offers from then on, until its connector next says which it has.
+ */
+async function begin(ctx: MutationCtx, ws: Doc<'workspaces'>, page: Doc<'artifacts'>, prompt: string, files: Doc<'attachments'> | null): Promise<void> {
+  const payload: StartPayload = {
+    workspace: ws.key,
+    harness: ws.harness as StartPayload['harness'],
+    ...(ws.via ? { via: ws.via } : {}),
+    folder: ws.folder,
+    ...(ws.mode !== undefined ? { mode: ws.mode } : {}),
+    prompt,
+  }
+  const display = ws.startedOn ? await ctx.db.get(ws.startedOn) : null
+  const { actionId } = await record(ctx, page, {
+    ...(display ? { displayId: display._id } : {}),
+    clientActionId: ws.clientId,
+    name: START,
+    payload: JSON.stringify(payload),
+    contentVersion: 0,
+    title: '',
+    attended: true,
+    workspace: ws._id,
+    ...(files ? { attachment: files._id } : {}),
+  })
+  const now = Date.now()
+  await ctx.db.patch(ws._id, { start: actionId, held: undefined, updatedAt: now })
+  await addMessage(ctx, ws, 'person', prompt, actionId, undefined, files?.files)
+  const machine = await ctx.db.get(ws.machineId)
+  if (machine)
     await ctx.db.patch(machine._id, {
-      folders: [{ path: folder, name: nameOfFolder(folder), at: now }, ...(machine.folders ?? []).filter((f) => f.path !== folder)].slice(
+      folders: [{ path: ws.folder, name: nameOfFolder(ws.folder), at: now }, ...(machine.folders ?? []).filter((f) => f.path !== ws.folder)].slice(
         0,
         LIMITS.machineFolders,
       ),
     })
-    log('workspace.started', { userId, workspaceId, machineId: machine._id, harness: args.harness, via: args.via ?? null, mode: args.mode ?? null })
-    return { key }
-  },
-})
+  log('workspace.started', {
+    userId: ws.userId,
+    workspaceId: ws._id,
+    machineId: ws.machineId,
+    harness: ws.harness,
+    via: ws.via ?? null,
+    mode: ws.mode ?? null,
+    files: files?.files.length ?? 0,
+  })
+}
 
 /**
  * Makes room for one more workspace where the person has as many as they may: the one archived
@@ -421,9 +495,16 @@ async function removeWorkspace(ctx: MutationCtx, ws: Doc<'workspaces'>): Promise
   if (page) {
     // What waited on it stops counting against the person the moment it is gone, as with a page
     if (page.waiting) await bump(ctx, ws.userId, { waiting: -page.waiting })
+    // Files sent with what the workspace was sent are the only bytes the content service keeps
+    // of it, since it was never published: they go with it, an upload still under way among them.
+    // Their records go with the rest of what hangs off it. No receipt of its deletion is kept for the person
+    const files = await ctx.db
+      .query('attachments')
+      .withIndex('by_artifact', (q) => q.eq('artifactId', page._id))
+      .first()
     await ctx.db.delete(page._id)
-    // It was never published, so nothing of it is kept by the content service, and no receipt of its deletion is kept for the person
     await ctx.scheduler.runAfter(0, internal.retention.purgeArtifact, { artifactId: page._id })
+    if (files) await removeLater(ctx, prefixOf(ws.userId, page._id), { grantMayBeLive: true })
   }
   const now = await nowOf(ctx, ws._id)
   if (now) await ctx.db.delete(now._id)
@@ -431,6 +512,18 @@ async function removeWorkspace(ctx: MutationCtx, ws: Doc<'workspaces'>): Promise
   await ctx.db.delete(ws._id)
   await ctx.scheduler.runAfter(0, internal.workspaces.forgetMessages, { workspaceId: ws._id })
 }
+
+/** A workspace whose start waited for files that will never arrive now, which goes with everything of its own. Nobody had seen it. */
+export const forgetHeld = internalMutation({
+  args: { workspaceId: v.id('workspaces') },
+  handler: async (ctx, { workspaceId }) => {
+    const ws = await ctx.db.get(workspaceId)
+    if (!ws?.held || (await ctx.db.get(ws.held.attachment))) return null
+    await removeWorkspace(ctx, ws)
+    log('workspace.removed', { userId: ws.userId, workspaceId: ws._id, why: 'files' })
+    return null
+  },
+})
 
 /** The messages of a workspace that has gone, a batch at a time. */
 export const forgetMessages = internalMutation({
@@ -459,6 +552,8 @@ export const list = query({
     const machines = new Map<string, Doc<'machines'> | null>()
     const out = []
     for (const ws of all) {
+      // Its start waits for the files sent with it, and it is nobody's to see yet
+      if (ws.held) continue
       if (!machines.has(ws.machineId)) machines.set(ws.machineId, await ctx.db.get(ws.machineId))
       out.push(await summary(ctx, ws, machines.get(ws.machineId) ?? null))
     }
@@ -521,6 +616,8 @@ export const get = query({
           handedAt: x?.delivery === 'handed_off' && x.route !== 'stopped' ? (x.handedAt ?? null) : null,
           // The question it answers, where it is the person's answer to one
           answers: m.answers ?? null,
+          // The files sent with it, by their names, kinds and sizes, numbered from 1 in this order
+          files: m.files ?? null,
         }
       }),
       pages: pages.map((a) => ({ slug: a.slug, title: a.title, version: a.currentVersion!, updatedAt: a.updatedAt })),
@@ -562,6 +659,10 @@ function fateOf(x: Doc<'actions'>): MessageFate {
  * Typed before It knows the conversation, it waits for that. Typed while its agent has a question
  * open, it stands in place of the question's answers: the question is closed, and the agent is told
  * which question it was typed in place of.
+ *
+ * Files sent with it go as files go with a page's action (files.ts): taken first with
+ * `files.prepare` for the workspace, under this message's id, and named here (`attachment`) once
+ * they have all arrived. With files, nothing need be typed.
  */
 export const message = mutation({
   args: {
@@ -573,12 +674,14 @@ export const message = mutation({
     expectedSession: v.optional(v.string()),
     madeAt: v.optional(v.number()),
     madeWithin: v.optional(v.number()),
+    /** The files sent with it, taken for it beforehand under its id (`files.prepare` with `workspace`). */
+    attachment: v.optional(v.id('attachments')),
   },
   handler: async (ctx, args) => {
     const c = await requireOwner(ctx, args.expectedSession)
     const ws = await ownWorkspace(ctx, c.user._id, args.key)
     const typed = args.text.trim()
-    if (!typed) fail('invalid', 'There is nothing to send.')
+    if (!typed && args.attachment === undefined) fail('invalid', 'There is nothing to send.')
     if (typed.length > LIMITS.messageText) fail('limit', `A message is at most ${LIMITS.messageText} characters.`)
     const page = (await ctx.db.get(ws.page)) ?? fail('not_found', 'No such workspace.')
     await replayAllowed(ctx, c, page._id, args.clientActionId, args.replayUntil)
@@ -596,10 +699,12 @@ export const message = mutation({
       typed: true,
       madeAt: madeAt(c, args.madeAt, args.madeWithin),
       workspace: ws._id,
+      ...(args.attachment ? { attachment: args.attachment } : {}),
     })
     if (!duplicate) {
       if (now && open) await ctx.db.patch(now._id, { ask: undefined })
-      await addMessage(ctx, ws, 'person', typed, actionId)
+      const files = args.attachment ? (await ctx.db.get(args.attachment))?.files : undefined
+      await addMessage(ctx, ws, 'person', typed, actionId, undefined, files)
       await ctx.db.patch(ws._id, { updatedAt: Date.now() })
     }
     return { actionId }

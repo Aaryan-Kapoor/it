@@ -108,6 +108,12 @@ export const TAKES = {
   screens: 'displays.screens',
   /** The owner's browser bringing a page up on a display of theirs (`displays.showOn`), as an agent does with `it open`. */
   showOn: 'displays.showOn',
+  /**
+   * Files sent with a start and with what is typed to a workspace, as a page's action carries them:
+   * `files` and `attachment` on `workspaces.start`, `workspace` on `files.prepare`, and
+   * `attachment` on `workspaces.message`. The site offers to drop files there only where it is named.
+   */
+  workspaceFiles: 'workspaces.files',
 } as const
 
 /**
