@@ -76,12 +76,16 @@ const RULES = {
   turn: { perMinute: 480, burst: 240 },
   /** Starting an agent from the site, by person: each start runs an agent app on a machine. */
   start: { perMinute: 6, burst: 10 },
-  /** Stopping, naming and archiving workspaces, by person. */
+  /** Stopping, naming, pinning and archiving workspaces, by person. */
   workspaceEdit: { perMinute: 60, burst: 30 },
   /** A conversation binding a workspace, by machine: only a binding that changes anything counts, so an agent's every command saying it again costs nothing. */
   bind: { perMinute: 60, burst: 30 },
   /** An agent's words, its line of what it is doing and the name it gives, by workspace. */
   workspaceSay: { perMinute: 120, burst: 60 },
+  /** An agent asking a question with `it ask`, or taking it back, by workspace: each one asks the person. */
+  workspaceAsk: { perMinute: 20, burst: 10 },
+  /** The person answering a workspace's question, by person. */
+  workspaceAnswer: { perMinute: 60, burst: 30 },
   /** A connector saying that a start's run began or ended, by machine. */
   workspaceRun: { perMinute: 120, burst: 60 },
   /** A connector's report of its machine's folders, by machine. */

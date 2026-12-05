@@ -4518,6 +4518,9 @@ describe('displays and machines', () => {
         'turns.say',
         'machines.notLoaded',
         'workspaces.start',
+        'workspaces.ask',
+        'displays.screens',
+        'displays.showOn',
       ],
       now: expect.any(Number),
     })

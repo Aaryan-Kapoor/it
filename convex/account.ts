@@ -141,7 +141,7 @@ export const exportActions = query({
   },
 })
 
-/** One workspace of an export: where and how it was started, what it is called, and how it ended, where it has. */
+/** One workspace of an export: where and how it was started, what it is called, how it ended, where it has, whether it is pinned, the last lines its agent gave of what it was doing, and the question it has open. */
 export const exportWorkspace = query({
   args: { owner: v.string(), key: v.string() },
   handler: async (ctx, { owner, key }) => {
@@ -153,6 +153,10 @@ export const exportWorkspace = query({
       .unique()
     if (!w) fail('not_found', 'No such workspace.')
     const machine = await ctx.db.get(w.machineId)
+    const now = await ctx.db
+      .query('workspaceNow')
+      .withIndex('by_workspace', (q) => q.eq('workspaceId', w._id))
+      .unique()
     return {
       key: w.key,
       title: w.title,
@@ -166,11 +170,14 @@ export const exportWorkspace = query({
       archivedAt: w.archivedAt ?? null,
       stoppedAt: w.stoppedAt ?? null,
       ended: w.ended ?? null,
+      pinned: w.pinned === true,
+      doings: now?.doings ?? (now?.doing ? [now.doing] : []),
+      ask: now?.ask ?? null,
     }
   },
 })
 
-/** A workspace's messages, oldest first, a batch at a time: what the person typed to it and what its agent said. */
+/** A workspace's messages, oldest first, a batch at a time: what the person typed to it, the answers they chose with the questions they answer, and what its agent said. */
 export const exportWorkspaceMessages = query({
   args: { owner: v.string(), key: v.string(), cursor: v.union(v.string(), v.null()) },
   handler: async (ctx, { owner, key, cursor }) => {
@@ -186,7 +193,12 @@ export const exportWorkspaceMessages = query({
       .withIndex('by_workspace', (q) => q.eq('workspaceId', w._id))
       .paginate({ cursor, numItems: 100 })
     return {
-      messages: batch.page.map((m) => ({ who: m.who, text: m.text, at: m.at })),
+      messages: batch.page.map((m) => ({
+        who: m.who,
+        text: m.text,
+        at: m.at,
+        ...(m.answers ? { answers: { question: m.answers.question, value: m.answers.value } } : {}),
+      })),
       next: batch.isDone ? null : batch.continueCursor,
     }
   },
