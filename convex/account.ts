@@ -31,10 +31,13 @@ export const exportStart = mutation({
         .withIndex('by_user_slug', (q) => q.eq('userId', user._id))
         .take(600 + LIMITS.workspaces)
     ).filter((a) => a.workspace === undefined)
-    const workspaces = await ctx.db
-      .query('workspaces')
-      .withIndex('by_user_archived', (q) => q.eq('userId', user._id))
-      .take(LIMITS.workspaces)
+    // Every workspace but one whose start still waits for the files sent with it, which nobody has seen
+    const workspaces = (
+      await ctx.db
+        .query('workspaces')
+        .withIndex('by_user_archived', (q) => q.eq('userId', user._id))
+        .take(LIMITS.workspaces)
+    ).filter((w) => !w.held)
     const displays = await ctx.db
       .query('displays')
       .withIndex('by_user', (q) => q.eq('userId', user._id))
@@ -151,7 +154,7 @@ export const exportWorkspace = query({
       .query('workspaces')
       .withIndex('by_user_key', (q) => q.eq('userId', user._id).eq('key', key))
       .unique()
-    if (!w) fail('not_found', 'No such workspace.')
+    if (!w || w.held) fail('not_found', 'No such workspace.')
     const machine = await ctx.db.get(w.machineId)
     const now = await ctx.db
       .query('workspaceNow')
@@ -177,7 +180,7 @@ export const exportWorkspace = query({
   },
 })
 
-/** A workspace's messages, oldest first, a batch at a time: what the person typed to it, the answers they chose with the questions they answer, and what its agent said. */
+/** A workspace's messages, oldest first, a batch at a time: what the person typed to it with the files they sent, the answers they chose with the questions they answer, and what its agent said. */
 export const exportWorkspaceMessages = query({
   args: { owner: v.string(), key: v.string(), cursor: v.union(v.string(), v.null()) },
   handler: async (ctx, { owner, key, cursor }) => {
@@ -187,7 +190,7 @@ export const exportWorkspaceMessages = query({
       .query('workspaces')
       .withIndex('by_user_key', (q) => q.eq('userId', user._id).eq('key', key))
       .unique()
-    if (!w) fail('not_found', 'No such workspace.')
+    if (!w || w.held) fail('not_found', 'No such workspace.')
     const batch = await ctx.db
       .query('workspaceMessages')
       .withIndex('by_workspace', (q) => q.eq('workspaceId', w._id))
@@ -198,6 +201,8 @@ export const exportWorkspaceMessages = query({
         text: m.text,
         at: m.at,
         ...(m.answers ? { answers: { question: m.answers.question, value: m.answers.value } } : {}),
+        // The files sent with it, by their names: a record of them, and not the files
+        ...(m.files?.length ? { files: m.files.map((f) => ({ name: f.name, type: f.type, size: f.size })) } : {}),
       })),
       next: batch.isDone ? null : batch.continueCursor,
     }
