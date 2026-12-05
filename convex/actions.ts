@@ -10,7 +10,7 @@ import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { bump, tally } from './lib/tally'
-import { offeredUnder } from './lib/workspace'
+import { byPerson, offeredUnder, workspaceOfPage } from './lib/workspace'
 
 const DAY = 86_400_000
 /**
@@ -61,6 +61,8 @@ export async function record(
     madeAt?: number
     /** The workspace whose own record this is recorded on, as only the workspaces' own functions say (workspaces.ts). */
     workspace?: Id<'workspaces'>
+    /** Typed above a page by a paired screen's browser, and not the owner's: never the person's words to a workspace (`byPerson`). */
+    screenTyped?: boolean
   },
 ): Promise<{ actionId: Id<'actions'>; duplicate: boolean }> {
   if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(input.clientActionId)) fail('invalid', 'That is not an action id.')
@@ -112,7 +114,7 @@ export async function record(
   }
   // It goes to the machine that owns the page, unless that machine has been revoked: then it
   // waits where any of the person's machines can pick it up
-  const to = await destination(ctx, { artifactId: artifact._id, attended: input.attended })
+  const to = await destination(ctx, { artifactId: artifact._id, attended: input.attended, screenTyped: input.screenTyped })
   // The title the page had at the version the person acted on is kept with the click: by the
   // time it is delivered the page may have another, and that version may be gone
   const title =
@@ -144,6 +146,7 @@ export async function record(
     baseStateRevision: input.baseStateRevision,
     title,
     attended: input.attended,
+    ...(input.screenTyped ? { screenTyped: true } : {}),
     createdAt: now,
     madeAt: Math.min(input.madeAt ?? now, now),
     delivery: 'pending',
@@ -216,14 +219,14 @@ export async function dropStopped(ctx: MutationCtx, x: Doc<'actions'>): Promise<
  * a click's address is worked out, so that every way a click is put back to waiting or sent on to
  * another conversation addresses all of it afresh, the workspace with the rest.
  */
-export async function destination(ctx: QueryCtx, x: { artifactId: Id<'artifacts'>; attended?: boolean }) {
+export async function destination(ctx: QueryCtx, x: { artifactId: Id<'artifacts'>; attended?: boolean; screenTyped?: boolean }) {
   const artifact = await ctx.db.get(x.artifactId)
   const owner = artifact?.machineId ? await ctx.db.get(artifact.machineId) : null
   return {
     machineId: owner && !owner.revoked ? owner._id : undefined,
     harness: artifact?.session?.harness,
     sessionId: artifact?.session?.id,
-    workspaceId: await offeredUnder(ctx, artifact, x.attended),
+    workspaceId: await offeredUnder(ctx, artifact, byPerson(x)),
   }
 }
 
@@ -258,7 +261,7 @@ export const readdress = internalMutation({
       // A click its old machine had set aside is the new owner's to try afresh
       // A click set aside for the very conversation that still owns the page stays so. One set
       // aside for an earlier owner, on another machine or the same one, is the new owner's to try.
-      const to = x.attended === true ? forPerson : forPage
+      const to = byPerson(x) ? forPerson : forPage
       const aside = x.parkedBy !== undefined && x.parkedBy === to.machineId && x.harness === to.harness && x.sessionId === to.sessionId
       if (!aside && (x.machineId !== to.machineId || x.harness !== to.harness || x.sessionId !== to.sessionId || x.parkedBy))
         await ctx.db.patch(x._id, { ...to, parkedBy: undefined })
@@ -321,7 +324,7 @@ async function bringBack(ctx: MutationCtx, artifactId: Id<'artifacts'>, at: numb
       await dropStopped(ctx, x)
       continue
     }
-    await ctx.db.patch(x._id, { ...(x.attended === true ? forPerson : forPage), parkedBy: undefined, retriedAt: at })
+    await ctx.db.patch(x._id, { ...(byPerson(x) ? forPerson : forPage), parkedBy: undefined, retriedAt: at })
     n++
   }
   // Why the page's conversation could not be reopened is the machine's word on the tries that
@@ -437,6 +440,10 @@ export const message = mutation({
   handler: async (ctx, { artifactId, displayKey, clientActionId, text, replayUntil, expectedSession, madeAt: said, madeWithin }) => {
     const c = await requireBrowser(ctx, expectedSession)
     const artifact = await ownArtifact(ctx, c.user._id, artifactId)
+    // Only the owner's own browsers type to a workspace's agent, here as in the workspace itself:
+    // a page of a workspace's conversation, whenever it was made, takes words from no screen
+    const screen = c.session.role !== 'owner'
+    if (screen && (await workspaceOfPage(ctx, artifact)) !== null) fail('forbidden', 'Only a browser paired with `it site` can type to a workspace’s agent.')
     const typed = text.trim()
     if (!typed) fail('invalid', 'There is nothing to send.')
     if (typed.length > LIMITS.messageText) fail('limit', `A message is at most ${LIMITS.messageText} characters.`)
@@ -452,6 +459,7 @@ export const message = mutation({
       // Typed on the site itself, where no page's script can type
       attended: true,
       typed: true,
+      ...(screen ? { screenTyped: true } : {}),
       madeAt: madeAt(c, said, madeWithin),
     })
     // Counted: that something was typed to an agent above a page, and from what kind of screen. Never the words

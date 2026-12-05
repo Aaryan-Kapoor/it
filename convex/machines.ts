@@ -31,7 +31,7 @@ import { ownMachine, requireMachine, requireOwner } from './lib/authz'
 import { fail } from './lib/errors'
 import { NOT_LOADED_MOST } from './lib/listening'
 import { log } from './lib/log'
-import { followPage, workspaceOf } from './lib/workspace'
+import { byPerson, followPage, workspaceOf } from './lib/workspace'
 import { addonRuntime, session } from './schema'
 import { lineOf, pairedOf, revokeMachine } from './sessions'
 
@@ -375,8 +375,7 @@ export const runBegan = mutation({
     // Without Auto-wake, a workspace's conversation is reopened only for what the person sent it:
     // what they typed to it or answered there, or did on one of its pages (`offeredUnder`). What a
     // page of it sent with no sign of anyone at it waits for Auto-wake, as on any page
-    if (workspace && ids !== undefined && !wakeOn && !carried.some((x) => x.workspaceId === workspace._id && x.attended === true))
-      return { stopped: false, off: true }
+    if (workspace && ids !== undefined && !wakeOn && !carried.some((x) => x.workspaceId === workspace._id && byPerson(x))) return { stopped: false, off: true }
     if (workspace) {
       const mode = startModeOf(s.harness, workspace.mode)
       const others = (machine.runs ?? []).filter((r) => r.harness !== s.harness || r.sessionId !== s.id)

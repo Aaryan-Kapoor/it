@@ -29,7 +29,7 @@ import { destination, dropStopped, madeOf, noLongerWaiting, stoppedSince } from 
 import { artifactBySlug, requireMachine } from './lib/authz'
 import { fail } from './lib/errors'
 import { log } from './lib/log'
-import { keyOfPage, UNBOUND } from './lib/workspace'
+import { byPerson, keyOfPage, UNBOUND } from './lib/workspace'
 
 /** How many workspaces one asking for the inbox looks at. */
 const WORKSPACES_AT_ONCE = 8
@@ -50,7 +50,7 @@ async function asClicks(ctx: QueryCtx, rows: Doc<'actions'>[]) {
     // Done by the person on a page of a workspace's conversation, which is still the conversation
     // it is addressed to: its conversation is reopened for it as for what is typed to the workspace
     let ws: Doc<'workspaces'> | null = null
-    if (x.workspaceId !== undefined && a.workspace === undefined && x.attended === true) {
+    if (x.workspaceId !== undefined && a.workspace === undefined && byPerson(x)) {
       if (!workspaces.has(x.workspaceId)) workspaces.set(x.workspaceId, await ctx.db.get(x.workspaceId))
       ws = workspaces.get(x.workspaceId) ?? null
     }

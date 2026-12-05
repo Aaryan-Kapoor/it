@@ -733,6 +733,54 @@ describe('what the person does on a workspace’s pages', () => {
     expect(await reopen(f, [lapsed])).toEqual({ stopped: false, mode: 'ask' })
   })
 
+  test('only the owner’s own browser types to a workspace’s agent above its page, and a screen’s presses there are the page’s as before', async () => {
+    const { f, key, page } = await working()
+    /** Words typed in the box above a page, as the site sends them, from the owner's browser or the screen's. */
+    const type = async (artifactId: Id<'artifacts'>, text: string, id: string, as = f.owner) => {
+      const { until } = await as.mutation(api.actions.replayGrant, {})
+      return as.mutation(api.actions.message, { artifactId, displayKey: DISPLAY, clientActionId: id, text, replayUntil: until })
+    }
+    expect(await code(type(page, 'From the television', 'typed-by-screen-1', f.screen))).toBe('forbidden')
+    const { actionId: theirs } = await type(page, 'From the owner', 'typed-by-owner-1')
+    expect((await f.inbox()).clicks.map((c) => [c.id, c.name, c.inWorkspace])).toEqual([[theirs, 'it:message', key]])
+    // A press on the page from the screen is what was done on the page, and reopens it as any press does
+    vi.advanceTimersByTime(10)
+    const { until } = await f.screen.mutation(api.actions.replayGrant, {})
+    const { actionId: pressed } = await f.screen.mutation(api.actions.submit, {
+      artifactId: page,
+      displayKey: DISPLAY,
+      replayUntil: until,
+      envelope: { v: 1, clientActionId: 'pressed-by-screen-1', name: 'pick-bed', payload: '{"bed":2}', contentVersion: 1, attended: true },
+    })
+    expect((await f.inbox()).clicks.map((c) => [c.id, c.inWorkspace])).toEqual([
+      [theirs, key],
+      [pressed, key],
+    ])
+    // On a page of a conversation that is no workspace's, a screen types as it always has
+    const notes = await pageOf(f, 'notes', 'thread-other')
+    const { actionId: plain } = await type(notes, 'From the television', 'typed-by-screen-2', f.screen)
+    const there = await f.laptop.query(api.delivery.inboxPage, { listening: [{ harness: 'codex', id: 'thread-other' }], queues: [], after: [] })
+    expect(there.clicks.map((c) => [c.id, c.inWorkspace])).toEqual([[plain, undefined]])
+  })
+
+  test('what a screen typed above a page before its conversation was a workspace’s is never the person’s words to the workspace', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex', via: 't3' })
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    const page = await pageOf(f, 'garden-plan', 'thread-from-t3')
+    const { until } = await f.screen.mutation(api.actions.replayGrant, {})
+    const typed = { artifactId: page, displayKey: DISPLAY, text: 'From the television', replayUntil: until }
+    const { actionId } = await f.screen.mutation(api.actions.message, { ...typed, clientActionId: 'typed-by-screen-before' })
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-from-t3' })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    // Not offered under the workspace, and not reopened for without Auto-wake
+    expect((await f.inbox()).clicks).toEqual([])
+    expect(await reopen(f, [actionId], 'thread-from-t3')).toMatchObject({ off: true })
+    // And from now on the screen may not type there
+    expect(await code(f.screen.mutation(api.actions.message, { ...typed, clientActionId: 'typed-by-screen-after' }))).toBe('forbidden')
+  })
+
   test('a workspace’s conversation carries on as another of its machine, and never into one another workspace runs in', async () => {
     const { f, key, page } = await working()
     const other = await f.start({ harness: 'claude-code' })

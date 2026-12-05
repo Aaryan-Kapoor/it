@@ -579,6 +579,8 @@ export default defineSchema({
      * recorded before It numbered them.
      */
     seq: v.optional(v.number()),
+    /** Typed above a page by a paired screen's browser, and not the owner's: never offered under a workspace as the person's words (`byPerson`). */
+    screenTyped: v.optional(v.literal(true)),
     /**
      * The workspace it is offered under (`offeredUnder`): the one whose own it is, where it is its
      * start or what the person typed to it, and the one whose conversation a page belongs to, where
