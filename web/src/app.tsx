@@ -935,7 +935,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             display={display ?? null}
             owner={owner}
             locked={lockedTo !== undefined}
-            count={pages?.filter((p) => !(p as { workspace?: string | null }).workspace).length}
+            count={pages?.length}
             onSignOut={signOut}
             search={path === (workspaces ? '/pages' : '/') && (pages?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null}
             onGoTo={workspaces ? () => setFinding(true) : undefined}
