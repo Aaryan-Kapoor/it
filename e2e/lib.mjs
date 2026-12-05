@@ -572,6 +572,9 @@ if (args[0] === 'exec' && args[1] !== 'resume' && process.env.IT_WORKSPACE && pr
   const [program, ...before] = JSON.parse(process.env.E2E_AGENT_IT)
   const env = { ...process.env, CODEX_THREAD_ID: 'thread-' + workspace }
   const it = (words) => execFileSync(program, [...before, ...words], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  // A file sent with what was asked is written out, as the note says how
+  const sent = /\x60it save (\S+) <file>/.exec(told)
+  if (sent) it(['save', sent[1], 'sent-with-the-start.txt'])
   it(['doing', 'Reading what you asked'])
   it(['say', 'Here is a first plan'])
   it(['create', 'The plan', '--id', 'plan-' + workspace.slice(1, 13), '--html', '<main><div data-it-agent></div><h1>A plan</h1></main>', '--open'])
@@ -582,7 +585,14 @@ if (args[0] === 'exec' && args[1] !== 'resume' && process.env.IT_WORKSPACE && pr
 // Reopened for a conversation: what it was given is kept, by the conversation's id
 if (args[0] === 'exec' && args[1] === 'resume') {
   const thread = args[args.length - 2]
-  if (/^[A-Za-z0-9_-]+$/.test(thread ?? '')) writeFileSync(path.join(here, 'reopened-' + thread + '.txt'), readFileSync(0, 'utf8'))
+  const given = readFileSync(0, 'utf8')
+  if (/^[A-Za-z0-9_-]+$/.test(thread ?? '')) writeFileSync(path.join(here, 'reopened-' + thread + '.txt'), given)
+  // And a file sent with what was typed is written out, where It's command is there to do it
+  const sent = /\x60it save (\S+) <file>/.exec(given)
+  if (sent && process.env.E2E_AGENT_IT) {
+    const [program, ...before] = JSON.parse(process.env.E2E_AGENT_IT)
+    execFileSync(program, [...before, 'save', sent[1], 'sent-with-a-message.txt'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  }
   process.exit(0)
 }
 if (args[0] !== 'plugin') process.exit(0)

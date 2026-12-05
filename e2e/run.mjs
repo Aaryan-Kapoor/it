@@ -7139,11 +7139,46 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         { machineId: joined.machine, harness: 'codex', folder, prompt, displayKey, clientId: `e2e-start-${randomBytes(6).toString('hex')}` },
         await ownerToken(),
       )
+    /**
+     * Sends a file with a start or a message, as the site's outbox does: It is told of it, it is
+     * put to the door under the grant It gives for exactly its bytes, and It is asked again, which
+     * finds it whole. Answers the attachment's id.
+     */
+    const sendFile = async (key, clientActionId, file, replayUntil) => {
+      const asked = { workspace: key, clientActionId, files: [file.said], ...(replayUntil ? { replayUntil } : {}) }
+      const first = await ask('action', 'files:prepare', asked, await ownerToken())
+      if (first.ok && !first.value.stored)
+        await fetch(`${APP}/upload/1`, {
+          method: 'PUT',
+          headers: { authorization: `Bearer ${first.value.grant}`, 'x-it-sha256': file.said.sha256 },
+          body: file.bytes,
+        })
+      const again = await ask('action', 'files:prepare', asked, await ownerToken())
+      return again.ok && again.value.stored ? again.value.id : undefined
+    }
+    const fileOf = (name, text) => {
+      const bytes = Buffer.from(text)
+      return { bytes, said: { name, type: 'text/plain', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } }
+    }
     const workspaceOf = async (key) => {
       const said = await ask('query', 'workspaces:get', { key }, await ownerToken())
       return said.ok ? said.value : undefined
     }
-    const started = await startOne(marked('Plan a week in Lisbon'))
+    // The first is sent with a file, as the start box sends one: asked for, the file put in place, and asked for again with it
+    const withStart = fileOf('dates.txt', `the first week of May ${PRIVATE_MARK}`)
+    const startId = `e2e-start-${randomBytes(6).toString('hex')}`
+    const startArgs = {
+      machineId: joined.machine,
+      harness: 'codex',
+      folder,
+      prompt: marked('Plan a week in Lisbon'),
+      displayKey,
+      clientId: startId,
+      files: [withStart.said],
+    }
+    const asked = await ask('mutation', 'workspaces:start', startArgs, await ownerToken())
+    const attachment = asked.ok ? await sendFile(asked.value.key, startId, withStart) : undefined
+    const started = attachment ? await ask('mutation', 'workspaces:start', { ...startArgs, attachment }, await ownerToken()) : asked
     const key = started.value?.key
     const faced = key ? await until(async () => ((w) => (w?.bound && w.face ? w : undefined))(await workspaceOf(key)), 60_000, 500) : undefined
     check(
@@ -7155,6 +7190,12 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       'and what its agent said it was doing, and said to the person, is the workspace’s',
       faced?.doing?.text === 'Reading what you asked' && faced.messages.some((m) => m.who === 'agent' && m.text === 'Here is a first plan'),
       JSON.stringify({ doing: faced?.doing, messages: faced?.messages?.length }),
+    )
+    const savedFromStart = path.join(folder, 'sent-with-the-start.txt')
+    check(
+      'and the file sent with the start was written out by its agent with `it save`, as it is told to',
+      Boolean(attachment) && existsSync(savedFromStart) && readFileSync(savedFromStart).equals(withStart.bytes),
+      JSON.stringify({ asked: asked.ok ? 'answered' : asked.code, attachment: Boolean(attachment), saved: existsSync(savedFromStart) }),
     )
     const toldFile = path.join(process.env.IT_E2E_APPS, 'bin', `told-${key}.txt`)
     const told = existsSync(toldFile) ? readFileSync(toldFile, 'utf8') : ''
@@ -7186,6 +7227,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
     // And what the person types to it once that turn is over reopens it again
     await until(async () => (await workspaceOf(key))?.status === 'idle', 60_000, 500)
+    const typedId = `e2e-typed-${randomBytes(6).toString('hex')}`
+    const typedUntil = (await ask('mutation', 'actions:replayGrant', {}, await ownerToken())).value?.until
+    const withTyped = fileOf('budget.txt', `about 900 euros ${PRIVATE_MARK}`)
+    const typedAttachment = key ? await sendFile(key, typedId, withTyped, typedUntil) : undefined
     const typed = !key
       ? nothing
       : await ask(
@@ -7195,13 +7240,19 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
             key,
             text: marked('Make it cheaper'),
             displayKey,
-            clientActionId: `e2e-typed-${randomBytes(6).toString('hex')}`,
-            // As the site sends what is typed: under the deadline It gave the browser for sending it again
-            replayUntil: (await ask('mutation', 'actions:replayGrant', {}, await ownerToken())).value?.until,
+            clientActionId: typedId, // As the site sends what is typed: under the deadline It gave the browser for sending it again, and with a file, as the outbox sends one            replayUntil: typedUntil,            ...(typedAttachment ? { attachment: typedAttachment } : {}),
           },
           await ownerToken(),
         )
     const reopened = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes(marked('Make it cheaper')), 60_000, 500)
+    const savedFromMessage = path.join(folder, 'sent-with-a-message.txt')
+    check(
+      'and the file sent with what they typed was written out by the reopened agent with `it save`',
+      Boolean(typedAttachment) &&
+        Boolean(await until(() => existsSync(savedFromMessage), 20_000, 250)) &&
+        readFileSync(savedFromMessage).equals(withTyped.bytes),
+      JSON.stringify({ attachment: Boolean(typedAttachment), saved: existsSync(savedFromMessage) }),
+    )
     check(
       'what the person types to the workspace reaches its conversation by reopening it, though Auto-wake is off for Codex there, as their words in It',
       Boolean(idle) && typed.ok && Boolean(reopened) && readFileSync(reopenedFile, 'utf8').includes('typed this to you in It'),
