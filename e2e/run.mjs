@@ -7163,15 +7163,30 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       told.startsWith('[It] The user started you from It') && told.includes(marked('Plan a week in Lisbon')),
       `${told.length} characters`,
     )
-    // Once its turn is over, what the person types to it reopens its conversation
+    // Once its turn is over, the person answers the question its agent asked, as the site does, and the answer reopens its conversation
     const idle = await until(async () => (await workspaceOf(key))?.status === 'idle', 60_000, 500)
+    const question = (await workspaceOf(key))?.ask
+    const answered = await ask(
+      'mutation',
+      'workspaces:answer',
+      { key, ask: question?.id, choice: 'may', displayKey, clientActionId: `e2e-answer-${randomBytes(6).toString('hex')}` },
+      await ownerToken(),
+    )
+    const reopenedFile = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${key}.txt`)
+    const gotAnswer = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes('"In May" (value "may")'), 60_000, 500)
+    check(
+      'the question its agent asked is the workspace’s, and the person’s answer reaches the agent by reopening its conversation, in the words for an answer',
+      question?.question === 'Which week suits you?' && question.options.length === 2 && answered.ok && Boolean(gotAnswer),
+      `${JSON.stringify({ question, answered })} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    // And what the person types to it once that turn is over reopens it again
+    await until(async () => (await workspaceOf(key))?.status === 'idle', 60_000, 500)
     const typed = await ask(
       'mutation',
       'workspaces:message',
       { key, text: marked('Make it cheaper'), displayKey, clientActionId: `e2e-typed-${randomBytes(6).toString('hex')}` },
       await ownerToken(),
     )
-    const reopenedFile = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${key}.txt`)
     const reopened = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes(marked('Make it cheaper')), 60_000, 500)
     check(
       'what the person types to the workspace reaches its conversation by reopening it, though Auto-wake is off for Codex there, as their words in It',
