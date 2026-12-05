@@ -108,6 +108,10 @@ export const TAKES = {
   screens: 'displays.screens',
   /** The owner's browser bringing a page up on a display of theirs (`displays.showOn`), as an agent does with `it open`. */
   showOn: 'displays.showOn',
+  /** The person's archived workspaces, read a page at a time with how many there are (`workspaces.archived`). The site shows Archived only where it is named. */
+  archived: 'workspaces.archived',
+  /** The whole of what the person asked when they started a workspace, read by itself (`workspaces.prompt`), for starting it again. */
+  startPrompt: 'workspaces.prompt',
   /**
    * The screen a workspace is to appear on, chosen with its start (`showOn` on `workspaces.start`)
    * or afterwards (`workspaces.showOn`), which is asked to show the workspace's page once it has one.

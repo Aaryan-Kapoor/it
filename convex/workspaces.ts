@@ -38,6 +38,7 @@ import {
   startHow,
   startModeOf,
   startModes,
+  startPayloadOf,
   startRoute,
   type WorkspaceAsk,
   type WorkspaceFacts,
@@ -575,6 +576,76 @@ export const list = query({
       out.push(await summary(ctx, ws, machines.get(ws.machineId) ?? null))
     }
     return out.sort((a, b) => b.updatedAt - a.updatedAt)
+  },
+})
+
+/** How many archived workspaces one asking gives, unless it says how many, and the most it may ask for. */
+const ARCHIVED_PAGE = 20
+const ARCHIVED_MOST = 50
+/** Where a page of archived workspaces ends, and the next begins after: when the last was archived, and its id. */
+const archivedCursor = (ws: Doc<'workspaces'>) => `${ws.archivedAt}.${ws.key}`
+
+/**
+ * The person's archived workspaces, the one archived most lately first, a page at a time, each as
+ * `list` gives a workspace; and how many there are. `numItems` of 0 gives the count alone, which
+ * is all the home's rail needs until the list is opened. `next` carries on from where a page
+ * ended, and is null after the last: a workspace archived or brought back meanwhile shifts what
+ * is left, and nothing is given twice.
+ */
+export const archived = query({
+  args: { cursor: v.optional(v.union(v.string(), v.null())), numItems: v.optional(v.number()) },
+  handler: async (ctx, { cursor, numItems }) => {
+    const { user } = await requireBrowser(ctx)
+    const n = numItems ?? ARCHIVED_PAGE
+    if (!Number.isInteger(n) || n < 0 || n > ARCHIVED_MOST) fail('invalid', `Ask for 0 to ${ARCHIVED_MOST} archived workspaces at a time.`)
+    // As many as there may be: the count is read with the list, and costs one reading of them
+    const all = await ctx.db
+      .query('workspaces')
+      .withIndex('by_user_archived', (q) => q.eq('userId', user._id).gt('archivedAt', 0))
+      .take(LIMITS.workspaces)
+    const order = (a: Doc<'workspaces'>, b: Doc<'workspaces'>) => b.archivedAt! - a.archivedAt! || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0)
+    const sorted = all.sort(order)
+    let from = 0
+    if (cursor) {
+      const [at, key] = [Number(cursor.slice(0, cursor.indexOf('.'))), cursor.slice(cursor.indexOf('.') + 1)]
+      if (!cursor.includes('.') || !Number.isFinite(at)) fail('invalid', 'That is not where a page of archived workspaces ended.')
+      // The first that comes after where the last page ended, in the same order
+      const after = sorted.findIndex((w) => w.archivedAt! < at || (w.archivedAt === at && w.key < key))
+      from = after === -1 ? sorted.length : after
+    }
+    const shown = sorted.slice(from, from + n)
+    const machines = new Map<string, Doc<'machines'> | null>()
+    const workspaces = []
+    for (const ws of shown) {
+      if (!machines.has(ws.machineId)) machines.set(ws.machineId, await ctx.db.get(ws.machineId))
+      workspaces.push(await summary(ctx, ws, machines.get(ws.machineId) ?? null))
+    }
+    const last = shown.at(-1)
+    return { count: all.length, workspaces, next: n > 0 && last && from + n < sorted.length ? archivedCursor(last) : null }
+  },
+})
+
+/**
+ * What the person asked when they started a workspace, whole, as its start carried it, for
+ * starting it again; and the names of the files they sent with it, which a new start does not
+ * carry and the person sends again. It is read from the start while It keeps its record, a week
+ * after its machine took it, and otherwise from the first of the workspace's messages while that
+ * is kept, among its newest. Where neither is kept any more, `prompt` is null.
+ */
+export const prompt = query({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    const { user } = await requireOwner(ctx)
+    const ws = await ownWorkspace(ctx, user._id, key)
+    const start = ws.start ? await ctx.db.get(ws.start) : null
+    const first = await ctx.db
+      .query('workspaceMessages')
+      .withIndex('by_workspace', (q) => q.eq('workspaceId', ws._id))
+      .first()
+    const itsOwn = first && ws.start !== undefined && first.actionId === ws.start ? first : null
+    const said = start ? startPayloadOf(start.payload)?.prompt : undefined
+    const files = start?.files ?? itsOwn?.files ?? []
+    return { prompt: said ?? itsOwn?.text ?? null, files: files.map((f) => ({ name: f.name, type: f.type, size: f.size })) }
   },
 })
 

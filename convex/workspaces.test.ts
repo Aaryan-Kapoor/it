@@ -1360,6 +1360,64 @@ describe('the screens a workspace can be sent to', () => {
   })
 })
 
+describe('the archived workspaces', () => {
+  test('are counted with no list, and read a page at a time, the one archived most lately first, by any paired browser', async () => {
+    const f = await fixture()
+    const keys: string[] = []
+    for (let i = 0; i < 5; i++) keys.push((await f.start()).key)
+    // Archived one after another, the third and first at the same moment
+    for (const k of [keys[0]!, keys[2]!]) await f.owner.mutation(api.workspaces.archive, { key: k })
+    vi.advanceTimersByTime(1000)
+    await f.owner.mutation(api.workspaces.archive, { key: keys[3]! })
+    vi.advanceTimersByTime(1000)
+    await f.owner.mutation(api.workspaces.archive, { key: keys[4]! })
+    expect(await f.owner.query(api.workspaces.archived, { numItems: 0 })).toEqual({ count: 4, workspaces: [], next: null })
+    const first = await f.screen.query(api.workspaces.archived, { numItems: 3 })
+    expect(first.count).toBe(4)
+    const sameMoment = [keys[0]!, keys[2]!].sort().reverse()
+    expect(first.workspaces.map((w) => w.key)).toEqual([keys[4], keys[3], sameMoment[0]])
+    expect(first.workspaces[0]).toMatchObject({ title: 'Plan the vegetable garden for spring.', archivedAt: Date.now(), status: 'waiting' })
+    expect(first.next).not.toBeNull()
+    // One brought back meanwhile shifts what is left, and nothing is given twice
+    await f.owner.mutation(api.workspaces.unarchive, { key: keys[3]! })
+    const rest = await f.owner.query(api.workspaces.archived, { cursor: first.next, numItems: 3 })
+    expect(rest).toMatchObject({ count: 3, next: null })
+    expect(rest.workspaces.map((w) => w.key)).toEqual([sameMoment[1]])
+    // The list of what is not archived is as it was
+    expect((await f.owner.query(api.workspaces.list, {})).map((w) => w.key).sort()).toEqual([keys[1], keys[3]].sort())
+    // Twenty unless it says, and never more than fifty; and a cursor that is none is refused
+    expect((await f.owner.query(api.workspaces.archived, {})).workspaces).toHaveLength(3)
+    expect(await code(f.owner.query(api.workspaces.archived, { numItems: 51 }))).toBe('invalid')
+    expect(await code(f.owner.query(api.workspaces.archived, { cursor: 'nothing' }))).toBe('invalid')
+    expect(await code(f.laptop.query(api.workspaces.archived, {}))).toBe('forbidden')
+  })
+})
+
+describe('what the person asked, for starting it again', () => {
+  test('is the whole prompt, read from the start while it is kept and from the first message after, by the owner’s browser alone', async () => {
+    const f = await fixture()
+    const long = `Lay out the garden.\n${'Beds of tomatoes and beans. '.repeat(560)}`.slice(0, LIMITS.startPrompt).trim()
+    const { key } = await f.start({ harness: 'pi', prompt: long })
+    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, files: [] })
+    // The list does not carry it
+    expect(JSON.stringify(await f.owner.query(api.workspaces.list, {}))).not.toContain('Beds of tomatoes and beans. Beds')
+    await begin(f, key, 'run-1', 'pi-1')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'failed', failure: 'exited', code: 1 })
+    vi.advanceTimersByTime((RETENTION.handledActionDays + 1) * DAY)
+    await f.t.mutation(internal.retention.sweepActions, {})
+    expect(await f.t.run(async (ctx) => (await ctx.db.query('actions').collect()).length)).toBe(0)
+    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, files: [] })
+    // With neither kept, It says it has it no more
+    await f.t.run(async (ctx) => {
+      for (const m of await ctx.db.query('workspaceMessages').collect()) await ctx.db.delete(m._id)
+    })
+    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: null, files: [] })
+    expect(await code(f.screen.query(api.workspaces.prompt, { key }))).toBe('forbidden')
+    expect(await code(f.laptop.query(api.workspaces.prompt, { key }))).toBe('forbidden')
+    expect(await code(f.owner.query(api.workspaces.prompt, { key: 'wnosuchworkspace0000' }))).toBe('not_found')
+  })
+})
+
 describe('the screen a workspace is to appear on', () => {
   const SCREEN = 'screen-display-key-0002'
   /** The screen registers as a display of its own. */
@@ -1570,6 +1628,7 @@ describe('files sent with a start and with what is typed to a workspace', () => 
     // The person's message says what they sent, and so does what they asked, for starting it again
     const got = await f.owner.query(api.workspaces.get, { key })
     expect(got.messages[0]).toMatchObject({ who: 'person', files: files.map((x) => ({ name: x.name, type: x.type, size: x.bytes })) })
+    expect((await f.owner.query(api.workspaces.prompt, { key })).files.map((x) => x.name)).toEqual(['bed-sketch.jpg', 'seeds.csv'])
   })
 
   test('what is typed to a workspace carries them, with or without words, and its agent is told of them', async () => {
