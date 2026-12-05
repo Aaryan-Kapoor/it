@@ -4,13 +4,13 @@
 
 /* ══ The site around it ══ */
 
-.site--home {
+.site.site--home {
   display: flex;
   flex-direction: column;
   overflow: hidden;
   padding-bottom: 0;
 }
-.site--home > .grid-header {
+.site.site--home > .grid-header {
   flex: none;
 }
 
@@ -2477,7 +2477,7 @@ a.h-more:hover {
 /* ══ A phone ══ */
 
 @media (max-width: 760px) {
-  .site--home {
+  .site.site--home {
     overflow-y: auto;
     display: block;
   }
