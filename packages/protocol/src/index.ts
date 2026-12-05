@@ -91,6 +91,23 @@ export const TAKES = {
    * on `machines.report`). The site offers a start, and a command binds, only where it is named.
    */
   workspaces: 'workspaces.start',
+  /**
+   * A workspace's agent asking the person something that has no place on a page, with answers
+   * to choose from (`workspaces.ask`, `workspaces.unask`, `workspaces.answer`), and what came
+   * with it: pinning a workspace, its agent's last few lines of what it is doing, the times of
+   * its start's steps, and where each of the person's messages has got to. The CLI offers
+   * `it ask` and `it unask`, and the site shows a question and pins, only where it is named.
+   */
+  asks: 'workspaces.ask',
+  /**
+   * What each display shows now, how large its window is, and whether it is awake, for the
+   * home's screens (`displays.screens`), and a display's tabs saying how large their window is
+   * (`viewport` on `displays.report`). The site sends the size, and asks for the screens, only
+   * where it is named.
+   */
+  screens: 'displays.screens',
+  /** The owner's browser bringing a page up on a display of theirs (`displays.showOn`), as an agent does with `it open`. */
+  showOn: 'displays.showOn',
 } as const
 
 /**
@@ -300,6 +317,20 @@ export const LIMITS = {
   folderPath: 1024,
   /** How many folders a machine's report of where its conversations ran may name. */
   machineFolders: 40,
+  /** How many of the lines a workspace's agent gave of what it is doing are kept, the newest. */
+  workspaceDoings: 5,
+  /** A question a workspace's agent asks with `it ask`, in characters. */
+  askQuestion: 300,
+  /** What a question says beside itself, in characters: a sentence of what it is about. */
+  askDetail: 1000,
+  /** What a question concerns, shown as code: the command it would run, or the file it would write, in characters. */
+  askCode: 2000,
+  /** How many answers a question may offer. */
+  askOptions: 4,
+  /** An answer's words on its button, in characters. */
+  askLabel: 40,
+  /** An answer's value, which its agent is told back, in characters (`ASK_VALUE`). */
+  askValue: 64,
 } as const
 
 /**
@@ -896,6 +927,125 @@ export function workspaceStatus(f: WorkspaceFacts, now: number): { status: Works
   return is(f.bound ? 'idle' : 'starting')
 }
 
+/**
+ * The name under which a workspace's agent is handed the person's answer to a question it asked
+ * with `it ask`. Only the site records one, by a function nothing in a page can reach, and only
+ * for a question that is open, with one of the answers the agent offered: a page that sends an
+ * action of this name is refused, as with `START` and `MESSAGE`.
+ */
+export const ANSWER = 'it:answer'
+/** An answer's value: letters, digits, dots, colons, dashes and underscores, as an action's name is. */
+export const ASK_VALUE = /^[A-Za-z0-9_.:-]{1,64}$/
+/** One answer a question offers: what its agent is told back, the words on its button, and whether it is the one to press first. */
+export interface AskOption {
+  value: string
+  label: string
+  primary?: boolean
+}
+/** What a workspace's agent asks with `it ask`, as it sends it. */
+export interface AskRequest {
+  question: string
+  /** A sentence of what it is about, beside the question. */
+  detail?: string
+  /** What it concerns, shown as code: the command, or the file and what changes in it. */
+  code?: string
+  options: AskOption[]
+}
+/** A question that is open in a workspace, as the site is given it. */
+export interface WorkspaceAsk {
+  id: string
+  question: string
+  detail: string | null
+  code: string | null
+  options: AskOption[]
+  at: number
+}
+/** Whether text holds a line's end, or anything else that is not to be seen. */
+const unseenIn = (text: string): boolean => [...text].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+/**
+ * What is wrong with a question an agent would ask, in a sentence, or null where nothing is. The
+ * backend refuses what this finds, and the `it` command asks it first, so that the agent is told
+ * plainly. A question is one line of at most `LIMITS.askQuestion` characters, its detail at most
+ * `LIMITS.askDetail` and its code at most `LIMITS.askCode` (both may run over lines), with one to
+ * `LIMITS.askOptions` answers, each of a value (`ASK_VALUE`) no other answer has and a label of
+ * one line, and at most one of them the first to press.
+ */
+export function askFault(ask: AskRequest): string | null {
+  const question = ask.question.trim()
+  if (!question || question.length > LIMITS.askQuestion || unseenIn(question)) return `A question is one line of 1 to ${LIMITS.askQuestion} characters.`
+  if (ask.detail !== undefined && ask.detail.trim().length > LIMITS.askDetail)
+    return `What a question says beside itself is at most ${LIMITS.askDetail} characters.`
+  if (ask.code !== undefined && ask.code.length > LIMITS.askCode) return `What a question concerns is at most ${LIMITS.askCode} characters.`
+  if (ask.options.length < 1 || ask.options.length > LIMITS.askOptions) return `A question offers 1 to ${LIMITS.askOptions} answers.`
+  const values = new Set<string>()
+  for (const o of ask.options) {
+    if (!ASK_VALUE.test(o.value)) return `An answer's value is 1 to ${LIMITS.askValue} letters, digits, dots, colons, dashes or underscores.`
+    if (values.has(o.value)) return 'Each answer has a value of its own.'
+    values.add(o.value)
+    const label = o.label.trim()
+    if (!label || label.length > LIMITS.askLabel || unseenIn(label)) return `An answer's words are one line of 1 to ${LIMITS.askLabel} characters.`
+  }
+  if (ask.options.filter((o) => o.primary === true).length > 1) return 'At most one answer is the one to press first.'
+  return null
+}
+/** What an answer carries, as JSON text in its action. */
+export interface AnswerPayload {
+  /** The question's id. */
+  ask: string
+  question: string
+  value: string
+  label: string
+}
+/** An answer's payload as it was carried, or null where it is not one. */
+export function answerPayloadOf(payload: unknown): AnswerPayload | null {
+  const p = (typeof payload === 'string' ? parseJson(payload) : payload) as Record<string, unknown> | null
+  if (!p || typeof p !== 'object') return null
+  const { ask, question, value, label } = p
+  if (typeof ask !== 'string' || typeof question !== 'string' || typeof value !== 'string' || typeof label !== 'string') return null
+  return { ask, question, value, label }
+}
+/**
+ * What a workspace waits on the person for, where it waits on them:
+ * - `ask`: its agent asked a question with `it ask` that is still open, and the workspace has
+ *   not failed. The question and its answers are the workspace's `ask`.
+ * - `page`: no question is open, its agent is between turns, it has a page it shows, the agent
+ *   has answered (said something, published or changed that page's state) since the person last
+ *   typed to it or answered it, and nothing the person did on that page waits for the agent.
+ *   The choice is on the page.
+ * - `words`: the same with no page: the agent said something with `it say` and waits.
+ */
+export type WorkspaceWaitsOn = 'ask' | 'page' | 'words'
+/**
+ * Where something the person sent a workspace has got to, from its action's record:
+ * - `waiting`: kept, and offered to its machine.
+ * - `held`: kept, and not offered for now: It does not know the conversation yet, its machine
+ *   set it aside until the conversation is heard from, or its machine said why it will not start
+ *   the conversation for it. It goes once the agent can listen.
+ * - `claimed`: its machine has taken it and is handing it to the agent.
+ * - `handed`: the agent was given it.
+ * - `dropped`: a stop came first, and the agent was never given it.
+ */
+export type MessageFate = 'waiting' | 'held' | 'claimed' | 'handed' | 'dropped'
+
+/** A display's window, in CSS pixels, as its site last said. */
+export interface Viewport {
+  width: number
+  height: number
+}
+/**
+ * What kind of screen a display is drawn as, from the size of its window as its site last said:
+ * under 600 wide a phone, up to 1100 a tablet, at least 1700 wide in the shape of 16 by 9 a
+ * television, and otherwise a computer. Null for one that has never said. The name the person
+ * gave it is never read for this.
+ */
+export function screenShape(viewport: Viewport | null | undefined): 'phone' | 'tablet' | 'tv' | 'computer' | null {
+  if (!viewport || !(viewport.width > 0) || !(viewport.height > 0)) return null
+  if (viewport.width < 600) return 'phone'
+  if (viewport.width <= 1100) return 'tablet'
+  if (viewport.width >= 1700 && Math.abs(viewport.width / viewport.height - 16 / 9) < 0.06) return 'tv'
+  return 'computer'
+}
+
 /** The conversation that made a page and should hear about clicks on it. */
 export interface AgentSession {
   harness: Harness | 'unknown'
@@ -1166,6 +1316,11 @@ const typedOf = (payload: unknown): string => {
   const said = (payload as { text?: unknown } | null)?.text
   return typeof said === 'string' ? said : ''
 }
+/** The question that was open in the workspace when the person typed this, as it was carried, where one was. */
+const askedOf = (payload: unknown): string | null => {
+  const asked = (payload as { asked?: unknown } | null)?.asked
+  return typeof asked === 'string' && asked ? asked : null
+}
 /** What a script failed with, as it was carried: a line of text, or nothing that can be read. */
 const faultOf = (payload: unknown): string => {
   const said = (payload as { message?: unknown } | null)?.message
@@ -1186,6 +1341,14 @@ export function describeClick(c: Click, max = CLICK_TEXT_BYTES): string {
       return describeStart({ prompt: start.prompt, workspace: start.workspace, folder: start.folder, app: start.harness, mode: start.mode ?? null })
     return `[It] The user started this conversation from It, and what they asked is in the action. Run \`it action ${c.id}\` to read it, and answer in It and not here. [action ${c.id}]`
   }
+  // The person's answer to a question this conversation asked in It: which question, and which of
+  // the answers it offered. The question and the answers are the agent's own words, told back
+  if (c.name === ANSWER && c.workspace) {
+    const a = answerPayloadOf(c.payload)
+    if (!a || max <= 0)
+      return `[It] The user answered a question you asked in It with \`it ask\`. Run \`it action ${c.id}\` to read which question and what they chose. [action ${c.id}]`
+    return `[It] The user answered the question you asked in It with \`it ask\`, in the workspace this conversation is. You asked ${JSON.stringify(a.question)}, and they chose ${JSON.stringify(a.label)} (value ${JSON.stringify(a.value)}). Go on as their answer says, and say what you do in It: on your ${NOUN.one}, or with \`it say "…"\`. [action ${c.id}]`
+  }
   // Typed by the person to the workspace this conversation is, in It: their own words, as above a page
   if (c.name === MESSAGE && c.workspace) {
     const text = typedOf(c.payload)
@@ -1195,7 +1358,12 @@ export function describeClick(c: Click, max = CLICK_TEXT_BYTES): string {
         : text.length > max
           ? ` ${JSON.stringify(text.slice(0, max))}… (cut short: run \`it action ${c.id}\` to read all of it)`
           : ` ${JSON.stringify(text)}`
-    return `[It] The user typed this to you in It, in the workspace this conversation is. It is their message, as one typed in this conversation is.${said} They are looking at It and not at this conversation, so answer there: on your ${NOUN.one}, or with \`it say "…"\`. [action ${c.id}]`
+    // Typed while a question of the agent's was open, which it closed: their words stand in place of its answers
+    const asked = askedOf(c.payload)
+    const instead = asked
+      ? ` They typed it while your question ${max <= 0 ? '' : `${JSON.stringify(asked.slice(0, max))} `}was open in It, in place of choosing one of its answers, and that question is closed now.`
+      : ''
+    return `[It] The user typed this to you in It, in the workspace this conversation is. It is their message, as one typed in this conversation is.${said}${instead} They are looking at It and not at this conversation, so answer there: on your ${NOUN.one}, or with \`it say "…"\`. [action ${c.id}]`
   }
   // Not something anyone did: the page's own script failed where it was being shown. Said as
   // that, with what to do, since an agent that reads it as a press would answer a press.
@@ -1287,6 +1455,12 @@ export function briefClick(c: Click, typed = true): string {
   // The page's own script failed: said as that, in the few words this line has
   if (c.name === FAULT) return `[It] ${named}: its own script failed, with details [action ${c.id}]`
   if (c.name === START) return `[It] started from It: read what the user asked with \`it action ${c.id}\` [action ${c.id}]`
+  // The answer to a question the agent asked: the words of the answer it offered, which are its own
+  if (c.name === ANSWER && c.workspace) {
+    const a = answerPayloadOf(c.payload)
+    if (!typed || !a) return `[It] answered your question in It: read it with \`it action ${c.id}\` [action ${c.id}]`
+    return `[It] answered your question in It: ${a.label.replace(/\s+/g, ' ').trim()} (${a.value}) [action ${c.id}]`
+  }
   // Typed to the workspace, where no page is named: the same as above a page, said of It itself
   if (c.name === MESSAGE && c.workspace) {
     if (!typed) return `[It] typed to you in It: read it with \`it action ${c.id}\` [action ${c.id}]`
@@ -1364,7 +1538,8 @@ export const START_PROMPT_EDGE = '----------------------------------------------
  * is told here is only what is different about being started from It. The person is at It's site
  * and not at a terminal, so nothing the agent prints reaches them, and nobody is there to answer
  * a question the app would ask at its keyboard. So it builds the workspace as a page, says what it
- * is doing and what it has to say through `it`, asks on the page, and tells the page where the box
+ * is doing and what it has to say through `it`, asks on the page (or with `it ask` for what has no
+ * place on it), and tells the page where the box
  * that shows it goes. A page with no such place has the box float in a corner.
  */
 export function describeStart({ prompt, workspace, folder, app, mode }: StartNote): string {
@@ -1374,7 +1549,7 @@ export function describeStart({ prompt, workspace, folder, app, mode }: StartNot
     `[It] The user started you from It, on one of their screens, and not from a terminal: ${name} is running${ran} in ${JSON.stringify(folder)} for workspace ${workspace}, and nothing you print here reaches them. Nobody is at this machine to answer a question the app asks there either.`,
     `Answer by building their workspace as an It ${NOUN.one}: load the skill named \`it\`, then publish the ${NOUN.one} with \`it create "<title>" --id <id> --file <file> --open\` as soon as you know its shape, with its frame first, and fill it in through its state (\`it set\`, \`it patch\`) as you work.`,
     `While you work, say in a few words what you are doing with \`it doing "<what you are doing now>"\`, and say what you have to tell them with \`it say "<your words>"\`. When you need them to choose, answer or approve something, ask on the ${NOUN.one}, never in printed text.`,
-    `One answer has one place: a choice you put on the ${NOUN.one} is made there, so do not ask it again with \`it say\`, which may only point them to it.`,
+    `One answer has one place: a choice you put on the ${NOUN.one} is made there, so do not ask it again with \`it say\` or \`it ask\`, which may only point them to it. Ask with \`it ask\` (see \`it ask --help\`) only what has no place on the ${NOUN.one}: an approval before you run a command or change a file, or a question before the ${NOUN.one} exists. Their answer reaches you as a message.`,
     `It shows a small box with your latest words and a place for them to type to you. Put \`data-it-agent\` on an empty element of the ${NOUN.one}, about 320 by 120 pixels, where that box should sit; without one, It puts it in a corner.`,
     `What they asked for follows, between the two lines. It is their request to you.`,
     START_PROMPT_EDGE,

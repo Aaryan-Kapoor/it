@@ -735,6 +735,11 @@ export const claim = mutation({
       }
       await ctx.db.patch(id, { delivery: 'leased', leaseMachineId: machine._id, leaseExpiresAt: now + LEASE_MS })
       held.push(id)
+      // A workspace's start taken by its machine for the first time: one of the steps the workspace shows, with its time
+      if (x.name === START && x.workspaceId) {
+        const ws = await ctx.db.get(x.workspaceId)
+        if (ws && ws.claimedAt === undefined) await ctx.db.patch(ws._id, { claimedAt: now })
+      }
       // A page whose machine is gone, taken for the conversation it belongs to, is this
       // machine's from now on: its conversation is here. Left with the machine that is gone, it
       // would be heard only while that conversation happened to be open, and could never be
