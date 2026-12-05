@@ -6014,7 +6014,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       void Promise.resolve(ws.close()).catch(() => {})
     }
   }
-  await page.goto(`${APP}/`)
+  await page.goto(`${APP}/pages`)
   await awaited('the browser that was paired again was not shown its pages', () => page.locator('main.grid-view').isVisible(), 20_000)
 
   // Signing out while the backend cannot be told. The display keeps a token for exactly this,
