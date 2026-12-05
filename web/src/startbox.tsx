@@ -306,11 +306,21 @@ export function StartBox({
     field.current?.focus()
   }
 
+  /** A start on its way from this box, which a second press before it is answered does not send again. */
+  const pressed = useRef(false)
   const go = async () => {
-    if (!ready || !machine || !app) return
+    if (!ready || !machine || !app || pressed.current) return
+    pressed.current = true
     setBusy(true)
     setSaid(null)
     const files = takesFiles ? att.files.map((p) => p.file) : []
+    // What this start sends: once it is made, only that is cleared, and what was typed or added meanwhile stays
+    const sentText = text
+    const sentFiles = takesFiles ? att.files.map((p) => p.id) : []
+    const clearSent = () => {
+      setText((now) => (now === sentText ? '' : now))
+      att.drop(sentFiles)
+    }
     const ask = {
       machineId: machine.id as Id<'machines'>,
       harness: app.harness,
@@ -340,15 +350,13 @@ export function StartBox({
       setFilled(null)
       if (screen) {
         // Started for another screen: it stays here as one of the person's workspaces, and opens there once its page does
-        setText('')
-        att.clear()
+        clearSent()
         say(`Asked ${machine.name} to start ${app.name}. Its page opens on ${screen.name}.`)
         return
       }
       // The words typed leave the box and become the first words of the workspace, which takes this window
       const leave = carryStart(key, field.current, typed)
-      setText('')
-      att.clear()
+      clearSent()
       leave.then(() => navigate(`/w/${key}`))
     } catch (err) {
       const r = refusal(err) as ReturnType<typeof refusal> & Record<string, unknown>
@@ -358,6 +366,7 @@ export function StartBox({
       if (r.code === 'unavailable' && (r.off || r.paused || r.notPaired)) clientId.current = null
       setSaid(startRefusal(r, app.name, machine.name, screen?.name))
     } finally {
+      pressed.current = false
       if (alive.current) setBusy(false)
     }
   }

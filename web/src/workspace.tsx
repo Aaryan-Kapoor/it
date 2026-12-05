@@ -145,6 +145,13 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   // Where the page asks for the seat (seat.ts): the workspace's own view holds both the page and the seat, and does not scroll
   const seat = useSeat(root)
   const placement = { placed: seat.placed, style: seat.placed ? seat.style : {} }
+  // The seat drawn otherwise (opened or closed, with a question or without, in another state)
+  // settles again, shielded, before it takes a press: a press aimed at what was there lands nowhere
+  const seatLook = w && status ? `${seatOpen}|${seatLine(w, status, now).kind}|${w.ask?.id ?? ''}` : ''
+  const { spot } = seat
+  useLayoutEffect(() => {
+    if (seatLook) spot.unsettle()
+  }, [seatLook, spot])
 
   useEffect(() => {
     if (w) document.title = `${w.title} · It`
@@ -454,6 +461,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
           onStop={stop}
           stopAsked={controls.stopping}
           onRetry={onRetry}
+          retrying={remedies.busy}
           onAnswer={onAnswer}
           answering={answering}
           menu={menu}
@@ -463,6 +471,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
           pageTitle={page?.title ?? w.title}
           user={user}
           placement={placement}
+          settling={!seat.still}
           appearing={phase === 'changing'}
           renaming={renaming}
           setRenaming={setRenaming}
@@ -653,7 +662,7 @@ function Forming(p: FormingProps) {
       </div>
       {p.allowed.type ? (
         <div className="ws-dock">
-          <TypeBox app={app} onSend={p.onSend} placeholder={placeholder} className="ws-dock-in" focusKey={p.focusDock}>
+          <TypeBox app={app} draftKey={w.key} onSend={p.onSend} placeholder={placeholder} className="ws-dock-in" focusKey={p.focusDock}>
             {working && p.allowed.stop && (
               <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title="Stop (⌘.)">
                 {I.stop()} <span>{p.stopAsked || w.stopping ? 'Stopping…' : 'Stop'}</span>

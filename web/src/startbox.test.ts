@@ -408,4 +408,68 @@ describe('the start box', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  test('a start for another screen that finishes while the person edits clears only what it sent', async () => {
+    let made!: () => void
+    answer = async (name) =>
+      name === 'workspaces:start'
+        ? new Promise((ok) => {
+            made = () => ok({ key: 'wabcdefghijklmnop' })
+          })
+        : undefined
+    const screens = [
+      {
+        id: 'd-here',
+        name: 'This one',
+        here: true,
+        paired: true,
+        kind: null,
+        viewport: null,
+        lastSeenAt: NOW,
+        awakeUntil: NOW + 60_000,
+        shows: null,
+        lockedTo: null,
+      },
+      {
+        id: 'd-tv',
+        name: 'Living room TV',
+        here: false,
+        paired: true,
+        kind: 'tv',
+        viewport: null,
+        lastSeenAt: NOW,
+        awakeUntil: NOW + 60_000,
+        shows: null,
+        lockedTo: null,
+      },
+    ]
+    localStorage.setItem('it.start.choices', JSON.stringify({ where: 'd-tv' }))
+    await shown([machine], screens)
+    await type('Show the Q4 numbers')
+    await key(area(), 'Enter')
+    // While it is on its way, the person writes the next and adds a file to it
+    await type('And then the November detail')
+    await drop([new File(['x'], 'november.csv', { type: 'text/csv' })])
+    await act(async () => made())
+    await settle()
+    expect(starts()).toHaveLength(1)
+    expect(area().value).toBe('And then the November detail')
+    expect([...host.querySelectorAll('.att-chip .att-name')].map((n) => n.textContent)).toEqual(['november.csv'])
+  })
+
+  test('two presses of Start before the first is answered send one start', async () => {
+    let made!: () => void
+    answer = async () =>
+      new Promise((ok) => {
+        made = () => ok({ key: 'wabcdefghijklmnop' })
+      })
+    await shown()
+    await type('Make me a dashboard')
+    await act(async () => {
+      area().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      area().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    })
+    expect(starts()).toHaveLength(1)
+    await act(async () => made())
+  })
 })
