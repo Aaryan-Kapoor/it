@@ -22,7 +22,8 @@ export function appName(harness: string | null | undefined, via?: string | null)
 }
 
 /** The longer name an app is chosen by where the way it is started matters: "Codex in T3 Code". */
-export const appChoiceName = (harness: string, via?: string | null): string => (via === 't3' ? `${appName(harness)} in T3 Code` : appName(harness))
+export const appChoiceName = (harness: string | null | undefined, via?: string | null): string =>
+  via === 't3' ? `${appName(harness)} in T3 Code` : appName(harness)
 
 const MARKS: Record<string, { box: string; draw: ReactNode }> = {
   'claude-code': {

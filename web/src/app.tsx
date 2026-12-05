@@ -1,6 +1,6 @@
 // The site: pairing, this display's registration, and the frame around everything else.
 
-import { NOUN, newer, TAKES } from '@it/protocol'
+import { isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
 import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
@@ -749,8 +749,14 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // The tour's dialog is the way to ask an agent for the tour, and what an agent brings up
     // after it is most often that tour: left open, it would lie over the page it asked for
     setTour(false)
+    // A page of a workspace's is shown as that workspace, with its agent's seat, and the workspace already open stays as it is
+    const workspace = (pages?.find((p) => p.slug === showing.slug) as { workspace?: string | null } | undefined)?.workspace
+    if (workspace) {
+      if (location.pathname !== `/w/${workspace}`) navigate(`/w/${workspace}`)
+      return
+    }
     navigate(`/p/${encodeURIComponent(showing.slug)}`)
-  }, [display, shownKey])
+  }, [display, shownKey, pages])
 
   const signOut = async () => {
     // The paired view goes at once. Then, as far as each can be done: nothing more is pushed
@@ -880,14 +886,14 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   if (lockedTo !== undefined && path !== `/p/${encodeURIComponent(lockedTo)}` && path !== '/settings') return <Splash />
   const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   // A workspace has the window to itself, as a page does
-  const workspace = workspaces ? /^\/w\/([a-z0-9]{1,64})$/.exec(path)?.[1] : undefined
+  const workspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
   const home = workspaces && path === '/'
   const view = (
     <Guard key={path} shown={slug}>
-      {slug ? (
-        <PageView slug={slug} user={user} owner={owner} display={display ?? null} />
-      ) : workspace ? (
+      {workspace && isWorkspaceId(workspace) ? (
         <WorkspaceView workspaceKey={workspace} />
+      ) : slug ? (
+        <PageView slug={slug} user={user} owner={owner} display={display ?? null} />
       ) : home ? (
         <Home owner={owner} pages={pages} displayId={display?.id} />
       ) : owner && path === '/machines' ? (
@@ -923,7 +929,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     </>
   )
   return (
-    <div className="shell" data-view={slug ? 'page' : workspace ? 'workspace' : 'site'}>
+    <div className="shell" data-view={slug || workspace ? 'page' : 'site'}>
       {slug || workspace ? (
         <>
           {notices}
