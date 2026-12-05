@@ -112,6 +112,8 @@ const stand = vi.hoisted(() => ({
     /** Every thread It asked T3 Code to launch for a workspace, what each launch answers where a test says, the conversation each thread runs, and every thread It asked T3 Code to stop. */
     launches: [] as Record<string, unknown>[],
     launchAnswer: null as null | { failure: string; why: string },
+    /** Where it is set, a launch is answered only once it has settled. */
+    launchAfter: null as Promise<void> | null,
     conversations: new Map<string, { harness: string; id: string }>(),
     stops: [] as { thread: string; what: string }[],
   },
@@ -171,6 +173,7 @@ vi.mock('./src/t3', async (original) => ({
   wentUnanswered: (what: string) => stand.t3.lost.has(what),
   t3Launch: async (_t3: unknown, start: Record<string, unknown>) => {
     stand.t3.launches.push(start)
+    await stand.t3.launchAfter
     return stand.t3.launchAnswer ?? { thread: 'thread-launched', resumed: false }
   },
   t3ThreadConversation: async (_t3: unknown, thread: string) => stand.t3.conversations.get(thread),
@@ -536,6 +539,7 @@ afterEach(async () => {
   stand.t3.runsAsked.length = 0
   stand.t3.launches.length = 0
   stand.t3.launchAnswer = null
+  stand.t3.launchAfter = null
   stand.t3.conversations.clear()
   stand.t3.stops.length = 0
   if (home) rmSync(home, { recursive: true, force: true })
@@ -8973,6 +8977,43 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     offer(startClick(folder, { via: 't3', id: 'start-2', key: 'wother000000000000000' }))
     await until(() => calls('workspaces:ended').length > 1, 20_000)
     expect(calls('workspaces:ended')[1]).toMatchObject({ key: 'wother000000000000000', outcome: 'failed', failure: 't3_unreachable' })
+  }, 30_000)
+
+  test('a stop of a workspace whose thread T3 Code launched, before It knows its conversation, is put to that thread by the workspace’s id', async () => {
+    stand.t3.running = true
+    await start('socket', { wanted: ['codex'] }, (home) =>
+      writeFileSync(path.join(home, 't3-launched.json'), JSON.stringify({ [KEY]: { harness: 'codex', thread: 'thread-launched', at: Date.now() } })),
+    )
+    stand.watching.get('machines:me')!({ wanted: ['codex'], stops: [] })
+    await pause(300)
+    stand.watching.get('machines:me')!({ wanted: ['codex'], stops: [{ harness: 'codex', sessionId: KEY, at: 5 }] })
+    await until(() => stand.t3.stops.length > 0)
+    expect(stand.t3.stops).toEqual([{ thread: 'thread-launched', what: `codex:${KEY}:5` }])
+    // Heard again, the same stop is not put twice
+    stand.watching.get('machines:me')!({ wanted: ['codex'], stops: [{ harness: 'codex', sessionId: KEY, at: 5 }] })
+    await pause(300)
+    expect(stand.t3.stops).toHaveLength(1)
+  }, 30_000)
+
+  test('a workspace the person stopped while T3 Code was launching its thread has the thread stopped once it is there', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    stand.t3.running = true
+    let launch = () => {}
+    stand.t3.launchAfter = new Promise<void>((resolve) => {
+      launch = resolve
+    })
+    await start('socket', { wanted: ['codex'] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { via: 't3' }))
+    await until(() => stand.t3.launches.length > 0, 20_000)
+    const run = String(calls('workspaces:began')[0]!.run)
+    stand.watching.get('machines:me')!({ wanted: ['codex'], runs: [{ harness: 'codex', sessionId: KEY, run, stop: true }], stops: [] })
+    await pause(300)
+    expect(stand.t3.stops).toEqual([])
+    launch()
+    await until(() => stand.t3.stops.length > 0, 20_000)
+    expect(stand.t3.stops).toEqual([{ thread: 'thread-launched', what: `${KEY}:launch` }])
   }, 30_000)
 
   test('a start that T3 Code refused is ended as failed with the code for that', async () => {

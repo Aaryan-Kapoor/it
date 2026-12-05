@@ -635,6 +635,71 @@ describe('stopping a workspace', () => {
     expect(await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-p', outcome: 'stopped' })).toEqual({ stopped: true })
   })
 
+  test('a thread of T3 Code is stopped through the stops its machine is told of, by the workspace’s id until It knows the conversation, and once for each stop', async () => {
+    /**
+     * What the connector puts to T3 Code of the stops `machines.me` gives, as it reads them: by the
+     * conversation, a stop asked later than the last it heard of that conversation, and none before
+     * it has heard once which stops there are.
+     */
+    const connector = () => {
+      const seen = new Map<string, number>()
+      let heard = false
+      return (stops: { harness: string; sessionId: string; at: number }[]) => {
+        const put: string[] = []
+        for (const s of stops) {
+          const key = `${s.harness}:${s.sessionId}`
+          const before = seen.get(key)
+          seen.set(key, s.at)
+          if (heard && (before === undefined || before < s.at)) put.push(key)
+        }
+        heard = true
+        return put
+      }
+    }
+    const f = await fixture()
+    const heard = connector()
+    const stops = async () => (await f.laptop.query(api.machines.me, {})).stops
+    expect(await stops()).toEqual([])
+    expect(heard(await stops())).toEqual([])
+    const { key } = await f.start({ harness: 'codex', via: 't3' })
+    await begin(f, key, 'run-t3')
+    // T3 Code launched the thread, which It holds no run of, and It does not know the conversation yet
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    expect((await f.laptop.query(api.machines.me, {})).runs).toEqual([])
+    vi.advanceTimersByTime(1000)
+    expect(await f.owner.mutation(api.workspaces.stop, { key })).toEqual({ stopping: true })
+    const first = await stops()
+    expect(first).toEqual([{ harness: 'codex', sessionId: key, at: Date.now() }])
+    expect(heard(first)).toEqual([`codex:${key}`])
+    expect(heard(await stops())).toEqual([])
+    // Bound since, the stop it put already is not put again under the conversation
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-from-t3' })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(heard(await stops())).toEqual([])
+    // The person types to it, and stops it again: that stop is the conversation's
+    vi.advanceTimersByTime(1000)
+    await f.message(key, 'Carry on after all', 'typed-after-t3-stop')
+    vi.advanceTimersByTime(1000)
+    expect(await f.owner.mutation(api.workspaces.stop, { key })).toEqual({ stopping: true })
+    expect(heard(await stops())).toEqual(['codex:thread-from-t3'])
+    // And a third time, with nothing typed between: It cannot tell whether the thread is at work, so it is asked again
+    vi.advanceTimersByTime(1000)
+    expect(await f.owner.mutation(api.workspaces.stop, { key })).toEqual({ stopping: true })
+    expect(heard(await stops())).toEqual(['codex:thread-from-t3'])
+    // A machine is told only its own stops: the other machine hears none of them
+    expect((await f.studio.query(api.machines.me, {})).stops).toEqual([])
+  })
+
+  test('a thread T3 Code never launched is not stopped, as there is nothing to stop', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex', via: 't3' })
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'failed', failure: 't3_refused' })
+    expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'failed', failure: 't3_refused' })
+    expect(await f.owner.mutation(api.workspaces.stop, { key })).toEqual({ stopping: false })
+    expect((await f.laptop.query(api.machines.me, {})).stops).toEqual([])
+  })
+
   test('after it ended, with nothing waiting, there is nothing to stop', async () => {
     const f = await fixture()
     const { key } = await f.start({ harness: 'pi' })

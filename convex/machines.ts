@@ -584,7 +584,14 @@ export const me = query({
   args: {},
   handler: async (ctx) => {
     const { machine } = await requireMachine(ctx)
-    return view(machine)
+    return {
+      ...view(machine),
+      // The stops the person asked of this machine's conversations, each by its conversation and
+      // when it was asked, the newest of each: the connector puts one asked since it last heard to
+      // the thread of T3 Code that holds the conversation, where one does, since It runs nothing
+      // there to end itself. A workspace whose conversation It does not know yet is named by its id
+      stops: (machine.stops ?? []).map((s) => ({ harness: s.harness, sessionId: s.sessionId, at: s.at })),
+    }
   },
 })
 
