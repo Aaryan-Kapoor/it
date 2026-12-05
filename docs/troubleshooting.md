@@ -27,6 +27,7 @@ A workspace whose agent app could not be started, or ended before its agent join
 | `t3_no_project` | The folder is not a project of T3 Code's, nor a thread's worktree in one | Add the folder as a project in T3 Code, or choose one that is |
 | `t3_no_model` | T3 Code has no model chosen for that agent app yet | Start a thread of that app in T3 Code once, which chooses one |
 | `t3_mode` | T3 Code has no mode that allows as little as the one chosen | Choose a mode that allows more |
+| `t3_refused` | T3 Code refused to launch the thread, as where it runs no conversation of that agent app | Start a thread of that app in T3 Code's own window to see why, or start the app with its own command instead |
 | `exited` | The agent app ended with an error before its agent joined the workspace | Start the app yourself in that folder to see what it says. Its sign-in, its settings and its approvals are the usual causes |
 | `timed_out` | The run went on for longer than It lets one: an hour with nothing heard of it through `it`, or eight hours in all | Look at the conversation in the app's own window to see where it stopped, and try again |
 | `never_joined` | The agent app ended well, and its agent never ran `it` in that conversation | Run `it status` on that machine. An agent that could not reach It, as in Codex's sandbox without It's rule, or that did not load the agent skill, never joins |
