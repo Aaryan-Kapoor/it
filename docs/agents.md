@@ -46,7 +46,7 @@ Six things are worth knowing about connected apps.
 
 ## Starting an agent from It
 
-On It's home, in a browser paired as yours, you type what you want done and choose a machine, one of the agent apps connected there, a folder on that machine and a mode. It starts that agent app on that machine, in that folder, with the app's own command, and gives it what you typed. The agent answers by building a page, which becomes your workspace: [Screens](screens.md#the-home-and-a-workspace) says what you see there. You type to the agent from the workspace, and answer what it asks there, for as long as you like.
+On It's home, in a browser paired as yours, you type what you want done and choose a machine, one of the agent apps connected there, a folder on that machine and a mode. It starts that agent app on that machine, in that folder, with the app's own command, and gives it what you typed. A folder that is not there yet is made first, with any folders above it that are missing. The agent answers by building a page, which becomes your workspace: [Screens](screens.md#the-home-and-a-workspace) says what you see there. You type to the agent from the workspace, and answer what it asks there, for as long as you like.
 
 It still brings no agent of its own. What it starts is your own agent app, on your account with that app and with your own settings for it, and the conversation is an ordinary one of that app, kept where the app keeps its conversations. You can open it later in the app's own window or terminal, and what you do on its pages goes back to it as it does for any conversation.
 
@@ -59,7 +59,7 @@ It still brings no agent of its own. What it starts is your own agent app, on yo
 | Hermes Agent | Yes, with its own command |
 | OpenClaw | No. Its conversations live in its running gateway, and It has no way into the gateway but its add-on, which cannot begin a conversation |
 
-A Claude Code or Codex conversation that T3 Code is to hold is started by asking T3 Code to launch a thread for it, in the T3 Code project that is the folder you chose, as you would in T3 Code's own window: T3 Code then runs the agent app and shows the thread. The app has to be connected to It on that machine, the machine has to be on, and the folder has to be there already, since It makes no folder. [Add-ons](add-ons.md#starting-an-agent-app-from-it) says what each app is started with, what each mode lets it do, and what each needs.
+A Claude Code or Codex conversation that T3 Code is to hold is started by asking T3 Code to launch a thread for it, in the T3 Code project that is the folder you chose, as you would in T3 Code's own window: T3 Code then runs the agent app and shows the thread. A folder that is not a project of T3 Code's yet is made one first, as T3 Code's own window makes one when you add a folder. The app has to be connected to It on that machine, and the machine has to be on. [Add-ons](add-ons.md#starting-an-agent-app-from-it) says what each app is started with, what each mode lets it do, and what each needs.
 
 ## Agents on another computer
 

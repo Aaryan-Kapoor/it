@@ -20,11 +20,11 @@ A workspace whose agent app could not be started, or ended before its agent join
 | `unsupported` | That machine cannot start that agent app that way | Update It on that machine. OpenClaw is not started from It at all |
 | `invalid` | What the start carried is not one the machine can make, as where the folder is not a whole path, such as `notes` or `~/notes` | Give the folder as a whole path, such as `/home/ana/notes`, or `C:\Users\Ana\notes` on Windows |
 | `too_long` | What the agent was to be given is longer than It gives one | Ask in fewer words, and put the rest in a file in the folder for the agent to read |
-| `folder_gone` | The folder is not on that machine, or is not a folder | It makes no folder. Make it there, or choose another |
+| `folder_gone` | Something that is not a folder is at that path on that machine, or the folder was not there and could not be made | Choose another folder, or one that your user on that machine may make |
 | `not_found` | The agent app's program was not found on that machine, where It looks for it as it does for a conversation it reopens | Check the app on the Machines page, and that it starts at a terminal there |
 | `too_old` | The agent app is older than the oldest It starts | Update the agent app on that machine |
 | `t3_unreachable` | T3 Code's server on that machine could not be reached, or speaks another version of its protocol than It does | Open T3 Code there, or update it, and try again |
-| `t3_no_project` | The folder is not a project of T3 Code's, nor a thread's worktree in one | Add the folder as a project in T3 Code, or choose one that is |
+| `t3_no_project` | The folder is not a project of T3 Code's, nor a thread's worktree in one, and T3 Code would not make it one | Add the folder as a project in T3 Code, or choose one that is |
 | `t3_no_model` | T3 Code has no model chosen for that agent app yet | Start a thread of that app in T3 Code once, which chooses one |
 | `t3_mode` | T3 Code has no mode that allows as little as the one chosen | Choose a mode that allows more |
 | `t3_refused` | T3 Code refused to launch the thread, as where it runs no conversation of that agent app | Start a thread of that app in T3 Code's own window to see why, or start the app with its own command instead |

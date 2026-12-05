@@ -375,10 +375,10 @@ export function failureWords(
       )
     case 'folder_gone':
       return w(
-        `The folder ${folder} is not on ${machine}, or it is not a folder.`,
-        'Change the folder to one that is there, and start it again.',
-        `That folder is not on ${machine}`,
-        'its folder is not there',
+        `Something that is not a folder is at ${folder} on ${machine}, or It could not make the folder there.`,
+        'Choose another folder, and start it again.',
+        `That folder could not be used on ${machine}`,
+        'its folder could not be used',
         ['folder'],
       )
     case 'unsupported':

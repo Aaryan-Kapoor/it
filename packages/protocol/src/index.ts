@@ -852,7 +852,8 @@ export function startPayloadOf(payload: unknown): StartPayload | null {
  * - `unsupported`: the machine cannot start that app this way.
  * - `invalid`: what the start carried is not a start the machine can make.
  * - `too_long`: the prompt is longer than the app's command can be given.
- * - `folder_gone`: the folder is not there, or is not a folder.
+ * - `folder_gone`: something that is not a folder is at the folder's path, or the folder was
+ *   missing and could not be made.
  * - `not_found`: the agent app's program is not on the machine.
  * - `too_old`: the app is older than It can start.
  * - `t3_unreachable`: T3 Code's server could not be reached.
