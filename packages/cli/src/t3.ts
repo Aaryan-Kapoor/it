@@ -31,7 +31,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { CONVERSATIONS_OWN, WAKE_MODES } from '@it/protocol'
+import { CONVERSATIONS_OWN, type StartModels, startModelsOf, WAKE_MODES } from '@it/protocol'
 import { direct, directWebSocket, readJson } from './lib'
 import { windowsProgram } from './wake'
 
@@ -955,6 +955,63 @@ export function t3ModelFor(shell: { projects?: unknown; threads?: unknown }, har
   return (threads.find((t) => t.t.projectId === projectId) ?? threads[0])?.model ?? elsewhere
 }
 
+/** The option of a model in which T3 Code takes its effort, for each app. */
+const EFFORT_OPTION: Record<string, string> = { 'claude-code': 'effort', codex: 'reasoningEffort' }
+
+/**
+ * The model a workspace's thread is launched with: the one chosen for the start where one was,
+ * with the effort chosen in T3 Code's own option for it, and otherwise the one the person last
+ * used (`last`), with its effort replaced where one was chosen and its other options as they
+ * were. Nothing where neither is there: an effort alone names no model.
+ */
+export function t3Selection(last: ModelSelection | undefined, harness: string, model?: string | null, effort?: string | null): ModelSelection | undefined {
+  const driver = DRIVER[harness]
+  const option = EFFORT_OPTION[harness]
+  if (!driver || !option) return undefined
+  if (model) return { instanceId: driver, model, ...(effort ? { options: [{ id: option, value: effort }] } : {}) }
+  if (!last || !effort) return last
+  const had = last.options
+  const options = Array.isArray(had)
+    ? [...had.filter((o) => (o as { id?: unknown } | null)?.id !== option), { id: option, value: effort }]
+    : had && typeof had === 'object'
+      ? { ...(had as Record<string, unknown>), [option]: effort }
+      : [{ id: option, value: effort }]
+  return { ...last, options }
+}
+
+/**
+ * What T3 Code offers to choose for a thread of each app, from its server's own account of its
+ * providers (`server.getConfig`): the models of the provider It launches each app's threads with
+ * (the one named for the app's driver, and turned on), each with the efforts it takes, and every
+ * effort any of them takes. Nothing for an app it offers no model for, and nothing at all from an
+ * answer that is not as T3 Code gives it.
+ */
+export function t3OffersOf(config: unknown): StartModels {
+  const providers = (config as { providers?: unknown } | null)?.providers
+  if (!Array.isArray(providers)) return {}
+  const out: Record<string, unknown> = {}
+  for (const [harness, driver] of Object.entries(DRIVER)) {
+    const p = (providers as Record<string, unknown>[]).find((x) => x && typeof x === 'object' && x.instanceId === driver)
+    if (!p || p.enabled === false || !Array.isArray(p.models)) continue
+    const models = (p.models as Record<string, unknown>[]).map((m) => {
+      const descriptors = (m?.capabilities as { optionDescriptors?: unknown } | null)?.optionDescriptors
+      const effort = (Array.isArray(descriptors) ? descriptors : []).find(
+        (d) => (d as { id?: unknown })?.id === EFFORT_OPTION[harness] && (d as { type?: unknown }).type === 'select',
+      ) as { options?: unknown } | undefined
+      const efforts = Array.isArray(effort?.options) ? effort.options.map((o) => (o as { id?: unknown } | null)?.id) : []
+      return { id: m?.slug, label: m?.name, efforts }
+    })
+    out[harness] = { models, efforts: models.flatMap((m) => m.efforts) }
+  }
+  return startModelsOf(out)
+}
+
+/** What T3 Code offers to choose for a thread of each app (`t3OffersOf`), asked of its server, or nothing where it could not be asked. */
+export async function t3Offers(t3: T3): Promise<StartModels | undefined> {
+  const answer = await overSocket(t3, 'server.getConfig', {})
+  return 'value' in answer ? t3OffersOf(answer.value) : undefined
+}
+
 /**
  * The mode T3 Code runs a launched thread in, for the mode chosen for a start (as `starting`
  * reads it: the one chosen, or else the one for the app's reopened conversations, or else the
@@ -1028,7 +1085,8 @@ async function t3MakeProject(t3: T3, folder: string, platform: string): Promise<
  * the folder chosen, with what the agent is asked as the thread's first message, as a person who
  * starts a thread in T3 Code's window does: T3 Code then runs the agent app itself, shows the
  * thread, and keeps it. The thread is launched in the mode `t3RuntimeMode` gives, and with the
- * model the person last chose for the app in T3 Code (`t3ModelFor`). A folder that is no project of
+ * model chosen for the start, or else the one the person last chose for the app in T3 Code
+ * (`t3ModelFor`), with the effort chosen, as `t3Selection` makes it. A folder that is no project of
  * T3 Code's yet is made one first (`t3MakeProject`), once T3 Code has a model and a mode for the
  * thread, and never where it has not. `folderReady` makes the folder where it is missing, and is
  * asked at the same point, so that a launch refused for another reason first leaves no folder.
@@ -1052,6 +1110,9 @@ export async function t3Launch(
     workspace: string
     mode?: string | null
     wakeMode?: string
+    /** The model and the effort chosen for the start, as T3 Code names them, or none for the one last used. */
+    model?: string | null
+    effort?: string | null
     folderReady?: () => boolean
   },
   platform: string = process.platform,
@@ -1062,7 +1123,12 @@ export async function t3Launch(
   const shell = await ask<{ projects?: unknown; threads?: unknown }>(t3, 'GET', '/api/orchestration/shell')
   if (!shell || !Array.isArray(shell.threads)) return { failure: 't3_unreachable', why: 'T3 Code could not be asked' }
   let project = t3ProjectFor(shell, start.folder, platform)
-  const modelSelection = t3ModelFor(shell, start.harness, project?.projectId ?? '')
+  const modelSelection = t3Selection(
+    start.model ? undefined : t3ModelFor(shell, start.harness, project?.projectId ?? ''),
+    start.harness,
+    start.model,
+    start.effort,
+  )
   if (!modelSelection) return { failure: 't3_no_model', why: 'T3 Code has no model chosen for that app yet' }
   if (start.folderReady && !start.folderReady()) return { failure: 'folder_gone', why: 'the folder is not there, and could not be made' }
   if (!project) {

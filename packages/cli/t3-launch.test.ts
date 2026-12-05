@@ -8,7 +8,7 @@ import type { AddressInfo, Socket } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, test } from 'vitest'
-import { launchIds, t3Launch, t3ModelFor, t3ProjectFor, t3RuntimeMode, t3Stop, t3ThreadConversation } from './src/t3'
+import { launchIds, t3Launch, t3ModelFor, t3OffersOf, t3ProjectFor, t3RuntimeMode, t3Stop, t3ThreadConversation } from './src/t3'
 
 const scratch = mkdtempSync(path.join(os.tmpdir(), 'it-t3-launch-'))
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
@@ -40,6 +40,54 @@ const shell = {
     },
   ],
 }
+
+describe('the models T3 Code offers for a thread', () => {
+  test('are each app’s models as its server lists them, with the efforts of each, and nothing for an app it does not run', () => {
+    const select = (id: string, ...values: string[]) => ({ id, label: id, type: 'select', options: values.map((v) => ({ id: v, label: v })) })
+    const config = {
+      providers: [
+        {
+          instanceId: 'claudeAgent',
+          driver: 'claudeAgent',
+          enabled: true,
+          models: [
+            { slug: 'claude-opus-5-5', name: 'Claude Opus 5.5', isCustom: false, capabilities: { optionDescriptors: [select('effort', 'low', 'high', 'max')] } },
+            { slug: 'claude-haiku-5', name: 'Claude Haiku 5', isCustom: false, capabilities: null },
+            { slug: 'has spaces', name: 'Odd', isCustom: true, capabilities: null },
+          ],
+        },
+        {
+          instanceId: 'codex',
+          driver: 'codex',
+          enabled: true,
+          models: [
+            {
+              slug: 'gpt-6.2-sol',
+              name: 'GPT-6.2-Sol',
+              isCustom: false,
+              capabilities: { optionDescriptors: [{ id: 'fastMode', label: 'Fast', type: 'boolean' }, select('reasoningEffort', 'low', 'ultra')] },
+            },
+          ],
+        },
+        { instanceId: 'codex-work', driver: 'codex', enabled: true, models: [{ slug: 'other', name: 'Other', isCustom: false, capabilities: null }] },
+        { instanceId: 'cursor', driver: 'cursor', enabled: true, models: [{ slug: 'auto', name: 'Auto', isCustom: false, capabilities: null }] },
+      ],
+    }
+    expect(t3OffersOf(config)).toEqual({
+      'claude-code': {
+        models: [
+          { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', efforts: ['low', 'high', 'max'] },
+          { id: 'claude-haiku-5', label: 'Claude Haiku 5', efforts: [] },
+        ],
+        efforts: ['low', 'high', 'max'],
+      },
+      codex: { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['low', 'ultra'] }], efforts: ['low', 'ultra'] },
+    })
+    // A provider that is turned off offers nothing, and an answer that is not a list of them offers nothing at all
+    expect(t3OffersOf({ providers: [{ ...config.providers[1], enabled: false }] })).toEqual({})
+    for (const said of [null, {}, { providers: 'many' }, 'text']) expect(t3OffersOf(said)).toEqual({})
+  })
+})
 
 describe('the project a folder is in T3 Code', () => {
   test('is the project whose folder it is, however many strokes end it, and a thread works in its root', () => {
@@ -337,6 +385,33 @@ describe.skipIf(process.platform === 'win32')('launching a workspace’s thread,
         why: 'the folder is not there, and could not be made',
       })
       expect(server.requests).toHaveLength(1)
+    } finally {
+      server.close()
+    }
+  })
+
+  test('a model chosen for the start is launched in place of the one last used, with the effort chosen in T3 Code’s own option for it', async () => {
+    const server = await standIn({ projects: shell.projects, threads: [] })
+    try {
+      // A model chosen: that one, with the effort where one was chosen, as T3 Code names its option for each app
+      await t3Launch(server.t3, start('wlaunchmodelchosen01', { model: 'claude-sonnet-5', effort: 'low' }), 'linux')
+      expect(server.requests.at(-1)!.payload.modelSelection).toEqual({ instanceId: 'claudeAgent', model: 'claude-sonnet-5', options: [{ id: 'effort', value: 'low' }] })
+      await t3Launch(server.t3, start('wlaunchmodelchosen02', { model: 'claude-sonnet-5' }), 'linux')
+      expect(server.requests.at(-1)!.payload.modelSelection).toEqual({ instanceId: 'claudeAgent', model: 'claude-sonnet-5' })
+      // Only an effort: the model last used, with its other options kept and its effort replaced
+      await t3Launch(server.t3, start('wlaunchmodelchosen03', { effort: 'max' }), 'linux')
+      expect(server.requests.at(-1)!.payload.modelSelection).toEqual({ ...claudeModel, options: [{ id: 'effort', value: 'max' }] })
+      // A Codex T3 Code has no model for yet is launched where a model is chosen
+      expect(await t3Launch(server.t3, start('wlaunchmodelchosen04', { harness: 'codex', model: 'gpt-6.2-sol', effort: 'high' }), 'linux')).toMatchObject({
+        thread: expect.any(String),
+      })
+      expect(server.requests.at(-1)!.payload.modelSelection).toEqual({
+        instanceId: 'codex',
+        model: 'gpt-6.2-sol',
+        options: [{ id: 'reasoningEffort', value: 'high' }],
+      })
+      // and not where only an effort is: there is still no model to give it to
+      expect(await t3Launch(server.t3, start('wlaunchmodelchosen05', { harness: 'codex', effort: 'high' }), 'linux')).toMatchObject({ failure: 't3_no_model' })
     } finally {
       server.close()
     }
