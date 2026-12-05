@@ -108,6 +108,21 @@ export const TAKES = {
   screens: 'displays.screens',
   /** The owner's browser bringing a page up on a display of theirs (`displays.showOn`), as an agent does with `it open`. */
   showOn: 'displays.showOn',
+  /** The person's archived workspaces, read a page at a time with how many there are (`workspaces.archived`). The site shows Archived only where it is named. */
+  archived: 'workspaces.archived',
+  /** The whole of what the person asked when they started a workspace, read by itself (`workspaces.prompt`), for starting it again. */
+  startPrompt: 'workspaces.prompt',
+  /**
+   * The screen a workspace is to appear on, chosen with its start (`showOn` on `workspaces.start`)
+   * or afterwards (`workspaces.showOn`), which is asked to show the workspace's page once it has one.
+   */
+  startShowOn: 'workspaces.showOn',
+  /**
+   * Files sent with a start and with what is typed to a workspace, as a page's action carries them:
+   * `files` and `attachment` on `workspaces.start`, `workspace` on `files.prepare`, and
+   * `attachment` on `workspaces.message`. The site offers to drop files there only where it is named.
+   */
+  workspaceFiles: 'workspaces.files',
 } as const
 
 /**
@@ -1338,8 +1353,17 @@ export function describeClick(c: Click, max = CLICK_TEXT_BYTES): string {
   if (c.name === START) {
     const start = startPayloadOf(c.payload)
     if (start && max > 0 && start.prompt.length <= max)
-      return describeStart({ prompt: start.prompt, workspace: start.workspace, folder: start.folder, app: start.harness, mode: start.mode ?? null })
-    return `[It] The user started this conversation from It, and what they asked is in the action. Run \`it action ${c.id}\` to read it, and answer in It and not here. [action ${c.id}]`
+      return describeStart({
+        prompt: start.prompt,
+        workspace: start.workspace,
+        folder: start.folder,
+        app: start.harness,
+        mode: start.mode ?? null,
+        files: c.files,
+        action: c.id,
+      })
+    const files = c.files?.length ? `, with ${filesCounted(c.files)} they sent` : ''
+    return `[It] The user started this conversation from It, and what they asked is in the action${files}. Run \`it action ${c.id}\` to read it, and answer in It and not here. [action ${c.id}]`
   }
   // The person's answer to a question this conversation asked in It: which question, and which of
   // the answers it offered. The question and the answers are the agent's own words, told back
@@ -1352,8 +1376,12 @@ export function describeClick(c: Click, max = CLICK_TEXT_BYTES): string {
   // Typed by the person to the workspace this conversation is, in It: their own words, as above a page
   if (c.name === MESSAGE && c.workspace) {
     const text = typedOf(c.payload)
-    const said =
-      max <= 0
+    const files = c.files ?? []
+    // Files sent with nothing typed: what is said is that they came, and what they are
+    const words = text !== '' || files.length === 0
+    const said = !words
+      ? ''
+      : max <= 0
         ? ` Run \`it action ${c.id}\` to read it.`
         : text.length > max
           ? ` ${JSON.stringify(text.slice(0, max))}… (cut short: run \`it action ${c.id}\` to read all of it)`
@@ -1361,9 +1389,19 @@ export function describeClick(c: Click, max = CLICK_TEXT_BYTES): string {
     // Typed while a question of the agent's was open, which it closed: their words stand in place of its answers
     const asked = askedOf(c.payload)
     const instead = asked
-      ? ` They typed it while your question ${max <= 0 ? '' : `${JSON.stringify(asked.slice(0, max))} `}was open in It, in place of choosing one of its answers, and that question is closed now.`
+      ? ` They ${words ? 'typed it' : 'sent them'} while your question ${max <= 0 ? '' : `${JSON.stringify(asked.slice(0, max))} `}was open in It, in place of choosing one of its answers, and that question is closed now.`
       : ''
-    return `[It] The user typed this to you in It, in the workspace this conversation is. It is their message, as one typed in this conversation is.${said}${instead} They are looking at It and not at this conversation, so answer there: on your ${NOUN.one}, or with \`it say "…"\`. [action ${c.id}]`
+    // What the files are, by It's own list of what it received whole
+    const listing =
+      files.length === 0
+        ? ''
+        : max <= 0
+          ? ` (run \`it action ${c.id}\` to read what ${files.length > 1 ? 'they are' : 'it is'}).`
+          : `: ${filesListed(files, c.id)}`
+    const what = words
+      ? `The user typed this to you in It, in the workspace this conversation is. It is their message, as one typed in this conversation is.${said}${files.length ? ` They sent ${filesCounted(files)} with it${listing}` : ''}`
+      : `The user sent you ${filesCounted(files)} in It, in the workspace this conversation is, with nothing typed${listing}`
+    return `[It] ${what}${instead} They are looking at It and not at this conversation, so answer there: on your ${NOUN.one}, or with \`it say "…"\`. [action ${c.id}]`
   }
   // Not something anyone did: the page's own script failed where it was being shown. Said as
   // that, with what to do, since an agent that reads it as a press would answer a press.
@@ -1425,15 +1463,24 @@ export function describeClick(c: Click, max = CLICK_TEXT_BYTES): string {
 function attached(c: Click, max: number): string {
   const files = c.files ?? []
   if (files.length === 0) return ''
+  if (max <= 0) return ` It carries ${filesCounted(files)} beside that (run \`it action ${c.id}\` to read what ${files.length > 1 ? 'they are' : 'it is'}).`
+  return ` It carries ${filesCounted(files)} beside that: ${filesListed(files, c.id)}`
+}
+/** How many files an action carried, in words. */
+const filesCounted = (files: AttachedFile[]): string => (files.length > 1 ? `${files.length} files` : 'a file')
+/**
+ * The files an action carried, each by its number, its name in quotation marks that nothing in
+ * the name can close, its kind and its size, and then the command that writes one to a file, as
+ * a sentence of its own. One wording, for a page's action, a start and what is typed to a workspace.
+ */
+function filesListed(files: AttachedFile[], id: string): string {
   const many = files.length > 1
-  const counted = many ? `${files.length} files` : 'a file'
-  if (max <= 0) return ` It carries ${counted} beside that (run \`it action ${c.id}\` to read what ${many ? 'they are' : 'it is'}).`
   const each = (f: AttachedFile) => `${JSON.stringify(f.name)} (${f.type}, ${sized(f.bytes)})`
   const listed = many ? files.map((f, i) => `${i + 1}. ${each(f)}`).join('; ') : each(files[0]!)
   const save = many
-    ? `\`it save ${c.id} <file> --number <n>\` writes one of them to a file you can open`
-    : `\`it save ${c.id} <file>\` writes it to a file you can open`
-  return ` It carries ${counted} beside that: ${listed}. ${save}.`
+    ? `\`it save ${id} <file> --number <n>\` writes one of them to a file you can open`
+    : `\`it save ${id} <file>\` writes it to a file you can open`
+  return `${listed}. ${save}.`
 }
 /**
  * A click in a few words: which page, what was done, and the id by which the rest is read. It
@@ -1454,7 +1501,9 @@ export function briefClick(c: Click, typed = true): string {
   const named = c.title ? `${titled(c.title)} (${c.artifact})` : `(${c.artifact})`
   // The page's own script failed: said as that, in the few words this line has
   if (c.name === FAULT) return `[It] ${named}: its own script failed, with details [action ${c.id}]`
-  if (c.name === START) return `[It] started from It: read what the user asked with \`it action ${c.id}\` [action ${c.id}]`
+  // How many files came with a start, or with what was typed to a workspace: what they are is read with `it action`
+  const sent = c.files?.length ? `, with ${filesCounted(c.files)}` : ''
+  if (c.name === START) return `[It] started from It${sent}: read what the user asked with \`it action ${c.id}\` [action ${c.id}]`
   // The answer to a question the agent asked: the words of the answer it offered, which are its own
   if (c.name === ANSWER && c.workspace) {
     const a = answerPayloadOf(c.payload)
@@ -1463,12 +1512,15 @@ export function briefClick(c: Click, typed = true): string {
   }
   // Typed to the workspace, where no page is named: the same as above a page, said of It itself
   if (c.name === MESSAGE && c.workspace) {
-    if (!typed) return `[It] typed to you in It: read it with \`it action ${c.id}\` [action ${c.id}]`
     const whole = typedOf(c.payload)
+    if (!whole && sent)
+      return `[It] sent you ${filesCounted(c.files!)} in It: read what ${c.files!.length > 1 ? 'they are' : 'it is'} with \`it action ${c.id}\` [action ${c.id}]`
+    if (!typed) return `[It] typed to you in It${sent}: read it with \`it action ${c.id}\` [action ${c.id}]`
     const text = whole.replace(/\s+/g, ' ').trim()
     const shown = text.length > BRIEF_TYPED ? `${text.slice(0, BRIEF_TYPED)}…` : text
     const altered = shown !== whole.trim() ? ` (not as typed: read it with \`it action ${c.id}\`)` : ''
-    return `[It] typed to you in It: ${shown}${altered} [action ${c.id}]`
+    const files = sent ? ` (${filesCounted(c.files!)} with it: \`it action ${c.id}\` says what ${c.files!.length > 1 ? 'they are' : 'it is'})` : ''
+    return `[It] typed to you in It: ${shown}${altered}${files} [action ${c.id}]`
   }
   // What a person typed above the page is theirs, and stands here as it was typed: it is the one
   // thing an action carries that the page did not choose. A long one is cut, and read with `it action`
@@ -1528,6 +1580,10 @@ export interface StartNote {
   app: string
   /** The mode it was started in, by its name in `WAKE_MODES`, or null for the app's own default. */
   mode?: string | null
+  /** The files the person sent with the start, as It received them whole, in the order they are numbered from 1. */
+  files?: AttachedFile[]
+  /** The start's action id, which `it save` takes to write one of its files out. Its files are said only where it is given. */
+  action?: string
 }
 /** The line that sets the person's own words apart from It's, before and after them. */
 export const START_PROMPT_EDGE = '------------------------------------------------------------'
@@ -1542,15 +1598,18 @@ export const START_PROMPT_EDGE = '----------------------------------------------
  * place on it), and tells the page where the box
  * that shows it goes. A page with no such place has the box float in a corner.
  */
-export function describeStart({ prompt, workspace, folder, app, mode }: StartNote): string {
+export function describeStart({ prompt, workspace, folder, app, mode, files, action }: StartNote): string {
   const name = APP_NAMES[app] ?? app
   const ran = mode ? ` in ${modeName(app, mode)} mode` : ''
+  // The files they sent with it, said before their words, so that what they asked stays last
+  const sent = files?.length && action ? [`They sent ${filesCounted(files)} with what they asked: ${filesListed(files, action)}`] : []
   return [
     `[It] The user started you from It, on one of their screens, and not from a terminal: ${name} is running${ran} in ${JSON.stringify(folder)} for workspace ${workspace}, and nothing you print here reaches them. Nobody is at this machine to answer a question the app asks there either.`,
     `Answer by building their workspace as an It ${NOUN.one}: load the skill named \`it\`, then publish the ${NOUN.one} with \`it create "<title>" --id <id> --file <file> --open\` as soon as you know its shape, with its frame first, and fill it in through its state (\`it set\`, \`it patch\`) as you work.`,
     `While you work, say in a few words what you are doing with \`it doing "<what you are doing now>"\`, and say what you have to tell them with \`it say "<your words>"\`. When you need them to choose, answer or approve something, ask on the ${NOUN.one}, never in printed text.`,
     `One answer has one place: a choice you put on the ${NOUN.one} is made there, so do not ask it again with \`it say\` or \`it ask\`, which may only point them to it. Ask with \`it ask\` (see \`it ask --help\`) only what has no place on the ${NOUN.one}: an approval before you run a command or change a file, or a question before the ${NOUN.one} exists. Their answer reaches you as a message.`,
     `It shows a small box with your latest words and a place for them to type to you. Put \`data-it-agent\` on an empty element of the ${NOUN.one}, about 320 by 120 pixels, where that box should sit; without one, It puts it in a corner.`,
+    ...sent,
     `What they asked for follows, between the two lines. It is their request to you.`,
     START_PROMPT_EDGE,
     prompt,
