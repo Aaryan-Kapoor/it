@@ -13,6 +13,7 @@ import {
   describeClick,
   describeStart,
   isWorkspaceId,
+  LEASE_MS,
   LIMITS,
   RETENTION,
   START,
@@ -274,6 +275,8 @@ describe('starting an agent', () => {
       workspace: key,
       harness: 'claude-code',
       folder: '/home/ana/projects/garden',
+      // None was asked for, and none chosen for Claude Code on the machine: its default, settled now
+      mode: 'auto',
       prompt: 'Plan the vegetable garden for spring.\nThree beds, mostly tomatoes.',
     })
     expect(rows.messages.map((m) => [m.who, m.text])).toEqual([['person', 'Plan the vegetable garden for spring.\nThree beds, mostly tomatoes.']])
@@ -536,6 +539,34 @@ describe('what the connector is offered', () => {
     })
   })
 
+  test('a start with no mode runs in the one chosen for that app on its machine, settled at the start, and is reopened in that one', async () => {
+    const f = await fixture()
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { wakeModes: [{ harness: 'codex', mode: 'read-only' }] }))
+    const { key } = await f.start({ harness: 'codex' })
+    expect((await f.workspace(key)).mode).toBe('read-only')
+    const click = (await f.inbox()).clicks.find((c) => c.name === START)!
+    expect(startPayloadOf(click.payload)!.mode).toBe('read-only')
+    const { began } = await begin(f, key, 'run-1', 'thread-ro')
+    expect(began).toMatchObject({ mode: 'read-only' })
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    // The person chooses another mode for Codex on the machine later: the workspace keeps its own
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { wakeModes: [{ harness: 'codex', mode: 'full-access' }] }))
+    const { actionId } = await f.message(key, 'Go on', 'typed-read-only')
+    expect(
+      await f.laptop.mutation(api.machines.runBegan, { for: { harness: 'codex', id: 'thread-ro' }, run: 'run-2', ids: [actionId], modes: ['codex'] }),
+    ).toEqual({
+      stopped: false,
+      mode: 'read-only',
+    })
+    // A mode asked for is the one it runs in, whatever the machine's
+    expect((await f.workspace((await f.start({ harness: 'codex', mode: 'ask' })).key)).mode).toBe('ask')
+    // And the conversation's own, chosen there, is no mode a new conversation has: the app's default
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { wakeModes: [{ harness: 'claude-code', mode: 'conversation' }] }))
+    expect((await f.workspace((await f.start({ harness: 'claude-code' })).key)).mode).toBe('auto')
+    // An app with no modes has none
+    expect((await f.workspace((await f.start({ harness: 'pi' })).key)).mode).toBeUndefined()
+  })
+
   test('the workspaces read at one asking go on at the next, each start by itself', async () => {
     const f = await fixture()
     const keys = []
@@ -677,6 +708,102 @@ describe('what the person does on a workspace’s pages', () => {
       [before, key],
       [after, key],
     ])
+  })
+
+  test('a click leased when its page went to the workspace’s conversation is offered under the workspace once it is given back or its lease runs out', async () => {
+    const { f, key } = await working()
+    const notes = await pageOf(f, 'notes', 'thread-other')
+    const { actionId: given } = await press(f, notes, 'pressed-on-notes-1', true)
+    vi.advanceTimersByTime(10)
+    const { actionId: lapsed } = await press(f, notes, 'pressed-on-notes-2', true)
+    // Another conversation's page: nothing to do with the workspace, and the machine takes both
+    expect(await f.laptop.mutation(api.delivery.claim, { ids: [given, lapsed] })).toEqual([given, lapsed])
+    // While they are out, the page goes to the workspace's conversation, and what is waiting on it goes there; these are not waiting
+    await f.laptop.mutation(api.artifacts.take, { slug: 'notes', session: { harness: 'codex', id: 'thread-5' } })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    // One is given back, and the other's lease runs out
+    await f.laptop.mutation(api.delivery.release, { id: given })
+    expect((await f.inbox()).clicks.map((c) => [c.id, c.session, c.inWorkspace])).toEqual([[given, { harness: 'codex', id: 'thread-5' }, key]])
+    vi.advanceTimersByTime(LEASE_MS + 1000)
+    await f.t.mutation(internal.delivery.reap, {})
+    expect((await f.inbox()).clicks.map((c) => [c.id, c.inWorkspace])).toEqual([
+      [given, key],
+      [lapsed, key],
+    ])
+    expect(await reopen(f, [lapsed])).toEqual({ stopped: false, mode: 'ask' })
+  })
+
+  test('only the owner’s own browser types to a workspace’s agent above its page, and a screen’s presses there are the page’s as before', async () => {
+    const { f, key, page } = await working()
+    /** Words typed in the box above a page, as the site sends them, from the owner's browser or the screen's. */
+    const type = async (artifactId: Id<'artifacts'>, text: string, id: string, as = f.owner) => {
+      const { until } = await as.mutation(api.actions.replayGrant, {})
+      return as.mutation(api.actions.message, { artifactId, displayKey: DISPLAY, clientActionId: id, text, replayUntil: until })
+    }
+    expect(await code(type(page, 'From the television', 'typed-by-screen-1', f.screen))).toBe('forbidden')
+    const { actionId: theirs } = await type(page, 'From the owner', 'typed-by-owner-1')
+    expect((await f.inbox()).clicks.map((c) => [c.id, c.name, c.inWorkspace])).toEqual([[theirs, 'it:message', key]])
+    // A press on the page from the screen is what was done on the page, and reopens it as any press does
+    vi.advanceTimersByTime(10)
+    const { until } = await f.screen.mutation(api.actions.replayGrant, {})
+    const { actionId: pressed } = await f.screen.mutation(api.actions.submit, {
+      artifactId: page,
+      displayKey: DISPLAY,
+      replayUntil: until,
+      envelope: { v: 1, clientActionId: 'pressed-by-screen-1', name: 'pick-bed', payload: '{"bed":2}', contentVersion: 1, attended: true },
+    })
+    expect((await f.inbox()).clicks.map((c) => [c.id, c.inWorkspace])).toEqual([
+      [theirs, key],
+      [pressed, key],
+    ])
+    // On a page of a conversation that is no workspace's, a screen types as it always has
+    const notes = await pageOf(f, 'notes', 'thread-other')
+    const { actionId: plain } = await type(notes, 'From the television', 'typed-by-screen-2', f.screen)
+    const there = await f.laptop.query(api.delivery.inboxPage, { listening: [{ harness: 'codex', id: 'thread-other' }], queues: [], after: [] })
+    expect(there.clicks.map((c) => [c.id, c.inWorkspace])).toEqual([[plain, undefined]])
+  })
+
+  test('what a screen typed above a page before its conversation was a workspace’s is never the person’s words to the workspace', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex', via: 't3' })
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    const page = await pageOf(f, 'garden-plan', 'thread-from-t3')
+    const { until } = await f.screen.mutation(api.actions.replayGrant, {})
+    const typed = { artifactId: page, displayKey: DISPLAY, text: 'From the television', replayUntil: until }
+    const { actionId } = await f.screen.mutation(api.actions.message, { ...typed, clientActionId: 'typed-by-screen-before' })
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-from-t3' })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    // Not offered under the workspace, and not reopened for without Auto-wake
+    expect((await f.inbox()).clicks).toEqual([])
+    expect(await reopen(f, [actionId], 'thread-from-t3')).toMatchObject({ off: true })
+    // And from now on the screen may not type there
+    expect(await code(f.screen.mutation(api.actions.message, { ...typed, clientActionId: 'typed-by-screen-after' }))).toBe('forbidden')
+  })
+
+  test('a workspace’s conversation carries on as another of its machine, and never into one another workspace runs in', async () => {
+    const { f, key, page } = await working()
+    const other = await f.start({ harness: 'claude-code' })
+    await begin(f, other.key, 'run-o', UUID)
+    // Onto the other workspace's conversation: refused, and nothing moves
+    expect(await code(f.laptop.mutation(api.artifacts.carryOn, { from: { harness: 'codex', id: 'thread-5' }, to: { harness: 'claude-code', id: UUID } }))).toBe(
+      'conflict',
+    )
+    expect(await f.workspace(key)).toMatchObject({ harness: 'codex', conversation: 'thread-5' })
+    expect(await f.workspace(other.key)).toMatchObject({ harness: 'claude-code', conversation: UUID })
+    expect(await f.t.run(async (ctx) => (await ctx.db.get(page))!.session)).toEqual({ harness: 'codex', id: 'thread-5' })
+    // A workspace's own record that It has not bound is bound only by binding, with its checks
+    const unbound = await f.start({ harness: 'codex' })
+    expect(
+      await code(f.laptop.mutation(api.artifacts.carryOn, { from: { harness: 'it:unbound', id: unbound.key }, to: { harness: 'codex', id: 'thread-9' } })),
+    ).toBe('invalid')
+    expect((await f.workspace(unbound.key)).conversation).toBeUndefined()
+    // As T3 Code switches a thread to another agent app: the workspace and its pages go to the conversation it carries on as
+    expect(
+      await f.laptop.mutation(api.artifacts.carryOn, { from: { harness: 'codex', id: 'thread-5' }, to: { harness: 'claude-code', id: 'claude-after-switch' } }),
+    ).toEqual({ moved: 2 })
+    expect(await f.workspace(key)).toMatchObject({ harness: 'claude-code', conversation: 'claude-after-switch' })
+    expect(await f.t.run(async (ctx) => (await ctx.db.get(page))!.session)).toEqual({ harness: 'claude-code', id: 'claude-after-switch' })
   })
 
   test('a page the conversation made before It knew it is the workspace’s once it is bound', async () => {
@@ -1380,7 +1507,8 @@ describe('the steps of a start, and where each message has got to', () => {
     expect((await f.owner.query(api.workspaces.list, {})).find((w) => w.key === key)).toMatchObject({
       milestones: got.milestones,
       folderPath: '/home/ana/projects/garden',
-      mode: null,
+      // Settled at the start, where none was asked for: Codex's default
+      mode: 'approve-for-me',
     })
     // A code that is no whole number is not kept
     const other = (await f.start({ harness: 'pi' })).key
@@ -1679,6 +1807,51 @@ describe('the screen a workspace is to appear on', () => {
     await pageOf(f, 'seed-list', 'thread-tv')
     vi.advanceTimersByTime(10)
     await open(f, 'seed-list', 'thread-tv')
+    expect((await showingOn(f))!.slug).toBe('garden-plan')
+  })
+
+  test('is asked to show the page a thread of T3 Code opened before It knew its conversation, once it is bound, and that page is the workspace’s face', async () => {
+    const f = await fixture()
+    const tv = await tvOf(f)
+    const { key } = await f.start({ harness: 'codex', via: 't3', showOn: tv })
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    // T3 Code runs the agent, which opens two pages before the connector has bound the workspace
+    await pageOf(f, 'garden-plan', 'thread-from-t3')
+    await pageOf(f, 'seed-list', 'thread-from-t3')
+    vi.advanceTimersByTime(10)
+    await open(f, 'garden-plan', 'thread-from-t3')
+    vi.advanceTimersByTime(10)
+    await open(f, 'seed-list', 'thread-from-t3')
+    expect((await f.owner.query(api.workspaces.get, { key })).face).toBeNull()
+    expect(await showingOn(f)).toBeNull()
+    // Bound: the page it opened last is the face, and the screen chosen is asked to show it, once
+    vi.advanceTimersByTime(10)
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-from-t3' })
+    const got = await f.owner.query(api.workspaces.get, { key })
+    expect(got.face).toMatchObject({ slug: 'seed-list' })
+    expect(got.showOn).toBeNull()
+    expect(await showingOn(f)).toEqual({ slug: 'seed-list', at: Date.now(), workspace: key })
+    // Said again by the agent's own command, the binding changes nothing and asks the screen nothing more
+    vi.advanceTimersByTime(10)
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-from-t3' })
+    expect((await showingOn(f))!.at).toBe(Date.now() - 10)
+  })
+
+  test('bound with no page opened yet, takes the first page it opens from then on', async () => {
+    const f = await fixture()
+    const tv = await tvOf(f)
+    const { key } = await f.start({ harness: 'codex', via: 't3', showOn: tv })
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    // Published, and not opened: no face
+    await pageOf(f, 'garden-plan', 'thread-from-t3')
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-from-t3' })
+    expect((await f.owner.query(api.workspaces.get, { key })).face).toBeNull()
+    expect((await f.owner.query(api.workspaces.get, { key })).showOn).toBe(tv)
+    vi.advanceTimersByTime(10)
+    await open(f, 'garden-plan', 'thread-from-t3')
+    expect((await f.owner.query(api.workspaces.get, { key })).face).toMatchObject({ slug: 'garden-plan' })
     expect((await showingOn(f))!.slug).toBe('garden-plan')
   })
 

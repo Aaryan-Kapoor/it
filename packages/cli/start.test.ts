@@ -150,6 +150,8 @@ describe('the command each agent app is started with', () => {
     expect([unknown.mode, unknown.unreviewed, unknown.reviewed]).toEqual(['ask', true, undefined])
     // With no mode for the start, the one chosen for its reopened conversations, and else Approve for me
     expect(started(starting('codex', { ...has, text: PROMPT, wakeMode: 'full-access' })).mode).toBe('full-access')
+    // A start's own mode, which It settles when the start is made and the start carries, is the one it runs in, whatever is chosen for reopening
+    expect(started(starting('codex', { ...has, text: PROMPT, mode: 'read-only', wakeMode: 'full-access', version: CODEX_MIN_VERSION })).mode).toBe('read-only')
     expect(started(starting('codex', { ...has, text: PROMPT, version: CODEX_MIN_VERSION })).mode).toBe('approve-for-me')
     // A name this It does not know is Read Only
     expect(of('a-newer-mode').mode).toBe('read-only')

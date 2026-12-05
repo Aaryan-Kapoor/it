@@ -1,6 +1,7 @@
 // What the workspaces share with the rest of the backend, kept apart from workspaces.ts so that
 // delivery, the pages, the machines and the displays can know a workspace without importing the
 // workspaces' own functions, which import theirs.
+import { QUOTA } from '@it/protocol'
 import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
 import { stillPaired } from './aim'
@@ -29,18 +30,26 @@ export async function workspaceOf(ctx: QueryCtx, machineId: Id<'machines'>, harn
 }
 
 /**
+ * Whether a click is the person's own, for a workspace: done where the site saw a sign that
+ * someone had just used the page (`attended`), and not words a paired screen typed above a page
+ * (`screenTyped`), which only the owner's browsers may put to a workspace's agent as the person's.
+ */
+export const byPerson = (x: { attended?: boolean; screenTyped?: boolean }): boolean => x.attended === true && x.screenTyped !== true
+
+/**
  * The workspace a click is offered to its machine under (an action's `workspaceId`), beside the
  * conversation it is addressed to: the one whose own record it is on, for a start and for what
  * is typed to or answered in a workspace; and, for a click on a page of a workspace's
- * conversation, that workspace, where the site saw a sign that the person had just used the page
- * (`attended`). Such a click reopens the workspace's conversation as what is typed to it does,
- * whether or not Auto-wake is on. What a page sent with no sign of anyone at it is offered under
- * none, and waits as it does on any page, for Auto-wake and its limits.
+ * conversation, that workspace, where the click is the person's own (`byPerson`). Such a click
+ * reopens the workspace's conversation as what is typed to it does, whether or not Auto-wake is
+ * on. What a page sent with no sign of anyone at it, and what a screen typed above a page before
+ * the page's conversation was a workspace's, are offered under none, and wait as they do on any
+ * page, for Auto-wake and its limits.
  */
-export async function offeredUnder(ctx: QueryCtx, page: Doc<'artifacts'> | null, attended: boolean | undefined): Promise<Id<'workspaces'> | undefined> {
+export async function offeredUnder(ctx: QueryCtx, page: Doc<'artifacts'> | null, person: boolean): Promise<Id<'workspaces'> | undefined> {
   if (!page) return undefined
   if (page.workspace !== undefined) return page.workspace
-  if (attended !== true || !page.machineId || !page.session) return undefined
+  if (!person || !page.machineId || !page.session) return undefined
   return (await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id))?._id
 }
 
@@ -52,6 +61,18 @@ export async function followPage(ctx: MutationCtx, page: Doc<'artifacts'>, to: {
   if (page.workspace === undefined) return
   const ws = await ctx.db.get(page.workspace)
   if (!ws) return
+  // Never onto a conversation that another workspace runs in, as binding refuses it (`carryOn`
+  // refuses it before anything moves): the workspace stays where it was
+  const machineId = to.machineId ?? ws.machineId
+  const harness = to.session && to.session.harness !== UNBOUND ? to.session.harness : ws.harness
+  const conversation = to.session && to.session.harness !== UNBOUND ? to.session.id : ws.conversation
+  if (conversation !== undefined) {
+    const other = await workspaceOf(ctx, machineId, harness, conversation)
+    if (other && other._id !== ws._id) {
+      log('workspace.follow_refused', { workspaceId: ws._id, machineId, reason: 'taken' }, 'warn')
+      return
+    }
+  }
   await ctx.db.patch(ws._id, {
     ...(to.machineId ? { machineId: to.machineId } : {}),
     ...(to.session && to.session.harness !== UNBOUND ? { harness: to.session.harness, conversation: to.session.id } : {}),
@@ -59,15 +80,27 @@ export async function followPage(ctx: MutationCtx, page: Doc<'artifacts'>, to: {
 }
 
 /**
- * A page a workspace's conversation opened is the one the workspace shows from then on. Where the
- * person chose a screen for the workspace to appear on (`showOn`), that screen is asked to show
- * it now, once, and the choice is let go of whatever came of it: `shownOn` are the displays the
- * opening itself brought the page up on, which are not asked twice.
+ * A conversation opened one of its pages: the page notes when, and where the conversation is a
+ * workspace's, it is the one the workspace shows from then on (`showFace`). `shownOn` are the
+ * displays the opening itself brought the page up on. A conversation that It learns only later is
+ * a workspace's, as a thread of T3 Code that is bound after its first page, has the page it opened
+ * last taken as the face when it is bound (`faceOnBinding`).
  */
 export async function opened(ctx: MutationCtx, page: Doc<'artifacts'>, shownOn: Id<'displays'>[] = []) {
   if (!page.machineId || !page.session || page.workspace !== undefined) return
+  // Never earlier than an opening noted before, so that the last opened is the last noted
+  await ctx.db.patch(page._id, { openedAt: Math.max(Date.now(), (page.openedAt ?? 0) + 1) })
   const ws = await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id)
-  if (!ws) return
+  if (ws) await showFace(ctx, ws, page, shownOn)
+}
+
+/**
+ * A page of its conversation is the one a workspace shows from then on. Where the person chose a
+ * screen for the workspace to appear on (`showOn`), that screen is asked to show it now, once, and
+ * the choice is let go of whatever came of it: `shownOn` are the displays that show the page
+ * already, which are not asked twice.
+ */
+async function showFace(ctx: MutationCtx, ws: Doc<'workspaces'>, page: Doc<'artifacts'>, shownOn: Id<'displays'>[]) {
   if (ws.face !== page._id || ws.showOn !== undefined) await ctx.db.patch(ws._id, { face: page._id, showOn: undefined, updatedAt: Date.now() })
   if (ws.showOn === undefined) return
   const d = await ctx.db.get(ws.showOn)
@@ -75,6 +108,28 @@ export async function opened(ctx: MutationCtx, page: Doc<'artifacts'>, shownOn: 
   const came =
     !d || d.userId !== ws.userId ? 'gone' : ws.archivedAt !== undefined ? 'archived' : shownOn.includes(d._id) ? 'shown' : await showOnDisplay(ctx, d, page)
   log('workspace.shown_on', { workspaceId: ws._id, displayId: ws.showOn, came })
+}
+
+/**
+ * A workspace was just bound to its conversation, which may have opened pages before It knew it
+ * was the workspace's. The one of them it opened last is taken as the face, as if it had been
+ * opened after the binding, and a screen the person chose for the workspace is asked to show it
+ * once; a screen that shows that page already is not asked again. With none opened, nothing
+ * changes, and the first page the conversation opens from now on is the face.
+ */
+export async function faceOnBinding(ctx: MutationCtx, ws: Doc<'workspaces'>) {
+  if (ws.conversation === undefined) return
+  const pages = await ctx.db
+    .query('artifacts')
+    .withIndex('by_user_conversation', (q) => q.eq('userId', ws.userId).eq('session.harness', ws.harness).eq('session.id', ws.conversation))
+    .take(QUOTA.artifacts)
+  let last: Doc<'artifacts'> | null = null
+  for (const p of pages)
+    if (p.machineId === ws.machineId && p.workspace === undefined && p.currentVersion !== undefined && p.openedAt !== undefined)
+      if (!last || p.openedAt > (last.openedAt ?? 0)) last = p
+  if (!last) return
+  const d = ws.showOn !== undefined ? await ctx.db.get(ws.showOn) : null
+  await showFace(ctx, ws, last, d && d.showing?.artifactId === last._id ? [d._id] : [])
 }
 
 /**

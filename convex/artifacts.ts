@@ -1,4 +1,4 @@
-import { CODEX_MIN_VERSION, LIMITS, newer, QUOTA, WAKES, wakesOn } from '@it/protocol'
+import { CODEX_MIN_VERSION, HARNESSES, LIMITS, newer, QUOTA, WAKES, wakesOn } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
@@ -10,7 +10,7 @@ import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
 import { log } from './lib/log'
 import { bump } from './lib/tally'
-import { followPage, workspaceOfPage } from './lib/workspace'
+import { followPage, workspaceOf, workspaceOfPage } from './lib/workspace'
 import { session } from './schema'
 import { turnOf } from './turns'
 
@@ -344,7 +344,18 @@ export const carryOn = mutation({
   handler: async (ctx, { from, to }) => {
     const { user, machine } = await requireMachine(ctx)
     for (const s of [from, to]) if (s.harness.length > 40 || s.id.length > 200) fail('invalid', 'That is not a session.')
+    // Only an agent app's conversations carry on as others: a workspace's own record that It has
+    // not yet bound to a conversation is bound only by `workspaces.bind`, with its checks
+    for (const s of [from, to]) if (!(HARNESSES as readonly string[]).includes(s.harness)) fail('invalid', 'That is not a session.')
     if (from.harness === to.harness && from.id === to.id) return { moved: 0 }
+    // A workspace's conversation carries on only into one that no other workspace runs in, as
+    // binding refuses it: nothing moves, and both stay as they were
+    const moving = await workspaceOf(ctx, machine._id, from.harness, from.id)
+    const there = await workspaceOf(ctx, machine._id, to.harness, to.id)
+    if (moving && there && there._id !== moving._id) {
+      log('workspace.follow_refused', { workspaceId: moving._id, machineId: machine._id, reason: 'taken' }, 'warn')
+      fail('conflict', 'That conversation is another workspace.', { taken: true })
+    }
     const pages = (
       await ctx.db
         .query('artifacts')
