@@ -48,7 +48,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterTool, newestUser, standInModel, textOf } from './opencode/model.mjs'
-import { homeOnWindows, nodeAlone, processesIn, runRoot, systemPath, timedUp, windows } from './windows.mjs'
+import { homeOnWindows, nodeAlone, processesIn, runRoot, slowSteps, systemPath, timedUp, windows } from './windows.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const argv = process.argv.slice(2)
@@ -513,6 +513,7 @@ try {
   const coming = timedUp(async () => (await statusOfOpenCode()).status)
   const up = await until(() => coming.up(), 180_000, 1000)
   check('It is running with its connector', up, coming.said(running.get('it')?.said()))
+  if (slowSteps(running.get('it')?.said())) console.log(slowSteps(running.get('it')?.said()))
   if (!up) throw new Error('It did not start')
 
   const logFrom = ocLogLength()

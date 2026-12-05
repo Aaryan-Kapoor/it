@@ -174,3 +174,15 @@ export function timedUp(ask) {
       ].join('\n'),
   }
 }
+
+/**
+ * What It wrote down of how long the slow steps of its start took, as lines to print, or nothing
+ * where no step was slow: printed whether or not It came up in time, so that a start that only
+ * just did says where its time went as well.
+ */
+export function slowSteps(serving = '') {
+  const steps = serving.split('\n').filter((line) => line.includes('timing: '))
+  return steps.length
+    ? `     how long the slow steps of It’s start took, as It wrote them down:\n${steps.map((line) => `       ${line.trim()}`).join('\n')}`
+    : ''
+}
