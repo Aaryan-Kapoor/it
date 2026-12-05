@@ -13,6 +13,8 @@ interface Start {
   exportedAt: number
   displays: unknown[]
   pages: string[]
+  /** The workspaces, by their ids, from an It that keeps them: each is read with its messages after the pages. */
+  workspaces?: string[]
 }
 const HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' }
 const reply = (status: number, error: string) => Response.json({ error }, { status, headers: HEADERS })
@@ -160,6 +162,15 @@ export function recordExports(site: string, api: string, doorKey: string, now = 
             yield `${first ? '' : ','}\n${JSON.stringify({ ...page, state: parseJson(page.state) ?? {} }).slice(0, -1)},"actions": [`
             first = false
             yield* list<{ payload: string }>('exportActions', { artifactId }, 'actions', (item) => ({ ...item, payload: parseJson(item.payload) ?? null }))
+            yield '\n]}'
+          }
+          yield '\n],\n"workspaces": ['
+          first = true
+          for (const key of start.workspaces ?? []) {
+            const workspace = await query<Record<string, unknown>>('exportWorkspace', { owner: start.owner, key })
+            yield `${first ? '' : ','}\n${JSON.stringify(workspace).slice(0, -1)},"messages": [`
+            first = false
+            yield* list('exportWorkspaceMessages', { owner: start.owner, key }, 'messages', (item) => item)
             yield '\n]}'
           }
           yield '\n],\n"notifications": ['
