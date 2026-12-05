@@ -1947,9 +1947,11 @@ export interface SeatRect {
  * its latest words and a place to type to it. A page says where it goes by putting `attribute` on
  * an element; the site draws it there, no smaller than `minWidth` by `minHeight`, or in a corner
  * of the page where it has no such element. What is typed in it is sent by the site, never by the
- * page. `everyMs` is the least time between two places a page sends.
+ * page. `everyMs` is the least time between two places a page sends. `minHeight` is what the
+ * placed seat needs to be used: its top line, a line of its agent's words and its box to type in,
+ * which it draws within that height and never past it.
  */
-export const SEAT = { attribute: 'data-it-agent', selector: '[data-it-agent]', minWidth: 240, minHeight: 88, everyMs: 100 } as const
+export const SEAT = { attribute: 'data-it-agent', selector: '[data-it-agent]', minWidth: 240, minHeight: 120, everyMs: 100 } as const
 
 /** A picture of the live camera, as a page is given it: an `ImageBitmap`, which is the page's to draw and close. */
 export interface CameraPicture {

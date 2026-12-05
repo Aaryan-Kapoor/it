@@ -8,7 +8,7 @@ import { SEAT, type SiteToPage } from '@it/protocol'
 import { act, createElement, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { type Measured, measure, SEAT_MARGIN, SEAT_STILL_MS, SeatSpot, seatRectOf, seatStyle, useSeat, whereSeat } from './seat'
+import { type Measured, measure, SEAT_MARGIN, SEAT_MOVES, SEAT_STILL_MS, SeatSpot, seatRectOf, seatStyle, useSeat, whereSeat } from './seat'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -42,7 +42,7 @@ describe('what a page says of where it wants the seat', () => {
 
 describe('where the seat goes', () => {
   test('over the page’s place for it, in the site’s own pixels, from where the page’s frame is', () => {
-    expect(whereSeat({ x: 10, y: 20, width: 300, height: 100 }, BARRED)).toEqual({ placed: true, left: 10, top: 68, width: 300, height: 100 })
+    expect(whereSeat({ x: 10, y: 20, width: 300, height: 140 }, BARRED)).toEqual({ placed: true, left: 10, top: 68, width: 300, height: 140 })
   })
 
   test('in the frame’s bottom right corner where the page has no place for it', () => {
@@ -74,17 +74,17 @@ describe('where the seat goes', () => {
   test('in a frame drawn smaller than it is laid out, the page’s pixels are the frame’s, and room is counted in the site’s', () => {
     const half: Measured = { frame: { left: 20, top: 30, width: 500, height: 350 }, scaleX: 0.5, scaleY: 0.5, holder: { width: 600, height: 400 } }
     expect(whereSeat({ x: 100, y: 100, width: 300, height: 100 }, half).placed).toBe(false)
-    expect(whereSeat({ x: 100, y: 100, width: 600, height: 200 }, half)).toEqual({ placed: true, left: 70, top: 80, width: 300, height: 100 })
+    expect(whereSeat({ x: 100, y: 100, width: 600, height: 280 }, half)).toEqual({ placed: true, left: 70, top: 80, width: 300, height: 140 })
   })
 
   test('on whole pixels of the site’s', () => {
-    expect(whereSeat({ x: 10.4, y: 20.6, width: 300.3, height: 100.2 }, BARRED)).toEqual({ placed: true, left: 10, top: 69, width: 301, height: 100 })
+    expect(whereSeat({ x: 10.4, y: 20.6, width: 300.3, height: 140.2 }, BARRED)).toEqual({ placed: true, left: 10, top: 69, width: 301, height: 140 })
   })
 })
 
 describe('the style the seat is laid by', () => {
   test('placed, it has the place’s position and size; floating, a position from the corner and a size of its own', () => {
-    expect(seatStyle({ placed: true, left: 10, top: 68, width: 300, height: 100 }, true)).toEqual({
+    expect(seatStyle({ placed: true, left: 10, top: 68, width: 300, height: 100 })).toEqual({
       position: 'absolute',
       left: 0,
       top: 0,
@@ -92,12 +92,12 @@ describe('the style the seat is laid by', () => {
       width: 300,
       height: 100,
     })
-    expect(seatStyle({ placed: false, right: 16, bottom: 16 }, true)).toEqual({ position: 'absolute', right: 16, bottom: 16 })
+    expect(seatStyle({ placed: false, right: 16, bottom: 16 })).toEqual({ position: 'absolute', right: 16, bottom: 16 })
   })
 
-  test('takes no pointer while its place is not still', () => {
-    expect(seatStyle({ placed: true, left: 10, top: 68, width: 300, height: 100 }, false).pointerEvents).toBe('none')
-    expect(seatStyle({ placed: false, right: 16, bottom: 16 }, false).pointerEvents).toBe('none')
+  test('never lets a press through to the page: it is never laid transparent to a pointer', () => {
+    expect(seatStyle({ placed: true, left: 10, top: 68, width: 300, height: 140 }).pointerEvents).toBeUndefined()
+    expect(seatStyle({ placed: false, right: 16, bottom: 16 }).pointerEvents).toBeUndefined()
   })
 })
 
@@ -173,13 +173,14 @@ describe('the seat of one page', () => {
     const seat = new SeatSpot({
       measure: () => now.measured,
       frames: { next: (fn) => frames.push(fn), cancel: () => {} },
+      now: () => Date.now(),
     })
     const draw = () => {
       for (const fn of frames.splice(0)) fn()
     }
     return { seat, frames, draw, now }
   }
-  const at = (x: number, y: number) => ({ type: 'it:seat', rect: { x, y, width: 300, height: 100 } })
+  const at = (x: number, y: number) => ({ type: 'it:seat', rect: { x, y, width: 300, height: 140 } })
 
   test('takes what the page says of the seat and nothing else, and passes over what is not a box', () => {
     const { seat, draw } = spot()
@@ -198,19 +199,20 @@ describe('the seat of one page', () => {
     for (let i = 0; i < 100; i++) seat.take(at(i, 0))
     expect(frames.length).toBe(1)
     draw()
-    expect(seat.place()).toEqual({
+    expect(seat.place()).toMatchObject({
       placed: true,
-      still: true,
-      style: { position: 'absolute', left: 0, top: 0, transform: 'translate(99px, 48px)', width: 300, height: 100 },
+      style: { position: 'absolute', left: 0, top: 0, transform: 'translate(99px, 48px)', width: 300, height: 140 },
     })
   })
 
-  test('takes no pointer for a moment once its place has changed, and is the same place where nothing changed', () => {
+  test('settles for a moment once it appears or its place has changed, and is the same place where nothing changed', () => {
     vi.useFakeTimers()
     const { seat, draw } = spot()
     seat.take(at(10, 20))
     draw()
-    // Nothing was there to be clicked a moment before
+    // Appearing is a change of where it is drawn: a press aimed at the page there lands nowhere
+    expect(seat.place().still).toBe(false)
+    vi.advanceTimersByTime(SEAT_STILL_MS)
     expect(seat.place().still).toBe(true)
     const first = seat.place()
     seat.take(at(10, 20))
@@ -218,7 +220,8 @@ describe('the seat of one page', () => {
     expect(seat.place()).toBe(first)
     seat.take(at(400, 300))
     draw()
-    expect(seat.place()).toMatchObject({ placed: true, still: false, style: { pointerEvents: 'none' } })
+    expect(seat.place()).toMatchObject({ placed: true, still: false })
+    expect(seat.place().style.pointerEvents).toBeUndefined()
     vi.advanceTimersByTime(SEAT_STILL_MS - 1)
     expect(seat.place().still).toBe(false)
     // Moved again meanwhile: the moment begins again
@@ -233,6 +236,65 @@ describe('the seat of one page', () => {
     seat.take({ type: 'it:seat', rect: null })
     draw()
     expect(seat.place()).toMatchObject({ placed: false, still: false })
+    vi.advanceTimersByTime(SEAT_STILL_MS)
+    // Drawn otherwise by the view, as when it opens, it settles again
+    seat.unsettle()
+    expect(seat.place().still).toBe(false)
+    vi.advanceTimersByTime(SEAT_STILL_MS)
+    expect(seat.place().still).toBe(true)
+    vi.useRealTimers()
+  })
+
+  test(`a page that moves it more than ${SEAT_MOVES.most} times within ${SEAT_MOVES.withinMs / 1000} seconds is followed no longer, and it floats, settled, for the rest of that showing`, () => {
+    vi.useFakeTimers()
+    const { seat, draw } = spot()
+    seat.attach(
+      () => null,
+      () => {},
+    )
+    seat.take(at(0, 0))
+    draw()
+    for (let i = 1; i <= SEAT_MOVES.most; i++) {
+      vi.advanceTimersByTime(100)
+      seat.take(at(i * 10, 0))
+      draw()
+      expect(seat.place().placed).toBe(true)
+    }
+    // One move more within the time: it floats, and settles there
+    seat.take(at(500, 0))
+    draw()
+    expect(seat.place()).toMatchObject({ placed: false, still: false })
+    expect(seat.followsPage).toBe(false)
+    vi.advanceTimersByTime(SEAT_STILL_MS)
+    expect(seat.place().still).toBe(true)
+    // Whatever the page says now, it stays in its corner, usable
+    seat.take(at(20, 20))
+    draw()
+    expect(seat.place()).toMatchObject({ placed: false, still: true })
+    // A new showing of the page is followed afresh
+    seat.attach(
+      () => null,
+      () => {},
+    )
+    seat.take(at(30, 30))
+    draw()
+    expect(seat.place().placed).toBe(true)
+    vi.useRealTimers()
+  })
+
+  test('moves spread over more than that time are followed, as a box that moves now and then is', () => {
+    vi.useFakeTimers()
+    const { seat, draw } = spot()
+    seat.take(at(0, 0))
+    draw()
+    for (let i = 1; i <= SEAT_MOVES.most * 3; i++) {
+      vi.advanceTimersByTime(SEAT_MOVES.withinMs / SEAT_MOVES.most + 10)
+      seat.take(at(i, 0))
+      draw()
+    }
+    expect(seat.place().placed).toBe(true)
+    expect(seat.followsPage).toBe(true)
+    vi.useRealTimers()
   })
 
   test('floats once the page’s document is gone, until the next says where it goes', () => {

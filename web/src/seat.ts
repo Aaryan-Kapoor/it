@@ -11,9 +11,17 @@
 //
 // Nothing the page says is believed beyond that. What it says is held to plain numbers, cut to
 // the frame, so that the seat never lies over anything of the site's own, and laid out once on
-// the site's next frame however often it is said. A seat whose place has just changed takes no
-// pointer until it has been still for a moment, so that a page cannot slide it under a click
-// that was about to land on the page, and have the click land on the seat instead.
+// the site's next frame however often it is said.
+//
+// A seat is never transparent to a pointer: nothing pressed where it is drawn reaches the page.
+// Each time it changes where or how it is drawn (it appears, it moves, it changes size, it goes
+// between placed and floating, or the view draws it otherwise, as open or with a question), it
+// settles for `SEAT_STILL_MS` after the last such change, and while it settles the view covers it
+// with a shield of the site's own that swallows every press and key (`still` is false). So a page
+// cannot slide the seat under a click meant for the page and have it land on the seat, nor pass a
+// click through the seat to itself. A page that moves the seat more than `SEAT_MOVES.most` times
+// within `SEAT_MOVES.withinMs` is followed no longer: the seat floats in the frame's corner for
+// the rest of that showing of the page, settling once more as it goes there, and can be used.
 //
 // A showing that draws a seat is given a `SeatSpot` (mount.tsx), which says `seat: true` on the
 // page's channel and tells the page whether the seat is shown. The view that draws the seat
@@ -24,8 +32,10 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 
 /** How far from the corner of the page's frame a seat that floats is laid. */
 export const SEAT_MARGIN = 16
-/** How long a seat's place must have been still before it takes a pointer, as a player the site hosts over a page waits. */
+/** How long after the last change of where or how it is drawn a seat settles, shielded, before it takes a press or a key. */
 export const SEAT_STILL_MS = 600
+/** A page that moves the seat more than `most` times within `withinMs` is followed no longer, for the rest of that showing. */
+export const SEAT_MOVES = { most: 12, withinMs: 10_000 } as const
 
 /** A box, in the pixels of whatever holds the seat. */
 export interface Box {
@@ -55,12 +65,9 @@ export type Where = ({ placed: true } & Box) | { placed: false; right: number; b
 export interface SeatPlace {
   /** Whether the seat is laid over the page's place for it, rather than floating in a corner. */
   placed: boolean
-  /** Whether its place has been still long enough for it to take a pointer. */
+  /** Whether it has settled since it last changed where or how it is drawn. While it has not, the view shields it. */
   still: boolean
-  /**
-   * The container's position, and its size where it is placed. Where it floats, its size is the
-   * view's own. While it is not still, it takes no pointer.
-   */
+  /** The container's position, and its size where it is placed. Where it floats, its size is the view's own. */
   style: CSSProperties
 }
 
@@ -101,13 +108,15 @@ export function whereSeat(rect: SeatRect | null, m: Measured): Where {
   return { placed: true, ...at, width: Math.round(right) - at.left, height: Math.round(bottom) - at.top }
 }
 
-/** The style the seat's container is laid by, there. */
-export function seatStyle(where: Where, still: boolean): CSSProperties {
-  const style: CSSProperties = where.placed
+/**
+ * The style the seat's container is laid by, there. It always takes a pointer, settled or not:
+ * what keeps a settling seat from being pressed is the view's shield over it, and nothing pressed
+ * where the seat is drawn passes through to the page.
+ */
+export function seatStyle(where: Where): CSSProperties {
+  return where.placed
     ? { position: 'absolute', left: 0, top: 0, transform: `translate(${where.left}px, ${where.top}px)`, width: where.width, height: where.height }
     : { position: 'absolute', right: where.right, bottom: where.bottom }
-  if (!still) style.pointerEvents = 'none'
-  return style
 }
 
 const same = (a: Where, b: Where): boolean =>
@@ -157,6 +166,13 @@ export class SeatSpot {
   private drawn = true
   private where: Where | null = null
   private still = true
+  /** When the page last moved the seat, the newest last, within `SEAT_MOVES.withinMs`. */
+  private moves: number[] = []
+  /** The page moved the seat too often in this showing: it floats, whatever the page says. */
+  private unfollowed = false
+  /** What the page said when the seat was last laid, to tell a move of the page's from a change of the window's. */
+  private laidFor: SeatRect | null = null
+  private readonly clock: () => number
   private settling: ReturnType<typeof setTimeout> | undefined
   private drawing: number | null = null
   private snapshot: SeatPlace = FLOATING
@@ -169,8 +185,10 @@ export class SeatSpot {
     options: {
       measure?: (holder: HTMLElement | null, frame: HTMLIFrameElement | null) => Measured | null
       frames?: { next: (fn: () => void) => number; cancel: (handle: number) => void }
+      now?: () => number
     } = {},
   ) {
+    this.clock = options.now ?? (() => performance.now())
     this.measureNow = options.measure ?? measure
     this.nextFrame = options.frames?.next ?? ((fn) => requestAnimationFrame(fn))
     this.cancelFrame = options.frames?.cancel ?? ((handle) => cancelAnimationFrame(handle))
@@ -186,6 +204,9 @@ export class SeatSpot {
     const wasShown = this.shown
     this.frame = frame
     this.tellPage = tell
+    // A new showing of the page is followed afresh
+    this.unfollowed = false
+    this.moves = []
     if (this.shown !== wasShown) tell({ type: 'it:seat', shown: this.shown })
     this.soon()
     return () => {
@@ -244,6 +265,17 @@ export class SeatSpot {
     if (this.shown !== was) this.tellPage?.({ type: 'it:seat', shown: this.shown })
   }
 
+  /** Whether the page moved the seat too often in this showing, so that it floats whatever the page says. */
+  get followsPage(): boolean {
+    return !this.unfollowed
+  }
+
+  /** The view draws the seat otherwise (open, closed, with a question): it settles again, shielded, before it takes a press. */
+  unsettle(): void {
+    if (!this.where) return
+    this.settle()
+  }
+
   /** Where to lay the seat now. The same object until it changes. */
   readonly place = (): SeatPlace => this.snapshot
 
@@ -272,23 +304,39 @@ export class SeatSpot {
   private draw(): void {
     const measured = this.measureNow(this.holder, this.frame?.() ?? null)
     if (!measured) return
-    const where = whereSeat(this.rect, measured)
+    const where = whereSeat(this.unfollowed ? null : this.rect, measured)
+    const pageMoved = this.rect !== this.laidFor
+    this.laidFor = this.rect
     if (this.where && same(this.where, where)) return
-    // A seat that has just appeared needs no wait: nothing was there to be clicked a moment before
-    this.still = this.where === null
+    // Counted where the page said something new: one that keeps moving the seat is followed no longer
+    if (this.where && pageMoved && !this.unfollowed) {
+      const now = this.clock()
+      this.moves = [...this.moves.filter((at) => now - at < SEAT_MOVES.withinMs), now]
+      if (this.moves.length > SEAT_MOVES.most) {
+        this.unfollowed = true
+        this.where = whereSeat(null, measured)
+        this.settle()
+        return
+      }
+    }
     this.where = where
+    this.settle()
+  }
+
+  /** The seat settles, shielded, for `SEAT_STILL_MS` from now. */
+  private settle(): void {
+    this.still = false
     clearTimeout(this.settling)
-    if (!this.still)
-      this.settling = setTimeout(() => {
-        this.still = true
-        this.publish()
-      }, SEAT_STILL_MS)
+    this.settling = setTimeout(() => {
+      this.still = true
+      this.publish()
+    }, SEAT_STILL_MS)
     this.publish()
   }
 
   private publish(): void {
     if (!this.where) return
-    this.snapshot = { placed: this.where.placed, still: this.still, style: seatStyle(this.where, this.still) }
+    this.snapshot = { placed: this.where.placed, still: this.still, style: seatStyle(this.where) }
     for (const fn of [...this.hearers]) fn()
   }
 }
