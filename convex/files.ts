@@ -139,6 +139,9 @@ export const _prepare = internalMutation({
       const ws = (await workspaceByKey(ctx, c.user._id, args.workspace!)) ?? fail('not_found', 'No such workspace.')
       // A workspace whose start waits for its files is nobody's to send anything else to
       if (ws.held && args.clientActionId !== ws.clientId) fail('not_found', 'No such workspace.')
+      // And its start takes the files it recorded, or none: where those are gone, it goes too
+      if (ws.held && !(await ctx.db.get(ws.held.attachment)))
+        fail('conflict', 'The files sent with this start are not kept any more. Start it again.', { filesGone: true })
       artifact = (await ctx.db.get(ws.page)) ?? fail('not_found', 'No such workspace.')
     }
     // Each asking, the first or a later one, is counted: a later one has the content service read the files back

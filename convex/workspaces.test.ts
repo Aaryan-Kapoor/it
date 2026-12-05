@@ -1732,6 +1732,11 @@ describe('files sent with a start and with what is typed to a workspace', () => 
     await f.owner.action(api.files.prepare, { workspace: held.key, clientActionId: 'start-never-sent', files: [PHOTO, SHEET] })
     expect(await counts(f)).toEqual({ workspaces: 1, artifacts: 1, attachments: 1, fileBytes: PHOTO.size + SHEET.size })
     const page = await f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect())[0]!.page)
+    // Nothing else may be sent to it meanwhile, files among them
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    expect(await code(f.owner.action(api.files.prepare, { workspace: held.key, clientActionId: 'typed-while-held', files: [PHOTO], replayUntil: until }))).toBe(
+      'not_found',
+    )
     vi.advanceTimersByTime((RETENTION.unattachedFileDays - 1) * DAY)
     await f.t.mutation(internal.files.sweepUnattached, {})
     expect((await counts(f)).workspaces).toBe(1)
@@ -1742,6 +1747,15 @@ describe('files sent with a start and with what is typed to a workspace', () => 
     expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${page}/f${held.attachment}/`)
     // The site sending the start with them now is told they are not with this start
     expect(await code(f.start({ clientId: 'start-never-sent', attachment: held.attachment }))).toBe('invalid')
+    // Where its files are gone and it is not yet, its files are not taken afresh, and it is not made
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { lastSeenAt: Date.now() }))
+    const again = await f.start({ clientId: 'start-files-gone', files: [PHOTO] })
+    await f.t.run((ctx) => ctx.db.delete(again.attachment!))
+    expect(
+      await code(f.owner.action(api.files.prepare, { workspace: again.key, clientActionId: 'start-files-gone', files: [PHOTO], replayUntil: until })),
+    ).toBe('conflict')
+    expect(await code(f.start({ clientId: 'start-files-gone', attachment: again.attachment }))).toBe('conflict')
+    expect((await counts(f)).attachments).toBe(0)
   })
 
   test('go with their action a week after it was handed over, with the workspace, and with everything when everything is erased', async () => {
