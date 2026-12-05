@@ -91,7 +91,17 @@ import { addonMarks, conversationFolder, conversationProfile, forgetAddonMark, n
 import { alone, lockHeld } from './serve/backend'
 import * as service from './service'
 import { claudeFolders, codexHooksPending, detectAll, type HarnessStatus, KNOWN, newerProgramSeen, reconcile, turnBackOn } from './setup'
-import { claudeSessionFor, machineFolders, STARTED_BY_COMMAND, type Starting, startedPatience, starting } from './start'
+import {
+  claudeSessionFor,
+  FOLDER_PATH_MOST,
+  machineFolders,
+  makeFolder,
+  STARTED_BY_COMMAND,
+  type Starting,
+  startedPatience,
+  starting,
+  wholePath,
+} from './start'
 import {
   type T3,
   T3_HELD_MOST,
@@ -4468,7 +4478,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     const refusedHere = () => refusedNow(`${claudeFolder(env)}\0${start.folder}`)
     const root = harness === 'claude-code' && process.platform !== 'win32' && claudeRefusesRoot(env, process.getuid?.())
     /** The command for the mode asked, or why there is none, as a code. */
-    const command = (mode?: string): Starting | Carrying | StartFailure => {
+    const command = (mode?: string, isFolder?: (folder: string) => boolean): Starting | Carrying | StartFailure => {
       if (resume && session) {
         const again = carrying('claude-code', session, `${text}\n\n${WAS_CUT_OFF} ${LEFT_ENDED}`, {
           codex: null,
@@ -4496,8 +4506,15 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         ...startWords(harness, env),
         ...(harness === 'claude-code' ? { refused: refusedHere(), root } : {}),
         ...(session ? { session } : {}),
+        ...(isFolder ? { isFolder } : {}),
       })
       return 'failure' in how ? how.failure : how
+    }
+    // A new conversation's folder is made where it is missing, once nothing else refuses the start
+    if (!(resume && session)) {
+      const first = command(undefined, () => true)
+      if (typeof first === 'string') return { outcome: 'failed', failure: first }
+      if (!folderReady(start.folder, key)) return { outcome: 'failed', failure: 'folder_gone' }
     }
     let how = command()
     if (typeof how === 'string') return { outcome: 'failed', failure: how }
@@ -4621,6 +4638,17 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     t3_mode: 't3_mode',
     t3_refused: 't3_refused',
     t3_unanswered: 't3_unreachable',
+    folder_gone: 'folder_gone',
+  }
+  /**
+   * Makes a workspace's folder where nothing is at its path (`makeFolder`), and says so by the
+   * workspace's id, and never by the folder. Whether the folder is there now.
+   */
+  const folderReady = (folder: string, key: string): boolean => {
+    const made = makeFolder(folder)
+    if ('code' in made) say(`a workspace’s folder could not be made (${short(key)}, ${made.code})`)
+    else if (made.made) say(`a workspace’s folder was made (${short(key)})`)
+    return !('code' in made)
   }
   /**
    * Has T3 Code launch a workspace's thread, in the project that is the folder, with what the agent
@@ -4633,6 +4661,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     const key = start.workspace
     const server = t3Server()
     if (!server) return failed('t3_unreachable')
+    if (!wholePath(start.folder) || start.folder.length > FOLDER_PATH_MOST || start.folder.includes('\0')) return failed('invalid')
     const text = describeStart({
       prompt: start.prompt,
       workspace: key,
@@ -4651,6 +4680,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         workspace: key,
         mode: start.mode ?? null,
         ...(wakeModeFor(start.harness) ? { wakeMode: wakeModeFor(start.harness)! } : {}),
+        folderReady: () => folderReady(start.folder, key),
       })
       if (!('failure' in launched) || launched.failure !== 't3_unanswered') break
       await new Promise((r) => setTimeout(r, 1000 * 2 ** n))

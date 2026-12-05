@@ -177,6 +177,9 @@ vi.mock('./src/t3', async (original) => ({
   t3Launch: async (_t3: unknown, start: Record<string, unknown>) => {
     stand.t3.launches.push(start)
     await stand.t3.launchAfter
+    // The folder is made just before the launch, as T3 Code is asked for it
+    if (typeof start.folderReady === 'function' && !start.folderReady())
+      return { failure: 'folder_gone', why: 'the folder is not there, and could not be made' }
     const answer = typeof stand.t3.launchAnswer === 'function' ? stand.t3.launchAnswer() : stand.t3.launchAnswer
     return answer ?? { thread: 'thread-launched', resumed: false }
   },
@@ -8840,6 +8843,55 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(app.read('env').trim()).toBe(`workspace=${KEY} for=claude-code session=${session} it=${session}`)
   }, 30_000)
 
+  test('in a folder that is not there yet is started there, the folder made with every folder above it that was missing', async () => {
+    const app = standInApp('codex')
+    const parent = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(parent)
+    const folder = path.join(parent, 'new', 'project')
+    await start('socket', { wanted: ['codex'] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, outcome: 'ok' })
+    expect(fs.statSync(folder).isDirectory()).toBe(true)
+    expect(app.read('cwd').trim()).toBe(realpathOf(folder))
+    // Said in the log by the workspace's id, and never by the folder
+    expect(said.some((line) => line.includes('folder was made'))).toBe(true)
+    expect(said.join('\n')).not.toContain(folder)
+  }, 30_000)
+
+  test('where something that is no folder is at its folder’s path, or its folder’s path is not one It takes, is ended as failed and makes no folder', async () => {
+    const app = standInApp('codex')
+    const parent = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(parent)
+    const file = path.join(parent, 'a-file')
+    writeFileSync(file, 'not a folder')
+    await start('socket', { wanted: ['codex'] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(file))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, outcome: 'failed', failure: 'folder_gone' })
+    expect(readFileSync(file, 'utf8')).toBe('not a folder')
+    expect(app.started()).toBe(false)
+    offer(startClick(path.join(parent, 'never', 'x'.repeat(5000)), { id: 'start-2', key: 'wother000000000000000' }))
+    await until(() => calls('workspaces:ended').length > 1, 20_000)
+    expect(calls('workspaces:ended')[1]).toMatchObject({ key: 'wother000000000000000', outcome: 'failed', failure: 'invalid' })
+    expect(existsSync(path.join(parent, 'never'))).toBe(false)
+  }, 30_000)
+
+  test('of an app too old to start is refused before any folder is made for it', async () => {
+    const app = standInApp('codex')
+    const parent = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(parent)
+    await start('socket', { wanted: ['codex'], found: [...CONNECTED.filter((h) => h.id !== 'codex'), { id: 'codex', version: '0.1.0', addon: 'connected' }] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(path.join(parent, 'never', 'made')))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, outcome: 'failed', failure: 'too_old' })
+    expect(existsSync(path.join(parent, 'never'))).toBe(false)
+    expect(app.started()).toBe(false)
+  }, 30_000)
+
   test('that its app refuses, or whose folder is gone, is ended as failed with why, so that it is never offered again', async () => {
     standInApp('codex')
     await start('socket', { wanted: ['codex'] })
@@ -9071,8 +9123,10 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
   }, 40_000)
 
   test('as a thread of T3 Code is launched there, bound to the conversation T3 Code begins in it, and that conversation’s clicks go to the thread', async () => {
-    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
-    made.push(folder)
+    const parent = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(parent)
+    // In a folder that is not there yet, which is made for it
+    const folder = path.join(parent, 'a', 'trip')
     stand.t3.running = true
     stand.t3.conversations.set('thread-launched', { harness: 'codex', id: 'thread-77' })
     await start('socket', { wanted: ['codex'] })
@@ -9083,6 +9137,7 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     await until(() => calls('workspaces:bind').length > 0, 20_000)
     expect(stand.t3.launches[0]).toMatchObject({ harness: 'codex', folder, workspace: KEY, mode: 'ask', title: 'Plan a week in Lisbon' })
     expect(String(stand.t3.launches[0]!.text)).toContain('[It] The user started you from It')
+    expect(fs.statSync(folder).isDirectory()).toBe(true)
     expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, outcome: 'ok' })
     expect(calls('workspaces:bind')[0]).toEqual({ key: KEY, harness: 'codex', conversation: 'thread-77' })
     await until(() => readJson<Record<string, string>>(path.join(home, 't3-threads.json'))?.['codex:thread-77'] === 'thread-launched')

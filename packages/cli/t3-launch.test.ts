@@ -300,14 +300,59 @@ describe.skipIf(process.platform === 'win32')('launching a workspace’s thread,
     }
   })
 
-  test('nothing is launched for a folder that is no project, an app T3 Code has no model for, or a mode it has nothing as narrow as', async () => {
-    const server = await standIn({ projects: shell.projects, threads: [] })
+  test('a folder that is no project of T3 Code’s is made one, as T3 Code’s own window adds a folder, and the thread is launched in it', async () => {
+    const server = await standIn(shell)
     try {
+      expect(await t3Launch(server.t3, start('wlaunchlaunchnewproj', { folder: '/work/new-place' }), 'linux')).toMatchObject({ thread: expect.any(String) })
+      expect(server.requests.map((r) => r.tag)).toEqual(['projects.mutate', 'orchestration.launchThread'])
+      const made = server.requests[0]!.payload
+      expect(made).toMatchObject({
+        type: 'project.create',
+        title: 'new-place',
+        workspaceRoot: '/work/new-place',
+        createWorkspaceRootIfMissing: true,
+        defaultModelSelection: null,
+      })
+      expect(server.requests[1]!.payload).toMatchObject({ projectId: made.projectId, workspaceStrategy: { type: 'root' }, modelSelection: claudeModel })
+      // The same folder made a project again is the same command to T3 Code, which makes it once
+      await t3Launch(server.t3, start('wlaunchlaunchnewpro2', { folder: '/work/new-place' }), 'linux')
+      expect(server.requests[2]!.payload).toMatchObject({ commandId: made.commandId, projectId: made.projectId })
+    } finally {
+      server.close()
+    }
+  })
+
+  test('where T3 Code will not make the folder a project, nothing is launched, and it is said that T3 Code would not', async () => {
+    const server = await standIn(shell)
+    try {
+      server.will('refuse')
       expect(await t3Launch(server.t3, start('wlaunchlaunchnoproj1', { folder: '/work/site/pages' }), 'linux')).toEqual({
         failure: 't3_no_project',
-        why: 'the folder is not a project in T3 Code',
+        why: 'T3 Code would not make a project of the folder',
       })
+      expect(server.requests.map((r) => r.tag)).toEqual(['projects.mutate'])
+      // A folder that could not be made is neither made a project nor launched in
+      expect(await t3Launch(server.t3, start('wlaunchlaunchnoproj2', { folder: '/work/elsewhere', folderReady: () => false }), 'linux')).toEqual({
+        failure: 'folder_gone',
+        why: 'the folder is not there, and could not be made',
+      })
+      expect(server.requests).toHaveLength(1)
+    } finally {
+      server.close()
+    }
+  })
+
+  test('nothing is launched for an app T3 Code has no model for, or a mode it has nothing as narrow as', async () => {
+    const server = await standIn({ projects: shell.projects, threads: [] })
+    try {
       expect(await t3Launch(server.t3, start('wlaunchlaunchnomodel', { harness: 'codex' }), 'linux')).toMatchObject({ failure: 't3_no_model' })
+      // and no project, and no folder, is made where there would be no thread to launch in it
+      let asked = 0
+      const folderReady = () => ++asked > 0
+      expect(await t3Launch(server.t3, start('wlaunchlaunchnomode2', { harness: 'codex', folder: '/work/new-place', folderReady }), 'linux')).toMatchObject({
+        failure: 't3_no_model',
+      })
+      expect(asked).toBe(0)
       expect(await t3Launch(server.t3, start('wlaunchlaunchnomode1', { harness: 'codex', mode: 'read-only' }), 'linux')).toMatchObject({ failure: 't3_mode' })
       expect(await t3Launch(server.t3, start('wlaunchlaunchnoapp01', { harness: 'pi' }), 'linux')).toMatchObject({ failure: 't3_refused' })
       expect(server.requests).toHaveLength(0)

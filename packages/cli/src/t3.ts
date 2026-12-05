@@ -980,13 +980,14 @@ export function t3RuntimeMode(harness: string, mode: string | null | undefined, 
 /**
  * Why T3 Code launched no thread for a workspace:
  * - `t3_unreachable`: T3 Code could not be asked, as where it speaks another version of its protocol than It does;
- * - `t3_no_project`: the folder is no project of T3 Code's, nor a thread's worktree in one;
+ * - `t3_no_project`: the folder is no project of T3 Code's, nor a thread's worktree in one, and T3 Code would not make it one;
  * - `t3_no_model`: T3 Code has no model chosen for the app yet;
  * - `t3_mode`: T3 Code has no mode that allows as little as the one chosen;
  * - `t3_refused`: T3 Code refused the launch;
- * - `t3_unanswered`: T3 Code did not answer, so it may have launched it, and asking again under the same ids launches it once.
+ * - `t3_unanswered`: T3 Code did not answer, so it may have launched it, and asking again under the same ids launches it once;
+ * - `folder_gone`: the folder was not there and could not be made.
  */
-export const T3_LAUNCH_FAILURES = ['t3_unreachable', 't3_no_project', 't3_no_model', 't3_mode', 't3_refused', 't3_unanswered'] as const
+export const T3_LAUNCH_FAILURES = ['t3_unreachable', 't3_no_project', 't3_no_model', 't3_mode', 't3_refused', 't3_unanswered', 'folder_gone'] as const
 export type T3LaunchFailure = (typeof T3_LAUNCH_FAILURES)[number]
 
 /**
@@ -1000,11 +1001,38 @@ export function launchIds(workspace: string, refused: number): { commandId: stri
 }
 
 /**
+ * Asks T3 Code to make a folder one of its projects, as its own window does when a person adds a
+ * folder: named for the folder's last part, with no model of its own, and with the folder made
+ * where it is missing. The project's id and the command's are made from the folder, so that the
+ * same folder asked again after no answer is the same project and the same command to T3 Code,
+ * which makes it once. The project made, or why none was, in words that hold nothing of the folder.
+ */
+async function t3MakeProject(t3: T3, folder: string, platform: string): Promise<{ projectId: string } | { failure: T3LaunchFailure; why: string }> {
+  const projectId = idOf(['it', 'project', folder])
+  const answer = await overSocket(t3, 'projects.mutate', {
+    type: 'project.create',
+    commandId: idOf(['it', 'project-command', folder]),
+    projectId,
+    title: (platform === 'win32' ? path.win32 : path.posix).basename(folder) || folder,
+    workspaceRoot: folder,
+    createWorkspaceRootIfMissing: true,
+    defaultModelSelection: null,
+  })
+  if ('value' in answer) return { projectId }
+  if (!answer.refused) return { failure: 't3_unanswered', why: answer.why.replace('what It asked', 'the project') }
+  return { failure: 't3_no_project', why: 'T3 Code would not make a project of the folder' }
+}
+
+/**
  * Asks T3 Code to launch a thread of Claude Code or Codex for a workspace, in the project that is
  * the folder chosen, with what the agent is asked as the thread's first message, as a person who
  * starts a thread in T3 Code's window does: T3 Code then runs the agent app itself, shows the
  * thread, and keeps it. The thread is launched in the mode `t3RuntimeMode` gives, and with the
- * model the person last chose for the app in T3 Code (`t3ModelFor`). Its title is the one given,
+ * model the person last chose for the app in T3 Code (`t3ModelFor`). A folder that is no project of
+ * T3 Code's yet is made one first (`t3MakeProject`), once T3 Code has a model and a mode for the
+ * thread, and never where it has not. `folderReady` makes the folder where it is missing, and is
+ * asked at the same point, so that a launch refused for another reason first leaves no folder.
+ * Its title is the one given,
  * cut to eighty characters, as T3 Code's own command cuts one.
  *
  * It is asked of T3 Code's server on this machine, under the session T3 Code's own command issued,
@@ -1016,7 +1044,16 @@ export function launchIds(workspace: string, refused: number): { commandId: stri
  */
 export async function t3Launch(
   t3: T3,
-  start: { harness: string; folder: string; text: string; title: string; workspace: string; mode?: string | null; wakeMode?: string },
+  start: {
+    harness: string
+    folder: string
+    text: string
+    title: string
+    workspace: string
+    mode?: string | null
+    wakeMode?: string
+    folderReady?: () => boolean
+  },
   platform: string = process.platform,
 ): Promise<{ thread: string; resumed: boolean } | { failure: T3LaunchFailure; why: string }> {
   if (!DRIVER[start.harness]) return { failure: 't3_refused', why: 'T3 Code runs no conversation of that app' }
@@ -1024,10 +1061,15 @@ export async function t3Launch(
   if (!runtimeMode) return { failure: 't3_mode', why: 'T3 Code has no mode that allows as little as the one chosen' }
   const shell = await ask<{ projects?: unknown; threads?: unknown }>(t3, 'GET', '/api/orchestration/shell')
   if (!shell || !Array.isArray(shell.threads)) return { failure: 't3_unreachable', why: 'T3 Code could not be asked' }
-  const project = t3ProjectFor(shell, start.folder, platform)
-  if (!project) return { failure: 't3_no_project', why: 'the folder is not a project in T3 Code' }
-  const modelSelection = t3ModelFor(shell, start.harness, project.projectId)
+  let project = t3ProjectFor(shell, start.folder, platform)
+  const modelSelection = t3ModelFor(shell, start.harness, project?.projectId ?? '')
   if (!modelSelection) return { failure: 't3_no_model', why: 'T3 Code has no model chosen for that app yet' }
+  if (start.folderReady && !start.folderReady()) return { failure: 'folder_gone', why: 'the folder is not there, and could not be made' }
+  if (!project) {
+    const made = await t3MakeProject(t3, start.folder, platform)
+    if (!('projectId' in made)) return made
+    project = { projectId: made.projectId, workspaceStrategy: { type: 'root' } }
+  }
   const what = `launch:${start.workspace}`
   const ids = launchIds(start.workspace, timesRefused(what))
   const titled = start.title.trim().split('\n')[0]!.trim()

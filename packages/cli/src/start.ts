@@ -5,7 +5,7 @@
 // `wake.ts`), with a limit of its own (`STARTED_LIMITS`). It is also where a machine's folders
 // are listed for the site to offer.
 import { createHash } from 'node:crypto'
-import { statSync } from 'node:fs'
+import { mkdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { type Harness, LIMITS, newer, STARTS, WAKE_MODES } from '@it/protocol'
 import { readJson, WORKSPACE_ID, WORKSPACE_VARS } from './lib'
@@ -37,7 +37,8 @@ export const STARTED_BY_COMMAND: readonly Harness[] = (Object.keys(STARTS) as Ha
  * - `unsupported`: It has no command that starts a conversation of this app;
  * - `invalid`: what was asked is not of a shape It takes (the workspace's id, a folder that is not a whole path or is too long);
  * - `too_long`: the message for the agent is longer than It gives one;
- * - `folder_gone`: the folder is not on this machine, or is not a folder;
+ * - `folder_gone`: the folder is not on this machine, or is not a folder, which the connector says
+ *   only where something that is no folder is at its path or it could not make the folder (`makeFolder`);
  * - `not_found`: the app's program is not on this machine;
  * - `too_old`: the app is older than the oldest It starts.
  */
@@ -129,6 +130,28 @@ const folderThere = (folder: string): boolean => {
     return statSync(folder).isDirectory()
   } catch {
     return false
+  }
+}
+
+/**
+ * Makes a start's folder where nothing is at its path, with every folder above it that is missing,
+ * as the person who runs It and with the system's usual permissions. Whether it made it, or else
+ * why it could not be there: `not_folder` where something that is no folder is at the path, which
+ * is left as it is, and otherwise the system's code. Only a whole path that `starting` takes is
+ * made, and only once nothing else refuses the start, so that a start refused leaves no folder.
+ */
+export function makeFolder(folder: string): { made: boolean } | { code: string } {
+  try {
+    return statSync(folder).isDirectory() ? { made: false } : { code: 'not_folder' }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? 'unknown'
+    if (code !== 'ENOENT') return { code }
+  }
+  try {
+    mkdirSync(folder, { recursive: true })
+    return { made: true }
+  } catch (err) {
+    return { code: (err as NodeJS.ErrnoException).code ?? 'unknown' }
   }
 }
 
