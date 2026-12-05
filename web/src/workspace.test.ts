@@ -204,7 +204,8 @@ describe('where what the person typed has got to', () => {
     )
     expect(said[0]!.first).toBe(true)
     expect(said.slice(1).map((m) => m.delivery)).toEqual([{ is: 'sending' }, { is: 'saved' }, { is: 'refused', why: 'A message is at most 4000 characters.' }])
-    // Without a connection, nothing is said to be on its way
+    // Without a connection, nothing is said to be on its way, and nor is one that has not been taken after a few seconds
+    expect(conversationOf(ws(), [{ id: 'x', text: 'one', at: NOW - 5000, sending: true }], 'working', NOW, true)[1]!.delivery).toEqual({ is: 'saved' })
     expect(conversationOf(ws(), [{ id: 'x', text: 'one', at: NOW, sending: true }], 'working', NOW, false)[1]!.delivery).toEqual({ is: 'saved' })
   })
 })

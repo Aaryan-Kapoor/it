@@ -443,6 +443,9 @@ export function deliverySaid(d: Delivery, app: string): string {
   }
 }
 
+/** How long after it was typed a message is said to be on its way, as a click on a page is. */
+export const ON_ITS_WAY_MS = 4_000
+
 /** How long something typed may wait untaken before it is said to wait for the agent to be able to listen. */
 export const LISTEN_MS = 3_000
 
@@ -513,7 +516,8 @@ export function conversationOf(
       who: 'person',
       text: h.text,
       at: h.at,
-      delivery: h.refused ? { is: 'refused', why: h.refused } : h.sending && connected ? { is: 'sending' } : { is: 'saved' },
+      // A connection can say it is there and carry nothing, so one not taken within a few seconds is said to be kept here, until it is taken
+      delivery: h.refused ? { is: 'refused', why: h.refused } : h.sending && connected && now - h.at < ON_ITS_WAY_MS ? { is: 'sending' } : { is: 'saved' },
     })
   }
   return out
