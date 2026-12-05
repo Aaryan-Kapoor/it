@@ -5,13 +5,25 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { JSDOM } from 'jsdom'
 import { describe, expect, onTestFinished, test } from 'vitest'
 import { RUNTIME } from '../../packages/content/src/runtime.generated'
-import { CHANNEL_VERSION, deepMerge, LIMITS, QUOTA, SEAT, SHRINK, STORAGE, STORE_EVERY_MS, STORE_KEY, sizeSaid } from '../../packages/protocol/src/index'
+import {
+  CHANNEL_VERSION,
+  deepMerge,
+  describeStart,
+  LIMITS,
+  QUOTA,
+  SEAT,
+  SHRINK,
+  STORAGE,
+  STORE_EVERY_MS,
+  STORE_KEY,
+  sizeSaid,
+} from '../../packages/protocol/src/index'
 
 const source = (file: string) => readFileSync(new URL(file, import.meta.url), 'utf8')
 /** What an agent reads whole each time it uses It. */
 const short = source('./SKILL.md')
 /** The parts it leaves for when they are needed, each printed by `it help` and its name. */
-const PARTS = ['actions', 'page', 'showing', 'waiting']
+const PARTS = ['actions', 'page', 'showing', 'waiting', 'workspace']
 const more = Object.fromEntries(PARTS.map((part) => [part, source(`./more/${part}.md`)]))
 /** Everything an agent can be told: most of what is held to the program here may stand in either. */
 const skill = [short, ...Object.values(more)].join('\n')
@@ -238,14 +250,15 @@ describe('the agent skill', () => {
   test('is short, and names each part it leaves out where an agent would want it, by the command that prints it', () => {
     // It is read whole every time, by every agent that uses It: what it once held was 27 KB. It
     // grew by half a kilobyte when it came to say that a page keeps all it shows, and its controls, in its state,
-    // and by a line when a page came to be told whether its agent has what was done on it and is at work
-    expect(Buffer.byteLength(short)).toBeLessThan(13_150)
+    // and by a line when a page came to be told whether its agent has what was done on it and is at work,
+    // and by six hundred bytes when it came to say what an agent the user started from It does first
+    expect(Buffer.byteLength(short)).toBeLessThan(13_800)
     expect(readdirSync(new URL('./more', import.meta.url)).sort()).toEqual(PARTS.map((part) => `${part}.md`))
     // A part nothing in the skill points to is never opened
     for (const part of PARTS) expect(short, part).toContain(`\`it help ${part}\``)
     // The program prints a part by its name, and its own help says which there are
     expect(main).toMatch(/cmd === 'help' && a\._\[0\] !== undefined && Object\.hasOwn\(MORE, a\._\[0\]\)/)
-    expect(help.replace(/\s+/g, ' ')).toContain('showing, page, waiting or actions')
+    expect(help.replace(/\s+/g, ' ')).toContain('showing, page, waiting, actions or workspace')
     expect(source('../../packages/cli/addons.mjs')).toContain("readdirSync(path.join(root, 'skill/more'))")
   })
 
@@ -295,7 +308,7 @@ describe('the agent skill', () => {
         const flag = /^[[(]?(--[a-z-]+)/.exec(word)?.[1]
         if (flag) flags.set(words[1]!, (flags.get(words[1]!) ?? new Set()).add(flag))
       }
-    expect([...flags.keys()].sort()).toEqual(['ack', 'actions', 'create', 'delete', 'notify', 'open', 'patch', 'save', 'set', 'update', 'wait'])
+    expect([...flags.keys()].sort()).toEqual(['ack', 'actions', 'ask', 'create', 'delete', 'notify', 'open', 'patch', 'save', 'set', 'update', 'wait'])
     for (const [command, taken] of flags) {
       // What the program's own help says of that command
       const said = help
@@ -327,6 +340,7 @@ describe('the agent skill', () => {
       'files',
       'harnesses',
       'connector',
+      'answeredByTheUser',
     ]) {
       expect(skill, field).toContain(field)
       expect(commands, field).toMatch(new RegExp(`\\b${field}\\b`))
@@ -377,6 +391,64 @@ describe('the agent skill', () => {
     }
     expect(more.page).toContain('data-it-seat')
     expect(runtime).toContain("'data-it-seat'")
+  })
+
+  test('tells an agent the user started from It where it is, how it answers and speaks, and what reaches it, in the words and numbers the program keeps', () => {
+    const workspace = more.workspace!
+    // It knows it was started from It by the first words It gives it, which the skill quotes
+    const note = describeStart({ prompt: 'Sort my receipts', workspace: 'wabcdefghijklmnop', folder: '/home/ana/money', app: 'codex' })
+    expect(note.startsWith('[It] The user started you from It')).toBe(true)
+    expect(short).toContain('`[It] The user started you from It`')
+    expect(workspace).toContain('`[It] The user started you from It`')
+    expect(note).toContain('it doing')
+    expect(note).toContain(SEAT.attribute)
+    // What it says, in the limits the backend holds it to, and the run's limits as the connector keeps them
+    expect(workspace).toContain(`Anything longer than ${LIMITS.workspaceSaid.toLocaleString('en-US')} characters goes on the page.`)
+    expect(LIMITS.workspaceDoings).toBe(5)
+    expect(workspace).toContain('keeps the last five')
+    expect(LIMITS.askOptions).toBe(4)
+    expect(workspace).toContain('Give one to four answers')
+    expect(source('../../packages/cli/src/start.ts')).toContain('STARTED_LIMITS = { quietMs: 60 * 60_000, mostMs: 8 * 60 * 60_000 }')
+    expect(workspace).toContain('does nothing through `it` for an hour is ended, and so is any run after eight hours')
+    // A name the person gave the workspace is not taken by the agent's
+    expect(workspace).toContain('A name the user gave it stays.')
+    expect(source('../../convex/workspaces.ts')).toMatch(/if \(ws\.titledBy === 'person'\) return \{ titled: false \}/)
+    // The seat is where the page's guide says
+    expect(workspace).toContain(`\`${SEAT.attribute}\``)
+    expect(workspace).toContain('as `it help page` says under "Where your seat goes"')
+    expect(more.page).toContain('## Where your seat goes')
+  })
+
+  test('says that one answer has one place: a choice a page carries is asked only there, and `it ask` is for what has no place on a page', () => {
+    // The owner's example, and the rule in the skill's own lines
+    expect(more.workspace).toContain('does not also ask "Which of the three should I build out?" with `it ask`')
+    expect(short).toContain('In a workspace, `it ask` is only for what has no place on a page, and never asks again a choice the page carries.')
+    expect(short).not.toContain('There is no stock')
+    // The note a started agent is given says the same
+    expect(describeStart({ prompt: 'p', workspace: 'wabcdefghijklmnop', folder: '/f', app: 'claude-code' })).toContain('One answer has one place')
+    // One question at a time, and a stop closes the one that is open
+    expect(more.workspace).toContain('One question is open at a time')
+    expect(source('../../convex/workspaces.ts')).toMatch(/if \(said\?\.ask\) await ctx\.db\.patch\(said\._id, \{ ask: undefined \}\)/)
+    expect(more.workspace).toContain('a question you had open is closed')
+  })
+
+  test('says what reaches a workspace’s agent in the words It gives it, and that what is typed reopens it whether or not Auto-wake is on', () => {
+    const protocol = source('../../packages/protocol/src/index.ts')
+    for (const words of [
+      '[It] The user typed this to you in It',
+      '[It] typed to you in It: ',
+      '[It] The user answered the question you asked in It',
+      '[It] answered your question in It: ',
+    ]) {
+      expect(more.workspace).toContain(`\`${words.trimEnd()}`)
+      expect(protocol).toContain(words)
+    }
+    // What `arrives` says in a workspace, and what the backend does
+    expect(more.workspace).toContain('`arrives` in a workspace says `"via": "reopen"`')
+    expect(more.waiting).toContain('`"via": "reopen"`')
+    expect(source('../../packages/cli/src/arrives.ts')).toContain("via: 'reopen'")
+    expect(source('../../convex/machines.ts')).toContain('whether or not Auto-wake is on')
+    expect(more.workspace).toContain('whether or not Auto-wake is on, in the mode they started it in')
   })
 
   test('tells an agent what to do when no display took the page, and how to wait where nothing arrives by itself', () => {

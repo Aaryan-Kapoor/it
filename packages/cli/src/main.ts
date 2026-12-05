@@ -3736,7 +3736,7 @@ This machine
                                  or turn that on or off. It looks until it is turned off.
   it version | it help
   it help <part>                 Print one part of what an agent may need that the agent skill
-                                 leaves for then: showing, page, waiting or actions.
+                                 leaves for then: showing, page, waiting, actions or workspace.
 
 Run at a terminal, it setup, it site, it network, it status, it service status, it list,
 it displays, it whoami, it upgrade, it updates and it uninstall say how things stand in a

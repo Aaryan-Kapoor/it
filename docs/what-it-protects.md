@@ -22,7 +22,7 @@ A browser that is used stays paired, and one that nothing has used for a year is
 
 A records download starts only from the site in a browser paired as yours. Its link works once, for a minute, and still needs that browser's session cookie. The door checks the pairing on each batch and stops when the browser cancels or a batch fails.
 
-A browser paired with `it site` may do everything. A screen paired from the Displays page may open every page and answer on any of them, be named, take and answer notifications, and sign itself out. Each page also tells it whether that page's owning app is connected and supports queued clicks. It may not delete a page, list or change your machines or other displays, make a code, download the records or erase them.
+A browser paired with `it site` may do everything. A screen paired from the Displays page may open every page and answer on any of them, be named, take and answer notifications, and sign itself out. Each page also tells it whether that page's owning app is connected and supports queued clicks. It may list your workspaces and look at each, with what you asked, what you typed, what their agents said and the folders they run in, so that a screen can show one. It may not start a workspace, type to its agent, answer it, stop it, rename, pin or archive it, or send it to a screen. It may not delete a page, list or change your machines or other displays, make a code, download the records or erase them.
 
 A display closed to agents, with its "Open to agents" switch, is one no agent brings a page up on or sends a notification to. An agent cannot change that switch, which only a paired browser has: yours for any display, and a screen for itself. The switch is about what agents put on a screen and nothing more. A page that is already open there stays open, and its agent still hears what is done on it and can change it, as on any screen.
 
@@ -35,6 +35,18 @@ Each code, and the browser or the machine that comes of it, records what asked f
 Ending a paired browser on the Displays page, forgetting a display and revoking a machine each end everything that came from what you end: the screens that were paired with its codes, the machines that joined with them, and theirs in turn. The site says how many go before you confirm. A browser that signs itself out ends only itself, and what it let in goes when you forget the display that browser was.
 
 A display keeps eight earlier pairings. Access invited by an older pairing ends when that pairing is dropped. Removing an unused display to make room ends access invited by its earlier pairings too. The browser making either request stays paired. At most fifty browsers are paired at once, and one more makes room by ending the one that has gone longest unused.
+
+### Only your own browsers start an agent
+
+Starting a workspace takes a browser paired as yours, and so do typing to its agent, answering its questions, stopping it, renaming, pinning and archiving it, and sending it to a screen. A paired screen may list your workspaces and look at them, and may do on a workspace's page what it may do on any page. A page can do none of these things: a start, what you type to a workspace and your answer to its agent's question go under names that no page may send, and are recorded only by functions that nothing in a page can reach. No machine can start a workspace either. A start is made only on a machine that is on, only for an agent app connected to It there, and only in a folder that is there already, and It takes ten starts at once and then six a minute.
+
+### A workspace belongs to one conversation
+
+The agent app It starts for a workspace is given the workspace's id, and the `it` command its agent runs tells It which conversation carries that id. It then binds the workspace to that conversation, of that agent app, on that machine. A binding from another machine or from another agent app is refused, and so is one for a workspace that is bound already to another conversation, or from a conversation that another workspace runs in. For Claude Code, It chooses the conversation's id itself and binds the workspace before the app starts. A machine may speak for a workspace's agent, with its words, its line of what it is doing, the workspace's name and a question, only for a workspace begun on that machine. The id is no secret: it is in the workspace's address, and it only says which workspace is meant.
+
+### The seat is the site's
+
+In a workspace, the seat is drawn by the site, above the frame the page is shown in, and not by the page. A page can say only where it would like the seat, by where an element of its own is, and the site goes by that only where at least 240 by 88 pixels of it are in view in the frame. The seat takes no press for 600 milliseconds after it moves, so that a page cannot slide it under a pointer to catch a press. What is typed in the seat, its Stop and the answers to a question shown there are the site's own: a page cannot read them, press them or draw over them. A page is told whether a seat is drawn over it, and nothing else of it.
 
 ### A page cannot reach the site, or another page
 
@@ -106,9 +118,9 @@ A publication has thirty minutes to upload and finish, including retries. The pe
 
 ### Logs name things by id
 
-What It writes down carries ids, counts, fixed codes and reasons. It never carries a credential, a title, a file's path, a name a person typed, an address on your network, an error's own words, or anything a page or a person sent.
+What It writes down carries ids, counts, fixed codes and reasons. It never carries a credential, a title, a file's path, a name a person typed, an address on your network, an error's own words, what you asked an agent you started, the folder it runs in, what an agent said, or anything a page or a person sent.
 
-One file beside the log is not like it. While a conversation that It reopened is running (Auto-wake), everything its agent app prints is kept in a file of yours alone in `logs/`, so that the app's last line can be shown on the page if it ends with an error. That can be anything an agent says. The file is removed when the run ends, and the next time It starts if It was ended first.
+One file beside the log is not like it. While a conversation that It reopened (Auto-wake) or started from a workspace is running, everything its agent app prints is kept in a file of yours alone in `logs/`, so that the app's last line can be shown on the page if it ends with an error. That can be anything an agent says. The file is removed when the run ends, and the next time It starts if It was ended first.
 
 ### What comes from elsewhere is checked
 
@@ -148,7 +160,7 @@ Turn the network on only on a network where you trust every device and everyone 
 
 ### A paired screen sees everything
 
-There is one person, so there is nothing to divide between screens. A screen that has been paired can open every page and answer on any of them, and what it answers reaches your agents as your answer. It stays paired for as long as it is used. Pair only screens that are yours, and end a screen's pairing on the Displays page when it leaves your hands. End a browser of your own there too if it is lost: ending it on the Displays page ends what it let in with it, where a browser that signs itself out ends only itself.
+There is one person, so there is nothing to divide between screens. A screen that has been paired can open every page and answer on any of them, and what it answers reaches your agents as your answer. It can see every workspace as well, with what you asked, what you typed and what its agent said, though it cannot start one or type to its agent. It stays paired for as long as it is used. Pair only screens that are yours, and end a screen's pairing on the Displays page when it leaves your hands. End a browser of your own there too if it is lost: ending it on the Displays page ends what it let in with it, where a browser that signs itself out ends only itself.
 
 ### Every machine can pair a browser as yours
 
@@ -158,7 +170,7 @@ A browser paired as your own can also have a machine turn It's add-on back on in
 
 ### Your agents are not kept apart from each other
 
-Every agent on a machine runs as you and asks It with that machine's key, so It cannot tell one agent from another. `it actions` shows an agent only what you did on its own conversation's pages and on pages that no conversation has, so that it does not act on what you asked of another conversation. That is a convenience and not a protection: any agent can be shown everything with `it actions --all`, read any page and its state, and take any page as its own. Run on a machine only agents that you would let see and change everything It holds.
+Every agent on a machine runs as you and asks It with that machine's key, so It cannot tell one agent from another. That holds for workspaces too: any program on a machine can speak for a workspace begun there, with its words, its line of what it is doing and a question, by naming the workspace's id, and can bind one whose conversation It does not know yet to a conversation of its own. `it actions` shows an agent only what you did on its own conversation's pages and on pages that no conversation has, so that it does not act on what you asked of another conversation. That is a convenience and not a protection: any agent can be shown everything with `it actions --all`, read any page and its state, and take any page as its own. Run on a machine only agents that you would let see and change everything It holds.
 
 That holds in Codex's sandbox too. When `it setup` connects Codex, it writes a rule into Codex's `rules` folder that lets the `it` command, and no other, run outside the sandbox without Codex asking, since the sandbox reaches nothing on the machine as Codex comes and `it` has to reach It. So an agent in Codex can do through `it` whatever `it` can do: publish any file it can name as a page, and read an action in full. Saving a file a page sent uses `it save`, which asks first in Codex; an unattended conversation may be refused. The one file a page's action has written without that is the picture of the tour's whiteboard, as [the next section](#the-tours-whiteboard-writes-a-picture-without-asking) says. Beside that rule is another that keeps Codex asking you first before any `it` command that can change It itself: `it setup`, `it uninstall`, `it upgrade`, `it login`, `it logout`, `it serve`, `it service`, `it network`, `it runs`, `it telemetry` and `it updates`, whatever follows them. `it action` only reads; both attached files and inline pictures are saved by `it save`. Every other command stays in the sandbox. [Add-ons](add-ons.md#codex) lists the rules and says how to take them away.
 
@@ -206,6 +218,16 @@ You choose how a reopened Claude Code conversation runs in the same place, besid
 
 None of that makes an agent refuse a request. Leave Auto-wake on where you would accept that agent acting on anything a page can send, and turn it off where you would not.
 
+### Starting an agent runs it with nobody at its window
+
+A workspace's agent runs on the machine you chose, as you, in the folder you chose, with your account with that agent app, in the mode you chose, and nobody is at the app's window to approve anything. In each mode of Claude Code and Codex it may do what [the section above](#auto-wake-runs-an-agent-with-nobody-watching) says that mode lets a reopened conversation do, so in Full Access and in Bypass Permissions it can do everything you can do on that machine. Pi, OpenCode and Hermes do whatever their own settings allow without asking. Whoever holds a browser paired as yours can start an agent, with any request, in any folder of any machine of yours that is on and has that agent app connected, and any machine can pair such a browser, as [Every machine can pair a browser as yours](#every-machine-can-pair-a-browser-as-yours) says.
+
+What you type to a workspace, and your answer to its agent's question, reopen its conversation whether or not Auto-wake is on for that app, in the mode the workspace was started in: you started it from It and are typing to it there. So turning Auto-wake off for an app does not keep a workspace's conversation from being reopened, though it does keep what is done on the workspace's pages from reopening it, as for any page.
+
+What It does about it: while It's service runs, the first run of a workspace is ended when nothing has been heard of it through `it` for an hour, and after eight hours in any case, and a run reopened for what you typed is ended after fifteen minutes, as any reopened run is. Stop in the workspace ends the run and what it started, as Stop does for a reopened conversation, and drops what you had sent that the agent had not been given. Stopping It's service ends every run it began. A thread of T3 Code is T3 Code's to run: It keeps no limit of its own on it, and Stop asks T3 Code to stop it, as T3 Code's own Stop does.
+
+What It does not do is watch the agent. It reads nothing an agent it started prints, holds no agent between its turns, and does not stand between an agent and its tools. What the agent does in the folder is for the agent app and its mode to allow, and all that It sees, and shows you, is what the agent chooses to say through `it`. The words in a workspace that come from its agent are the agent's, as a page is, and can say anything.
+
 ### Hermes can switch conversations during a handover
 
 The Hermes add-on checks that a click still belongs to the conversation in its chat before handing it over. Hermes does not let the add-on make that check and the handover one operation. A switch after the last check can send the click to the replacement conversation. In the terminal, a `/resume` entered just after the check for waiting input can do this too. [Add-ons](add-ons.md#hermes-agent) describes these limits.
@@ -227,6 +249,7 @@ It keeps a page away from the site and from the other pages. It does not limit w
 - A page's scripts can load anything from the internet and send anything they hold there. Do not put a secret in a page.
 - A page can open a tab to any site once you click in it, as any web page can. It does not ask you first, and keeps no record of where a link led.
 - Where the site is reached over plain `http` at an address other than `localhost` or another of the machine's loopback addresses, such as the machine's address on your network or its name on your tailnet, the browser does not keep a page and a tab it opens apart by itself, and the script It puts in the page does it instead. A page that goes around that script can keep a hold on a tab it opened, and send that tab elsewhere later. At `localhost` and the machine's other loopback addresses, and at the site's `https` address, the browser keeps the two apart by itself.
+- In a workspace, the site tells the page whether the seat is drawn over it, and nothing of what is in the seat.
 - The site tells every page whether a turn of the conversation it belongs to is running, as the machine that runs that conversation says, and, for each of the last eight things done on the page, whether it was handed to an agent, which may be the conversation that had the page before, and whether a turn of the page's conversation is running or has ended since. That is said of the conversation, not of the page. So a page's scripts, and any content from elsewhere that runs in the page, can tell when your agent is at work in that conversation on anything at all, on every screen that shows the page, for as long as it is open there. That holds for a page the conversation made before it was cleared, and once another conversation takes a page over, the page is told of that conversation instead. The page can send all of that anywhere, as it can send anything else it holds, and can keep a record of it for as long as it is open. It is told when a turn begins and ends, and nothing of what the agent says or does in it. What it is told is what the machine reports, and false or nothing where that is not known, so it is no proof that the agent is idle, or that it did what was done on the page.
 - A page chooses what an action says. The site tells the agent whether someone had just used the page when an action was sent, and no more than that. A page that shows content from elsewhere, such as an email or a web page, can be made by that content to send an action that the person did not choose. An agent should not take an action alone as the person's approval of something that matters, and the agent skill says so.
 
@@ -285,7 +308,7 @@ Where you choose to have the links agents give at the machine's name on your tai
 
 ### What is kept is not encrypted
 
-Your pages, their state, the record of what was done on them and the files pages sent with actions are ordinary files and databases in `~/.it`, and so are the copies of the database that It keeps beside it before a newer version changes it. Whoever can read the disk, or a backup of that folder, can read all of it, and can take the keys in `service.json` and `machine.json` with it.
+Your pages, their state, the record of what was done on them, the files pages sent with actions, your workspaces, with what you asked and typed, what their agents said and the folders they ran in, and the size of each display's window are ordinary files and databases in `~/.it`, and so are the copies of the database that It keeps beside it before a newer version changes it. Whoever can read the disk, or a backup of that folder, can read all of it, and can take the keys in `service.json` and `machine.json` with it.
 
 ### What is removed can be read in the database's file for a while
 

@@ -11,6 +11,34 @@ This is the one to check first, and it takes a minute. What you did is kept mean
 3. **Run `it status` on the computer the agent runs on.** It says whether It is running there and whether that agent app is connected, and what to do where either is not so.
 4. **Ask the agent to take it.** Say "check It for what I did" in its conversation. The agent reads what is waiting for it with `it actions`, and that works in every agent app, connected or not.
 
+## A start that came to nothing
+
+A workspace whose agent app could not be started, or ended before its agent joined, says so on the home and in the workspace, by one of these codes. The service's log says the same code for the start, by the workspace's id, and `it service logs` on that machine prints it. It does not read what an agent app prints, so where the app itself went wrong, the reason is in the app: start it yourself in that folder, at a terminal on that machine, and it says why.
+
+| Code | What it means | What to do |
+|---|---|---|
+| `unsupported` | That machine cannot start that agent app that way | Update It on that machine. OpenClaw is not started from It at all |
+| `invalid` | What the start carried is not one the machine can make, as where the folder is not a whole path, such as `notes` or `~/notes` | Give the folder as a whole path, such as `/home/ana/notes`, or `C:\Users\Ana\notes` on Windows |
+| `too_long` | What the agent was to be given is longer than It gives one | Ask in fewer words, and put the rest in a file in the folder for the agent to read |
+| `folder_gone` | The folder is not on that machine, or is not a folder | It makes no folder. Make it there, or choose another |
+| `not_found` | The agent app's program was not found on that machine, where It looks for it as it does for a conversation it reopens | Check the app on the Machines page, and that it starts at a terminal there |
+| `too_old` | The agent app is older than the oldest It starts | Update the agent app on that machine |
+| `t3_unreachable` | T3 Code's server on that machine could not be reached, or speaks another version of its protocol than It does | Open T3 Code there, or update it, and try again |
+| `t3_no_project` | The folder is not a project of T3 Code's, nor a thread's worktree in one | Add the folder as a project in T3 Code, or choose one that is |
+| `t3_no_model` | T3 Code has no model chosen for that agent app yet | Start a thread of that app in T3 Code once, which chooses one |
+| `t3_mode` | T3 Code has no mode that allows as little as the one chosen | Choose a mode that allows more |
+| `exited` | The agent app ended with an error before its agent joined the workspace | Start the app yourself in that folder to see what it says. Its sign-in, its settings and its approvals are the usual causes |
+| `timed_out` | The run went on for longer than It lets one: an hour with nothing heard of it through `it`, or eight hours in all | Look at the conversation in the app's own window to see where it stopped, and try again |
+| `never_joined` | The agent app ended well, and its agent never ran `it` in that conversation | Run `it status` on that machine. An agent that could not reach It, as in Codex's sandbox without It's rule, or that did not load the agent skill, never joins |
+| `machine_gone` | The machine was removed from It | Start the workspace on another machine |
+| `unknown` | Anything else | Read the service's log on that machine |
+
+A start for a machine that went off after you asked waits, and the workspace says so, until the machine is back. Try again on another machine where you would rather not wait.
+
+## A started agent that says nothing
+
+A workspace shows what its agent says through `it`, and nothing else, so an agent that is working without saying so looks the same as one that is stuck. Where the workspace says its agent app has started and nothing has come since, look at the conversation itself: open it in the app's own window, or, for one T3 Code holds, in its thread there. An agent that runs commands but never `it` has not loaded the agent skill, or cannot reach It: `it status` on that machine says which. It ends a first run that has said nothing through `it` for an hour, and the workspace then says `timed_out`.
+
 ## Where the log is
 
 The background service writes down what happens in `~/.it/logs/it.log`, which only your user can read, and `it service logs` prints the end of it. The file is kept to its newest few megabytes. A line there names what happened and carries ids, counts and fixed codes. It never carries what was on a page, a name you typed, or a file's path.
