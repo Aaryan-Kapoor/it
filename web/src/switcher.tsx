@@ -10,6 +10,7 @@ import { Glyph, type GlyphName } from './glyphs'
 import { Context, RowStatus } from './home'
 import {
   awake,
+  clock,
   type DisplayRow,
   findIn,
   type MachineRow,
@@ -122,10 +123,10 @@ export function Switcher({ owner, pages, onClose, startable }: { owner: boolean;
           icon: icon('page'),
           title: f.item.title,
           marks: f.marks,
-          context: f.item.agent ? `From ${appName(f.item.agent)}’s own window` : '',
+          context: f.item.agent ? `From ${appName(f.item.agent)}’s own window` : 'From an agent’s own window',
           right: (
             <span className="hm-row-st">
-              <time>{whenAgo(f.item.updatedAt, now).replace(/ ago$/, '')}</time>
+              <time>{clock(now - f.item.updatedAt)}</time>
             </span>
           ),
           run: go(`/p/${f.item.slug}`),

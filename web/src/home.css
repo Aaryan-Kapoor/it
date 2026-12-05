@@ -103,7 +103,7 @@
 :where(.hm) a {
   text-decoration: none;
 }
-.hm :focus-visible {
+:where(.hm) :focus-visible {
   outline: 2px solid var(--fg);
   outline-offset: 2px;
   border-radius: 8px;
@@ -948,14 +948,15 @@
   display: none;
 }
 @media (min-width: 721px) {
-  .hm-pk[data-pane="agent"][data-cols="1"] {
+  .hm-pk[data-pane="agent"][data-cols="1"]:not([data-full]) {
     right: auto;
     width: 384px;
   }
   .hm-pk[data-pane="agent"][data-cols="1"] .hm-pk-body {
     grid-template-columns: 1fr;
+    min-height: 0;
   }
-  .hm-pk[data-pane="agent"][data-cols="2"] {
+  .hm-pk[data-pane="agent"][data-cols="2"]:not([data-full]) {
     right: auto;
     width: 504px;
   }
@@ -1066,6 +1067,7 @@
 }
 .hm-pk-seg {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 2px;
   border-radius: 10px;

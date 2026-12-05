@@ -239,7 +239,7 @@ export function Bell({ compact = false, side = false }: { compact?: boolean; sid
       <button
         ref={opener}
         type="button"
-        className={side ? 'hm-ib' : `icon bell notif-btn ${compact ? 'nav-action' : 'grid-icon-btn'}`}
+        className={side ? 'hm-ib bell' : `icon bell notif-btn ${compact ? 'nav-action' : 'grid-icon-btn'}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         title="Notifications"
@@ -247,7 +247,7 @@ export function Bell({ compact = false, side = false }: { compact?: boolean; sid
         onClick={() => setOpen(!open)}
       >
         {side ? <Glyph name="bell" size={17} /> : <IconBell />}
-        {unseen > 0 && <span className={side ? 'hm-count' : 'count notif-badge'}>{unseen > 9 ? '9+' : unseen}</span>}
+        {unseen > 0 && <span className={side ? 'hm-count count' : 'count notif-badge'}>{unseen > 9 ? '9+' : unseen}</span>}
       </button>
       {open && (
         <div

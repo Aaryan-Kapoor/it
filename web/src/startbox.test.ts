@@ -281,6 +281,14 @@ describe('the start box', () => {
     expect(JSON.parse(localStorage.getItem('it.start.choices') ?? '{}').folder).toEqual({ m1: '~/code/new-thing' })
   })
 
+  test('the folder chip opens where it runs, on the machines where the machine has used no folder yet', async () => {
+    await shown([{ ...machine, folders: [] }])
+    await act(async () => chip('folder').click())
+    expect(picker()!.dataset.pane).toBe('where')
+    expect(picker()!.querySelector('.is-active')!.id).toMatch(/^hm-opt-machine-/)
+    expect(picker()!.querySelector('.hm-pk-col[data-g="folder"]')!.textContent).toContain('No folder has been used there yet.')
+  })
+
   test('another machine shows its own folders, and keeps the app where it can start there', async () => {
     const tower = { ...machine, id: 'm2', name: 'tower', runsIt: false, system: 'linux', folders: [{ path: '/srv/billing', name: 'billing', at: NOW }] }
     await shown([machine, tower])

@@ -221,7 +221,7 @@ function MoreMenu({ onTour, onSignOut }: { onTour: () => void; onSignOut: () => 
       <button
         type="button"
         className="hm-ib"
-        aria-label="Settings and more"
+        aria-label="More"
         aria-haspopup="menu"
         aria-expanded={at !== null}
         data-tip="Settings and more"

@@ -130,6 +130,7 @@ type Options = Record<Group, Opt[]>
 /** The few words a choice that cannot be started says beside its name, as Machines words it. */
 function shortWhy(a: AppChoice): string {
   if (a.word === 'Version too old') return 'Too old'
+  if (a.word === 'Needs your approval') return 'Needs approval'
   if (a.word === 'Found, not connected') return 'Not connected'
   if (a.word === 'Connecting…') return 'Connecting'
   return a.word
@@ -348,7 +349,8 @@ export function StartBox({
     setForced(null)
     back.current = 'app'
     setOpen(true)
-    if (!goTo(from)) goTo('app')
+    // A machine with no folder yet opens on its machines, in the same half
+    if (!goTo(from) && !(PANE[from] === 'where' && goTo('machine'))) goTo('app')
     if (!phone) requestAnimationFrame(() => search.current?.focus({ preventScroll: true }))
   }
   const closePicker = (refocus?: 'text') => {
@@ -643,7 +645,7 @@ export function StartBox({
         ? { act: { label: `Use ${other.name}`, run: () => pick({ g: 'machine', id: other.id, label: other.name, words: other.name, on: false, miss: false }) } }
         : {}),
     }
-  } else if (app && app.tone === 'wait' && app.detail) note = { tone: 'wait', text: app.detail }
+  }
   useEffect(() => {
     if (!hint) return
     const t = setTimeout(() => setHint(null), 3600)
@@ -922,6 +924,7 @@ function Picker({
         data-pane={pane}
         data-tab={tab}
         data-cols={cols}
+        data-full={M.mode.length > 0 ? '' : undefined}
         onKeyDown={onKeys}
         onMouseDown={(e) => !(e.target as HTMLElement).closest('input') && e.preventDefault()}
       >
@@ -1007,7 +1010,7 @@ function Picker({
               </span>
               <span className="hm-k">{keyHint('↵')} choose</span>
               <span className="hm-k">
-                {keyHint('tab')} {pane !== 'agent' ? (M.model.length ? 'agent app and model' : 'agent app') : 'machine and folder'}
+                {keyHint('tab')} {pane !== 'agent' ? (M.model.length ? 'agent app and model' : 'agent app') : cols === 1 ? 'folder' : 'machine and folder'}
               </span>
               <span className="hm-k hm-end">{keyHint('esc')} done</span>
             </>

@@ -386,7 +386,7 @@ describe('the home', () => {
     expect(went).toEqual(['/pages'])
     await act(async () => (host.querySelector('.hm-search') as HTMLButtonElement).click())
     expect(signedOut).toEqual(['find'])
-    await act(async () => (host.querySelector('[aria-label="Settings and more"]') as HTMLButtonElement).click())
+    await act(async () => (host.querySelector('[aria-label="More"]') as HTMLButtonElement).click())
     const items = [...document.querySelectorAll('.hm-menu .hm-mi')] as HTMLButtonElement[]
     expect(items.map((b) => b.textContent)).toEqual(['Settings', 'Pair a screen', 'Take the tour', 'Sign out'])
     await act(async () => items[2]!.click())
