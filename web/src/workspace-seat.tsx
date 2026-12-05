@@ -304,7 +304,7 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
         <button type="button" className="ws-b" title="Open" aria-label="Open the conversation" aria-expanded={false} onClick={() => p.onOpen(true)}>
           {I.expand()}
         </button>
-        {(p.working || kind === 'working') && <span className="ws-prog" aria-hidden="true" />}
+        {kind === 'working' && <span className="ws-prog" aria-hidden="true" />}
         <SeatMenu {...p.menu} />
       </div>
     </section>

@@ -528,7 +528,9 @@ function Forming(p: FormingProps) {
 
   const firstSaid = p.conversation.find((m) => m.first)
   const rest = p.conversation.filter((m) => !m.first)
-  const past = p.doings.filter((d) => !w.doing || d.at < w.doing.at).slice(-4)
+  // The lines before the one it is on now: the one it is on is said large, and once only
+  const before = w.doing ? p.doings.filter((d) => d.at < (w.doing?.at ?? 0)) : p.doings
+  const past = (w.doing && before[before.length - 1]?.text === w.doing.text ? before.slice(0, -1) : before).slice(-4)
   const clockMs =
     status === 'failed' && w.facts.ended
       ? w.facts.ended.at - w.createdAt
