@@ -354,14 +354,15 @@ function journalled(): { event: string; id: string; more: Record<string, string>
  * The workspaces' starts whose run the journal says ended, with how, and whose ending It was never
  * told of: a connector that stopped between the two leaves It saying that the run goes on.
  */
-function startsUntold(): { click: string; key: string; run: string; outcome: 'ok' | 'failed' | 'stopped'; failure?: string }[] {
-  const ran = new Map<string, { click: string; key: string; run: string; outcome: 'ok' | 'failed' | 'stopped'; failure?: string }>()
+type Untold = { click: string; key: string; run: string; outcome: 'ok' | 'failed' | 'stopped'; failure?: string; code?: number }
+function startsUntold(): Untold[] {
+  const ran = new Map<string, Untold>()
   for (const e of journalled()) {
     if (e.event === 'start-ended') ran.delete(e.id)
     else if (e.event === 'start-ran') {
-      const { workspace: key, run, outcome, failure } = e.more
+      const { workspace: key, run, outcome, failure, code } = e.more
       if (key && run && (outcome === 'ok' || outcome === 'failed' || outcome === 'stopped'))
-        ran.set(e.id, { click: e.id, key, run, outcome, ...(failure ? { failure } : {}) })
+        ran.set(e.id, { click: e.id, key, run, outcome, ...(failure ? { failure } : {}), ...(code && /^\d+$/.test(code) ? { code: Number(code) } : {}) })
     }
   }
   return [...ran.values()]
@@ -4153,7 +4154,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     [...startsNow.values()].some((s) => s.key === key || (s.conversation !== undefined && follow(s.conversation) === key))
 
   /** How each start's run ended, by the run's name, until It has been told. */
-  const startEnds = new Map<string, { key: string; outcome: 'ok' | 'failed' | 'stopped'; failure?: string; click?: string }>()
+  const startEnds = new Map<string, { key: string; outcome: 'ok' | 'failed' | 'stopped'; failure?: string; click?: string; code?: number }>()
   for (const told of startsUntold()) startEnds.set(told.run, told)
   let sendingEnds = false
   /** Tells It how each start's run that has ended ended, and tries again with each pass for any it could not tell. */
@@ -4169,6 +4170,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           run,
           outcome: end.outcome,
           ...(end.failure ? { failure: end.failure } : {}),
+          ...(end.code !== undefined ? { code: end.code } : {}),
         }).then(
           () => true,
           (err) => {
@@ -4188,9 +4190,19 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     }
   }
   /** Notes how a start's run ended, first in the journal and then with It. */
-  const startEnded = async (key: string, run: string, outcome: 'ok' | 'failed' | 'stopped', failure?: StartFailure, click?: string): Promise<void> => {
-    if (click) journal('start-ran', click, { workspace: key, run, outcome, ...(failure ? { failure } : {}) })
-    startEnds.set(run, { key, outcome, ...(failure ? { failure } : {}), ...(click ? { click } : {}) })
+  const startEnded = async (
+    key: string,
+    run: string,
+    outcome: 'ok' | 'failed' | 'stopped',
+    failure?: StartFailure,
+    click?: string,
+    /** The app's own exit code, where it ended by itself with one. */
+    code?: number,
+  ): Promise<void> => {
+    const coded = code !== undefined ? { code } : {}
+    if (click)
+      journal('start-ran', click, { workspace: key, run, outcome, ...(failure ? { failure } : {}), ...(code !== undefined ? { code: String(code) } : {}) })
+    startEnds.set(run, { key, outcome, ...(failure ? { failure } : {}), ...(click ? { click } : {}), ...coded })
     say(`a workspace’s run (${short(key)}) ended (${outcome === 'failed' ? (failure ?? 'unknown') : outcome})`)
     await sendStartEnds()
   }
@@ -4326,7 +4338,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (viaT3) return await runT3Start(start, entry, failed)
       say(`a workspace (${short(key)}) is being started in ${agentOf(start.harness)}`)
       const ended = await runStarted(start, entry, env, resume)
-      await startEnded(key, run, ended.outcome, ended.failure, click.id)
+      await startEnded(key, run, ended.outcome, ended.failure, click.id, ended.code)
     } finally {
       startsNow.delete(key)
     }
@@ -4354,7 +4366,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     entry: Start,
     env: NodeJS.ProcessEnv,
     resume: boolean,
-  ): Promise<{ outcome: 'ok' | 'failed' | 'stopped'; failure?: StartFailure }> {
+  ): Promise<{ outcome: 'ok' | 'failed' | 'stopped'; failure?: StartFailure; code?: number }> {
     const key = start.workspace
     const harness = start.harness
     const session = entry.conversation ? entry.conversation.slice(entry.conversation.indexOf(':') + 1) : undefined
@@ -4487,7 +4499,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     }
     // It ran, and ended its turn as these apps end one that their own checks could not finish
     if (ended === CLAUDE_AUTO_UNCHECKED || ended === CODEX_REVIEW_ENDED) ended = null
-    if (ended === null) return { outcome: 'ok' }
+    if (ended === null) return { outcome: 'ok', code: 0 }
     if (ended === STOPPED) {
       if (entry.asked) return { outcome: 'stopped' }
       // Ended with this connector, or because this machine does not fit the It it joined: the conversation is there, cut off
@@ -4499,7 +4511,13 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     }
     if (overtime) return { outcome: 'failed', failure: 'timed_out' }
     const word = wakeWhy(ended)
-    return { outcome: 'failed', failure: word === 'not_found' ? 'not_found' : word === 'unnoted' ? 'unknown' : 'exited' }
+    // The app's own exit code, where it ended by itself with one, as `carryOn` says it
+    const code = / exited with (\d+)$/.exec(ended)?.[1]
+    return {
+      outcome: 'failed',
+      failure: word === 'not_found' ? 'not_found' : word === 'unnoted' ? 'unknown' : 'exited',
+      ...(code !== undefined ? { code: Number(code) } : {}),
+    }
   }
 
   /** Why T3 Code launched no thread, as a code of `START_FAILURES`. */

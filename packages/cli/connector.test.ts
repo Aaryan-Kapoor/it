@@ -8711,7 +8711,7 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     const run = calls('workspaces:began')[0]!.run as string
     expect(calls('workspaces:began')[0]).toEqual({ key: KEY, run })
     expect(calls('delivery:handedOff')[0]).toEqual({ id: 'start-1', route: 'start' })
-    expect(calls('workspaces:ended')[0]).toEqual({ key: KEY, run, outcome: 'ok' })
+    expect(calls('workspaces:ended')[0]).toEqual({ key: KEY, run, outcome: 'ok', code: 0 })
     // Codex's own command, in the folder, with what It tells a started agent and the person's words on its input
     expect(app.read('cwd').trim()).toBe(realpathOf(folder))
     expect(app.read('args')).toMatch(/^exec --skip-git-repo-check /)
@@ -8759,7 +8759,8 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     offer(startClick(folder, { id: 'start-2', key: 'wother000000000000000' }))
     await until(() => calls('workspaces:ended').length > 1, 20_000)
     expect(app.started()).toBe(true)
-    expect(calls('workspaces:ended')[1]).toMatchObject({ key: 'wother000000000000000', outcome: 'failed', failure: 'exited' })
+    // With the app's own exit code
+    expect(calls('workspaces:ended')[1]).toMatchObject({ key: 'wother000000000000000', outcome: 'failed', failure: 'exited', code: 3 })
   }, 30_000)
 
   test('whose app the person disconnects between the claim and the run is ended as failed, and the app is never started', async () => {
@@ -8864,11 +8865,11 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     await start('socket', { wanted: ['codex'] }, (home) =>
       writeFileSync(
         path.join(home, 'journal.jsonl'),
-        `${JSON.stringify({ t: 1, event: 'start-ran', id: 'start-1', workspace: KEY, run: 'run-1', outcome: 'failed', failure: 'exited' })}\n`,
+        `${JSON.stringify({ t: 1, event: 'start-ran', id: 'start-1', workspace: KEY, run: 'run-1', outcome: 'failed', failure: 'exited', code: '3' })}\n`,
       ),
     )
     await until(() => calls('workspaces:ended').length > 0, 10_000)
-    expect(calls('workspaces:ended')[0]).toEqual({ key: KEY, run: 'run-1', outcome: 'failed', failure: 'exited' })
+    expect(calls('workspaces:ended')[0]).toEqual({ key: KEY, run: 'run-1', outcome: 'failed', failure: 'exited', code: 3 })
     await until(() => readFileSync(path.join(home, 'journal.jsonl'), 'utf8').includes('"event":"start-ended"'))
     await pause(1500)
     expect(calls('workspaces:ended')).toHaveLength(1)
@@ -8910,6 +8911,21 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(app.read('args', 1)).toContain('thread-5')
     expect(app.read('given', 1)).toContain('typed this to you in It')
     expect(app.read('given', 1)).toContain('Make it cheaper')
+    // And so does the person's answer to a question its agent asked, in the words for that
+    offer({
+      id: 'answer-5',
+      artifact: `.${KEY}`,
+      title: '',
+      name: 'it:answer',
+      payload: JSON.stringify({ ask: 'ask-1', question: 'Which week?', value: 'may', label: 'In May' }),
+      at: Date.now() - 1000,
+      attended: true,
+      session: { harness: 'codex', id: 'thread-5' },
+      workspace: KEY,
+    })
+    await until(() => app.read('given', 2).length > 0, 20_000)
+    expect(app.read('given', 2)).toContain('The user answered the question you asked in It')
+    expect(app.read('given', 2)).toContain('"In May" (value "may")')
   }, 40_000)
 
   test('as a thread of T3 Code is launched there, bound to the conversation T3 Code begins in it, and that conversation’s clicks go to the thread', async () => {
