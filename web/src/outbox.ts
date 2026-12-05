@@ -50,7 +50,11 @@ interface Carried {
   size: number
   sha256: string
 }
-type Operation = { kind: 'message'; text: string } | { kind: 'answer'; id: string; action: string; display: string }
+/**
+ * What is sent that is no click on a page: a message typed to a page's agent, or to a workspace's
+ * agent where `workspace` names the workspace, and an answer to a notification.
+ */
+type Operation = { kind: 'message'; text: string; workspace?: string } | { kind: 'answer'; id: string; action: string; display: string }
 interface Entry {
   operation?: Operation
   /** New entries record their pairing and server deadline before any action is dispatched. */
@@ -371,6 +375,16 @@ async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: (
       ...made,
     })
   }
+  // Typed to a workspace: kept with the workspace's messages, and sent on to its conversation as a page's is
+  if (e.operation?.kind === 'message' && e.operation.workspace !== undefined)
+    return convex.mutation(api.workspaces.message, {
+      key: e.operation.workspace,
+      displayKey: displayKey(),
+      clientActionId: e.envelope.clientActionId,
+      text: e.operation.text,
+      ...replay,
+      ...made,
+    })
   return e.operation?.kind === 'message'
     ? convex.mutation(api.actions.message, {
         artifactId: e.artifactId as Id<'artifacts'>,
@@ -841,6 +855,43 @@ export function message(convex: ConvexReactClient, user: string, artifactId: str
     { kind: 'message', text },
     made,
   )
+}
+/**
+ * What a workspace's messages are kept under in this browser, in the place a page's id has for a
+ * click: one name for each workspace, which no page's id can be.
+ */
+export const workspaceOutbox = (key: string): string => `workspace-${key}`
+/**
+ * The person types to a workspace's agent. It is kept here before it is sent, as a click is, and
+ * sent again under the same id after a lost connection or a closed tab, until It has it.
+ */
+export function messageWorkspace(convex: ConvexReactClient, user: string, key: string, clientActionId: string, text: string) {
+  const made = backendNow()
+  if (!text.trim() || text.length > LIMITS.messageText) return Promise.reject(new Error(`A message is 1 to ${LIMITS.messageText} characters.`))
+  return sendOperation(
+    convex,
+    user,
+    workspaceOutbox(key),
+    { v: 1, clientActionId, name: MESSAGE, payload: JSON.stringify({ text }), contentVersion: 0 },
+    { kind: 'message', text, workspace: key },
+    made,
+  )
+}
+/**
+ * Every message typed under this name that this browser still keeps, the oldest first: on its way,
+ * waiting to be sent, or refused for good with why, which is kept until the person sends another.
+ */
+export function pendingMessages(user: string, artifactId: string): { id: string; text: string; at: number; refused?: string; sending: boolean }[] {
+  return entries(user)
+    .filter(([, e]) => e.artifactId === artifactId && e.operation?.kind === 'message')
+    .map(([key, e]) => ({
+      id: e.envelope.clientActionId,
+      text: e.operation?.kind === 'message' ? e.operation.text : '',
+      at: e.at,
+      ...(e.refused ? { refused: e.refused } : {}),
+      sending: sending.has(key),
+    }))
+    .sort((a, b) => a.at - b.at)
 }
 export function answerNotification(convex: ConvexReactClient, id: string, action: string) {
   const made = backendNow()
