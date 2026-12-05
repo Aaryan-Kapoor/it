@@ -7095,6 +7095,106 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   }
 
   // ------------------------------------------------------------------
+  section('An agent started from It')
+  // The person starts an agent from It's site, for Codex on a machine that joined. The start is
+  // made through the backend as the site makes it, by the owner's own browser, and not through the
+  // site's start box: `startOne` is where the start box takes over once the site has it. Codex is
+  // a stand-in that does what a started agent is told to do: it reads what It tells it on its
+  // input, says what it is doing and what it has to say with `it doing` and `it say`, and makes its
+  // workspace's page with `it create --open` (e2e/lib.mjs). Codex is not reopened here by
+  // Auto-wake, which is off for it on this machine: what is typed to the workspace reopens its
+  // conversation all the same.
+  {
+    const W = home('w')
+    const joined = await join(W, marked('e2e start box'))
+    noteHome(W, noteWhenSeen)
+    // A Codex of this machine's own, with nothing under It's name that another It folder put there
+    const codexHome = path.join(W, 'codex-home')
+    const folder = path.join(W, 'project')
+    mkdirSync(codexHome, { recursive: true })
+    mkdirSync(folder, { recursive: true })
+    const connectorW = startConnector(W, { CODEX_HOME: codexHome, E2E_AGENT_IT: JSON.stringify(COMMAND) })
+    await awaited('the connector of the machine that starts an agent did not start', async () => reachable((await connectorOf(W)) ?? {}), 15_000)
+    noteSecret('a connector’s token', connectorTokenIn(W))
+    const box = began(await launch())
+    await pairAsOwner(box.page)
+    const ownerToken = async () => (await sessionOf(box.page)).token
+    const displayKey = await box.page.evaluate(() => localStorage.getItem('it.display'))
+    const chose = await answerTo('mutation', 'machines:toggle', { machineId: joined.machine, harness: 'codex', on: true }, await ownerToken())
+    const machineNow = async () => {
+      const said = await ask('query', 'machines:list', {}, await ownerToken())
+      return said.ok ? said.value.find((m) => m.id === joined.machine) : undefined
+    }
+    const canStart = await until(async () => (await machineNow())?.starts?.includes('codex'), 90_000, 500)
+    check(
+      'a machine whose Codex is connected says that the site can start Codex there',
+      chose === 'answered' && Boolean(canStart),
+      `${chose} ${JSON.stringify((await machineNow())?.starts)} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    /** A start, as the site's start box makes it: on that machine, in Codex, in the folder, with what the person typed. */
+    const startOne = async (prompt) =>
+      ask(
+        'mutation',
+        'workspaces:start',
+        { machineId: joined.machine, harness: 'codex', folder, prompt, displayKey, clientId: `e2e-start-${randomBytes(6).toString('hex')}` },
+        await ownerToken(),
+      )
+    const workspaceOf = async (key) => {
+      const said = await ask('query', 'workspaces:get', { key }, await ownerToken())
+      return said.ok ? said.value : undefined
+    }
+    const started = await startOne(marked('Plan a week in Lisbon'))
+    const key = started.value?.key
+    const faced = key ? await until(async () => ((w) => (w?.bound && w.face ? w : undefined))(await workspaceOf(key)), 60_000, 500) : undefined
+    check(
+      'a start made as the site makes it ends in a workspace bound to its agent’s conversation, with the page its agent opened as its face',
+      started.ok && Boolean(faced) && faced.face.slug === `plan-${key.slice(1, 13)}`,
+      `${JSON.stringify(started)} ${JSON.stringify((await workspaceOf(key))?.status)} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    check(
+      'and what its agent said it was doing, and said to the person, is the workspace’s',
+      faced?.doing?.text === 'Reading what you asked' && faced.messages.some((m) => m.who === 'agent' && m.text === 'Here is a first plan'),
+      JSON.stringify({ doing: faced?.doing, messages: faced?.messages?.length }),
+    )
+    const toldFile = path.join(process.env.IT_E2E_APPS, 'bin', `told-${key}.txt`)
+    const told = existsSync(toldFile) ? readFileSync(toldFile, 'utf8') : ''
+    check(
+      'and its agent was told on its input that it was started from It, with the person’s own words after It’s',
+      told.startsWith('[It] The user started you from It') && told.includes(marked('Plan a week in Lisbon')),
+      `${told.length} characters`,
+    )
+    // Once its turn is over, what the person types to it reopens its conversation
+    const idle = await until(async () => (await workspaceOf(key))?.status === 'idle', 60_000, 500)
+    const typed = await ask(
+      'mutation',
+      'workspaces:message',
+      { key, text: marked('Make it cheaper'), displayKey, clientActionId: `e2e-typed-${randomBytes(6).toString('hex')}` },
+      await ownerToken(),
+    )
+    const reopenedFile = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${key}.txt`)
+    const reopened = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes(marked('Make it cheaper')), 60_000, 500)
+    check(
+      'what the person types to the workspace reaches its conversation by reopening it, though Auto-wake is off for Codex there, as their words in It',
+      Boolean(idle) && typed.ok && Boolean(reopened) && readFileSync(reopenedFile, 'utf8').includes('typed this to you in It'),
+      `${JSON.stringify(typed)} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    // A long run is ended by Stop, as a reopened one is
+    const long = await startOne(marked('Plan it, and take your time'))
+    const longKey = long.value?.key
+    const working = longKey ? await until(async () => (await workspaceOf(longKey))?.status === 'working', 60_000, 500) : undefined
+    const stopping = await ask('mutation', 'workspaces:stop', { key: longKey }, await ownerToken())
+    const stoppedNow = await until(async () => (await workspaceOf(longKey))?.status === 'stopped', 30_000, 500)
+    check(
+      'Stop ends a workspace’s long run, and the workspace says it was stopped',
+      Boolean(working) && stopping.ok && stopping.value?.stopping === true && Boolean(stoppedNow),
+      `${JSON.stringify({ working: Boolean(working), stopping, now: (await workspaceOf(longKey))?.status })} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    await stopped(connectorW)
+    await it(W, ['logout']).catch(() => {})
+    await box.context.close().catch(() => {})
+  }
+
+  // ------------------------------------------------------------------
   section('A tab behind another')
   // What is live to a page stays live while the person looks at another tab: the page goes on
   // being given the camera's pictures and the microphone's sound, and what it records of them is
