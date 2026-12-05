@@ -155,9 +155,15 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
       }
       await ports.release()
     }
-    expect(left, 'the service left its backend running').toBeUndefined()
-    expect(drained, 'the sign-out work had not finished before the service was stopped').toBe(true)
-    expect(stuck, 'the service had not stopped 45 seconds after it was asked to').toBeUndefined()
+    // All three at once: a service that had not stopped is ended here, which leaves its backend running, and what it last wrote down is what says why it had not stopped
+    expect(
+      { stuck, left, drained },
+      'the service had stopped within 45 seconds of being asked to, it left no backend running, and the sign-out work had finished before it was stopped',
+    ).toEqual({
+      stuck: undefined,
+      left: undefined,
+      drained: true,
+    })
   }, 60_000)
 
   /** What the site sends with everything it asks of the session's routes. */
