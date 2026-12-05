@@ -60,7 +60,7 @@ Everything a page shows that can change, and every control on it, lives in its s
 
 ## Rules
 
-- **Every question gets its own page.** There is no stock "ask" card: build the plan itself with an Approve button on it, the options side by side, the form.
+- **A question goes on a page**: the plan itself with an Approve button on it, the options side by side, the form. In a workspace, `it ask` is only for what has no place on a page, and never asks again a choice the page carries.
 - **What the user asks you to do, you do.** When they ask to play against you, or to have you judge, pick or answer, each thing they do goes to you as an action and you answer it on the page. Do not write an opponent or the answers into the page's script: It is for reaching you.
 - **Show that you heard, then answer.** Change the page's state at once (a `status` line bound with `data-it-bind`), do the work, then show the result in the same place.
 - **A page never locks itself.** Do not switch buttons off in the page's script to switch them on "when the answer comes": the script is not told when you answer. Show that something is on its way with state, and clear it in the same `it patch` that carries your answer.
@@ -83,9 +83,14 @@ Everything a page shows that can change, and every control on it, lives in its s
 | `it save <action-id> <file> [--number <n>]` | Save a file the action carried; Codex asks once after `it action` |
 | `it actions [--id <id>]` · `it action <action-id>` · `it ack <action-id> [--failed]` | List what waits on your pages, print one and its file details without saving, and mark one as handled |
 | `it list` · `it read <id>` · `it delete <id>` · `it displays` · `it status` | The pages, one page, removing one, the displays, and whether It is running and connected |
-| `it help <topic>` | More, when you need it: `showing`, `page`, `waiting`, `actions` |
+| `it doing "<text>"` · `it say "<text>"` · `it title "<text>"` · `it ask` · `it unask` | In a workspace: what you are doing now, your words, its name, and a question that has no place on a page |
+| `it help <topic>` | More, when you need it: `showing`, `page`, `waiting`, `actions`, `workspace` |
 
 If saving is refused in an unattended conversation, carry on with the action text and say the file could not be saved. Do not change permissions or try another command to bypass the refusal.
+
+## When the user started you from It
+
+Where what you read first begins `[It] The user started you from It`, they are at It and see nothing you print. Answer with a page, say what you are doing with `it doing` and what you have to tell them with `it say`, and read `it help workspace` before you begin.
 
 ## When you are reopened
 
