@@ -7367,6 +7367,17 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       Boolean(canType) && Boolean(typedHere) && readFileSync(siteReopened, 'utf8').includes('typed this to you in It'),
       `${atHome.url().replace(/#.*/, '')} connector said: ${connectorW.log.slice(-400)}`,
     )
+    // And what the person does on the workspace's page reopens it as well, though Auto-wake is off for Codex there
+    const tapped = await until(() => atHome.frameLocator('.ws-face iframe').locator('#pick').isVisible(), 20_000, 250)
+    if (tapped) await atHome.frameLocator('.ws-face iframe').locator('#pick').click()
+    const tapReached = tapped
+      ? await until(() => existsSync(siteReopened) && readFileSync(siteReopened, 'utf8').includes('pick {"week":"may"}'), 60_000, 500)
+      : undefined
+    check(
+      'and a press on the workspace’s page reaches its agent by reopening its conversation, though Auto-wake is off for Codex there',
+      Boolean(tapped) && Boolean(tapReached),
+      `${existsSync(siteReopened) ? readFileSync(siteReopened, 'utf8').length : 0} characters given; connector said: ${connectorW.log.slice(-400)}`,
+    )
     // A long run started there is stopped there
     const longFromSite = await startFromSite(marked('Plan it all, and take your time'))
     const workingThere = longFromSite ? await until(async () => (await workspaceOf(longFromSite))?.status === 'working', 60_000, 500) : undefined
