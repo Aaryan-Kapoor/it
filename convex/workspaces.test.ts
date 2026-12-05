@@ -17,6 +17,7 @@ import {
   RETENTION,
   START,
   START_PROMPT_EDGE,
+  screenShape,
   startPayloadOf,
   type WorkspaceFacts,
   workspaceStatus,
@@ -1227,5 +1228,128 @@ describe('what is kept of the questions, the lines and the pins', () => {
       messages: (await ctx.db.query('workspaceMessages').collect()).length,
     }))
     expect(left).toEqual({ workspaces: 0, now: 0, messages: 0 })
+  })
+})
+
+describe('the screens a workspace can be sent to', () => {
+  const SCREEN = 'screen-display-key-0001'
+  /** The screen registers as a display of its own, and a page of the workspace's conversation is its face. */
+  async function room(f: F) {
+    await f.screen.mutation(api.displays.register, { key: SCREEN, userAgent: 'Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) Chrome/120' })
+    const key = await idle(f, 'thread-tv')
+    const page = await f.t.run((ctx) =>
+      ctx.db.insert('artifacts', {
+        userId: f.ids.user,
+        slug: 'q4-numbers',
+        title: 'Q4 numbers',
+        currentVersion: 2,
+        lastVersion: 2,
+        bytes: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        machineId: f.ids.laptop,
+        session: { harness: 'codex', id: 'thread-tv' },
+      }),
+    )
+    const tv = (await f.owner.query(api.displays.screens, { key: DISPLAY })).find((d) => !d.here)!
+    return { key, page, tv: tv.id as Id<'displays'> }
+  }
+
+  test('each display says what it is drawn as, whether it is this one, whether it is awake, and the page it shows with that page’s workspace', async () => {
+    const f = await fixture()
+    const { key, page, tv } = await room(f)
+    const before = await f.owner.query(api.displays.screens, { key: DISPLAY })
+    expect(before).toHaveLength(2)
+    // Registered a moment ago, this browser counts as awake by that until it says more
+    expect(before.find((d) => d.here)).toMatchObject({
+      kind: null,
+      viewport: null,
+      paired: true,
+      shows: null,
+      lockedTo: null,
+      awakeUntil: Date.now() + 150_000,
+    })
+    expect(before.filter((d) => d.here)).toHaveLength(1)
+    // The screen's tab says it is open on the page, in a window of a television's shape
+    const { mountId } = await f.screen.mutation(api.mounts.create, { artifactId: page, displayKey: SCREEN })
+    const sessionOf = await f.t.run(async (ctx) => (await ctx.db.get(tv))!.sessionId)
+    await f.screen.mutation(api.displays.report, {
+      key: SCREEN,
+      epoch: 0,
+      tab: 'tv-tab-0000000000000001',
+      sequence: 1,
+      phase: 'loading',
+      visible: true,
+      mountId,
+      observedAt: Date.now(),
+      viewport: { width: 1920, height: 1080 },
+      expectedSession: sessionOf,
+    })
+    const screen = (await f.owner.query(api.displays.screens, { key: DISPLAY })).find((d) => d.id === tv)!
+    expect(screen).toMatchObject({
+      here: false,
+      kind: 'tv',
+      viewport: { width: 1920, height: 1080 },
+      awakeUntil: Date.now() + 150_000,
+      shows: { slug: 'q4-numbers', title: 'Q4 numbers', version: 2, workspace: key },
+    })
+    // A size that is no size is refused
+    expect(
+      await code(
+        f.screen.mutation(api.displays.report, {
+          key: SCREEN,
+          epoch: 0,
+          tab: 'tv-tab-0000000000000001',
+          sequence: 2,
+          phase: 'none',
+          visible: true,
+          observedAt: Date.now(),
+          viewport: { width: 0, height: 1080 },
+          expectedSession: sessionOf,
+        }),
+      ),
+    ).toBe('invalid')
+    // Only the owner's browser is told this
+    expect(await code(f.screen.query(api.displays.screens, {}))).toBe('forbidden')
+    expect(await code(f.laptop.query(api.displays.screens, {}))).toBe('forbidden')
+    expect([screenShape({ width: 390, height: 844 }), screenShape({ width: 820, height: 1180 }), screenShape({ width: 1920, height: 960 })]).toEqual([
+      'phone',
+      'tablet',
+      'computer',
+    ])
+  })
+
+  test('the owner’s browser sends a workspace’s face to a screen by its slug, and the screen is told to open it as the workspace’s', async () => {
+    const f = await fixture()
+    const { key, tv } = await room(f)
+    expect(await f.owner.mutation(api.displays.showOn, { displayId: tv, slug: 'q4-numbers' })).toEqual({ shown: true })
+    expect((await f.screen.query(api.displays.mine, { key: SCREEN }))!.showing).toEqual({ slug: 'q4-numbers', at: Date.now(), workspace: key })
+    expect((await f.owner.query(api.displays.screens, {})).find((d) => d.id === tv)!.asked).toMatchObject({ slug: 'q4-numbers', workspace: key })
+    // Nobody's conversation took the page by it, and the workspace still has no face
+    expect((await f.owner.query(api.workspaces.get, { key })).face).toBeNull()
+    // Not from a screen, nor from a machine, nor of a page that is no page
+    expect(await code(f.screen.mutation(api.displays.showOn, { displayId: tv, slug: 'q4-numbers' }))).toBe('forbidden')
+    expect(await code(f.laptop.mutation(api.displays.showOn, { displayId: tv, slug: 'q4-numbers' }))).toBe('forbidden')
+    expect(await code(f.owner.mutation(api.displays.showOn, { displayId: tv, slug: `.${key}` }))).toBe('not_found')
+    expect(await code(f.owner.mutation(api.displays.showOn, { displayId: tv, slug: 'nothing-here' }))).toBe('not_found')
+    // A screen locked to another page keeps to it
+    const other = await f.t.run((ctx) =>
+      ctx.db.insert('artifacts', {
+        userId: f.ids.user,
+        slug: 'dinners',
+        title: 'Dinners',
+        currentVersion: 1,
+        lastVersion: 1,
+        bytes: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    )
+    await f.t.run((ctx) => ctx.db.patch(tv, { lockedTo: { artifactId: other, at: Date.now() } }))
+    expect(await code(f.owner.mutation(api.displays.showOn, { displayId: tv, slug: 'q4-numbers' }))).toBe('conflict')
+    expect(await code(f.owner.mutation(api.displays.showOn, { displayId: tv, slug: 'dinners' }))).toBe('ok')
+    // A screen whose pairing ended shows nothing
+    await f.t.run(async (ctx) => ctx.db.patch((await ctx.db.get(tv))!.sessionId, { endedAt: Date.now() }))
+    expect(await code(f.owner.mutation(api.displays.showOn, { displayId: tv, slug: 'dinners' }))).toBe('unavailable')
   })
 })
