@@ -733,6 +733,31 @@ describe('what the person does on a workspace’s pages', () => {
     expect(await reopen(f, [lapsed])).toEqual({ stopped: false, mode: 'ask' })
   })
 
+  test('a workspace’s conversation carries on as another of its machine, and never into one another workspace runs in', async () => {
+    const { f, key, page } = await working()
+    const other = await f.start({ harness: 'claude-code' })
+    await begin(f, other.key, 'run-o', UUID)
+    // Onto the other workspace's conversation: refused, and nothing moves
+    expect(await code(f.laptop.mutation(api.artifacts.carryOn, { from: { harness: 'codex', id: 'thread-5' }, to: { harness: 'claude-code', id: UUID } }))).toBe(
+      'conflict',
+    )
+    expect(await f.workspace(key)).toMatchObject({ harness: 'codex', conversation: 'thread-5' })
+    expect(await f.workspace(other.key)).toMatchObject({ harness: 'claude-code', conversation: UUID })
+    expect(await f.t.run(async (ctx) => (await ctx.db.get(page))!.session)).toEqual({ harness: 'codex', id: 'thread-5' })
+    // A workspace's own record that It has not bound is bound only by binding, with its checks
+    const unbound = await f.start({ harness: 'codex' })
+    expect(
+      await code(f.laptop.mutation(api.artifacts.carryOn, { from: { harness: 'it:unbound', id: unbound.key }, to: { harness: 'codex', id: 'thread-9' } })),
+    ).toBe('invalid')
+    expect((await f.workspace(unbound.key)).conversation).toBeUndefined()
+    // As T3 Code switches a thread to another agent app: the workspace and its pages go to the conversation it carries on as
+    expect(
+      await f.laptop.mutation(api.artifacts.carryOn, { from: { harness: 'codex', id: 'thread-5' }, to: { harness: 'claude-code', id: 'claude-after-switch' } }),
+    ).toEqual({ moved: 2 })
+    expect(await f.workspace(key)).toMatchObject({ harness: 'claude-code', conversation: 'claude-after-switch' })
+    expect(await f.t.run(async (ctx) => (await ctx.db.get(page))!.session)).toEqual({ harness: 'claude-code', id: 'claude-after-switch' })
+  })
+
   test('a page the conversation made before It knew it is the workspace’s once it is bound', async () => {
     const f = await fixture()
     const { key } = await f.start({ harness: 'codex', via: 't3' })

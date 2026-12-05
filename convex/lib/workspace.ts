@@ -53,6 +53,18 @@ export async function followPage(ctx: MutationCtx, page: Doc<'artifacts'>, to: {
   if (page.workspace === undefined) return
   const ws = await ctx.db.get(page.workspace)
   if (!ws) return
+  // Never onto a conversation that another workspace runs in, as binding refuses it (`carryOn`
+  // refuses it before anything moves): the workspace stays where it was
+  const machineId = to.machineId ?? ws.machineId
+  const harness = to.session && to.session.harness !== UNBOUND ? to.session.harness : ws.harness
+  const conversation = to.session && to.session.harness !== UNBOUND ? to.session.id : ws.conversation
+  if (conversation !== undefined) {
+    const other = await workspaceOf(ctx, machineId, harness, conversation)
+    if (other && other._id !== ws._id) {
+      log('workspace.follow_refused', { workspaceId: ws._id, machineId, reason: 'taken' }, 'warn')
+      return
+    }
+  }
   await ctx.db.patch(ws._id, {
     ...(to.machineId ? { machineId: to.machineId } : {}),
     ...(to.session && to.session.harness !== UNBOUND ? { harness: to.session.harness, conversation: to.session.id } : {}),
