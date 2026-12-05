@@ -849,10 +849,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const wakes = (harness: string, at: number) => wakesOn(process.platform, true) && mayWake(wakesNow, harness, at)
   /**
    * Whether a click may reopen its conversation: where Auto-wake is on for its app, or where it is
-   * what the person typed to a workspace begun on this machine, whose conversation is reopened for
-   * that whether or not Auto-wake is on, since they started it from It and are typing to it there.
+   * what the person typed to a workspace begun on this machine, or did on one of its pages, whose
+   * conversation is reopened for that whether or not Auto-wake is on, since they started it from
+   * It and are working in it there.
    */
-  const reopenable = (c: Offered) => (c.workspace !== undefined ? wakesOn(process.platform, true) : wakes(c.session?.harness ?? '', c.at))
+  const reopenable = (c: Offered) =>
+    c.workspace !== undefined || c.inWorkspace !== undefined ? wakesOn(process.platform, true) : wakes(c.session?.harness ?? '', c.at)
 
   const sessions = new Map<string, { seen: number; busy: boolean; busyAt: number; begunAt?: number }>()
   // A conversation that was cleared carries on under a new id; its pages follow it
@@ -4536,7 +4538,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     t3_no_project: 't3_no_project',
     t3_no_model: 't3_no_model',
     t3_mode: 't3_mode',
-    t3_refused: 'unknown',
+    t3_refused: 't3_refused',
     t3_unanswered: 't3_unreachable',
   }
   /**
@@ -4575,6 +4577,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if ('failure' in launched) return failed(T3_FAILED[launched.failure])
     say(`a workspace (${short(key)}) was launched as a thread of T3 Code`)
     noteLaunched(key, { harness: start.harness, thread: launched.thread, at: Date.now() })
+    // Stopped by the person while T3 Code was launching it: the thread is stopped there as soon as it is there
+    if (entry.asked) void t3Stop(server, launched.thread, `${key}:launch`)
     void bindThread(key)
     await startEnded(key, entry.run, 'ok', undefined, entry.click)
   }
@@ -4663,7 +4667,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       const before = stopsSeen.get(key)
       stopsSeen.set(key, s.at)
       if (!stopsHeard || (before !== undefined && before >= s.at)) continue
-      const thread = notedThread(key)
+      // A workspace's thread whose conversation It does not know yet is named by the workspace's id
+      const thread = notedThread(key) ?? (isWorkspaceId(s.sessionId) ? t3Launched.get(s.sessionId)?.thread : undefined)
       if (!thread) continue
       if (!t3Seen || Date.now() - t3Seen.at > 5000) t3Seen = { at: Date.now(), server: t3Server() }
       const server = t3Seen.server

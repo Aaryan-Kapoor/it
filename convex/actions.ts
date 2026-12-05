@@ -10,6 +10,7 @@ import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { bump, tally } from './lib/tally'
+import { offeredUnder } from './lib/workspace'
 
 const DAY = 86_400_000
 /**
@@ -132,6 +133,7 @@ export async function record(
   // one committed later always has the higher number (`delivery.waitingPage` reads by it)
   // The record as it is now, not as the caller read it: a caller may record more than one click
   const seq = ((await ctx.db.get(artifact._id))?.actionSeq ?? 0) + 1
+  const under = await offeredUnder(ctx, artifact, input.attended)
   const actionId = await ctx.db.insert('actions', {
     userId: artifact.userId,
     artifactId: artifact._id,
@@ -149,7 +151,7 @@ export async function record(
     seq,
     ...to,
     ...(attachment ? { attachment: attachment._id, files: attachment.files } : {}),
-    ...(input.workspace ? { workspaceId: input.workspace } : {}),
+    ...(under ? { workspaceId: under } : {}),
   })
   if (attachment) await ctx.db.patch(attachment._id, { actionId })
   await ctx.db.patch(artifact._id, { waiting: (artifact.waiting ?? 0) + 1, actionSeq: seq })
@@ -221,12 +223,19 @@ export async function destination(ctx: QueryCtx, artifactId: Id<'artifacts'>) {
  * A page changed hands (its machine was revoked, or another conversation took it over). The
  * clicks already waiting on it go where the page went, a batch at a time, so they are offered
  * to the conversation that now owns the page and not left addressed to one that will never ask.
+ * Run too where the conversation a page belongs to came to be a workspace's, or stopped being one,
+ * so that each click is offered under the workspace it now belongs to (`offeredUnder`).
  */
 export const readdress = internalMutation({
   args: { artifactId: v.id('artifacts'), cursor: v.optional(v.union(v.string(), v.null())) },
   handler: async (ctx, { artifactId, cursor }) => {
-    if (!(await ctx.db.get(artifactId))) return null
+    const page = await ctx.db.get(artifactId)
+    if (!page) return null
     const to = await destination(ctx, artifactId)
+    // And the workspace each is offered under, which is that of the conversation the page belongs
+    // to now for what the person did on it, and none where that conversation is no workspace's
+    const forPerson = await offeredUnder(ctx, page, true)
+    const forPage = await offeredUnder(ctx, page, false)
     // The database's own paging, which never skips a record, however many share a moment.
     // Clicks that are out on a lease are sent on their way when the lease ends (see delivery.ts).
     const batch = await ctx.db
@@ -244,8 +253,10 @@ export const readdress = internalMutation({
       // A click set aside for the very conversation that still owns the page stays so. One set
       // aside for an earlier owner, on another machine or the same one, is the new owner's to try.
       const aside = x.parkedBy !== undefined && x.parkedBy === to.machineId && x.harness === to.harness && x.sessionId === to.sessionId
+      const under = x.attended === true ? forPerson : forPage
       if (!aside && (x.machineId !== to.machineId || x.harness !== to.harness || x.sessionId !== to.sessionId || x.parkedBy))
-        await ctx.db.patch(x._id, { ...to, parkedBy: undefined })
+        await ctx.db.patch(x._id, { ...to, parkedBy: undefined, workspaceId: under })
+      else if (x.workspaceId !== under) await ctx.db.patch(x._id, { workspaceId: under })
     }
     if (!batch.isDone) await ctx.scheduler.runAfter(0, internal.actions.readdress, { artifactId, cursor: batch.continueCursor })
     return null
