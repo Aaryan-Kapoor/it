@@ -4132,6 +4132,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     conversation?: string
     /** The folder it runs in, which its conversation is noted to be held in once It knows the conversation, so that it can be reopened there. */
     folder: string
+    /** The files the person sent with the start, which its agent is told of, and writes out with `it save` on the start's action. */
+    files?: Offered['files']
   }
   const startsNow = new Map<string, Start>()
   /** Whether It takes workspaces, as it says at its door (`TAKES.workspaces`): only then are its starts asked for, and what this machine can start reported. */
@@ -4291,6 +4293,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       heard: Date.now(),
       asked: false,
       folder: start.folder,
+      ...(click.files?.length ? { files: click.files } : {}),
     }
     startsNow.set(key, entry)
     startRuns.add(run)
@@ -4370,7 +4373,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     const key = start.workspace
     const harness = start.harness
     const session = entry.conversation ? entry.conversation.slice(entry.conversation.indexOf(':') + 1) : undefined
-    const text = describeStart({ prompt: start.prompt, workspace: key, folder: start.folder, app: harness, mode: start.mode ?? null })
+    const text = describeStart({
+      prompt: start.prompt,
+      workspace: key,
+      folder: start.folder,
+      app: harness,
+      mode: start.mode ?? null,
+      ...(entry.files?.length ? { files: entry.files, action: entry.click } : {}),
+    })
     const version = found.find((h) => h.id === harness)?.version ?? null
     const refusedHere = () => refusedNow(`${claudeFolder(env)}\0${start.folder}`)
     const root = harness === 'claude-code' && process.platform !== 'win32' && claudeRefusesRoot(env, process.getuid?.())
@@ -4540,7 +4550,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     const key = start.workspace
     const server = t3Server()
     if (!server) return failed('t3_unreachable')
-    const text = describeStart({ prompt: start.prompt, workspace: key, folder: start.folder, app: start.harness, mode: start.mode ?? null })
+    const text = describeStart({
+      prompt: start.prompt,
+      workspace: key,
+      folder: start.folder,
+      app: start.harness,
+      mode: start.mode ?? null,
+      ...(entry.files?.length ? { files: entry.files, action: entry.click } : {}),
+    })
     let launched: Awaited<ReturnType<typeof t3Launch>> = { failure: 't3_unreachable', why: '' }
     for (let n = 0; n < 4 && !closing; n++) {
       launched = await t3Launch(server, {

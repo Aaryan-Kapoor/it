@@ -8728,6 +8728,18 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     await until(() => calls('workspaces:folders').some((f) => f.folders.some((x: { path: string }) => x.path === folder)))
   }, 30_000)
 
+  test('with files is started with its agent told of them, and of how to write each out', async () => {
+    const app = standInApp('codex')
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    await start('socket', { wanted: ['codex'] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer({ ...startClick(folder), files: [{ name: 'brief.pdf', type: 'application/pdf', bytes: 2048 }] })
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(app.read('given')).toContain('They sent a file with what they asked: "brief.pdf" (application/pdf')
+    expect(app.read('given')).toContain('`it save start-1 <file>`')
+  }, 30_000)
+
   test('of Claude Code is bound to the conversation It chooses for it before the app is started, and runs as that conversation', async () => {
     const app = standInApp('claude')
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
