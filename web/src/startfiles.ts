@@ -8,17 +8,18 @@ import type { ConvexReactClient } from 'convex/react'
 import { api, type Id, refusal } from './lib'
 import { type Carried, carried, settled, thisSession, upload } from './outbox'
 
-/** What a start is asked with, as `workspaces.start` takes it. */
+/** What a start is asked with, as `workspaces.start` takes it. The model and the effort, the app's own words for them, are left out for the app's own default. */
 export interface StartAsk {
   machineId: Id<'machines'>
   harness: string
   via?: 't3'
   folder: string
   mode?: string
+  model?: string
+  effort?: string
   prompt: string
   displayKey: string
   clientId: string
-  showOn?: Id<'displays'>
 }
 
 /** How far a start with files has got, for the box to show: its files sent so far, from 0 to 1, and whether it waits for the connection. */

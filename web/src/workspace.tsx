@@ -11,7 +11,6 @@ import { Component, type ReactNode, type RefObject, useCallback, useEffect, useL
 import { AppMark, appChoiceName, appName } from './appmark'
 import { FilesSent } from './attach'
 import { copy } from './brand'
-import { carrying, landCarry } from './carry'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
 import type { MachineRow } from './home-data'
 import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
@@ -111,7 +110,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const display = useQuery(api.displays.mine, { key: displayKey() })
   const machines = useQuery(api.machines.list, allowed.retry ? {} : 'skip') as MachineRow[] | undefined
   const machine = machines?.find((m) => m.id === w?.machine.id)
-  // What can be done about a start that failed, as the home's card offers it, from the same words
+  // What can be done about a start that failed, from the words of its failure
   const failed = status === 'failed' && w ? failureOf(w, failure) : null
   const remedies = useRemedies(w ?? NO_WORKSPACE, failure, failed ?? NO_FAILURE, machines, now, allowed.retry && failed !== null)
   const slug = w?.face?.slug
@@ -556,17 +555,6 @@ function Forming(p: FormingProps) {
   }, [count])
 
   const firstSaid = p.conversation.find((m) => m.first)
-  // The words typed on the home, on their way here from its start box, land on the first of these
-  const you = useRef<HTMLParagraphElement>(null)
-  const [landing, setLanding] = useState(() => carrying(w.key))
-  /** The first words came from the home's box, and so do not come in again as words drawn here do. */
-  const [carried] = useState(() => carrying(w.key))
-  const firstId = firstSaid?.id
-  useLayoutEffect(() => {
-    if (!landing) return
-    if (!carrying(w.key)) setLanding(false)
-    else if (firstId && you.current) landCarry(w.key, you.current, () => setLanding(false))
-  }, [landing, firstId, w.key])
   const rest = p.conversation.filter((m) => !m.first)
   // The lines before the one it is on now: the one it is on is said large, and once only
   const before = w.doing ? p.doings.filter((d) => d.at < (w.doing?.at ?? 0)) : p.doings
@@ -595,8 +583,8 @@ function Forming(p: FormingProps) {
       <div className="ws-convo" ref={scroller}>
         <div className="ws-convo-in">
           {firstSaid && (
-            <div className={`ws-you-said${carried ? ' is-carried' : ''}${landing ? ' is-landing' : ''}`}>
-              <p ref={you}>{firstSaid.text}</p>
+            <div className="ws-you-said">
+              <p>{firstSaid.text}</p>
               <FilesSent files={firstSaid.files} />
               <small>
                 You, {timeOf(firstSaid.at)}
@@ -842,7 +830,7 @@ function Corner(p: FormingProps) {
   )
 }
 
-/** Why the start failed, in the same words as the home's card, with the command that shows the rest in a terminal, and what can be done. */
+/** Why the start failed, in It's own words, with the command that shows the rest in a terminal, and what can be done. */
 function FailCard(p: FormingProps) {
   const { w } = p
   const words = p.failed

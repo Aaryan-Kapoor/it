@@ -1,9 +1,10 @@
 // The start box in a stand-in browser with a stand-in backend: Enter starts with the choices as
 // they stand and goes to the workspace at once, Shift and Enter is a new line, Tab takes the
-// example, the up arrow brings back what was asked, a picker is worked with the keyboard and never
-// takes what cannot be started, a refusal is said in the box, files go with a start in the
-// backend's five steps under one start id, a file that cannot go is said at once, the box opens
-// filled in from a failed start, and a start for another screen stays on the home.
+// example, the one picker is worked with the keyboard and never takes what cannot be started, a
+// model and an effort are offered only where the machine offers them and are remembered for each
+// app, a mode only for the apps It gives one, a refusal is said under the box, files go with a
+// start in the backend's five steps under one start id, a file that cannot go is said at once, and
+// the box opens filled in from a failed start.
 import { getFunctionName } from 'convex/server'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -22,7 +23,7 @@ vi.mock('convex/react', () => ({
   useMutation: (fn: unknown) => (args: Record<string, unknown>) => call(fn, args),
   useQuery: () => undefined,
 }))
-/** What the stand-in backend says it takes: files with a start, and the screen a start opens on. */
+/** What the stand-in backend says it takes: files with a start. */
 let takes = true
 const went: string[] = []
 vi.mock('./lib', async (original) => ({
@@ -44,23 +45,34 @@ const machine = {
     { id: 'claude-code', version: '2.1.4', addon: 'connected' },
     { id: 'codex', version: '0.167.0', addon: 'connected' },
     { id: 'pi', version: '0.31', addon: 'too_old', detail: 'Pi 0.31 is too old for It.' },
+    { id: 'hermes', version: '0.24.0', addon: 'connected' },
   ],
-  wanted: ['claude-code', 'codex', 'pi'],
-  starts: ['claude-code', 'codex', 'pi'],
+  wanted: ['claude-code', 'codex', 'pi', 'hermes'],
+  starts: ['claude-code', 'codex', 'pi', 'hermes'],
   folders: [{ path: '~/code/it-site', name: 'it-site', at: NOW }],
+  startModels: {
+    'claude-code': {
+      models: [
+        { id: 'opus', label: 'Claude Opus 5.5' },
+        { id: 'sonnet', label: 'Claude Sonnet 5.5' },
+      ],
+      efforts: ['low', 'high', 'max'],
+    },
+    codex: { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol' }], efforts: ['low', 'high'] },
+  },
 }
 
 let root: Root
 let host: HTMLElement
-async function shown(machines: unknown[] = [machine], screens?: unknown[]) {
+async function shown(machines: unknown[] = [machine], first = false) {
   const { StartBox } = await import('./startbox')
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
-  await act(async () => root.render(createElement(StartBox, { machines: machines as never, now: Date.now(), firstVisit: false, screens: screens as never })))
+  await act(async () => root.render(createElement(StartBox, { machines: machines as never, now: Date.now(), first })))
 }
 /** Files dropped onto the box, as a browser gives them. */
 async function drop(files: File[]) {
-  const box = host.querySelector('.h-start') as HTMLElement
+  const box = host.querySelector('.hm-composer') as HTMLElement
   const dataTransfer = { types: ['Files'], files, items: files.map(() => ({ webkitGetAsEntry: () => ({ isDirectory: false }) })), dropEffect: 'none' }
   await act(async () => {
     for (const type of ['dragenter', 'dragover', 'drop']) {
@@ -91,6 +103,22 @@ async function key(on: Element, k: string, more: KeyboardEventInit = {}) {
   })
 }
 const starts = () => asked.filter((a) => a.name === 'workspaces:start')
+const chip = (name: string) => host.querySelector(`[data-picker="${name}"]`) as HTMLButtonElement
+const picker = () => host.querySelector('.hm-pk') as HTMLElement | null
+const options = (group: string) =>
+  [...(picker()?.querySelectorAll(`.hm-pk-col[data-g="${group}"] [role="option"], .hm-pk-band [role="option"]`) ?? [])].filter((o) =>
+    o.id.startsWith(`hm-opt-${group}-`),
+  ) as HTMLElement[]
+const option = (group: string, text: string) => options(group).find((o) => o.textContent?.includes(text))!
+const hint = () => host.querySelector('.hm-hint') as HTMLElement | null
+async function search(text: string) {
+  const field = picker()!.querySelector('input') as HTMLInputElement
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  await act(async () => {
+    set.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
 
 beforeEach(() => {
   asked.length = 0
@@ -120,75 +148,160 @@ describe('the start box', () => {
       displayKey: 'display-key-0000000000',
     })
     expect(String(starts()[0]!.args.clientId)).toMatch(/^start-[0-9a-f]{24}$/)
+    // Default is the app's own model and effort, and is sent as nothing
     expect(starts()[0]!.args.via).toBeUndefined()
+    expect(starts()[0]!.args.model).toBeUndefined()
+    expect(starts()[0]!.args.effort).toBeUndefined()
     expect(went).toEqual(['/w/wabcdefghijklmnop'])
-    // What was asked is kept for the up arrow, and the box is empty again
-    expect(JSON.parse(localStorage.getItem('it.start.asked') ?? '[]')).toEqual(['Make me a dashboard'])
     expect(area().value).toBe('')
   })
 
-  test('Shift and Enter is a new line, and nothing is started with nothing typed', async () => {
+  test('Shift and Enter is a new line, and Start with nothing typed starts nothing and says what to do', async () => {
     await shown()
-    await key(area(), 'Enter')
+    await act(async () => (host.querySelector('.hm-start') as HTMLButtonElement).click())
+    expect(starts()).toHaveLength(0)
+    expect(hint()!.textContent).toBe('Say what you want first, or press Tab to take the example.')
     await type('two')
     await key(area(), 'Enter', { shiftKey: true })
     expect(starts()).toHaveLength(0)
-    expect(host.querySelector<HTMLButtonElement>('.h-go')!.disabled).toBe(false)
   })
 
-  test('Tab takes the example shown, and the up arrow brings back what was asked before', async () => {
-    localStorage.setItem('it.start.asked', JSON.stringify(['Translate the onboarding pages into Spanish']))
+  test('Tab takes the example in an empty box', async () => {
     await shown()
     await key(area(), 'Tab')
     expect(area().value).toBe('Make me a dashboard for this project that I can leave open')
-    await type('')
-    await key(area(), 'ArrowUp')
-    const list = host.querySelector('[role="listbox"][aria-label="What you asked before"]') as HTMLElement
-    expect(list.textContent).toContain('Translate the onboarding pages into Spanish')
-    await key(list, 'Enter')
-    expect(area().value).toBe('Translate the onboarding pages into Spanish')
   })
 
-  test('the app picker moves with the arrows, takes what can be started, and passes over what cannot', async () => {
+  test('the chips say the app with its mode, the machine and the folder, and the app chip names a model and effort only once chosen', async () => {
     await shown()
-    const token = host.querySelector('[data-picker="app"]') as HTMLButtonElement
-    await act(async () => token.click())
-    const list = host.querySelector('[role="listbox"]') as HTMLElement
-    const pi = [...list.querySelectorAll('[role="option"]')].find((o) => o.textContent?.includes('Pi'))!
+    expect(chip('app').textContent).toBe('Claude Code Auto')
+    expect(chip('machine').textContent).toBe('studio')
+    expect(chip('folder').textContent).toContain('~/code/it-site')
+    localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'opus' }, effort: { 'claude-code': 'high' } }))
+    act(() => root.unmount())
+    host.remove()
+    await shown()
+    expect(chip('app').textContent).toBe('Claude Code Opus 5.5 · High · Auto')
+  })
+
+  test('the first chip opens who starts it, and the arrows move as the eye does: down a column, across the columns, and down into the mode', async () => {
+    await shown()
+    await act(async () => chip('app').click())
+    expect(picker()!.dataset.pane).toBe('agent')
+    expect(chip('app').getAttribute('aria-expanded')).toBe('true')
+    const box = picker()!
+    // The highlight begins on what is chosen
+    expect(box.querySelector('.is-active')!.textContent).toContain('Claude Code')
+    await key(box, 'ArrowDown')
+    expect(box.querySelector('.is-active')!.textContent).toContain('Codex')
+    await key(box, 'ArrowUp')
+    await key(box, 'ArrowRight')
+    expect(box.querySelector('.is-active')!.id).toMatch(/^hm-opt-model-/)
+    await key(box, 'ArrowRight')
+    expect(box.querySelector('.is-active')!.id).toMatch(/^hm-opt-effort-/)
+    for (let n = 0; n < 4; n++) await key(box, 'ArrowDown')
+    // Down from the last effort is the mode, and along it the arrows go across
+    expect(box.querySelector('.is-active')!.id).toMatch(/^hm-opt-mode-/)
+    await key(box, 'ArrowRight')
+    await key(box, 'Enter')
+    expect(chip('app').textContent).toContain('Accept edits')
+    // Tab crosses to where it runs, and Escape closes and gives the keyboard back to the box
+    await key(box, 'Tab')
+    expect(picker()!.dataset.pane).toBe('where')
+    expect(chip('folder').getAttribute('aria-expanded')).toBe('true')
+    await key(picker()!, 'Escape')
+    expect(picker()).toBeNull()
+    expect(document.activeElement).toBe(area())
+  })
+
+  test('a model and an effort chosen go with the start, and are remembered for that app alone', async () => {
+    await shown()
+    await act(async () => chip('app').click())
+    expect(options('model').map((o) => o.textContent)).toEqual(['Default', 'Claude Opus 5.5', 'Claude Sonnet 5.5'])
+    expect(options('effort').map((o) => o.textContent)).toEqual(['Default', 'Low', 'High', 'Max'])
+    expect(picker()!.querySelector('.hm-pk-note')!.textContent).toBe('Default is whatever Claude Code is set to use on studio.')
+    await act(async () => option('model', 'Sonnet').click())
+    await act(async () => option('effort', 'Max').click())
+    expect(chip('app').textContent).toBe('Claude Code Sonnet 5.5 · Max · Auto')
+    // Codex has its own, and coming back to Claude Code brings its choice back
+    await act(async () => option('app', 'Codex').click())
+    expect(chip('app').textContent).toBe('Codex Approve for me')
+    expect(options('model').find((o) => o.getAttribute('aria-selected') === 'true')!.textContent).toBe('Default')
+    await act(async () => option('app', 'Claude Code').click())
+    expect(chip('app').textContent).toBe('Claude Code Sonnet 5.5 · Max · Auto')
+    await type('Make me a dashboard')
+    await key(area(), 'Enter')
+    expect(starts()[0]!.args).toMatchObject({ harness: 'claude-code', model: 'sonnet', effort: 'max', mode: 'auto' })
+  })
+
+  test('an app the machine offers no model for has no model or effort, and one It gives no mode has no mode either', async () => {
+    await shown()
+    await act(async () => chip('app').click())
+    await act(async () => option('app', 'Hermes Agent').click())
+    expect(options('model')).toHaveLength(0)
+    expect(options('effort')).toHaveLength(0)
+    expect(picker()!.querySelector('.hm-pk-band')).toBeNull()
+    expect(picker()!.dataset.cols).toBe('1')
+    expect(chip('app').textContent).toBe('Hermes Agent')
+    await type('Play chess with me')
+    await key(area(), 'Enter')
+    expect(starts()[0]!.args).toMatchObject({ harness: 'hermes' })
+    expect(starts()[0]!.args.mode).toBeUndefined()
+    expect(starts()[0]!.args.model).toBeUndefined()
+  })
+
+  test('an app that cannot start is dimmed with its reason, is never chosen, and says why with the one thing that puts it right', async () => {
+    await shown()
+    await act(async () => chip('app').click())
+    const pi = option('app', 'Pi')
     expect(pi.getAttribute('aria-disabled')).toBe('true')
-    expect(pi.textContent).toContain('Version too old')
-    await act(async () => (pi as HTMLElement).click())
-    expect(host.querySelector('[role="listbox"]')).not.toBeNull()
-    // Down from Claude Code is Codex, and down again comes round past Pi to Claude Code
-    await key(list, 'ArrowDown')
-    await key(list, 'Enter')
-    expect(token.textContent).toContain('Codex')
+    expect(pi.querySelector('.hm-opt-n')!.textContent).toBe('Too old')
+    await act(async () => pi.click())
+    expect(chip('app').textContent).toContain('Claude Code')
+    expect(picker()!.querySelector('.hm-pk-foot')!.textContent).toContain('Pi 0.31 is too old for It.')
+    expect(picker()!.querySelector('.hm-fix')!.textContent).toBe('Fix on Machines')
+    await act(async () => (picker()!.querySelector('.hm-fix') as HTMLButtonElement).click())
+    expect(went).toEqual(['/machines'])
+  })
+
+  test('the search looks through both halves, dims what does not match, and a path typed is offered as the folder', async () => {
+    await shown()
+    await act(async () => chip('app').click())
+    await search('dex')
+    expect(option('app', 'Codex').classList.contains('is-miss')).toBe(false)
+    expect(option('app', 'Claude Code').classList.contains('is-miss')).toBe(true)
+    await search('~/code/new-thing')
+    expect(picker()!.dataset.pane).toBe('where')
+    expect(option('folder', 'Use ~/code/new-thing').classList.contains('is-active')).toBe(true)
+    await key(picker()!, 'Enter')
+    expect(chip('folder').textContent).toContain('~/code/new-thing')
     await type('go')
     await key(area(), 'Enter')
-    expect(starts()[0]!.args).toMatchObject({ harness: 'codex', mode: 'approve-for-me' })
-    // The choice is remembered for this machine
-    expect(JSON.parse(localStorage.getItem('it.start.choices') ?? '{}').app).toEqual({ m1: 'codex' })
+    expect(starts()[0]!.args.folder).toBe('~/code/new-thing')
+    expect(JSON.parse(localStorage.getItem('it.start.choices') ?? '{}').folder).toEqual({ m1: '~/code/new-thing' })
   })
 
-  test('a folder can be typed as a path, and Escape closes a picker', async () => {
-    await shown()
-    await act(async () => (host.querySelector('[data-picker="folder"]') as HTMLButtonElement).click())
-    const field = host.querySelector('.h-pop-search input') as HTMLInputElement
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
-    await act(async () => {
-      set.call(field, '~/code/new-thing')
-      field.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    expect(host.querySelector('.h-pop')!.textContent).toContain('Use the folder ~/code/new-thing')
-    await key(field, 'Enter')
-    expect(host.querySelector('.h-pop')).toBeNull()
-    expect(host.querySelector('[data-picker="folder"]')!.textContent).toContain('new-thing')
-    await act(async () => (host.querySelector('[data-picker="mode"]') as HTMLButtonElement).click())
-    await key(host.querySelector('[role="listbox"]')!, 'Escape')
-    expect(host.querySelector('.h-pop')).toBeNull()
+  test('the folder chip opens where it runs, on the machines where the machine has used no folder yet', async () => {
+    await shown([{ ...machine, folders: [] }])
+    await act(async () => chip('folder').click())
+    expect(picker()!.dataset.pane).toBe('where')
+    expect(picker()!.querySelector('.is-active')!.id).toMatch(/^hm-opt-machine-/)
+    expect(picker()!.querySelector('.hm-pk-col[data-g="folder"]')!.textContent).toContain('No folder has been used there yet.')
   })
 
-  test('a refusal is said in the box, and the start is not taken for done', async () => {
+  test('another machine shows its own folders, and keeps the app where it can start there', async () => {
+    const tower = { ...machine, id: 'm2', name: 'tower', runsIt: false, system: 'linux', folders: [{ path: '/srv/billing', name: 'billing', at: NOW }] }
+    await shown([machine, tower])
+    await act(async () => chip('machine').click())
+    expect(options('machine').map((o) => o.textContent)).toEqual(['studioIt runs here', 'towerLinux'])
+    await act(async () => option('app', 'Codex')?.click?.())
+    await act(async () => option('machine', 'tower').click())
+    expect(chip('machine').textContent).toBe('tower')
+    expect(chip('folder').textContent).toContain('/srv/billing')
+    expect(options('folder').map((o) => o.textContent)).toEqual(['/srv/billing'])
+  })
+
+  test('a refusal is said under the box, and the start is not taken for done', async () => {
     const { ConvexError } = await import('convex/values')
     answer = async () => {
       throw new ConvexError({ code: 'unavailable', message: 'That machine is off.', off: true })
@@ -201,16 +314,15 @@ describe('the start box', () => {
     expect(area().value).toBe('Make me a dashboard')
   })
 
-  test('a machine that is offline is said so, with another to use, and nothing can be started on it', async () => {
+  test('a machine that is offline is said so, with another to use, and nothing is started on it', async () => {
     localStorage.setItem('it.start.choices', JSON.stringify({ machine: 'm2' }))
     await shown([machine, { ...machine, id: 'm2', name: 'travel laptop', lastSeenAt: NOW - 2 * 3_600_000 }])
     await type('Make me a dashboard')
-    expect(host.querySelector<HTMLButtonElement>('.h-go')!.disabled).toBe(true)
-    const note = host.querySelector('.h-start-note') as HTMLElement
-    expect(note.textContent).toContain('travel laptop is offline, seen 2 h ago')
-    await act(async () => note.querySelector('button')!.click())
-    expect(host.querySelector('.h-start-note')).toBeNull()
-    expect(host.querySelector('[data-picker="machine"]')!.textContent).toContain('studio')
+    expect(hint()!.textContent).toContain('travel laptop is offline, seen 2 h ago')
+    await key(area(), 'Enter')
+    expect(starts()).toHaveLength(0)
+    await act(async () => (host.querySelector('.hm-hint button') as HTMLButtonElement).click())
+    expect(chip('machine').textContent).toBe('studio')
   })
 
   test('two files go with a start in five steps, all under the start’s one id, and only then is it opened', async () => {
@@ -233,7 +345,6 @@ describe('the start box', () => {
       await shown()
       await drop([new File(['sketch'], 'hero-sketch.png', { type: 'image/png' }), new File(['# home'], 'home.md', { type: 'text/markdown' })])
       expect([...host.querySelectorAll('.att-chip .att-name')].map((n) => n.textContent)).toEqual(['hero-sketch.png', 'home.md'])
-      expect(host.querySelector('.att-chip small')!.textContent).toBe('Picture · 0 KB')
       await type('Lay out three looks, using the sketch for the first')
       await key(area(), 'Enter')
       await settle()
@@ -275,10 +386,10 @@ describe('the start box', () => {
     await shown()
     await drop([sized('film.mov', 3 * 1024 ** 3, 'video/quicktime')])
     expect(host.querySelector('.att-chip')).toBeNull()
-    expect(host.querySelector('.h-start-note')!.textContent).toContain('“film.mov” is 3 GB, and a file that goes with a message is at most 1 GB.')
+    expect(hint()!.textContent).toContain('“film.mov” is 3 GB, and a file that goes with a message is at most 1 GB.')
     await drop(Array.from({ length: 11 }, (_, i) => new File(['x'], `note-${i}.txt`, { type: 'text/plain' })))
     expect(host.querySelectorAll('.att-chip')).toHaveLength(10)
-    expect(host.querySelector('.h-start-note')!.textContent).toContain('At most 10 files go with one message, so one was left out.')
+    expect(hint()!.textContent).toContain('At most 10 files go with one message, so one was left out.')
     // Taken off, one makes room
     await act(async () => (host.querySelector('.att-x') as HTMLButtonElement).click())
     expect(host.querySelectorAll('.att-chip')).toHaveLength(9)
@@ -307,71 +418,72 @@ describe('the start box', () => {
     )
     await settle()
     expect(area().value).toBe('Lay out three looks')
-    expect(host.querySelector('[data-picker="machine"]')!.textContent).toContain('tower')
-    expect(host.querySelector('[data-picker="app"]')!.textContent).toContain('Codex')
-    expect(host.querySelector('[data-picker="folder"]')!.getAttribute('aria-expanded')).toBe('true')
-    expect(host.querySelector('.h-start-note')!.textContent).toContain('cannot be sent again')
+    expect(chip('machine').textContent).toBe('tower')
+    expect(chip('app').textContent).toContain('Codex')
+    expect(chip('folder').getAttribute('aria-expanded')).toBe('true')
     expect(starts()).toHaveLength(0)
+    await key(picker()!, 'Escape')
+    expect(hint()!.textContent).toContain('cannot be sent again')
     // Taken once: the history no longer holds it
     expect(history.state).toBeNull()
   })
 
-  test('a start for another screen asks it to open there, and stays on the home', async () => {
-    const screens = [
-      {
-        id: 'd-here',
-        name: 'This one',
-        here: true,
-        paired: true,
-        kind: null,
-        viewport: null,
-        lastSeenAt: NOW,
-        awakeUntil: NOW + 60_000,
-        shows: null,
-        lockedTo: null,
-      },
-      {
-        id: 'd-tv',
-        name: 'Living room TV',
-        here: false,
-        paired: true,
-        kind: 'tv',
-        viewport: null,
-        lastSeenAt: NOW,
-        awakeUntil: NOW + 60_000,
-        shows: null,
-        lockedTo: null,
-      },
-      {
-        id: 'd-pad',
-        name: 'Kitchen iPad',
-        here: false,
-        paired: true,
-        kind: 'tablet',
-        viewport: null,
-        lastSeenAt: NOW,
-        awakeUntil: NOW + 60_000,
-        shows: null,
-        lockedTo: { slug: 'dinners', title: 'This week’s dinners', workspace: null },
-      },
-    ]
-    await shown([machine], screens)
-    const token = host.querySelector('[data-picker="where"]') as HTMLButtonElement
-    expect(token.textContent).toContain('this screen')
-    await act(async () => token.click())
-    const list = host.querySelector('[role="listbox"]') as HTMLElement
-    const pad = [...list.querySelectorAll('[role="option"]')].find((o) => o.textContent?.includes('Kitchen iPad'))!
-    expect(pad.getAttribute('aria-disabled')).toBe('true')
-    expect(pad.textContent).toContain('Locked to This week’s dinners')
-    await act(async () => ([...list.querySelectorAll('[role="option"]')].find((o) => o.textContent?.includes('Living room TV')) as HTMLElement).click())
-    expect(token.textContent).toContain('Living room TV')
+  test('words handed to the box are put in it, and nothing is started by them', async () => {
+    const { handToBox } = await import('./startbox')
+    await shown()
+    await act(async () => handToBox('Plan four raised beds'))
+    await settle()
+    expect(area().value).toBe('Plan four raised beds')
+    expect(starts()).toHaveLength(0)
+  })
+
+  test('a first visit says what pressing Start does, and a thing to ask is put in the box with a press', async () => {
+    await shown([machine], true)
+    expect(host.querySelector('.hm-first p')!.textContent).toBe('It starts Claude Code on studio. The page it builds opens here, and on any screen you pair.')
+    await act(async () => (host.querySelector('.hm-try') as HTMLButtonElement).click())
+    expect(area().value).toBe('Open a whiteboard so I can sketch what I mean')
+    expect(starts()).toHaveLength(0)
+  })
+
+  test('a first visit with no app connected offers to connect what was found', async () => {
+    const bare = {
+      ...machine,
+      wanted: [],
+      harnesses: [
+        { id: 'claude-code', addon: 'not_connected' },
+        { id: 'codex', addon: 'not_connected' },
+      ],
+    }
+    await shown([bare], true)
+    expect(host.querySelector('.hm-first p')!.textContent).toContain('Claude Code and Codex are on studio, and not connected to It.')
+    await act(async () => (host.querySelector('.hm-first-act button') as HTMLButtonElement).click())
+    await settle()
+    expect(asked.filter((a) => a.name === 'machines:toggle').map((a) => a.args)).toEqual([
+      { machineId: 'm1', harness: 'claude-code', on: true },
+      { machineId: 'm1', harness: 'codex', on: true },
+    ])
+  })
+
+  test('a start that finishes while the person writes the next clears only what it sent', async () => {
+    let made!: () => void
+    answer = async (name) =>
+      name === 'workspaces:start'
+        ? new Promise((ok) => {
+            made = () => ok({ key: 'wabcdefghijklmnop' })
+          })
+        : undefined
+    await shown()
     await type('Show the Q4 numbers')
     await key(area(), 'Enter')
+    // While it is on its way, the person writes the next and adds a file to it
+    await type('And then the November detail')
+    await drop([new File(['x'], 'november.csv', { type: 'text/csv' })])
+    await act(async () => made())
     await settle()
-    expect(starts()[0]!.args.showOn).toBe('d-tv')
-    expect(went).toEqual([])
-    expect(area().value).toBe('')
-    expect(JSON.parse(localStorage.getItem('it.start.choices') ?? '{}').where).toBe('d-tv')
+    expect(starts()).toHaveLength(1)
+    expect(went).toEqual(['/w/wabcdefghijklmnop'])
+    expect(area().value).toBe('And then the November detail')
+    expect([...host.querySelectorAll('.att-chip .att-name')].map((n) => n.textContent)).toEqual(['november.csv'])
   })
 
   test('a start whose upload is cut off waits for the connection and goes on from where it stopped, under the same start id', async () => {
@@ -407,54 +519,6 @@ describe('the start box', () => {
     } finally {
       vi.unstubAllGlobals()
     }
-  })
-
-  test('a start for another screen that finishes while the person edits clears only what it sent', async () => {
-    let made!: () => void
-    answer = async (name) =>
-      name === 'workspaces:start'
-        ? new Promise((ok) => {
-            made = () => ok({ key: 'wabcdefghijklmnop' })
-          })
-        : undefined
-    const screens = [
-      {
-        id: 'd-here',
-        name: 'This one',
-        here: true,
-        paired: true,
-        kind: null,
-        viewport: null,
-        lastSeenAt: NOW,
-        awakeUntil: NOW + 60_000,
-        shows: null,
-        lockedTo: null,
-      },
-      {
-        id: 'd-tv',
-        name: 'Living room TV',
-        here: false,
-        paired: true,
-        kind: 'tv',
-        viewport: null,
-        lastSeenAt: NOW,
-        awakeUntil: NOW + 60_000,
-        shows: null,
-        lockedTo: null,
-      },
-    ]
-    localStorage.setItem('it.start.choices', JSON.stringify({ where: 'd-tv' }))
-    await shown([machine], screens)
-    await type('Show the Q4 numbers')
-    await key(area(), 'Enter')
-    // While it is on its way, the person writes the next and adds a file to it
-    await type('And then the November detail')
-    await drop([new File(['x'], 'november.csv', { type: 'text/csv' })])
-    await act(async () => made())
-    await settle()
-    expect(starts()).toHaveLength(1)
-    expect(area().value).toBe('And then the November detail')
-    expect([...host.querySelectorAll('.att-chip .att-name')].map((n) => n.textContent)).toEqual(['november.csv'])
   })
 
   test('two presses of Start before the first is answered send one start', async () => {

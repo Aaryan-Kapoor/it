@@ -7,7 +7,6 @@ import { ConvexError } from 'convex/values'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { appChoiceName, appName } from './appmark'
 import { admit, endingOf, kindOf } from './attach'
-import { carrying, carryStart, landCarry } from './carry'
 import { messageWorkspace, outboxBelongsTo, pendingMessages, workspaceOutbox } from './outbox'
 import { isStartFill, openStartBox, takeStartFill } from './startfill'
 import {
@@ -448,51 +447,5 @@ describe('the start box opened filled in', () => {
     expect(isStartFill({ prompt: 3 })).toBe(false)
     history.replaceState({ itStart: { prompt: 7 } }, '', '/')
     expect(takeStartFill()).toBeNull()
-  })
-})
-
-describe('the words carried from the home into the workspace', () => {
-  test('with less motion asked for, nothing is lifted and the workspace is gone to at once', async () => {
-    const was = globalThis.matchMedia
-    globalThis.matchMedia = ((q: string) => ({ matches: q.includes('reduce') })) as never
-    try {
-      const field = document.body.appendChild(document.createElement('textarea'))
-      field.getBoundingClientRect = () => ({ left: 10, top: 10, width: 600, height: 80 }) as DOMRect
-      let gone = false
-      await carryStart('wabcdefghijklmnop', field, 'Make me a dashboard').then(() => {
-        gone = true
-      })
-      expect(gone).toBe(true)
-      expect(document.querySelector('.carry')).toBeNull()
-      expect(carrying('wabcdefghijklmnop')).toBe(false)
-      field.remove()
-    } finally {
-      globalThis.matchMedia = was
-    }
-  })
-
-  test('the words are lifted out for the workspace they started, the home fades meanwhile, and a workspace with none on their way shows its own at once', async () => {
-    const field = document.body.appendChild(document.createElement('textarea'))
-    field.getBoundingClientRect = () => ({ left: 10, top: 10, width: 600, height: 80 }) as DOMRect
-    await carryStart('wabcdefghijklmnop', field, 'Make me a dashboard')
-    expect(document.querySelector('.carry')!.textContent).toBe('Make me a dashboard')
-    expect(document.documentElement.hasAttribute('data-leaving')).toBe(true)
-    expect(carrying('wabcdefghijklmnop')).toBe(true)
-    expect(carrying('wsomethingelseaaaaaa')).toBe(false)
-    // Another workspace is shown its own first words at once
-    let other = false
-    landCarry('wsomethingelseaaaaaa', field, () => {
-      other = true
-    })
-    expect(other).toBe(true)
-    // Where the browser cannot move the words, they go, and the workspace's own are shown
-    let landed = false
-    landCarry('wabcdefghijklmnop', field, () => {
-      landed = true
-    })
-    expect(landed).toBe(true)
-    expect(carrying('wabcdefghijklmnop')).toBe(false)
-    expect(document.documentElement.hasAttribute('data-leaving')).toBe(false)
-    field.remove()
   })
 })

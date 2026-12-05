@@ -1,37 +1,33 @@
 // What the home works out from what the backend gives: how each workspace stands as time passes,
-// what needs the person and in what order, the words of the headline and of each row, the rail's
-// groups for a few workspaces and for fifty, what the switcher finds, what the start box may offer
-// on each machine and where it begins, and how a refusal reads.
+// the order of the one list and how each row draws its state, the one line about an agent app in
+// trouble, what the switcher finds, what the start box may offer on each machine (its apps, models,
+// efforts and modes) and where it begins, and how a refusal reads.
 import { ALIVE, type WorkspaceFacts } from '@it/protocol'
 import { describe, expect, test } from 'vitest'
 import {
   appChoices,
-  askedBefore,
-  byDay,
-  byFolder,
-  completePath,
-  countWord,
+  clock,
+  contextOf,
   defaultMode,
-  deviceOf,
+  effortLabel,
   findIn,
-  groupingFor,
-  headline,
   type MachineRow,
   machineOnline,
   matchText,
-  modeChoices,
-  noteAsked,
-  railLine,
-  railMatches,
+  modelShort,
+  modelsOffered,
+  ordered,
   remember,
   remembered,
+  rowState,
   seeAll,
   shortAge,
   shortPath,
-  sortOut,
   standing,
   startingChoices,
   startRefusal,
+  stateSaid,
+  troubleOf,
   type WorkspaceRow,
   waitingOf,
 } from './home-data'
@@ -114,50 +110,54 @@ describe('how a workspace stands', () => {
     expect(waitingOf(ws({ ask }), 'working')).toBe('ask')
   })
 
-  test('what needs the person comes longest waiting first, and what is at work newest first', () => {
+  test('the one list puts what needs the person first, a failed start before the longest wait, then what is at work newest first, then the rest', () => {
     const a = ws({ title: 'a', asking: true, said: { text: 'a', at: NOW - 4 * MIN } })
     const b = ws({ title: 'b', asking: true, said: { text: 'b', at: NOW - 11 * MIN } })
     const failed = ws({
       title: 'failed',
       status: 'failed',
-      facts: facts({ bound: false, ended: { at: NOW - 25 * MIN, outcome: 'failed', failure: 'exited' } }),
+      facts: facts({ bound: false, ended: { at: NOW - 2 * MIN, outcome: 'failed', failure: 'exited' } }),
     })
-    const older = ws({ title: 'older', facts: facts({ turn: { since: NOW - MIN, endedAt: null } }), createdAt: NOW - 20 * MIN })
-    const newer = ws({ title: 'newer', facts: facts({ turn: { since: NOW - MIN, endedAt: null } }), createdAt: NOW - 2 * MIN })
-    const { needs, working, rest } = sortOut(seeAll([a, b, failed, older, newer, ws({ title: 'idle' })], NOW))
-    expect(needs.map((s) => s.w.title)).toEqual(['failed', 'b', 'a'])
-    expect(working.map((s) => s.w.title)).toEqual(['newer', 'older'])
-    expect(rest.map((s) => s.w.title)).toEqual(['idle'])
+    const older = ws({ title: 'older', facts: facts({ turn: { since: NOW - 20 * MIN, endedAt: null } }) })
+    const newer = ws({ title: 'newer', facts: facts({ turn: { since: NOW - 2 * MIN, endedAt: null } }) })
+    const idle = ws({ title: 'idle', updatedAt: NOW - 5 * MIN })
+    const pinned = ws({ title: 'pinned', pinned: true, updatedAt: NOW - 3 * 24 * 60 * MIN })
+    const stopped = ws({ title: 'stopped', facts: facts({ stoppedAt: NOW - MIN }), updatedAt: NOW - 60 * MIN })
+    const list = ordered(seeAll([a, idle, b, stopped, failed, older, pinned, newer], NOW))
+    expect(list.map((x) => x.s.w.title)).toEqual(['failed', 'b', 'a', 'newer', 'older', 'pinned', 'idle', 'stopped'])
+    expect(list.map((x) => x.r.rank)).toEqual([0, 0, 0, 1, 1, 2, 2, 2])
   })
 })
 
 describe('the words', () => {
-  test('the headline counts in words up to ten, and says what to do when nothing runs', () => {
-    expect(headline(4, 3, false)).toEqual({ lead: 'Four at work.', tail: 'Three need you.', tone: 'wait' })
-    expect(headline(1, 1, false).tail).toBe('One needs you.')
-    expect(headline(0, 0, false)).toEqual({ lead: 'Nothing is running.', tail: 'What should we make?', tone: 'muted' })
-    expect(headline(2, 0, false).tail).toBe('Nothing needs you.')
-    expect(headline(0, 0, true).lead).toBe('Connect an agent app, and start it from here.')
-    expect(countWord(12)).toBe('12')
+  test('each state is drawn one way, and its time counts from when it came into that state', () => {
+    const state = (w: WorkspaceRow) => rowState(seeAll([w], NOW)[0]!)
+    expect(state(ws({ status: 'failed', facts: facts({ bound: false, ended: { at: NOW - 25 * MIN, outcome: 'failed', failure: 'exited' } }) }))).toEqual({
+      tone: 'red',
+      word: 'Could not start',
+      since: NOW - 25 * MIN,
+      rank: 0,
+    })
+    expect(state(ws({ asking: true, said: { text: 'Pick one', at: NOW - 7 * MIN } }))).toMatchObject({ tone: 'amber', word: 'Needs you', since: NOW - 7 * MIN })
+    // Working says nothing in words: the dot is the sign, and its time counts the turn
+    expect(state(ws({ facts: facts({ turn: { since: NOW - 16_000, endedAt: null } }) }))).toMatchObject({ tone: 'live', word: null, since: NOW - 16_000 })
+    expect(state(ws({ facts: facts({ stoppedAt: NOW - MIN }), updatedAt: NOW - MIN }))).toMatchObject({ tone: 'off', word: 'Stopped' })
+    expect(state(ws({ updatedAt: NOW - 40 * MIN }))).toMatchObject({ tone: 'rest', word: null, since: NOW - 40 * MIN })
   })
 
-  test('a row says what its state is in one line', () => {
-    const line = (w: WorkspaceRow) => railLine(seeAll([w], NOW)[0]!)
-    expect(line(ws({ facts: facts({ turn: { since: NOW - MIN, endedAt: null } }), doing: { text: 'Reading the logs', at: NOW } }))).toEqual({
-      state: 'working',
-      text: 'Reading the logs',
-    })
-    expect(line(ws({ status: 'failed', facts: facts({ bound: false, ended: { at: NOW, outcome: 'failed', failure: 'exited' } }) }))).toEqual({
-      state: 'failed',
-      text: 'Could not start',
-    })
-    expect(line(ws({ facts: facts({ stoppedAt: NOW - MIN }) })).text).toBe('Stopped · Claude Code')
-    // Where how it runs is read, a conversation a T3 Code thread holds is named by the app in the thread and the thread
-    expect(line(ws({ via: 't3' })).text).toBe('Claude Code in T3 Code · it')
-    expect(line(ws({ facts: facts({ start: 'pending', bound: false }) })).text).toBe('Waiting for studio to start Claude Code')
+  test('every time is written the same short way, and said in full when the pointer rests on a row', () => {
+    expect([16_000, 11 * MIN, 3 * 60 * MIN, 2 * 24 * 60 * MIN].map(clock)).toEqual(['16s', '11m', '3h', '2d'])
+    expect(stateSaid(seeAll([ws({ asking: true, said: { text: 'x', at: NOW - 11 * MIN } })], NOW)[0]!, NOW)).toBe('Has waited for you 11 minutes')
+    expect(stateSaid(seeAll([ws({ facts: facts({ turn: { since: NOW - MIN, endedAt: null } }) })], NOW)[0]!, NOW)).toBe('Has worked for 1 minute')
+    expect(stateSaid(seeAll([ws({ updatedAt: NOW - 24 * 60 * MIN })], NOW)[0]!, NOW)).toBe('Finished 1 day ago')
   })
 
-  test('ages are as short as a row has room for', () => {
+  test('the label over a title is the folder, and the machine only where it is not the one It runs on', () => {
+    expect(contextOf(ws(), 'm1')).toEqual({ folder: 'it', machine: null })
+    expect(contextOf(ws({ machine: { id: 'm2', name: 'tower' } }), 'm1')).toEqual({ folder: 'it', machine: 'tower' })
+  })
+
+  test('ages are as short as a line has room for', () => {
     expect(shortAge(NOW - 30_000, NOW)).toBe('now')
     expect(shortAge(NOW - 7 * MIN, NOW)).toBe('7 min')
     expect(shortAge(NOW - 3 * 60 * MIN, NOW)).toBe('3 h')
@@ -172,9 +172,6 @@ describe('the words', () => {
     expect(startRefusal({ code: 'unavailable' }, 'Codex', 'tower')).toBe(
       'It could not be reached for long enough to finish the start. Press Start again, and it goes on from where it stopped.',
     )
-    expect(startRefusal({ code: 'conflict', locked: true }, 'Codex', 'tower', 'Living room TV')).toBe(
-      'Living room TV is locked to another page. Unlock it there, or open the workspace here.',
-    )
   })
 
   test('a refused start reads as what to do about it', () => {
@@ -184,52 +181,25 @@ describe('the words', () => {
     expect(startRefusal({ code: 'rate_limited' }, 'Codex', 'tower')).toBe('Starts came too fast. Try again in a moment.')
     expect(startRefusal({ code: 'limit', message: 'You have 500 workspaces.' }, 'Codex', 'tower')).toBe('You have 500 workspaces.')
   })
-})
 
-describe('the rail', () => {
-  test('groups by day: what was pinned, what is going on now, then today, yesterday and before', () => {
-    const groups = byDay(
-      seeAll(
-        [
-          ws({ title: 'pinned', pinned: true, asking: true }),
-          ws({ title: 'asks', asking: true }),
-          ws({ title: 'today', updatedAt: NOW - 2 * 60 * MIN }),
-          ws({ title: 'yesterday', updatedAt: NOW - 24 * 60 * MIN }),
-          ws({ title: 'before', updatedAt: NOW - 5 * 24 * 60 * MIN }),
-        ],
-        NOW,
-      ),
-      NOW,
-    )
-    expect(groups.map((g) => [g.name, g.rows.map((s) => s.w.title)])).toEqual([
-      ['Pinned', ['pinned']],
-      ['Now', ['asks']],
-      ['Today', ['today']],
-      ['Yesterday', ['yesterday']],
-      ['Earlier', ['before']],
-    ])
-  })
-
-  test('fifty workspaces are grouped by folder by default, the folders with live ones first', () => {
-    expect(groupingFor(20, null)).toBe('day')
-    expect(groupingFor(50, null)).toBe('folder')
-    // What the person chose is kept, however many there are
-    expect(groupingFor(50, 'day')).toBe('day')
-    const folders = ['it', 'it-site', 'money', 'film', 'garden']
-    const fifty = Array.from({ length: 50 }, (_, i) => ws({ folder: folders[i % 5]!, updatedAt: NOW - i * MIN }))
-    fifty[42] = ws({ folder: 'garden', facts: facts({ turn: { since: NOW - MIN, endedAt: null } }) })
-    const groups = byFolder(seeAll(fifty, NOW))
-    expect(groups.length).toBe(5)
-    expect(groups[0]).toMatchObject({ folder: 'garden', live: 1, machine: 'studio' })
-    expect(groups.reduce((sum, g) => sum + g.rows.length, 0)).toBe(50)
-    // A folder of the same name on another machine is a group of its own
-    expect(byFolder(seeAll([ws(), ws({ machine: { id: 'm2', name: 'tower' } })], NOW)).length).toBe(2)
-  })
-
-  test('the filter finds a workspace by its name, folder, app or machine', () => {
-    const w = ws({ title: 'Q4 numbers', folder: 'money', harness: 'codex', machine: { id: 'm2', name: 'tower' } })
-    expect(['q4', 'MONEY', 'codex', 'tower', ''].map((q) => railMatches(w, q))).toEqual([true, true, true, true, true])
-    expect(railMatches(w, 'chair')).toBe(false)
+  test('an agent app in trouble on a machine that is on gives the sidebar one line, and nothing is said when all is well', () => {
+    const studio = machine({
+      harnesses: [
+        { id: 'claude-code', addon: 'connected' },
+        { id: 'opencode', addon: 'needs_approval' },
+        { id: 'pi', addon: 'too_old' },
+        { id: 'hermes', addon: 'not_connected' },
+      ],
+      wanted: ['claude-code', 'opencode', 'pi'],
+    })
+    const t = troubleOf([studio], NOW)
+    expect(t?.line).toBe('OpenCode and Pi need a look')
+    expect(t?.tip).toBe('On studio, OpenCode needs your approval and Pi is too old to connect.\nOpen Machines to see to them.')
+    expect(t?.byMachine.get('m1')).toBe(2)
+    expect(troubleOf([machine()], NOW)).toBeNull()
+    // A machine that is off says nothing of its apps here: Machines says it is off
+    expect(troubleOf([{ ...studio, off: true }], NOW)).toBeNull()
+    expect(troubleOf([machine({ harnesses: [{ id: 'pi', addon: 'error' }], wanted: ['pi'] })], NOW)?.line).toBe('Pi needs a look')
   })
 })
 
@@ -314,41 +284,61 @@ describe('what the start box offers', () => {
     expect(startingChoices([], {}, NOW)).toEqual({ machine: null, app: null, folder: '', mode: null })
   })
 
-  test('modes are the app’s own, marked where It works best and where the machine has its default', () => {
+  test('the mode a start begins in is the machine’s for the app, or the app’s own default, and an app It gives no mode has none', () => {
     const m = machine({ wakeModes: [{ harness: 'codex', mode: 'ask' }] })
-    const modes = modeChoices('codex', m)
-    expect(modes.map((c) => c.id)).toEqual(['full-access', 'approve-for-me', 'ask', 'read-only'])
-    expect(modes.find((c) => c.mine)?.id).toBe('ask')
-    expect(modes.find((c) => c.recommended)?.id).toBe('full-access')
     expect(defaultMode('codex', m)).toBe('ask')
     // The conversation's own is no mode for a conversation that is new
-    expect(modeChoices('claude-code', null).some((c) => c.id === 'conversation')).toBe(false)
     expect(defaultMode('claude-code', machine({ wakeModes: [{ harness: 'claude-code', mode: 'conversation' }] }))).toBe('auto')
-    expect(modeChoices('pi', null)).toEqual([])
     expect(defaultMode('pi', null)).toBeNull()
+    expect(defaultMode('hermes', null)).toBeNull()
   })
 
-  test('a folder is said by its last part and the rest made short, and Tab completes a path from the machine’s own', () => {
+  test('a model and an effort are offered only where the machine says so for that way of starting, and Default stands for the app’s own', () => {
+    const startModels = {
+      'claude-code': { models: [{ id: 'opus', label: 'Claude Opus 5.5' }], efforts: ['low', 'xhigh', 'max'] },
+      't3:codex': { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol' }], efforts: [] },
+      pi: { models: [], efforts: [] },
+    }
+    const m = machine({ startModels })
+    expect(modelsOffered(m, 'claude-code', null)).toEqual(startModels['claude-code'])
+    expect(modelsOffered(m, 'codex', 't3')).toEqual(startModels['t3:codex'])
+    // Codex by its own command is not the same way as Codex in T3 Code
+    expect(modelsOffered(m, 'codex', null)).toBeNull()
+    // An entry that offers nothing is no choice, and neither is an app the machine names nothing for
+    expect(modelsOffered(m, 'pi', null)).toBeNull()
+    expect(modelsOffered(m, 'hermes', null)).toBeNull()
+    expect(modelsOffered(machine(), 'claude-code', null)).toBeNull()
+    expect(modelsOffered(null, 'claude-code', null)).toBeNull()
+    // What is not in the shape the backend gives is left out
+    expect(
+      modelsOffered(machine({ startModels: { codex: { models: [{ id: 1 }, { id: 'a', label: 'A' }], efforts: ['high', 2] } } as never }), 'codex', null),
+    ).toEqual({
+      models: [{ id: 'a', label: 'A' }],
+      efforts: ['high'],
+    })
+    expect(['low', 'xhigh', 'max', 'turbo'].map(effortLabel)).toEqual(['Low', 'Extra high', 'Max', 'Turbo'])
+    expect(modelShort('Claude Opus 5.5')).toBe('Opus 5.5')
+    expect(modelShort('GPT-6.2-Sol')).toBe('GPT-6.2-Sol')
+  })
+
+  test('a folder is said by its last part and the rest made short', () => {
     expect(shortPath('~/code/it-site')).toEqual({ name: 'it-site', rest: '~/code' })
     expect(shortPath('C:\\Users\\me\\code\\it')).toEqual({ name: 'it', rest: 'C:\\…\\code' })
     expect(shortPath('/srv')).toEqual({ name: 'srv', rest: '/' })
-    const folders = [{ path: '~/code/it' }, { path: '~/code/it-site' }, { path: '~/notes/money' }]
-    expect(completePath('~/co', folders)).toBe('~/code/it')
-    expect(completePath('~/code/it-', folders)).toBe('~/code/it-site')
-    expect(completePath('~/n', folders)).toBe('~/notes/money')
-    expect(completePath('/nowhere', folders)).toBe('/nowhere')
   })
 
-  test('this browser remembers the choices and what was asked, newest first, and a browser that keeps nothing starts afresh', () => {
+  test('this browser remembers the choices, the model and effort of each app among them, and a browser that keeps nothing starts afresh', () => {
     const kept = new Map<string, string>()
     const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) }
     remember((r) => ({ ...r, machine: 'm2' }), store)
     remember((r) => ({ ...r, mode: { codex: 'ask' } }), store)
-    expect(remembered(store)).toEqual({ machine: 'm2', mode: { codex: 'ask' } })
-    noteAsked('one', store)
-    noteAsked('two', store)
-    noteAsked('one', store)
-    expect(askedBefore(store)).toEqual(['one', 'two'])
+    remember((r) => ({ ...r, model: { 'claude-code': 'opus', 't3:codex': 'gpt-6.2-sol' }, effort: { 'claude-code': 'high' } }), store)
+    expect(remembered(store)).toEqual({
+      machine: 'm2',
+      mode: { codex: 'ask' },
+      model: { 'claude-code': 'opus', 't3:codex': 'gpt-6.2-sol' },
+      effort: { 'claude-code': 'high' },
+    })
     const refusing = {
       getItem: () => {
         throw new Error('no')
@@ -358,21 +348,6 @@ describe('what the start box offers', () => {
       },
     }
     expect(remembered(refusing)).toEqual({})
-    expect(askedBefore(refusing)).toEqual([])
-    expect(() => noteAsked('x', refusing)).not.toThrow()
-  })
-})
-
-describe('screens', () => {
-  test('are drawn as the device their window says, and as a desktop where it has never said', () => {
-    expect(deviceOf({})).toBe('desktop')
-    expect(deviceOf({ viewport: { width: 390, height: 844 } })).toBe('phone')
-    expect(deviceOf({ viewport: { width: 1024, height: 768 } })).toBe('tablet')
-    expect(deviceOf({ viewport: { width: 1920, height: 1080 } })).toBe('tv')
-    expect(deviceOf({ viewport: { width: 1440, height: 900 } })).toBe('desktop')
-    // As the backend says it, where it does
-    expect(deviceOf({ kind: 'tv', viewport: null })).toBe('tv')
-    expect(deviceOf({ kind: 'computer' })).toBe('desktop')
-    expect(deviceOf({ kind: null })).toBe('desktop')
+    expect(() => remember((r) => r, refusing)).not.toThrow()
   })
 })

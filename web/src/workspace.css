@@ -1709,15 +1709,8 @@
   }
 }
 
-/* ══ Files with what is typed, and the words carried from the home ══ */
+/* ══ Files with what is typed ══ */
 
-/* The first words wait, unseen, while the words typed on the home move onto them, and do not come in again once they have */
-.ws-you-said.is-carried {
-  animation: none;
-}
-.ws-you-said.is-landing > p {
-  visibility: hidden;
-}
 .ws-dock-in,
 .ws-p-box {
   position: relative;

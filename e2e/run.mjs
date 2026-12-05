@@ -112,6 +112,8 @@ function check(name, ok, detail = '') {
 const section = (title) => console.log(`\n${title}`)
 /** The sections the bar over the site offers, by their names alone: a count beside one, as Pages has, is no part of its name. */
 const tabsOf = (p) => p.locator('header.bar nav a').evaluateAll((links) => links.map((a) => a.firstChild?.textContent ?? '').join())
+/** The places the home leads to, at the foot of its sidebar. */
+const homeLinksOf = (p) => p.locator('.hm-nav a').evaluateAll((links) => links.map((a) => a.textContent ?? '').join())
 async function until(fn, ms = 10_000, every = 200) {
   const end = Date.now() + ms
   for (;;) {
@@ -1309,8 +1311,8 @@ try {
     'the address `it site` prints pairs the browser as the owner’s, and the code is gone from its address bar',
     (await until(() => paired(page), 20_000)) &&
       page.url() === `${APP}/` &&
-      // The home, and beside it the pages and the two sections only the owner's browser has
-      (await tabsOf(page)) === 'Home,Pages,Machines,Displays' &&
+      // The home, which leads to the pages and the two sections only the owner's browser has
+      (await until(async () => (await homeLinksOf(page)) === 'Home,Pages,Machines,Displays')) &&
       (await sessionOf(page)).role === 'owner',
     (await page.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 200),
   )
@@ -3661,7 +3663,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     displays.length >= 1 && displays.some((d) => /^(Chrome|Firefox) on /.test(d.name) && !d.named),
     JSON.stringify(displays),
   )
-  await page.goto(`${APP}/`)
+  // The bar over the site's pages asks for a name for the display; the home has no bar
+  await page.goto(`${APP}/pages`)
   await page.locator('.chip.ask', { hasText: 'Name this display' }).click()
   await page.locator('.reminders input').fill(WALL)
   await page.locator('.reminders button[type=submit]').click()
@@ -3701,7 +3704,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // of each new one, and the notification is sent then.
   const toldOfNotifications = keptToldOf(page)
   await page.goto(`${APP}/`)
-  await until(() => page.locator('header.bar').isVisible())
+  await until(() => page.locator('header.bar, .hm').first().isVisible())
   await awaited('the site that was opened was not given its notifications', () => toldOfNotifications.has('notifications:list'), 20_000, 50)
   toldOfNotifications.stop()
   const NOTE = `The deploy finished (${PRIVATE_MARK}${slug.slice(-5)})`
@@ -4117,6 +4120,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     tabs: await tabsOf(two.page),
     pinOrDelete: await two.page.locator('.card .tray').count(),
   }
+  // A screen's home is its pages, with nothing to start
+  await two.page.goto(APP)
+  offered.home =
+    (await until(() => two.page.locator('main.grid-view').isVisible())) && (await two.page.locator('.hm').count()) === 0 ? 'the pages' : 'something else'
   for (const managing of ['machines', 'displays']) {
     await two.page.goto(`${APP}/${managing}`)
     offered[managing] = (await until(() => two.page.locator('main.grid-view').isVisible()))
@@ -4129,7 +4136,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   offered.buttons = (await two.page.locator('main button').allInnerTexts()).join()
   check(
     'the site offers a screen its pages and its own settings, and nothing that manages: no machines, no other displays, no pinning or deleting, no export and no erasing',
-    offered.tabs === 'Home,Pages' &&
+    offered.tabs === 'Pages' &&
+      offered.home === 'the pages' &&
       offered.pinOrDelete === 0 &&
       offered.machines === 'the pages' &&
       offered.displays === 'the pages' &&
@@ -5929,6 +5937,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const pairedAgainFrom = Date.now()
   await pairAsOwner(page)
   nowPairedOrClosed(one)
+  // The bar over the pages names the display this browser is. It is gone to as a person goes, by
+  // the home's link and with no load of the page, since a load would name the old session again
+  await page.locator('.hm-nav a', { hasText: 'Pages' }).click()
   check(
     'a browser that signed out is paired again with a new address from `it site`, and is the display it was',
     (await sessionOf(page)).role === 'owner' &&
@@ -6095,7 +6106,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const hasToken = await until(() => page.evaluate(() => localStorage.getItem('it.signout') !== null), 20_000)
   // In another tab, as before, so that the page stays open to be tried afterwards
   const leavingTab = await one.context.newPage()
-  await leavingTab.goto(`${APP}/`)
+  await leavingTab.goto(`${APP}/pages`)
   // The tab signs out with what it knows of its own display, which it has once it shows the
   // display's name. Until then it has nothing to leave behind for the backend, and says it cannot sign out
   await awaited('the tab did not come to know its own display', () => leavingTab.locator('.reminders .chip').first().isVisible(), 20_000)
@@ -6597,16 +6608,16 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   )
   check('and the screen says that the tour is on its way', await until(() => three.page.locator('.hello-coming').isVisible(), 10_000, 300))
   // The tour's menu comes up by itself, and when the tour's pages are taken away at its end the
-  // screen goes back to the home, which now shows things to ask for and not the way in again
+  // screen goes back to the home, which now offers things to ask for and not the way in again
   await it(A, ['tour', 'show', 'menu'], touring)
   const onTourMenu = await until(() => new URL(three.page.url()).pathname === '/p/tour-menu', 20_000, 300)
   await it(A, ['tour', 'clear'], touring)
   check(
-    'when the tour’s pages are taken away at its end, the screen goes back to the home, and with nothing begun it shows things to ask for',
+    'when the tour’s pages are taken away at its end, the screen goes back to the home, and with nothing begun it offers things to ask for',
     onTourMenu === true &&
       (await until(
-        // The home, which with nothing begun shows the things It can be, each of which writes what to ask into the start box
-        async () => new URL(three.page.url()).pathname === '/' && (await three.page.locator('[aria-label="Things It can be"] button.h-thing').count()) >= 4,
+        // The home, which with nothing begun offers a few things to ask, each of which a press puts in the start box
+        async () => new URL(three.page.url()).pathname === '/' && (await three.page.locator('.hm-first button.hm-try').count()) === 3,
         30_000,
         500,
       )) &&
@@ -7297,23 +7308,24 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       await awaited('the home did not show its start box', () => asking.isVisible(), 20_000)
       await asking.fill(prompt)
       // With a file, attached in the start box itself
-      if (file) await attach(atHome.locator('.h-tool[aria-label="Attach files or pictures"]').first(), file)
-      const token = (name) => atHome.locator(`button[data-picker="${name}"]`)
+      if (file) await attach(atHome.locator('.hm-composer [aria-label="Attach files or pictures"]').first(), file)
+      // Each chip opens the one picker on its own half, where a choice is pressed
+      const chip = (name) => atHome.locator(`button[data-picker="${name}"]`)
       const choose = async (name, text) => {
-        await token(name).click()
-        await atHome.getByRole('option').filter({ hasText: text }).first().click()
+        await chip(name).click()
+        await atHome
+          .locator('.hm-pk [role="option"]')
+          .filter({ has: atHome.locator('.hm-opt-l', { hasText: text }) })
+          .first()
+          .click()
       }
       // The machine, of the several that are the owner's, Codex there, and the folder, typed as a person types a path
-      if (await token('machine').count()) await choose('machine', machineName)
-      await choose('app', 'Codex')
-      await token('folder').click()
-      await atHome.getByLabel('Find a folder, or type its path').fill(folder)
-      const offered = atHome
-        .getByRole('option')
-        .filter({ hasText: path.basename(folder) })
-        .first()
-      if (await offered.isVisible().catch(() => false)) await offered.click()
-      else await atHome.getByLabel('Find a folder, or type its path').press('Enter')
+      await choose('machine', machineName)
+      await choose('app', /^Codex$/)
+      await chip('folder').click()
+      // What is typed as a path is offered as the folder, or finds the folder of that path the machine has used, and Enter takes it
+      await atHome.getByLabel('Search, or type a folder’s path').fill(folder)
+      await atHome.getByLabel('Search, or type a folder’s path').press('Enter')
       await atHome.getByRole('button', { name: /^Start/ }).click()
       await until(() => /\/w\/w[a-z0-9]+$/.test(atHome.url()), 20_000, 200)
       return /\/w\/(w[a-z0-9]+)$/.exec(atHome.url())?.[1]
