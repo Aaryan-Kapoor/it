@@ -15,6 +15,7 @@ import {
   NOUN,
   placeCursor,
   QUEUES,
+  START,
   WAKE_BACK_MS,
   WAKE_MOST,
   WAKES,
@@ -28,6 +29,11 @@ import { destination, dropStopped, madeOf, noLongerWaiting, stoppedSince } from 
 import { artifactBySlug, requireMachine } from './lib/authz'
 import { fail } from './lib/errors'
 import { log } from './lib/log'
+import { keyOfPage, UNBOUND } from './lib/workspace'
+
+/** How many workspaces one asking for the inbox looks at. */
+const WORKSPACES_AT_ONCE = 8
+
 import { session } from './schema'
 import { revisionNow } from './state'
 
@@ -58,7 +64,9 @@ async function asClicks(ctx: QueryCtx, rows: Doc<'actions'>[]) {
       // When the person made it, which for a click that waited in a browser is before It received it
       at: madeOf(x),
       attended: x.attended ?? null,
-      session: x.harness && x.sessionId ? { harness: x.harness, id: x.sessionId } : null,
+      session: x.harness && x.sessionId && x.harness !== UNBOUND ? { harness: x.harness, id: x.sessionId } : null,
+      // A workspace's start, or what the person typed to it, by the workspace's id: done in It and not on a page
+      ...(keyOfPage(a) !== null ? { workspace: keyOfPage(a)! } : {}),
       version: x.contentVersion,
       ...(x.baseStateRevision === undefined ? {} : { stateRevision: x.baseStateRevision }),
       // Only when it is another version, or another revision: what the person acted on has changed since
@@ -330,8 +338,16 @@ export const inboxPage = query({
      * one refuses it.
      */
     held: v.optional(v.array(v.object({ harness: v.string(), id: v.string(), since: v.number() }))),
+    /**
+     * Asked by a connector that starts workspaces, where the backend names `TAKES.workspaces`:
+     * the starts this machine is to make, and what the person typed to a workspace begun here,
+     * whether or not its conversation is open and whether or not Auto-wake is on, since the
+     * person is typing to it in It. `after` is the id of the last workspace the previous asking
+     * came to, or empty to begin at the first, and the answer says where this one ended.
+     */
+    workspaces: v.optional(v.object({ after: v.string() })),
   },
-  handler: async (ctx, { listening, queues, after, held }) => {
+  handler: async (ctx, { listening, queues, after, held, workspaces }) => {
     const { user, machine } = await requireMachine(ctx)
     let left = READ_MOST
     const bytes = new TextEncoder()
@@ -343,6 +359,40 @@ export const inboxPage = query({
     const here = new Set(listening.map((s) => `${s.harness}:${s.id}`))
     const named = [...listening, ...(held ?? []).filter((s) => !here.has(`${s.harness}:${s.id}`))]
     const rows = await listeningRows(ctx, user, machine, named, read)
+    // A few workspaces at each asking, and the next few at the next, each with as much as one
+    // reopening carries. A start goes by itself, before anything typed to its workspace. What
+    // was typed before It knew the workspace's conversation waits for that, and is not offered.
+    let workspacesAfter = ''
+    if (workspaces) {
+      let cursor = workspaces.after
+      for (let n = 0; n < WORKSPACES_AT_ONCE; n++) {
+        if (rows.length + WAKE_MOST > 150 || left < 2 * (WAKE_MOST + 1) * CLICK_MOST) break
+        const head = await ctx.db
+          .query('actions')
+          .withIndex('by_machine_workspace', (q) =>
+            q
+              .eq('machineId', machine._id)
+              .eq('delivery', 'pending')
+              .gt('workspaceId', cursor as Id<'workspaces'>),
+          )
+          .first()
+        if (!head?.workspaceId) {
+          cursor = ''
+          break
+        }
+        read([head])
+        cursor = head.workspaceId
+        const its = read(
+          await ctx.db
+            .query('actions')
+            .withIndex('by_machine_workspace', (q) => q.eq('machineId', machine._id).eq('delivery', 'pending').eq('workspaceId', head.workspaceId))
+            .take(WAKE_MOST),
+        )
+        if (its[0]?.name === START) rows.push(its[0])
+        else rows.push(...its.filter((x) => x.harness !== UNBOUND && x.name !== START))
+      }
+      workspacesAfter = cursor
+    }
     const next: { harness: string; id: string }[] = []
     const asked = [...new Set(queues ?? [])].filter((h) => ([...QUEUES, ...WAKES] as readonly string[]).includes(h)).slice(0, 8)
     for (const [nth, harness] of asked.entries()) {
@@ -420,6 +470,7 @@ export const inboxPage = query({
         rows.filter((x) => !seen.has(x._id) && seen.add(x._id)),
       ),
       after: next,
+      ...(workspaces ? { workspaces: { after: workspacesAfter } } : {}),
     }
   },
 })

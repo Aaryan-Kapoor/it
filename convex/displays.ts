@@ -25,6 +25,7 @@ import { fail } from './lib/errors'
 import { quota, rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { mint } from './lib/signing'
+import { opened } from './lib/workspace'
 import { linkNow } from './network'
 import { session } from './schema'
 import { endSession, signOutDisplay } from './sessions'
@@ -736,6 +737,9 @@ export const show = mutation({
     // A page changes owner only if at least one requested display can show it. All display
     // changes and ownership changes commit together, including the rate-limit checks.
     const took = mine && aimed.to.length ? (await takePage(ctx, artifact, machine, mine, agent)).took : false
+    // Opened by the conversation that has it, which may be one a workspace runs in: the workspace shows it from now on
+    const now = mine ? await ctx.db.get(artifact._id) : null
+    if (now && mine && now.machineId === machine._id && now.session?.harness === mine.harness && now.session.id === mine.id) await opened(ctx, now)
     // The page's address, as a publish gives it: the site's on this computer, and the link at
     // the place the owner chose for links where It can be reached there. An agent gives it to the
     // person where no display brought the page up, or where it went to one they may not be at

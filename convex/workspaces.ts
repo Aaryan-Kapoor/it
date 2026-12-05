@@ -1,0 +1,794 @@
+// Workspaces: an agent the person starts from It's site, in the agent app they chose, on one of
+// their machines, and the pages that agent makes.
+//
+// What a workspace is sent travels as actions, through the delivery every click takes (inbox,
+// claim, lease, hand-over, stop, Auto-wake), and nothing of delivery is written again here. The
+// actions hang on a record of the workspace's own (`page`), which is an artifact that is never
+// published and that nothing which finds a page by its id or slug finds (`ownArtifact`,
+// `artifactBySlug`). That record is addressed as any page is: to the workspace's machine, and to
+// its conversation once It knows it. Until then it is addressed to `UNBOUND`, which is no agent
+// app's, so that what is typed to the workspace waits for the conversation. Binding addresses it
+// to the conversation, as a page that changes hands is, and what waits there goes with it.
+//
+// Only the owner's own browsers start a workspace, type to it, stop it, rename it and archive
+// it. Any paired browser may list and look, so that a screen can show one. A machine binds the
+// conversation and speaks for its agent, and only for a workspace begun on that machine.
+import {
+  ALIVE,
+  HARNESSES,
+  LIMITS,
+  MESSAGE,
+  QUOTA,
+  START,
+  START_FAILURES,
+  type StartFailure,
+  type StartPayload,
+  startHow,
+  startModeOf,
+  startModes,
+  startRoute,
+  type WorkspaceFacts,
+  workspaceStatus,
+} from '@it/protocol'
+import { v } from 'convex/values'
+import { internal } from './_generated/api'
+import type { Doc, Id } from './_generated/dataModel'
+import { internalMutation, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
+import { dropStopped, madeAt, madeOf, noLongerWaiting, record, replayAllowed, stoppedSince } from './actions'
+import { STOPS_KEPT, stopConversation } from './artifacts'
+import { findDisplay, ownMachine, requireBrowser, requireMachine, requireOwner } from './lib/authz'
+import { fail } from './lib/errors'
+import { forgetCounts, rateLimit } from './lib/limits'
+import { log } from './lib/log'
+import { bump } from './lib/tally'
+import { pageSlugOf, UNBOUND, workspaceOf } from './lib/workspace'
+import { RUNS_MOST } from './machines'
+import { session } from './schema'
+import { turnOf } from './turns'
+
+/** The letters a workspace's id is made of: 32 of them, so that each of its twenty is five random bits. */
+const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567'
+const newKey = () => `w${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => ALPHABET[b & 31]).join('')}`
+/** The id the site gives a start, as an action's id is. */
+const CLIENT_ID = /^[A-Za-z0-9_.:-]{8,128}$/
+/** Whether text holds a line's end, or anything else that is not to be seen. */
+const unseen = (text: string): boolean => [...text].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+/** A conversation's id, as an agent app gives it: as long as a page's conversation may be, with no space and nothing unseen in it. */
+const isConversation = (id: string): boolean => id.length >= 1 && id.length <= 200 && !/\s/.test(id) && !unseen(id)
+/** How many of a workspace's own actions are said with it, the newest. */
+const ACTIONS_SHOWN = 30
+/** How many of a workspace's messages, or of what waits on its record, one step removes. */
+const BATCH = 100
+
+const nameOfFolder = (path: string): string =>
+  path
+    .replace(/[\\/]+$/, '')
+    .split(/[\\/]/)
+    .pop() || path
+/** The name a workspace has until it is given one: the first line of what the person asked, cut short. */
+function titleOf(prompt: string): string {
+  const line = (prompt.split('\n').find((l) => l.trim()) ?? '').replace(/\s+/g, ' ').trim()
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line
+}
+
+async function byKey(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<Doc<'workspaces'> | null> {
+  return ctx.db
+    .query('workspaces')
+    .withIndex('by_user_key', (q) => q.eq('userId', userId).eq('key', key))
+    .unique()
+}
+async function ownWorkspace(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<Doc<'workspaces'>> {
+  return (await byKey(ctx, userId, key)) ?? fail('not_found', 'No such workspace.')
+}
+async function nowOf(ctx: QueryCtx, workspaceId: Id<'workspaces'>): Promise<Doc<'workspaceNow'> | null> {
+  return ctx.db
+    .query('workspaceNow')
+    .withIndex('by_workspace', (q) => q.eq('workspaceId', workspaceId))
+    .unique()
+}
+/** Whether a machine is there to take a start now: it has a connector, which has not said it is stopping and has been heard from lately. */
+const isOn = (m: Doc<'machines'>) => !m.revoked && m.connectorVersion !== undefined && m.offAt === undefined && Date.now() - m.lastSeenAt < ALIVE.onlineMs
+
+/** The conversation a workspace's runs are noted under on its machine: its own, or its id until It knows that. */
+const noted = (ws: Doc<'workspaces'>) => ({ harness: ws.harness, sessionId: ws.conversation ?? ws.key })
+
+/** What a workspace's status is worked out from (`workspaceStatus`). */
+async function factsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null): Promise<WorkspaceFacts> {
+  const start = ws.start ? await ctx.db.get(ws.start) : null
+  const at = noted(ws)
+  const run = machine && !machine.revoked ? (machine.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
+  const turn = ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }) : null
+  return {
+    start: start ? start.delivery : null,
+    startStopped: start?.route === 'stopped',
+    bound: ws.conversation !== undefined,
+    via: ws.via ?? null,
+    run: run ? { since: run.since, stopping: run.stop === true } : null,
+    turn,
+    ended: ws.ended
+      ? {
+          at: ws.ended.at,
+          outcome: ws.ended.outcome,
+          failure: ws.ended.failure
+            ? (START_FAILURES as readonly string[]).includes(ws.ended.failure)
+              ? (ws.ended.failure as StartFailure)
+              : 'unknown'
+            : null,
+        }
+      : null,
+    stoppedAt: ws.stoppedAt ?? null,
+    machine: {
+      seenAt: machine && machine.connectorVersion !== undefined ? machine.lastSeenAt : null,
+      off: machine?.offAt !== undefined,
+      revoked: !machine || machine.revoked,
+    },
+  }
+}
+
+/** The page a workspace shows, where its conversation has opened one and still has it. */
+async function faceOf(ctx: QueryCtx, ws: Doc<'workspaces'>): Promise<Doc<'artifacts'> | null> {
+  const face = ws.face ? await ctx.db.get(ws.face) : null
+  if (!face || face.currentVersion === undefined || face.machineId !== ws.machineId) return null
+  return face.session?.harness === ws.harness && face.session.id === ws.conversation ? face : null
+}
+
+/** A workspace as the home lists it, and as the top of its own view says it. */
+async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null) {
+  const facts = await factsOf(ctx, ws, machine)
+  const { status, failure, stopping } = workspaceStatus(facts, Date.now())
+  const now = await nowOf(ctx, ws._id)
+  const face = await faceOf(ctx, ws)
+  // Its agent's turn to have been answered: it has said something, or opened a page, since the
+  // person last typed to it, and is at work no longer
+  const answered = Math.max(now?.said?.at ?? 0, face?.updatedAt ?? 0)
+  return {
+    key: ws.key,
+    title: ws.title,
+    harness: ws.harness,
+    via: ws.via ?? null,
+    machine: { id: ws.machineId, name: machine?.name ?? null },
+    folder: nameOfFolder(ws.folder),
+    status,
+    failure,
+    stopping,
+    facts,
+    said: now?.said ?? null,
+    doing: now?.doing ?? null,
+    asking: status === 'idle' && answered > (now?.heardAt ?? ws.createdAt),
+    face: face ? { slug: face.slug, title: face.title, version: face.currentVersion! } : null,
+    createdAt: ws.createdAt,
+    updatedAt: Math.max(ws.updatedAt, now?.said?.at ?? 0, now?.doing?.at ?? 0),
+    archivedAt: ws.archivedAt ?? null,
+  }
+}
+
+/** Notes one of a workspace's messages, and lets go of the oldest past what is kept. */
+async function addMessage(ctx: MutationCtx, ws: Doc<'workspaces'>, who: 'person' | 'agent', text: string, actionId?: Id<'actions'>) {
+  const at = Date.now()
+  await ctx.db.insert('workspaceMessages', { userId: ws.userId, workspaceId: ws._id, who, text, at, ...(actionId ? { actionId } : {}) })
+  const now = await nowOf(ctx, ws._id)
+  const count = (now?.messages ?? 0) + 1
+  const over = Math.max(0, count - LIMITS.workspaceMessages)
+  if (over) {
+    const oldest = await ctx.db
+      .query('workspaceMessages')
+      .withIndex('by_workspace', (q) => q.eq('workspaceId', ws._id))
+      .take(over)
+    for (const m of oldest) await ctx.db.delete(m._id)
+  }
+  const fields = { messages: count - over, ...(who === 'person' ? { heardAt: at } : {}) }
+  if (now) await ctx.db.patch(now._id, fields)
+  else await ctx.db.insert('workspaceNow', { userId: ws.userId, workspaceId: ws._id, ...fields })
+}
+
+/**
+ * The person starts an agent from the site: on one of their machines, in one of the agent apps
+ * connected there, in a folder of that machine, in one of the app's modes or its default. The
+ * workspace is made with its own record and its start, an action addressed to that machine,
+ * which the machine's connector takes from its inbox and runs with the app's own command. The
+ * same `clientId` sent again, as after a lost answer, is the same start.
+ */
+export const start = mutation({
+  args: {
+    machineId: v.id('machines'),
+    harness: v.string(),
+    via: v.optional(v.literal('t3')),
+    folder: v.string(),
+    mode: v.optional(v.string()),
+    prompt: v.string(),
+    displayKey: v.string(),
+    clientId: v.string(),
+    expectedSession: v.optional(v.string()),
+  },
+  handler: async (ctx, args): Promise<{ key: string }> => {
+    const c = await requireOwner(ctx, args.expectedSession)
+    const userId = c.user._id
+    if (!CLIENT_ID.test(args.clientId)) fail('invalid', 'That is not a start id.')
+    const again = await ctx.db
+      .query('workspaces')
+      .withIndex('by_user_client', (q) => q.eq('userId', userId).eq('clientId', args.clientId))
+      .unique()
+    if (again) return { key: again.key }
+    const machine = await ownMachine(ctx, userId, args.machineId)
+    if (machine.revoked) fail('not_found', 'No such machine.')
+    if (!(HARNESSES as readonly string[]).includes(args.harness) || startHow(args.harness, args.via) === null)
+      fail('invalid', 'It cannot start that agent app that way.')
+    const folder = args.folder.trim()
+    if (!folder || folder.length > LIMITS.folderPath || unseen(folder))
+      fail('invalid', `A folder is a path of 1 to ${LIMITS.folderPath} characters, on one line.`)
+    const prompt = args.prompt.trim()
+    if (!prompt) fail('invalid', 'Say what you want the agent to do.')
+    if (prompt.length > LIMITS.startPrompt) fail('limit', `What you ask is at most ${LIMITS.startPrompt} characters.`)
+    const modes = startModes(args.harness)
+    if (args.mode !== undefined && !modes.some((m) => m.id === args.mode)) fail('invalid', 'That agent app has no such mode.')
+    if (!isOn(machine)) fail('unavailable', 'That machine is off. Start It there, or choose another machine.', { off: true })
+    if (machine.paused) fail('unavailable', 'That machine hands nothing to an agent for now. Update It there.', { paused: true })
+    // The app is connected there, and the machine's connector says it can start it this way
+    const connected =
+      args.via !== undefined ||
+      ((machine.wanted ?? []).includes(args.harness) &&
+        (machine.harnesses ?? []).some((h) => h.id === args.harness && (h.addon === 'connected' || h.addon === 'needs_approval')))
+    if (!connected) fail('invalid', 'That agent app is not connected to It on that machine.', { notConnected: true })
+    if (!(machine.starts ?? []).includes(startRoute(args.harness, args.via)))
+      fail('invalid', 'That machine cannot start that agent app from It. Update It there.', { cannotStart: true })
+    const payload: StartPayload = {
+      workspace: '',
+      harness: args.harness as StartPayload['harness'],
+      ...(args.via ? { via: args.via } : {}),
+      folder,
+      ...(args.mode !== undefined ? { mode: args.mode } : {}),
+      prompt,
+    }
+    // What a start carries is held to what any action may carry: a prompt of many characters that each take several bytes is refused sooner
+    if (new TextEncoder().encode(JSON.stringify({ ...payload, workspace: 'w'.repeat(33) })).length > LIMITS.actionPayloadBytes)
+      fail('limit', `What you ask is too long to send: at most ${LIMITS.actionPayloadBytes / 1024} KB.`)
+    await rateLimit(ctx, 'start', userId)
+    await makeRoom(ctx, userId)
+
+    let key = newKey()
+    while (await byKey(ctx, userId, key)) key = newKey()
+    const now = Date.now()
+    const display = await findDisplay(ctx, c, args.displayKey)
+    const page = await ctx.db.insert('artifacts', {
+      userId,
+      slug: pageSlugOf(key),
+      title: '',
+      lastVersion: 0,
+      bytes: 0,
+      createdAt: now,
+      updatedAt: now,
+      machineId: machine._id,
+      session: { harness: UNBOUND, id: key },
+      agent: args.harness,
+      tour: null,
+    })
+    const workspaceId = await ctx.db.insert('workspaces', {
+      userId,
+      key,
+      machineId: machine._id,
+      harness: args.harness,
+      ...(args.via ? { via: args.via } : {}),
+      folder,
+      ...(args.mode !== undefined ? { mode: args.mode } : {}),
+      title: titleOf(prompt),
+      page,
+      clientId: args.clientId,
+      ...(display ? { startedOn: display._id } : {}),
+      createdAt: now,
+      updatedAt: now,
+    })
+    await ctx.db.patch(page, { workspace: workspaceId })
+    const { actionId } = await record(ctx, (await ctx.db.get(page))!, {
+      ...(display ? { displayId: display._id } : {}),
+      clientActionId: args.clientId,
+      name: START,
+      payload: JSON.stringify({ ...payload, workspace: key }),
+      contentVersion: 0,
+      title: '',
+      attended: true,
+      workspace: workspaceId,
+    })
+    const ws = (await ctx.db.get(workspaceId))!
+    await ctx.db.patch(workspaceId, { start: actionId })
+    await addMessage(ctx, ws, 'person', prompt, actionId)
+    // The folder is the first the machine offers from now on, before its connector next says which it has
+    await ctx.db.patch(machine._id, {
+      folders: [{ path: folder, name: nameOfFolder(folder), at: now }, ...(machine.folders ?? []).filter((f) => f.path !== folder)].slice(
+        0,
+        LIMITS.machineFolders,
+      ),
+    })
+    log('workspace.started', { userId, workspaceId, machineId: machine._id, harness: args.harness, via: args.via ?? null, mode: args.mode ?? null })
+    return { key }
+  },
+})
+
+/**
+ * Makes room for one more workspace where the person has as many as they may: the one archived
+ * longest ago goes, with everything of its own. Where none is archived, the start is refused.
+ */
+async function makeRoom(ctx: MutationCtx, userId: Id<'users'>): Promise<void> {
+  const all = await ctx.db
+    .query('workspaces')
+    .withIndex('by_user_archived', (q) => q.eq('userId', userId))
+    .take(LIMITS.workspaces)
+  if (all.length < LIMITS.workspaces) return
+  const oldest = await ctx.db
+    .query('workspaces')
+    .withIndex('by_user_archived', (q) => q.eq('userId', userId).gt('archivedAt', 0))
+    .first()
+  if (!oldest) {
+    log('quota.reached', { what: 'workspaces', who: userId, max: LIMITS.workspaces }, 'warn')
+    fail('limit', `You have ${LIMITS.workspaces} workspaces. Archive one to make room for another.`)
+  }
+  await removeWorkspace(ctx, oldest)
+  log('workspace.removed', { userId, workspaceId: oldest._id, why: 'room' })
+}
+
+/** Removes a workspace and everything of its own: its record of actions with what hangs off it, what its agent said, and its messages, the rest of them a batch at a time. */
+async function removeWorkspace(ctx: MutationCtx, ws: Doc<'workspaces'>): Promise<void> {
+  const page = await ctx.db.get(ws.page)
+  if (page) {
+    // What waited on it stops counting against the person the moment it is gone, as with a page
+    if (page.waiting) await bump(ctx, ws.userId, { waiting: -page.waiting })
+    await ctx.db.delete(page._id)
+    // It was never published, so nothing of it is kept by the content service, and no receipt of its deletion is kept for the person
+    await ctx.scheduler.runAfter(0, internal.retention.purgeArtifact, { artifactId: page._id })
+  }
+  const now = await nowOf(ctx, ws._id)
+  if (now) await ctx.db.delete(now._id)
+  await forgetCounts(ctx, ws._id)
+  await ctx.db.delete(ws._id)
+  await ctx.scheduler.runAfter(0, internal.workspaces.forgetMessages, { workspaceId: ws._id })
+}
+
+/** The messages of a workspace that has gone, a batch at a time. */
+export const forgetMessages = internalMutation({
+  args: { workspaceId: v.id('workspaces') },
+  handler: async (ctx, { workspaceId }) => {
+    const rows = await ctx.db
+      .query('workspaceMessages')
+      .withIndex('by_workspace', (q) => q.eq('workspaceId', workspaceId))
+      .take(BATCH)
+    for (const r of rows) await ctx.db.delete(r._id)
+    if (rows.length === BATCH) await ctx.scheduler.runAfter(0, internal.workspaces.forgetMessages, { workspaceId })
+    return null
+  },
+})
+
+/** Every workspace of the person's that is not archived, the one most lately active first. */
+export const list = query({
+  args: {},
+  handler: async (ctx) => {
+    const { user } = await requireBrowser(ctx)
+    const all = await ctx.db
+      .query('workspaces')
+      .withIndex('by_user_archived', (q) => q.eq('userId', user._id).eq('archivedAt', undefined))
+      .order('desc')
+      .take(LIMITS.workspaces)
+    const machines = new Map<string, Doc<'machines'> | null>()
+    const out = []
+    for (const ws of all) {
+      if (!machines.has(ws.machineId)) machines.set(ws.machineId, await ctx.db.get(ws.machineId))
+      out.push(await summary(ctx, ws, machines.get(ws.machineId) ?? null))
+    }
+    return out.sort((a, b) => b.updatedAt - a.updatedAt)
+  },
+})
+
+/** One workspace in full: its messages, the pages of its conversation, the one it shows, and how its agent stands. Archived ones too. */
+export const get = query({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    const { user } = await requireBrowser(ctx)
+    const ws = await ownWorkspace(ctx, user._id, key)
+    const machine = await ctx.db.get(ws.machineId)
+    const messages = (
+      await ctx.db
+        .query('workspaceMessages')
+        .withIndex('by_workspace', (q) => q.eq('workspaceId', ws._id))
+        .order('desc')
+        .take(LIMITS.workspaceMessages)
+    ).reverse()
+    const pages = ws.conversation
+      ? (
+          await ctx.db
+            .query('artifacts')
+            .withIndex('by_user_conversation', (q) => q.eq('userId', user._id).eq('session.harness', ws.harness).eq('session.id', ws.conversation))
+            .take(QUOTA.artifacts)
+        )
+          .filter((a) => a.machineId === ws.machineId && a.currentVersion !== undefined && a.workspace === undefined)
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+      : []
+    const actions = await ctx.db
+      .query('actions')
+      .withIndex('by_artifact', (q) => q.eq('artifactId', ws.page))
+      .order('desc')
+      .take(ACTIONS_SHOWN)
+    const at = noted(ws)
+    const run = machine && !machine.revoked ? (machine.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
+    return {
+      ...(await summary(ctx, ws, machine)),
+      folderPath: ws.folder,
+      mode: ws.mode ?? null,
+      bound: ws.conversation !== undefined,
+      machineSeenAt: machine && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? machine.lastSeenAt : null,
+      machineGone: !machine || machine.revoked,
+      messages: messages.map((m) => ({ id: m._id, who: m.who, text: m.text, at: m.at, actionId: m.actionId ?? null })),
+      pages: pages.map((a) => ({ slug: a.slug, title: a.title, version: a.currentVersion!, updatedAt: a.updatedAt })),
+      turn: ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }) : null,
+      run: run
+        ? { since: run.since, stopping: run.stop === true, identity: JSON.stringify([ws.machineId, run.harness, run.sessionId, run.run ?? run.since]) }
+        : null,
+      // Where what was sent to the workspace has got to, newest first, in the shape `actions.forArtifact` gives for a page
+      actions: actions.map((x) => ({
+        id: x._id,
+        name: x.name,
+        at: x.createdAt,
+        madeAt: madeOf(x),
+        delivery: x.delivery,
+        route: x.route ?? null,
+        outcome: x.outcome ?? null,
+        handedAt: x.handedAt ?? null,
+        settledAt: x.settledAt ?? null,
+      })),
+      startedOn: ws.startedOn ?? null,
+      stoppedAt: ws.stoppedAt ?? null,
+    }
+  },
+})
+
+/**
+ * The person types to a workspace's agent. It is kept as one of the workspace's messages, and
+ * goes as an action (`MESSAGE`) on the workspace's own record, which is addressed to its
+ * conversation: it reaches the agent by the routes a click takes, mid-turn through its app's
+ * add-on, or by its machine reopening the conversation (see `workspaces` in `delivery.inboxPage`).
+ * Typed before It knows the conversation, it waits for that.
+ */
+export const message = mutation({
+  args: {
+    key: v.string(),
+    text: v.string(),
+    displayKey: v.string(),
+    clientActionId: v.string(),
+    replayUntil: v.optional(v.number()),
+    expectedSession: v.optional(v.string()),
+    madeAt: v.optional(v.number()),
+    madeWithin: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const c = await requireOwner(ctx, args.expectedSession)
+    const ws = await ownWorkspace(ctx, c.user._id, args.key)
+    const typed = args.text.trim()
+    if (!typed) fail('invalid', 'There is nothing to send.')
+    if (typed.length > LIMITS.messageText) fail('limit', `A message is at most ${LIMITS.messageText} characters.`)
+    const page = (await ctx.db.get(ws.page)) ?? fail('not_found', 'No such workspace.')
+    await replayAllowed(ctx, c, page._id, args.clientActionId, args.replayUntil)
+    const display = await findDisplay(ctx, c, args.displayKey)
+    const { actionId, duplicate } = await record(ctx, page, {
+      ...(display ? { displayId: display._id } : {}),
+      clientActionId: args.clientActionId,
+      name: MESSAGE,
+      payload: JSON.stringify({ text: typed }),
+      contentVersion: 0,
+      title: '',
+      attended: true,
+      typed: true,
+      madeAt: madeAt(c, args.madeAt, args.madeWithin),
+      workspace: ws._id,
+    })
+    if (!duplicate) {
+      await addMessage(ctx, ws, 'person', typed, actionId)
+      await ctx.db.patch(ws._id, { updatedAt: Date.now() })
+    }
+    return { actionId }
+  },
+})
+
+/**
+ * The person stops a workspace's agent. A start its machine has not begun is dropped, and never
+ * begins. A run It holds of the conversation is told to end, as Stop above a page does, and what
+ * was sent to the workspace up to now goes with the stop. What is typed afterwards sets it going
+ * again. Answers whether there was anything to stop.
+ */
+export const stop = mutation({
+  args: { key: v.string(), expectedSession: v.optional(v.string()) },
+  handler: async (ctx, { key, expectedSession }) => {
+    const { user } = await requireOwner(ctx, expectedSession)
+    const ws = await ownWorkspace(ctx, user._id, key)
+    await rateLimit(ctx, 'workspaceEdit', user._id)
+    const page = (await ctx.db.get(ws.page)) ?? fail('not_found', 'No such workspace.')
+    const machine = await ctx.db.get(ws.machineId)
+    const at = noted(ws)
+    const run = machine && !machine.revoked ? (machine.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
+    const turn = ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }) : null
+    const start = ws.start ? await ctx.db.get(ws.start) : null
+    const begun = !start || start.delivery === 'handed_off'
+    if (begun && !run && !(turn && turn.endedAt === null) && !page.waiting) return { stopping: false }
+    const now = Date.now()
+    if (start && !begun) await dropStopped(ctx, start)
+    await ctx.db.patch(ws._id, { stoppedAt: now, updatedAt: now })
+    await ctx.db.patch(page._id, { stoppedThrough: now })
+    let dropped = 0
+    if (machine && !machine.revoked && ws.conversation) dropped = await stopConversation(ctx, user._id, machine, page)
+    else {
+      // Its conversation is not known yet: the run noted under its id is told to end, and what was typed meanwhile goes
+      if (machine && run)
+        await ctx.db.patch(machine._id, {
+          runs: (machine.runs ?? []).map((r) => (r === run ? { ...r, stop: true } : r)),
+          stops: [
+            ...(machine.stops ?? []).filter((r) => r.harness !== at.harness || r.sessionId !== at.sessionId),
+            { ...at, at: now, ...(run.run ? { run: run.run } : {}) },
+          ].slice(-STOPS_KEPT),
+        })
+      dropped = await dropOwnWaiting(ctx, page._id, now)
+    }
+    log('workspace.stop_asked', { userId: user._id, workspaceId: ws._id, running: run !== undefined, dropped })
+    return { stopping: true }
+  },
+})
+
+/** Drops one batch of what waits on a workspace's own record from before a stop, and asks for the next. Answers how many it dropped. */
+async function dropOwnWaiting(ctx: MutationCtx, page: Id<'artifacts'>, at: number): Promise<number> {
+  let dropped = 0
+  for (const delivery of ['pending', 'leased'] as const) {
+    const rows = await ctx.db
+      .query('actions')
+      .withIndex('by_artifact_delivery', (q) => q.eq('artifactId', page).eq('delivery', delivery).lte('createdAt', at))
+      .take(BATCH - dropped)
+    for (const x of rows) await dropStopped(ctx, x)
+    dropped += rows.length
+  }
+  if (dropped === BATCH) await ctx.scheduler.runAfter(0, internal.workspaces.dropRest, { page, at })
+  return dropped
+}
+export const dropRest = internalMutation({
+  args: { page: v.id('artifacts'), at: v.number() },
+  handler: async (ctx, { page, at }) => {
+    if (await ctx.db.get(page)) await dropOwnWaiting(ctx, page, at)
+    return null
+  },
+})
+
+/** The person names a workspace. A name they gave is not replaced by one its agent gives. */
+export const rename = mutation({
+  args: { key: v.string(), title: v.string(), expectedSession: v.optional(v.string()) },
+  handler: async (ctx, { key, title, expectedSession }) => {
+    const { user } = await requireOwner(ctx, expectedSession)
+    const ws = await ownWorkspace(ctx, user._id, key)
+    const clean = title.replace(/\s+/g, ' ').trim()
+    if (!clean || clean.length > LIMITS.workspaceTitle) fail('invalid', `A workspace's name is 1 to ${LIMITS.workspaceTitle} characters.`)
+    await rateLimit(ctx, 'workspaceEdit', user._id)
+    await ctx.db.patch(ws._id, { title: clean, titledBy: 'person', updatedAt: Date.now() })
+    return null
+  },
+})
+
+/** The person puts a workspace away from the home, or brings it back. Nothing about its agent changes. */
+export const archive = mutation({
+  args: { key: v.string(), expectedSession: v.optional(v.string()) },
+  handler: async (ctx, { key, expectedSession }) => {
+    const { user } = await requireOwner(ctx, expectedSession)
+    const ws = await ownWorkspace(ctx, user._id, key)
+    await rateLimit(ctx, 'workspaceEdit', user._id)
+    if (ws.archivedAt === undefined) await ctx.db.patch(ws._id, { archivedAt: Date.now() })
+    return null
+  },
+})
+export const unarchive = mutation({
+  args: { key: v.string(), expectedSession: v.optional(v.string()) },
+  handler: async (ctx, { key, expectedSession }) => {
+    const { user } = await requireOwner(ctx, expectedSession)
+    const ws = await ownWorkspace(ctx, user._id, key)
+    await rateLimit(ctx, 'workspaceEdit', user._id)
+    if (ws.archivedAt !== undefined) await ctx.db.patch(ws._id, { archivedAt: undefined, updatedAt: Date.now() })
+    return null
+  },
+})
+
+/** A workspace begun on the calling machine, by its id, or nothing. Another machine's is nothing to it. */
+async function machineWorkspace(ctx: QueryCtx, machine: Doc<'machines'>, key: string): Promise<Doc<'workspaces'>> {
+  const ws = await byKey(ctx, machine.userId, key)
+  return ws && ws.machineId === machine._id ? ws : fail('not_found', 'No such workspace on this machine.')
+}
+
+/**
+ * The `it` command says which conversation carries a workspace's id (`IT_WORKSPACE`), as every
+ * command does that knows its conversation, and the connector does before it starts an app whose
+ * conversation's id It chooses. The workspace runs in that conversation from then on, and its own
+ * record, with whatever was typed to it meanwhile, is addressed there. Said again by the same
+ * conversation it changes nothing, and costs nothing. Refused for a workspace begun on another
+ * machine, in another app, or bound already to another conversation, and for a conversation that
+ * another workspace runs in.
+ */
+export const bind = mutation({
+  args: { key: v.string(), harness: v.string(), conversation: v.string() },
+  handler: async (ctx, { key, harness, conversation }) => {
+    const { user, machine } = await requireMachine(ctx)
+    if (!(HARNESSES as readonly string[]).includes(harness) || !isConversation(conversation)) fail('invalid', 'That is not a conversation.')
+    const ws = await byKey(ctx, user._id, key)
+    if (ws && ws.machineId === machine._id && ws.harness === harness && ws.conversation === conversation) return { bound: true, already: true }
+    await rateLimit(ctx, 'bind', machine._id)
+    const refuse = (reason: string, message: string): never => {
+      log('workspace.bind_refused', { userId: user._id, machineId: machine._id, workspaceId: ws?._id ?? null, reason }, 'warn')
+      return fail(reason === 'unknown' ? 'not_found' : 'conflict', message, { [reason]: true })
+    }
+    if (!ws) return refuse('unknown', 'No such workspace.')
+    if (ws.machineId !== machine._id) return refuse('elsewhere', 'That workspace was started on another machine.')
+    if (ws.harness !== harness) return refuse('otherApp', 'That workspace was started in another agent app.')
+    if (ws.conversation !== undefined) return refuse('bound', 'That workspace runs in another conversation.')
+    const other = await workspaceOf(ctx, machine._id, harness, conversation)
+    if (other) return refuse('taken', 'This conversation is another workspace.')
+    const now = Date.now()
+    await ctx.db.patch(ws._id, { conversation, updatedAt: now })
+    // The run noted under the workspace's id, and a stop of it, are its conversation's from now on
+    const was = { harness, sessionId: ws.key }
+    const isWas = (r: { harness: string; sessionId: string }) => r.harness === was.harness && r.sessionId === was.sessionId
+    if ((machine.runs ?? []).some(isWas) || (machine.stops ?? []).some(isWas))
+      await ctx.db.patch(machine._id, {
+        runs: (machine.runs ?? []).map((r) => (isWas(r) ? { ...r, sessionId: conversation } : r)),
+        stops: (machine.stops ?? []).map((r) => (isWas(r) ? { ...r, sessionId: conversation } : r)),
+      })
+    // Its own record is the conversation's, as a page that changes hands is, and what waits there goes with it
+    await ctx.db.patch(ws.page, { session: { harness, id: conversation }, agent: harness })
+    await ctx.scheduler.runAfter(0, internal.actions.readdress, { artifactId: ws.page })
+    log('workspace.bound', { userId: user._id, machineId: machine._id, workspaceId: ws._id, harness })
+    return { bound: true, already: false }
+  },
+})
+
+/** Which workspace a machine's agent speaks for: the one its conversation is bound to, or the one it names, begun on this machine. */
+async function spokenFor(ctx: QueryCtx, machine: Doc<'machines'>, said: { key?: string; conversation?: { harness: string; id: string } }) {
+  if (said.conversation) {
+    const ws = await workspaceOf(ctx, machine._id, said.conversation.harness, said.conversation.id)
+    if (ws && said.key !== undefined && ws.key !== said.key) fail('conflict', 'This conversation is another workspace.')
+    if (ws) return ws
+    if (said.key === undefined) fail('not_found', 'This conversation is no workspace of It.')
+  }
+  const ws = await machineWorkspace(ctx, machine, said.key ?? '')
+  // A workspace that runs in another conversation is not this one's to speak for
+  if (said.conversation && ws.conversation !== undefined) fail('not_found', 'This conversation is no workspace of It.')
+  return ws
+}
+const speaker = { key: v.optional(v.string()), conversation: v.optional(session) }
+
+/** The agent's words to the person, which the workspace shows as its latest and keeps among its messages. Empty words take its latest away and keep nothing. */
+export const say = mutation({
+  args: { ...speaker, text: v.string() },
+  handler: async (ctx, { text, ...said }) => {
+    const { machine } = await requireMachine(ctx)
+    const ws = await spokenFor(ctx, machine, said)
+    await rateLimit(ctx, 'workspaceSay', ws._id)
+    const words = text.trim()
+    if (words.length > LIMITS.workspaceSaid) fail('limit', `What is said is at most ${LIMITS.workspaceSaid} characters. Put anything longer on a page.`)
+    const now = await nowOf(ctx, ws._id)
+    const fields = { said: words ? { text: words, at: Date.now() } : undefined }
+    if (now) await ctx.db.patch(now._id, fields)
+    else await ctx.db.insert('workspaceNow', { userId: ws.userId, workspaceId: ws._id, ...fields })
+    if (words) await addMessage(ctx, ws, 'agent', words)
+    return { said: words !== '' }
+  },
+})
+
+/** The agent's line of what it is doing now. Empty words take it away. */
+export const doing = mutation({
+  args: { ...speaker, text: v.string() },
+  handler: async (ctx, { text, ...said }) => {
+    const { machine } = await requireMachine(ctx)
+    const ws = await spokenFor(ctx, machine, said)
+    await rateLimit(ctx, 'workspaceSay', ws._id)
+    const words = text.replace(/\s+/g, ' ').trim()
+    if (words.length > LIMITS.workspaceDoing) fail('limit', `What you are doing is said in at most ${LIMITS.workspaceDoing} characters.`)
+    const now = await nowOf(ctx, ws._id)
+    const fields = { doing: words ? { text: words, at: Date.now() } : undefined }
+    if (now) await ctx.db.patch(now._id, fields)
+    else await ctx.db.insert('workspaceNow', { userId: ws.userId, workspaceId: ws._id, ...fields })
+    return { doing: words !== '' }
+  },
+})
+
+/** A name the agent gives its workspace, where the person has not named it. */
+export const title = mutation({
+  args: { ...speaker, title: v.string() },
+  handler: async (ctx, { title: given, ...said }) => {
+    const { machine } = await requireMachine(ctx)
+    const ws = await spokenFor(ctx, machine, said)
+    await rateLimit(ctx, 'workspaceSay', ws._id)
+    const clean = given.replace(/\s+/g, ' ').trim()
+    if (!clean || clean.length > LIMITS.workspaceTitle) fail('invalid', `A workspace's name is 1 to ${LIMITS.workspaceTitle} characters.`)
+    if (ws.titledBy === 'person') return { titled: false }
+    await ctx.db.patch(ws._id, { title: clean, titledBy: 'agent', updatedAt: Date.now() })
+    return { titled: true }
+  },
+})
+
+/**
+ * The connector says it is beginning a workspace's start, as the run named `run`: noted among
+ * the machine's runs as a reopened conversation is, under the workspace's conversation or its id
+ * until that is known, so that Stop reaches it. Answers that it is not to begin where the person
+ * stopped the workspace first, and otherwise the mode to start it in and the conversation, where
+ * It knows it already.
+ */
+export const began = mutation({
+  args: { key: v.string(), run: v.string() },
+  handler: async (ctx, { key, run }) => {
+    const { machine } = await requireMachine(ctx)
+    const ws = await machineWorkspace(ctx, machine, key)
+    await rateLimit(ctx, 'workspaceRun', machine._id)
+    const start = ws.start ? await ctx.db.get(ws.start) : null
+    if (!start || start.route === 'stopped' || (await stoppedSince(ctx, start))) return { stopped: true, mode: null, conversation: null }
+    const now = Date.now()
+    const at = noted(ws)
+    const name = run.slice(0, 64)
+    await ctx.db.patch(machine._id, {
+      runs: [...(machine.runs ?? []).filter((r) => r.harness !== at.harness || r.sessionId !== at.sessionId), { ...at, since: now, run: name }].slice(
+        -RUNS_MOST,
+      ),
+    })
+    await ctx.db.patch(ws._id, { run: { name, since: now }, ended: undefined, updatedAt: now })
+    log('workspace.began', { workspaceId: ws._id, machineId: machine._id })
+    return { stopped: false, mode: startModeOf(ws.harness, ws.mode), conversation: ws.conversation ?? null }
+  },
+})
+
+/**
+ * The connector says how a start's run ended: well, badly with a code (`START_FAILURES`), or
+ * ended by a stop. The run is taken off the machine's, and the start's action is settled.
+ * Answers whether the person had asked for that run to stop, as `machines.runEnded` does.
+ */
+export const ended = mutation({
+  args: { key: v.string(), run: v.string(), outcome: v.union(v.literal('ok'), v.literal('failed'), v.literal('stopped')), failure: v.optional(v.string()) },
+  handler: async (ctx, { key, run, outcome, failure }) => {
+    const { machine } = await requireMachine(ctx)
+    const ws = await machineWorkspace(ctx, machine, key)
+    await rateLimit(ctx, 'workspaceRun', machine._id)
+    const name = run.slice(0, 64)
+    const its = (r: { harness: string; sessionId: string; run?: string }) =>
+      r.harness === ws.harness && (r.sessionId === ws.key || r.sessionId === ws.conversation) && r.run === name
+    const runs = machine.runs ?? []
+    const left = runs.filter((r) => !its(r))
+    const stopped = runs.some((r) => its(r) && r.stop === true) || (machine.stops ?? []).some(its)
+    if (left.length !== runs.length) await ctx.db.patch(machine._id, { runs: left })
+    // Only the ending of its latest run is its start's: one told late, of a run before it, is
+    // not. A start that came to nothing before its run began, as where its folder is not there,
+    // is ended so too, once
+    if (ws.run ? ws.run.name !== name : ws.ended !== undefined) return { stopped }
+    // A run that was stopped ended as the stop had it, however its app ended
+    const as = stopped ? 'stopped' : outcome
+    const code = as === 'failed' ? ((START_FAILURES as readonly string[]).includes(failure ?? '') ? failure! : 'unknown') : undefined
+    const now = Date.now()
+    await ctx.db.patch(ws._id, { run: undefined, ended: { at: now, outcome: as, ...(code ? { failure: code } : {}) }, updatedAt: now })
+    // Its start is settled, and handed over where its machine had not said so yet, so that it is never offered to be begun again
+    const start = ws.start ? await ctx.db.get(ws.start) : null
+    if (start && start.delivery !== 'handed_off') {
+      await ctx.db.patch(start._id, {
+        delivery: 'handed_off',
+        leaseMachineId: undefined,
+        leaseExpiresAt: undefined,
+        route: 'start',
+        handedAt: now,
+        handedBy: machine._id,
+      })
+      await noLongerWaiting(ctx, start)
+    }
+    if (start && start.route !== 'stopped') await ctx.db.patch(start._id, { outcome: as === 'failed' ? 'failed' : 'succeeded', settledAt: now })
+    log('workspace.ended', { workspaceId: ws._id, machineId: machine._id, outcome: as, failure: code ?? null })
+    return { stopped }
+  },
+})
+
+/** The connector's report of the folders its machine's conversations have run in, newest first. It replaces what it said before. */
+export const folders = mutation({
+  args: { folders: v.array(v.object({ path: v.string(), name: v.optional(v.string()), at: v.number() })) },
+  handler: async (ctx, { folders: said }) => {
+    const { machine } = await requireMachine(ctx)
+    await rateLimit(ctx, 'folders', machine._id)
+    const seen = new Set<string>()
+    const kept = said
+      .filter((f) => f.path.trim() && f.path.length <= LIMITS.folderPath && !unseen(f.path) && !seen.has(f.path) && seen.add(f.path))
+      .slice(0, LIMITS.machineFolders)
+      .map((f) => ({ path: f.path, name: (f.name?.trim() || nameOfFolder(f.path)).slice(0, 200), at: f.at }))
+    if (JSON.stringify(kept) !== JSON.stringify(machine.folders ?? [])) await ctx.db.patch(machine._id, { folders: kept })
+    return { kept: kept.length }
+  },
+})

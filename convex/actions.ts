@@ -1,4 +1,4 @@
-import { LIMITS, MESSAGE, PROTOCOL_VERSION, parseJson, QUOTA, RETENTION } from '@it/protocol'
+import { LIMITS, MESSAGE, PROTOCOL_VERSION, parseJson, QUOTA, RETENTION, START } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
@@ -58,6 +58,8 @@ export async function record(
     attachment?: Id<'attachments'>
     /** When it was made, where that was before now (see `madeAt`). */
     madeAt?: number
+    /** The workspace whose own record this is recorded on, as only the workspaces' own functions say (workspaces.ts). */
+    workspace?: Id<'workspaces'>
   },
 ): Promise<{ actionId: Id<'actions'>; duplicate: boolean }> {
   if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(input.clientActionId)) fail('invalid', 'That is not an action id.')
@@ -66,6 +68,11 @@ export async function record(
   // The name what a person typed above a page is kept under is the site's own. A page that
   // sends an action of that name is refused: its agent would read the page's words as the person's
   if (input.name === MESSAGE && !input.typed) fail('invalid', `A page may not send an action named ${MESSAGE}.`)
+  // So is the name a workspace is begun under, which only the site's start box records
+  if (input.name === START && input.workspace === undefined) fail('invalid', `A page may not send an action named ${START}.`)
+  // A workspace's own record takes what that workspace is sent and nothing else, and what a
+  // workspace is sent goes on its own record alone
+  if (artifact.workspace !== input.workspace) fail('not_found', 'No such page.')
   const bytes = new TextEncoder().encode(input.payload).length
   if (bytes > LIMITS.actionPayloadBytes) fail('limit', `An action carries at most ${LIMITS.actionPayloadBytes / 1024} KB.`)
   if (parseJson(input.payload) === undefined) fail('invalid', 'What an action carries must be JSON.')
@@ -140,6 +147,7 @@ export async function record(
     seq,
     ...to,
     ...(attachment ? { attachment: attachment._id, files: attachment.files } : {}),
+    ...(input.workspace ? { workspaceId: input.workspace } : {}),
   })
   if (attachment) await ctx.db.patch(attachment._id, { actionId })
   await ctx.db.patch(artifact._id, { waiting: (artifact.waiting ?? 0) + 1, actionSeq: seq })
