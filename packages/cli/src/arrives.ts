@@ -12,8 +12,8 @@ import { KNOWN, older } from './setup'
 export interface Arrives {
   /** True where it arrives by itself, false where it does not, and `unknown` where It cannot tell. */
   byItself: boolean | 'unknown'
-  /** The way it arrives, where it does: the conversation's own add-on, or its thread of T3 Code. */
-  via?: 'addon' | 't3'
+  /** The way it arrives, where it does: the conversation's own add-on, its thread of T3 Code, or It reopening a workspace's conversation. */
+  via?: 'addon' | 't3' | 'reopen'
   /** What the agent is to do, in a sentence or two. */
   next: string
 }
@@ -174,6 +174,8 @@ export interface Facts {
    * (`unanswered`), or because the It this machine joined is older and refused (`older`).
    */
   unclaimedLeft?: 'unanswered' | 'older'
+  /** The workspace the conversation was started for from It's site, where it was (`workspaceAsked`). */
+  workspace?: string
 }
 
 /**
@@ -278,6 +280,14 @@ function arrivesAsIs(f: Facts): Arrives {
     return end('addon')
   }
   if (f.route.thread === 'held') return end('t3')
+  // A conversation It started from the person's workspace is reopened for what they type to it
+  // there whatever else is so, since they are at It and not at this conversation
+  if (f.workspace && f.route.runtime !== 'incompatible')
+    return {
+      byItself: true,
+      via: 'reopen',
+      next: `End your turn. It started this conversation from the person’s workspace, and reopens it with what they type to you there, as a message that begins [It]. What they do on ${on} reaches you the same way where Auto-wake is on for ${app} on this machine, and otherwise waits until you are next reopened, when \`${itForAgent()} actions\` lists it. Do not run \`${itForAgent()} wait\`.`,
+    }
   if (f.route.thread === 'unknown')
     return unknown(
       'T3 Code is running here and has not said whether one of its threads holds this conversation, so It cannot tell whether what the person does arrives here through it.',

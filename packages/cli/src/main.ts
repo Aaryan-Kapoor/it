@@ -124,6 +124,7 @@ import {
   windowsPathHas,
   windowsPathRemoval,
   withoutTables,
+  workspaceAsked,
   writePrivate,
   writeRefused,
   written,
@@ -834,7 +835,8 @@ async function create(a: Args) {
       done = await publish({ ...page, take: true, expectedOwner: { machineId: theirs.machineId!, session: theirs.session } })
     else throw anothers(slug, theirs)
   }
-  await published(done, a, done.version === 1)
+  // Brought up as this conversation's page, which it is: a workspace's conversation that opens it has it shown as the workspace's face
+  await published(done, a, done.version === 1, false, false, undefined, sessionAsked()?.session)
 }
 
 /** What is known of a page that a conversation meant to make and that is another's. */
@@ -930,6 +932,7 @@ async function factsHere(slug?: string, tour = false, unclaimedLeft?: 'unanswere
     codexPending: session.harness === 'codex' && codexHooksPending(),
     t3: t3Here(),
     unclaimedLeft,
+    ...(workspaceAsked() ? { workspace: workspaceAsked()!.workspace } : {}),
   }
 }
 
@@ -987,6 +990,12 @@ async function published(
   updated = false,
   /** What is said of how things arrive, where whoever published the page has worked that out already, and what else to say beside it. */
   worked?: { arrives: Arrives; beside: Record<string, unknown> },
+  /**
+   * The conversation the page is shown for, where it has just made it its own: It then knows the
+   * page was opened by the conversation that has it, and a conversation that a workspace runs in
+   * has the workspace show it.
+   */
+  shownFor?: { harness: string; id: string },
 ): Promise<void> {
   const arrival = worked?.arrives ?? (await arrivalHere(done.slug, tour, done.unclaimedLeft))
   const result = {
@@ -1014,7 +1023,7 @@ async function published(
     }
   else
     try {
-      const where = shownAs(await show(done.slug, a))
+      const where = shownAs(await show(done.slug, a, shownFor ? { session: shownFor } : {}))
       said = { ...result, ...where, ...(where.shownOn.length ? {} : { hint: shownNowhere(done.slug, true, where.hint) }) }
     } catch (err) {
       if (!(err instanceof Problem)) throw err
@@ -3363,11 +3372,17 @@ async function status(a: Args) {
   const reload = unloaded
     ? `${unloaded === 1 ? 'A Claude Code conversation that is open here has' : `${unloaded} Claude Code conversations that are open here have`} not loaded It’s add-on, so what is done on ${unloaded === 1 ? 'its pages does not reach it' : 'their pages does not reach them'}. Type /reload-plugins in ${unloaded === 1 ? 'it' : 'each of them'}.`
     : undefined
+  // What It says of the folders this machine's conversations ran in is for the site's start box, and too long to say here
+  const { folders: _folders, ...machineSaid } = (machine ?? {}) as Record<string, unknown>
+  // The workspace this command's conversation was started for, where it was one It started from the site
+  const workspace = workspaceAsked()?.workspace
+  const starts = Array.isArray(machine?.starts) ? (machine.starts as unknown[]).filter((s): s is string => typeof s === 'string') : []
   const stands = {
     ...(blocked ? { blocked: true, hint } : {}),
     running: blocked ? null : running,
     enrolled,
-    machine,
+    machine: machine ? machineSaid : machine,
+    ...(workspace ? { workspace } : {}),
     site: siteAddress() ?? null,
     network: await networkAsItStands(running && !blocked, !blocked),
     ...(database ? { database } : {}),
@@ -3423,6 +3438,10 @@ async function status(a: Args) {
                 ? `The network is on, for every address this machine has, the internet’s included. Whoever can reach one opens the site at ${first}.${others.length ? ` This machine’s other addresses are ${others.join(' and ')}.` : ''}`
                 : `The network is on, for anyone on this network. Devices on it open the site at ${first}.${others.length ? ` This machine’s other addresses are ${others.join(' and ')}.` : ''}`,
     ...appsSaid(stands.harnesses),
+    // What the person can start on this machine from It's site
+    starts.length
+      ? `From It’s site, the person can start ${andJoined(starts.map((r) => (r.startsWith('t3:') ? `${appName(r.slice(3))} in T3 Code` : appName(r))))} here.`
+      : undefined,
     ...(stands.harnesses.some((h) => 'proxied' in h) ? [PROXIED] : []),
     reload,
     ...serviceSaid(stands.background, stands.connector, running && enrolled),
@@ -3607,6 +3626,14 @@ State
                                  looking: an answer that has no place on the ${NOUN.one} itself.
                                  With no text, what was said before is taken away.
 
+Workspaces (a conversation the person started from It's site)
+  it say "<text>"                Your words to the person, shown in your workspace and kept
+                                 among its messages.
+  it doing "<text>"              A few words of what you are doing now, shown in your workspace
+                                 while you work. With no text, it is taken away.
+  it title "<text>"              A name for your workspace, where the person has given it none.
+                                 Each answers not_found in a conversation that is no workspace.
+
 Displays
   it open <id> [--on "<display>" | --on-id <display-id> | --everywhere]
                                  Bring a ${NOUN.one} up on the display in use: of the displays with
@@ -3711,6 +3738,88 @@ few sentences. With --json, wherever a program reads what they print, and for an
 they print JSON.
 `
 
+/** The commands that talk to It for a conversation, before each of which a conversation It started from a workspace binds the workspace to itself. */
+const BINDS = new Set([
+  'create',
+  'update',
+  'list',
+  'read',
+  'delete',
+  'rollback',
+  'set',
+  'patch',
+  'state',
+  'say',
+  'doing',
+  'title',
+  'open',
+  'notify',
+  'displays',
+  'wait',
+  'actions',
+  'action',
+  'save',
+  'ack',
+  'status',
+])
+
+/**
+ * Where this command runs in a conversation that It started for a workspace (`workspaceAsked`),
+ * tells It which conversation that is, so that It binds the workspace to it, and tells the
+ * connector on this machine that the workspace's agent was heard from, which keeps its run from
+ * being taken for one that is stuck. Both quietly: a backend that refuses the binding, as one
+ * that has bound the workspace to this conversation already does by answering that it has, or
+ * an It too old to know workspaces, changes nothing about the command, which goes on as it would.
+ */
+async function bindHere(): Promise<void> {
+  const binding = workspaceAsked()
+  if (!binding) return
+  const { workspace, conversation } = binding
+  await Promise.all([
+    call('mutation', api.workspaces.bind, { key: workspace, harness: conversation.harness, conversation: conversation.id }).catch(() => {}),
+    local('/heard', { method: 'POST', body: { workspace, harness: conversation.harness, session: conversation.id }, timeoutMs: 1500 }).catch(() => null),
+  ])
+}
+
+/** What a workspace's agent may say of it: its words to the person, its line of what it is doing now, and the name it gives the workspace. */
+type Spoken = 'say' | 'doing' | 'title'
+/**
+ * Says something for the workspace this command's conversation is bound to, or was started for:
+ * the agent's words (`it say "<text>"`), its line of what it is doing (`it doing`, which empty
+ * takes away) or a name for the workspace (`it title`). In a conversation that is no workspace
+ * It started, `not_found`, with a sentence that says so and what to do instead.
+ */
+async function workspaceSpeaks(kind: Spoken, words: string): Promise<Record<string, unknown>> {
+  const binding = workspaceAsked()
+  const conversation = binding?.conversation ?? sessionAsked()?.session
+  const none = () =>
+    new Problem(
+      kind === 'say'
+        ? 'This conversation is not one that It started from a workspace, so there is no workspace to say that in.'
+        : kind === 'doing'
+          ? 'This conversation is not one that It started from a workspace, so there is no workspace to say what you are doing in.'
+          : 'This conversation is not one that It started from a workspace, so there is no workspace to name.',
+      'not_found',
+      kind === 'say' ? `To say something above a ${NOUN.one}, name it: \`it say <id> "<text>"\`.` : undefined,
+    )
+  if (!conversation) throw none()
+  const args = {
+    ...(binding ? { key: binding.workspace } : {}),
+    conversation,
+    ...(kind === 'title' ? { title: words } : { text: words }),
+  }
+  const fn = kind === 'say' ? api.workspaces.say : kind === 'doing' ? api.workspaces.doing : api.workspaces.title
+  try {
+    const said = await call<Record<string, unknown>>('mutation', fn, args)
+    return { ...(binding ? { workspace: binding.workspace } : {}), ...said }
+  } catch (err) {
+    // An It too old to know workspaces has no such function, and knows of none
+    if (err instanceof Problem && err.code === 'not_found') throw none()
+    if (/could not find/i.test(String((err as Error)?.message ?? err))) throw none()
+    throw err
+  }
+}
+
 async function main(given: string[]): Promise<void> {
   // On Windows, JSON that Windows PowerShell 5.1 spoilt on its way in is read whole from the command line, before anything is done with it
   const argv = await recoveredArgs(given)
@@ -3768,6 +3877,8 @@ async function main(given: string[]): Promise<void> {
   // nor by `it telemetry`, which is how a person turns it off before it has begun. The service
   // begins it for itself as it starts.
   if (!['serve', 'service', 'version', '--version', '-v', 'skill', 'telemetry'].includes(cmd)) usage.begin()
+  // A conversation It started from a workspace says so first, once, and is the workspace's from then on
+  if (BINDS.has(cmd)) await bindHere()
   switch (cmd) {
     case 'version':
     case '--version':
@@ -4114,7 +4225,7 @@ async function main(given: string[]): Promise<void> {
           pages.map((p) => [
             `  ${String(p.id)}`,
             String(p.title ?? ''),
-            [appName(p.agent), p.machine].filter(Boolean).join(' on '),
+            [appName(p.agent), p.machine].filter(Boolean).join(' on ') + (p.workspace ? ', in a workspace' : ''),
             ago(p.updatedAt),
             Number(p.pending) > 0 ? `${p.pending} waiting` : '',
           ]),
@@ -4201,11 +4312,25 @@ async function main(given: string[]): Promise<void> {
       )
     }
     case 'say': {
-      const slug = need(a._[0], `which ${NOUN.one}`, 'say <id> "<text>"')
+      const slug = need(a._[0], `which ${NOUN.one}, or your words for your workspace`, 'say [<id>] "<text>"')
+      // Words with no page before them, which no id could be, are said to the workspace this conversation is
+      if (a._.length === 1 && !isSlug(slug)) return out(await workspaceSpeaks('say', slug))
       // Everything after the id is what is said, as `it set` reads its value. With nothing after
       // it, what was said before is taken away
-      return out({ id: slug, ...(await call('mutation', api.artifacts.say, { slug, text: a._.slice(1).join(' ') })) })
+      try {
+        return out({ id: slug, ...(await call('mutation', api.artifacts.say, { slug, text: a._.slice(1).join(' ') })) })
+      } catch (err) {
+        // One word that is no page's id, said in a workspace's conversation, is said to the workspace
+        if (a._.length === 1 && err instanceof Problem && err.code === 'not_found' && (workspaceAsked() || sessionAsked()))
+          return out(await workspaceSpeaks('say', slug).catch(() => Promise.reject(err)))
+        throw err
+      }
     }
+    case 'doing':
+      // Everything after the command is the line, and with nothing it is taken away
+      return out(await workspaceSpeaks('doing', a._.join(' ')))
+    case 'title':
+      return out(await workspaceSpeaks('title', need(a._.join(' ') || undefined, 'the name to give your workspace', 'title "<text>"')))
     case 'state': {
       const slug = need(a._[0], `which ${NOUN.one}`, 'state <id>')
       const s = await call<{ json: string; revision: number }>('query', api.state.get, { slug })
@@ -4374,6 +4499,7 @@ async function main(given: string[]): Promise<void> {
         ...(c.stateRevision === undefined ? {} : { stateRevision: c.stateRevision }),
         ...(c.nowStateRevision === undefined ? {} : { nowStateRevision: c.nowStateRevision }),
         ...(c.files?.length ? { files: c.files } : {}),
+        ...(c.workspace ? { workspace: c.workspace } : {}),
       }
       const all = { ...printed(c), delivery: c.delivery, route: c.route, outcome: c.outcome, text: describeClick(click, Number.MAX_SAFE_INTEGER) }
       // In Codex, how to save what it carried with one approval, said where there is something to save

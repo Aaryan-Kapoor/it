@@ -71,6 +71,8 @@ export const OPTIONS: Record<string, readonly string[]> = {
   patch: ['replace', 'if-revision', 'file'],
   state: [],
   say: [],
+  doing: [],
+  title: [],
   open: ['on', 'on-id', 'everywhere'],
   notify: ['id', 'on', 'on-id', 'everywhere', 'sticky', 'button'],
   displays: [],

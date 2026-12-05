@@ -30,6 +30,8 @@ export interface Listed {
   displayId?: string
   /** Its place among the actions waiting on its page, where it was read a page at a time (`delivery.waitingPage`). */
   cursor?: string
+  /** The workspace whose own it is, where it was done in It and not on a page: a start, or what the person typed to the workspace. */
+  workspace?: string
 }
 /** A click as this program prints it for an agent. */
 export const printed = (c: Listed) => ({
@@ -44,12 +46,19 @@ export const printed = (c: Listed) => ({
   // What the person typed in the box above the page is told as that, with where to answer it: an
   // agent that only ever reads this, and not the words an add-on is given, would otherwise take
   // it for one more thing the page sent, and answer it in a chat the person is not looking at
-  ...(c.name === MESSAGE
+  // Typed to the workspace this conversation is, where no page is named: answered on the agent's page or in the workspace
+  ...(c.workspace ? { workspace: c.workspace } : {}),
+  ...(c.name === MESSAGE && c.workspace
     ? {
         typedByTheUser: true,
-        answer: `They typed this in the box above the ${NOUN.one} and are looking at that ${NOUN.one}, not at the chat: answer there, by changing the ${NOUN.one} or with \`it say ${c.artifact} "…"\`.`,
+        answer: `They typed this to you in It, in your workspace, and are looking at It, not at the chat: answer there, by changing your ${NOUN.one} or with \`it say "…"\`.`,
       }
-    : {}),
+    : c.name === MESSAGE
+      ? {
+          typedByTheUser: true,
+          answer: `They typed this in the box above the ${NOUN.one} and are looking at that ${NOUN.one}, not at the chat: answer there, by changing the ${NOUN.one} or with \`it say ${c.artifact} "…"\`.`,
+        }
+      : {}),
   // Which version of the page, and which revision of its state, the person was looking at
   ...(c.version === undefined ? {} : { version: c.version }),
   ...(c.stateRevision === undefined ? {} : { stateRevision: c.stateRevision }),
