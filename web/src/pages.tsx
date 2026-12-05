@@ -1109,6 +1109,7 @@ export function ActionStatus({
   faulted = false,
   slug,
   conversation = true,
+  workspace = false,
 }: {
   artifactId: Id<'artifacts'>
   user: string
@@ -1149,6 +1150,11 @@ export function ActionStatus({
    * only when that agent waits on it with `it wait`.
    */
   conversation?: boolean
+  /**
+   * Whether the page is a workspace's. What is done on it reopens the workspace's conversation as
+   * what is typed to it does, whatever Auto-wake is set to, so nothing is said of Auto-wake.
+   */
+  workspace?: boolean
 }) {
   const convex = useConvex()
   const setWake = useMutation(api.machines.wake)
@@ -1354,7 +1360,7 @@ export function ActionStatus({
         Sent. {addonRuntime?.detail}
       </span>
     )
-  const offer = mayWake && wakes && readiness?.state === 'connected' && !wakes.on && slow && !busy && !tooOld
+  const offer = !workspace && mayWake && wakes && readiness?.state === 'connected' && !wakes.on && slow && !busy && !tooOld
   // Its app is not connected on that machine. The machine hands nothing to such an app and
   // reopens no conversation of it, whatever Auto-wake is set to, so opening the conversation
   // brings nothing and neither would waking it: said as that, with where it is put right
@@ -1396,7 +1402,7 @@ export function ActionStatus({
   // is what would get it there. (While a run It reopened is working, the bar is about that run,
   // with Stop: a run of the conversation gives back what was set aside for it by itself)
   const askRetry = () => {
-    if (!confirm(retryAsked(agent ?? 'your agent', machine ?? 'its machine'))) return
+    if (!confirm(retryAsked(agent ?? 'your agent', machine ?? 'its machine', workspace))) return
     setRetrying(true)
     const release = holdPending(user)
     retry({ artifactId, expectedSession: thisSession() })
@@ -1492,12 +1498,15 @@ export function ActionStatus({
             ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Your agent gets this when it next waits on this page: it wait --id ${slug}`
             : slow && tooOld
               ? `Done more than a day ago${waiting > 1 ? ` (${waiting})` : ''}. ${agent ?? 'Your agent'} gets it when its conversation is next open`
-              : // The person turned Auto-wake off for this app on that machine: said as that, and not as a fault of the add-on
-                slow && wakes && !wakes.on
-                ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on under Machines' : 'It can be turned on under Machines, in a browser paired as yours'}`
-                : slow && !wakes?.on
-                  ? `Sent. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines`
-                  : `Sent. Waiting for your agent${waiting > 1 ? ` (${waiting})` : ''}`}
+              : // A workspace's conversation is reopened for it whatever Auto-wake is set to: it is on its way there
+                slow && workspace
+                ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. It reopens ${agent ?? 'its agent'}’s conversation for this, as it does for what you type`
+                : // The person turned Auto-wake off for this app on that machine: said as that, and not as a fault of the add-on
+                  slow && wakes && !wakes.on
+                  ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on under Machines' : 'It can be turned on under Machines, in a browser paired as yours'}`
+                  : slow && !wakes?.on
+                    ? `Sent. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines`
+                    : `Sent. Waiting for your agent${waiting > 1 ? ` (${waiting})` : ''}`}
       </span>
       {offer && (
         <button
@@ -1541,8 +1550,8 @@ const WAKE_OFFER_MS = 3_000
 /** How long It has not been reachable before the page says so: longer than a connection takes to come back by itself. */
 const DOWN_MS = 5_000
 /** What the person is asked before what was set aside on a page is tried again, which may reopen its conversation with nobody there. */
-export const retryAsked = (agent: string, machine: string): string =>
-  `Try again to hand this to ${agent}? ${machine} tries it as it would anything just done here, which reopens its conversation, with nobody watching, where Auto-wake is on.`
+export const retryAsked = (agent: string, machine: string, workspace = false): string =>
+  `Try again to hand this to ${agent}? ${machine} tries it as it would anything just done here, which reopens its conversation, with nobody watching${workspace ? '' : ', where Auto-wake is on'}.`
 /** What the person is asked before closed conversations of an agent app may be reopened on a machine, where they switch it on from a page. */
 export const wakeAsked = (agent: string, machine: string): string =>
   `Turn on Auto-wake for ${agent} on ${machine}? It then runs ${agent} there, with nobody watching, when you use a page whose conversation is closed. You can turn it off under Machines.`

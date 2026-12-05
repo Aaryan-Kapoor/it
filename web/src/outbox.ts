@@ -44,7 +44,7 @@ const BYTES_ALONE_MS = 60_000
 /** What the site sends for a page: the page's envelope with its data as JSON text. */
 export type Sent = Omit<ActionEnvelope, 'payload'> & { payload: string }
 /** What a file a click carries is, as it is kept with the click and as It takes it: its bytes are kept apart. */
-interface Carried {
+export interface Carried {
   name: string
   type: string
   size: number
@@ -366,6 +366,17 @@ async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: (
   if (e.files?.length) {
     const attachment = await attach(convex, e, key, replay, mine, waiting)
     if (!mine()) throw new Error('This browser’s pairing has ended.')
+    // Typed to a workspace with files: the message names them, as a page's click does
+    if (e.operation?.kind === 'message' && e.operation.workspace !== undefined)
+      return convex.mutation(api.workspaces.message, {
+        key: e.operation.workspace,
+        displayKey: displayKey(),
+        clientActionId: e.envelope.clientActionId,
+        text: e.operation.text,
+        attachment,
+        ...replay,
+        ...made,
+      })
     return convex.mutation(api.actions.submit, {
       artifactId: e.artifactId as Id<'artifacts'>,
       displayKey: displayKey(),
@@ -413,6 +424,11 @@ async function attach(
   waiting: () => boolean,
 ): Promise<Id<'attachments'>> {
   const files = e.files ?? []
+  // What the files are sent with: the page the click is on, or the workspace a message is typed to
+  const to =
+    e.operation?.kind === 'message' && e.operation.workspace !== undefined
+      ? { workspace: e.operation.workspace }
+      : { artifactId: e.artifactId as Id<'artifacts'> }
   // How many rounds of uploading have been gone through to their end. One is all it usually
   // takes, as the asking after it finds every file, and a second with a fresh grant where the
   // first ran out on a slow line. A round more, as where the door keeps refusing the grant, is
@@ -423,12 +439,15 @@ async function attach(
   for (let tries = 0; ; tries++) {
     try {
       const taken = await convex.action(api.files.prepare, {
-        artifactId: e.artifactId as Id<'artifacts'>,
+        ...to,
         clientActionId: e.envelope.clientActionId,
         files,
         ...replay,
       })
-      if (taken.stored) return taken.id
+      if (taken.stored) {
+        progress.delete(key)
+        return taken.id
+      }
       if (!mine()) throw new Error('This browser’s pairing has ended.')
       const bytes = inHand.get(key) ?? (await kept_().get(key))
       if (!bytes || bytes.length !== files.length)
@@ -437,7 +456,11 @@ async function attach(
       for (const n of taken.missing ?? files.map((_, i) => i + 1)) {
         if (!mine()) throw new Error('This browser’s pairing has ended.')
         if (!bytes[n - 1] || !files[n - 1]) continue
-        if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!)) === 'again') break
+        const before = files.slice(0, n - 1).reduce((t, f) => t + f.size, 0)
+        const total = files.reduce((t, f) => t + f.size, 0)
+        // How far a message's files have got is shown under it while they go; a page's click shows its own
+        const heard = 'workspace' in to ? (sent: number) => noteProgress(key, before + sent, total) : undefined
+        if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!, heard)) === 'again') break
       }
       if (++rounds > 2) throw new ConvexError({ code: 'unavailable', message: 'The files were not all taken.' })
     } catch (err) {
@@ -455,17 +478,11 @@ async function attach(
  * request carries it, and otherwise in parts. 'again' where the grant has run out and another
  * is to be asked for.
  */
-async function upload(n: number, file: Blob, what: Carried, grant: string): Promise<'done' | 'again'> {
-  if (file.size > UPLOAD.requestBytes) return inParts(n, file, what, grant)
+export async function upload(n: number, file: Blob, what: Carried, grant: string, onSent?: (bytes: number) => void): Promise<'done' | 'again'> {
+  if (file.size > UPLOAD.requestBytes) return inParts(n, file, what, grant, onSent)
   let answered: Response
   try {
-    answered = await fetch(`/upload/${n}`, {
-      method: 'PUT',
-      headers: { authorization: `Bearer ${grant}`, 'x-it-sha256': what.sha256 },
-      body: file,
-      cache: 'no-store',
-      credentials: 'omit',
-    })
+    answered = await putBytes(`/upload/${n}`, { authorization: `Bearer ${grant}`, 'x-it-sha256': what.sha256 }, file, onSent)
   } catch {
     throw cannotSend()
   }
@@ -478,7 +495,7 @@ async function upload(n: number, file: Blob, what: Carried, grant: string): Prom
  * on from wherever the door says the next is to begin. A file whose grant runs out part of the
  * way goes on, under the next, from where it had got to.
  */
-async function inParts(n: number, file: Blob, what: Carried, grant: string): Promise<'done' | 'again'> {
+async function inParts(n: number, file: Blob, what: Carried, grant: string, onSent?: (bytes: number) => void): Promise<'done' | 'again'> {
   const which = `${what.sha256}:${n}`
   // Told to go on from somewhere else, as where a part's answer was lost: so many times in a row and no more
   let elsewhere = 0
@@ -487,13 +504,13 @@ async function inParts(n: number, file: Blob, what: Carried, grant: string): Pro
       const length = Math.min(UPLOAD.partBytes, file.size - offset)
       let answered: Response
       try {
-        answered = await fetch(`/upload/${n}`, {
-          method: 'PUT',
-          headers: { authorization: `Bearer ${grant}`, 'x-it-sha256': what.sha256, 'x-it-offset': String(offset) },
-          body: file.slice(offset, offset + length),
-          cache: 'no-store',
-          credentials: 'omit',
-        })
+        const from = offset
+        answered = await putBytes(
+          `/upload/${n}`,
+          { authorization: `Bearer ${grant}`, 'x-it-sha256': what.sha256, 'x-it-offset': String(offset) },
+          file.slice(offset, offset + length),
+          onSent && ((sent) => onSent(from + sent)),
+        )
       } catch {
         throw cannotSend()
       }
@@ -522,6 +539,47 @@ async function inParts(n: number, file: Blob, what: Carried, grant: string): Pro
 /** How far each file that is being sent in parts has got, by its checksum and number, while it is being sent from this tab. */
 const reached = new Map<string, number>()
 
+/**
+ * Sends bytes to the door. Where something is to hear how far they have got, they go by a request
+ * that says so as they go, which the browser's `fetch` does not; otherwise by `fetch`. Either way
+ * what comes back is read as a response.
+ */
+function putBytes(url: string, headers: Record<string, string>, body: Blob, onSent?: (bytes: number) => void): Promise<Response> {
+  if (!onSent || typeof XMLHttpRequest === 'undefined') return fetch(url, { method: 'PUT', headers, body, cache: 'no-store', credentials: 'omit' })
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest()
+    x.open('PUT', url)
+    x.withCredentials = false
+    for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v)
+    x.upload.onprogress = (e) => onSent(e.loaded)
+    x.onload = () => {
+      onSent(body.size)
+      resolve(new Response(x.responseText || null, { status: x.status < 200 ? 500 : x.status }))
+    }
+    x.onerror = () => reject(new Error('The upload could not be sent.'))
+    x.onabort = () => reject(new Error('The upload was cut off.'))
+    x.send(body)
+  })
+}
+
+/** How far the files of each kept message have got on their way, by its key: what is sent so far, of all of them. */
+const progress = new Map<string, { sent: number; total: number }>()
+let progressSaid = 0
+function noteProgress(key: string, sent: number, total: number): void {
+  progress.set(key, { sent: Math.min(sent, total), total })
+  // Told a few times a second at most, so that whatever shows it is not drawn for every packet
+  const now = Date.now()
+  if (now - progressSaid > 200 || sent >= total) {
+    progressSaid = now
+    changed()
+  }
+}
+/** How far the files of a message on its way from this tab have got, from 0 to 1, or nothing where none are being sent. */
+export function sendingProgress(user: string, artifactId: string, clientActionId: string): number | undefined {
+  const p = progress.get(keyOf(user, artifactId, clientActionId))
+  return p && p.total > 0 ? p.sent / p.total : undefined
+}
+
 const cannotSend = () =>
   new ConvexError({ code: 'unavailable', message: 'The file could not be sent. Check the connection: it is kept, and sent again when it can be.' })
 /** What an upload the door did not take comes to: 'again' where the grant has run out, and otherwise thrown as what the click is told. */
@@ -541,7 +599,7 @@ async function refused(answered: Response): Promise<'again'> {
 }
 
 /** What each file a page gave is, as It is to take it: a name, a kind, a size and a checksum. */
-async function carried(files: Blob[]): Promise<Carried[]> {
+export async function carried(files: Blob[]): Promise<Carried[]> {
   const out: Carried[] = []
   for (const file of files) out.push({ name: nameOf(file), type: fileType(file.type), size: file.size, sha256: await sha256Of(file) })
   return out
@@ -865,9 +923,13 @@ export const workspaceOutbox = (key: string): string => `workspace-${key}`
  * The person types to a workspace's agent. It is kept here before it is sent, as a click is, and
  * sent again under the same id after a lost connection or a closed tab, until It has it.
  */
-export function messageWorkspace(convex: ConvexReactClient, user: string, key: string, clientActionId: string, text: string) {
+export function messageWorkspace(convex: ConvexReactClient, user: string, key: string, clientActionId: string, text: string, files: Blob[] = []) {
   const made = backendNow()
-  if (!text.trim() || text.length > LIMITS.messageText) return Promise.reject(new Error(`A message is 1 to ${LIMITS.messageText} characters.`))
+  // With files, nothing need be typed
+  if ((!text.trim() && !files.length) || text.length > LIMITS.messageText)
+    return Promise.reject(new Error(`A message is 1 to ${LIMITS.messageText} characters, or files with none.`))
+  const fault = filesFault(files)
+  if (fault) return Promise.reject(new Error(fault))
   return sendOperation(
     convex,
     user,
@@ -875,13 +937,17 @@ export function messageWorkspace(convex: ConvexReactClient, user: string, key: s
     { v: 1, clientActionId, name: MESSAGE, payload: JSON.stringify({ text }), contentVersion: 0 },
     { kind: 'message', text, workspace: key },
     made,
+    files,
   )
 }
 /**
  * Every message typed under this name that this browser still keeps, the oldest first: on its way,
  * waiting to be sent, or refused for good with why, which is kept until the person sends another.
  */
-export function pendingMessages(user: string, artifactId: string): { id: string; text: string; at: number; refused?: string; sending: boolean }[] {
+export function pendingMessages(
+  user: string,
+  artifactId: string,
+): { id: string; text: string; at: number; refused?: string; sending: boolean; files?: { name: string; type: string; size: number }[] }[] {
   return entries(user)
     .filter(([, e]) => e.artifactId === artifactId && e.operation?.kind === 'message')
     .map(([key, e]) => ({
@@ -890,6 +956,7 @@ export function pendingMessages(user: string, artifactId: string): { id: string;
       at: e.at,
       ...(e.refused ? { refused: e.refused } : {}),
       sending: sending.has(key),
+      ...(e.files?.length ? { files: e.files.map((f) => ({ name: f.name, type: f.type, size: f.size })) } : {}),
     }))
     .sort((a, b) => a.at - b.at)
 }
@@ -905,13 +972,21 @@ export function answerNotification(convex: ConvexReactClient, id: string, action
     made,
   )
 }
-async function sendOperation(convex: ConvexReactClient, user: string, artifactId: string, envelope: Sent, operation: Operation, made: Made) {
+async function sendOperation(
+  convex: ConvexReactClient,
+  user: string,
+  artifactId: string,
+  envelope: Sent,
+  operation: Operation,
+  made: Made,
+  files: Blob[] = [],
+) {
   const key = keyOf(user, artifactId, envelope.clientActionId)
   const pairing = thisPairing()
   const release = holdPending(user)
   const work = () => {
     if (!stillPairedFor(user, pairing)) throw new Error('This browser’s pairing has ended.')
-    return sendNow(convex, user, artifactId, envelope, key, made, () => true, undefined, operation)
+    return sendNow(convex, user, artifactId, envelope, key, made, () => true, undefined, operation, files)
   }
   try {
     return await (locks()?.request(key, {}, work) ?? work())
@@ -1075,15 +1150,25 @@ export async function submit(
   }
 }
 
+/**
+ * What is wrong with the files sent with one action, or one message, in a sentence, or null where
+ * nothing is: how many there may be, how large each may be, and how large all of them together.
+ */
+export function filesFault(files: readonly { size: number }[]): string | null {
+  if (files.length > LIMITS.actionFiles) return `An action carries at most ${LIMITS.actionFiles} files.`
+  if (files.some((f) => f.size > LIMITS.actionFileBytes)) return `A file sent with an action is at most ${sizeSaid(LIMITS.actionFileBytes)}.`
+  if (files.reduce((n, f) => n + f.size, 0) > LIMITS.actionFilesBytes)
+    return `The files sent with one action come to at most ${sizeSaid(LIMITS.actionFilesBytes)}.`
+  return null
+}
+
 /** The same rules the site's frame and the backend keep, applied before anything is stored here. */
 function checked(envelope: Sent, files: Blob[]): void {
   if (new TextEncoder().encode(envelope.payload).length > LIMITS.actionPayloadBytes)
     throw new Error(`An action carries at most ${LIMITS.actionPayloadBytes / 1024} KB.`)
   // The same rules the site's frame keeps, kept here too: this is what decides what is stored
-  if (files.length > LIMITS.actionFiles) throw new Error(`An action carries at most ${LIMITS.actionFiles} files.`)
-  if (files.some((f) => f.size > LIMITS.actionFileBytes)) throw new Error(`A file sent with an action is at most ${sizeSaid(LIMITS.actionFileBytes)}.`)
-  if (files.reduce((n, f) => n + f.size, 0) > LIMITS.actionFilesBytes)
-    throw new Error(`The files sent with one action come to at most ${sizeSaid(LIMITS.actionFilesBytes)}.`)
+  const fault = filesFault(files)
+  if (fault) throw new Error(fault)
   // The same rules the backend applies, applied before anything is stored here
   if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(envelope.clientActionId) || !/^[A-Za-z0-9_.:-]{1,64}$/.test(envelope.name))
     throw new Error('That is not an action this page can send.')
@@ -1281,6 +1366,7 @@ async function sendNow(
     release()
     clearInterval(holding)
     sending.delete(key)
+    progress.delete(key)
     // Kept for later only while what is kept here is still kept: let go of meanwhile, the click went with the rest
     const stays = kept && keep && !letGo() && (mine() || entry.session === null)
     if (kept && !stays && !letGo() && (mine() || entry.session === null)) localStorage.removeItem(key)

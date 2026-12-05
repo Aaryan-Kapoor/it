@@ -1,8 +1,10 @@
-// The start box: what the person types for an agent to do, and the choices that say where and
-// how it is started, read as one sentence: [app] on [machine] in [folder] · [mode]. Each choice
-// opens a picker that offers only what can really be started, and says of the rest why not and
-// the one thing that would put it right. Start asks the backend for the workspace and goes to it.
-import { useMutation } from 'convex/react'
+// The start box: what the person types for an agent to do, the files and pictures that go with it,
+// and the choices that say where and how it is started, read as one sentence: [app] on [machine]
+// in [folder] · [mode] · [where]. Each choice opens a picker that offers only what can really be
+// started, and says of the rest why not and the one thing that would put it right. Start asks the
+// backend for the workspace, with its files, and the words typed are carried into it.
+import { TAKES } from '@it/protocol'
+import { useConvex, useMutation } from 'convex/react'
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -15,6 +17,8 @@ import {
   useState,
 } from 'react'
 import { AppMark } from './appmark'
+import { AttachButton, DropHint, FileChips, useAttach } from './attach'
+import { carryStart } from './carry'
 import { Glyph } from './glyphs'
 import {
   type AppChoice,
@@ -32,13 +36,17 @@ import {
   noteAsked,
   remember,
   remembered,
+  type ScreenRow,
   shortAge,
   shortPath,
   startingChoices,
   startRefusal,
   whenAgo,
 } from './home-data'
-import { api, displayKey, type Id, navigate, refusal } from './lib'
+import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
+import { say } from './notifications'
+import { type StartGoing, startWith } from './startfiles'
+import { onStartFill, type StartFill, takeStartFiles, takeStartFill } from './startfill'
 import { onHandedOver, takeHandedOver } from './switcher'
 
 /** The sentences the box writes for itself while it is empty, one after another. */
@@ -57,7 +65,7 @@ export interface StartBoxApi {
   focus(): void
 }
 
-type PickerName = 'app' | 'machine' | 'folder' | 'mode' | 'history'
+type PickerName = 'app' | 'machine' | 'folder' | 'mode' | 'where' | 'history'
 
 const lessMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -94,8 +102,23 @@ function useExample(active: boolean): string {
   return shown
 }
 
-export function StartBox({ machines, now, firstVisit, api: handle }: { machines: MachineRow[]; now: number; firstVisit: boolean; api?: Ref<StartBoxApi> }) {
-  const start = useMutation(api.workspaces.start)
+export function StartBox({
+  machines,
+  now,
+  firstVisit,
+  screens,
+  api: handle,
+}: {
+  machines: MachineRow[]
+  now: number
+  firstVisit: boolean
+  /** The person's screens, for where a workspace opens, where the backend lists them. */
+  screens?: ScreenRow[]
+  api?: Ref<StartBoxApi>
+}) {
+  const convex = useConvex()
+  const takesFiles = useBackendTakes(TAKES.workspaceFiles)
+  const takesWhere = useBackendTakes(TAKES.startShowOn)
   const [text, setText] = useState('')
   const [touched, setTouched] = useState(false)
   const [kept, setKept] = useState(remembered)
@@ -104,12 +127,30 @@ export function StartBox({ machines, now, firstVisit, api: handle }: { machines:
   const [folder, setFolder] = useState<string | null>(null)
   const [mode, setMode] = useState<string | null>(null)
   const [open, setOpen] = useState<PickerName | null>(null)
+  const [where, setWhere] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<string | null>(null)
+  /** Why the box was opened filled in, said until it starts. */
+  const [filled, setFilled] = useState<string | null>(null)
+  const [refusedFiles, setRefusedFiles] = useState<string | null>(null)
+  const [going, setGoing] = useState<StartGoing | null>(null)
+  const att = useAttach(setRefusedFiles)
   const field = useRef<HTMLTextAreaElement>(null)
   const box = useRef<HTMLDivElement>(null)
-  /** One id for one start, kept until it is answered, so that a start sent twice after a lost answer is the same start. */
+  /**
+   * One id for one start, kept until it is answered, so that a start sent twice after a lost
+   * answer is the same start. It is kept to what was asked with it: changed afterwards, what is
+   * sent is another start, which the backend must not take for the first.
+   */
   const clientId = useRef<string | null>(null)
+  const askedWith = useRef('')
+  const alive = useRef(true)
+  useEffect(
+    () => () => {
+      alive.current = false
+    },
+    [],
+  )
 
   // What the person chose here, or else where the box begins
   const begins = useMemo(() => startingChoices(machines, kept, now), [machines, kept, now])
@@ -128,9 +169,47 @@ export function StartBox({ machines, now, firstVisit, api: handle }: { machines:
           : defaultMode(app.harness, machine)
         : null
   const online = machine ? machineOnline(machine, now) : false
+  // Where the workspace opens: this screen, or another of the person's that can be asked to show it
+  const others = (screens ?? []).filter((d) => d.paired && !d.here)
+  const offersWhere = takesWhere && others.length > 0
+  const wanted = where ?? kept.where ?? null
+  const screen = offersWhere ? (others.find((d) => d.id === wanted && !d.lockedTo) ?? null) : null
   const example = useExample(!touched && !text)
   const typed = text.trim()
   const ready = Boolean(machine && app && online && chosenFolder && typed && !busy)
+
+  // Opened filled in from elsewhere: a failed start's "Change the folder" or "Start it with … instead"
+  const fill = (f: StartFill) => {
+    const to = machines.find((m) => m.id === f.machineId)
+    setText(f.prompt)
+    setTouched(true)
+    setSaid(null)
+    setMachineId(to?.id ?? null)
+    setAppId(f.harness ? choiceId(f.harness, f.via ?? null) : null)
+    setFolder(f.folder ?? null)
+    setMode(f.mode ?? null)
+    setFilled(f.note ?? null)
+    att.add(takeStartFiles())
+    clientId.current = null
+    requestAnimationFrame(() => {
+      box.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+      if (f.pick) setOpen(f.pick)
+      else {
+        field.current?.focus()
+        field.current?.setSelectionRange(f.prompt.length, f.prompt.length)
+      }
+    })
+  }
+  const fillRef = useRef(fill)
+  fillRef.current = fill
+  useEffect(() => {
+    const take = () => {
+      const f = takeStartFill()
+      if (f) fillRef.current(f)
+    }
+    take()
+    return onStartFill(take)
+  }, [])
 
   useImperativeHandle(handle, () => ({
     put(sentence: string) {
@@ -220,35 +299,66 @@ export function StartBox({ machines, now, firstVisit, api: handle }: { machines:
     choose((r) => ({ ...r, mode: { ...r.mode, [app.harness]: id } }))
     setOpen(null)
   }
+  const pickWhere = (id: string | null) => {
+    setWhere(id ?? '')
+    choose((r) => ({ ...r, where: id ?? undefined }))
+    setOpen(null)
+    field.current?.focus()
+  }
 
   const go = async () => {
     if (!ready || !machine || !app) return
     setBusy(true)
     setSaid(null)
+    const files = takesFiles ? att.files.map((p) => p.file) : []
+    const ask = {
+      machineId: machine.id as Id<'machines'>,
+      harness: app.harness,
+      ...(app.via === 't3' ? { via: 't3' as const } : {}),
+      folder: chosenFolder,
+      ...(chosenMode ? { mode: chosenMode } : {}),
+      prompt: typed,
+      displayKey: displayKey(),
+      ...(screen ? { showOn: screen.id as Id<'displays'> } : {}),
+    }
+    const asked = JSON.stringify([ask, att.files.map((p) => p.id)])
+    if (askedWith.current !== asked) clientId.current = null
     clientId.current ??= newClientId()
+    askedWith.current = asked
+    if (files.length) setGoing({ sent: 0, waiting: false })
     try {
-      const { key } = await start({
-        machineId: machine.id as Id<'machines'>,
-        harness: app.harness,
-        ...(app.via === 't3' ? { via: 't3' as const } : {}),
-        folder: chosenFolder,
-        ...(chosenMode ? { mode: chosenMode } : {}),
-        prompt: typed,
-        displayKey: displayKey(),
-        clientId: clientId.current,
-      })
+      const { key } = await startWith(
+        convex,
+        { ...ask, clientId: clientId.current },
+        files,
+        (g) => alive.current && setGoing(g),
+        () => alive.current,
+      )
       noteAsked(typed)
       clientId.current = null
+      setGoing(null)
+      setFilled(null)
+      if (screen) {
+        // Started for another screen: it stays here as one of the person's workspaces, and opens there once its page does
+        setText('')
+        att.clear()
+        say(`Asked ${machine.name} to start ${app.name}. Its page opens on ${screen.name}.`)
+        return
+      }
+      // The words typed leave the box and become the first words of the workspace, which takes this window
+      const leave = carryStart(key, field.current, typed)
       setText('')
-      // The same window becomes the workspace, at once
-      navigate(`/w/${key}`)
+      att.clear()
+      leave.then(() => navigate(`/w/${key}`))
     } catch (err) {
       const r = refusal(err) as ReturnType<typeof refusal> & Record<string, unknown>
+      setGoing(null)
       // Refused for good: what is sent next is another start. Left unanswered, the same start is sent again
-      if (r.code !== 'error') clientId.current = null
-      setSaid(startRefusal(r, app.name, machine.name))
+      if (r.code !== 'error' && r.code !== 'unavailable') clientId.current = null
+      if (r.code === 'unavailable' && (r.off || r.paused || r.notPaired)) clientId.current = null
+      setSaid(startRefusal(r, app.name, machine.name, screen?.name))
     } finally {
-      setBusy(false)
+      if (alive.current) setBusy(false)
     }
   }
 
@@ -271,6 +381,9 @@ export function StartBox({ machines, now, firstVisit, api: handle }: { machines:
   // What the box says of the choice made, where something about it is in the way
   let note: { tone: 'bad' | 'wait'; text: string; act?: { label: string; run: () => void } } | null = null
   if (said) note = { tone: 'bad', text: said }
+  else if (refusedFiles) note = { tone: 'wait', text: refusedFiles, act: { label: 'Got it', run: () => setRefusedFiles(null) } }
+  else if (going?.waiting) note = { tone: 'wait', text: 'It cannot be reached just now. The files go as soon as it can be, and the start with them.' }
+  else if (filled) note = { tone: 'wait', text: filled }
   else if (machine && !online) {
     const other = machines.find((m) => m.id !== machine.id && machineOnline(m, now) && appChoices(m).some((a) => a.startable))
     note = {
@@ -287,7 +400,17 @@ export function StartBox({ machines, now, firstVisit, api: handle }: { machines:
   const sub = shortPath(chosenFolder)
   return (
     <div className="h-lead-box">
-      <div className={`h-start${open && open !== 'history' ? ' is-open' : ''}`} ref={box}>
+      <div
+        className={`h-start${open && open !== 'history' ? ' is-open' : ''}${att.dropping ? ' is-drop' : ''}`}
+        ref={box}
+        {...(takesFiles ? att.dropProps : {})}
+      >
+        {takesFiles && <DropHint shown={att.dropping} text="Drop to attach to what you ask" />}
+        {takesFiles && (
+          <div className="h-start-files">
+            <FileChips files={att.files} onRemove={busy ? undefined : att.remove} sent={going && !going.waiting ? going.sent : undefined} />
+          </div>
+        )}
         <div className="h-start-text">
           <textarea
             ref={field}
@@ -300,6 +423,7 @@ export function StartBox({ machines, now, firstVisit, api: handle }: { machines:
               setSaid(null)
             }}
             onKeyDown={onKey}
+            onPaste={takesFiles ? att.onPaste : undefined}
             spellCheck
           />
           {!text && (
@@ -397,6 +521,24 @@ export function StartBox({ machines, now, firstVisit, api: handle }: { machines:
                 </Token>
               </>
             )}
+            {offersWhere && (
+              <>
+                <span className="h-w">·</span>
+                <Token
+                  name="where"
+                  open={open}
+                  setOpen={setOpen}
+                  label={
+                    <>
+                      <Glyph name="screen" />
+                      {screen ? screen.name : 'this screen'}
+                    </>
+                  }
+                >
+                  <WherePicker screens={others} chosen={screen?.id ?? null} now={now} onPick={pickWhere} onClose={() => setOpen(null)} />
+                </Token>
+              </>
+            )}
           </div>
           <span className="h-grow" />
           <span className="h-tools">
@@ -410,6 +552,8 @@ export function StartBox({ machines, now, firstVisit, api: handle }: { machines:
             >
               <Glyph name="history" size={16} />
             </button>
+            {takesFiles && <AttachButton className="h-tool" onClick={att.choose} />}
+            {takesFiles && att.chooser}
             <span className="h-grow" />
             <button type="button" className="h-go" disabled={!ready} onClick={() => void go()}>
               {busy ? 'Starting…' : 'Start'} <span className="h-kbd">⏎</span>
@@ -442,9 +586,13 @@ export function StartBox({ machines, now, firstVisit, api: handle }: { machines:
         <span>
           <span className="h-kbd">↑</span> what you asked before
         </span>
-        <span>
-          <span className="h-kbd">Tab</span> takes the example
-        </span>
+        {takesFiles ? (
+          <span>Drop files or pictures to attach them</span>
+        ) : (
+          <span>
+            <span className="h-kbd">Tab</span> takes the example
+          </span>
+        )}
       </div>
     </div>
   )
@@ -881,6 +1029,51 @@ function ModePicker({
   return (
     <Picker head={`What ${app.name} may do`} options={options} onClose={onClose} wide foot={<span>The default is chosen under Machines, for each app.</span>} />
   )
+}
+
+/** Where the workspace opens: this screen, where the person watches it start, or another of theirs, which shows its page once its agent opens one. */
+function WherePicker({
+  screens,
+  chosen,
+  now,
+  onPick,
+  onClose,
+}: {
+  screens: ScreenRow[]
+  chosen: string | null
+  now: number
+  onPick: (id: string | null) => void
+  onClose: () => void
+}) {
+  const isAwake = (d: ScreenRow) => d.awakeUntil !== null && d.awakeUntil > now
+  const order = [...screens].sort((a, b) => Number(isAwake(b)) - Number(isAwake(a)))
+  const options: Option[] = [
+    {
+      id: 'where-here',
+      icon: <Glyph name="screen" size={18} />,
+      name: 'This screen',
+      words: 'this screen',
+      detail: 'You watch it start here.',
+      chosen: chosen === null,
+      run: () => onPick(null),
+    },
+    ...order.map(
+      (d): Option => ({
+        id: `where-${d.id}`,
+        icon: <Glyph name="screen" size={18} />,
+        name: d.name,
+        words: d.name,
+        right: d.lockedTo ? <span className="h-opt-when">Locked</span> : !isAwake(d) ? <span className="h-opt-when">Asleep</span> : undefined,
+        detail: d.lockedTo
+          ? `Locked to ${d.lockedTo.title}. Unlock it there first.`
+          : `${d.shows ? `Showing ${d.shows.title}. ` : ''}${isAwake(d) ? 'Its page opens there once the agent opens one.' : 'Its page opens there the next time it wakes.'}`,
+        disabled: Boolean(d.lockedTo),
+        chosen: chosen === d.id,
+        run: d.lockedTo ? undefined : () => onPick(d.id),
+      }),
+    ),
+  ]
+  return <Picker head="Where the workspace opens" options={options} onClose={onClose} />
 }
 
 function History({ onPick, onClose }: { onPick: (t: string) => void; onClose: () => void }) {

@@ -4,7 +4,7 @@
 import { NOUN, TAKES } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { AppMark, appName } from './appmark'
+import { AppMark, appChoiceName, appName } from './appmark'
 import { Glyph } from './glyphs'
 import {
   awake,
@@ -23,7 +23,42 @@ import {
 import { api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes } from './lib'
 import { say } from './notifications'
 import { useDialogKeys } from './overlay'
+import { Preview } from './preview'
 import { Rest } from './rest'
+import { planFor, previewChoice, type Slots, slots } from './slots'
+
+let pool: Slots | undefined
+/**
+ * The switcher's pictures take turns among themselves, a few live at once, as the home's rail's
+ * do: as many as the person's own setting for live pictures allows, and the resting look for the
+ * rest, so that a list typed through quickly does not open a page for every letter.
+ */
+const switcherSlots = (): Slots => {
+  pool ??= slots((onScreen) => {
+    const p = planFor(previewChoice(), true, onScreen)
+    return { most: Math.min(6, p.most), loading: Math.min(3, p.loading), keptAway: 1 }
+  })
+  return pool
+}
+
+/** A page's picture in a result: the page itself, live while it has its turn, over its resting look. */
+function Pic({ page, title, seed }: { page: PageRow | undefined; title: string; seed: string }) {
+  return (
+    <span className="sw-pic">
+      {page ? (
+        <Preview
+          key={`${page.id}:${page.version}`}
+          artifactId={page.id as Id<'artifacts'>}
+          title={page.title}
+          cover={<Rest title={page.title || title} seed={page.id} />}
+          pool={switcherSlots}
+        />
+      ) : (
+        <Rest title={title} seed={seed} />
+      )}
+    </span>
+  )
+}
 
 /** Where a start asked for in the switcher waits for the home's box to take it. */
 let handedOver: string | null = null
@@ -87,6 +122,7 @@ export function Switcher({ owner, pages, onClose, startable }: { owner: boolean;
     return () => cancelAnimationFrame(t)
   }, [])
 
+  const byslug = useMemo(() => new Map(pages.map((p) => [p.slug, p])), [pages])
   const results = useMemo(() => {
     const now = serverNow()
     const out: Result[] = []
@@ -99,7 +135,7 @@ export function Switcher({ owner, pages, onClose, startable }: { owner: boolean;
       seen,
       typed,
       (s) => s.w.title,
-      (s) => [s.w.folder, appName(s.w.harness, s.w.via), s.w.machine.name ?? ''],
+      (s) => [s.w.folder, appChoiceName(s.w.harness, s.w.via), s.w.machine.name ?? ''],
       typed ? 6 : 5,
     )
     for (const f of ws) {
@@ -116,9 +152,7 @@ export function Switcher({ owner, pages, onClose, startable }: { owner: boolean;
           </>
         ),
         picture: f.item.w.face ? (
-          <span className="sw-pic">
-            <Rest title={f.item.w.face.title} seed={f.item.w.face.slug} />
-          </span>
+          <Pic page={byslug.get(f.item.w.face.slug)} title={f.item.w.face.title} seed={f.item.w.face.slug} />
         ) : (
           <span className="sw-ico">
             <AppMark harness={f.item.w.harness} via={f.item.w.via} size={15} />
@@ -142,11 +176,7 @@ export function Switcher({ owner, pages, onClose, startable }: { owner: boolean;
         title: f.item.title,
         marks: f.marks,
         sub: [f.item.agent ? `${appName(f.item.agent)}’s own window` : null, f.item.machine, shortAge(f.item.updatedAt, now)].filter(Boolean).join(' · '),
-        picture: (
-          <span className="sw-pic">
-            <Rest title={f.item.title} seed={f.item.id} />
-          </span>
-        ),
+        picture: <Pic page={f.item} title={f.item.title} seed={f.item.id} />,
         run: go(`/p/${f.item.slug}`),
       })
     if (owner && typed) {
@@ -248,7 +278,7 @@ export function Switcher({ owner, pages, onClose, startable }: { owner: boolean;
           group: 'Do',
           title: `Stop “${running.item.w.title}”`,
           marks: [],
-          sub: appName(running.item.w.harness, running.item.w.via),
+          sub: appChoiceName(running.item.w.harness, running.item.w.via),
           picture: (
             <span className="sw-ico">
               <Glyph name="x" size={15} />
@@ -261,7 +291,7 @@ export function Switcher({ owner, pages, onClose, startable }: { owner: boolean;
         })
     }
     return out
-  }, [workspaces, pages, displays, machines, typed, owner, startable, onClose, stop, canShow, showOn])
+  }, [workspaces, pages, byslug, displays, machines, typed, owner, startable, onClose, stop, canShow, showOn])
 
   const active = Math.min(at, Math.max(0, results.length - 1))
   const move = (to: number) => {

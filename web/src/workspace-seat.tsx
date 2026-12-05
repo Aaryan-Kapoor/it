@@ -6,12 +6,15 @@
 import { TAKES } from '@it/protocol'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
-import { AppMark, appChoiceName as appName } from './appmark'
+import { AppMark, appChoiceName, appName } from './appmark'
+import { AttachButton, DropHint, FileChips, FilesSent, useAttach } from './attach'
 import { copy, Mark } from './brand'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
 import { Bell, say } from './notifications'
+import { Preview } from './preview'
 import { MediaAllowed, MediaBar } from './recording'
+import { planFor, previewChoice, type Slots, slots } from './slots'
 import {
   type Allowed,
   type Ask,
@@ -151,16 +154,10 @@ export const I = {
         <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
       </>,
     ),
-  alert: (w = 14) =>
-    stroke(
-      w,
-      <>
-        <circle cx="12" cy="12" r="9" />
-        <path d="M12 7.5v5.5" />
-        <circle cx="12" cy="16.5" r="0.6" fill="currentColor" />
-      </>,
-    ),
 }
+
+/** Opens the quick switcher, as ⌘K does anywhere on the site. */
+export const openSwitcher = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))
 
 /** The It mark as the seat's first button, which goes home. */
 export function HomeMark({ className }: { className: string }) {
@@ -183,8 +180,8 @@ export function HomeMark({ className }: { className: string }) {
 /** The app's mark with the state's dot on its corner. */
 export function Who({ w, tone, size = 16 }: { w: Pick<Workspace, 'harness' | 'via'>; tone: Tone; size?: number }) {
   return (
-    <span className="ws-who" title={appName(w.harness, w.via)}>
-      <AppMark harness={w.harness} via={w.via} size={size} />
+    <span className="ws-who" title={appName(w.harness)}>
+      <AppMark harness={w.harness} size={size} />
       <span className="ws-sdot" data-s={tone} />
     </span>
   )
@@ -232,10 +229,11 @@ export interface SeatProps {
   doings: { text: string; at: number }[]
   open: boolean
   onOpen: (open: boolean) => void
-  onSend: (text: string) => Promise<boolean>
+  onSend: (text: string, files: File[]) => Promise<boolean>
   onStop: () => void
   stopAsked: boolean
-  onRetry: () => void
+  /** Starts a start that failed again, where that can be done. */
+  onRetry: (() => void) | null
   onAnswer: (value: string) => void
   answering: boolean
   menu: MenuProps
@@ -259,7 +257,7 @@ export interface SeatProps {
 
 /** The seat, in whichever look the state and the page call for. */
 export function Seat(p: SeatProps) {
-  const app = appName(p.w.harness, p.w.via)
+  const app = appName(p.w.harness)
   const media = p.pageId ? (
     <div className="ws-media">
       <MediaBar page={p.pageId} />
@@ -291,18 +289,21 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
           </button>
         )}
         {kind === 'approve' && p.w.ask && p.allowed.answer && <Answers ask={p.w.ask} onAnswer={p.onAnswer} disabled={p.answering} className="ws-ans" />}
-        {kind === 'failed' && p.allowed.retry && (
+        {kind === 'failed' && p.allowed.retry && p.onRetry && (
           <button type="button" className="ws-retry" onClick={p.onRetry}>
             Try again
           </button>
         )}
-        {p.alert && (
-          <button type="button" className="ws-b ws-alert" title={p.alert} aria-label={p.alert} onClick={() => p.onOpen(true)}>
-            {I.alert()}
-          </button>
-        )}
         <MoreButton menu={p.menu} />
-        <button type="button" className="ws-b" title="Open" aria-label="Open the conversation" aria-expanded={false} onClick={() => p.onOpen(true)}>
+        {/* One way to open the seat: where a notice asks something of the person, Open carries its mark and says it */}
+        <button
+          type="button"
+          className={`ws-b${p.alert ? ' has-alert' : ''}`}
+          title={p.alert ?? 'Open'}
+          aria-label={p.alert ? `Open the conversation. ${p.alert}` : 'Open the conversation'}
+          aria-expanded={false}
+          onClick={() => p.onOpen(true)}
+        >
           {I.expand()}
         </button>
         {kind === 'working' && <span className="ws-prog" aria-hidden="true" />}
@@ -375,14 +376,14 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
             )}
             <small>
               <AppMark harness={w.harness} via={w.via} size={11} />
-              {[p.app, w.machine.name, folderSaid(w.folder), mode].filter(Boolean).join(' · ')}
+              {[appChoiceName(w.harness, w.via), w.machine.name, folderSaid(w.folder), mode].filter(Boolean).join(' · ')}
             </small>
           </div>
           <MediaAllowedSlot user={p.user} page={p.pageId} title={p.pageTitle} />
           <span className="ws-bell">
             <Bell compact />
           </span>
-          <MoreButton menu={p.menu} />
+          <MoreButton menu={p.menu} inView={{ title: p.allowed.rename }} />
           <button type="button" className="ws-b" title="Close (esc)" aria-label="Close" onClick={() => p.onOpen(false)}>
             {I.collapse()}
           </button>
@@ -392,7 +393,7 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
         <div className="ws-p-body" ref={body}>
           <Talk conversation={p.conversation} doings={p.doings} app={p.app} now={p.now} />
           {w.ask && <AskCard ask={w.ask} app={p.app} allowed={p.allowed} onAnswer={p.onAnswer} answering={p.answering} compact now={p.now} />}
-          {line.kind === 'failed' && p.allowed.retry && (
+          {line.kind === 'failed' && p.allowed.retry && p.onRetry && (
             <div className="ws-p-fail">
               <span>
                 {line.text} · {line.after}
@@ -445,7 +446,7 @@ function StateStrip(p: SeatProps & { app: string }) {
         {p.clock && <span className="ws-clock">{p.clock}</span>}
         {p.allowed.stop && (
           <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title="Stop (⌘.)">
-            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping' : 'Stop'}
+            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
         <span className="ws-prog" aria-hidden="true" />
@@ -489,6 +490,7 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
       m.who === 'person' ? (
         <div key={m.id} className="ws-m-you">
           {m.text}
+          <FilesSent files={m.files} className="ws-m-files" />
           <small>
             {timeOf(m.at)}
             {m.delivery && (
@@ -567,7 +569,11 @@ export function AskCard({
 
 const timeOf = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()
 
-/** A box to type to the agent in: one line that grows, sent with Enter, a new line with Shift and Enter. */
+/**
+ * A box to type to the agent in: one line that grows, sent with Enter, a new line with Shift and
+ * Enter. Where the backend takes files with what is typed, files and pictures go with it too:
+ * dropped onto the box, pasted, or chosen, shown above the line until they are sent.
+ */
 export function TypeBox({
   app,
   onSend,
@@ -579,7 +585,7 @@ export function TypeBox({
   focusKey,
 }: {
   app: string
-  onSend: (text: string) => Promise<boolean>
+  onSend: (text: string, files: File[]) => Promise<boolean>
   placeholder?: string
   compact?: boolean
   autoFocus?: boolean
@@ -589,8 +595,11 @@ export function TypeBox({
   /** Changes when something outside asks for the box to have the keyboard. */
   focusKey?: number
 }) {
+  const takesFiles = useBackendTakes(TAKES.workspaceFiles)
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
+  const [refused, setRefused] = useState<string | null>(null)
+  const att = useAttach(setRefused)
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (autoFocus || focusKey) box.current?.focus()
@@ -603,15 +612,28 @@ export function TypeBox({
     b.style.height = 'auto'
     b.style.height = `${Math.min(b.scrollHeight, compact ? 96 : 140)}px`
   }, [text, compact])
+  const something = text.trim() !== '' || att.files.length > 0
   const send = async () => {
-    if (!text.trim() || sending) return
+    if (!something || sending) return
     const was = text
+    const files = att.files
     setSending(true)
     setText('')
+    att.clear()
+    setRefused(null)
     try {
-      if (!(await onSend(was))) setText(was)
+      if (
+        !(await onSend(
+          was,
+          files.map((p) => p.file),
+        ))
+      ) {
+        setText(was)
+        att.restore(files)
+      }
     } catch (err) {
       setText(was)
+      att.restore(files)
       say(refusal(err).message, 'error')
     } finally {
       setSending(false)
@@ -619,12 +641,26 @@ export function TypeBox({
   }
   return (
     <form
-      className={className ?? `ws-p-box${compact ? ' ws-p-box--compact' : ''}`}
+      className={`${className ?? `ws-p-box${compact ? ' ws-p-box--compact' : ''}`}${att.dropping ? ' is-drop' : ''}`}
       onSubmit={(e) => {
         e.preventDefault()
         void send()
       }}
+      {...(takesFiles ? att.dropProps : {})}
     >
+      {takesFiles && <DropHint shown={att.dropping} text={`Drop to send with what you tell ${app}`} />}
+      {takesFiles && (att.files.length > 0 || refused) && (
+        <div className="ws-box-files">
+          <FileChips files={att.files} onRemove={att.remove} compact />
+          {refused && (
+            <p className="ws-box-refused" role="alert">
+              {refused}
+            </p>
+          )}
+        </div>
+      )}
+      {takesFiles && !compact && <AttachButton className="ws-tool" onClick={att.choose} />}
+      {takesFiles && att.chooser}
       <textarea
         ref={box}
         rows={1}
@@ -633,6 +669,7 @@ export function TypeBox({
         value={text}
         maxLength={4000}
         onChange={(e) => setText(e.target.value)}
+        onPaste={takesFiles ? att.onPaste : undefined}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
@@ -641,7 +678,7 @@ export function TypeBox({
         }}
       />
       {children}
-      <button type="submit" className="ws-send" disabled={sending || !text.trim()} aria-label="Send" title="Send (enter)">
+      <button type="submit" className="ws-send" disabled={sending || !something} aria-label="Send" title="Send (enter)">
         {I.send(compact ? 13 : 15)}
       </button>
     </form>
@@ -684,6 +721,8 @@ export interface MenuProps {
   onRename: (title: string) => void
   onRenameAsked: () => void
   onArchive: () => void
+  /** Brings an archived workspace back among the person's workspaces. */
+  onUnarchive: () => void
   onPin: () => void
   /** The page the workspace shows, by its id, which a screen is locked to. */
   faceId: string | null
@@ -694,8 +733,11 @@ export interface MenuProps {
   conversation: string | null
 }
 
+/** What is in view beside a menu already, which the menu does not repeat. */
+type InView = { goTo?: boolean; title?: boolean }
+
 /** The three dots, and the menu they open. */
-function MoreButton({ menu, small = false }: { menu: MenuProps; small?: boolean }) {
+function MoreButton({ menu, small = false, inView }: { menu: MenuProps; small?: boolean; inView?: InView }) {
   return (
     <span className="ws-more">
       <button
@@ -709,13 +751,13 @@ function MoreButton({ menu, small = false }: { menu: MenuProps; small?: boolean 
       >
         {I.more()}
       </button>
-      <SeatMenu {...menu} />
+      <SeatMenu {...menu} inView={inView} />
     </span>
   )
 }
 
 /** The menu: all workspaces, show on a screen, fullscreen, copy link, continue in a terminal, lock this screen, rename and archive. There is no Stop in it. */
-export function SeatMenu(m: MenuProps) {
+export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const box = useRef<HTMLDivElement>(null)
   const [sub, setSub] = useState<'show' | 'terminal' | null>(null)
   const fullscreen = useFullscreen()
@@ -725,6 +767,11 @@ export function SeatMenu(m: MenuProps) {
   const takesScreens = takesScreenList && takesShowOn
   const screens = useQuery(api.displays.screens, m.open && m.allowed.send && takesScreens ? { key: displayKey() } : 'skip') as Screen[] | undefined
   const showOn = useMutation(api.displays.showOn)
+  // The pages the screens show, by their address, for the live picture of each in the list
+  const pages = useQuery(api.artifacts.list, m.open && sub === 'show' ? {} : 'skip') as
+    | { id: string; slug: string; title: string; version: number | null }[]
+    | undefined
+  const pageOf = (slug: string | undefined) => (slug ? pages?.find((p) => p.slug === slug) : undefined)
   const lock = useAction(api.displays.lock)
   const unlock = useMutation(api.displays.unlock)
   const { onOpen, open } = m
@@ -750,13 +797,18 @@ export function SeatMenu(m: MenuProps) {
   }, [open, onOpen])
   if (!m.open) return null
   const others = (screens ?? []).filter((d) => d.paired && !d.here)
-  const groups = menuFor(m.w, m.allowed, {
-    fullscreen: fullscreenAvailable(),
-    lock: takesLock && m.display !== null,
-    screens: m.allowed.send && takesScreens ? Math.max(others.length, screens === undefined ? 1 : 0) : 0,
-  })
+  const groups = menuFor(
+    m.w,
+    m.allowed,
+    {
+      fullscreen: fullscreenAvailable(),
+      lock: takesLock && m.display !== null,
+      screens: m.allowed.send && takesScreens ? Math.max(others.length, screens === undefined ? 1 : 0) : 0,
+    },
+    m.inView,
+  )
   const command = resumeCommand(m.w.harness, m.w.via, m.conversation, m.w.folderPath, m.system)
-  const app = appName(m.w.harness, m.w.via)
+  const app = appName(m.w.harness)
   const lockedHere = m.display?.lockedTo !== null && m.display?.lockedTo !== undefined && m.display.lockedTo.slug === m.w.face?.slug
   const done = (said?: string) => {
     m.onOpen(false)
@@ -772,7 +824,7 @@ export function SeatMenu(m: MenuProps) {
             keys={['⌘', 'K']}
             onClick={() => {
               done()
-              navigate('/')
+              openSwitcher()
             }}
           >
             All workspaces
@@ -889,6 +941,19 @@ export function SeatMenu(m: MenuProps) {
             {m.w.pinned ? 'Unpin' : 'Pin to the top'}
           </Row>
         )
+      case 'unarchive':
+        return (
+          <Row
+            key={it}
+            icon={I.archive()}
+            onClick={() => {
+              done()
+              m.onUnarchive()
+            }}
+          >
+            Bring back
+          </Row>
+        )
       case 'archive':
         return (
           <Row
@@ -931,7 +996,7 @@ export function SeatMenu(m: MenuProps) {
                 }}
               >
                 <span className="ws-scr-mini" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
-                  {(d.shows ?? d.asked) ? <span className="ws-scr-shows">{(d.shows ?? d.asked)?.title}</span> : null}
+                  <ScreenPic shows={d.shows ?? d.asked} page={pageOf((d.shows ?? d.asked)?.slug)} />
                 </span>
                 <span>
                   <b>{d.name}</b>
@@ -962,6 +1027,34 @@ export function SeatMenu(m: MenuProps) {
         </div>
       ))}
     </div>
+  )
+}
+
+let screenPool: Slots | undefined
+/** The live pictures of what the person's screens show, in the menu: a few at once, as many as the person's own setting for live pictures allows. */
+const screenSlots = (): Slots => {
+  screenPool ??= slots((onScreen) => {
+    const p = planFor(previewChoice(), true, onScreen)
+    return { most: Math.min(6, p.most), loading: Math.min(3, p.loading), keptAway: 1 }
+  })
+  return screenPool
+}
+
+/** What a screen shows, drawn small in its outline: the page itself while it has its turn, over its name. */
+function ScreenPic({
+  shows,
+  page,
+}: {
+  shows: { slug: string; title: string } | null
+  page: { id: string; title: string; version: number | null } | undefined
+}) {
+  if (!shows) return null
+  const name = <span className="ws-scr-shows">{shows.title}</span>
+  if (!page) return name
+  return (
+    <span className="ws-scr-pic">
+      <Preview key={`${page.id}:${page.version}`} artifactId={page.id as Id<'artifacts'>} title={page.title} cover={name} pool={screenSlots} />
+    </span>
   )
 }
 

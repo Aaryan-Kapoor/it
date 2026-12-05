@@ -1,7 +1,12 @@
 // Each agent app's mark, drawn in the colour of the text around it and never in the app's own,
-// so that the site stays two colours, and each app's name as a person knows it. A workspace whose
-// conversation a T3 Code thread holds carries T3 Code's mark and name, since that is where the
-// person sees it, whichever agent runs in the thread.
+// so that the site stays two colours, and each app's name as a person knows it.
+//
+// One rule names an app everywhere. Where the agent acts or speaks (it works, it asks, it stopped,
+// the box that types to it), it is called by the app that runs it, "Codex", with that app's mark:
+// that is who is working, whichever window holds the conversation. Where the person chooses how a
+// workspace is started, or reads how one was (the start box's app, "Start it with … instead", the
+// line under a workspace's name), it is called by the way it runs, "Codex in T3 Code", with T3
+// Code's mark, since a T3 Code thread holds that conversation and is where it can be opened too.
 import type { ReactNode } from 'react'
 
 const NAMES: Record<string, string> = {
@@ -14,14 +19,13 @@ const NAMES: Record<string, string> = {
   t3: 'T3 Code',
 }
 
-/** An agent app's name, or T3 Code's for a conversation one of its threads holds. An app It does not know is called by its id. */
-export function appName(harness: string | null | undefined, via?: string | null): string {
-  if (via === 't3') return NAMES.t3!
+/** The name of the app that runs an agent, where the agent acts or speaks. An app It does not know is called by its id. */
+export function appName(harness: string | null | undefined): string {
   if (!harness) return 'Your agent'
   return NAMES[harness] ?? harness
 }
 
-/** The longer name an app is chosen by where the way it is started matters: "Codex in T3 Code". */
+/** The name of the way an agent runs, where that is chosen or read: "Codex in T3 Code", or the app's own name. Draw it with `<AppMark harness via>`. */
 export const appChoiceName = (harness: string | null | undefined, via?: string | null): string =>
   via === 't3' ? `${appName(harness)} in T3 Code` : appName(harness)
 

@@ -41,7 +41,7 @@ Your agent builds the page the job needs, like a whiteboard, a floor plan or a r
 
 ### Start it from It
 
-Type what you want on It's home, choose the agent app, the computer and the folder, and press Start. It starts your own Claude Code, Codex, Pi, OpenCode or Hermes Agent there, with the app's own command, and the agent answers with the page itself, with a small box beside it where you talk to it as it works.
+Type what you want on It's home, add any files or pictures it needs, choose the agent app, the computer and the folder, and press Start. It starts your own Claude Code, Codex, Pi, OpenCode or Hermes Agent there, with the app's own command, and the agent answers with the page itself, with a small box beside it where you talk to it as it works.
 
 ### On the screen it belongs on
 

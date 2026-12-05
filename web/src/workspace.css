@@ -911,9 +911,6 @@
 .ws-stopx:hover {
   color: var(--danger);
 }
-.ws-alert {
-  color: var(--danger);
-}
 .ws-ans {
   display: flex;
   gap: 5px;
@@ -1620,7 +1617,11 @@
     padding: 0;
     justify-content: center;
   }
-  .ws-dock-note {
+  /* On a phone the note keeps only the screen its page opens on, where there is that to choose */
+  .ws-dock-note:not(:has(.ws-opens)) {
+    display: none;
+  }
+  .ws-dock-say {
     display: none;
   }
   .ws-seat {
@@ -1707,4 +1708,136 @@
     animation: none;
     opacity: 0.6;
   }
+}
+
+/* ══ Files with what is typed, and the words carried from the home ══ */
+
+/* The first words wait, unseen, while the words typed on the home move onto them, and do not come in again once they have */
+.ws-you-said.is-carried {
+  animation: none;
+}
+.ws-you-said.is-landing > p {
+  visibility: hidden;
+}
+.ws-dock-in,
+.ws-p-box {
+  position: relative;
+  flex-wrap: wrap;
+}
+.ws-dock-in.is-drop,
+.ws-p-box.is-drop {
+  box-shadow:
+    var(--shadow-lift),
+    inset 0 0 0 2px var(--fg);
+}
+.ws-box-files {
+  flex: 0 0 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0 2px;
+}
+.ws-dock-in .ws-box-files {
+  margin-left: -10px;
+}
+.ws-box-refused {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--wait);
+}
+.ws-tool {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  margin-bottom: 1px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--fg-muted);
+  transition:
+    color 0.12s var(--ease-swift),
+    background 0.12s var(--ease-swift);
+}
+.ws-tool:hover {
+  color: var(--fg);
+  background: var(--panel-2);
+}
+.ws-dock-in .ws-tool {
+  margin-left: -10px;
+}
+.ws-p-box .ws-tool {
+  width: 30px;
+  height: 30px;
+  margin-left: -6px;
+}
+.ws-m-files {
+  margin-top: 6px;
+}
+.ws-m-files .att-sent-one {
+  width: 52px;
+  height: 36px;
+}
+.ws-fail-files {
+  font-size: 12.5px;
+  color: var(--fg-muted);
+}
+.ws-m-files .att-sent-one {
+  background: var(--bg);
+}
+/* Open carries the mark of a notice that asks something of the person, in place of a button of its own */
+.ws-b.has-alert {
+  position: relative;
+  color: var(--danger);
+}
+.ws-b.has-alert::after {
+  content: "";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--danger);
+  box-shadow: 0 0 0 2px var(--overlay);
+}
+.ws-opens {
+  position: relative;
+  white-space: nowrap;
+}
+.ws-opens b {
+  font-weight: 550;
+  color: var(--fg-muted);
+}
+.ws-opens-b {
+  color: var(--fg-muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ws-opens-b:hover {
+  color: var(--fg);
+}
+.ws-opens-pop {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 50%;
+  margin-left: -142px;
+  text-align: left;
+  white-space: normal;
+}
+.ws-opens-pop small {
+  color: var(--fg-faint);
+}
+.ws-scr-mini {
+  position: relative;
+  overflow: hidden;
+}
+.ws-scr-pic {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.ws-scr-pic .card-shot {
+  display: grid;
+  place-items: center;
 }
