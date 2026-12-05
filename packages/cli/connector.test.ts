@@ -112,6 +112,8 @@ const stand = vi.hoisted(() => ({
     /** Every thread It asked T3 Code to launch for a workspace, what each launch answers where a test says, the conversation each thread runs, and every thread It asked T3 Code to stop. */
     launches: [] as Record<string, unknown>[],
     launchAnswer: null as null | { failure: string; why: string },
+    /** Where it is set, a launch is answered only once it has settled. */
+    launchAfter: null as Promise<void> | null,
     conversations: new Map<string, { harness: string; id: string }>(),
     stops: [] as { thread: string; what: string }[],
   },
@@ -171,6 +173,7 @@ vi.mock('./src/t3', async (original) => ({
   wentUnanswered: (what: string) => stand.t3.lost.has(what),
   t3Launch: async (_t3: unknown, start: Record<string, unknown>) => {
     stand.t3.launches.push(start)
+    await stand.t3.launchAfter
     return stand.t3.launchAnswer ?? { thread: 'thread-launched', resumed: false }
   },
   t3ThreadConversation: async (_t3: unknown, thread: string) => stand.t3.conversations.get(thread),
@@ -536,6 +539,7 @@ afterEach(async () => {
   stand.t3.runsAsked.length = 0
   stand.t3.launches.length = 0
   stand.t3.launchAnswer = null
+  stand.t3.launchAfter = null
   stand.t3.conversations.clear()
   stand.t3.stops.length = 0
   if (home) rmSync(home, { recursive: true, force: true })
@@ -8975,6 +8979,55 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(calls('workspaces:ended')[1]).toMatchObject({ key: 'wother000000000000000', outcome: 'failed', failure: 't3_unreachable' })
   }, 30_000)
 
+  test('a stop of a workspace whose thread T3 Code launched, before It knows its conversation, is put to that thread by the workspace’s id', async () => {
+    stand.t3.running = true
+    await start('socket', { wanted: ['codex'] }, (home) =>
+      writeFileSync(path.join(home, 't3-launched.json'), JSON.stringify({ [KEY]: { harness: 'codex', thread: 'thread-launched', at: Date.now() } })),
+    )
+    stand.watching.get('machines:me')!({ wanted: ['codex'], stops: [] })
+    await pause(300)
+    stand.watching.get('machines:me')!({ wanted: ['codex'], stops: [{ harness: 'codex', sessionId: KEY, at: 5 }] })
+    await until(() => stand.t3.stops.length > 0)
+    expect(stand.t3.stops).toEqual([{ thread: 'thread-launched', what: `codex:${KEY}:5` }])
+    // Heard again, the same stop is not put twice
+    stand.watching.get('machines:me')!({ wanted: ['codex'], stops: [{ harness: 'codex', sessionId: KEY, at: 5 }] })
+    await pause(300)
+    expect(stand.t3.stops).toHaveLength(1)
+  }, 30_000)
+
+  test('a workspace the person stopped while T3 Code was launching its thread has the thread stopped once it is there', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    stand.t3.running = true
+    let launch = () => {}
+    stand.t3.launchAfter = new Promise<void>((resolve) => {
+      launch = resolve
+    })
+    await start('socket', { wanted: ['codex'] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { via: 't3' }))
+    await until(() => stand.t3.launches.length > 0, 20_000)
+    const run = String(calls('workspaces:began')[0]!.run)
+    stand.watching.get('machines:me')!({ wanted: ['codex'], runs: [{ harness: 'codex', sessionId: KEY, run, stop: true }], stops: [] })
+    await pause(300)
+    expect(stand.t3.stops).toEqual([])
+    launch()
+    await until(() => stand.t3.stops.length > 0, 20_000)
+    expect(stand.t3.stops).toEqual([{ thread: 'thread-launched', what: `${KEY}:launch` }])
+  }, 30_000)
+
+  test('a start that T3 Code refused is ended as failed with the code for that', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    stand.t3.running = true
+    stand.t3.launchAnswer = { failure: 't3_refused', why: 'T3 Code refused the launch' }
+    await start('socket', { wanted: ['codex'] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { via: 't3' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, outcome: 'failed', failure: 't3_refused' })
+  }, 30_000)
+
   test('a stop asked of a conversation that a thread of T3 Code holds is put to the thread, and none from before this connector', async () => {
     stand.t3.running = true
     await start('socket', { wanted: ['codex'] }, (home) =>
@@ -8987,6 +9040,38 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     await until(() => stand.t3.stops.length > 0)
     expect(stand.t3.stops[0]!.thread).toBe('thread-launched')
   }, 30_000)
+
+  test('what the person did on a page of a workspace reopens its conversation where Auto-wake is off, and what the page sent by itself does not', async () => {
+    const app = standInApp('codex', 1)
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    await start('socket', { wanted: ['codex'] }, () => noteConversation({ harness: 'codex', id: 'thread-5' }, folder))
+    stand.closed.add('thread-5')
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    const pressed = (id: string, attended: boolean, inWorkspace?: string) => ({
+      id,
+      artifact: 'garden-plan',
+      title: 'Garden plan',
+      name: 'pick-bed',
+      payload: '{"bed":2}',
+      at: Date.now() - 1000,
+      attended,
+      session: { harness: 'codex', id: 'thread-5' },
+      version: 1,
+      ...(inWorkspace ? { inWorkspace } : {}),
+    })
+    // Sent by the page itself, with no sign of anyone at it, and Auto-wake off: it waits
+    offer(pressed('by-itself-5', false))
+    await pause(1500)
+    expect(app.started()).toBe(false)
+    // Done by the person on the workspace's page: its conversation is reopened, in the words for a page's action
+    offer(pressed('pressed-5', true, KEY))
+    await until(() => app.read('given').length > 0, 20_000)
+    expect(app.read('args')).toContain('thread-5')
+    expect(app.read('given')).toContain('pick-bed')
+    expect(app.read('given')).not.toContain('typed this to you in It')
+    expect(app.read('given')).not.toContain(KEY)
+  }, 40_000)
 })
 
 /** A folder as the system names it, through any link on the way, as a program run in it finds itself. */

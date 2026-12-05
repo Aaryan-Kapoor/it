@@ -41,11 +41,20 @@ async function asClicks(ctx: QueryCtx, rows: Doc<'actions'>[]) {
   const pages = new Map<string, Doc<'artifacts'> | null>()
   // Which revision each page's state is at now: a small record of its own, never the state
   const revisions = new Map<string, number>()
+  const workspaces = new Map<string, Doc<'workspaces'> | null>()
   const out = []
   for (const x of rows) {
     if (!pages.has(x.artifactId)) pages.set(x.artifactId, await ctx.db.get(x.artifactId))
     const a = pages.get(x.artifactId)
     if (!a) continue
+    // Done by the person on a page of a workspace's conversation, which is still the conversation
+    // it is addressed to: its conversation is reopened for it as for what is typed to the workspace
+    let ws: Doc<'workspaces'> | null = null
+    if (x.workspaceId !== undefined && a.workspace === undefined && x.attended === true) {
+      if (!workspaces.has(x.workspaceId)) workspaces.set(x.workspaceId, await ctx.db.get(x.workspaceId))
+      ws = workspaces.get(x.workspaceId) ?? null
+    }
+    const inWorkspace = ws && ws.machineId === x.machineId && ws.harness === x.harness && ws.conversation === x.sessionId ? ws.key : null
     // What the person acted on may have been replaced since: a click made while a display was
     // out of reach arrives later, and an agent that has published again, or changed the page's
     // state, in between must be told which version and which state it answers. The title is the
@@ -67,6 +76,9 @@ async function asClicks(ctx: QueryCtx, rows: Doc<'actions'>[]) {
       session: x.harness && x.sessionId && x.harness !== UNBOUND ? { harness: x.harness, id: x.sessionId } : null,
       // A workspace's start, or what the person typed to it, by the workspace's id: done in It and not on a page
       ...(keyOfPage(a) !== null ? { workspace: keyOfPage(a)! } : {}),
+      // Done by the person on a page of that workspace's: for the connector, which reopens the
+      // workspace's conversation for it whether or not Auto-wake is on, and never for the agent
+      ...(inWorkspace !== null ? { inWorkspace } : {}),
       version: x.contentVersion,
       ...(x.baseStateRevision === undefined ? {} : { stateRevision: x.baseStateRevision }),
       // Only when it is another version, or another revision: what the person acted on has changed since
@@ -341,8 +353,9 @@ export const inboxPage = query({
     /**
      * Asked by a connector that starts workspaces, where the backend names `TAKES.workspaces`:
      * the starts this machine is to make, and what the person typed to a workspace begun here,
-     * whether or not its conversation is open and whether or not Auto-wake is on, since the
-     * person is typing to it in It. `after` is the id of the last workspace the previous asking
+     * answered in it, or did on one of its pages, whether or not its conversation is open and
+     * whether or not Auto-wake is on, since the person is working in it in It. What a page of it
+     * sent with no sign of anyone at it is not among these (`offeredUnder`). `after` is the id of the last workspace the previous asking
      * came to, or empty to begin at the first, and the answer says where this one ended.
      */
     workspaces: v.optional(v.object({ after: v.string() })),

@@ -584,6 +584,159 @@ describe('the pages of a workspace', () => {
   })
 })
 
+describe('what the person does on a workspace’s pages', () => {
+  /** A page the conversation made, with one version, on the laptop. */
+  const pageOf = (f: F, slug: string, conversation: string, harness = 'codex') =>
+    f.t.run((ctx) =>
+      ctx.db.insert('artifacts', {
+        userId: f.ids.user,
+        slug,
+        title: 'Garden plan',
+        currentVersion: 1,
+        lastVersion: 1,
+        bytes: 1,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        machineId: f.ids.laptop,
+        session: { harness, id: conversation },
+      }),
+    )
+  /** A click on a page, as the site sends it: `attended` where it saw a sign that someone had just used the page. */
+  const press = async (f: F, artifactId: Id<'artifacts'>, clientActionId: string, attended: boolean) => {
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    return f.owner.mutation(api.actions.submit, {
+      artifactId,
+      displayKey: DISPLAY,
+      replayUntil: until,
+      envelope: { v: 1, clientActionId, name: 'pick-bed', payload: '{"bed":2}', contentVersion: 1, attended },
+    })
+  }
+  /** A workspace in Codex, bound to `thread-5`, whose start's run has ended, with a page of its conversation's. */
+  async function working(over: Record<string, unknown> = {}) {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex', mode: 'ask', ...over })
+    await begin(f, key, 'run-1', 'thread-5')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    const page = await pageOf(f, 'garden-plan', 'thread-5')
+    return { f, key, page }
+  }
+  const reopen = (f: F, ids: string[], conversation = 'thread-5', run = 'run-2') =>
+    f.laptop.mutation(api.machines.runBegan, { for: { harness: 'codex', id: conversation }, run, ids, modes: ['codex'] })
+
+  test('a person’s click there is offered with what is typed to the workspace, and reopens its conversation without Auto-wake, in the mode it was started in', async () => {
+    const { f, key, page } = await working()
+    const { actionId } = await press(f, page, 'pressed-on-page-1', true)
+    const offered = await f.inbox()
+    expect(offered.clicks.map((c) => [c.id, c.name, c.session, c.inWorkspace, c.workspace])).toEqual([
+      [actionId, 'pick-bed', { harness: 'codex', id: 'thread-5' }, key, undefined],
+    ])
+    expect(await reopen(f, [actionId])).toEqual({ stopped: false, mode: 'ask' })
+    // Wherever else it is offered, it says the same: here, to its conversation that is open
+    const listening = await f.laptop.query(api.delivery.inboxPage, { listening: [{ harness: 'codex', id: 'thread-5' }], queues: [], after: [] })
+    expect(listening.clicks.map((c) => c.inWorkspace)).toEqual([key])
+    // And another machine is offered none of it
+    expect((await f.inbox(f.studio)).clicks).toEqual([])
+  })
+
+  test('what a page of it sent with no sign of anyone at it waits for Auto-wake, as on any page, and is never told to reopen it', async () => {
+    const { f, page } = await working()
+    const { actionId } = await press(f, page, 'sent-by-itself-1', false)
+    expect((await f.inbox()).clicks).toEqual([])
+    const listening = await f.laptop.query(api.delivery.inboxPage, { listening: [{ harness: 'codex', id: 'thread-5' }], queues: [], after: [] })
+    expect(listening.clicks.map((c) => [c.id, c.inWorkspace])).toEqual([[actionId, undefined]])
+    // A machine that reopened for it alone is told that reopening is off
+    expect(await reopen(f, [actionId])).toMatchObject({ off: true })
+    // With a person's click beside it, it goes with that one
+    const { actionId: theirs } = await press(f, page, 'pressed-on-page-2', true)
+    expect(await reopen(f, [actionId, theirs])).toEqual({ stopped: false, mode: 'ask' })
+    // Where Auto-wake is on for the app, it reopens it by itself, within Auto-wake's own limits
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { wakes: [{ harness: 'codex', since: Date.now() - 1000 }] }))
+    expect(await reopen(f, [actionId], 'thread-5', 'run-3')).toEqual({ stopped: false, mode: 'ask' })
+  })
+
+  test('a page another conversation has taken is that conversation’s, and what waits on it is offered under no workspace', async () => {
+    const { f, key, page } = await working()
+    const { actionId: before } = await press(f, page, 'pressed-before-take', true)
+    expect((await f.inbox()).clicks.map((c) => c.inWorkspace)).toEqual([key])
+    await f.laptop.mutation(api.artifacts.take, { slug: 'garden-plan', session: { harness: 'codex', id: 'thread-other' } })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    vi.advanceTimersByTime(10)
+    const { actionId: after } = await press(f, page, 'pressed-after-take', true)
+    expect((await f.inbox()).clicks).toEqual([])
+    const there = await f.laptop.query(api.delivery.inboxPage, { listening: [{ harness: 'codex', id: 'thread-other' }], queues: [], after: [] })
+    expect(there.clicks.map((c) => [c.id, c.inWorkspace])).toEqual([
+      [before, undefined],
+      [after, undefined],
+    ])
+    expect(await reopen(f, [after], 'thread-other')).toMatchObject({ off: true })
+    // Taken back by the workspace's conversation, it is the workspace's again, with what waits on it
+    await f.laptop.mutation(api.artifacts.take, { slug: 'garden-plan', session: { harness: 'codex', id: 'thread-5' } })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect((await f.inbox()).clicks.map((c) => [c.id, c.inWorkspace])).toEqual([
+      [before, key],
+      [after, key],
+    ])
+  })
+
+  test('a page the conversation made before It knew it is the workspace’s once it is bound', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex', via: 't3' })
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    const page = await pageOf(f, 'garden-plan', 'thread-from-t3')
+    const { actionId } = await press(f, page, 'pressed-before-bind', true)
+    expect((await f.inbox()).clicks).toEqual([])
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-from-t3' })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect((await f.inbox()).clicks.map((c) => [c.id, c.inWorkspace])).toEqual([[actionId, key]])
+  })
+
+  test('a workspace that is archived, stopped or failed is reopened for a click on its page as for what is typed to it', async () => {
+    // Archived: put away from the home, and nothing about its agent changes
+    const archived = await working()
+    await archived.f.owner.mutation(api.workspaces.archive, { key: archived.key })
+    const a = await press(archived.f, archived.page, 'pressed-when-archived', true)
+    expect((await archived.f.inbox()).clicks.map((c) => [c.id, c.inWorkspace])).toEqual([[a.actionId, archived.key]])
+    expect(await reopen(archived.f, [a.actionId])).toEqual({ stopped: false, mode: 'ask' })
+
+    // Stopped: what was done before the stop goes with it, and what is done after sets it going again
+    const stopped = await working()
+    const early = await press(stopped.f, stopped.page, 'pressed-before-stop', true)
+    vi.advanceTimersByTime(1000)
+    expect(await stopped.f.owner.mutation(api.workspaces.stop, { key: stopped.key })).toEqual({ stopping: true })
+    await stopped.f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    vi.advanceTimersByTime(1000)
+    const late = await press(stopped.f, stopped.page, 'pressed-after-stop', true)
+    expect((await stopped.f.inbox()).clicks.map((c) => c.id)).toEqual([late.actionId])
+    expect(await reopen(stopped.f, [early.actionId])).toEqual({ stopped: true })
+    expect(await reopen(stopped.f, [late.actionId])).toEqual({ stopped: false, mode: 'ask' })
+
+    // Failed after its agent joined: typing to it reopens it, and so does a click on its page
+    const failed = await fixture()
+    const { key } = await failed.start({ harness: 'codex' })
+    await begin(failed, key, 'run-1', 'thread-6')
+    await failed.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'failed', failure: 'timed_out' })
+    expect((await failed.owner.query(api.workspaces.get, { key })).status).toBe('failed')
+    const page = await pageOf(failed, 'failed-plan', 'thread-6')
+    const pressed = await press(failed, page, 'pressed-when-failed', true)
+    expect((await failed.inbox()).clicks.map((c) => [c.id, c.inWorkspace])).toEqual([[pressed.actionId, key]])
+    expect(await reopen(failed, [pressed.actionId], 'thread-6')).toMatchObject({ stopped: false })
+  })
+
+  test('a machine where It does not reopen conversations reopens it for neither a click nor what is typed', async () => {
+    const { f, key, page } = await working()
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { system: 'win32', reopens: false }))
+    const pressed = await press(f, page, 'pressed-on-windows', true)
+    vi.advanceTimersByTime(10)
+    const typed = await f.message(key, 'And on Windows', 'typed-on-windows')
+    // Offered all the same, for its conversation's add-on and for `it wait`, as what is typed is
+    expect((await f.inbox()).clicks.map((c) => c.id)).toEqual([pressed.actionId, typed.actionId])
+    expect(await reopen(f, [pressed.actionId])).toMatchObject({ off: true })
+    expect(await reopen(f, [typed.actionId])).toMatchObject({ off: true })
+  })
+})
+
 describe('stopping a workspace', () => {
   test('before its machine began it, the start is dropped and never begins', async () => {
     const f = await fixture()
@@ -633,6 +786,71 @@ describe('stopping a workspace', () => {
     const left = await f.t.run(async (ctx) => (await ctx.db.query('actions').collect()).filter((x) => x.artifactId === ws.page && x.delivery !== 'handed_off'))
     expect(left).toEqual([])
     expect(await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-p', outcome: 'stopped' })).toEqual({ stopped: true })
+  })
+
+  test('a thread of T3 Code is stopped through the stops its machine is told of, by the workspace’s id until It knows the conversation, and once for each stop', async () => {
+    /**
+     * What the connector puts to T3 Code of the stops `machines.me` gives, as it reads them: by the
+     * conversation, a stop asked later than the last it heard of that conversation, and none before
+     * it has heard once which stops there are.
+     */
+    const connector = () => {
+      const seen = new Map<string, number>()
+      let heard = false
+      return (stops: { harness: string; sessionId: string; at: number }[]) => {
+        const put: string[] = []
+        for (const s of stops) {
+          const key = `${s.harness}:${s.sessionId}`
+          const before = seen.get(key)
+          seen.set(key, s.at)
+          if (heard && (before === undefined || before < s.at)) put.push(key)
+        }
+        heard = true
+        return put
+      }
+    }
+    const f = await fixture()
+    const heard = connector()
+    const stops = async () => (await f.laptop.query(api.machines.me, {})).stops
+    expect(await stops()).toEqual([])
+    expect(heard(await stops())).toEqual([])
+    const { key } = await f.start({ harness: 'codex', via: 't3' })
+    await begin(f, key, 'run-t3')
+    // T3 Code launched the thread, which It holds no run of, and It does not know the conversation yet
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    expect((await f.laptop.query(api.machines.me, {})).runs).toEqual([])
+    vi.advanceTimersByTime(1000)
+    expect(await f.owner.mutation(api.workspaces.stop, { key })).toEqual({ stopping: true })
+    const first = await stops()
+    expect(first).toEqual([{ harness: 'codex', sessionId: key, at: Date.now() }])
+    expect(heard(first)).toEqual([`codex:${key}`])
+    expect(heard(await stops())).toEqual([])
+    // Bound since, the stop it put already is not put again under the conversation
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-from-t3' })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(heard(await stops())).toEqual([])
+    // The person types to it, and stops it again: that stop is the conversation's
+    vi.advanceTimersByTime(1000)
+    await f.message(key, 'Carry on after all', 'typed-after-t3-stop')
+    vi.advanceTimersByTime(1000)
+    expect(await f.owner.mutation(api.workspaces.stop, { key })).toEqual({ stopping: true })
+    expect(heard(await stops())).toEqual(['codex:thread-from-t3'])
+    // And a third time, with nothing typed between: It cannot tell whether the thread is at work, so it is asked again
+    vi.advanceTimersByTime(1000)
+    expect(await f.owner.mutation(api.workspaces.stop, { key })).toEqual({ stopping: true })
+    expect(heard(await stops())).toEqual(['codex:thread-from-t3'])
+    // A machine is told only its own stops: the other machine hears none of them
+    expect((await f.studio.query(api.machines.me, {})).stops).toEqual([])
+  })
+
+  test('a thread T3 Code never launched is not stopped, as there is nothing to stop', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex', via: 't3' })
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'failed', failure: 't3_refused' })
+    expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'failed', failure: 't3_refused' })
+    expect(await f.owner.mutation(api.workspaces.stop, { key })).toEqual({ stopping: false })
+    expect((await f.laptop.query(api.machines.me, {})).stops).toEqual([])
   })
 
   test('after it ended, with nothing waiting, there is nothing to stop', async () => {
