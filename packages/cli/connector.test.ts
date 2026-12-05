@@ -8643,7 +8643,10 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
   const KEY = 'wtrip0000000000000000'
   const offer = (...clicks: Record<string, unknown>[]) => stand.watching.get('delivery:inboxPage')!(clicks)
   /** A start as It offers it: the workspace's own, for no conversation, with what the machine needs to begin it. */
-  const startClick = (folder: string, over: { id?: string; key?: string; harness?: string; via?: 't3'; mode?: string } = {}) => ({
+  const startClick = (
+    folder: string,
+    over: { id?: string; key?: string; harness?: string; via?: 't3'; mode?: string; model?: string; effort?: string } = {},
+  ) => ({
     id: over.id ?? 'start-1',
     artifact: `.${over.key ?? KEY}`,
     title: '',
@@ -8654,6 +8657,8 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
       ...(over.via ? { via: over.via } : {}),
       folder,
       ...(over.mode ? { mode: over.mode } : {}),
+      ...(over.model ? { model: over.model } : {}),
+      ...(over.effort ? { effort: over.effort } : {}),
       prompt: 'Plan a week in Lisbon',
     }),
     at: Date.now(),
@@ -8779,6 +8784,74 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     await until(() => calls('machines:report').some((r) => Array.isArray(r.starts) && r.starts.length > 0))
     expect(calls('machines:report').findLast((r) => Array.isArray(r.starts))!.starts).toEqual(['codex', 'pi'])
   })
+
+  /** Writes Codex's list of its models where the connector's Codex keeps it. */
+  const codexList = (...slugs: string[]) =>
+    writeFileSync(
+      path.join(process.env.CODEX_HOME!, 'models_cache.json'),
+      JSON.stringify({
+        models: slugs.map((slug, priority) => ({
+          slug,
+          display_name: slug.toUpperCase(),
+          visibility: 'list',
+          priority,
+          supported_reasoning_levels: [{ effort: 'high' }],
+        })),
+      }),
+    )
+
+  test('what each start offers to choose is reported once, and again only when it changes', async () => {
+    await start('socket', { wanted: ['codex', 'pi'] }, () => codexList('gpt-6.2-sol'))
+    // Said as soon as the look has found what this machine can start
+    await until(() => calls('workspaces:models').some((c) => c.startModels.codex))
+    // Codex's models from its own list here; Pi, which chooses none, has no entry
+    expect(calls('workspaces:models').at(-1)).toEqual({
+      startModels: { codex: { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-SOL', efforts: ['high'] }], efforts: ['high'] } },
+    })
+    const told = calls('workspaces:models').length
+    // Another report, after another look, with nothing changed in what is offered: nothing more is said
+    const reported = calls('machines:report').length
+    wants(['codex'])
+    await until(() => calls('machines:report').length > reported)
+    await pause(300)
+    expect(calls('workspaces:models')).toHaveLength(told)
+    // Codex's list changes, and with the next report it is said again
+    codexList('gpt-6.2-sol', 'gpt-6-luna')
+    wants(['codex', 'pi'])
+    await until(() => calls('workspaces:models').length > told)
+    expect(
+      calls('workspaces:models')
+        .at(-1)
+        .startModels.codex.models.map((m: { id: string }) => m.id),
+    ).toEqual(['gpt-6.2-sol', 'gpt-6-luna'])
+  })
+
+  test('where Codex’s list is missing or cannot be read, Codex offers no choice, and nothing else is the worse for it', async () => {
+    await start('socket', { wanted: ['codex', 'pi'] }, () => writeFileSync(path.join(process.env.CODEX_HOME!, 'models_cache.json'), '{ not json'))
+    await until(() => calls('machines:report').some((r) => Array.isArray(r.starts) && r.starts.length === 2))
+    await until(() => calls('workspaces:models').length > 0)
+    await pause(300)
+    expect(calls('workspaces:models').every((c) => JSON.stringify(c) === JSON.stringify({ startModels: {} }))).toBe(true)
+    expect(calls('machines:report').findLast((r) => Array.isArray(r.starts))!.starts).toEqual(['codex', 'pi'])
+  })
+
+  test('is run with the model and the effort chosen for it, and with neither where none was', async () => {
+    const app = standInApp('codex')
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    await start('socket', { wanted: ['codex'] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { model: 'gpt-6.2-sol', effort: 'high' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(app.read('args')).toContain('-m gpt-6.2-sol -c model_reasoning_effort="high" -')
+    // Said in the log only as chosen, never by name
+    expect(said.join('\n')).toContain('with the model and effort chosen')
+    expect(said.join('\n')).not.toContain('gpt-6.2-sol')
+    offer(startClick(folder, { id: 'start-2', key: 'wplainplainplain0002' }))
+    await until(() => calls('workspaces:ended').length > 1, 20_000)
+    expect(app.read('args', 1)).not.toContain(' -m ')
+    expect(app.read('args', 1)).not.toContain('model_reasoning_effort')
+  }, 30_000)
 
   test('is claimed, begun, handed over and run with the app’s own command in its folder, the note on its input, and ended well', async () => {
     const app = standInApp('codex')

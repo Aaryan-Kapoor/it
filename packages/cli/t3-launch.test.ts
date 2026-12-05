@@ -51,7 +51,12 @@ describe('the models T3 Code offers for a thread', () => {
           driver: 'claudeAgent',
           enabled: true,
           models: [
-            { slug: 'claude-opus-5-5', name: 'Claude Opus 5.5', isCustom: false, capabilities: { optionDescriptors: [select('effort', 'low', 'high', 'max')] } },
+            {
+              slug: 'claude-opus-5-5',
+              name: 'Claude Opus 5.5',
+              isCustom: false,
+              capabilities: { optionDescriptors: [select('effort', 'low', 'high', 'max')] },
+            },
             { slug: 'claude-haiku-5', name: 'Claude Haiku 5', isCustom: false, capabilities: null },
             { slug: 'has spaces', name: 'Odd', isCustom: true, capabilities: null },
           ],
@@ -395,7 +400,11 @@ describe.skipIf(process.platform === 'win32')('launching a workspace’s thread,
     try {
       // A model chosen: that one, with the effort where one was chosen, as T3 Code names its option for each app
       await t3Launch(server.t3, start('wlaunchmodelchosen01', { model: 'claude-sonnet-5', effort: 'low' }), 'linux')
-      expect(server.requests.at(-1)!.payload.modelSelection).toEqual({ instanceId: 'claudeAgent', model: 'claude-sonnet-5', options: [{ id: 'effort', value: 'low' }] })
+      expect(server.requests.at(-1)!.payload.modelSelection).toEqual({
+        instanceId: 'claudeAgent',
+        model: 'claude-sonnet-5',
+        options: [{ id: 'effort', value: 'low' }],
+      })
       await t3Launch(server.t3, start('wlaunchmodelchosen02', { model: 'claude-sonnet-5' }), 'linux')
       expect(server.requests.at(-1)!.payload.modelSelection).toEqual({ instanceId: 'claudeAgent', model: 'claude-sonnet-5' })
       // Only an effort: the model last used, with its other options kept and its effort replaced

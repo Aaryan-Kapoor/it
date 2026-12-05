@@ -594,7 +594,13 @@ describe('what the connector is offered', () => {
     const f = await fixture()
     const said = await f.laptop.mutation(api.workspaces.models, {
       startModels: {
-        codex: { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['low', 'high'] }, { id: 'gpt-6-luna', label: 'GPT-6-Luna' }], efforts: ['low', 'high', 'max'] },
+        codex: {
+          models: [
+            { id: 'gpt-6.2-sol', label: 'GPT-6.2-Sol', efforts: ['low', 'high'] },
+            { id: 'gpt-6-luna', label: 'GPT-6-Luna' },
+          ],
+          efforts: ['low', 'high', 'max'],
+        },
         'claude-code': { models: [{ id: 'opus', label: 'Opus' }], efforts: ['high'] },
         pi: { models: [{ id: 'x', label: 'X' }], efforts: [] },
       },

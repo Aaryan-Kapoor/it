@@ -237,8 +237,7 @@ describe('the command each agent app is started with', () => {
 })
 
 describe('the model and the effort a start chose', () => {
-  const argvOf = (harness: string, more: Record<string, unknown> = {}) =>
-    started(starting(harness, { ...has, text: PROMPT, version: '9.9.9', ...more })).argv
+  const argvOf = (harness: string, more: Record<string, unknown> = {}) => started(starting(harness, { ...has, text: PROMPT, version: '9.9.9', ...more })).argv
 
   test('Claude Code is given the model and the effort chosen before the tools it allows, and neither where none was chosen', () => {
     const argv = argvOf('claude-code', { model: 'opus', effort: 'xhigh' })

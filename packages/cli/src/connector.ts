@@ -32,7 +32,10 @@ import {
   START,
   START_VIAS,
   type StartFailure,
+  type StartModelOffer,
+  type StartModels,
   type StartPayload,
+  startModelsOf,
   startPayloadOf,
   startRoute,
   T3_CHECKING,
@@ -92,7 +95,10 @@ import { alone, lockHeld } from './serve/backend'
 import * as service from './service'
 import { claudeFolders, codexHooksPending, detectAll, type HarnessStatus, KNOWN, newerProgramSeen, reconcile, turnBackOn } from './setup'
 import {
+  CLAUDE_MODELS,
   claudeSessionFor,
+  codexModelOffer,
+  codexModelsFile,
   FOLDER_PATH_MOST,
   machineFolders,
   makeFolder,
@@ -112,6 +118,7 @@ import {
   t3Held,
   t3Launch,
   t3NearRead,
+  t3Offers,
   t3Refusal,
   t3Running,
   t3RunsNow,
@@ -4329,6 +4336,58 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     )
   }
 
+  /** Codex's list of its models as last read, by when the file was last written and its size, so that it is read again only once it changes. */
+  let codexListed: { stamp: string; offer: StartModelOffer | undefined } | undefined
+  const codexOffer = (): StartModelOffer | undefined => {
+    const file = codexModelsFile()
+    let stamp = 'none'
+    try {
+      const st = statSync(file)
+      stamp = `${st.mtimeMs}:${st.size}`
+    } catch {}
+    if (codexListed?.stamp !== stamp) codexListed = { stamp, offer: stamp === 'none' ? undefined : codexModelOffer(file) }
+    return codexListed.offer
+  }
+  /** What T3 Code last said it offers for its threads (`t3Offers`), and when it was last asked, which is every five minutes at most. */
+  let t3Offered: { at: number; offers?: StartModels; asking?: boolean } = { at: 0 }
+  /**
+   * What each start this machine can make offers to choose: Claude Code's aliases and efforts,
+   * the models Codex lists here, and for a thread of T3 Code what T3 Code offers for that app, or
+   * where it could not say, the same as the app's own.
+   */
+  const startModelsHere = (): StartModels => {
+    const own: Record<string, StartModelOffer | undefined> = { 'claude-code': CLAUDE_MODELS, codex: codexOffer() }
+    const out: StartModels = {}
+    for (const route of startsHere()) {
+      const [via, harness] = route.includes(':') ? route.split(':', 2) : [undefined, route]
+      const offer = via === 't3' ? (t3Offered.offers?.[harness ?? ''] ?? own[harness ?? '']) : own[harness ?? '']
+      if (offer) out[route] = offer
+    }
+    return startModelsOf(out)
+  }
+  /** What It was last told of what this machine's starts offer to choose, so that the same is not said again. */
+  let modelsSaid = ''
+  /** Tells It what this machine's starts offer to choose, where that has changed, asking T3 Code again first where it is time to. */
+  const reportModels = async (): Promise<void> => {
+    if (!workspacesTaken || closing || over || recovery.erased) return
+    const server = t3Seen?.server
+    if (server && !t3Offered.asking && Date.now() - t3Offered.at > 5 * 60_000) {
+      t3Offered = { ...t3Offered, at: Date.now(), asking: true }
+      const offers = await t3Offers(server).catch(() => undefined)
+      // What it said before is kept where it could not be asked this time
+      t3Offered = { at: t3Offered.at, ...(offers ? { offers } : t3Offered.offers ? { offers: t3Offered.offers } : {}) }
+    }
+    const startModels = startModelsHere()
+    const said = JSON.stringify(startModels)
+    if (said === modelsSaid) return
+    await call('mutation', api.workspaces.models, { startModels }).then(
+      () => {
+        modelsSaid = said
+      },
+      (err) => seldom('models', `could not tell It which models this machine offers for a start (${why(err)}); trying again`),
+    )
+  }
+
   /** A start It offers: taken and run, one at a time for each workspace, and a few at once in all. */
   function startOffered(click: Offered): void {
     const key = click.workspace!
@@ -4432,7 +4491,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // And it is still connected, or still chosen for T3 Code's thread, as the run begins: the person may have disconnected it meanwhile
       if (viaT3 ? !throughT3(start.harness) : !connected(start.harness)) return failed('unsupported')
       if (viaT3) return await runT3Start(start, entry, failed)
-      say(`a workspace (${short(key)}) is being started in ${agentOf(start.harness)}`)
+      // Whether a model or an effort was chosen, and never which
+      const chose = [start.model ? 'model' : '', start.effort ? 'effort' : ''].filter(Boolean).join(' and ')
+      say(`a workspace (${short(key)}) is being started in ${agentOf(start.harness)}${chose ? `, with the ${chose} chosen` : ''}`)
       const ended = await runStarted(start, entry, env, resume)
       await startEnded(key, run, ended.outcome, ended.failure, click.id, ended.code)
     } finally {
@@ -4499,6 +4560,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         workspace: key,
         mode: mode ?? start.mode ?? null,
         ...(wakeModeFor(harness) ? { wakeMode: wakeModeFor(harness)! } : {}),
+        model: start.model ?? null,
+        effort: start.effort ?? null,
         itHome: home(),
         itAt: itAtNow(),
         codex: codexIn(env),
@@ -4680,6 +4743,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         workspace: key,
         mode: start.mode ?? null,
         ...(wakeModeFor(start.harness) ? { wakeMode: wakeModeFor(start.harness)! } : {}),
+        model: start.model ?? null,
+        effort: start.effort ?? null,
         folderReady: () => folderReady(start.folder, key),
       })
       if (!('failure' in launched) || launched.failure !== 't3_unanswered') break
@@ -6504,6 +6569,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if ((err as { code?: string }).code === 'unauthenticated') notOursNow()
       else say(`report: ${why(err)}`)
     })
+    // And what its starts offer to choose, where that has changed
+    void reportModels()
   }
   lookAgain = () => report(true)
   reportNow = () => void report()
