@@ -104,15 +104,15 @@ export function clockSince(w: Workspace, status: WorkspaceStatus): number | null
   return null
 }
 
-/** What the agent is doing, in a word, beside its name before the page: "is working". */
-export function stateWord(status: WorkspaceStatus, waitsForYou: boolean): string {
+/** What the agent is doing, in a word, beside its name before the page: "is working", or "is starting" while it runs and has said nothing yet. */
+export function stateWord(status: WorkspaceStatus, waitsForYou: boolean, spoken = true): string {
   if (waitsForYou) return 'is waiting for you'
   switch (status) {
     case 'waiting':
     case 'starting':
       return 'is starting'
     case 'working':
-      return 'is working'
+      return spoken ? 'is working' : 'is starting'
     case 'failed':
     case 'stopped':
       return 'stopped'
@@ -606,12 +606,15 @@ export function resumeCommand(harness: string, via: string | null, conversation:
   return `${into} && ${run}`
 }
 
-/** The command that runs the app in the folder in a terminal, for a start that failed before any conversation came of it. */
-export function startCommand(harness: string, folder: string, mode: string | null, system: string | null): string | null {
+/**
+ * The command that runs the app in the folder in a terminal, in the mode it was started in, for a
+ * start that failed before its agent said anything: Claude Code with the conversation id It chose.
+ */
+export function startCommand(harness: string, folder: string, mode: string | null, system: string | null, session: string | null = null): string | null {
   const into = system === 'win32' ? `cd /d ${quoted(folder, system)}` : `cd ${quoted(folderSaid(folder), system).replace(/^'~\//, "~/'")}`
   const chosen = startModeOf(harness, mode)
   const app: Record<string, string> = {
-    'claude-code': `claude${chosen ? ` --permission-mode ${chosen}` : ''}`,
+    'claude-code': `claude${chosen ? ` --permission-mode ${chosen}` : ''}${session ? ` --session-id ${session}` : ''}`,
     codex: 'codex',
     pi: 'pi',
     opencode: 'opencode',

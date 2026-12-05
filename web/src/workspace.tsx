@@ -34,6 +34,7 @@ import {
   deliverySaid,
   failureWords,
   folderSaid,
+  hasSpoken,
   modeLabel,
   promptAgain,
   resumeCommand,
@@ -563,7 +564,7 @@ function Forming(p: FormingProps) {
             <div className="ws-agent-col">
               <div className="ws-agent-head">
                 <b>{app}</b>
-                <span>{stateWord(status, waits)}</span>
+                <span>{stateWord(status, waits, hasSpoken(w))}</span>
                 {clockMs !== null && <span className="ws-agent-clock">{clockOf(clockMs)}</span>}
               </div>
               <div className="ws-steps">
@@ -721,8 +722,11 @@ function FailCard(p: FormingProps) {
     mode: modeLabel(w.harness, w.mode),
     ranMs: w.facts.ended ? w.facts.ended.at - (w.facts.run?.since ?? w.createdAt) : null,
   })
+  // Where the agent said something, its conversation is there to continue; where it did not, the app is run again as It ran it
   const command = words.showsInTerminal
-    ? (resumeCommand(w.harness, w.via, p.conversationId, w.folderPath, p.system) ?? startCommand(w.harness, w.folderPath, w.mode, p.system))
+    ? hasSpoken(w)
+      ? (resumeCommand(w.harness, w.via, p.conversationId, w.folderPath, p.system) ?? startCommand(w.harness, w.folderPath, w.mode, p.system))
+      : startCommand(w.harness, w.folderPath, w.mode, p.system, w.harness === 'claude-code' && w.via === null ? p.conversationId : null)
     : null
   return (
     <div className="ws-fail" role="alert">
