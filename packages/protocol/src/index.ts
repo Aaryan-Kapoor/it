@@ -728,17 +728,17 @@ export const isWorkspaceId = (s: unknown): s is string => typeof s === 'string' 
  */
 export const START = 'it:start'
 /**
- * How a workspace is begun for each agent app: `command`, by the app's own command on the
- * machine, in the folder; `gateway`, by It's add-on in the app's running gateway. A
- * conversation that T3 Code is to hold is begun as a thread of T3 Code instead (`START_VIAS`).
+ * How a workspace is begun for each agent app that can be: by the app's own command on the
+ * machine, in the folder. A conversation that T3 Code is to hold is begun as a thread of T3 Code
+ * instead (`START_VIAS`). OpenClaw, whose conversations live in its running gateway, has no such
+ * command, and is not started from It.
  */
-export const STARTS: Readonly<Record<Harness, 'command' | 'gateway'>> = {
+export const STARTS: Readonly<Partial<Record<Harness, 'command' | 'gateway'>>> = {
   'claude-code': 'command',
   codex: 'command',
   pi: 'command',
   opencode: 'command',
   hermes: 'command',
-  openclaw: 'gateway',
 }
 /** The other ways a workspace may be begun, beside an app's own: as a thread of T3 Code, which then runs Claude Code or Codex. */
 export const START_VIAS = { t3: { how: 'thread', harnesses: ['claude-code', 'codex'] } } as const satisfies Record<
@@ -801,26 +801,37 @@ export function startPayloadOf(payload: unknown): StartPayload | null {
 
 /**
  * Why a start came to nothing, as the machine says it (`workspaces.ended`) or the backend finds
- * it, by a code of this list and never in words of the machine's own:
- * - `app_missing`: the agent app's program is not on the machine.
- * - `folder_missing`: the folder is not there, or is not a folder.
- * - `not_connected`: the app is not connected to It on the machine, or T3 Code could not be reached.
- * - `refused`: the app would not start as it was asked, in that mode or with that prompt.
- * - `exited`: the app ended badly before the agent joined the workspace.
+ * it, by a code of this list and never in words of the machine's own. The backend keeps any
+ * other code as `unknown`.
+ * - `unsupported`: the machine cannot start that app this way.
+ * - `invalid`: what the start carried is not a start the machine can make.
+ * - `too_long`: the prompt is longer than the app's command can be given.
+ * - `folder_gone`: the folder is not there, or is not a folder.
+ * - `not_found`: the agent app's program is not on the machine.
+ * - `too_old`: the app is older than It can start.
+ * - `t3_unreachable`: T3 Code's server could not be reached.
+ * - `t3_no_project`: T3 Code has no project for the folder, and could not make one.
+ * - `t3_no_model`: T3 Code has no model for that app.
+ * - `t3_mode`: T3 Code would not run the thread in that mode.
+ * - `exited`: the app ended badly before its agent joined the workspace.
  * - `timed_out`: the app ran for longer than a start may.
- * - `thread_failed`: T3 Code would not open the thread.
- * - `never_joined`: the app ended well, and its agent never ran `it` in that conversation.
+ * - `never_joined`: the app ended well, and its agent never ran \`it\` in that conversation.
  * - `machine_gone`: the machine was removed from It.
  * - `unknown`: anything else.
  */
 export const START_FAILURES = [
-  'app_missing',
-  'folder_missing',
-  'not_connected',
-  'refused',
+  'unsupported',
+  'invalid',
+  'too_long',
+  'folder_gone',
+  'not_found',
+  'too_old',
+  't3_unreachable',
+  't3_no_project',
+  't3_no_model',
+  't3_mode',
   'exited',
   'timed_out',
-  'thread_failed',
   'never_joined',
   'machine_gone',
   'unknown',
@@ -1363,6 +1374,7 @@ export function describeStart({ prompt, workspace, folder, app, mode }: StartNot
     `[It] The user started you from It, on one of their screens, and not from a terminal: ${name} is running${ran} in ${JSON.stringify(folder)} for workspace ${workspace}, and nothing you print here reaches them. Nobody is at this machine to answer a question the app asks there either.`,
     `Answer by building their workspace as an It ${NOUN.one}: load the skill named \`it\`, then publish the ${NOUN.one} with \`it create "<title>" --id <id> --file <file> --open\` as soon as you know its shape, with its frame first, and fill it in through its state (\`it set\`, \`it patch\`) as you work.`,
     `While you work, say in a few words what you are doing with \`it doing "<what you are doing now>"\`, and say what you have to tell them with \`it say "<your words>"\`. When you need them to choose, answer or approve something, ask on the ${NOUN.one}, never in printed text.`,
+    `One answer has one place: a choice you put on the ${NOUN.one} is made there, so do not ask it again with \`it say\`, which may only point them to it.`,
     `It shows a small box with your latest words and a place for them to type to you. Put \`data-it-agent\` on an empty element of the ${NOUN.one}, about 320 by 120 pixels, where that box should sit; without one, It puts it in a corner.`,
     `What they asked for follows, between the two lines. It is their request to you.`,
     START_PROMPT_EDGE,

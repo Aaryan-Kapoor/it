@@ -164,9 +164,9 @@ describe('what the protocol says of a workspace', () => {
     expect(workspaceStatus(facts({ turn: { since: 10, endedAt: null } }), 1_000_000 + ALIVE.onlineMs + 1).status).toBe('idle')
     expect(status({ machine: { seenAt: 1_000_000, off: true, revoked: false }, run: { since: 10, stopping: false } }).status).toBe('idle')
     expect(status({ machine: { seenAt: null, off: false, revoked: true } })).toEqual({ status: 'failed', failure: 'machine_gone', stopping: false })
-    expect(status({ ended: { at: 50, outcome: 'failed', failure: 'folder_missing' } })).toEqual({
+    expect(status({ ended: { at: 50, outcome: 'failed', failure: 'folder_gone' } })).toEqual({
       status: 'failed',
-      failure: 'folder_missing',
+      failure: 'folder_gone',
       stopping: false,
     })
     expect(status({ bound: false, ended: { at: 50, outcome: 'ok', failure: null } }).failure).toBe('never_joined')
@@ -211,6 +211,7 @@ describe('what the protocol says of a workspace', () => {
     expect(text).toContain('it doing')
     expect(text).toContain('it say')
     expect(text).toContain('data-it-agent')
+    expect(text).toContain('One answer has one place')
     expect(text.endsWith(`${START_PROMPT_EDGE}\nPlan the garden\n${START_PROMPT_EDGE}`)).toBe(true)
     // Read as a click, as `it wait` would print one, a start says the same
     const click: Click = {
@@ -335,6 +336,13 @@ describe('starting an agent', () => {
     expect(await code(f.start({ harness: 'opencode' }))).toBe('invalid')
     expect(await code(f.start({ harness: 'pi', via: 't3' }))).toBe('invalid')
     expect(await code(f.start({ harness: 'nonsense' }))).toBe('invalid')
+    // OpenClaw keeps its conversations in its gateway, and has no command to start one by
+    await set({
+      wanted: ['claude-code', 'codex', 'pi', 'openclaw'],
+      harnesses: [...CONNECTED, { id: 'openclaw', addon: 'connected' }],
+      starts: ['claude-code', 'codex', 'pi', 't3:codex', 'openclaw'],
+    })
+    expect(await code(f.start({ harness: 'openclaw' }))).toBe('invalid')
     // Connected there, and the connector says it can start it: Pi has no modes, Codex has its own
     expect(await code(f.start({ harness: 'pi', mode: 'auto' }))).toBe('invalid')
     expect(await code(f.start({ harness: 'codex', mode: 'auto' }))).toBe('invalid')
@@ -465,6 +473,28 @@ describe('what the connector is offered', () => {
     expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('working')
     expect(await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-c', outcome: 'ok' })).toEqual({ stopped: false })
     expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('idle')
+  })
+
+  test('a thread of T3 Code is bound by the connector once it has read the conversation from the thread, after the start’s run has ended', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex', via: 't3' })
+    const { click } = await begin(f, key, 'run-t3')
+    expect(startPayloadOf(click.payload)).toMatchObject({ via: 't3', harness: 'codex' })
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    // T3 Code runs the agent in its thread now, and It does not know the conversation yet
+    expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('starting')
+    expect(await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-from-t3' })).toEqual({ bound: true, already: false })
+    expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('idle')
+    // And the agent's own command, run in that conversation, says the same again
+    expect((await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-from-t3' })).already).toBe(true)
+  })
+
+  test('a start that failed in T3 Code says why, by its code', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex', via: 't3' })
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'failed', failure: 't3_no_project' })
+    expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'failed', failure: 't3_no_project' })
   })
 
   test('a binding is refused from another conversation, another machine, another app, and for a conversation that is another workspace', async () => {
@@ -615,14 +645,14 @@ describe('stopping a workspace', () => {
     const { key } = await f.start({ harness: 'pi', folder: '/nowhere' })
     const click = (await f.inbox()).clicks[0]!
     await f.laptop.mutation(api.delivery.claim, { ids: [click.id as Id<'actions'>] })
-    expect(await f.laptop.mutation(api.workspaces.ended, { key, run: 'never-ran', outcome: 'failed', failure: 'folder_missing' })).toEqual({ stopped: false })
-    expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'failed', failure: 'folder_missing' })
+    expect(await f.laptop.mutation(api.workspaces.ended, { key, run: 'never-ran', outcome: 'failed', failure: 'folder_gone' })).toEqual({ stopped: false })
+    expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'failed', failure: 'folder_gone' })
     vi.advanceTimersByTime(60_000)
     await f.t.mutation(internal.delivery.reap, {})
     expect((await f.inbox()).clicks).toEqual([])
     // Said again, it changes nothing
     await f.laptop.mutation(api.workspaces.ended, { key, run: 'never-ran', outcome: 'ok' })
-    expect((await f.owner.query(api.workspaces.get, { key })).failure).toBe('folder_missing')
+    expect((await f.owner.query(api.workspaces.get, { key })).failure).toBe('folder_gone')
     const [start] = await f.t.run((ctx) => ctx.db.query('actions').collect())
     expect(start).toMatchObject({ delivery: 'handed_off', route: 'start', outcome: 'failed' })
     expect(await f.t.run(async (ctx) => (await ctx.db.query('tallies').first())?.waiting)).toBe(0)
@@ -736,7 +766,11 @@ describe('the person’s other doings with a workspace', () => {
 
   test('a machine says which starts it can make and where its conversations ran', async () => {
     const f = await fixture()
-    await f.laptop.mutation(api.machines.report, { connectorVersion: '0.2.0', harnesses: CONNECTED, starts: ['claude-code', 't3:codex', 't3:pi', 'nonsense'] })
+    await f.laptop.mutation(api.machines.report, {
+      connectorVersion: '0.2.0',
+      harnesses: CONNECTED,
+      starts: ['claude-code', 't3:codex', 't3:pi', 'openclaw', 'nonsense'],
+    })
     expect((await f.laptop.query(api.machines.me, {})).starts).toEqual(['claude-code', 't3:codex'])
     // A report that does not say leaves it as it was
     await f.laptop.mutation(api.machines.report, { connectorVersion: '0.2.0', harnesses: CONNECTED })
