@@ -654,7 +654,7 @@ function FullscreenButton() {
 }
 
 /** A saved click from before an upgrade could not be confirmed and must not disappear silently. */
-function RefusedClick({ user, artifactId }: { user: string; artifactId: string }) {
+export function RefusedClick({ user, artifactId }: { user: string; artifactId: string }) {
   useSyncExternalStore(watchOutbox, outboxChanges)
   const refused = refusedClick(user, artifactId)
   return refused ? (
@@ -669,7 +669,7 @@ function RefusedClick({ user, artifactId }: { user: string; artifactId: string }
  * clicks that came faster than It takes them, or one refused for another reason. Said for a while
  * after the last of them, since what was refused is gone and the person may want to do it again.
  */
-function RefusedLately({ user, artifactId }: { user: string; artifactId: string }) {
+export function RefusedLately({ user, artifactId }: { user: string; artifactId: string }) {
   useSyncExternalStore(watchOutbox, outboxChanges)
   const refused = refusedLately(user, artifactId)
   // Gone by itself once the while has passed
@@ -1087,7 +1087,7 @@ function Working({
 export const SENDING_SAID_MS = 700
 
 /** Where the last thing the person did has got to: saved here, accepted, or with the agent. */
-function ActionStatus({
+export function ActionStatus({
   artifactId,
   user,
   machine,
@@ -1517,7 +1517,7 @@ function ActionStatus({
 }
 
 /** Whether It has not been reachable for longer than a connection takes to come back by itself. */
-function useUnreachable(): boolean {
+export function useUnreachable(): boolean {
   const convex = useConvex()
   const connected = useSyncExternalStore(
     useCallback((fn: () => void) => convex.subscribeToConnectionState(fn), [convex]),
