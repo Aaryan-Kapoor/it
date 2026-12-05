@@ -179,8 +179,8 @@ export function seat(send: (message: PageToSite) => void) {
     if (now === shown) return
     shown = now
     const root = document.documentElement
-    if (now) root.setAttribute(SHOWN_ATTRIBUTE, '')
-    else root.removeAttribute(SHOWN_ATTRIBUTE)
+    if (now) root?.setAttribute(SHOWN_ATTRIBUTE, '')
+    else root?.removeAttribute(SHOWN_ATTRIBUTE)
     for (const hear of [...hearers]) tell(hear)
   }
   function tell(hear: (shown: boolean) => void): void {

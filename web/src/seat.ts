@@ -139,7 +139,8 @@ export function measure(holder: HTMLElement | null, frame: HTMLIFrameElement | n
   }
 }
 
-const FLOATING: SeatPlace = { placed: false, still: true, style: {} }
+/** Before anything is measured: floating in the corner of a frame that fills what holds it, as it usually does. */
+const FLOATING: SeatPlace = { placed: false, still: true, style: { position: 'absolute', right: SEAT_MARGIN, bottom: SEAT_MARGIN } }
 
 /**
  * The seat of one workspace's page, shared by the showing (mount.tsx), which hears where the page

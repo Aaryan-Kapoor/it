@@ -316,7 +316,7 @@ describe('useSeat, for the view that draws the seat', () => {
     expect(seen.length).toBeGreaterThanOrEqual(2)
     expect(new Set(seen.map((s) => s.spot)).size).toBe(1)
     expect(within).toHaveBeenCalledWith(host.querySelector('.holder'))
-    expect(seen.at(-1)).toMatchObject({ placed: false, still: true, style: {} })
+    expect(seen.at(-1)).toEqual({ spot: seen[0]!.spot, placed: false, still: true, style: { position: 'absolute', right: SEAT_MARGIN, bottom: SEAT_MARGIN } })
     await act(async () => root.unmount())
     host.remove()
     within.mockRestore()
