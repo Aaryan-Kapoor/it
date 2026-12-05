@@ -6597,7 +6597,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   )
   check('and the screen says that the tour is on its way', await until(() => three.page.locator('.hello-coming').isVisible(), 10_000, 300))
   // The tour's menu comes up by itself, and when the tour's pages are taken away at its end the
-  // screen goes back to the person's pages, which now show things to ask for and not the way in again
+  // screen goes back to the home, which now shows things to ask for and not the way in again
   await it(A, ['tour', 'show', 'menu'], touring)
   const onTourMenu = await until(() => new URL(three.page.url()).pathname === '/p/tour-menu', 20_000, 300)
   await it(A, ['tour', 'clear'], touring)
@@ -6605,7 +6605,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     'when the tour’s pages are taken away at its end, the screen goes back to the person’s pages, and with none it shows things to ask for',
     onTourMenu === true &&
       (await until(
-        async () => new URL(three.page.url()).pathname === '/' && (await three.page.locator('.starters-list .copyable-text').count()) >= 4,
+        // The home, which with nothing begun shows the things It can be, each of which writes what to ask into the start box
+        async () => new URL(three.page.url()).pathname === '/' && (await three.page.locator('[aria-label="Things It can be"] button.h-thing').count()) >= 4,
         30_000,
         500,
       )) &&
@@ -7246,7 +7247,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
             key,
             text: marked('Make it cheaper'),
             displayKey,
-            clientActionId: typedId, // As the site sends what is typed: under the deadline It gave the browser for sending it again, and with a file, as the outbox sends one            replayUntil: typedUntil,            ...(typedAttachment ? { attachment: typedAttachment } : {}),
+            clientActionId: typedId,
+            // As the site sends what is typed: under the deadline It gave the browser for sending it again, and with a file, as the outbox sends one
+            replayUntil: typedUntil,
+            ...(typedAttachment ? { attachment: typedAttachment } : {}),
           },
           await ownerToken(),
         )
@@ -7296,7 +7300,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       await choose('app', 'Codex')
       await token('folder').click()
       await atHome.getByLabel('Find a folder, or type its path').fill(folder)
-      const offered = home
+      const offered = atHome
         .getByRole('option')
         .filter({ hasText: path.basename(folder) })
         .first()
@@ -7310,7 +7314,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     const intoPage = siteKey
       ? await until(
           async () =>
-            (await home
+            (await atHome
               .frameLocator('.ws-face iframe')
               .locator('h1')
               .innerText({ timeout: 1000 })
@@ -7327,7 +7331,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
     // The question its agent asked is answered in the seat, by the answer's own button
     const siteReopened = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${siteKey}.txt`)
-    await home
+    await atHome
       .locator('.ws-seat')
       .getByRole('button', { name: 'Open the conversation' })
       .first()
@@ -7343,7 +7347,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       'the question its agent asked is shown in the seat with its own answers, and the one pressed reaches the agent',
       Boolean(offeredAnswer) && Boolean(answeredHere),
       `${atHome.url().replace(/#.*/, '')} says: ${(
-        await home
+        await atHome
           .locator('.ws-seat')
           .first()
           .innerText()
@@ -7381,7 +7385,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     // A long run started there is stopped there
     const longFromSite = await startFromSite(marked('Plan it all, and take your time'))
     const workingThere = longFromSite ? await until(async () => (await workspaceOf(longFromSite))?.status === 'working', 60_000, 500) : undefined
-    await home
+    await atHome
       .locator('.ws-seat')
       .getByRole('button', { name: 'Open the conversation' })
       .first()
