@@ -7285,11 +7285,18 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     const atHome = box.page
     const machineName = marked('e2e start box')
     /** Starts an agent from the home's start box as a person does, and answers the workspace it opens, by its id. */
-    const startFromSite = async (prompt) => {
+    /** Chooses a file in the box a button opens a chooser for, as a person does. */
+    const attach = async (button, file) => {
+      const [chooser] = await Promise.all([atHome.waitForEvent('filechooser', { timeout: 10_000 }), button.click()])
+      await chooser.setFiles(file)
+    }
+    const startFromSite = async (prompt, file) => {
       await atHome.goto(`${APP}/`)
       const asking = atHome.getByLabel('What should the agent do?')
       await awaited('the home did not show its start box', () => asking.isVisible(), 20_000)
       await asking.fill(prompt)
+      // With a file, attached in the start box itself
+      if (file) await attach(atHome.locator('.h-tool[aria-label="Attach files or pictures"]').first(), file)
       const token = (name) => atHome.locator(`button[data-picker="${name}"]`)
       const choose = async (name, text) => {
         await token(name).click()
@@ -7310,7 +7317,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       await until(() => /\/w\/w[a-z0-9]+$/.test(atHome.url()), 20_000, 200)
       return /\/w\/(w[a-z0-9]+)$/.exec(atHome.url())?.[1]
     }
-    const siteKey = await startFromSite(marked('Plan a weekend in Porto'))
+    const fromTheBox = path.join(W, 'itinerary.txt')
+    writeFileSync(fromTheBox, `Friday to Sunday ${PRIVATE_MARK}`)
+    const siteKey = await startFromSite(marked('Plan a weekend in Porto'), fromTheBox)
     const intoPage = siteKey
       ? await until(
           async () =>
@@ -7328,6 +7337,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       'started from the home’s start box, the agent opens the workspace at its own address, which changes into the page its agent made, with the seat over it',
       Boolean(siteKey) && Boolean(intoPage) && Boolean(seated) && (await workspaceOf(siteKey))?.face?.slug === `plan-${siteKey.slice(1, 13)}`,
       `${atHome.url().replace(/#.*/, '')} ${JSON.stringify((await workspaceOf(siteKey ?? ''))?.status)} says: ${(await atHome.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)}`,
+    )
+    check(
+      'and the file attached in the start box was written out by its agent with `it save`',
+      Boolean(siteKey) && existsSync(savedFromStart) && readFileSync(savedFromStart).equals(readFileSync(fromTheBox)),
+      `saved: ${existsSync(savedFromStart)}`,
     )
     // The question its agent asked is answered in the seat, by the answer's own button
     const siteReopened = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${siteKey}.txt`)
@@ -7359,7 +7373,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     // And what is typed in the seat reaches it too
     const typeHere = atHome.locator('.ws-seat').getByLabel('Tell Codex something').first()
     const canType = await until(() => typeHere.isVisible(), 20_000, 250)
+    const fromTheSeat = path.join(W, 'notes.txt')
+    writeFileSync(fromTheSeat, `no museums ${PRIVATE_MARK}`)
     if (canType) {
+      // With a file, attached in the seat's own box
+      await attach(atHome.locator('.ws-seat .ws-tool[aria-label="Attach files or pictures"]').first(), fromTheSeat).catch(() => {})
       await typeHere.fill(marked('Make it shorter'))
       await typeHere.press('Enter')
     }
@@ -7370,6 +7388,12 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       'what the person types in the seat reaches the agent, by reopening its conversation',
       Boolean(canType) && Boolean(typedHere) && readFileSync(siteReopened, 'utf8').includes('typed this to you in It'),
       `${atHome.url().replace(/#.*/, '')} connector said: ${connectorW.log.slice(-400)}`,
+    )
+    check(
+      'and the file attached in the seat was written out by the reopened agent with `it save`',
+      Boolean(typedHere) &&
+        Boolean(await until(() => existsSync(savedFromMessage) && readFileSync(savedFromMessage).equals(readFileSync(fromTheSeat)), 20_000, 250)),
+      `saved: ${existsSync(savedFromMessage)}`,
     )
     // And what the person does on the workspace's page reopens it as well, though Auto-wake is off for Codex there
     const tapped = await until(() => atHome.frameLocator('.ws-face iframe').locator('#pick').isVisible(), 20_000, 250)
@@ -7382,23 +7406,37 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       Boolean(tapped) && Boolean(tapReached),
       `${existsSync(siteReopened) ? readFileSync(siteReopened, 'utf8').length : 0} characters given; connector said: ${connectorW.log.slice(-400)}`,
     )
-    // A long run started there is stopped there
-    const longFromSite = await startFromSite(marked('Plan it all, and take your time'))
-    const workingThere = longFromSite ? await until(async () => (await workspaceOf(longFromSite))?.status === 'working', 60_000, 500) : undefined
-    await atHome
-      .locator('.ws-seat')
-      .getByRole('button', { name: 'Open the conversation' })
-      .first()
-      .click()
-      .catch(() => {})
-    const stopButton = atHome.locator('button.ws-stopb, button.ws-stopx').first()
-    const offeredStop = workingThere ? await until(() => stopButton.isVisible(), 20_000, 250) : undefined
-    if (offeredStop) await stopButton.click()
-    const stoppedThere = offeredStop ? await until(async () => (await workspaceOf(longFromSite))?.status === 'stopped', 30_000, 500) : undefined
+    /** Starts a long run from the start box, and says whether the workspace then offers Stop, and whether pressing it stops the run. */
+    const stopFromSite = async (prompt) => {
+      const key = await startFromSite(prompt)
+      const working = key ? await until(async () => (await workspaceOf(key))?.status === 'working', 60_000, 500) : undefined
+      // Its page is up by the time it works on: the seat is opened, where Stop is with the rest of the conversation
+      await until(() => atHome.locator('.ws-seat').first().isVisible(), 20_000, 250)
+      await atHome
+        .locator('.ws-seat')
+        .getByRole('button', { name: 'Open the conversation' })
+        .first()
+        .click()
+        .catch(() => {})
+      const stopButton = atHome.locator('button.ws-stopb, button.ws-stopx').first()
+      const offered = working ? await until(() => stopButton.isVisible(), 20_000, 250) : undefined
+      if (offered) await stopButton.click()
+      // Stopped from the backend where the site offered no way, so that nothing is left running
+      else if (key) await ask('mutation', 'workspaces:stop', { key }, await ownerToken())
+      const stoppedNow = key ? await until(async () => (await workspaceOf(key))?.status === 'stopped', 30_000, 500) : undefined
+      return { key, working: Boolean(working), offered: Boolean(offered), stopped: Boolean(stoppedNow) }
+    }
+    const longRun = await stopFromSite(marked('Plan it all, take your time, and ask nothing'))
     check(
       'and a long run started from the start box is ended by the Stop the workspace offers, which says it stopped',
-      Boolean(workingThere) && Boolean(offeredStop) && Boolean(stoppedThere),
-      `${JSON.stringify({ working: Boolean(workingThere), offeredStop: Boolean(offeredStop), now: (await workspaceOf(longFromSite ?? ''))?.status })}`,
+      longRun.working && longRun.offered && longRun.stopped,
+      JSON.stringify(longRun),
+    )
+    const askingRun = await stopFromSite(marked('Plan it all, and take your time'))
+    check(
+      'and so is one whose agent asked a question and works on while the question is open',
+      askingRun.working && askingRun.offered && askingRun.stopped,
+      JSON.stringify(askingRun),
     )
     await stopped(connectorW)
     await it(W, ['logout']).catch(() => {})

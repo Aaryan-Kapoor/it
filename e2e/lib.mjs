@@ -563,8 +563,8 @@ if (args[0] === '--version') console.log('codex-cli 0.160.0')
 // Started by It for a workspace, where the run says how It's command is run: it does what a
 // started agent is told to. It reads what It told it on its input, keeps that where the run reads
 // it, and then, as the conversation its id makes, says what it is doing, says something to the
-// person, makes its workspace's page and opens it, and asks a question that has no place on it.
-// Told to take its time, it then works on until it is stopped.
+// person, makes its workspace's page and opens it, and asks a question that has no place on it,
+// unless told to ask nothing. Told to take its time, it then works on until it is stopped.
 if (args[0] === 'exec' && args[1] !== 'resume' && process.env.IT_WORKSPACE && process.env.E2E_AGENT_IT) {
   const workspace = process.env.IT_WORKSPACE
   const told = readFileSync(0, 'utf8')
@@ -578,7 +578,7 @@ if (args[0] === 'exec' && args[1] !== 'resume' && process.env.IT_WORKSPACE && pr
   it(['doing', 'Reading what you asked'])
   it(['say', 'Here is a first plan'])
   it(['create', 'The plan', '--id', 'plan-' + workspace.slice(1, 13), '--html', '<main><div data-it-agent></div><h1>A plan</h1><button id="pick" onclick="It.action(\'pick\', { week: \'may\' })">Pick May</button></main>', '--open'])
-  it(['ask', 'Which week suits you?', '--answer', 'may=In May', '--answer', 'june=In June', '--primary', 'may'])
+  if (!told.includes('ask nothing')) it(['ask', 'Which week suits you?', '--answer', 'may=In May', '--answer', 'june=In June', '--primary', 'may'])
   if (told.includes('take your time')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300_000)
   process.exit(0)
 }
