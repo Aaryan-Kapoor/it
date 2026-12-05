@@ -13,6 +13,7 @@ import {
   describeClick,
   describeStart,
   isWorkspaceId,
+  LEASE_MS,
   LIMITS,
   RETENTION,
   START,
@@ -677,6 +678,29 @@ describe('what the person does on a workspace’s pages', () => {
       [before, key],
       [after, key],
     ])
+  })
+
+  test('a click leased when its page went to the workspace’s conversation is offered under the workspace once it is given back or its lease runs out', async () => {
+    const { f, key } = await working()
+    const notes = await pageOf(f, 'notes', 'thread-other')
+    const { actionId: given } = await press(f, notes, 'pressed-on-notes-1', true)
+    vi.advanceTimersByTime(10)
+    const { actionId: lapsed } = await press(f, notes, 'pressed-on-notes-2', true)
+    // Another conversation's page: nothing to do with the workspace, and the machine takes both
+    expect(await f.laptop.mutation(api.delivery.claim, { ids: [given, lapsed] })).toEqual([given, lapsed])
+    // While they are out, the page goes to the workspace's conversation, and what is waiting on it goes there; these are not waiting
+    await f.laptop.mutation(api.artifacts.take, { slug: 'notes', session: { harness: 'codex', id: 'thread-5' } })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    // One is given back, and the other's lease runs out
+    await f.laptop.mutation(api.delivery.release, { id: given })
+    expect((await f.inbox()).clicks.map((c) => [c.id, c.session, c.inWorkspace])).toEqual([[given, { harness: 'codex', id: 'thread-5' }, key]])
+    vi.advanceTimersByTime(LEASE_MS + 1000)
+    await f.t.mutation(internal.delivery.reap, {})
+    expect((await f.inbox()).clicks.map((c) => [c.id, c.inWorkspace])).toEqual([
+      [given, key],
+      [lapsed, key],
+    ])
+    expect(await reopen(f, [lapsed])).toEqual({ stopped: false, mode: 'ask' })
   })
 
   test('a page the conversation made before It knew it is the workspace’s once it is bound', async () => {

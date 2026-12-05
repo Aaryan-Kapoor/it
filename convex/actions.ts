@@ -112,7 +112,7 @@ export async function record(
   }
   // It goes to the machine that owns the page, unless that machine has been revoked: then it
   // waits where any of the person's machines can pick it up
-  const to = await destination(ctx, artifact._id)
+  const to = await destination(ctx, { artifactId: artifact._id, attended: input.attended })
   // The title the page had at the version the person acted on is kept with the click: by the
   // time it is delivered the page may have another, and that version may be gone
   const title =
@@ -133,7 +133,6 @@ export async function record(
   // one committed later always has the higher number (`delivery.waitingPage` reads by it)
   // The record as it is now, not as the caller read it: a caller may record more than one click
   const seq = ((await ctx.db.get(artifact._id))?.actionSeq ?? 0) + 1
-  const under = await offeredUnder(ctx, artifact, input.attended)
   const actionId = await ctx.db.insert('actions', {
     userId: artifact.userId,
     artifactId: artifact._id,
@@ -151,7 +150,6 @@ export async function record(
     seq,
     ...to,
     ...(attachment ? { attachment: attachment._id, files: attachment.files } : {}),
-    ...(under ? { workspaceId: under } : {}),
   })
   if (attachment) await ctx.db.patch(attachment._id, { actionId })
   await ctx.db.patch(artifact._id, { waiting: (artifact.waiting ?? 0) + 1, actionSeq: seq })
@@ -212,11 +210,21 @@ export async function dropStopped(ctx: MutationCtx, x: Doc<'actions'>): Promise<
   await noLongerWaiting(ctx, x)
 }
 
-/** Where a click on a page should go now: the machine and conversation that own the page at this moment. */
-export async function destination(ctx: QueryCtx, artifactId: Id<'artifacts'>) {
-  const artifact = await ctx.db.get(artifactId)
+/**
+ * Where a click on a page should go now: the machine and conversation that own the page at this
+ * moment, and the workspace it is offered under for that (`offeredUnder`). This is the one place
+ * a click's address is worked out, so that every way a click is put back to waiting or sent on to
+ * another conversation addresses all of it afresh, the workspace with the rest.
+ */
+export async function destination(ctx: QueryCtx, x: { artifactId: Id<'artifacts'>; attended?: boolean }) {
+  const artifact = await ctx.db.get(x.artifactId)
   const owner = artifact?.machineId ? await ctx.db.get(artifact.machineId) : null
-  return { machineId: owner && !owner.revoked ? owner._id : undefined, harness: artifact?.session?.harness, sessionId: artifact?.session?.id }
+  return {
+    machineId: owner && !owner.revoked ? owner._id : undefined,
+    harness: artifact?.session?.harness,
+    sessionId: artifact?.session?.id,
+    workspaceId: await offeredUnder(ctx, artifact, x.attended),
+  }
 }
 
 /**
@@ -229,13 +237,11 @@ export async function destination(ctx: QueryCtx, artifactId: Id<'artifacts'>) {
 export const readdress = internalMutation({
   args: { artifactId: v.id('artifacts'), cursor: v.optional(v.union(v.string(), v.null())) },
   handler: async (ctx, { artifactId, cursor }) => {
-    const page = await ctx.db.get(artifactId)
-    if (!page) return null
-    const to = await destination(ctx, artifactId)
-    // And the workspace each is offered under, which is that of the conversation the page belongs
-    // to now for what the person did on it, and none where that conversation is no workspace's
-    const forPerson = await offeredUnder(ctx, page, true)
-    const forPage = await offeredUnder(ctx, page, false)
+    if (!(await ctx.db.get(artifactId))) return null
+    // Where each goes, with the workspace it is offered under: that of the conversation the page
+    // belongs to now for what the person did on it, and none where that conversation is no workspace's
+    const forPerson = await destination(ctx, { artifactId, attended: true })
+    const forPage = await destination(ctx, { artifactId, attended: false })
     // The database's own paging, which never skips a record, however many share a moment.
     // Clicks that are out on a lease are sent on their way when the lease ends (see delivery.ts).
     const batch = await ctx.db
@@ -252,11 +258,11 @@ export const readdress = internalMutation({
       // A click its old machine had set aside is the new owner's to try afresh
       // A click set aside for the very conversation that still owns the page stays so. One set
       // aside for an earlier owner, on another machine or the same one, is the new owner's to try.
+      const to = x.attended === true ? forPerson : forPage
       const aside = x.parkedBy !== undefined && x.parkedBy === to.machineId && x.harness === to.harness && x.sessionId === to.sessionId
-      const under = x.attended === true ? forPerson : forPage
       if (!aside && (x.machineId !== to.machineId || x.harness !== to.harness || x.sessionId !== to.sessionId || x.parkedBy))
-        await ctx.db.patch(x._id, { ...to, parkedBy: undefined, workspaceId: under })
-      else if (x.workspaceId !== under) await ctx.db.patch(x._id, { workspaceId: under })
+        await ctx.db.patch(x._id, { ...to, parkedBy: undefined })
+      else if (x.workspaceId !== to.workspaceId) await ctx.db.patch(x._id, { workspaceId: to.workspaceId })
     }
     if (!batch.isDone) await ctx.scheduler.runAfter(0, internal.actions.readdress, { artifactId, cursor: batch.continueCursor })
     return null
@@ -299,7 +305,10 @@ export const retryRest = internalMutation({
 
 /** Gives one batch of what waits on a page and was set aside back to whoever owns the page, marked with when that was asked. */
 async function bringBack(ctx: MutationCtx, artifactId: Id<'artifacts'>, at: number, cursor: string | null): Promise<number> {
-  const to = await destination(ctx, artifactId)
+  const forPerson = await destination(ctx, { artifactId, attended: true })
+  const forPage = await destination(ctx, { artifactId, attended: false })
+  // Its machine and conversation, which are the same whoever did what waits there
+  const to = forPerson
   const batch = await ctx.db
     .query('actions')
     .withIndex('by_artifact_delivery', (q) => q.eq('artifactId', artifactId).eq('delivery', 'pending'))
@@ -312,7 +321,7 @@ async function bringBack(ctx: MutationCtx, artifactId: Id<'artifacts'>, at: numb
       await dropStopped(ctx, x)
       continue
     }
-    await ctx.db.patch(x._id, { ...to, parkedBy: undefined, retriedAt: at })
+    await ctx.db.patch(x._id, { ...(x.attended === true ? forPerson : forPage), parkedBy: undefined, retriedAt: at })
     n++
   }
   // Why the page's conversation could not be reopened is the machine's word on the tries that

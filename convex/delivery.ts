@@ -736,7 +736,7 @@ export const claim = mutation({
         // with when it was made: a page can change hands a moment before its waiting clicks
         // are addressed afresh. A page whose machine is gone may be taken by any of the
         // person's machines, for the conversation it belongs to.
-        const to = await destination(ctx, x.artifactId)
+        const to = await destination(ctx, x)
         if ((to.machineId !== undefined && to.machineId !== machine._id) || to.harness !== expected.harness || to.sessionId !== expected.id) continue
       }
       const free = x.delivery === 'pending' || (x.delivery === 'leased' && (x.leaseExpiresAt ?? 0) < now)
@@ -824,7 +824,7 @@ export const lost = query({
  * hands since.
  */
 async function backToWaiting(ctx: QueryCtx, x: Doc<'actions'>) {
-  const to = await destination(ctx, x.artifactId)
+  const to = await destination(ctx, x)
   const stillAside = x.parkedBy !== undefined && to.machineId === x.parkedBy && to.harness === x.harness && to.sessionId === x.sessionId
   return {
     delivery: 'pending' as const,
@@ -921,7 +921,7 @@ export const recover = query({
         rows.push({ id, click: null })
         continue
       }
-      const to = await destination(ctx, x.artifactId)
+      const to = await destination(ctx, x)
       const [click] = to.machineId !== undefined && to.machineId !== machine._id ? [] : await asClicks(ctx, [{ ...x, ...to }])
       rows.push({ id, click: click ?? null })
     }
@@ -989,10 +989,10 @@ export const park = mutation({
     }
     // The page may have changed hands while this machine was trying. Then the click is not
     // set aside at all: it goes to whoever owns the page now, who has not tried it yet.
-    const to = await destination(ctx, x.artifactId)
+    const to = await destination(ctx, x)
     const moved = to.machineId !== machine._id || to.harness !== x.harness || to.sessionId !== x.sessionId
     await ctx.db.patch(id, {
-      ...(moved ? { ...to, parkedBy: undefined } : { machineId: undefined, parkedBy: machine._id }),
+      ...(moved ? { ...to, parkedBy: undefined } : { machineId: undefined, parkedBy: machine._id, workspaceId: to.workspaceId }),
       delivery: 'pending',
       leaseMachineId: undefined,
       leaseExpiresAt: undefined,
@@ -1133,9 +1133,9 @@ export const parkRest = internalMutation({
       if (decidedAt !== undefined && other.retriedAt !== undefined && other.retriedAt >= decidedAt) continue
       // Only what is still for that conversation on that machine: a page that has changed
       // hands since has had its clicks addressed afresh, and they are gone from this list
-      const to = await destination(ctx, other.artifactId)
+      const to = await destination(ctx, other)
       if (to.machineId === machineId && to.harness === harness && to.sessionId === sessionId)
-        await ctx.db.patch(other._id, { machineId: undefined, parkedBy: machineId })
+        await ctx.db.patch(other._id, { machineId: undefined, parkedBy: machineId, workspaceId: to.workspaceId })
       else await ctx.db.patch(other._id, { ...to, parkedBy: undefined })
     }
     const last = rest.at(-1)
