@@ -161,6 +161,8 @@ export async function startAgain(
   prompt: string,
   harness = w.harness,
   via: string | null = w.via,
+  /** The start's one id, which the backend takes as the same start where it is sent again. */
+  clientId = fresh().replace('typed-', 'again-'),
 ): Promise<string> {
   const { key } = await start({
     machineId: w.machine.id as Id<'machines'>,
@@ -170,9 +172,25 @@ export async function startAgain(
     ...(w.mode !== null && harness === w.harness ? { mode: w.mode } : {}),
     prompt,
     displayKey: displayKey(),
-    clientId: fresh().replace('typed-', 'again-'),
+    clientId,
   })
   return key
+}
+
+/**
+ * The starts again that are on their way, by the workspace they follow, and the one id each is
+ * sent under, by the workspace and what it asks. However often Try again is pressed, and wherever
+ * (the seat, the workspace's card, the home's card), one start is made: a press while one is on
+ * its way does nothing, and one pressed again after a lost answer is sent under the same id,
+ * which the backend takes as the same start. The id is let go once the start is made, or refused
+ * for good.
+ */
+const againGoing = new Set<string>()
+const againIds = new Map<string, string>()
+/** Whether a refusal says something of the start itself, so that what is sent next is another start. */
+const forGood = (err: unknown): boolean => {
+  const r = refusal(err) as ReturnType<typeof refusal> & { off?: unknown; paused?: unknown }
+  return r.code !== 'error' && (r.code !== 'unavailable' || Boolean(r.off || r.paused))
 }
 
 /** The sentence that says the files of a first try are not sent again, where there were any. */
@@ -230,11 +248,25 @@ export function useRemedies(
   }
   const run = async (r: Remedy, typed?: string, files: File[] = []): Promise<void> => {
     if (r === 'machines') return navigate('/machines')
+    // One start again at a time for a workspace, wherever it was asked for
+    if (r === 'retry' && againGoing.has(w.key)) return
+    if (r === 'retry') againGoing.add(w.key)
     setBusy(true)
     try {
       const whole = await prompt()
       if (r === 'retry') {
-        const key = await startAgain((args) => start(args), w, promptAgain(whole, typed ?? ''))
+        const asked = promptAgain(whole, typed ?? '')
+        const named = `${w.key}\n${asked}`
+        const id = againIds.get(named) ?? fresh().replace('typed-', 'again-')
+        againIds.set(named, id)
+        let key: string
+        try {
+          key = await startAgain((args) => start(args), w, asked, w.harness, w.via, id)
+        } catch (err) {
+          if (forGood(err)) againIds.delete(named)
+          throw err
+        }
+        againIds.delete(named)
         // The start that failed has its successor, and goes from the home; it is still under Archived
         void archive({ key: w.key }).catch(() => {})
         navigate(`/w/${key}`)
@@ -258,6 +290,7 @@ export function useRemedies(
         openStartBox(alt.machine ? { ...base, machineId: alt.machine.id, folder: undefined } : { ...base, machineId: undefined, pick: 'machine' }, files)
       else openStartBox({ ...base, ...(r === 'folder' ? { pick: 'folder' as const } : r === 'mode' ? { pick: 'mode' as const } : {}) }, files)
     } finally {
+      if (r === 'retry') againGoing.delete(w.key)
       setBusy(false)
     }
   }

@@ -5,7 +5,7 @@
 // (`LIMITS` in the protocol package), checked as each file is added, so that one that cannot go is
 // said at once and the rest stay.
 import { LIMITS, sizeSaid } from '@it/protocol'
-import { type ClipboardEvent, type DragEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ClipboardEvent, type DragEvent, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Glyph } from './glyphs'
 
 /** A file the person has added. */
@@ -122,6 +122,45 @@ export function Thumb({ file, label }: { file: Blob; label: string }) {
   return <canvas ref={canvas} className="att-canvas" role="img" aria-label={label} />
 }
 
+/** Files held somewhere other than the box's own state, with how they are changed. */
+export type FilesHeld = readonly [Picked[], (change: (was: Picked[]) => Picked[]) => void]
+
+/**
+ * What is being typed to a workspace and what goes with it, held for that workspace above every
+ * way its box is drawn: the conversation's box before its page, and the seat's, placed, floating
+ * or open. So it survives the seat changing how it is drawn, a new version of the page, and the
+ * change from the conversation into the page. Like the box above a page, it is kept in this tab
+ * alone, and a reload begins with an empty box. Words that could not be sent are put back only
+ * into a box that is empty; where the person has typed since, they are kept beside it (`failed`).
+ */
+export interface Draft {
+  text: string
+  files: Picked[]
+  failed: { text: string; files: Picked[] } | null
+}
+const EMPTY_DRAFT: Draft = { text: '', files: [], failed: null }
+const drafts = new Map<string, Draft>()
+const draftHearers = new Set<() => void>()
+const hearDrafts = (fn: () => void) => {
+  draftHearers.add(fn)
+  return () => void draftHearers.delete(fn)
+}
+/** The draft under a name, as it stands. */
+export const draftOf = (key: string): Draft => drafts.get(key) ?? EMPTY_DRAFT
+/** Changes the draft under a name. */
+export function changeDraft(key: string, change: (d: Draft) => Draft): void {
+  const next = change(draftOf(key))
+  if (!next.text && !next.files.length && !next.failed) drafts.delete(key)
+  else drafts.set(key, next)
+  for (const fn of draftHearers) fn()
+}
+/** The draft under a name, and how it is changed, as a box draws it. */
+export function useDraft(key: string): readonly [Draft, (change: (d: Draft) => Draft) => void] {
+  const draft = useSyncExternalStore(hearDrafts, () => draftOf(key))
+  const change = useCallback((fn: (d: Draft) => Draft) => changeDraft(key, fn), [key])
+  return [draft, change] as const
+}
+
 let made = 0
 const isFolder = (item: DataTransferItem | undefined): boolean => {
   try {
@@ -135,8 +174,14 @@ const isFolder = (item: DataTransferItem | undefined): boolean => {
  * The files a box carries: adding them by dropping, pasting or choosing, taking one off, and
  * letting them all go once they are sent. `onRefused` hears what could not be added, in a sentence.
  */
-export function useAttach(onRefused: (why: string | null) => void) {
-  const [files, setFiles] = useState<Picked[]>([])
+export function useAttach(onRefused: (why: string | null) => void, held?: FilesHeld) {
+  const own = useState<Picked[]>([])
+  // Held by the box's own state, or by a draft that outlives it
+  const files = held ? held[0] : own[0]
+  // How they are changed, read when a change is made, so that what changes them stays the same function
+  const changer = useRef(held ? held[1] : own[1])
+  changer.current = held ? held[1] : own[1]
+  const setFiles = useCallback((change: (was: Picked[]) => Picked[]) => changer.current(change), [])
   const [dropping, setDropping] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const depth = useRef(0)
@@ -158,12 +203,14 @@ export function useAttach(onRefused: (why: string | null) => void) {
       })
       setFiles((was) => [...was, ...picked])
     },
-    [onRefused],
+    [onRefused, setFiles],
   )
-  const remove = useCallback((id: string) => setFiles((was) => was.filter((p) => p.id !== id)), [])
-  const clear = useCallback(() => setFiles([]), [])
+  const remove = useCallback((id: string) => setFiles((was) => was.filter((p) => p.id !== id)), [setFiles])
+  const clear = useCallback(() => setFiles(() => []), [setFiles])
+  /** Takes off those that were sent, and leaves any added since. */
+  const drop = useCallback((ids: readonly string[]) => setFiles((was) => was.filter((p) => !ids.includes(p.id))), [setFiles])
   /** Puts back files that were taken off to be sent, where sending them did not begin. */
-  const restore = useCallback((picked: Picked[]) => setFiles((was) => [...picked, ...was.filter((p) => !picked.some((q) => q.id === p.id))]), [])
+  const restore = useCallback((picked: Picked[]) => setFiles((was) => [...picked, ...was.filter((p) => !picked.some((q) => q.id === p.id))]), [setFiles])
 
   const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
   const dropProps = {
@@ -221,7 +268,7 @@ export function useAttach(onRefused: (why: string | null) => void) {
       }}
     />
   )
-  return { files, add, remove, clear, restore, dropping, dropProps, onPaste, choose, chooser }
+  return { files, add, remove, clear, drop, restore, dropping, dropProps, onPaste, choose, chooser }
 }
 
 /** The button that opens the browser's own way of choosing files. */

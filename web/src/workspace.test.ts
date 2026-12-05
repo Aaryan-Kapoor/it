@@ -362,6 +362,9 @@ describe('one answer, one place', () => {
     ])
     expect(menuFor(ws({ face }), allowedFor('owner'), can, { title: true }).flat()).toContain('all')
     expect(menuFor(ws({ face }), allowedFor('owner'), can).flat()).toContain('rename')
+    // Pinning is offered only where the backend pins
+    expect(menuFor(ws({ face }), allowedFor('owner'), { ...can, pin: false }).flat()).not.toContain('pin')
+    expect(menuFor(ws({ face }), allowedFor('owner'), { ...can, pin: true }).flat()).toContain('pin')
     // One that is archived is brought back from its menu, and not archived again
     expect(menuFor(ws({ face, archivedAt: NOW }), allowedFor('owner'), can).at(-1)).toEqual(['rename', 'pin', 'unarchive'])
   })

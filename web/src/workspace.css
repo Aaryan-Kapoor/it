@@ -1523,7 +1523,6 @@
 .ws-dockbox {
   width: 100%;
   height: 100%;
-  min-height: 150px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -1840,4 +1839,65 @@
 .ws-scr-pic .card-shot {
   display: grid;
   place-items: center;
+}
+
+/* What could not be sent while something else was typed: kept beside the box, to send again */
+.ws-box-failed {
+  flex: 0 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0 4px;
+  font-size: 12px;
+  color: var(--danger);
+}
+.ws-box-failed span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.ws-box-again {
+  flex: none;
+  color: var(--fg-muted);
+  font-weight: 550;
+}
+.ws-box-again:hover {
+  color: var(--fg);
+}
+.ws-box-count {
+  flex: none;
+  align-self: center;
+  font-size: 11px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+}
+.ws-box-count.is-failed {
+  color: var(--danger);
+}
+/* The placed seat is drawn within the room the page gave it, no larger: its agent's words give way first */
+.ws-dockbox {
+  overflow: hidden;
+}
+.ws-dockbox-top,
+.ws-dockbox .ws-p-box--compact {
+  flex: none;
+}
+.ws-dockbox-said {
+  flex: 0 1 auto;
+  min-height: 0;
+}
+.ws-dockbox .ws-p-box--compact {
+  flex-wrap: nowrap;
+}
+
+/* The site's cover over a seat that is settling after a change of where or how it is drawn: it takes every press there, so that none reaches the seat's controls or passes to the page */
+.ws-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 100;
+  pointer-events: auto;
+  background: transparent;
+  cursor: default;
 }

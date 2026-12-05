@@ -20,7 +20,8 @@ vi.mock('convex/react', () => ({
   useMutation: (fn: unknown) => async (args: Record<string, unknown>) => {
     const name = getFunctionName(fn as never)
     asked.push({ name, args })
-    return answers[name] ?? { stopping: true }
+    const a = answers[name]
+    return typeof a === 'function' ? (a as (x: unknown) => unknown)(args) : (a ?? { stopping: true })
   },
   useQuery: (fn: unknown, args: unknown) => (args === 'skip' ? undefined : data[getFunctionName(fn as never)]),
 }))
@@ -335,5 +336,38 @@ describe('the home', () => {
     // And back to the workspaces
     await act(async () => (rail.querySelector('.h-back') as HTMLButtonElement).click())
     expect(host.querySelector('.h-rail')!.getAttribute('aria-label')).toBe('Workspaces')
+  })
+
+  test('Try again pressed twice makes one start, and pressed again after a lost answer is the same start, until it is refused for good', async () => {
+    data['workspaces:list'] = [FAILED]
+    data['machines:list'] = [TWO_APPS]
+    data['workspaces:prompt'] = { prompt: WHOLE, files: [] }
+    const { ConvexError } = await import('convex/values')
+    let answer!: { ok: (v: unknown) => void; no: (e: unknown) => void }
+    answers['workspaces:start'] = () =>
+      new Promise((ok, no) => {
+        answer = { ok, no }
+      })
+    await shown(true, [TAKES.startPrompt])
+    const again = () => [...card('Onboarding, in Spanish').querySelectorAll('button')].find((b) => b.textContent === 'Try again') as HTMLButtonElement
+    const starts = () => asked.filter((a) => a.name === 'workspaces:start')
+    // Two presses before the first is answered
+    await act(async () => {
+      again().click()
+      again().click()
+    })
+    expect(starts()).toHaveLength(1)
+    expect(again().disabled).toBe(true)
+    // The answer is lost on the way: pressed again, it is the same start
+    await act(async () => answer.no(new Error('The connection was lost.')))
+    await act(async () => again().click())
+    expect(starts()).toHaveLength(2)
+    expect(starts()[1]!.args.clientId).toBe(starts()[0]!.args.clientId)
+    // Refused for good: what is pressed next is another start
+    await act(async () => answer.no(new ConvexError({ code: 'invalid', message: 'No.' })))
+    await act(async () => again().click())
+    expect(starts()[2]!.args.clientId).not.toBe(starts()[0]!.args.clientId)
+    await act(async () => answer.ok({ key: 'wagainaaaaaaaaaaaaaa' }))
+    expect(went).toEqual(['/w/wagainaaaaaaaaaaaaaa'])
   })
 })

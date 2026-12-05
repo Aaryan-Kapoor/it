@@ -656,7 +656,8 @@ export type MenuItem = 'all' | 'show' | 'fullscreen' | 'link' | 'terminal' | 'lo
 export function menuFor(
   w: Pick<Workspace, 'face' | 'harness' | 'via' | 'status'> & { archivedAt?: number | null },
   allowed: Allowed,
-  can: { fullscreen: boolean; lock: boolean; screens: number },
+  /** What this browser and the backend can do: `pin` only where the backend pins (`TAKES.asks`). */
+  can: { fullscreen: boolean; lock: boolean; screens: number; pin?: boolean },
   /** What is in view beside the menu already, which it then does not repeat: Go to, and a name that renames when pressed. */
   inView: { goTo?: boolean; title?: boolean } = {},
 ): MenuItem[][] {
@@ -668,7 +669,7 @@ export function menuFor(
   if (can.lock && w.face) top.push('lock')
   const edit: MenuItem[] = []
   if (allowed.rename && !inView.title) edit.push('rename')
-  if (allowed.pin) edit.push('pin')
+  if (allowed.pin && can.pin !== false) edit.push('pin')
   // One that is archived is brought back from where it was put away, as the home's list of them does
   if (allowed.archive) edit.push(w.archivedAt ? 'unarchive' : 'archive')
   return edit.length ? [top, edit] : [top]

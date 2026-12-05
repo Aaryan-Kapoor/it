@@ -7,7 +7,7 @@ import { TAKES } from '@it/protocol'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
-import { AttachButton, DropHint, FileChips, FilesSent, useAttach } from './attach'
+import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, useAttach, useDraft } from './attach'
 import { copy, Mark } from './brand'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
@@ -234,6 +234,8 @@ export interface SeatProps {
   stopAsked: boolean
   /** Starts a start that failed again, where that can be done. */
   onRetry: (() => void) | null
+  /** Whether a start again is on its way, while which it is not asked for again. */
+  retrying: boolean
   onAnswer: (value: string) => void
   answering: boolean
   menu: MenuProps
@@ -247,6 +249,8 @@ export interface SeatProps {
   user: string
   /** Where the page asked for the seat to be, where it did. */
   placement: { placed: boolean; style: CSSProperties }
+  /** Whether the seat is settling after a change of where or how it is drawn, while which it is shielded. */
+  settling: boolean
   /** The seat has just appeared, at the end of the change. */
   appearing: boolean
   /** Whether the workspace's name is being changed in the open seat. */
@@ -254,6 +258,35 @@ export interface SeatProps {
   setRenaming: (on: boolean) => void
   now: number
 }
+
+/** What a settling seat swallows, before anything of its own or the page's hears it: every press and key. */
+const swallow = (e: { preventDefault(): void; stopPropagation(): void }) => {
+  e.preventDefault()
+  e.stopPropagation()
+}
+/**
+ * What a seat's section is given to be shielded while it settles: every press and key on it, and
+ * on what hangs from it such as its menu, is swallowed before it reaches a control, and the
+ * keyboard stays where it was.
+ */
+function shielded(settling: boolean) {
+  if (!settling) return { 'data-settling': undefined }
+  return {
+    'data-settling': true,
+    onPointerDownCapture: swallow,
+    onMouseDownCapture: swallow,
+    onClickCapture: swallow,
+    onDoubleClickCapture: swallow,
+    onContextMenuCapture: swallow,
+    onKeyDownCapture: swallow,
+    onKeyUpCapture: swallow,
+    onBeforeInputCapture: swallow,
+    onPasteCapture: swallow,
+    onDropCapture: swallow,
+  }
+}
+/** The site's own cover over a settling seat, which takes every press where the seat is drawn, so that none reaches the seat or passes to the page. */
+const Shield = ({ on }: { on: boolean }) => (on ? <div className="ws-shield" aria-hidden="true" /> : null)
 
 /** The seat, in whichever look the state and the page call for. */
 export function Seat(p: SeatProps) {
@@ -272,7 +305,12 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
   const { line } = p
   const kind = line.kind
   return (
-    <section className={`ws-seat ws-seat--cap is-${kind}${p.appearing ? ' is-appearing' : ''}`} aria-label={`${p.app}, in this workspace`}>
+    <section
+      className={`ws-seat ws-seat--cap is-${kind}${p.appearing ? ' is-appearing' : ''}`}
+      aria-label={`${p.app}, in this workspace`}
+      {...shielded(p.settling)}
+    >
+      <Shield on={p.settling} />
       {p.media}
       <div className="ws-cap">
         <HomeMark className="ws-cap-home" />
@@ -290,7 +328,7 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
         )}
         {kind === 'approve' && p.w.ask && p.allowed.answer && <Answers ask={p.w.ask} onAnswer={p.onAnswer} disabled={p.answering} className="ws-ans" />}
         {kind === 'failed' && p.allowed.retry && p.onRetry && (
-          <button type="button" className="ws-retry" onClick={p.onRetry}>
+          <button type="button" className="ws-retry" disabled={p.retrying} onClick={p.onRetry}>
             Try again
           </button>
         )}
@@ -315,7 +353,8 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
 function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
   const last = [...p.conversation].reverse().find((m) => m.who === 'agent')
   return (
-    <section className="ws-seat ws-seat--placed" style={p.placement.style} aria-label={`${p.app}, in this workspace`}>
+    <section className="ws-seat ws-seat--placed" style={p.placement.style} aria-label={`${p.app}, in this workspace`} {...shielded(p.settling)}>
+      <Shield on={p.settling} />
       {p.media}
       <div className="ws-dockbox">
         <div className="ws-dockbox-top">
@@ -331,7 +370,7 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
           <MoreButton menu={p.menu} small />
         </div>
         {last && <p className="ws-dockbox-said">{last.text}</p>}
-        {p.allowed.type && <TypeBox app={p.app} onSend={p.onSend} compact />}
+        {p.allowed.type && <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} compact />}
       </div>
     </section>
   )
@@ -349,7 +388,8 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
   }, [count])
   const mode = modeLabel(w.harness, w.mode)
   return (
-    <section className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${w.title}`}>
+    <section className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${w.title}`} {...shielded(p.settling)}>
+      <Shield on={p.settling} />
       {p.media}
       <div className="ws-panel">
         <div className="ws-p-head">
@@ -398,7 +438,7 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
               <span>
                 {line.text} · {line.after}
               </span>
-              <button type="button" className="ws-p-fail-try" onClick={p.onRetry}>
+              <button type="button" className="ws-p-fail-try" disabled={p.retrying} onClick={p.onRetry}>
                 Try again
               </button>
             </div>
@@ -406,7 +446,7 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
         </div>
         {p.allowed.type ? (
           <div className="ws-p-foot">
-            <TypeBox app={p.app} onSend={p.onSend} autoFocus />
+            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} autoFocus />
             <div className="ws-p-hint">
               <span>
                 <span className="kbd">⏎</span> send
@@ -572,10 +612,14 @@ const timeOf = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour
 /**
  * A box to type to the agent in: one line that grows, sent with Enter, a new line with Shift and
  * Enter. Where the backend takes files with what is typed, files and pictures go with it too:
- * dropped onto the box, pasted, or chosen, shown above the line until they are sent.
+ * dropped onto the box, pasted, or chosen, shown above the line until they are sent. What is in
+ * it is the workspace's draft (`useDraft`), which every box of the workspace shares, so that it
+ * outlives the box. Compact, as the placed seat draws it, the files are said in a word beside the
+ * line, so that the box never grows past the room the page gave the seat.
  */
 export function TypeBox({
   app,
+  draftKey,
   onSend,
   placeholder,
   compact = false,
@@ -585,6 +629,8 @@ export function TypeBox({
   focusKey,
 }: {
   app: string
+  /** The workspace whose draft this box shows. */
+  draftKey: string
   onSend: (text: string, files: File[]) => Promise<boolean>
   placeholder?: string
   compact?: boolean
@@ -596,49 +642,54 @@ export function TypeBox({
   focusKey?: number
 }) {
   const takesFiles = useBackendTakes(TAKES.workspaceFiles)
-  const [text, setText] = useState('')
+  const [draft, change] = useDraft(draftKey)
+  const text = draft.text
+  const setText = (t: string) => change((d) => ({ ...d, text: t }))
   const [sending, setSending] = useState(false)
   const [refused, setRefused] = useState<string | null>(null)
-  const att = useAttach(setRefused)
+  const att = useAttach(setRefused, [draft.files, (fn) => change((d) => ({ ...d, files: fn(d.files) }))])
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     if (autoFocus || focusKey) box.current?.focus()
   }, [autoFocus, focusKey])
-  // It grows with what is typed, to a few lines
+  // It grows with what is typed, to a few lines, and to two in the placed seat's room
   useEffect(() => {
     const b = box.current
     if (!b) return
     void text
     b.style.height = 'auto'
-    b.style.height = `${Math.min(b.scrollHeight, compact ? 96 : 140)}px`
+    b.style.height = `${Math.min(b.scrollHeight, compact ? 54 : 140)}px`
   }, [text, compact])
   const something = text.trim() !== '' || att.files.length > 0
-  const send = async () => {
-    if (!something || sending) return
-    const was = text
-    const files = att.files
+  /** Sends these words and files. Where they cannot be sent, they are put back only into an empty box, and kept beside it otherwise. */
+  const sendThese = async (words: string, files: Picked[]) => {
     setSending(true)
-    setText('')
-    att.clear()
     setRefused(null)
+    const giveBack = () =>
+      changeDraft(draftKey, (d) => (!d.text.trim() && !d.files.length ? { ...d, text: words, files, failed: null } : { ...d, failed: { text: words, files } }))
     try {
       if (
         !(await onSend(
-          was,
+          words,
           files.map((p) => p.file),
         ))
-      ) {
-        setText(was)
-        att.restore(files)
-      }
+      )
+        giveBack()
     } catch (err) {
-      setText(was)
-      att.restore(files)
+      giveBack()
       say(refusal(err).message, 'error')
     } finally {
       setSending(false)
     }
   }
+  const send = async () => {
+    if (!something || sending) return
+    const words = text
+    const files = att.files
+    change((d) => ({ ...d, text: '', files: [], failed: null }))
+    await sendThese(words, files)
+  }
+  const failed = draft.failed
   return (
     <form
       className={`${className ?? `ws-p-box${compact ? ' ws-p-box--compact' : ''}`}${att.dropping ? ' is-drop' : ''}`}
@@ -649,7 +700,32 @@ export function TypeBox({
       {...(takesFiles ? att.dropProps : {})}
     >
       {takesFiles && <DropHint shown={att.dropping} text={`Drop to send with what you tell ${app}`} />}
-      {takesFiles && (att.files.length > 0 || refused) && (
+      {failed && !compact && (
+        <div className="ws-box-failed" role="alert">
+          <span>Not sent: “{failed.text.trim() || `${failed.files.length} ${failed.files.length === 1 ? 'file' : 'files'}`}”</span>
+          <button
+            type="button"
+            className="ws-box-again"
+            disabled={sending}
+            onClick={() => {
+              changeDraft(draftKey, (d) => ({ ...d, failed: null }))
+              void sendThese(failed.text, failed.files)
+            }}
+          >
+            Send again
+          </button>
+          <button
+            type="button"
+            className="ws-box-again"
+            aria-label="Let it go"
+            title="Let it go"
+            onClick={() => changeDraft(draftKey, (d) => ({ ...d, failed: null }))}
+          >
+            {I.x(11)}
+          </button>
+        </div>
+      )}
+      {takesFiles && !compact && (att.files.length > 0 || refused) && (
         <div className="ws-box-files">
           <FileChips files={att.files} onRemove={att.remove} compact />
           {refused && (
@@ -677,6 +753,14 @@ export function TypeBox({
           }
         }}
       />
+      {compact && (att.files.length > 0 || failed) && (
+        <span
+          className={`ws-box-count${failed ? ' is-failed' : ''}`}
+          title={failed ? 'Something was not sent. Open the conversation to send it again.' : undefined}
+        >
+          {failed ? 'Not sent' : `${att.files.length} ${att.files.length === 1 ? 'file' : 'files'}`}
+        </span>
+      )}
       {children}
       <button type="submit" className="ws-send" disabled={sending || !something} aria-label="Send" title="Send (enter)">
         {I.send(compact ? 13 : 15)}
@@ -764,6 +848,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const takesLock = useBackendTakes(TAKES.displayLock)
   const takesScreenList = useBackendTakes(TAKES.screens)
   const takesShowOn = useBackendTakes(TAKES.showOn)
+  const takesPins = useBackendTakes(TAKES.asks)
   const takesScreens = takesScreenList && takesShowOn
   const screens = useQuery(api.displays.screens, m.open && m.allowed.send && takesScreens ? { key: displayKey() } : 'skip') as Screen[] | undefined
   const showOn = useMutation(api.displays.showOn)
@@ -804,6 +889,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
       fullscreen: fullscreenAvailable(),
       lock: takesLock && m.display !== null,
       screens: m.allowed.send && takesScreens ? Math.max(others.length, screens === undefined ? 1 : 0) : 0,
+      pin: takesPins,
     },
     m.inView,
   )

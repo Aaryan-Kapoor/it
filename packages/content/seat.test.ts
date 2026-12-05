@@ -339,19 +339,19 @@ describe.each(BROWSERS)('where a page wants the seat, in %s', (_name, type) => {
         }, html)
       // Both with room: the first in the document's order, wherever it is on the screen
       await page(
-        '<div data-it-agent style="position: absolute; left: 500px; top: 400px; width: 300px; height: 100px"></div><div data-it-agent style="position: absolute; left: 0; top: 0; width: 300px; height: 100px"></div>',
+        '<div data-it-agent style="position: absolute; left: 500px; top: 400px; width: 300px; height: 140px"></div><div data-it-agent style="position: absolute; left: 0; top: 0; width: 300px; height: 140px"></div>',
       )
-      await told(tab, rect(500, 400, 300, 100))
+      await told(tab, rect(500, 400, 300, 140))
       // The first hidden: the second
       await page(
-        '<div data-it-agent style="display: none; width: 300px; height: 100px"></div><div data-it-agent style="position: absolute; left: 0; top: 0; width: 300px; height: 100px"></div>',
+        '<div data-it-agent style="display: none; width: 300px; height: 140px"></div><div data-it-agent style="position: absolute; left: 0; top: 0; width: 300px; height: 140px"></div>',
       )
-      await told(tab, rect(0, 0, 300, 100))
+      await told(tab, rect(0, 0, 300, 140))
       // The first too small: the second, which has room
       await page(
-        '<div data-it-agent style="position: absolute; left: 0; top: 0; width: 100px; height: 40px"></div><div data-it-agent style="position: absolute; left: 0; top: 200px; width: 300px; height: 100px"></div>',
+        '<div data-it-agent style="position: absolute; left: 0; top: 0; width: 100px; height: 40px"></div><div data-it-agent style="position: absolute; left: 0; top: 200px; width: 300px; height: 140px"></div>',
       )
-      await told(tab, rect(0, 200, 300, 100))
+      await told(tab, rect(0, 200, 300, 140))
       // Both too small: the first, as it is
       await page(
         '<div data-it-agent style="position: absolute; left: 0; top: 0; width: 100px; height: 40px"></div><div data-it-agent style="position: absolute; left: 0; top: 200px; width: 200px; height: 50px"></div>',
