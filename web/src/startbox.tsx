@@ -28,6 +28,7 @@ import {
   choiceId,
   defaultMode,
   effortLabel,
+  effortsFor,
   folderChoices,
   looksLikePath,
   type MachineRow,
@@ -201,7 +202,7 @@ export function StartBox({
         : defaultMode(app.harness, machine)
   const offered = app ? modelsOffered(machine, app.harness, app.via) : null
   const model = offered?.models.find((x) => x.id === kept.model?.[cid]) ?? null
-  const effort = offered?.efforts.find((x) => x === kept.effort?.[cid]) ?? null
+  const effort = effortsFor(offered, model).find((x) => x === kept.effort?.[cid]) ?? null
   const online = machine ? machineOnline(machine, now) : false
   const typed = text.trim()
 
@@ -268,8 +269,9 @@ export function StartBox({
           miss: miss(x.label),
         }))
       : []
-    const effortOpts: Opt[] = offered?.efforts.length
-      ? ['', ...offered.efforts].map((x) => ({
+    const efforts = effortsFor(offered, model)
+    const effortOpts: Opt[] = efforts.length
+      ? ['', ...efforts].map((x) => ({
           g: 'effort' as const,
           id: x,
           label: x ? effortLabel(x) : 'Default',

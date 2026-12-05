@@ -7,6 +7,9 @@
 import {
   ALIVE,
   type StartFailure,
+  type StartModel,
+  type StartModelOffer,
+  type StartModels,
   startModes,
   startRoute,
   WAKE_MODES,
@@ -564,26 +567,28 @@ export const looksLikePath = (typed: string): boolean => /^(~|\/|[A-Za-z]:[\\/]|
 // ---------- the model and the effort ----------
 
 /**
- * The models and efforts a machine offers for each way of starting an agent, keyed as its starts
- * are (`startRoute`), as the backend gives them with the machine. A way it gives nothing for offers
- * no choice, and "Default", the app's own setting, is then all there is.
- *
- * The site declares this here, in this one place, until the backend's own types carry it.
+ * What a start of this app may choose of a model and an effort on this machine, as the backend gives
+ * it with the machine, keyed as its starts are (`startRoute`), or null where it may choose neither.
+ * A model may take only some of the efforts (`effortsFor`).
  */
-export type StartModels = Record<string, { models: { id: string; label: string }[]; efforts: string[] }>
-
-/** What a start of this app may choose of a model and an effort on this machine, or null where it may choose neither. */
-export function modelsOffered(
-  m: MachineRow | null,
-  harness: string,
-  via: string | null,
-): { models: { id: string; label: string }[]; efforts: string[] } | null {
-  const offered = (m as { startModels?: StartModels } | null)?.startModels?.[startRoute(harness, via)]
+export function modelsOffered(m: MachineRow | null, harness: string, via: string | null): StartModelOffer | null {
+  const offered = m?.startModels?.[startRoute(harness, via)]
   if (!offered) return null
-  const models = Array.isArray(offered.models) ? offered.models.filter((x) => x && typeof x.id === 'string' && typeof x.label === 'string') : []
+  const models = Array.isArray(offered.models)
+    ? offered.models
+        .filter((x) => x && typeof x.id === 'string' && typeof x.label === 'string')
+        .map((x) => ({
+          id: x.id,
+          label: x.label,
+          ...(Array.isArray(x.efforts) ? { efforts: x.efforts.filter((e): e is string => typeof e === 'string') } : {}),
+        }))
+    : []
   const efforts = Array.isArray(offered.efforts) ? offered.efforts.filter((x): x is string => typeof x === 'string') : []
   return models.length || efforts.length ? { models, efforts } : null
 }
+
+/** The efforts a start may choose with this model: the model's own where it has a list, else the app's. */
+export const effortsFor = (offered: StartModelOffer | null, model: StartModel | null): string[] => model?.efforts ?? offered?.efforts ?? []
 
 const EFFORTS: Record<string, string> = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
 /** An effort as a person reads it: the app's own word, written out. */
