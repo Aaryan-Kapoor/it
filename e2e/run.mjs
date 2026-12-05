@@ -7198,7 +7198,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       faced?.doing?.text === 'Reading what you asked' && faced.messages.some((m) => m.who === 'agent' && m.text === 'Here is a first plan'),
       JSON.stringify({ doing: faced?.doing, messages: faced?.messages?.length }),
     )
-    const savedFromStart = path.join(folder, 'sent-with-the-start.txt')
+    const savedFromStart = path.join(folder, `sent-with-the-start-${key}.txt`)
     check(
       'and the file sent with the start was written out by its agent with `it save`, as it is told to',
       Boolean(attachment) && existsSync(savedFromStart) && readFileSync(savedFromStart).equals(withStart.bytes),
@@ -7255,7 +7255,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
           await ownerToken(),
         )
     const reopened = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes(marked('Make it cheaper')), 60_000, 500)
-    const savedFromMessage = path.join(folder, 'sent-with-a-message.txt')
+    // Written under the name of the action it came with, which is the message's own
+    const savedFromMessage = path.join(folder, `sent-with-a-message-${typed.value?.actionId}.txt`)
     check(
       'and the file sent with what they typed was written out by the reopened agent with `it save`',
       Boolean(typedAttachment) &&
@@ -7338,10 +7339,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       Boolean(siteKey) && Boolean(intoPage) && Boolean(seated) && (await workspaceOf(siteKey))?.face?.slug === `plan-${siteKey.slice(1, 13)}`,
       `${atHome.url().replace(/#.*/, '')} ${JSON.stringify((await workspaceOf(siteKey ?? ''))?.status)} says: ${(await atHome.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)}`,
     )
+    const siteSaved = path.join(folder, `sent-with-the-start-${siteKey}.txt`)
     check(
       'and the file attached in the start box was written out by its agent with `it save`',
-      Boolean(siteKey) && existsSync(savedFromStart) && readFileSync(savedFromStart).equals(readFileSync(fromTheBox)),
-      `saved: ${existsSync(savedFromStart)}`,
+      Boolean(siteKey) && existsSync(siteSaved) && readFileSync(siteSaved).equals(readFileSync(fromTheBox)),
+      `saved: ${existsSync(siteSaved)}`,
     )
     // The question its agent asked is answered in the seat, by the answer's own button
     const siteReopened = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${siteKey}.txt`)
@@ -7389,11 +7391,13 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       Boolean(canType) && Boolean(typedHere) && readFileSync(siteReopened, 'utf8').includes('typed this to you in It'),
       `${atHome.url().replace(/#.*/, '')} connector said: ${connectorW.log.slice(-400)}`,
     )
+    /** The files a reopened agent wrote out from a message, but the one sent through the backend's own function above. */
+    const seatSaved = () => readdirSync(folder).filter((name) => name.startsWith('sent-with-a-message-') && name !== path.basename(savedFromMessage))
     check(
       'and the file attached in the seat was written out by the reopened agent with `it save`',
       Boolean(typedHere) &&
-        Boolean(await until(() => existsSync(savedFromMessage) && readFileSync(savedFromMessage).equals(readFileSync(fromTheSeat)), 20_000, 250)),
-      `saved: ${existsSync(savedFromMessage)}`,
+        Boolean(await until(() => seatSaved().some((name) => readFileSync(path.join(folder, name)).equals(readFileSync(fromTheSeat))), 20_000, 250)),
+      `saved: ${seatSaved().length}`,
     )
     // And what the person does on the workspace's page reopens it as well, though Auto-wake is off for Codex there
     const tapped = await until(() => atHome.frameLocator('.ws-face iframe').locator('#pick').isVisible(), 20_000, 250)
