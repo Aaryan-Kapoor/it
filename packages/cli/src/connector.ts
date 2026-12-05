@@ -4373,7 +4373,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     const server = t3Seen?.server
     if (server && !t3Offered.asking && Date.now() - t3Offered.at > 5 * 60_000) {
       t3Offered = { ...t3Offered, at: Date.now(), asking: true }
-      const offers = await t3Offers(server).catch(() => undefined)
+      const offers = await Promise.resolve()
+        .then(() => t3Offers(server))
+        .catch(() => undefined)
       // What it said before is kept where it could not be asked this time
       t3Offered = { at: t3Offered.at, ...(offers ? { offers } : t3Offered.offers ? { offers: t3Offered.offers } : {}) }
     }
@@ -6570,7 +6572,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       else say(`report: ${why(err)}`)
     })
     // And what its starts offer to choose, where that has changed
-    void reportModels()
+    reportModels().catch((err) => seldom('models', `could not tell It which models this machine offers for a start (${why(err)}); trying again`))
   }
   lookAgain = () => report(true)
   reportNow = () => void report()
