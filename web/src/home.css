@@ -773,6 +773,10 @@
 .hm-hint--wait {
   color: var(--fg);
 }
+.hm-hint kbd {
+  margin: 0 2px;
+  vertical-align: 1px;
+}
 .hm-hint button {
   font-weight: 500;
   border-bottom: 1px solid var(--line-3);

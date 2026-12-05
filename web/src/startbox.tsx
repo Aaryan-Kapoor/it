@@ -158,7 +158,7 @@ export function StartBox({
   const [mode, setMode] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [said, setSaid] = useState<string | null>(null)
-  const [hint, setHint] = useState<string | null>(null)
+  const [hint, setHint] = useState<ReactNode>(null)
   const [nudging, setNudging] = useState(false)
   /** Why the box was opened filled in, said until it starts. */
   const [filled, setFilled] = useState<string | null>(null)
@@ -546,7 +546,7 @@ export function StartBox({
   /** A start on its way from this box, which a second press before it is answered does not send again. */
   const pressed = useRef(false)
   /** Shakes the box and gives it the keyboard, saying why where the box does not say it already. */
-  const nudge = (why: string | null) => {
+  const nudge = (why: ReactNode) => {
     setHint(why)
     setNudging(false)
     requestAnimationFrame(() => setNudging(true))
@@ -555,7 +555,16 @@ export function StartBox({
   }
   const go = async () => {
     if (pressed.current || busy) return
-    if (!typed) return nudge(phone ? 'Say what you want first.' : 'Say what you want first, or press Tab to take the example.')
+    if (!typed)
+      return nudge(
+        phone ? (
+          'Say what you want first.'
+        ) : (
+          <>
+            Say what you want first, or press <kbd>Tab</kbd> to take the example.
+          </>
+        ),
+      )
     if (!machine) return nudge('No machine is connected to It yet. Run it setup where your agent apps run.')
     if (!online) return nudge(null)
     if (!app) return openPicker('app')
