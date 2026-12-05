@@ -373,6 +373,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
           faulted={Boolean(faulted)}
           slug={page.slug}
           conversation={!('session' in page) || page.session !== null}
+          workspace
         />
       </span>
     </div>

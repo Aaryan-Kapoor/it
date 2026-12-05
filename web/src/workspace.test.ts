@@ -175,6 +175,12 @@ describe('why a start failed', () => {
     expect(failureWords('not_found', { app: 'Pi', machine: 'studio', folder: '~', mode: null, ranMs: null }).remedies).toContain('machines')
   })
 
+  test('a thread T3 Code refused to open says so, and offers the app by itself', () => {
+    const words = failureWords('t3_refused', { app: 'Codex', machine: 'studio', folder: '~/x', mode: null, ranMs: null })
+    expect(words.happened).toBe('T3 Code on studio refused to open a thread for Codex.')
+    expect(words.remedies[0]).toBe('other-app')
+  })
+
   test('typing to a start that never joined its conversation starts it again with what was typed added', () => {
     expect(typingStartsAgain({ bound: false }, 'failed')).toBe(true)
     expect(typingStartsAgain({ bound: true }, 'failed')).toBe(false)

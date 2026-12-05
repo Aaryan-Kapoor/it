@@ -772,6 +772,41 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { wake: null, pending: 0 })
   })
 
+  test('on a workspace’s page, what is done reopens its conversation whatever Auto-wake is set to, and nothing is said of Auto-wake', async () => {
+    const { ActionStatus, retryAsked } = await import('./pages')
+    recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null }]
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () =>
+      root.render(
+        createElement(ActionStatus, {
+          artifactId: 'artifact-1' as never,
+          user: 'user-1',
+          machine: 'the laptop',
+          machineSeenAt: NOW,
+          machineGone: false,
+          machinePaused: null,
+          addonRuntime: null,
+          pending: 1,
+          wakes: { machineId: 'machine-1', harness: 'claude-code', on: false },
+          mayWake: true,
+          mayRetry: false,
+          harness: 'claude-code',
+          agent: 'Claude Code',
+          stoppedAt: null,
+          wakeFailed: null,
+          answeredAt: null,
+          turn: null,
+          slug: 'plan',
+          workspace: true,
+        }),
+      ),
+    )
+    expect(said()).toBe('Sent. It reopens Claude Code’s conversation for this, as it does for what you type')
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Wake it')).toBe(false)
+    expect(retryAsked('Claude Code', 'the laptop', true)).not.toContain('Auto-wake')
+  })
+
   test('a click for an agent app that is not connected on its machine is said to wait for that, and to wake it is not offered: reopening its conversation would not hand the click over', async () => {
     Object.assign(PAGE, { agent: 'pi', wake: { machineId: 'machine-1', harness: 'pi', on: false }, pending: 1 })
     recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null }]

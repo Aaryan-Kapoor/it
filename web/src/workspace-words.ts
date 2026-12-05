@@ -424,6 +424,14 @@ export function failureWords(
         'T3 Code would not run it in that mode',
         ['mode', 'other-app'],
       )
+    case 't3_refused':
+      return w(
+        `T3 Code on ${machine} refused to open a thread for ${app}.`,
+        `Open T3 Code there to see why, or start it with ${app} by itself.`,
+        `T3 Code refused to open a thread for ${app}`,
+        'T3 Code refused to open its thread',
+        ['other-app', 'retry'],
+      )
     case 'machine_gone':
       return w(
         `${machine} is no longer one of your machines, so nothing more of this workspace can run there.`,
