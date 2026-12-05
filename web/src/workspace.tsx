@@ -6,7 +6,6 @@
 import './workspace.css'
 
 import { useMutation, useQuery } from 'convex/react'
-import { anyApi } from 'convex/server'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppMark, appName } from './appmark'
 import { copy } from './brand'
@@ -22,12 +21,11 @@ import { progressFor } from './progress'
 import type { PageConnection } from './readiness'
 import { useSeat } from './seat'
 import { useSession } from './session'
-import { startAgain, useConnected, useControls, useDoings, useTyping, useWorkspace } from './workspace-data'
+import { startAgain, useConnected, useControls, useTyping, useWorkspace } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
 import { AskCard, HomeMark, I, type MenuProps, Rename, Seat, SeatMenu, seatClock, TypeBox, Who } from './workspace-seat'
 import {
   allowedFor,
-  claudeSession,
   clockOf,
   clockSince,
   conversationOf,
@@ -86,7 +84,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const user = who ?? ''
   const allowed = allowedFor(role)
   const { w, now, status } = useWorkspace(wkey)
-  const doings = useDoings(wkey, w?.doing)
+  const doings = w?.doings ?? []
   const typing = useTyping(user, wkey, w?.messages)
   const controls = useControls(user)
   const connected = useConnected()
@@ -97,7 +95,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const machine = machines?.find((m) => m.id === w?.machine.id)
   const slug = w?.face?.slug
   const page = useQuery(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip')
-  const answer = useMutation(anyApi.workspaces!.answer!)
+  const answer = useMutation(api.workspaces.answer)
   const [answering, setAnswering] = useState(false)
 
   // ══ Which of its views it is in: the conversation, the change into the page, or the page ══
@@ -267,13 +265,14 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const clock = seatClock(since, now)
   const line = seatLine(w, statusNow, now)
   const first = w.messages.find((m) => m.who === 'person')?.text ?? w.title
-  const conversationId = w.conversation ?? (w.harness === 'claude-code' && w.via === null && w.bound ? claudeSession(w.key) : null)
+  const conversationId = w.conversation
 
   const onAnswer = (value: string) => {
     if (!w.ask || answering) return
     setAnswering(true)
+    // One answer to one question: the same id however often it is pressed, so that a lost answer sent again is the same answer
     answer({ key: w.key, ask: w.ask.id, choice: value, displayKey: displayKey(), clientActionId: `answer-${w.ask.id}`, expectedSession: thisSession() })
-      .catch((err: unknown) => say(refusal(err).message, 'error'))
+      .catch((err: unknown) => say((refusal(err) as { closed?: boolean }).closed ? 'That question is no longer open.' : refusal(err).message, 'error'))
       .finally(() => setAnswering(false))
   }
   const again = async (prompt: string, harness?: string, via?: string | null) => {
@@ -308,6 +307,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       if (phase === 'page') setSeatOpen(true)
       setRenaming(true)
     },
+    onPin: () =>
+      void (w.pinned ? controls.unpin({ key: w.key }) : controls.pin({ key: w.key })).then(
+        () => say(w.pinned ? 'Unpinned.' : 'Pinned to the top of your workspaces.'),
+        (err) => say(refusal(err).message, 'error'),
+      ),
     onArchive: () =>
       void controls.archive({ key: w.key }).then(
         () => {
@@ -720,7 +724,8 @@ function FailCard(p: FormingProps) {
     machine,
     folder: folderSaid(w.folderPath),
     mode: modeLabel(w.harness, w.mode),
-    ranMs: w.facts.ended ? w.facts.ended.at - (w.facts.run?.since ?? w.createdAt) : null,
+    ranMs: w.milestones.ended && w.milestones.began !== null ? w.milestones.ended.at - w.milestones.began : null,
+    code: w.milestones.ended?.code ?? null,
   })
   // Where the agent said something, its conversation is there to continue; where it did not, the app is run again as It ran it
   const command = words.showsInTerminal

@@ -1452,6 +1452,32 @@
   color: var(--fg-ghost);
   opacity: 0.55;
 }
+.ws-scr-mini[data-kind="phone"] {
+  width: 22px;
+  aspect-ratio: 9 / 19;
+  margin-left: 18px;
+  border-radius: 4px;
+}
+.ws-scr-mini[data-kind="tablet"] {
+  width: 46px;
+  aspect-ratio: 4 / 3;
+  margin-left: 6px;
+}
+.ws-scr-mini[data-kind="tv"] {
+  aspect-ratio: 16 / 9;
+}
+.ws-scr-shows {
+  padding: 2px 3px;
+  font-size: 6.5px;
+  line-height: 1.2;
+  font-weight: 600;
+  color: var(--fg-muted);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  text-align: center;
+}
 .ws-scr-mini[data-awake] {
   opacity: 1;
   color: var(--fg-faint);

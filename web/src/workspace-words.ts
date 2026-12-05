@@ -3,22 +3,34 @@
 // start failed and what to do, the command that continues its conversation in a terminal, and
 // what each screen may do with it. Nothing here draws anything, so that all of it can be tested.
 
-import { ALIVE, type StartFailure, startModeOf, startModes, type WorkspaceFacts, type WorkspaceStatus, workspaceStatus } from '@it/protocol'
+import {
+  ALIVE,
+  type MessageFate,
+  type StartFailure,
+  startModeOf,
+  startModes,
+  type WorkspaceAsk,
+  type WorkspaceFacts,
+  type WorkspaceStatus,
+  type WorkspaceWaitsOn,
+  workspaceStatus,
+} from '@it/protocol'
 import { appName } from './appmark'
-import { Sha256 } from './sha256'
 
-/** A question the agent asked for its conversation that has no place on its page, with its answers (from a notification with answers). */
-export interface Ask {
-  id: string
-  question: string
-  /** What it concerns, said in a line of its own: a file's path and how many rows, or the command it would run. */
-  detail?: string
-  code?: string
-  options: { value: string; label: string; primary?: boolean }[]
-  at: number
+/** A question the agent asked that has no place on its page, with its answers. */
+export type Ask = WorkspaceAsk
+
+/** When each step of a start first happened, and how its run ended, with the app's exit code. */
+export interface Milestones {
+  asked: number
+  claimed: number | null
+  began: number | null
+  bound: number | null
+  heard: number | null
+  ended: { at: number; outcome: 'ok' | 'failed' | 'stopped'; failure: string | null; code: number | null } | null
 }
 
-/** What the view of a workspace goes by, as `workspaces.get` gives it. Fields a newer backend adds are optional here. */
+/** What the view of a workspace goes by, as `workspaces.get` gives it. */
 export interface Workspace {
   key: string
   title: string
@@ -34,16 +46,29 @@ export interface Workspace {
   facts: WorkspaceFacts
   said: { text: string; at: number } | null
   doing: { text: string; at: number } | null
+  /** The agent's last lines of what it is doing, the oldest first. */
+  doings: { text: string; at: number }[]
   asking: boolean
-  ask?: Ask | null
+  waitsOn: WorkspaceWaitsOn | null
+  ask: Ask | null
+  pinned: boolean
+  milestones: Milestones
   face: { slug: string; title: string; version: number } | null
   bound: boolean
-  /** The conversation's own id, where the backend gives it. */
-  conversation?: string | null
+  /** The agent app's own id for the conversation, which resumes it in a terminal. */
+  conversation: string | null
   machineSeenAt: number | null
   machineGone: boolean
-  messages: { id: string; who: 'person' | 'agent'; text: string; at: number; actionId: string | null }[]
-  actions: { id: string; name: string; at: number; delivery: string; route: string | null; outcome: string | null; handedAt: number | null }[]
+  messages: {
+    id: string
+    who: 'person' | 'agent'
+    text: string
+    at: number
+    actionId: string | null
+    fate: MessageFate | null
+    handedAt: number | null
+    answers: { ask: string; question: string; value: string } | null
+  }[]
   turn: { since: number; endedAt: number | null } | null
   run: { since: number; stopping: boolean; identity: string } | null
   startedOn: string | null
@@ -131,11 +156,8 @@ export function toneOf(status: WorkspaceStatus, waitsForYou: boolean): Tone {
   return 'idle'
 }
 
-/**
- * Whether the agent waits for the person: a question with no place on the page is asked, or its
- * turn has ended with it having answered since the person last typed. Never while it works.
- */
-export const waitsForYou = (w: Pick<Workspace, 'ask' | 'asking'>, status: WorkspaceStatus): boolean => Boolean(w.ask) || (status === 'idle' && w.asking)
+/** Whether the agent waits for the person: on a question it asked, on its page, or on its words. Never while it works. */
+export const waitsForYou = (w: Pick<Workspace, 'waitsOn'>, _status?: WorkspaceStatus): boolean => w.waitsOn !== null
 
 /** One of the steps It knows of a start, as the conversation lists them before the agent has said anything. */
 export interface Step {
@@ -148,13 +170,13 @@ export interface Step {
 }
 
 /** Whether the agent has said anything through It: a line of what it is doing, words, or a message. */
-export const hasSpoken = (w: Pick<Workspace, 'doing' | 'said' | 'messages'>): boolean =>
-  w.doing !== null || w.said !== null || w.messages.some((m) => m.who === 'agent')
+export const hasSpoken = (w: Pick<Workspace, 'doing' | 'said' | 'messages' | 'milestones'>): boolean =>
+  w.milestones.heard !== null || w.doing !== null || w.said !== null || w.messages.some((m) => m.who === 'agent')
 
 /**
- * The steps It knows of the start, from what the backend keeps of it: that it was asked for and
- * taken, that the app's run began and when, that the conversation joined, and how it ended. Once
- * the agent has said something they fold into one line.
+ * The steps It knows of the start, each with how long after the person asked it came: that the
+ * machine took it, that the app's run began, and how it ended. Once the agent has said something
+ * they fold into one line.
  */
 export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Step[] {
   const app = appName(w.harness, w.via)
@@ -162,40 +184,38 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
   const where = folderSaid(w.folderPath)
   const mode = modeLabel(w.harness, w.mode)
   const inMode = mode ? `, in ${mode}` : ''
-  const began = w.facts.run?.since ?? null
-  const beganAt = began !== null ? stepTime(began - w.createdAt) : undefined
+  const m = w.milestones
+  const after = (at: number | null) => (at !== null ? { at: stepTime(at - m.asked) } : {})
   const asked = w.via === 't3' ? `Asked ${machine} to open a T3 Code thread for ${appName(w.harness)}` : `Asked ${machine} to start ${app}`
-  if (hasSpoken(w) && status !== 'failed') return [{ kind: 'done', text: `Started on ${machine} in ${where}${inMode}`, ...(beganAt ? { at: beganAt } : {}) }]
-  const steps: Step[] = []
-  if (w.facts.start === 'pending' && !w.facts.startStopped) {
+  if (hasSpoken(w) && status !== 'failed') return [{ kind: 'done', text: `Started on ${machine} in ${where}${inMode}`, ...after(m.began) }]
+  if (m.claimed === null && !m.ended && status !== 'stopped') {
     if (!machineOnline(w, now))
       return [
         {
           kind: 'wait',
           text: `${machine} is offline${w.machineSeenAt ? `, seen ${agoSaid(w.machineSeenAt, now)}` : ''}. The start waits until it is back`,
-          since: w.createdAt,
+          since: m.asked,
         },
       ]
-    return [{ kind: 'now', text: `Waiting for ${machine} to take the start`, since: w.createdAt }]
+    return [{ kind: 'now', text: `Waiting for ${machine} to take the start`, since: m.asked }]
   }
-  steps.push({ kind: 'done', text: asked })
-  if (began !== null || w.bound || w.facts.ended) steps.push({ kind: 'done', text: `${app} started in ${where}${inMode}`, ...(beganAt ? { at: beganAt } : {}) })
+  const steps: Step[] = [{ kind: 'done', text: asked, ...after(m.claimed) }]
+  if (m.began !== null) steps.push({ kind: 'done', text: `${app} started in ${where}${inMode}`, ...after(m.began) })
   if (status === 'failed') {
-    const failure = w.failure ?? 'unknown'
-    const after = w.facts.ended ? stepTime(w.facts.ended.at - w.createdAt) : undefined
+    const ended = m.ended
     steps.push({
       kind: 'bad',
-      text: failureStep(failure, app, machine, w.facts.ended ? w.facts.ended.at - (began ?? w.createdAt) : null),
-      ...(after ? { at: after } : {}),
+      text: failureStep(w.failure ?? 'unknown', app, machine, ended && m.began !== null ? ended.at - m.began : null, ended?.code ?? null),
+      ...after(ended?.at ?? null),
     })
     return steps
   }
   if (status === 'stopped') {
-    steps.push({ kind: 'bad', text: 'You stopped it before it said anything', ...(w.stoppedAt ? { at: stepTime(w.stoppedAt - w.createdAt) } : {}) })
+    steps.push({ kind: 'bad', text: 'You stopped it before it said anything', ...after(w.stoppedAt) })
     return steps
   }
-  if (began === null && !w.bound && w.facts.start === 'leased') steps.push({ kind: 'now', text: `Starting ${app} in ${where}`, since: w.createdAt })
-  else steps.push({ kind: 'now', text: `Waiting for ${app} to say what it is doing`, since: began ?? w.createdAt })
+  if (m.began === null) steps.push({ kind: 'now', text: `Starting ${app} in ${where}`, since: m.claimed ?? m.asked })
+  else steps.push({ kind: 'now', text: `Waiting for ${app} to say what it is doing`, since: m.began })
   return steps
 }
 
@@ -211,10 +231,13 @@ export function agoSaid(at: number, now: number): string {
 }
 
 /** The line in the steps that says how a start failed. */
-function failureStep(failure: StartFailure, app: string, machine: string, ranMs: number | null): string {
+function failureStep(failure: StartFailure, app: string, machine: string, ranMs: number | null, code: number | null): string {
+  const withCode = code !== null ? ` with code ${code}` : ''
   switch (failure) {
     case 'exited':
-      return ranMs !== null && ranMs >= 0 ? `${app} stopped ${secondsSaid(ranMs)} later, before it said anything` : `${app} stopped before it said anything`
+      return ranMs !== null && ranMs >= 0
+        ? `${app} stopped${withCode} ${secondsSaid(ranMs)} later, before it said anything`
+        : `${app} stopped${withCode} before it said anything`
     case 'not_found':
       return `${app} was not found on ${machine}`
     case 'too_old':
@@ -266,20 +289,21 @@ export interface FailureWords {
  */
 export function failureWords(
   failure: StartFailure,
-  ctx: { app: string; machine: string; folder: string; mode: string | null; ranMs: number | null },
+  ctx: { app: string; machine: string; folder: string; mode: string | null; ranMs: number | null; code?: number | null },
 ): FailureWords {
   const { app, machine, folder, mode } = ctx
   const headline = failure === 'machine_gone' ? `${machine} was removed from It` : `${app} could not start this workspace`
   const later = ctx.ranMs !== null && ctx.ranMs >= 0 ? ` ${secondsSaid(ctx.ranMs)} later` : ''
+  const code = ctx.code !== null && ctx.code !== undefined ? ` with code ${ctx.code}` : ''
   const terminal = `It does not read what an agent prints, so the reason is in ${app} itself. Running ${app} in that folder in a terminal on ${machine} shows it.`
   switch (failure) {
     case 'exited':
       return {
         headline,
-        body: `It started on ${machine} and stopped${later}, before it said anything through It. ${terminal}`,
+        body: `It started on ${machine} and stopped${code}${later}, before it said anything through It. ${terminal}`,
         remedies: ['retry', 'other-app'],
         showsInTerminal: true,
-        short: 'it ended before it said anything',
+        short: code ? `its turn ended${code}` : 'it ended before it said anything',
       }
     case 'never_joined':
       return {
@@ -423,17 +447,28 @@ export function deliverySaid(d: Delivery, app: string): string {
 export const LISTEN_MS = 3_000
 
 /**
- * Where one of the person's messages has got to, from the action It made of it: sent, with the
- * agent once handed to its conversation, waiting until the agent can listen where its
- * conversation is not running to take it, and dropped where a stop came first.
+ * Where one of the person's messages has got to, from what It keeps of it (`MessageFate`): sent,
+ * with the agent once handed to its conversation, waiting until the agent can listen where It
+ * holds it for that or its conversation is not running to take it, and dropped where a stop came
+ * first. Nothing is said of one whose record It no longer keeps.
  */
-export function deliveryOf(action: Workspace['actions'][number] | undefined, w: Pick<Workspace, 'bound'>, status: WorkspaceStatus, now: number): Delivery {
-  if (!action) return { is: 'sent' }
-  if (action.route === 'stopped') return { is: 'dropped' }
-  if (action.delivery === 'handed_off') return { is: 'with' }
-  const listening = w.bound && (status === 'working' || status === 'starting')
-  if (!listening && now - action.at > LISTEN_MS) return { is: 'waits' }
-  return { is: 'sent' }
+export function deliveryOf(fate: MessageFate | null, w: Pick<Workspace, 'bound'>, status: WorkspaceStatus, at: number, now: number): Delivery | undefined {
+  switch (fate) {
+    case 'handed':
+      return { is: 'with' }
+    case 'dropped':
+      return { is: 'dropped' }
+    case 'held':
+      return { is: 'waits' }
+    case 'claimed':
+      return { is: 'sent' }
+    case 'waiting': {
+      const listening = w.bound && (status === 'working' || status === 'starting')
+      return !listening && now - at > LISTEN_MS ? { is: 'waits' } : { is: 'sent' }
+    }
+    default:
+      return undefined
+  }
 }
 
 /** One message of the conversation as the view lists it, the person's own with where it has got to. */
@@ -445,6 +480,8 @@ export interface Said {
   delivery?: Delivery
   /** The first of the person's messages, which began the workspace. */
   first?: boolean
+  /** The question it answers, where it is the person's answer to one. */
+  answered?: string
 }
 
 /**
@@ -458,15 +495,18 @@ export function conversationOf(
   now: number,
   connected: boolean,
 ): Said[] {
-  const actions = new Map(w.actions.map((a) => [a.id, a]))
-  const out: Said[] = w.messages.map((m, i) => ({
-    id: m.id,
-    who: m.who,
-    text: m.text,
-    at: m.at,
-    ...(m.who === 'person' && i > 0 ? { delivery: deliveryOf(m.actionId ? actions.get(m.actionId) : undefined, w, status, now) } : {}),
-    ...(i === 0 && m.who === 'person' ? { first: true } : {}),
-  }))
+  const out: Said[] = w.messages.map((m, i) => {
+    const delivery = m.who === 'person' && i > 0 ? deliveryOf(m.fate, w, status, m.at, now) : undefined
+    return {
+      id: m.id,
+      who: m.who,
+      text: m.text,
+      ...(m.answers ? { answered: m.answers.question } : {}),
+      at: m.at,
+      ...(delivery ? { delivery } : {}),
+      ...(i === 0 && m.who === 'person' ? { first: true } : {}),
+    }
+  })
   for (const h of held) {
     out.push({
       id: `held-${h.id}`,
@@ -532,7 +572,7 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number): Se
     if (status === 'starting') return { kind: 'working', text: `Starting ${app}` }
     return { kind: 'working', text: w.stopping ? 'Stopping' : `${app} is working` }
   }
-  if (status === 'idle' && w.asking && w.face) return { kind: 'needs', text: 'Waiting for you on the page', ...(w.said ? { after: w.said.text } : {}) }
+  if (w.waitsOn === 'page' && w.face) return { kind: 'needs', text: 'Waiting for you on the page', ...(w.said ? { after: w.said.text } : {}) }
   if (status === 'stopped') return { kind: 'stopped', text: 'Stopped', ...(w.said ? { after: w.said.text } : {}) }
   if (w.said) return { kind: 'idle', text: w.said.text, after: agoSaid(w.said.at, now) }
   return { kind: 'idle', text: `${app} has finished its turn` }
@@ -548,18 +588,18 @@ export interface Allowed {
   send: boolean
   terminal: boolean
   retry: boolean
+  pin: boolean
 }
 export function allowedFor(role: 'owner' | 'screen' | null): Allowed {
   const owner = role === 'owner'
-  return { type: owner, stop: owner, answer: owner, rename: owner, archive: owner, send: owner, terminal: owner, retry: owner }
+  return { type: owner, stop: owner, answer: owner, rename: owner, archive: owner, send: owner, terminal: owner, retry: owner, pin: owner }
 }
 
 /** One item of the seat's menu. */
-export type MenuItem = 'all' | 'show' | 'fullscreen' | 'link' | 'terminal' | 'lock' | 'rename' | 'archive'
+export type MenuItem = 'all' | 'show' | 'fullscreen' | 'link' | 'terminal' | 'lock' | 'rename' | 'pin' | 'archive'
 /**
  * The seat's menu for a screen and a workspace. Stop is never in it: it is always in view beside
- * the agent's state while the agent works. Pinning is not offered, since It keeps no pin for a
- * workspace.
+ * the agent's state while the agent works.
  */
 export function menuFor(
   w: Pick<Workspace, 'face' | 'harness' | 'via' | 'status'>,
@@ -574,6 +614,7 @@ export function menuFor(
   if (can.lock && w.face) top.push('lock')
   const edit: MenuItem[] = []
   if (allowed.rename) edit.push('rename')
+  if (allowed.pin) edit.push('pin')
   if (allowed.archive) edit.push('archive')
   return edit.length ? [top, edit] : [top]
 }
@@ -631,12 +672,3 @@ export const typingStartsAgain = (w: Pick<Workspace, 'bound'>, status: Workspace
 
 /** What a new start is given when the person types to a start that failed before its conversation began: what they first asked, and what they typed now. */
 export const promptAgain = (first: string, typed: string): string => (typed.trim() ? `${first.trim()}\n\n${typed.trim()}` : first.trim())
-
-/**
- * The id of the Claude Code conversation It starts for a workspace by Claude Code's own command,
- * which It chooses itself from the workspace's id, as the machine's It does when it starts it.
- */
-export function claudeSession(workspace: string): string {
-  const hex = new Sha256().update(new TextEncoder().encode(`it:start:${workspace}`)).hex()
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${((Number.parseInt(hex[16]!, 16) & 3) | 8).toString(16)}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
-}

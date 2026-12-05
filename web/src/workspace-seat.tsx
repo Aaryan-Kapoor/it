@@ -135,6 +135,14 @@ export const I = {
         <path d="M9 21h6" />
       </>,
     ),
+  pin: (w = 14) =>
+    stroke(
+      w,
+      <>
+        <path d="M12 17v5" />
+        <path d="M9 3h6l-1 6 3 3v2H7v-2l3-3z" />
+      </>,
+    ),
   lock: (w = 14) =>
     stroke(
       w,
@@ -676,6 +684,7 @@ export interface MenuProps {
   onRename: (title: string) => void
   onRenameAsked: () => void
   onArchive: () => void
+  onPin: () => void
   /** The page the workspace shows, by its id, which a screen is locked to. */
   faceId: string | null
   /** This display, where it is registered, and the page it is locked to. */
@@ -711,9 +720,11 @@ export function SeatMenu(m: MenuProps) {
   const [sub, setSub] = useState<'show' | 'terminal' | null>(null)
   const fullscreen = useFullscreen()
   const takesLock = useBackendTakes(TAKES.displayLock)
-  const displays = useQuery(api.displays.list, m.open && m.allowed.send ? {} : 'skip') as
-    | { id: string; name: string; lastSeenAt: number; paired: boolean; lockedTo: { id: string; slug: string; title: string } | null }[]
-    | undefined
+  const takesScreenList = useBackendTakes(TAKES.screens)
+  const takesShowOn = useBackendTakes(TAKES.showOn)
+  const takesScreens = takesScreenList && takesShowOn
+  const screens = useQuery(api.displays.screens, m.open && m.allowed.send && takesScreens ? {} : 'skip') as Screen[] | undefined
+  const showOn = useMutation(api.displays.showOn)
   const lock = useAction(api.displays.lock)
   const unlock = useMutation(api.displays.unlock)
   const { onOpen, open } = m
@@ -738,11 +749,11 @@ export function SeatMenu(m: MenuProps) {
     }
   }, [open, onOpen])
   if (!m.open) return null
-  const others = (displays ?? []).filter((d) => d.paired && d.id !== m.display?.id)
+  const others = (screens ?? []).filter((d) => d.paired && !d.here)
   const groups = menuFor(m.w, m.allowed, {
     fullscreen: fullscreenAvailable(),
     lock: takesLock && m.display !== null,
-    screens: m.allowed.send ? Math.max(others.length, displays === undefined ? 1 : 0) : 0,
+    screens: m.allowed.send && takesScreens ? Math.max(others.length, screens === undefined ? 1 : 0) : 0,
   })
   const command = resumeCommand(m.w.harness, m.w.via, m.conversation, m.w.folderPath, m.system)
   const app = appName(m.w.harness, m.w.via)
@@ -865,6 +876,19 @@ export function SeatMenu(m: MenuProps) {
             Rename
           </Row>
         )
+      case 'pin':
+        return (
+          <Row
+            key={it}
+            icon={I.pin()}
+            onClick={() => {
+              done()
+              m.onPin()
+            }}
+          >
+            {m.w.pinned ? 'Unpin' : 'Pin to the top'}
+          </Row>
+        )
       case 'archive':
         return (
           <Row
@@ -885,11 +909,11 @@ export function SeatMenu(m: MenuProps) {
       {sub === 'show' && (
         <div className="ws-sub-screens">
           <span className="ws-eyebrow">Show it on</span>
-          {displays === undefined && <p className="ws-term-note">Looking for your screens…</p>}
-          {displays !== undefined && others.length === 0 && <p className="ws-term-note">You have no other screen. Pair one under Displays.</p>}
+          {screens === undefined && <p className="ws-term-note">Looking for your screens…</p>}
+          {screens !== undefined && others.length === 0 && <p className="ws-term-note">You have no other screen. Pair one under Displays.</p>}
           {others.map((d) => {
-            const awake = Date.now() - d.lastSeenAt < 5 * 60_000
-            const lockedTo = d.lockedTo && d.lockedTo.slug !== m.w.face?.slug ? d.lockedTo : null
+            const awake = d.awakeUntil !== null && d.awakeUntil > Date.now()
+            const here = d.shows?.slug === m.w.face?.slug
             return (
               <button
                 key={d.id}
@@ -898,26 +922,29 @@ export function SeatMenu(m: MenuProps) {
                 className="ws-scr"
                 onClick={() => {
                   done()
-                  if (!m.faceId) return
-                  void lock({ displayId: d.id as Id<'displays'>, artifactId: m.faceId as Id<'artifacts'> }).then(
-                    (r) => say(r.revoked ? `${m.w.face?.title ?? 'The page'} is on ${d.name}, which keeps to it until it is unlocked there.` : NOT_YET_REVOKED),
-                    (err) => say(refusal(err).message, 'error'),
+                  if (!m.w.face) return
+                  void showOn({ displayId: d.id as Id<'displays'>, slug: m.w.face.slug }).then(
+                    () => say(awake ? `${m.w.title} is on ${d.name}.` : `${m.w.title} shows on ${d.name} the next time it wakes.`),
+                    (err) =>
+                      say(refusal(err).code === 'conflict' ? `${d.name} is locked to another page. Unlock it there first.` : refusal(err).message, 'error'),
                   )
                 }}
               >
-                <span className="ws-scr-mini" data-awake={awake || undefined}>
-                  {I.screen(16)}
+                <span className="ws-scr-mini" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
+                  {d.shows ? <span className="ws-scr-shows">{d.shows.title}</span> : null}
                 </span>
                 <span>
                   <b>{d.name}</b>
                   <small>
-                    {d.lockedTo?.slug === m.w.face?.slug
+                    {here
                       ? 'Showing it now'
-                      : lockedTo
-                        ? `Locked to ${lockedTo.title}; this puts it on this page instead`
-                        : awake
-                          ? 'Keeps to this page until it is unlocked there'
-                          : 'Asleep; it shows the next time it wakes'}
+                      : d.lockedTo
+                        ? `Locked to ${d.lockedTo.title}; unlock it there first`
+                        : !awake
+                          ? 'Asleep; it shows the next time it wakes'
+                          : d.shows
+                            ? `Showing ${d.shows.title}`
+                            : 'Showing nothing'}
                   </small>
                 </span>
               </button>
@@ -934,6 +961,18 @@ export function SeatMenu(m: MenuProps) {
       ))}
     </div>
   )
+}
+
+/** One of the person's screens, as the menu shows it. */
+interface Screen {
+  id: string
+  name: string
+  here: boolean
+  kind: 'phone' | 'tablet' | 'tv' | 'computer' | null
+  paired: boolean
+  awakeUntil: number | null
+  shows: { slug: string; title: string } | null
+  lockedTo: { slug: string; title: string } | null
 }
 
 function Row({

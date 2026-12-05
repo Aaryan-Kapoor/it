@@ -17,38 +17,6 @@ export function useWorkspace(key: string) {
   return { w: got, now, status: state?.status ?? null, failure: state?.failure ?? null, stopping: state?.stopping ?? false }
 }
 
-/** How many of the agent's lines of what it is doing are kept to be shown, the newest. */
-export const DOINGS_KEPT = 5
-
-/**
- * The agent's latest lines of what it is doing, the oldest first and the one it is on now last.
- * The backend keeps only the one it is on, so each one this tab sees is kept here, for as long as
- * the tab is open, as long as it was said for this workspace.
- */
-export function useDoings(key: string, doing: { text: string; at: number } | null | undefined): { text: string; at: number }[] {
-  const store = `it.doings.${key}`
-  const [lines, setLines] = useState<{ text: string; at: number }[]>(() => {
-    try {
-      const kept = JSON.parse(sessionStorage.getItem(store) ?? '[]') as unknown
-      return Array.isArray(kept) ? kept.filter((l) => typeof l?.text === 'string' && typeof l?.at === 'number').slice(-DOINGS_KEPT) : []
-    } catch {
-      return []
-    }
-  })
-  useEffect(() => {
-    if (!doing) return
-    setLines((was) => {
-      if (was.some((l) => l.at === doing.at && l.text === doing.text)) return was
-      const next = [...was.filter((l) => l.at < doing.at), doing].slice(-DOINGS_KEPT)
-      try {
-        sessionStorage.setItem(store, JSON.stringify(next))
-      } catch {}
-      return next
-    })
-  }, [doing, store])
-  return lines
-}
-
 /** Whether the live connection to It is there now. */
 export function useConnected(): boolean {
   const convex = useConvex()
@@ -144,7 +112,9 @@ export function useControls(user: string | null) {
   const [archive] = useAsk(useMutation(api.workspaces.archive), user)
   const [unarchive] = useAsk(useMutation(api.workspaces.unarchive), user)
   const [start, starting] = useAsk(useMutation(api.workspaces.start), user)
-  return { stop, stopping, rename, archive, unarchive, start, starting }
+  const [pin] = useAsk(useMutation(api.workspaces.pin), user)
+  const [unpin] = useAsk(useMutation(api.workspaces.unpin), user)
+  return { stop, stopping, rename, archive, unarchive, start, starting, pin, unpin }
 }
 
 /** Starts a workspace again as it was, with what was asked, in another app where one is named. Answers the new workspace's id. */
