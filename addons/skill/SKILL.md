@@ -46,7 +46,7 @@ Everything a page shows that can change, and every control on it, lives in its s
 
 ## Whether what they do arrives by itself
 
-`it create`, `it update` and `it tour show` print `arrives` for this conversation: whether what the user does on the page arrives here by itself (`byItself`), how (`via`: `addon`, or `t3` for its thread of T3 Code), and what to do (`next`). Do what `next` says: where `byItself` is `true`, end your turn and do not wait. Otherwise, or where `arrives` is missing, wait: `it wait --id deploy-plan --timeout 100` blocks until the user acts on that page and prints the action. When the time is up it prints `{"timedOut": true}`: nothing has happened yet, so run it again. If you once ended a turn expecting a message and none came, wait from then on. `it help waiting` says the rest, /reload-plugins and Hermes too.
+`it create`, `it update` and `it tour show` print `arrives` for this conversation: whether what the user does on the page arrives here by itself (`byItself`), how (`via`: `addon`, `t3` for its thread of T3 Code, or `reopen` in a workspace), and what to do (`next`). Do what `next` says: where `byItself` is `true`, end your turn and do not wait. Otherwise, or where `arrives` is missing, wait: `it wait --id deploy-plan --timeout 100` blocks until the user acts on that page and prints the action. When the time is up it prints `{"timedOut": true}`: nothing has happened yet, so run it again. If you once ended a turn expecting a message and none came, wait from then on. `it help waiting` says the rest, /reload-plugins and Hermes too.
 
 ## Reading what arrives
 

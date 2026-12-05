@@ -252,7 +252,7 @@ describe('the agent skill', () => {
     // grew by half a kilobyte when it came to say that a page keeps all it shows, and its controls, in its state,
     // and by a line when a page came to be told whether its agent has what was done on it and is at work,
     // and by six hundred bytes when it came to say what an agent the user started from It does first
-    expect(Buffer.byteLength(short)).toBeLessThan(13_750)
+    expect(Buffer.byteLength(short)).toBeLessThan(13_800)
     expect(readdirSync(new URL('./more', import.meta.url)).sort()).toEqual(PARTS.map((part) => `${part}.md`))
     // A part nothing in the skill points to is never opened
     for (const part of PARTS) expect(short, part).toContain(`\`it help ${part}\``)
