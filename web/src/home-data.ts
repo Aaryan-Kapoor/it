@@ -23,9 +23,11 @@ import { appChoiceName, appName } from './appmark'
 /** A question an agent asked of the person for its workspace, with the answers it offers, where it has no place on a page. */
 export interface Ask {
   id: string
-  text: string
-  options: string[]
-  at?: number
+  question: string
+  detail: string | null
+  code: string | null
+  options: { value: string; label: string; primary?: boolean }[]
+  at: number
 }
 
 /** One workspace as `workspaces.list` gives it. */
@@ -51,6 +53,21 @@ export interface WorkspaceRow {
   ask?: Ask | null
   /** The mode it was started in, where the backend gives it. */
   mode?: string | null
+  /** What it waits on the person for, as the backend judges it: a question, its page, or words with no page. */
+  waitsOn?: 'ask' | 'page' | 'words' | null
+  /** The agent's last lines of work, oldest first. */
+  doings?: { text: string; at: number }[]
+  pinned?: boolean
+  folderPath?: string
+  /** The steps of its start, each when it first happened, and how its run ended with the app's exit code. */
+  milestones?: {
+    asked: number
+    claimed: number | null
+    began: number | null
+    bound: number | null
+    heard: number | null
+    ended: { at: number; outcome: string; failure: string | null; code: number | null } | null
+  }
 }
 
 /** One agent app on a machine, as `machines.list` gives it. */
@@ -88,9 +105,40 @@ export interface DisplayRow {
   paired?: boolean
   lockedTo: { id: string; slug: string; title: string } | null
   /** What it shows now, and how large its window is, where the backend gives them. */
-  showing?: { slug: string; title: string } | null
+  showing?: { slug: string; title: string; workspace?: string | null } | null
   viewport?: { width: number; height: number } | null
+  /** The device its window makes it, whether it is this browser, and until when it is taken to be open, where the backend gives them. */
+  kind?: 'phone' | 'tablet' | 'tv' | 'computer' | null
+  here?: boolean
+  awakeUntil?: number | null
 }
+
+/** One screen as `displays.screens` gives it. */
+export interface ScreenRow {
+  id: string
+  name: string
+  here: boolean
+  kind: 'phone' | 'tablet' | 'tv' | 'computer' | null
+  viewport: { width: number; height: number } | null
+  paired: boolean
+  lastSeenAt: number
+  awakeUntil: number | null
+  shows: { slug: string; title: string; workspace: string | null } | null
+  lockedTo: { slug: string; title: string; workspace: string | null } | null
+}
+/** A screen as the home draws it, from `displays.screens`. */
+export const screenOf = (s: ScreenRow): DisplayRow => ({
+  id: s.id,
+  name: s.name,
+  lastSeenAt: s.lastSeenAt,
+  paired: s.paired,
+  lockedTo: s.lockedTo ? { id: s.lockedTo.slug, slug: s.lockedTo.slug, title: s.lockedTo.title } : null,
+  showing: s.shows,
+  viewport: s.viewport,
+  kind: s.kind,
+  here: s.here,
+  awakeUntil: s.awakeUntil,
+})
 
 /** One page as `artifacts.list` gives it. */
 export interface PageRow {
@@ -126,14 +174,16 @@ export const atWork = (status: WorkspaceStatus): boolean => status === 'working'
 export type Waiting = 'ask' | 'page' | 'said' | 'failed'
 export function waitingOf(w: WorkspaceRow, status: WorkspaceStatus): Waiting | null {
   if (status === 'failed') return 'failed'
-  if (w.ask && w.ask.options.length > 0 && !atWork(status)) return 'ask'
+  // A question is open until it is answered or withdrawn, whatever the agent does meanwhile
+  if (w.ask && w.ask.options.length > 0) return 'ask'
+  if (w.waitsOn !== undefined) return w.waitsOn === 'page' && status === 'idle' ? 'page' : w.waitsOn === 'words' && status === 'idle' ? 'said' : null
   if (!w.asking || status !== 'idle') return null
   return w.face ? 'page' : 'said'
 }
 
 /** Since when a workspace has waited on the person, for "waited 4 min" and to put the longest waiting first. */
 export function waitingSince(w: WorkspaceRow, waiting: Waiting): number {
-  if (waiting === 'failed') return w.facts?.ended?.at ?? w.updatedAt
+  if (waiting === 'failed') return w.milestones?.ended?.at ?? w.facts?.ended?.at ?? w.updatedAt
   if (waiting === 'ask') return w.ask?.at ?? w.updatedAt
   return w.said?.at ?? w.updatedAt
 }
@@ -215,7 +265,7 @@ export function clock(ms: number): string {
 export function railLine(s: Seen): { state: 'needs' | 'working' | 'starting' | 'failed' | 'stopped' | 'idle'; text: string } {
   const app = appName(s.w.harness, s.w.via)
   if (s.waiting === 'failed') return { state: 'failed', text: 'Could not start' }
-  if (s.waiting === 'ask') return { state: 'needs', text: s.w.ask!.text }
+  if (s.waiting === 'ask') return { state: 'needs', text: s.w.ask!.question }
   if (s.waiting === 'page') return { state: 'needs', text: s.w.said?.text ?? `${app} is waiting on its page` }
   if (s.waiting === 'said') return { state: 'needs', text: s.w.said?.text ?? `${app} is waiting for you` }
   if (s.status === 'waiting') return { state: 'starting', text: `Waiting for ${s.w.machine.name ?? 'its machine'} to start ${app}` }
@@ -296,18 +346,21 @@ export type Grouping = 'day' | 'folder'
 export const groupingFor = (count: number, chosen: string | null): Grouping =>
   chosen === 'day' || chosen === 'folder' ? chosen : count > 20 ? 'folder' : 'day'
 
-/** The rail by day: what is going on now, and then what was last active today, yesterday and before. */
+/** The rail by day: what the person pinned, what is going on now, and then what was last active today, yesterday and before. */
 export function byDay(seen: readonly Seen[], now: number): { name: string; rows: Seen[] }[] {
   const startOf = (t: number) => new Date(t).setHours(0, 0, 0, 0)
   const today = startOf(now)
   const yesterday = today - 86_400_000
   const live = (s: Seen) => s.waiting !== null || atWork(s.status)
   const order = (a: Seen, b: Seen) => b.w.updatedAt - a.w.updatedAt
+  const pinned = seen.filter((s) => s.w.pinned)
+  const rest = seen.filter((s) => !s.w.pinned)
   const groups = [
-    { name: 'Now', rows: seen.filter(live) },
-    { name: 'Today', rows: seen.filter((s) => !live(s) && s.w.updatedAt >= today) },
-    { name: 'Yesterday', rows: seen.filter((s) => !live(s) && s.w.updatedAt < today && s.w.updatedAt >= yesterday) },
-    { name: 'Earlier', rows: seen.filter((s) => !live(s) && s.w.updatedAt < yesterday) },
+    { name: 'Pinned', rows: pinned },
+    { name: 'Now', rows: rest.filter(live) },
+    { name: 'Today', rows: rest.filter((s) => !live(s) && s.w.updatedAt >= today) },
+    { name: 'Yesterday', rows: rest.filter((s) => !live(s) && s.w.updatedAt < today && s.w.updatedAt >= yesterday) },
+    { name: 'Earlier', rows: rest.filter((s) => !live(s) && s.w.updatedAt < yesterday) },
   ]
   return groups.map((g) => ({ ...g, rows: [...g.rows].sort(order) })).filter((g) => g.rows.length > 0)
 }
@@ -614,10 +667,12 @@ export function newClientId(): string {
 
 /** How long a display may go unheard from and still be taken to be open. A display says it is there every minute. */
 export const AWAKE_MS = 150_000
-export const awake = (d: DisplayRow, now: number): boolean => now - d.lastSeenAt < AWAKE_MS
+export const awake = (d: DisplayRow, now: number): boolean =>
+  d.awakeUntil !== undefined ? d.awakeUntil !== null && now < d.awakeUntil : now - d.lastSeenAt < AWAKE_MS
 
 /** Which device a display is drawn as, from the size of its window as it last said it: a display that has never said is drawn as a desktop. Its name is never read for this. */
-export function deviceOf(d: Pick<DisplayRow, 'viewport'>): 'phone' | 'tablet' | 'tv' | 'desktop' {
+export function deviceOf(d: Pick<DisplayRow, 'viewport' | 'kind'>): 'phone' | 'tablet' | 'tv' | 'desktop' {
+  if (d.kind !== undefined) return d.kind === 'computer' || d.kind === null ? 'desktop' : d.kind
   const v = d.viewport
   if (!v || v.width <= 0 || v.height <= 0) return 'desktop'
   if (v.width < 600) return 'phone'

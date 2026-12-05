@@ -102,11 +102,18 @@ describe('how a workspace stands', () => {
   test('a choice on its page is waited on there, a question with answers and no page is asked on the home, and a failed start needs the person', () => {
     expect(waitingOf(ws({ asking: true, face: { slug: 'looks', title: 'Looks', version: 1 } }), 'idle')).toBe('page')
     expect(waitingOf(ws({ asking: true }), 'idle')).toBe('said')
-    expect(waitingOf(ws({ ask: { id: 'n1', text: 'May I?', options: ['Yes', 'No'] } }), 'idle')).toBe('ask')
+    const ask = { id: 'n1', question: 'May I?', detail: null, code: null, options: [{ value: 'yes', label: 'Yes' }], at: NOW }
+    expect(waitingOf(ws({ ask }), 'idle')).toBe('ask')
+    // As the backend says it
+    expect(waitingOf(ws({ waitsOn: 'page', face: { slug: 'looks', title: 'Looks', version: 1 } }), 'idle')).toBe('page')
+    expect(waitingOf(ws({ waitsOn: 'words' }), 'idle')).toBe('said')
+    expect(waitingOf(ws({ waitsOn: null, asking: true }), 'idle')).toBeNull()
     expect(waitingOf(ws(), 'failed')).toBe('failed')
     // A workspace whose agent is at work again waits on nobody, whatever it said before
     expect(waitingOf(ws({ asking: true }), 'working')).toBeNull()
-    expect(waitingOf(ws({ ask: { id: 'n1', text: 'May I?', options: ['Yes'] } }), 'working')).toBeNull()
+    expect(waitingOf(ws({ waitsOn: 'words' }), 'working')).toBeNull()
+    // A question is open until it is answered or withdrawn, whatever its agent does meanwhile
+    expect(waitingOf(ws({ ask }), 'working')).toBe('ask')
   })
 
   test('what needs the person comes longest waiting first, and what is at work newest first', () => {
@@ -199,10 +206,11 @@ describe('the words', () => {
 })
 
 describe('the rail', () => {
-  test('groups by day: what is going on now, then today, yesterday and before', () => {
+  test('groups by day: what was pinned, what is going on now, then today, yesterday and before', () => {
     const groups = byDay(
       seeAll(
         [
+          ws({ title: 'pinned', pinned: true, asking: true }),
           ws({ title: 'asks', asking: true }),
           ws({ title: 'today', updatedAt: NOW - 2 * 60 * MIN }),
           ws({ title: 'yesterday', updatedAt: NOW - 24 * 60 * MIN }),
@@ -213,6 +221,7 @@ describe('the rail', () => {
       NOW,
     )
     expect(groups.map((g) => [g.name, g.rows.map((s) => s.w.title)])).toEqual([
+      ['Pinned', ['pinned']],
       ['Now', ['asks']],
       ['Today', ['today']],
       ['Yesterday', ['yesterday']],
@@ -380,5 +389,9 @@ describe('screens', () => {
     expect(deviceOf({ viewport: { width: 1024, height: 768 } })).toBe('tablet')
     expect(deviceOf({ viewport: { width: 1920, height: 1080 } })).toBe('tv')
     expect(deviceOf({ viewport: { width: 1440, height: 900 } })).toBe('desktop')
+    // As the backend says it, where it does
+    expect(deviceOf({ kind: 'tv', viewport: null })).toBe('tv')
+    expect(deviceOf({ kind: 'computer' })).toBe('desktop')
+    expect(deviceOf({ kind: null })).toBe('desktop')
   })
 })

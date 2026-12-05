@@ -566,7 +566,17 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // an error (seen on the slower Mac runner). Nothing was lost but the report itself, which
     // the next one put right within a minute, so it is sent once more a moment later, quietly
     return startReports(
-      (r) => askTwice(convex, (calls) => calls.mutation(api.displays.report, { key, epoch, expectedSession: session, ...r })),
+      (r) =>
+        askTwice(convex, (calls) =>
+          calls.mutation(api.displays.report, {
+            key,
+            epoch,
+            expectedSession: session,
+            ...r,
+            // How large this tab's window is, which tells the home what device to draw this screen as, where the backend takes it
+            ...(backendTakes(TAKES.screens) ? { viewport: { width: Math.max(1, Math.round(innerWidth)), height: Math.max(1, Math.round(innerHeight)) } } : {}),
+          }),
+        ),
       () => backendTakes(TAKES.displayReports),
       {
         document,

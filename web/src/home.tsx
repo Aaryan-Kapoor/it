@@ -3,10 +3,20 @@
 // them, what is at work, the things It can be, and pages from their agents' own windows; on the
 // right their screens and machines. A screen across the room is shown the same as large things
 // to read from a sofa, with nothing to start. Every picture is the page itself, drawn small.
-import { startModes } from '@it/protocol'
+import { startModes, TAKES } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
-import { makeFunctionReference } from 'convex/server'
-import { createContext, type KeyboardEvent, type RefObject, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  type DragEvent,
+  type KeyboardEvent,
+  type RefObject,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { AppMark, appName } from './appmark'
 import { Mark } from './brand'
 import { Copyable } from './dialog'
@@ -34,7 +44,9 @@ import {
   railLine,
   railMatches,
   runningSince,
+  type ScreenRow,
   type Seen,
+  screenOf,
   seeAll,
   shortAge,
   sortOut,
@@ -42,7 +54,7 @@ import {
   type WorkspaceRow,
   waitingSince,
 } from './home-data'
-import { api, displayKey, type Id, navigate, refusal, serverNow, useNow, useStored } from './lib'
+import { api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes, useNow, useStored } from './lib'
 import { say } from './notifications'
 import { Preview } from './preview'
 import { Rest } from './rest'
@@ -69,11 +81,6 @@ const THINGS: { key: string; noun: string; say: string }[] = [
   { key: 'drums', noun: 'a drum machine', say: 'Be a drum machine, and play along with what I tap' },
   { key: 'button', noun: 'a big red button', say: 'Give me one big button that ships the homepage' },
 ]
-
-/** The function that answers a question an agent asked with buttons for its workspace, where the backend has it. */
-const answerAsk = makeFunctionReference<'mutation', { key: string; ask: string; choice: string; displayKey: string; clientActionId: string }, unknown>(
-  'workspaces:answer',
-)
 
 // ---------- pictures ----------
 
@@ -120,26 +127,35 @@ function Forming({ s, now }: { s: Seen; now: number }) {
   const app = appName(w.harness, w.via)
   const machine = w.machine.name ?? 'its machine'
   const f = w.facts
-  const asked = f?.start !== 'pending'
-  const began = Boolean(f?.run || f?.bound || f?.ended)
+  const m = w.milestones
+  const asked = m ? m.claimed !== null : f?.start !== 'pending'
+  const began = m ? m.began !== null : Boolean(f?.run || f?.bound || f?.ended)
+  // How long after the person asked each step came
+  const after = (at: number | null | undefined) => (m && at ? <span className="h-step-at">{seconds(at - m.asked)}</span> : null)
+  const ended = m?.ended
   return (
     <span className="h-forming" aria-hidden="true">
       <span className="h-forming-you">{w.title}</span>
       {asked ? (
         <span className="h-step">
-          <Glyph name="check" size={10} /> Asked {machine}
+          <Glyph name="check" size={10} /> Asked {machine} {after(m?.claimed)}
         </span>
       ) : (
         <span className="h-step h-step--now">Waiting for {machine}</span>
       )}
       {began && (
         <span className="h-step">
-          <Glyph name="check" size={10} /> {app} started in {w.folder}
+          <Glyph name="check" size={10} /> {app} started in {w.folder} {after(m?.began)}
         </span>
       )}
       {s.waiting === 'failed' ? (
         <span className="h-step h-step--bad">
-          <Glyph name="x" size={10} /> Could not start
+          <Glyph name="x" size={10} />{' '}
+          {ended && m?.began && ended.code !== null
+            ? `Stopped after ${seconds(ended.at - m.began)}, code ${ended.code}`
+            : ended?.code !== null && ended?.code !== undefined
+              ? `Stopped, code ${ended.code}`
+              : 'Could not start'}
         </span>
       ) : s.waiting ? (
         <span className="h-step h-step--wait">Waiting for you</span>
@@ -149,6 +165,14 @@ function Forming({ s, now }: { s: Seen; now: number }) {
       {s.status === 'starting' && !began && <span className="h-step-clock">{clock(now - w.createdAt)}</span>}
     </span>
   )
+}
+
+/** A short span of time, as a step of a start is timed: "0.2 s", "14 s", "2 min". */
+function seconds(ms: number): string {
+  const s = Math.max(0, ms) / 1000
+  if (s < 10) return `${s.toFixed(1)} s`
+  if (s < 60) return `${Math.round(s)} s`
+  return `${Math.round(s / 60)} min`
 }
 
 /** A workspace's picture at any size: its page where it has one, or its conversation so far. */
@@ -191,7 +215,11 @@ const open = (key: string) => navigate(`/w/${key}`)
 export function Home({ owner, pages, displayId }: { owner: boolean; pages: PageRow[] | undefined; displayId: string | undefined }) {
   const list = useQuery(api.workspaces.list, {}) as WorkspaceRow[] | undefined
   const machines = useQuery(api.machines.list, owner ? {} : 'skip') as MachineRow[] | undefined
-  const displays = useQuery(api.displays.list, owner ? {} : 'skip') as DisplayRow[] | undefined
+  // Each screen as the device it is and with what it shows, where the backend says so, and the plainer list where it does not
+  const screensKnown = useBackendTakes(TAKES.screens)
+  const screens = useQuery(api.displays.screens, owner && screensKnown ? { key: displayKey() } : 'skip') as ScreenRow[] | undefined
+  const listed = useQuery(api.displays.list, owner && !screensKnown ? {} : 'skip') as DisplayRow[] | undefined
+  const displays = screensKnown ? screens?.map(screenOf) : listed
   const now = useNow(5_000)
   const byslug = useMemo(() => new Map((pages ?? []).map((p) => [p.slug, p])), [pages])
   if (list === undefined || (owner && machines === undefined)) return <main className="h-home h-home--loading" role="status" />
@@ -385,6 +413,9 @@ function RailList({ shown, grouping, now }: { shown: Seen[]; grouping: Grouping;
   const [opened, setOpened] = useState<Record<string, boolean>>({})
   const [whole, setWhole] = useState<Record<string, boolean>>({})
   const archive = useArchive()
+  const pin = useMutation(api.workspaces.pin)
+  const unpin = useMutation(api.workspaces.unpin)
+  const pins = useBackendTakes(TAKES.asks)
   const keys = (e: KeyboardEvent) => {
     const rows = [...(list.current?.querySelectorAll<HTMLElement>('.h-wrow') ?? [])]
     const at = rows.indexOf(document.activeElement as HTMLElement)
@@ -398,6 +429,10 @@ function RailList({ shown, grouping, now }: { shown: Seen[]; grouping: Grouping;
       const title = shown.find((s) => s.w.key === key)?.w.title ?? ''
       ;(rows[at + 1] ?? rows[at - 1])?.focus()
       archive(key, title)
+    } else if ((e.key === 'p' || e.key === 'P') && key && pins && !e.metaKey && !e.ctrlKey) {
+      e.preventDefault()
+      const pinned = shown.find((s) => s.w.key === key)?.w.pinned === true
+      ;(pinned ? unpin({ key }) : pin({ key })).catch((err) => say(refusal(err).message, 'error'))
     } else if ((e.key === 'r' || e.key === 'R') && key && !e.metaKey && !e.ctrlKey) {
       e.preventDefault()
       setRenaming(key)
@@ -457,9 +492,11 @@ function RailList({ shown, grouping, now }: { shown: Seen[]; grouping: Grouping;
 function RailRow({ s, now, renaming, onRenamed, wide = false }: { s: Seen; now: number; renaming?: boolean; onRenamed?: () => void; wide?: boolean }) {
   const line = railLine(s)
   const running = atWork(s.status) && s.waiting === null
+  const drag = useDraggable(s.w)
   return (
     <a
       className={`h-wrow${wide ? ' h-wrow--wide' : ''}`}
+      {...drag}
       data-s={line.state}
       data-key={s.w.key}
       href={`/w/${s.w.key}`}
@@ -474,7 +511,12 @@ function RailRow({ s, now, renaming, onRenamed, wide = false }: { s: Seen; now: 
           <Rename w={s.w} onDone={onRenamed ?? (() => {})} />
         ) : (
           <span className="h-wrow-title" title={s.w.title}>
-            {s.w.title}
+            {s.w.pinned && (
+              <span className="h-wrow-pin" role="img" aria-label="Pinned">
+                <Glyph name="pin" size={11} />
+              </span>
+            )}
+            <span className="h-wrow-name">{s.w.title}</span>
           </span>
         )}
         <span className="h-wrow-sub">
@@ -624,17 +666,18 @@ function NeedsYou({ needs, now, machines }: { needs: Seen[]; now: number; machin
 function AskCard({ s, now }: { s: Seen; now: number }) {
   const { w } = s
   const app = appName(w.harness, w.via)
-  const answer = useMutation(answerAsk)
+  const answer = useMutation(api.workspaces.answer)
+  const drag = useDraggable(w)
   const [sent, setSent] = useState<string | null>(null)
+  const ask = s.waiting === 'ask' ? w.ask! : null
   const since = waitingSince(w, s.waiting!)
-  const words =
-    s.waiting === 'ask'
-      ? w.ask!.text
-      : (w.said?.text ?? (s.waiting === 'page' ? `Its page is waiting for you.` : `${app} has finished, and is waiting for what you say next.`))
+  const words = ask
+    ? ask.question
+    : (w.said?.text ?? (s.waiting === 'page' ? `Its page is waiting for you.` : `${app} has finished, and is waiting for what you say next.`))
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the card's title is its link, which the keyboard reaches
     // biome-ignore lint/a11y/noStaticElementInteractions: a press anywhere on the card opens it, as its link does
-    <div className="h-ask" onClick={(e) => !(e.target as HTMLElement).closest('button, a') && open(w.key)}>
+    <div className="h-ask" {...drag} onClick={(e) => !(e.target as HTMLElement).closest('button, a') && open(w.key)}>
       <WorkspacePic s={s} now={now} />
       <div className="h-ask-body">
         <div className="h-ask-who">
@@ -656,27 +699,30 @@ function AskCard({ s, now }: { s: Seen; now: number }) {
           {[w.title, w.machine.name, w.folder].filter(Boolean).join(' · ')}
         </a>
         <p className="h-ask-q">{words}</p>
+        {ask?.detail && <p className="h-ask-why">{ask.detail}</p>}
+        {ask?.code && <code className="h-ask-code">{ask.code}</code>}
         <div className="h-ask-a">
-          {s.waiting === 'ask' ? (
+          {ask ? (
             sent ? (
               <span className="h-ask-sent" role="status">
                 Sent “{sent}” to {app}.
               </span>
             ) : (
-              w.ask!.options.map((o) => (
+              ask.options.map((o) => (
                 <button
                   type="button"
-                  key={o}
-                  className={o.length < 3 ? 'is-solo' : undefined}
+                  key={o.value}
+                  className={`${o.label.length < 3 ? 'is-solo' : ''}${o.primary ? ' is-primary' : ''}`}
                   onClick={() => {
-                    setSent(o)
-                    answer({ key: w.key, ask: w.ask!.id, choice: o, displayKey: displayKey(), clientActionId: newClientId() }).catch((err) => {
+                    setSent(o.label)
+                    answer({ key: w.key, ask: ask.id, choice: o.value, displayKey: displayKey(), clientActionId: newClientId() }).catch((err) => {
                       setSent(null)
-                      say(refusal(err).message, 'error')
+                      const r = refusal(err) as ReturnType<typeof refusal> & { closed?: unknown }
+                      say(r.closed ? `${app} is no longer waiting for that answer.` : r.message, 'error')
                     })
                   }}
                 >
-                  {o}
+                  {o.label}
                 </button>
               ))
             )
@@ -703,6 +749,7 @@ function FailedCard({ s, now, machines }: { s: Seen; now: number; machines: Mach
   const machineName = w.machine.name ?? 'its machine'
   const words = failureWords(s.failure, app, machineName)
   const since = waitingSince(w, 'failed')
+  const exit = w.milestones?.ended?.code
   // Another way to start the same thing: the same app on another machine that is on, or else another app on this one
   const here = machines.find((m) => m.id === w.machine.id)
   const sameElsewhere = machines.find(
@@ -765,7 +812,7 @@ function FailedCard({ s, now, machines }: { s: Seen; now: number; machines: Mach
           {[w.title, machineName, w.folder].filter(Boolean).join(' · ')}
         </a>
         <p className="h-ask-q">{words.headline}</p>
-        <p className="h-ask-why">{said ?? words.todo}</p>
+        <p className="h-ask-why">{said ?? (exit !== null && exit !== undefined ? `It exited with code ${exit}. ${words.todo}` : words.todo)}</p>
         <div className="h-ask-a">
           {canRetry && here && (
             <button type="button" disabled={busy} onClick={() => void again({ machine: here, harness: w.harness, via: w.via }, app)}>
@@ -790,6 +837,7 @@ function FailedCard({ s, now, machines }: { s: Seen; now: number; machines: Mach
 // ---------- what is at work ----------
 
 function AtWork({ working, now }: { working: Seen[]; now: number }) {
+  const canShow = useBackendTakes(TAKES.showOn)
   return (
     <section className="h-sec" aria-label="At work">
       <div className="h-sec-head">
@@ -797,6 +845,8 @@ function AtWork({ working, now }: { working: Seen[]; now: number }) {
           <span className="h-dot" data-s="working" />
           At work <span className="h-n">{working.length}</span>
         </h2>
+        <span className="h-grow" />
+        {canShow && <span className="h-more">Drag one onto a screen to show it there</span>}
       </div>
       <div className="h-work">
         {working.map((s) => (
@@ -811,13 +861,19 @@ function AtWork({ working, now }: { working: Seen[]; now: number }) {
 export function Job({ s, now, big = false }: { s: Seen; now: number; big?: boolean }) {
   const { w } = s
   const stop = useMutation(api.workspaces.stop)
+  const drag = useDraggable(w)
+  const dragging = useDragging()
   const app = appName(w.harness, w.via)
   const current = w.doing?.text ?? (s.status === 'waiting' ? `Waiting for ${w.machine.name ?? 'its machine'}` : `${app} is reading what you asked`)
   const mode = w.mode ? startModes(w.harness).find((c) => c.id === w.mode)?.label : undefined
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the title is its link, which the keyboard reaches
     // biome-ignore lint/a11y/noStaticElementInteractions: a press anywhere on the tile opens it, as its link does
-    <div className={`h-job${big ? ' h-job--big' : ''}`} onClick={(e) => !(e.target as HTMLElement).closest('button, a') && open(w.key)}>
+    <div
+      className={`h-job${big ? ' h-job--big' : ''}${dragging?.key === w.key ? ' is-dragged' : ''}`}
+      {...(big ? {} : drag)}
+      onClick={(e) => !(e.target as HTMLElement).closest('button, a') && open(w.key)}
+    >
       <span className="h-job-pic">
         <WorkspacePic s={s} now={now} />
         <span className="h-run">
@@ -852,7 +908,11 @@ export function Job({ s, now, big = false }: { s: Seen; now: number; big?: boole
         <AppMark harness={w.harness} via={w.via} size={big ? 20 : 14} />
         <span>{w.title}</span>
       </a>
-      <Trail id={w.key} text={current} before={w.said?.text ?? `Started on ${w.machine.name ?? 'its machine'} in ${w.folder}`} />
+      <Trail
+        id={w.key}
+        text={current}
+        before={(w.doings && w.doings.length > 1 ? w.doings.at(-2)?.text : undefined) ?? `Started on ${w.machine.name ?? 'its machine'} in ${w.folder}`}
+      />
       {!big && (
         <span className="h-job-foot">
           {[w.machine.name, w.folder, s.status === 'working' ? mode : s.status === 'waiting' ? 'waiting for its machine' : 'starting']
@@ -871,6 +931,7 @@ function Trail({ id, text, before }: { id: string; text: string; before: string 
   const kept = lastLines.get(id) ?? []
   if (kept.at(-1) !== text) lastLines.set(id, [...kept, text].slice(-2))
   const lines = lastLines.get(id)!
+  // The line before as this tab saw it come, or else as the backend kept it
   const was = lines.length > 1 ? lines[0]! : before
   return (
     <span className="h-trail">
@@ -998,7 +1059,12 @@ function SideBody({
 }) {
   const shown = (displays ?? []).filter((d) => d.paired !== false)
   // This browser first, then those that are open, then the rest
-  const order = [...shown].sort((a, b) => Number(b.id === displayId) - Number(a.id === displayId) || Number(awake(b, now)) - Number(awake(a, now)))
+  const isHere = (d: DisplayRow) => d.here ?? d.id === displayId
+  // A television first, as the room's largest, then this browser, then those that are open, then the rest
+  const order = [...shown].sort(
+    (a, b) =>
+      Number(deviceOf(b) === 'tv') - Number(deviceOf(a) === 'tv') || Number(isHere(b)) - Number(isHere(a)) || Number(awake(b, now)) - Number(awake(a, now)),
+  )
   return (
     <>
       <section className="h-sec" aria-label="Screens">
@@ -1018,9 +1084,9 @@ function SideBody({
             Pair one <Glyph name="plus" size={11} />
           </a>
         </div>
-        <div className="h-room">
+        <div className={`h-room${order.every((d) => deviceOf(d) === 'desktop') ? ' h-room--plain' : ''}`}>
           {order.map((d) => (
-            <Device key={d.id} d={d} here={d.id === displayId} now={now} />
+            <Device key={d.id} d={d} here={d.here ?? d.id === displayId} now={now} />
           ))}
         </div>
         {shown.length <= 1 && (
@@ -1067,6 +1133,11 @@ function Device({ d, here, now }: { d: DisplayRow; here: boolean; now: number })
   const kind = deviceOf(d)
   const isAwake = here || awake(d, now)
   const shows = d.lockedTo ?? d.showing ?? null
+  const showOn = useMutation(api.displays.showOn)
+  const dragging = useDragging()
+  const [over, setOver] = useState(false)
+  // A workspace being dragged can be dropped on any screen but this one, whose pairing has not ended
+  const takes = dragging !== null && !here && d.paired !== false
   const note = here
     ? 'You are here'
     : d.lockedTo
@@ -1078,11 +1149,39 @@ function Device({ d, here, now }: { d: DisplayRow; here: boolean; now: number })
           : 'Open now'
   return (
     <a
-      className={`h-dev h-dev--${kind}${here ? ' is-here' : ''}${isAwake ? '' : ' is-asleep'}`}
+      className={`h-dev h-dev--${kind}${here ? ' is-here' : ''}${isAwake ? '' : ' is-asleep'}${takes ? ' is-candidate' : ''}${takes && over ? ' is-target' : ''}`}
       href="/displays"
       onClick={(e) => {
         e.preventDefault()
         navigate('/displays')
+      }}
+      onDragOver={(e) => {
+        if (!takes) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+        setOver(true)
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        setOver(false)
+        if (!takes || !dragging) return
+        e.preventDefault()
+        const what = dragging
+        endDrag()
+        showOn({ displayId: d.id as Id<'displays'>, slug: what.slug }).then(
+          () => say(isAwake ? `Showing “${what.title}” on ${d.name}.` : `“${what.title}” shows on ${d.name} the next time it wakes.`),
+          (err) => {
+            const r = refusal(err) as ReturnType<typeof refusal> & { locked?: unknown; notPaired?: unknown }
+            say(
+              r.locked
+                ? `${d.name} is locked to ${d.lockedTo?.title ?? 'another page'}. Unlock it there first.`
+                : r.notPaired
+                  ? `${d.name} is not paired now. Pair it again to show pages there.`
+                  : r.message,
+              'error',
+            )
+          },
+        )
       }}
     >
       <span className="h-dev-screen">
@@ -1106,6 +1205,7 @@ function Device({ d, here, now }: { d: DisplayRow; here: boolean; now: number })
             <Glyph name="pin" size={10} />
           </span>
         )}
+        {takes && over && <span className="h-dev-drop">{d.lockedTo ? 'Locked; unlock it there first' : 'Show it here'}</span>}
       </span>
       <span className="h-dev-name">
         <b>
@@ -1116,6 +1216,64 @@ function Device({ d, here, now }: { d: DisplayRow; here: boolean; now: number })
       </span>
     </a>
   )
+}
+
+// ---------- a workspace dragged onto a screen ----------
+
+/** The workspace being dragged, by the page it shows, or nothing. */
+let dragged: { key: string; slug: string; title: string } | null = null
+const dragWatchers = new Set<() => void>()
+const setDragged = (d: typeof dragged) => {
+  dragged = d
+  for (const fn of dragWatchers) fn()
+}
+const useDragging = () =>
+  useSyncExternalStore(
+    (fn) => {
+      dragWatchers.add(fn)
+      return () => dragWatchers.delete(fn)
+    },
+    () => dragged,
+  )
+let ghost: HTMLElement | null = null
+const endDrag = () => {
+  ghost?.remove()
+  ghost = null
+  setDragged(null)
+}
+
+/**
+ * What lets a workspace be dragged onto a screen, where the backend can show one there and the
+ * workspace has a page to show: its picture follows the pointer, turned a little, with its name.
+ */
+function useDraggable(w: WorkspaceRow): { draggable?: boolean; onDragStart?: (e: DragEvent) => void; onDragEnd?: () => void } {
+  const can = useBackendTakes(TAKES.showOn)
+  if (!can || !w.face) return {}
+  const face = w.face
+  return {
+    draggable: true,
+    onDragStart: (e) => {
+      e.dataTransfer.effectAllowed = 'copy'
+      e.dataTransfer.setData('text/plain', `${location.origin}/w/${w.key}`)
+      ghost?.remove()
+      ghost = document.createElement('div')
+      ghost.className = 'h-ghostdrag'
+      const pic = (e.currentTarget as HTMLElement).querySelector('.h-pic')
+      const copy = pic?.cloneNode(true) as HTMLElement | undefined
+      if (copy) {
+        // A frame does not draw in a picture made to be dragged: the resting look stands in for it
+        copy.querySelector('iframe')?.remove()
+        ghost.append(copy)
+      }
+      const name = document.createElement('b')
+      name.textContent = w.title
+      ghost.append(name)
+      document.body.append(ghost)
+      e.dataTransfer.setDragImage(ghost, 100, 62)
+      setDragged({ key: w.key, slug: face.slug, title: w.title })
+    },
+    onDragEnd: endDrag,
+  }
 }
 
 /** One machine: how it stands, each agent app on it in the Machines page's words, and an update that waits for it. */
@@ -1349,7 +1507,7 @@ function ScreenHome({ list, now }: { list: WorkspaceRow[]; now: number }) {
                 {s.waiting === 'failed'
                   ? failureWords(s.failure, app, s.w.machine.name ?? 'its machine').headline
                   : s.waiting === 'ask'
-                    ? s.w.ask!.text
+                    ? s.w.ask!.question
                     : (s.w.said?.text ?? s.w.title)}
               </div>
               <div className="h-tv-t">{s.w.title}</div>

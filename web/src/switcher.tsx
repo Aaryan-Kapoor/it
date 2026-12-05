@@ -1,13 +1,26 @@
 // The quick switcher: from anywhere on the site, a few letters go to a workspace, a page, a screen
 // or a machine, or start a workspace with what was typed. The keyboard stays in the field while
 // the arrows choose a result.
-import { NOUN } from '@it/protocol'
+import { NOUN, TAKES } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { AppMark, appName } from './appmark'
 import { Glyph } from './glyphs'
-import { type DisplayRow, type Found, findIn, type MachineRow, type PageRow, railLine, seeAll, shortAge, type WorkspaceRow } from './home-data'
-import { api, navigate, refusal, serverNow } from './lib'
+import {
+  awake,
+  type DisplayRow,
+  type Found,
+  findIn,
+  type MachineRow,
+  type PageRow,
+  railLine,
+  type ScreenRow,
+  screenOf,
+  seeAll,
+  shortAge,
+  type WorkspaceRow,
+} from './home-data'
+import { api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes } from './lib'
 import { say } from './notifications'
 import { useDialogKeys } from './overlay'
 import { Rest } from './rest'
@@ -54,7 +67,12 @@ function Marked({ text, marks }: { text: string; marks: [number, number][] }) {
 
 export function Switcher({ owner, pages, onClose, startable }: { owner: boolean; pages: PageRow[]; onClose: () => void; startable: boolean }) {
   const workspaces = useQuery(api.workspaces.list, startable ? {} : 'skip') as WorkspaceRow[] | undefined
-  const displays = useQuery(api.displays.list, owner ? {} : 'skip') as DisplayRow[] | undefined
+  const screensKnown = useBackendTakes(TAKES.screens)
+  const canShow = useBackendTakes(TAKES.showOn)
+  const screens = useQuery(api.displays.screens, owner && screensKnown ? { key: displayKey() } : 'skip') as ScreenRow[] | undefined
+  const listed = useQuery(api.displays.list, owner && !screensKnown ? {} : 'skip') as DisplayRow[] | undefined
+  const displays = screensKnown ? screens?.map(screenOf) : listed
+  const showOn = useMutation(api.displays.showOn)
   const machines = useQuery(api.machines.list, owner ? {} : 'skip') as MachineRow[] | undefined
   const stop = useMutation(api.workspaces.stop)
   const [typed, setTyped] = useState('')
@@ -200,6 +218,29 @@ export function Switcher({ owner, pages, onClose, startable }: { owner: boolean;
           for (const fn of boxWanted) fn()
         },
       })
+      // The workspace it names that has a page, onto each screen that is open
+      const shown = canShow ? ws.find((f) => f.item.w.face) : undefined
+      if (shown)
+        for (const d of (displays ?? []).filter((d) => d.paired !== false && !d.here && !d.lockedTo && awake(d, now)).slice(0, 2))
+          out.push({
+            id: `do-show-${d.id}`,
+            group: 'Do',
+            title: `Show “${shown.item.w.title}” on ${d.name}`,
+            marks: [],
+            sub: 'Screens',
+            picture: (
+              <span className="sw-ico">
+                <Glyph name="screen" size={15} />
+              </span>
+            ),
+            run: () => {
+              onClose()
+              showOn({ displayId: d.id as Id<'displays'>, slug: shown.item.w.face!.slug }).then(
+                () => say(`Showing “${shown.item.w.title}” on ${d.name}.`),
+                (err) => say(refusal(err).message, 'error'),
+              )
+            },
+          })
       const running = ws.find((f) => f.item.status === 'working' || f.item.status === 'starting')
       if (running)
         out.push({
@@ -220,7 +261,7 @@ export function Switcher({ owner, pages, onClose, startable }: { owner: boolean;
         })
     }
     return out
-  }, [workspaces, pages, displays, machines, typed, owner, startable, onClose, stop])
+  }, [workspaces, pages, displays, machines, typed, owner, startable, onClose, stop, canShow, showOn])
 
   const active = Math.min(at, Math.max(0, results.length - 1))
   const move = (to: number) => {
