@@ -59,7 +59,7 @@ import { fail } from './lib/errors'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { bump } from './lib/tally'
-import { pageSlugOf, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
+import { faceOnBinding, pageSlugOf, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
 import { RUNS_MOST } from './machines'
 import { session } from './schema'
 import { turnOf } from './turns'
@@ -1103,6 +1103,8 @@ export const bind = mutation({
     // And what the person did on a page the conversation made before It knew it, as a thread of T3
     // Code may, is offered under the workspace from now on
     await readdressPages(ctx, ws.userId, machine._id, harness, conversation)
+    // And the page it opened last before It knew it, where it opened one, is the workspace's face
+    await faceOnBinding(ctx, (await ctx.db.get(ws._id))!)
     log('workspace.bound', { userId: user._id, machineId: machine._id, workspaceId: ws._id, harness })
     return { bound: true, already: false }
   },

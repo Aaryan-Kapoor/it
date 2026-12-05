@@ -373,6 +373,8 @@ export default defineSchema({
     machineId: v.optional(v.id('machines')),
     session: v.optional(session),
     agent: v.optional(v.string()),
+    /** When the conversation that has it last opened it (`displays.show`): a workspace bound afterwards shows the one its conversation opened last. */
+    openedAt: v.optional(v.number()),
     pinned: v.optional(v.boolean()),
     folder: v.optional(v.string()),
     order: v.optional(v.number()),

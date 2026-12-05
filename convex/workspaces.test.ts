@@ -1706,6 +1706,51 @@ describe('the screen a workspace is to appear on', () => {
     expect((await showingOn(f))!.slug).toBe('garden-plan')
   })
 
+  test('is asked to show the page a thread of T3 Code opened before It knew its conversation, once it is bound, and that page is the workspace’s face', async () => {
+    const f = await fixture()
+    const tv = await tvOf(f)
+    const { key } = await f.start({ harness: 'codex', via: 't3', showOn: tv })
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    // T3 Code runs the agent, which opens two pages before the connector has bound the workspace
+    await pageOf(f, 'garden-plan', 'thread-from-t3')
+    await pageOf(f, 'seed-list', 'thread-from-t3')
+    vi.advanceTimersByTime(10)
+    await open(f, 'garden-plan', 'thread-from-t3')
+    vi.advanceTimersByTime(10)
+    await open(f, 'seed-list', 'thread-from-t3')
+    expect((await f.owner.query(api.workspaces.get, { key })).face).toBeNull()
+    expect(await showingOn(f)).toBeNull()
+    // Bound: the page it opened last is the face, and the screen chosen is asked to show it, once
+    vi.advanceTimersByTime(10)
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-from-t3' })
+    const got = await f.owner.query(api.workspaces.get, { key })
+    expect(got.face).toMatchObject({ slug: 'seed-list' })
+    expect(got.showOn).toBeNull()
+    expect(await showingOn(f)).toEqual({ slug: 'seed-list', at: Date.now(), workspace: key })
+    // Said again by the agent's own command, the binding changes nothing and asks the screen nothing more
+    vi.advanceTimersByTime(10)
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-from-t3' })
+    expect((await showingOn(f))!.at).toBe(Date.now() - 10)
+  })
+
+  test('bound with no page opened yet, takes the first page it opens from then on', async () => {
+    const f = await fixture()
+    const tv = await tvOf(f)
+    const { key } = await f.start({ harness: 'codex', via: 't3', showOn: tv })
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    // Published, and not opened: no face
+    await pageOf(f, 'garden-plan', 'thread-from-t3')
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-from-t3' })
+    expect((await f.owner.query(api.workspaces.get, { key })).face).toBeNull()
+    expect((await f.owner.query(api.workspaces.get, { key })).showOn).toBe(tv)
+    vi.advanceTimersByTime(10)
+    await open(f, 'garden-plan', 'thread-from-t3')
+    expect((await f.owner.query(api.workspaces.get, { key })).face).toMatchObject({ slug: 'garden-plan' })
+    expect((await showingOn(f))!.slug).toBe('garden-plan')
+  })
+
   test('shows nothing where by then it is locked to another page, its pairing has ended, or the workspace was put away, and is let go of all the same', async () => {
     const f = await fixture()
     const tv = await tvOf(f)
