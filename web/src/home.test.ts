@@ -370,4 +370,16 @@ describe('the home', () => {
     await act(async () => answer.ok({ key: 'wagainaaaaaaaaaaaaaa' }))
     expect(went).toEqual(['/w/wagainaaaaaaaaaaaaaa'])
   })
+
+  test('a card whose agent asked a question and works on offers Stop, and a card whose agent waits idle does not', async () => {
+    const working = { ...TIDY, facts: { ...facts, turn: { since: NOW - 60_000, endedAt: null } } }
+    data['workspaces:list'] = [working, LOOKS]
+    await shown()
+    const tidy = card('Tidy the Downloads folder')
+    expect(buttons(tidy)).toEqual(['Move them', 'Not now', 'Stop'])
+    await act(async () => [...tidy.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Stop')!.click())
+    expect(asked.at(-1)).toEqual({ name: 'workspaces:stop', args: { key: 'wtidyaaaaaaaaaaaaaaa' } })
+    // Waiting on its page with nothing running, and asking with nothing running: no Stop
+    expect(buttons(card('Landing page, three looks'))).toEqual(['Open the page'])
+  })
 })

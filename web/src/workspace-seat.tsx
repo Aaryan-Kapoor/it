@@ -223,6 +223,7 @@ export interface SeatProps {
   line: SeatLine
   /** The clock of the agent's run, where one is going. */
   clock: string | null
+  /** Whether there is something to stop: a run or a turn going on, or a start on its way, whatever the line says. */
   working: boolean
   allowed: Allowed
   conversation: Said[]
@@ -321,7 +322,7 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
           {line.after && <small> · {line.after}</small>}
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
-        {kind === 'working' && p.allowed.stop && (
+        {p.working && p.allowed.stop && (
           <button type="button" className="ws-b ws-stopx" title="Stop (⌘.)" aria-label={`Stop ${p.app}`} disabled={p.stopAsked} onClick={p.onStop}>
             {I.stop(10)}
           </button>
@@ -364,6 +365,11 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
             <Line text={p.line.text} />
           </b>
           {p.clock && <span className="ws-clock">{p.clock}</span>}
+          {p.working && p.allowed.stop && (
+            <button type="button" className="ws-b ws-b--sm ws-stopx" title="Stop (⌘.)" aria-label={`Stop ${p.app}`} disabled={p.stopAsked} onClick={p.onStop}>
+              {I.stop(9)}
+            </button>
+          )}
           <button type="button" className="ws-b ws-b--sm" title="Open" aria-label="Open the conversation" onClick={() => p.onOpen(true)}>
             {I.expand(13)}
           </button>
@@ -499,6 +505,12 @@ function StateStrip(p: SeatProps & { app: string }) {
         <span className="ws-sdot" data-s="needs" />
         <span className="ws-p-state-t">{line.kind === 'approve' ? 'Waiting for your answer' : 'Waiting for you on the page'}</span>
         <span className="ws-clock">{agoSaid(since, p.now).replace(' ago', '')}</span>
+        {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
+        {p.working && p.allowed.stop && (
+          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title="Stop (⌘.)">
+            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping…' : 'Stop'}
+          </button>
+        )}
       </div>
     )
   }

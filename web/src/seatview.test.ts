@@ -77,6 +77,7 @@ const W = {
 let root: Root
 let host: HTMLElement
 const answered: string[] = []
+const stopped: number[] = []
 let send: (text: string, files: File[]) => Promise<boolean> = async () => true
 async function seat(over: Record<string, unknown> = {}) {
   const { Seat } = await import('./workspace-seat')
@@ -93,7 +94,7 @@ async function seat(over: Record<string, unknown> = {}) {
     open: false,
     onOpen: () => {},
     onSend: (t: string, f: File[]) => send(t, f),
-    onStop: () => {},
+    onStop: () => void stopped.push(1),
     stopAsked: false,
     onRetry: null,
     retrying: false,
@@ -140,6 +141,7 @@ async function type(text: string) {
 
 beforeEach(async () => {
   answered.length = 0
+  stopped.length = 0
   send = async () => true
   const { changeDraft } = await import('./attach')
   changeDraft(W.key, () => ({ text: '', files: [], failed: null }))
@@ -235,5 +237,28 @@ describe('what is being typed to a workspace', () => {
     await type('third')
     await act(async () => box().form!.requestSubmit())
     expect(box().value).toBe('third')
+  })
+})
+
+describe('an agent that asked a question and works on', () => {
+  const stops = () => [...host.querySelectorAll('button')].filter((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''))
+  test('is offered one Stop in each look of the seat, whatever its line says, and none once nothing runs', async () => {
+    // Small, floating: its question with its answers, and Stop
+    await seat({ working: true })
+    expect(stops()).toHaveLength(1)
+    await act(async () => stops()[0]!.click())
+    expect(stopped).toEqual([1])
+    // Open: in the strip that says it waits for an answer
+    await seat({ working: true, open: true })
+    expect(host.querySelector('.ws-p-state')!.textContent).toContain('Waiting for your answer')
+    expect(stops()).toHaveLength(1)
+    // Placed where the page asked
+    await seat({ working: true, placement: { placed: true, style: {} } })
+    expect(stops()).toHaveLength(1)
+    // Its run over, the question still open: nothing to stop
+    await seat({ working: false })
+    expect(stops()).toHaveLength(0)
+    await seat({ working: false, open: true })
+    expect(stops()).toHaveLength(0)
   })
 })

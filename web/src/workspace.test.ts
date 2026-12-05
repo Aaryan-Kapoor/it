@@ -25,6 +25,7 @@ import {
   startCommand,
   stateWord,
   stepsOf,
+  stoppable,
   toneOf,
   typingStartsAgain,
   type Workspace,
@@ -173,6 +174,19 @@ describe('why a start failed', () => {
     expect(words.showsInTerminal).toBe(true)
     expect(words.short).toBe('its turn ended with code 1')
     expect(failureWords('not_found', { app: 'Pi', machine: 'studio', folder: '~', mode: null, ranMs: null }).remedies).toContain('machines')
+  })
+
+  test('a start cut off as its app was being started says that it may never have begun, and offers Try again', () => {
+    const words = failureWords('cut_off', { app: 'Claude Code', machine: 'studio', folder: '~/x', mode: null, ranMs: null })
+    expect(words.happened).toBe('It stopped on studio just as it was starting Claude Code, so Claude Code may never have begun.')
+    expect(words.todo).toBe('Try again. It never starts what you asked a second time by itself.')
+    expect(words.remedies[0]).toBe('retry')
+    expect(START_FAILURES).toContain('cut_off')
+  })
+
+  test('there is something to stop while a run or a turn goes on or a start is on its way, whatever the agent waits on', () => {
+    expect(['working', 'starting', 'waiting'].every((s) => stoppable(s as never))).toBe(true)
+    expect(['idle', 'failed', 'stopped'].some((s) => stoppable(s as never))).toBe(false)
   })
 
   test('a thread T3 Code refused to open says so, and offers the app by itself', () => {

@@ -752,6 +752,7 @@ function AskCard({ s, now }: { s: Seen; now: number }) {
   const { w } = s
   const app = appName(w.harness)
   const answer = useMutation(api.workspaces.answer)
+  const stop = useMutation(api.workspaces.stop)
   const drag = useDraggable(w)
   const [sent, setSent] = useState<string | null>(null)
   const ask = s.waiting === 'ask' ? w.ask! : null
@@ -821,6 +822,22 @@ function AskCard({ s, now }: { s: Seen; now: number }) {
           ) : (
             <button type="button" className="h-go-page" onClick={() => open(w.key)}>
               {s.waiting === 'page' ? 'Open the page' : 'Open the workspace'} <Glyph name="right" size={10} />
+            </button>
+          )}
+          {/* Its agent may work on while the question is open: stopped from here, as from a tile at work */}
+          {s.waiting === 'ask' && atWork(s.status) && (
+            <button
+              type="button"
+              className="h-ask-stop"
+              disabled={s.stopping}
+              onClick={() =>
+                stop({ key: w.key }).then(
+                  (r) => !r.stopping && say(NOTHING_TO_STOP),
+                  (err) => say(refusal(err).message, 'error'),
+                )
+              }
+            >
+              <StopSquare /> {s.stopping ? 'Stopping…' : 'Stop'}
             </button>
           )}
         </div>
