@@ -88,7 +88,7 @@ const THUMB_PX = 160
  * A picture drawn small, filling its box. It is decoded and drawn on a canvas, since the site's
  * own rules let no image be loaded from bytes the page holds, and a canvas is drawn from them.
  */
-export function Thumb({ file }: { file: Blob }) {
+export function Thumb({ file, label }: { file: Blob; label: string }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     if (typeof createImageBitmap !== 'function') return
@@ -119,7 +119,7 @@ export function Thumb({ file }: { file: Blob }) {
       live = false
     }
   }, [file])
-  return <canvas ref={canvas} className="att-canvas" aria-hidden="true" />
+  return <canvas ref={canvas} className="att-canvas" role="img" aria-label={label} />
 }
 
 let made = 0
@@ -261,7 +261,7 @@ export function FileChip({
   const going = sent !== undefined
   return (
     <span className={`att-chip${compact ? ' att-chip--compact' : ''}${going ? ' is-sending' : ''}`}>
-      <span className="att-th">{p.file.type.startsWith('image/') ? <Thumb file={p.file} /> : endingOf(p.file.name)}</span>
+      <span className="att-th">{p.file.type.startsWith('image/') ? <Thumb file={p.file} label={p.file.name} /> : endingOf(p.file.name)}</span>
       <span className="att-text">
         <span className="att-name" title={p.file.name}>
           {p.file.name}
@@ -305,7 +305,7 @@ export function FilesSent({ files, className = '' }: { files: FileSaid[] | null 
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: two files of one message may share a name
           <span key={`${i}:${f.name}`} className="att-sent-one" title={`${f.name} · ${kindOf(f.type, f.name)} · ${sizeSaid(f.size)}`}>
-            {own ? <Thumb file={own} /> : <span className="att-ending">{endingOf(f.name)}</span>}
+            {own ? <Thumb file={own} label={f.name} /> : <span className="att-ending">{endingOf(f.name)}</span>}
           </span>
         )
       })}
