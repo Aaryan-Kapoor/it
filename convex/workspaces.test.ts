@@ -1158,6 +1158,12 @@ describe('the steps of a start, and where each message has got to', () => {
       ended: { at: t0 + 3500, outcome: 'failed', failure: 'exited', code: 1 },
     })
     expect(got.conversation).toBe('thread-m')
+    // The home is given them too, with the whole folder and the mode, for its cards
+    expect((await f.owner.query(api.workspaces.list, {})).find((w) => w.key === key)).toMatchObject({
+      milestones: got.milestones,
+      folderPath: '/home/ana/projects/garden',
+      mode: null,
+    })
     // A code that is no whole number is not kept
     const other = (await f.start({ harness: 'pi' })).key
     await begin(f, other, 'run-2')

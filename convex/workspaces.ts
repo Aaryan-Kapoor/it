@@ -207,6 +207,8 @@ async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
     via: ws.via ?? null,
     machine: { id: ws.machineId, name: machine?.name ?? null },
     folder: nameOfFolder(ws.folder),
+    folderPath: ws.folder,
+    mode: ws.mode ?? null,
     status,
     failure,
     stopping,
@@ -219,6 +221,17 @@ async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
     waitsOn,
     ask: askOf(now),
     pinned: ws.pinned === true,
+    // The steps of its start, each when it first happened: the person asked (the start was made),
+    // its machine took the start, the start's run began, It learned the conversation, its agent
+    // first said something through It, and how the start's run ended, with the app's exit code
+    milestones: {
+      asked: ws.createdAt,
+      claimed: ws.claimedAt ?? null,
+      began: ws.beganAt ?? null,
+      bound: ws.boundAt ?? null,
+      heard: now?.firstHeardAt ?? null,
+      ended: ws.ended ? { at: ws.ended.at, outcome: ws.ended.outcome, failure: ws.ended.failure ?? null, code: ws.ended.code ?? null } : null,
+    },
     face: face ? { slug: face.slug, title: face.title, version: face.currentVersion! } : null,
     createdAt: ws.createdAt,
     updatedAt: Math.max(ws.updatedAt, now?.said?.at ?? 0, now?.doing?.at ?? 0, now?.ask?.at ?? 0),
@@ -488,32 +501,11 @@ export const get = query({
     // itself. One whose record has gone was handed over more than a week ago, or never taken in a month
     const sent = new Map<string, Doc<'actions'> | null>(actions.map((x) => [x._id, x]))
     for (const m of messages) if (m.actionId && !sent.has(m.actionId)) sent.set(m.actionId, await ctx.db.get(m.actionId))
-    const now = await nowOf(ctx, ws._id)
     return {
       ...(await summary(ctx, ws, machine, LIMITS.workspaceDoings)),
-      folderPath: ws.folder,
-      mode: ws.mode ?? null,
       bound: ws.conversation !== undefined,
       // The agent app's own id for the conversation, as a page gives its conversation's: what resumes it in a terminal
       conversation: ws.conversation ?? null,
-      // The steps of its start, each when it first happened: the person asked (the start was made),
-      // its machine took the start, the start's run began, It learned the conversation, its agent
-      // first said something through It, and how the start's run ended
-      milestones: {
-        asked: ws.createdAt,
-        claimed: ws.claimedAt ?? null,
-        began: ws.beganAt ?? null,
-        bound: ws.boundAt ?? null,
-        heard: now?.firstHeardAt ?? null,
-        ended: ws.ended
-          ? {
-              at: ws.ended.at,
-              outcome: ws.ended.outcome,
-              failure: ws.ended.failure ?? null,
-              code: ws.ended.code ?? null,
-            }
-          : null,
-      },
       machineSeenAt: machine && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? machine.lastSeenAt : null,
       machineGone: !machine || machine.revoked,
       messages: messages.map((m) => {
