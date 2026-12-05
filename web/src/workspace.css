@@ -1632,6 +1632,10 @@
   .ws-cap {
     max-width: none;
   }
+  /* On a phone the capsule keeps to the agent's line and its controls: the menu is in the open seat */
+  .ws-cap .ws-more {
+    display: none;
+  }
   .ws-seat--cap.is-needs .ws-cap,
   .ws-seat--cap.is-approve .ws-cap {
     max-width: none;

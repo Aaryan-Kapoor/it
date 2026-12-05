@@ -1,0 +1,334 @@
+// A workspace's view: the words for its state and its failures, the steps of its start, where
+// each thing the person typed has got to, what each screen may do with it, its menu, the command
+// that continues its conversation in a terminal, and what is typed kept until It has it.
+import { START_FAILURES, type WorkspaceFacts } from '@it/protocol'
+import { getFunctionName } from 'convex/server'
+import { ConvexError } from 'convex/values'
+import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { appName } from './appmark'
+import { messageWorkspace, outboxBelongsTo, pendingMessages, workspaceOutbox } from './outbox'
+import {
+  allowedFor,
+  conversationOf,
+  deliveryOf,
+  failureWords,
+  folderSaid,
+  menuFor,
+  promptAgain,
+  resumeCommand,
+  seatLine,
+  shortened,
+  startCommand,
+  stateWord,
+  stepsOf,
+  toneOf,
+  typingStartsAgain,
+  type Workspace,
+  waitsForYou,
+} from './workspace-words'
+
+const NOW = 1_800_000_000_000
+const FACTS: WorkspaceFacts = {
+  start: 'handed_off',
+  startStopped: false,
+  bound: true,
+  via: null,
+  run: { since: NOW - 60_000, stopping: false },
+  turn: null,
+  ended: null,
+  stoppedAt: null,
+  machine: { seenAt: NOW - 1000, off: false, revoked: false },
+}
+/** A workspace as `workspaces.get` gives it, at work in Claude Code on studio, which each test changes. */
+function ws(over: Partial<Workspace> = {}): Workspace {
+  return {
+    key: 'wabcdefghijklmnop',
+    title: 'Q4 numbers',
+    harness: 'claude-code',
+    via: null,
+    machine: { id: 'm1', name: 'studio' },
+    folder: 'money',
+    folderPath: '/home/sam/notes/money',
+    mode: 'auto',
+    status: 'working',
+    failure: null,
+    stopping: false,
+    facts: FACTS,
+    said: null,
+    doing: null,
+    doings: [],
+    asking: false,
+    waitsOn: null,
+    ask: null,
+    pinned: false,
+    milestones: { asked: NOW - 62_000, claimed: NOW - 61_800, began: NOW - 60_600, bound: NOW - 61_700, heard: null, ended: null },
+    face: null,
+    bound: true,
+    conversation: '6f1c2a9e-0b1d-4c2e-9f00-1234567890ab',
+    machineSeenAt: NOW - 1000,
+    machineGone: false,
+    messages: [
+      { id: 'm0', who: 'person', text: 'Make me a dashboard', at: NOW - 62_000, actionId: 'a0', fate: 'handed', handedAt: NOW - 61_000, answers: null },
+    ],
+    turn: null,
+    run: null,
+    startedOn: null,
+    stoppedAt: null,
+    createdAt: NOW - 62_000,
+    updatedAt: NOW - 1000,
+    archivedAt: null,
+    ...over,
+  }
+}
+
+describe('what a workspace says of its state', () => {
+  test('an agent that runs and has said nothing yet is starting, and one that has said something is working', () => {
+    expect(stateWord('working', false, false)).toBe('is starting')
+    expect(stateWord('working', false, true)).toBe('is working')
+    expect(stateWord('waiting', false)).toBe('is starting')
+    expect(stateWord('failed', false)).toBe('stopped')
+    expect(stateWord('idle', false)).toBe('has finished its turn')
+  })
+
+  test('it waits for the person on a question, on its page or on its words, and says so first', () => {
+    expect(waitsForYou(ws({ waitsOn: 'ask' }))).toBe(true)
+    expect(waitsForYou(ws({ waitsOn: 'page' }))).toBe(true)
+    expect(waitsForYou(ws({ waitsOn: null }))).toBe(false)
+    expect(stateWord('working', true)).toBe('is waiting for you')
+    expect(toneOf('working', true)).toBe('needs')
+    expect(toneOf('starting', false)).toBe('working')
+    expect(toneOf('failed', false)).toBe('failed')
+    expect(toneOf('stopped', false)).toBe('stopped')
+  })
+
+  test('a folder in the home folder of whoever runs It is written with ~', () => {
+    expect(folderSaid('/home/sam/notes/money')).toBe('~/notes/money')
+    expect(folderSaid('/Users/sam')).toBe('~')
+    expect(folderSaid('/srv/data')).toBe('/srv/data')
+  })
+})
+
+describe('the steps of a start', () => {
+  test('before its machine takes it, it waits for the machine, and says so of a machine that is offline', () => {
+    const waiting = ws({ milestones: { asked: NOW - 5000, claimed: null, began: null, bound: null, heard: null, ended: null } })
+    expect(stepsOf(waiting, 'waiting', NOW)).toEqual([{ kind: 'now', text: 'Waiting for studio to take the start', since: NOW - 5000 }])
+    const off = stepsOf({ ...waiting, machineSeenAt: NOW - 2 * 3_600_000 }, 'waiting', NOW)
+    expect(off[0]!.kind).toBe('wait')
+    expect(off[0]!.text).toBe('studio is offline, seen 2 h ago. The start waits until it is back')
+  })
+
+  test('once it runs, each step says how long after the person asked it came, and the agent is waited for', () => {
+    const steps = stepsOf(ws(), 'working', NOW)
+    expect(steps.map((s) => s.text)).toEqual([
+      'Asked studio to start Claude Code',
+      'Claude Code started in ~/notes/money, in Auto',
+      'Waiting for Claude Code to say what it is doing',
+    ])
+    expect(steps[0]!.at).toBe('0.2 s')
+    expect(steps[1]!.at).toBe('1.4 s')
+    expect(steps[2]!.since).toBe(NOW - 60_600)
+  })
+
+  test('they fold into one line once the agent has said something', () => {
+    const w = ws({ milestones: { ...ws().milestones, heard: NOW - 50_000 }, doing: { text: 'Reading', at: NOW - 50_000 } })
+    expect(stepsOf(w, 'working', NOW)).toEqual([{ kind: 'done', text: 'Started on studio in ~/notes/money, in Auto', at: '1.4 s' }])
+  })
+
+  test('a start that failed says how, with the app’s exit code where it gave one', () => {
+    const ended = { at: NOW - 58_600, outcome: 'failed' as const, failure: 'exited', code: 1 }
+    const w = ws({ status: 'failed', failure: 'exited', milestones: { ...ws().milestones, ended } })
+    const last = stepsOf(w, 'failed', NOW).at(-1)!
+    expect(last.kind).toBe('bad')
+    expect(last.text).toBe('Claude Code stopped with code 1 two seconds later, before it said anything')
+  })
+
+  test('a T3 Code start is asked of T3 Code', () => {
+    expect(stepsOf(ws({ via: 't3' }), 'working', NOW)[0]!.text).toBe('Asked studio to open a T3 Code thread for Claude Code')
+  })
+})
+
+describe('why a start failed', () => {
+  test('every failure code has a headline, a sentence of what It knows, and words for the seat', () => {
+    for (const code of START_FAILURES) {
+      const words = failureWords(code, { app: 'Codex', machine: 'studio', folder: '~/x', mode: 'Auto', ranMs: 2000, code: 1 })
+      expect(words.headline.length, code).toBeGreaterThan(10)
+      expect(words.body, code).toMatch(/\.$/)
+      expect(words.short.length, code).toBeGreaterThan(3)
+    }
+  })
+
+  test('where the reason is in the app, it says that It does not read what an agent prints, and where to look', () => {
+    const words = failureWords('exited', { app: 'Claude Code', machine: 'studio', folder: '~/notes/money', mode: 'Auto', ranMs: 2000, code: 1 })
+    expect(words.body).toBe(
+      'It started on studio and stopped with code 1 two seconds later, before it said anything through It. It does not read what an agent prints, so the reason is in Claude Code itself. Running Claude Code in that folder in a terminal on studio shows it.',
+    )
+    expect(words.showsInTerminal).toBe(true)
+    expect(words.short).toBe('its turn ended with code 1')
+    expect(failureWords('not_found', { app: 'Pi', machine: 'studio', folder: '~', mode: null, ranMs: null }).remedies).toContain('machines')
+  })
+
+  test('typing to a start that never joined its conversation starts it again with what was typed added', () => {
+    expect(typingStartsAgain({ bound: false }, 'failed')).toBe(true)
+    expect(typingStartsAgain({ bound: true }, 'failed')).toBe(false)
+    expect(typingStartsAgain({ bound: false }, 'working')).toBe(false)
+    expect(promptAgain('Make a dashboard', '  use the June file too ')).toBe('Make a dashboard\n\nuse the June file too')
+  })
+})
+
+describe('where what the person typed has got to', () => {
+  test('each fate is said in its own words', () => {
+    expect(deliveryOf('handed', ws(), 'working', NOW, NOW)).toEqual({ is: 'with' })
+    expect(deliveryOf('claimed', ws(), 'working', NOW, NOW)).toEqual({ is: 'sent' })
+    expect(deliveryOf('held', ws(), 'working', NOW, NOW)).toEqual({ is: 'waits' })
+    expect(deliveryOf('dropped', ws(), 'working', NOW, NOW)).toEqual({ is: 'dropped' })
+    expect(deliveryOf(null, ws(), 'working', NOW, NOW)).toBeUndefined()
+  })
+
+  test('one offered to a conversation that is not running waits until the agent can listen, after a moment', () => {
+    expect(deliveryOf('waiting', ws(), 'idle', NOW - 1000, NOW)).toEqual({ is: 'sent' })
+    expect(deliveryOf('waiting', ws(), 'idle', NOW - 10_000, NOW)).toEqual({ is: 'waits' })
+    expect(deliveryOf('waiting', ws(), 'working', NOW - 10_000, NOW)).toEqual({ is: 'sent' })
+  })
+
+  test('what this browser still holds is shown at once as the person’s, sending, saved or refused', () => {
+    const said = conversationOf(
+      ws(),
+      [
+        { id: 'x', text: 'one', at: NOW, sending: true },
+        { id: 'y', text: 'two', at: NOW, sending: false },
+        { id: 'z', text: 'three', at: NOW, sending: false, refused: 'A message is at most 4000 characters.' },
+      ],
+      'working',
+      NOW,
+      true,
+    )
+    expect(said[0]!.first).toBe(true)
+    expect(said.slice(1).map((m) => m.delivery)).toEqual([{ is: 'sending' }, { is: 'saved' }, { is: 'refused', why: 'A message is at most 4000 characters.' }])
+    // Without a connection, nothing is said to be on its way
+    expect(conversationOf(ws(), [{ id: 'x', text: 'one', at: NOW, sending: true }], 'working', NOW, false)[1]!.delivery).toEqual({ is: 'saved' })
+  })
+})
+
+describe('the seat', () => {
+  test('a question with no place on the page comes first, then a failure, then the agent at work, then waiting on the page', () => {
+    const ask = { id: 'q', question: 'May I write it?', detail: null, code: null, options: [{ value: 'y', label: 'Write it' }], at: NOW }
+    expect(seatLine(ws({ ask, waitsOn: 'ask' }), 'working', NOW)).toEqual({ kind: 'approve', text: 'May I write it?' })
+    expect(seatLine(ws({ failure: 'exited' }), 'failed', NOW).kind).toBe('failed')
+    expect(seatLine(ws({ doing: { text: 'Matching rows', at: NOW } }), 'working', NOW)).toEqual({ kind: 'working', text: 'Matching rows' })
+    const face = { slug: 'looks', title: 'Three looks', version: 1 }
+    expect(seatLine(ws({ face, waitsOn: 'page', said: { text: 'Pick one on the page', at: NOW } }), 'idle', NOW)).toEqual({
+      kind: 'needs',
+      text: 'Waiting for you on the page',
+      after: 'Pick one on the page',
+    })
+    expect(seatLine(ws({ said: { text: 'Done', at: NOW - 240_000 } }), 'idle', NOW)).toEqual({ kind: 'idle', text: 'Done', after: '4 min ago' })
+  })
+
+  test('only the owner’s own browsers type to it, stop it, answer, rename, pin, archive or send it to a screen', () => {
+    const screen = allowedFor('screen')
+    expect(Object.values(screen).every((v) => v === false)).toBe(true)
+    expect(Object.values(allowedFor(null)).every((v) => v === false)).toBe(true)
+    expect(Object.values(allowedFor('owner')).every((v) => v === true)).toBe(true)
+  })
+
+  test('its menu holds what the bar held, never Stop, and a screen is offered only what changes nothing', () => {
+    const face = { slug: 'q4', title: 'Q4', version: 1 }
+    const can = { fullscreen: true, lock: true, screens: 2 }
+    expect(menuFor(ws({ face }), allowedFor('owner'), can)).toEqual([
+      ['all', 'show', 'fullscreen', 'link', 'terminal', 'lock'],
+      ['rename', 'pin', 'archive'],
+    ])
+    expect(menuFor(ws({ face }), allowedFor('screen'), can)).toEqual([['all', 'fullscreen', 'link', 'lock']])
+    // Before a page there is nothing to show elsewhere or lock to
+    expect(menuFor(ws(), allowedFor('owner'), can)[0]).toEqual(['all', 'fullscreen', 'link', 'terminal'])
+    expect(menuFor(ws({ face }), allowedFor('owner'), { fullscreen: false, lock: false, screens: 0 })[0]).toEqual(['all', 'link', 'terminal'])
+    expect(menuFor(ws({ face }), allowedFor('owner'), can).flat()).not.toContain('stop')
+  })
+})
+
+describe('continuing in a terminal', () => {
+  test('each app’s own way of resuming a conversation, in its folder', () => {
+    const id = 'abc-123'
+    expect(resumeCommand('claude-code', null, id, '/home/sam/notes/money', 'linux')).toBe('cd ~/notes/money && claude --resume abc-123')
+    expect(resumeCommand('codex', null, id, '/srv/x', 'darwin')).toBe('cd /srv/x && codex resume abc-123')
+    expect(resumeCommand('pi', null, id, '/srv/x', 'linux')).toBe('cd /srv/x && pi --session abc-123')
+    expect(resumeCommand('opencode', null, id, '/srv/x', 'linux')).toBe('cd /srv/x && opencode --session abc-123')
+    expect(resumeCommand('hermes', null, id, '/srv/x', 'linux')).toBe('cd /srv/x && hermes chat --resume abc-123')
+  })
+
+  test('a folder with spaces is quoted for the machine’s shell, and on Windows the drive goes with it', () => {
+    expect(resumeCommand('codex', null, 'c1', '/home/sam/My Notes', 'linux')).toBe("cd ~/'My Notes' && codex resume c1")
+    expect(resumeCommand('codex', null, 'c1', "/srv/it's", 'linux')).toBe("cd '/srv/it'\\''s' && codex resume c1")
+    expect(resumeCommand('codex', null, 'c1', 'C:\\Work\\My Notes', 'win32')).toBe('cd /d "C:\\Work\\My Notes" && codex resume c1')
+  })
+
+  test('there is none without a conversation, nor for one a T3 Code thread holds, nor for an app It does not know', () => {
+    expect(resumeCommand('claude-code', null, null, '/x', 'linux')).toBeNull()
+    expect(resumeCommand('claude-code', 't3', 'c1', '/x', 'linux')).toBeNull()
+    expect(resumeCommand('openclaw', null, 'c1', '/x', 'linux')).toBeNull()
+  })
+
+  test('a start that said nothing is run again as It ran it, with its mode and Claude Code’s chosen id', () => {
+    expect(startCommand('claude-code', '/home/sam/notes/money', 'auto', 'linux', '6f1c2a9e-0b1d-4c2e-9f00-1234567890ab')).toBe(
+      'cd ~/notes/money && claude --permission-mode auto --session-id 6f1c2a9e-0b1d-4c2e-9f00-1234567890ab',
+    )
+    expect(startCommand('codex', '/srv/x', null, 'linux')).toBe('cd /srv/x && codex')
+    expect(shortened('claude --resume 6f1c2a9e-0b1d-4c2e-9f00-1234567890ab')).toBe('claude --resume 6f1c2a9e…')
+  })
+})
+
+describe('what is typed to a workspace', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    localStorage.setItem('it.display', 'a-display-key-000001')
+    outboxBelongsTo(null)
+    outboxBelongsTo('alice')
+  })
+  const client = (answer: () => Promise<unknown>) => {
+    const calls: { name: string; args: Record<string, unknown> }[] = []
+    const mutation = vi.fn((fn: unknown, args: Record<string, unknown>) => {
+      const name = getFunctionName(fn as never)
+      if (name === 'actions:replayGrant') return Promise.resolve({ until: Date.now() + 6 * 86400_000 })
+      calls.push({ name, args })
+      return answer()
+    })
+    return { client: { mutation, connectionState: () => ({ isWebSocketConnected: true }) } as never, calls }
+  }
+
+  test('it is sent to the workspace, under the id it was given, and nothing is kept once It has it', async () => {
+    const { client: c, calls } = client(() => Promise.resolve({ actionId: 'act1' }))
+    await expect(messageWorkspace(c, 'alice', 'wabcdefghijklmnop', 'typed-0001', 'Make C less loud')).resolves.toEqual({ actionId: 'act1' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.name).toBe('workspaces:message')
+    expect(calls[0]!.args).toMatchObject({
+      key: 'wabcdefghijklmnop',
+      text: 'Make C less loud',
+      clientActionId: 'typed-0001',
+      displayKey: 'a-display-key-000001',
+    })
+    expect(pendingMessages('alice', workspaceOutbox('wabcdefghijklmnop'))).toEqual([])
+  })
+
+  test('one that could not reach It is kept in this browser, to be sent again, and shown as the person’s', async () => {
+    const { client: c } = client(() => Promise.reject(new Error('the connection dropped')))
+    await expect(messageWorkspace(c, 'alice', 'wabcdefghijklmnop', 'typed-0002', 'still here')).rejects.toThrow()
+    const held = pendingMessages('alice', workspaceOutbox('wabcdefghijklmnop'))
+    expect(held.map((h) => [h.id, h.text, h.refused])).toEqual([['typed-0002', 'still here', undefined]])
+    // Another person's, and another workspace's, are not among them
+    expect(pendingMessages('bob', workspaceOutbox('wabcdefghijklmnop'))).toEqual([])
+    expect(pendingMessages('alice', workspaceOutbox('wzzzzzzzzzzzzzzzz'))).toEqual([])
+  })
+
+  test('one It refused for good is kept with why, for the person to read, and is not sent again', async () => {
+    const { client: c, calls } = client(() => Promise.reject(new ConvexError({ code: 'invalid', message: 'There is nothing to send.' })))
+    await expect(messageWorkspace(c, 'alice', 'wabcdefghijklmnop', 'typed-0003', 'x')).rejects.toBeInstanceOf(ConvexError)
+    expect(pendingMessages('alice', workspaceOutbox('wabcdefghijklmnop'))[0]!.refused).toBe('There is nothing to send.')
+    expect(calls).toHaveLength(1)
+  })
+
+  test('the apps are named as a person calls them, and a conversation T3 Code holds is said to be in T3 Code', () => {
+    expect(appName('claude-code')).toBe('Claude Code')
+    expect(appName('codex', 't3')).toBe('Codex in T3 Code')
+    expect(appName(null)).toBe('Your agent')
+  })
+})
