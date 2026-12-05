@@ -2036,10 +2036,12 @@ export interface Binding {
  * first one ever does: the backend binds a workspace once, to the first conversation that says it
  * is the workspace's, and refuses every other.
  */
-export function workspaceAsked(e: NodeJS.ProcessEnv = process.env, asked: Asking | undefined = sessionAsked(e)): Binding | undefined {
+export function workspaceAsked(e: NodeJS.ProcessEnv = process.env, ...given: [asked?: Asking | undefined]): Binding | undefined {
   const workspace = e[WORKSPACE_VARS.id]
   const app = e[WORKSPACE_VARS.app]
   if (!workspace || !WORKSPACE_ID.test(workspace) || !app) return undefined
+  // Which conversation this is, asked only of a command that names a workspace: every command asks this, and most name none
+  const asked = given.length ? given[0] : sessionAsked(e)
   if (!asked || asked.unsettled.length > 0 || asked.session.harness !== app) return undefined
   const chosen = e[WORKSPACE_VARS.session]
   if (chosen && chosen !== asked.session.id) return undefined
@@ -2144,4 +2146,33 @@ export function joinLine(pasted: string): { url: string; code: string } | undefi
     /--url[\s=]+["']?(https?:\/\/[^\s"']+)["']?/.exec(pasted)?.[1] ?? /(?:^|\s)["']?(https?:\/\/(?!itcan\.do|github\.com\/)[^\s"']+)["']?/.exec(pasted)?.[1]
   const code = /--code[\s=]+["']?([A-Za-z0-9_-]{6,64})["']?/.exec(pasted)?.[1] ?? /(?:^|\s)([A-Za-z0-9]{16,64})\s*$/.exec(pasted.trim())?.[1]
   return url && code ? { url, code } : undefined
+}
+
+/** How long a step of a start may take before it is written in the log, by its name and how many milliseconds it took. */
+export const SLOW_MS = 3000
+/**
+ * Writes in the log how long a step took, where it took longer than `SLOW_MS`: its name and a
+ * count of milliseconds, and nothing else. A machine whose start is slow then says where the
+ * time went, as on a Windows runner, which nobody working on It can watch.
+ */
+export function tookSaid(say: (line: string) => void, name: string, since: number): void {
+  const ms = Math.round(performance.now() - since)
+  if (ms > SLOW_MS) say(`timing: ${name} ${ms}ms`)
+}
+/**
+ * Writes in the log each time this program could do nothing for longer than `SLOW_MS`, as where
+ * something it ran held it up without letting anything else run, with how many milliseconds:
+ * nothing it answers, a connector's add-ons and `it status` among them, is answered meanwhile.
+ * Stopped with what it returns.
+ */
+export function stallsSaid(say: (line: string) => void, name: string): () => void {
+  let last = performance.now()
+  const timer = setInterval(() => {
+    const now = performance.now()
+    const late = Math.round(now - last - 1000)
+    if (late > SLOW_MS) say(`timing: ${name}_held ${late}ms`)
+    last = now
+  }, 1000)
+  timer.unref?.()
+  return () => clearInterval(timer)
 }

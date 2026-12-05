@@ -147,3 +147,30 @@ export function runRoot(fallback) {
 
 /** The names a command may be found by in a folder: the command itself and, on Windows, the kinds of file a command is. */
 export const commandNames = (command) => (windows ? ['', '.exe', '.cmd', '.bat', '.ps1', '.com'] : ['']).map((kind) => command + kind)
+
+/**
+ * Asks whether It is running with its connector, each time as `ask` asks, and keeps how long
+ * each asking took and what the last one answered: where It does not come up in time, `said`
+ * tells in a few lines where the time went, beside what It itself wrote down, which on a Windows
+ * runner nobody can watch.
+ */
+export function timedUp(ask) {
+  const took = []
+  let last
+  return {
+    async up() {
+      const began = Date.now()
+      const status = await ask().catch((err) => ({ error: String(err?.message ?? err) }))
+      took.push(Date.now() - began)
+      last = status
+      return status?.running && status?.connector?.ok ? status : null
+    },
+    said: (serving = '') =>
+      [
+        `${took.length} askings of \`it status\`, taking ${took.map((ms) => `${(ms / 1000).toFixed(1)}s`).join(', ')}`,
+        `the last answered: ${JSON.stringify(last)}`,
+        'what It wrote down as it started:',
+        serving.slice(-30_000),
+      ].join('\n'),
+  }
+}

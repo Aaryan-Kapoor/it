@@ -77,6 +77,8 @@ import {
   readJson,
   shellLearned,
   shellMayHaveChanged,
+  stallsSaid,
+  tookSaid,
   VERSION,
   WORKSPACE_VARS,
   why,
@@ -676,8 +678,18 @@ export async function runConnector(
   /** How long after it begins to listen it reopens nothing: `ADDONS_HEARD_MS`, which only a test that is about something else shortens. */
   addonsHeardMs = ADDONS_HEARD_MS,
 ): Promise<void> {
-  const other = await alreadyRunning()
-  if (other) throw alreadyThere(other)
+  const began = performance.now()
+  // Where this program is held up, doing nothing else, for seconds at a time, that is written down
+  const unstall = stallsSaid(say, 'connector')
+  const other = await alreadyRunning().catch((err) => {
+    unstall()
+    throw err
+  })
+  tookSaid(say, 'connector_asked_before', began)
+  if (other) {
+    unstall()
+    throw alreadyThere(other)
+  }
   const left = lockHolder()
   let mine = false
   const discovery = new ClaudeDiscovery()
@@ -686,6 +698,7 @@ export async function runConnector(
       'connector',
       () => {
         mine = true
+        tookSaid(say, 'connector_lock', began)
         if (left !== undefined && left !== process.pid) say(`took over from a connector that is gone and left its lock behind (pid ${left})`)
         return connecting(say, discovery, addonsHeardMs)
       },
@@ -696,6 +709,7 @@ export async function runConnector(
     if (!mine && err instanceof Problem && err.code === 'busy') throw alreadyThere(lockHolder())
     throw err
   } finally {
+    unstall()
     await discovery.stop()
   }
 }
@@ -801,6 +815,8 @@ const REFUSED_EVERY_MS = 5_000
 
 /** Everything the connector does once the folder's lock is its own. */
 async function connecting(say: (line: string) => void, discovery: ClaudeDiscovery, addonsHeardMs: number): Promise<void> {
+  /** When this connector began, by the clock that only goes forward: how long each step of its start took is written down where it is long (`tookSaid`). */
+  const connectingSince = performance.now()
   // Something that goes wrong again and again (the backend cannot be reached, say) is said once
   // every ten minutes for each thing it is about, however many other lines come in between
   const saidAt = new Map<string, number>()
@@ -5914,6 +5930,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if (info.socket) rmSync(info.socket, { force: true })
     throw err
   }
+  tookSaid(say, 'connector_listen', connectingSince)
   // Where it listens is said by kind: the socket's own address would name the person's home folder
   say(`connector ${VERSION} started (pid ${process.pid}); connector listening on ${info.socket ? 'its socket' : `127.0.0.1:${info.port}`}`)
   // Usage counts are sent from here, in the background, for every command on this machine.
@@ -6337,7 +6354,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // wanted changes, when an add-on that was found waiting for the person's yes speaks, and
   // every half hour: each look runs every harness's own command. The report in between says
   // the connector is alive, with what was found last time.
+  const looking0 = performance.now()
   found = await detectAll()
+  tookSaid(say, 'connector_first_look', looking0)
   countApps()
   watch()
   let lookedAt = Date.now()
@@ -6551,8 +6570,13 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     }
   }
   // Asked once before anything is handed out, and then every minute
+  let step = performance.now()
   await fitsNow()
-  await report()
+  tookSaid(say, 'connector_fits', step)
+  // The first report is not waited for: a backend that is slow to answer it held up every pass
+  // that follows, the handing over of clicks among them, for as long as an asking of it may take
+  step = performance.now()
+  void report().finally(() => tookSaid(say, 'connector_first_report', step))
   // What the connector before this one handed over and never ran is ended now, one way or the other
   void recoverStarts().catch(() => say('the starts the connector before this one left could not be looked at (other)'))
   const tick = setInterval(() => {

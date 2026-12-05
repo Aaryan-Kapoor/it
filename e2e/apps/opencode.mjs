@@ -48,7 +48,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterTool, newestUser, standInModel, textOf } from './opencode/model.mjs'
-import { homeOnWindows, nodeAlone, processesIn, runRoot, systemPath, windows } from './windows.mjs'
+import { homeOnWindows, nodeAlone, processesIn, runRoot, systemPath, timedUp, windows } from './windows.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const argv = process.argv.slice(2)
@@ -509,15 +509,10 @@ try {
   check(`the add-on in place names its build (${build})`, build && build !== 'IT_ADDON_BUILD')
 
   start('it', IT_COMMAND[0], [...IT_COMMAND.slice(1), 'serve'])
-  const up = await until(
-    async () => {
-      const { status } = await statusOfOpenCode()
-      return status?.running && status?.connector?.ok && status
-    },
-    180_000,
-    1000,
-  )
-  check('It is running with its connector', up, running.get('it')?.said().slice(-1500))
+  // How long each asking takes, and what the last one said, are kept for where It does not come up in time
+  const coming = timedUp(async () => (await statusOfOpenCode()).status)
+  const up = await until(() => coming.up(), 180_000, 1000)
+  check('It is running with its connector', up, coming.said(running.get('it')?.said()))
   if (!up) throw new Error('It did not start')
 
   const logFrom = ocLogLength()
