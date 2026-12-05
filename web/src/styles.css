@@ -4406,15 +4406,3 @@ fieldset.media-bar {
 .att-ending {
   font-weight: 500;
 }
-
-/* The words of a start on their way from the home's box to the workspace's first words */
-.carry {
-  position: fixed;
-  z-index: 2000;
-  margin: 0;
-  color: var(--fg);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-  box-sizing: border-box;
-}

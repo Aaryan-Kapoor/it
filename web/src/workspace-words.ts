@@ -268,7 +268,7 @@ export function agoSaid(at: number, now: number): string {
  */
 export type Remedy = 'retry' | 'other-app' | 'folder' | 'edit' | 'mode' | 'machine' | 'machines'
 
-/** The words of each remedy, on the home's card and the workspace's alike. `instead` names the other app or machine where there is one. */
+/** The words of each remedy, on the workspace's card and its seat alike. `instead` names the other app or machine where there is one. */
 export function remedyLabel(r: Remedy, instead?: string): string {
   switch (r) {
     case 'retry':
@@ -289,7 +289,7 @@ export function remedyLabel(r: Remedy, instead?: string): string {
 }
 
 /**
- * Why a start failed, in It's own words. The home's card and the workspace's say the same
+ * Why a start failed, in It's own words. The workspace's card and its seat say the same
  * sentences, from here: `happened` is what It knows happened, and `todo` what the person can do.
  */
 export interface FailureWords {

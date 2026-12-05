@@ -180,7 +180,7 @@ export async function startAgain(
 /**
  * The starts again that are on their way, by the workspace they follow, and the one id each is
  * sent under, by the workspace and what it asks. However often Try again is pressed, and wherever
- * (the seat, the workspace's card, the home's card), one start is made: a press while one is on
+ * (the seat or the workspace's card), one start is made: a press while one is on
  * its way does nothing, and one pressed again after a lost answer is sent under the same id,
  * which the backend takes as the same start. The id is let go once the start is made, or refused
  * for good.
@@ -202,8 +202,8 @@ export function filesNotAgain(files: readonly FileSaid[]): string | null {
 }
 
 /**
- * What can be done about a start that failed, the same on the home's card and the workspace's:
- * each remedy its words call for that can be done now, with its label, and doing it. Try again
+ * What can be done about a start that failed, as its workspace offers it: each remedy its words
+ * call for that can be done now, with its label, and doing it. Try again
  * starts it again at once, with the whole of what was asked; the others open the home's start
  * box filled in with it, ready to change. The files of the first try are not sent again, and
  * `filesNote` says so where there were any.

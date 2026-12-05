@@ -480,7 +480,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const pages = useQuery(api.artifacts.list, {})
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
   useTourOpens(pages, path, display)
-  // Where the backend has workspaces, the site's home is the start box and what the person has going, and the grid of pages is at /pages
+  // Where the backend has workspaces, the owner's home is the start box and their workspaces, and the grid of pages is at /pages. A screen's home is still its pages
   const workspaces = useBackendTakes(TAKES.workspaces)
   const [leaving, setLeaving] = useState(false)
   const [stillIn, setStillIn] = useState(false)
@@ -887,15 +887,13 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   // A workspace has the window to itself, as a page does
   const workspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
-  const home = workspaces && path === '/'
+  const home = workspaces && owner && path === '/'
   const view = (
     <Guard key={path} shown={slug}>
       {workspace && isWorkspaceId(workspace) ? (
         <WorkspaceView workspaceKey={workspace} />
       ) : slug ? (
         <PageView slug={slug} user={user} owner={owner} display={display ?? null} />
-      ) : home ? (
-        <Home owner={owner} pages={pages} displayId={display?.id} />
       ) : owner && path === '/machines' ? (
         <Machines />
       ) : owner && path === '/displays' ? (
@@ -929,23 +927,32 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     </>
   )
   return (
-    <div className="shell" data-view={slug || workspace ? 'page' : 'site'}>
+    <div className="shell" data-view={slug || workspace ? 'page' : home ? 'home' : 'site'}>
       {slug || workspace ? (
         <>
           {notices}
           <div className="page-container">{view}</div>
         </>
+      ) : home ? (
+        <div className="hm-wrap">
+          {notices}
+          <Guard key={path}>
+            <Home onFind={() => setFinding(true)} onTour={() => setTour(true)} onSignOut={signOut} />
+          </Guard>
+        </div>
       ) : (
-        <Site home={Boolean(home)}>
+        <Site>
           <TopBar
             display={display ?? null}
             owner={owner}
             locked={lockedTo !== undefined}
             count={pages?.length}
             onSignOut={signOut}
-            search={path === (workspaces ? '/pages' : '/') && (pages?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null}
+            search={
+              path === (workspaces && owner ? '/pages' : '/') && (pages?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null
+            }
             onGoTo={workspaces ? () => setFinding(true) : undefined}
-            sections={workspaces}
+            sections={workspaces && owner}
             onTour={() => setTour(true)}
           />
           {notices}
@@ -963,11 +970,11 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   )
 }
 
-/** Everything of the site but a page that is shown: it scrolls under its own bar, which draws a line once something has passed under it. */
-function Site({ children, home = false }: { children: ReactNode; home?: boolean }) {
+/** Everything of the site but a page that is shown and the home: it scrolls under its own bar, which draws a line once something has passed under it. */
+function Site({ children }: { children: ReactNode }) {
   const [scrolled, setScrolled] = useState(false)
   return (
-    <div className={`site${scrolled ? ' is-scrolled' : ''}${home ? ' site--home' : ''}`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}>
+    <div className={`site${scrolled ? ' is-scrolled' : ''}`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}>
       {children}
     </div>
   )
