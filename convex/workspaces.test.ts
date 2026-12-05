@@ -275,6 +275,8 @@ describe('starting an agent', () => {
       workspace: key,
       harness: 'claude-code',
       folder: '/home/ana/projects/garden',
+      // None was asked for, and none chosen for Claude Code on the machine: its default, settled now
+      mode: 'auto',
       prompt: 'Plan the vegetable garden for spring.\nThree beds, mostly tomatoes.',
     })
     expect(rows.messages.map((m) => [m.who, m.text])).toEqual([['person', 'Plan the vegetable garden for spring.\nThree beds, mostly tomatoes.']])
@@ -535,6 +537,34 @@ describe('what the connector is offered', () => {
     ).toMatchObject({
       off: true,
     })
+  })
+
+  test('a start with no mode runs in the one chosen for that app on its machine, settled at the start, and is reopened in that one', async () => {
+    const f = await fixture()
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { wakeModes: [{ harness: 'codex', mode: 'read-only' }] }))
+    const { key } = await f.start({ harness: 'codex' })
+    expect((await f.workspace(key)).mode).toBe('read-only')
+    const click = (await f.inbox()).clicks.find((c) => c.name === START)!
+    expect(startPayloadOf(click.payload)!.mode).toBe('read-only')
+    const { began } = await begin(f, key, 'run-1', 'thread-ro')
+    expect(began).toMatchObject({ mode: 'read-only' })
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    // The person chooses another mode for Codex on the machine later: the workspace keeps its own
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { wakeModes: [{ harness: 'codex', mode: 'full-access' }] }))
+    const { actionId } = await f.message(key, 'Go on', 'typed-read-only')
+    expect(
+      await f.laptop.mutation(api.machines.runBegan, { for: { harness: 'codex', id: 'thread-ro' }, run: 'run-2', ids: [actionId], modes: ['codex'] }),
+    ).toEqual({
+      stopped: false,
+      mode: 'read-only',
+    })
+    // A mode asked for is the one it runs in, whatever the machine's
+    expect((await f.workspace((await f.start({ harness: 'codex', mode: 'ask' })).key)).mode).toBe('ask')
+    // And the conversation's own, chosen there, is no mode a new conversation has: the app's default
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { wakeModes: [{ harness: 'claude-code', mode: 'conversation' }] }))
+    expect((await f.workspace((await f.start({ harness: 'claude-code' })).key)).mode).toBe('auto')
+    // An app with no modes has none
+    expect((await f.workspace((await f.start({ harness: 'pi' })).key)).mode).toBeUndefined()
   })
 
   test('the workspaces read at one asking go on at the next, each start by itself', async () => {
@@ -1404,7 +1434,8 @@ describe('the steps of a start, and where each message has got to', () => {
     expect((await f.owner.query(api.workspaces.list, {})).find((w) => w.key === key)).toMatchObject({
       milestones: got.milestones,
       folderPath: '/home/ana/projects/garden',
-      mode: null,
+      // Settled at the start, where none was asked for: Codex's default
+      mode: 'approve-for-me',
     })
     // A code that is no whole number is not kept
     const other = (await f.start({ harness: 'pi' })).key

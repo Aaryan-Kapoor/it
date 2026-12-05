@@ -43,6 +43,7 @@ import {
   type WorkspaceAsk,
   type WorkspaceFacts,
   type WorkspaceWaitsOn,
+  wakeModeOf,
   workspaceStatus,
 } from '@it/protocol'
 import { v } from 'convex/values'
@@ -350,6 +351,12 @@ export const start = mutation({
     if (prompt.length > LIMITS.startPrompt) fail('limit', `What you ask is at most ${LIMITS.startPrompt} characters.`)
     const modes = startModes(args.harness)
     if (args.mode !== undefined && !modes.some((m) => m.id === args.mode)) fail('invalid', 'That agent app has no such mode.')
+    // The one mode it runs in, settled now and kept, for its start and for every time its
+    // conversation is reopened: the one asked for, else the one the person chose for that app on
+    // that machine, else the app's default. One chosen there that no start runs in, as "the
+    // conversation's own", which a new conversation does not have, is the app's default.
+    const machineMode = wakeModeOf(machine.wakeModes, args.harness)
+    const mode = args.mode ?? (modes.some((m) => m.id === machineMode) ? machineMode! : (startModeOf(args.harness) ?? undefined))
     if (!isOn(machine)) fail('unavailable', 'That machine is off. Start It there, or choose another machine.', { off: true })
     if (machine.paused) fail('unavailable', 'That machine hands nothing to an agent for now. Update It there.', { paused: true })
     // The app is connected there, and the machine's connector says it can start it this way
@@ -374,7 +381,7 @@ export const start = mutation({
       harness: args.harness as StartPayload['harness'],
       ...(args.via ? { via: args.via } : {}),
       folder,
-      ...(args.mode !== undefined ? { mode: args.mode } : {}),
+      ...(mode !== undefined ? { mode } : {}),
       prompt,
     }
     // What a start carries is held to what any action may carry, with the list of its files counted
@@ -412,7 +419,7 @@ export const start = mutation({
       harness: args.harness,
       ...(args.via ? { via: args.via } : {}),
       folder,
-      ...(args.mode !== undefined ? { mode: args.mode } : {}),
+      ...(mode !== undefined ? { mode } : {}),
       title: titleOf(prompt),
       page: pageId,
       clientId: args.clientId,
