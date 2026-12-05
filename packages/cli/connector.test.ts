@@ -474,6 +474,11 @@ const codexKept = (n: number, ...marks: string[]) => {
 }
 /** What It tells the connector the person has chosen on this machine. */
 const wants = (wanted: string[]) => stand.watching.get('machines:me')!({ wanted })
+/** What the connector last asked It's inbox for, but the starts and messages of workspaces, which an It that takes them is asked for besides. */
+const inboxAsked = () => {
+  const { workspaces: _workspaces, ...asked } = stand.asking.get('delivery:inboxPage') ?? {}
+  return asked
+}
 /** The folders this test's connectors were started in. */
 const made: string[] = []
 afterEach(async () => {
@@ -4350,7 +4355,7 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
     standIn()
     // Codex is on the machine, with nothing of It's in it, and the person chose no app
     await start('socket', { wanted: [], found: [{ id: 'codex', version: '1.0.0', addon: 'not_connected' }] })
-    expect(stand.asking.get('delivery:inboxPage')).toEqual({ listening: [], queues: [], after: [] })
+    expect(inboxAsked()).toEqual({ listening: [], queues: [], after: [] })
     // Should a click for a Codex conversation be offered all the same, it is left where it is:
     // when it is offered, and at each pass the connector makes afterwards
     offered(click('codex', 1))
@@ -4363,7 +4368,7 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
   test('before It has said which apps the person chose, none is taken to be connected', async () => {
     standIn()
     await start('socket', { wanted: ['codex'] })
-    expect(stand.asking.get('delivery:inboxPage')).toEqual({ listening: [], queues: ['codex'], after: [{ harness: 'codex', id: '' }] })
+    expect(inboxAsked()).toEqual({ listening: [], queues: ['codex'], after: [{ harness: 'codex', id: '' }] })
     await stop?.()
     stop = null
     stand.watching.clear()
@@ -4378,7 +4383,7 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
       ;(process.listeners('SIGTERM').find((l) => !had.has(l)) as (signal: string) => void)('SIGTERM')
       await running
     }
-    expect(stand.asking.get('delivery:inboxPage')).toEqual({ listening: [], queues: [], after: [] })
+    expect(inboxAsked()).toEqual({ listening: [], queues: [], after: [] })
     offered(click('codex', 2))
     await settled()
     await pass(2)
@@ -4390,7 +4395,7 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
     standIn()
     for (const addon of ['too_old', 'not_connected', 'unavailable', 'error']) {
       await start('socket', { wanted: ['codex'], found: [{ id: 'codex', version: '1.0.0', addon }] })
-      expect([addon, stand.asking.get('delivery:inboxPage')]).toEqual([addon, { listening: [], queues: [], after: [] }])
+      expect([addon, inboxAsked()]).toEqual([addon, { listening: [], queues: [], after: [] }])
       offered(click('codex', 3))
       await settled()
       await pass(2)
@@ -4455,7 +4460,7 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
     expect(await session('pi', 5)).toEqual({ ok: true })
     expect(await clicksFor('pi', 5)).toEqual({ clicks: [] })
     expect((await local<{ sessions: string[] }>('/health'))?.sessions).toEqual([])
-    expect(stand.asking.get('delivery:inboxPage')).toEqual({ listening: [], queues: ['codex'], after: [{ harness: 'codex', id: '' }] })
+    expect(inboxAsked()).toEqual({ listening: [], queues: ['codex'], after: [{ harness: 'codex', id: '' }] })
     offered(click('pi', 5))
     await settled()
     await pass(2)
@@ -4467,7 +4472,7 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
     // Chosen, the same add-on is listened for and given its click
     wants(['codex', 'pi'])
     expect(await session('pi', 5)).toEqual({ ok: true })
-    expect(stand.asking.get('delivery:inboxPage')).toEqual({
+    expect(inboxAsked()).toEqual({
       listening: [{ harness: 'pi', id: 'conversation-5' }],
       queues: ['codex'],
       after: [{ harness: 'codex', id: '' }],
@@ -4533,7 +4538,7 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
     wants([])
     await until(() => called('delivery:release').includes('click-6'))
     expect((await local<{ held: number }>('/health'))?.held).toBe(0)
-    expect(stand.asking.get('delivery:inboxPage')).toEqual({ listening: [], queues: [], after: [] })
+    expect(inboxAsked()).toEqual({ listening: [], queues: [], after: [] })
     expect((await clicksFor('pi', 6))?.clicks).toEqual([])
     // A place comes free for the click that stood in line, and Codex is not run for it
     stand.codex[0]!.end()
