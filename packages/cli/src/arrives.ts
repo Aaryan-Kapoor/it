@@ -281,12 +281,13 @@ function arrivesAsIs(f: Facts): Arrives {
   }
   if (f.route.thread === 'held') return end('t3')
   // A conversation It started from the person's workspace is reopened for what they type to it
-  // there whatever else is so, since they are at It and not at this conversation
+  // there, and for what they do on its pages, whatever else is so, since they are at It and not at
+  // this conversation. What a page sends by itself still waits for Auto-wake
   if (f.workspace && f.route.runtime !== 'incompatible')
     return {
       byItself: true,
       via: 'reopen',
-      next: `End your turn. It started this conversation from the person’s workspace, and reopens it with what they type to you there, as a message that begins [It]. What they do on ${on} reaches you the same way where Auto-wake is on for ${app} on this machine, and otherwise waits until you are next reopened, when \`${itForAgent()} actions\` lists it. Do not run \`${itForAgent()} wait\`.`,
+      next: `End your turn. It started this conversation from the person’s workspace, and reopens it with what they type to you there and with what they do on ${on}, as a message that begins [It]. What ${f.slug ? 'the page' : 'a page'} sends by itself, with nobody at it, reaches you that way only where Auto-wake is on for ${app} on this machine, and otherwise waits until you are next reopened, when \`${itForAgent()} actions\` lists it. Do not run \`${itForAgent()} wait\`.`,
     }
   if (f.route.thread === 'unknown')
     return unknown(

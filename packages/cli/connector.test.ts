@@ -8961,6 +8961,11 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(calls('workspaces:bind')[0]).toEqual({ key: KEY, harness: 'codex', conversation: 'thread-77' })
     await until(() => readJson<Record<string, string>>(path.join(home, 't3-threads.json'))?.['codex:thread-77'] === 'thread-launched')
     await until(() => !existsSync(path.join(home, 't3-launched.json')))
+    // A stop It names by the workspace's id, as it may in the moment before it has the conversation, still goes to the thread
+    stand.watching.get('machines:me')!({ wanted: ['codex'], stops: [] })
+    stand.watching.get('machines:me')!({ wanted: ['codex'], stops: [{ harness: 'codex', sessionId: KEY, at: Date.now() }] })
+    await until(() => stand.t3.stops.length > 0)
+    expect(stand.t3.stops[0]!.thread).toBe('thread-launched')
   }, 30_000)
 
   test('as a thread of T3 Code that T3 Code will not launch, or with no T3 Code running, is ended as failed with why', async () => {

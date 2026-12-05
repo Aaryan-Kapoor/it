@@ -4612,6 +4612,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     while (t3Launched.size > 100) t3Launched.delete(t3Launched.keys().next().value!)
     keepLaunched()
   }
+  /** The thread of each workspace this connector bound to its thread's conversation, by the workspace's id, the latest last. */
+  const threadBound = new Map<string, string>()
   /** The workspaces whose thread's conversation is being looked for now. */
   const binding = new Set<string>()
   /**
@@ -4637,6 +4639,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           )
           if (said === 'bound') {
             noteThread(keyOf(now.harness, now.id), launched.thread)
+            // Kept by the workspace's id as well, for a stop It names that way in the moment before it has its conversation
+            threadBound.set(key, launched.thread)
+            while (threadBound.size > 100) threadBound.delete(threadBound.keys().next().value!)
             say(`a workspace (${short(key)}) runs in its thread of T3 Code, and is bound to its conversation`)
           } else if (said === 'refused') say(`a workspace (${short(key)}) could not be bound to its thread’s conversation (refused)`)
           if (said !== 'unknown') {
@@ -4668,7 +4673,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       stopsSeen.set(key, s.at)
       if (!stopsHeard || (before !== undefined && before >= s.at)) continue
       // A workspace's thread whose conversation It does not know yet is named by the workspace's id
-      const thread = notedThread(key) ?? (isWorkspaceId(s.sessionId) ? t3Launched.get(s.sessionId)?.thread : undefined)
+      const thread = notedThread(key) ?? (isWorkspaceId(s.sessionId) ? (t3Launched.get(s.sessionId)?.thread ?? threadBound.get(s.sessionId)) : undefined)
       if (!thread) continue
       if (!t3Seen || Date.now() - t3Seen.at > 5000) t3Seen = { at: Date.now(), server: t3Server() }
       const server = t3Seen.server

@@ -58,6 +58,9 @@ describe('whether what the person does arrives by itself', () => {
     const said = arrives({ session: codex, addonHere: undefined, route: route(), slug: 'plan', workspace: 'wabcdefghijklmnop' })
     expect(said).toMatchObject({ byItself: true, via: 'reopen' })
     expect(said.next).toMatch(/^End your turn\./)
+    // What the person does on the page reopens it too, and what the page sends by itself waits for Auto-wake
+    expect(said.next).toContain('with what they do on this page')
+    expect(said.next).toContain('What the page sends by itself, with nobody at it, reaches you that way only where Auto-wake is on for Codex')
     expect(said.next).toContain(`Do not run \`${it()} wait\``)
     // Its add-on, listening, takes it first, and so does a thread of T3 Code
     expect(arrives({ session: claude, addonHere: true, route: route({ listening: true, runtime: 'active' }), workspace: 'wabcdefghijklmnop' }).via).toBe(
