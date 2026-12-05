@@ -598,11 +598,19 @@ const keep = (next) => {
 const [, what, how, where] = args
 if (what === 'marketplace' && how === 'add') keep({ from: where, added: false })
 else if (what === 'marketplace' && how === 'remove') keep({ from: null, added: false })
-else if (what === 'marketplace' && how === 'list') console.log(JSON.stringify({ marketplaces: has.from ? [{ name: 'it', path: has.from }] : [] }))
+else if (what === 'marketplace' && how === 'list') console.log(JSON.stringify({ marketplaces: has.from ? [{ name: 'it', root: has.from }] : [] }))
+// Asked for JSON, as It asks before it changes anything, it says what Codex says: the plugin it has, from where Codex keeps it
+else if (what === 'list' && args.includes('--json'))
+  console.log(
+    JSON.stringify({
+      installed: has.from && has.added ? [{ pluginId: 'it-bridge@it', enabled: true, source: { source: 'local', path: path.join(has.from, 'plugins', 'it-bridge') } }] : [],
+      available: [],
+    }),
+  )
 else if (what === 'add' && !has.from) process.exit(1)
 else if (what === 'add') keep({ ...has, added: true })
 else if (what === 'remove') keep({ ...has, added: false })
-else if (what === 'list') console.log(has.from ? 'it-bridge@it  ' + (has.added ? 'installed, enabled' : 'not installed') + '  0.1.0  ' + has.from : 'No plugins.')
+else if (what === 'list') console.log(has.from ? 'it-bridge@it  ' + (has.added ? 'installed, enabled' : 'not installed') + '  0.1.0  ' + path.join(has.from, 'plugins', 'it-bridge') : 'No plugins.')
 `
 /** The command script npm 7 and later writes for Codex on Windows, as it writes it. */
 const NPM_CODEX_SHIM = [
