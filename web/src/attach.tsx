@@ -5,15 +5,13 @@
 // (`LIMITS` in the protocol package), checked as each file is added, so that one that cannot go is
 // said at once and the rest stay.
 import { LIMITS, sizeSaid } from '@it/protocol'
-import { type ClipboardEvent, type DragEvent, type ReactNode, useCallback, useRef, useState } from 'react'
+import { type ClipboardEvent, type DragEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { Glyph } from './glyphs'
 
-/** A file the person has added, with its picture where it is one. */
+/** A file the person has added. */
 export interface Picked {
   id: string
   file: File
-  /** An address of its own bytes, for a picture's thumbnail, while it is in this tab. */
-  url: string | null
 }
 
 /** A file as the conversation shows one that went with a message. */
@@ -70,21 +68,59 @@ export function admit<T extends { name: string; size: number; folder?: boolean }
 
 // Pictures added in this tab, by name and size, so that a message's thumbnails can be its own
 // pictures for as long as this tab is open, as the start's first words are carried into its
-// workspace. Only so many are kept; the oldest give back their memory first.
-const thumbs = new Map<string, string>()
+// workspace. Only so many are kept, the newest.
+const thumbs = new Map<string, Blob>()
 const THUMBS_KEPT = 60
 const thumbKey = (name: string, size: number) => `${size}:${name}`
-function keepThumb(name: string, size: number, url: string): void {
-  thumbs.delete(thumbKey(name, size))
-  thumbs.set(thumbKey(name, size), url)
-  while (thumbs.size > THUMBS_KEPT) {
-    const [k, u] = thumbs.entries().next().value as [string, string]
-    thumbs.delete(k)
-    URL.revokeObjectURL(u)
-  }
+function keepThumb(file: File): void {
+  thumbs.delete(thumbKey(file.name, file.size))
+  thumbs.set(thumbKey(file.name, file.size), file)
+  while (thumbs.size > THUMBS_KEPT) thumbs.delete(thumbs.keys().next().value as string)
 }
-/** The address of a picture's own bytes, where this tab still has them. */
-export const thumbFor = (f: FileSaid): string | null => (f.type.startsWith('image/') ? (thumbs.get(thumbKey(f.name, f.size)) ?? null) : null)
+/** A picture's own bytes, where this tab still has them. */
+export const thumbFor = (f: FileSaid): Blob | null => (f.type.startsWith('image/') ? (thumbs.get(thumbKey(f.name, f.size)) ?? null) : null)
+
+/** Each picture decoded once, small, however many chips and tiles draw it. */
+const decoded = new WeakMap<Blob, Promise<ImageBitmap>>()
+const THUMB_PX = 160
+
+/**
+ * A picture drawn small, filling its box. It is decoded and drawn on a canvas, since the site's
+ * own rules let no image be loaded from bytes the page holds, and a canvas is drawn from them.
+ */
+export function Thumb({ file }: { file: Blob }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    if (typeof createImageBitmap !== 'function') return
+    let live = true
+    let got = decoded.get(file)
+    if (!got) {
+      got = createImageBitmap(file, { resizeWidth: THUMB_PX, resizeQuality: 'medium' })
+      decoded.set(file, got)
+    }
+    got.then(
+      (bitmap) => {
+        const c = canvas.current
+        if (!live || !c) return
+        const scale = Math.min(2, globalThis.devicePixelRatio || 1)
+        const w = Math.max(1, Math.round((c.clientWidth || 34) * scale))
+        const h = Math.max(1, Math.round((c.clientHeight || 34) * scale))
+        c.width = w
+        c.height = h
+        const ctx = c.getContext('2d')
+        if (!ctx) return
+        // As a cover: the whole box filled, the picture's middle kept
+        const k = Math.max(w / bitmap.width, h / bitmap.height)
+        ctx.drawImage(bitmap, (w - bitmap.width * k) / 2, (h - bitmap.height * k) / 2, bitmap.width * k, bitmap.height * k)
+      },
+      () => {},
+    )
+    return () => {
+      live = false
+    }
+  }, [file])
+  return <canvas ref={canvas} className="att-canvas" aria-hidden="true" />
+}
 
 let made = 0
 const isFolder = (item: DataTransferItem | undefined): boolean => {
@@ -117,9 +153,8 @@ export function useAttach(onRefused: (why: string | null) => void) {
       onRefused(refused)
       if (!taken.length) return
       const picked = taken.map((file) => {
-        const url = file.type.startsWith('image/') && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null
-        if (url) keepThumb(file.name, file.size, url)
-        return { id: `f${++made}`, file, url }
+        if (file.type.startsWith('image/')) keepThumb(file)
+        return { id: `f${++made}`, file }
       })
       setFiles((was) => [...was, ...picked])
     },
@@ -226,7 +261,7 @@ export function FileChip({
   const going = sent !== undefined
   return (
     <span className={`att-chip${compact ? ' att-chip--compact' : ''}${going ? ' is-sending' : ''}`}>
-      <span className="att-th">{p.url ? <img src={p.url} alt="" /> : endingOf(p.file.name)}</span>
+      <span className="att-th">{p.file.type.startsWith('image/') ? <Thumb file={p.file} /> : endingOf(p.file.name)}</span>
       <span className="att-text">
         <span className="att-name" title={p.file.name}>
           {p.file.name}
@@ -266,11 +301,11 @@ export function FilesSent({ files, className = '' }: { files: FileSaid[] | null 
   return (
     <span className={`att-sent ${className}`}>
       {files.map((f, i) => {
-        const url = thumbFor(f)
+        const own = thumbFor(f)
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: two files of one message may share a name
           <span key={`${i}:${f.name}`} className="att-sent-one" title={`${f.name} · ${kindOf(f.type, f.name)} · ${sizeSaid(f.size)}`}>
-            {url ? <img src={url} alt={f.name} /> : <span className="att-ending">{endingOf(f.name)}</span>}
+            {own ? <Thumb file={own} /> : <span className="att-ending">{endingOf(f.name)}</span>}
           </span>
         )
       })}

@@ -23,8 +23,15 @@ let flight: Flight | null = null
 
 const lessMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
 
+/** The home fades while this is on the document: it is put there, and not on the home, since the home is drawn afresh as its list changes. */
+const leaving = (on: boolean) => {
+  if (on) document.documentElement.setAttribute('data-leaving', '')
+  else document.documentElement.removeAttribute('data-leaving')
+}
+
 function letGo(f: Flight): void {
   if (flight === f) flight = null
+  leaving(false)
   const gone = f.el.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' })
   if (gone) gone.onfinish = () => f.el.remove()
   else f.el.remove()
@@ -56,7 +63,7 @@ export function carryStart(key: string, from: HTMLElement | null, text: string):
   document.body.append(el)
   const mine: Flight = { key, el, from: { left: r.left, top: r.top, width: r.width, fontSize: cs.fontSize } }
   flight = mine
-  document.querySelector('.h-home')?.classList.add('is-leaving')
+  leaving(true)
   setTimeout(() => flight === mine && letGo(mine), WAIT_MS)
   return new Promise((done) => setTimeout(done, LEAVE_MS))
 }
@@ -71,10 +78,12 @@ export const carrying = (key: string): boolean => flight?.key === key
 export function landCarry(key: string, target: HTMLElement, landed: () => void): void {
   const f = flight
   if (!f || f.key !== key || typeof f.el.animate !== 'function') {
+    if (f?.key === key) letGo(f)
     landed()
     return
   }
   flight = null
+  leaving(false)
   const to = target.getBoundingClientRect()
   const cs = getComputedStyle(target)
   const move = f.el.animate(

@@ -2831,7 +2831,7 @@ a.h-more:hover {
 .h-home {
   transition: opacity 0.24s var(--ease-out);
 }
-.h-home.is-leaving {
+:root[data-leaving] .h-home {
   opacity: 0;
   pointer-events: none;
 }

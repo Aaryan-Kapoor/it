@@ -1708,8 +1708,8 @@
 
 /* ══ Files with what is typed, and the words carried from the home ══ */
 
-/* The first words wait, unseen, while the words typed on the home move onto them */
-.ws-you-said.is-landing {
+/* The first words wait, unseen, while the words typed on the home move onto them, and do not come in again once they have */
+.ws-you-said.is-carried {
   animation: none;
 }
 .ws-you-said.is-landing > p {

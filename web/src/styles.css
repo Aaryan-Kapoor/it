@@ -4318,11 +4318,10 @@ fieldset.media-bar {
   height: 28px;
   border-radius: 7px;
 }
-.att-th img {
+.att-canvas {
   display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
 }
 .att-text {
   display: flex;
@@ -4406,12 +4405,6 @@ fieldset.media-bar {
 }
 .att-ending {
   font-weight: 500;
-}
-.att-sent-one img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 
 /* The words of a start on their way from the home's box to the workspace's first words */

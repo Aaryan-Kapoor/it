@@ -542,6 +542,8 @@ function Forming(p: FormingProps) {
   // The words typed on the home, on their way here from its start box, land on the first of these
   const you = useRef<HTMLParagraphElement>(null)
   const [landing, setLanding] = useState(() => carrying(w.key))
+  /** The first words came from the home's box, and so do not come in again as words drawn here do. */
+  const [carried] = useState(() => carrying(w.key))
   const firstId = firstSaid?.id
   useLayoutEffect(() => {
     if (!landing) return
@@ -576,7 +578,7 @@ function Forming(p: FormingProps) {
       <div className="ws-convo" ref={scroller}>
         <div className="ws-convo-in">
           {firstSaid && (
-            <div className={`ws-you-said${landing ? ' is-landing' : ''}`}>
+            <div className={`ws-you-said${carried ? ' is-carried' : ''}${landing ? ' is-landing' : ''}`}>
               <p ref={you}>{firstSaid.text}</p>
               <FilesSent files={firstSaid.files} />
               <small>
