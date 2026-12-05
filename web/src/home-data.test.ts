@@ -165,6 +165,18 @@ describe('the words', () => {
     expect(shortAge(NOW - 3 * 24 * 60 * MIN, NOW)).toBe('3 days')
   })
 
+  test('a start that could not finish with its files says so plainly, and what to do', () => {
+    expect(startRefusal({ code: 'conflict', filesGone: true }, 'Codex', 'tower')).toBe(
+      'The files sent with this start are not kept any more. Attach them again, and start it again.',
+    )
+    expect(startRefusal({ code: 'unavailable' }, 'Codex', 'tower')).toBe(
+      'It could not be reached for long enough to finish the start. Press Start again, and it goes on from where it stopped.',
+    )
+    expect(startRefusal({ code: 'conflict', locked: true }, 'Codex', 'tower', 'Living room TV')).toBe(
+      'Living room TV is locked to another page. Unlock it there, or open the workspace here.',
+    )
+  })
+
   test('a refused start reads as what to do about it', () => {
     expect(startRefusal({ code: 'unavailable', off: true }, 'Codex', 'tower')).toBe('tower is off. Start It there, or choose another machine.')
     expect(startRefusal({ code: 'invalid', notConnected: true }, 'Codex', 'tower')).toContain('not connected to It on tower')

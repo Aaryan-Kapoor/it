@@ -373,4 +373,39 @@ describe('the start box', () => {
     expect(area().value).toBe('')
     expect(JSON.parse(localStorage.getItem('it.start.choices') ?? '{}').where).toBe('d-tv')
   })
+
+  test('a start whose upload is cut off waits for the connection and goes on from where it stopped, under the same start id', async () => {
+    let tries = 0
+    vi.stubGlobal('XMLHttpRequest', undefined)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        // The first upload finds no connection; the next goes through
+        if (++tries === 1) throw new TypeError('Failed to fetch')
+        arrived = true
+        return new Response(null, { status: 204 })
+      }),
+    )
+    // It has the file whole only once an upload of it has gone through
+    let arrived = false
+    answer = async (name, args) => {
+      if (name === 'workspaces:start') return args.attachment ? { key: 'wabcdefghijklmnop' } : { key: 'wabcdefghijklmnop', attachment: 'att1' }
+      if (name === 'files:prepare') return arrived ? { id: 'att1', stored: true } : { id: 'att1', stored: false, missing: [1], grant: 'g' }
+      throw new Error(name)
+    }
+    try {
+      await shown()
+      await drop([new File(['sketch'], 'hero-sketch.png', { type: 'image/png' })])
+      await type('Lay out three looks')
+      await key(area(), 'Enter')
+      await act(async () => new Promise((r) => setTimeout(r, 1300)))
+      expect(went).toEqual(['/w/wabcdefghijklmnop'])
+      expect(tries).toBe(2)
+      const ids = new Set(starts().map((a) => a.args.clientId))
+      expect(ids.size).toBe(1)
+      expect(starts().at(-1)!.args.attachment).toBe('att1')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
