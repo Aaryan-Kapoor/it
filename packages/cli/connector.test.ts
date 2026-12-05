@@ -8975,6 +8975,18 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(calls('workspaces:ended')[1]).toMatchObject({ key: 'wother000000000000000', outcome: 'failed', failure: 't3_unreachable' })
   }, 30_000)
 
+  test('a start that T3 Code refused is ended as failed with the code for that', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    stand.t3.running = true
+    stand.t3.launchAnswer = { failure: 't3_refused', why: 'T3 Code refused the launch' }
+    await start('socket', { wanted: ['codex'] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { via: 't3' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, outcome: 'failed', failure: 't3_refused' })
+  }, 30_000)
+
   test('a stop asked of a conversation that a thread of T3 Code holds is put to the thread, and none from before this connector', async () => {
     stand.t3.running = true
     await start('socket', { wanted: ['codex'] }, (home) =>

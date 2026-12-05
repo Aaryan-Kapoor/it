@@ -4536,7 +4536,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     t3_no_project: 't3_no_project',
     t3_no_model: 't3_no_model',
     t3_mode: 't3_mode',
-    t3_refused: 'unknown',
+    t3_refused: 't3_refused',
     t3_unanswered: 't3_unreachable',
   }
   /**
