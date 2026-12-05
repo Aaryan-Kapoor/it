@@ -864,6 +864,9 @@ export function startPayloadOf(payload: unknown): StartPayload | null {
  * - `timed_out`: the app ran for longer than a start may.
  * - `never_joined`: the app ended well, and its agent never ran \`it\` in that conversation.
  * - `machine_gone`: the machine was removed from It.
+ * - `cut_off`: It on the machine stopped after the start was handed over and before its app was
+ *   begun, and the app is one that names its own conversation, so It cannot tell whether it ever
+ *   began. Nothing more is run for that start: the person can start it again.
  * - `unknown`: anything else.
  */
 export const START_FAILURES = [
@@ -882,6 +885,7 @@ export const START_FAILURES = [
   'timed_out',
   'never_joined',
   'machine_gone',
+  'cut_off',
   'unknown',
 ] as const
 export type StartFailure = (typeof START_FAILURES)[number]
