@@ -23,10 +23,16 @@ const TOAST_MS = 8_000
 
 // ---------- the site's own words ----------
 
+/** One thing the person can do about what the site said, such as Undo after something was archived. */
+export interface SaidAction {
+  label: string
+  run: () => void
+}
 interface Said {
   id: number
   text: string
   tone: 'info' | 'error'
+  action?: SaidAction
 }
 let said: Said[] = []
 let nextId = 1
@@ -34,18 +40,19 @@ const hearers = new Set<() => void>()
 const tell = () => {
   for (const fn of hearers) fn()
 }
-/** Shows a few words over whatever is on screen, for a moment. */
-export function say(text: string, tone: Said['tone'] = 'info'): void {
-  const id = nextId++
-  said = [...said, { id, text, tone }]
+const unsay = (id: number) => {
+  said = said.filter((s) => s.id !== id)
   tell()
-  setTimeout(
-    () => {
-      said = said.filter((s) => s.id !== id)
-      tell()
-    },
-    tone === 'error' ? 6000 : 2600,
-  )
+}
+/**
+ * Shows a few words over whatever is on screen, for a moment, with one thing to do about them
+ * where there is one. Words with something to do stay long enough to be read and done.
+ */
+export function say(text: string, tone: Said['tone'] = 'info', action?: SaidAction): void {
+  const id = nextId++
+  said = [...said, { id, text, tone, ...(action ? { action } : {}) }]
+  tell()
+  setTimeout(() => unsay(id), action ? 7000 : tone === 'error' ? 6000 : 2600)
 }
 const watchSaid = (fn: () => void) => {
   hearers.add(fn)
@@ -146,8 +153,24 @@ export function Toasts() {
   return (
     <div className="toasts toast-stack" aria-live="polite">
       {own.map((s) => (
-        <div key={`own-${s.id}`} className={`toast toast--own${s.tone === 'error' ? ' toast--error' : ''}`} role={s.tone === 'error' ? 'alert' : 'status'}>
+        <div
+          key={`own-${s.id}`}
+          className={`toast toast--own${s.tone === 'error' ? ' toast--error' : ''}${s.action ? ' toast--act' : ''}`}
+          role={s.tone === 'error' ? 'alert' : 'status'}
+        >
           <p className="toast-text">{s.text}</p>
+          {s.action && (
+            <button
+              type="button"
+              className="toast-btn toast-own-act"
+              onClick={() => {
+                unsay(s.id)
+                s.action?.run()
+              }}
+            >
+              {s.action.label}
+            </button>
+          )}
         </div>
       ))}
       {fresh.map((n) => (
