@@ -4406,3 +4406,60 @@ fieldset.media-bar {
 .att-ending {
   font-weight: 500;
 }
+
+/* ══ Shared by every view ══ */
+
+/* An icon and an agent app's mark are blocks of their own size, in a row or out of one, wherever they are drawn */
+.amark,
+.glyph {
+  display: block;
+  flex: none;
+}
+
+/* The count beside a section of the bar, as Pages 349 */
+.grid-chip-n {
+  margin-left: 7px;
+  font-size: 11px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The bar's way to go to a workspace, page or screen, which opens the switcher */
+.bar-goto {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: clamp(200px, 22vw, 320px);
+  height: 34px;
+  padding: 0 6px 0 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--interactive);
+  color: var(--fg-muted);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.18s var(--ease-swift);
+}
+.bar-goto:hover {
+  border-color: var(--line-strong);
+}
+.bar-goto-words {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.bar-goto-kbd {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--fg-muted);
+}
