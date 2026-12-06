@@ -1,8 +1,9 @@
-// The start box: what the person types for an agent to do, the files that go with it, and three
-// quiet chips for who starts it and where. The chips open one picker with two halves: who starts
-// (the agent app, its model and its effort, and the mode under them) and where (the machine and its
-// folders). It offers only what can really be started and says of the rest why not. Start asks the
-// backend for the workspace, with its files, and the window goes to it.
+// The start box: what the person types for an agent to do, the files that go with it, and Start.
+// Who starts it and where are said in one quiet line under the box, each part of which opens one
+// picker with two halves: who starts (the agent app, its model and its effort, and the mode under
+// them) and where (the machine and its folders). It offers only what can really be started and
+// says of the rest why not. Start asks the backend for the workspace, with its files, and the
+// window goes to it.
 import { startModes, TAKES, type WakeModeChoice } from '@it/protocol'
 import { useConvex, useMutation } from 'convex/react'
 import {
@@ -13,6 +14,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -72,6 +74,13 @@ export function handToBox(words: string): void {
   for (const fn of handedHearers) fn()
 }
 
+/** What gives the keyboard to the box that is drawn now, where one is. */
+const focusers = new Set<() => void>()
+/** Gives the keyboard to the home's box, where it is drawn. */
+export function focusBox(): void {
+  for (const fn of focusers) fn()
+}
+
 const phoneQuery = '(max-width: 720px)'
 /** Whether the window is a phone's now. */
 export const isPhone = (): boolean => typeof matchMedia === 'function' && matchMedia(phoneQuery).matches
@@ -83,6 +92,15 @@ export function usePhone(): boolean {
     q.addEventListener?.('change', fn)
     return () => q.removeEventListener?.('change', fn)
   }, isPhone)
+}
+
+/** A mode's name made short, for a line that has too little room for the whole of it. The whole is said by the pointer resting on it, and in the picker. */
+const MODE_SHORT: Record<string, string> = {
+  bypassPermissions: 'Bypass',
+  acceptEdits: 'Edits',
+  'approve-for-me': 'Approve',
+  ask: 'Ask',
+  'full-access': 'Full',
 }
 
 /** A mode's picture, by what it lets the agent do. */
@@ -101,6 +119,13 @@ const MODE_ICON: Record<string, GlyphName> = {
 // ---------- the picker's choices ----------
 
 type Group = 'app' | 'model' | 'effort' | 'mode' | 'machine' | 'folder'
+/** A part of the line under the box, each of which opens the picker where it is chosen. */
+type Part = 'app' | 'mode' | 'machine' | 'folder'
+/** Whether what is in a row has gone on to a second row. */
+const wraps = (row: HTMLElement): boolean => {
+  const parts = [...row.children] as HTMLElement[]
+  return parts.some((p) => p.offsetTop > (parts[0]?.offsetTop ?? 0) + 1)
+}
 type Pane = 'agent' | 'where'
 type Tab = 'agent' | 'model' | 'where'
 const PANE: Record<Group, Pane> = { app: 'agent', model: 'agent', effort: 'agent', mode: 'agent', machine: 'where', folder: 'where' }
@@ -357,11 +382,11 @@ export function StartBox({
     setQ('')
     if (refocus) field.current?.focus({ preventScroll: true })
   }
-  // A press anywhere but in the picker or on a chip closes it, on a laptop. On a phone the sheet has its own scrim
+  // A press anywhere but in the picker or on a part of the line under the box closes it, on a laptop. On a phone the sheet has its own scrim
   useEffect(() => {
     if (!open || phone) return
     const away = (e: MouseEvent) => {
-      if (!(e.target instanceof Element) || !e.target.closest('.hm-pk, .hm-chip')) setOpen(false)
+      if (!(e.target instanceof Element) || !e.target.closest('.hm-pk, .hm-part')) setOpen(false)
     }
     document.addEventListener('mousedown', away)
     return () => document.removeEventListener('mousedown', away)
@@ -534,6 +559,13 @@ export function StartBox({
   }, [])
 
   useImperativeHandle(handle, () => ({ focus: () => field.current?.focus() }))
+  useEffect(() => {
+    const focus = () => field.current?.focus()
+    focusers.add(focus)
+    return () => {
+      focusers.delete(focus)
+    }
+  }, [])
 
   // The field grows with what is in it
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured again whenever the text changes
@@ -660,34 +692,64 @@ export function StartBox({
     return () => clearTimeout(t)
   }, [hint])
 
-  const chipNow: 'app' | 'machine' | 'folder' = g === 'machine' || g === 'folder' ? g : 'app'
-  const chip = (name: 'app' | 'machine' | 'folder', label: ReactNode, tip: string) => (
+  // ---------- the line under the box ----------
+  /** Which part of the line the picker was opened from, by where its highlight is. */
+  const partNow: Part = g === 'machine' || g === 'folder' || g === 'mode' ? g : 'app'
+  // The machine is said only where another machine could start an agent instead
+  const otherMachine = machines.some((m) => m.id !== machine?.id && appChoices(m).some((a) => a.startable))
+  const modeChoice = modes.find((c) => c.id === chosenMode) ?? null
+  const sub = shortPath(chosenFolder)
+  const appWhole = app ? appChoiceName(app.harness, app.via) : ''
+  const line = useRef<HTMLDivElement>(null)
+  /** How far the line's words are made short to keep it on one row: not at all, the mode, and then the app's name as well. */
+  const [short, setShort] = useState(0)
+  const [room, setRoom] = useState(0)
+  useEffect(() => {
+    const el = line.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(() => setRoom(el.clientWidth))
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
+  const words = [appWhole, model?.label, effort, modeChoice?.id, otherMachine ? machine?.name : '', sub.name].join('|')
+  const shortFor = useRef('')
+  // Begun again from the whole words whenever the room or the words change, and made shorter one
+  // step at a time, before the browser draws it, until it is one row. What is still too long then
+  // goes on to a second row, and is never cut off
+  useLayoutEffect(() => {
+    const el = line.current
+    if (!el) return
+    const now = `${room}|${words}`
+    if (shortFor.current !== now) {
+      shortFor.current = now
+      if (short !== 0) return setShort(0)
+    }
+    if (short < 2 && wraps(el)) setShort(short + 1)
+  })
+  const part = (name: Part, label: ReactNode, tip: string, whole: string) => (
     <button
       type="button"
-      className="hm-chip"
+      className="hm-part"
       data-picker={name}
       aria-haspopup="dialog"
-      aria-expanded={open && chipNow === name}
+      aria-expanded={open && partNow === name}
+      aria-label={whole}
       data-tip={tip}
-      onClick={() => (open && chipNow === name ? closePicker() : openPicker(name))}
+      onClick={() => (open && partNow === name ? closePicker() : openPicker(name))}
     >
       {label}
     </button>
   )
-  const extra = [
-    model ? modelShort(model.label) : '',
-    effort ? effortLabel(effort) : '',
-    modes.length ? (modes.find((c) => c.id === chosenMode)?.label ?? '') : '',
-  ]
+  const appSaid = [app ? (short >= 2 ? appName(app.harness) : appWhole) : '', model ? modelShort(model.label) : '', effort ? effortLabel(effort) : '']
     .filter(Boolean)
     .join(' · ')
-  const sub = shortPath(chosenFolder)
+  const appTip = [appWhole, model?.label, effort ? `${effortLabel(effort)} effort` : ''].filter(Boolean).join(' · ')
 
   return (
     <>
       <div className={`hm-cw${first ? ' is-first' : ''}`} ref={wrap}>
         <form
-          className={`hm-composer${att.dropping ? ' is-drop' : ''}${nudging ? ' is-nudged' : ''}${model || effort ? ' has-model' : ''}`}
+          className={`hm-composer${att.dropping ? ' is-drop' : ''}${nudging ? ' is-nudged' : ''}`}
           autoComplete="off"
           onSubmit={(e) => {
             e.preventDefault()
@@ -722,45 +784,6 @@ export function StartBox({
               </button>
             )}
             {takesFiles && att.chooser}
-            <div className="hm-chips">
-              {chip(
-                'app',
-                app ? (
-                  <>
-                    <AppMark harness={app.harness} via={app.via} size={14} />
-                    <span className="hm-v">
-                      {appChoiceName(app.harness, app.via)}
-                      {extra && <span className="hm-dim"> {extra}</span>}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="hm-st hm-st-amber">
-                      <i />
-                    </span>
-                    <span className="hm-v">{machine ? `No app to start on ${machine.name}` : 'No agent app yet'}</span>
-                  </>
-                ),
-                'Agent app, its model and mode',
-              )}
-              {chip(
-                'machine',
-                <>
-                  <Glyph name="laptop" size={15} />
-                  <span className="hm-v">{machine?.name ?? 'No machine'}</span>
-                </>,
-                'Machine it runs on',
-              )}
-              {chip(
-                'folder',
-                <>
-                  <Glyph name="folder" size={15} />
-                  <span className="hm-v hm-wide">{chosenFolder || 'Choose a folder'}</span>
-                  <span className="hm-v hm-narrow">{chosenFolder ? sub.name : 'Folder'}</span>
-                </>,
-                'Folder it works in',
-              )}
-            </div>
           </div>
           <button className={`hm-start${busy ? ' is-busy' : ''}`} type="submit" aria-label="Start">
             <span>Start</span>
@@ -768,6 +791,56 @@ export function StartBox({
             <i className="hm-spin" />
           </button>
         </form>
+        {/* biome-ignore lint/a11y/useSemanticElements: a row of buttons, which a fieldset would draw a box around */}
+        <div className="hm-line" role="group" aria-label="Start with" ref={line}>
+          {part(
+            'app',
+            app ? (
+              <>
+                <AppMark harness={app.harness} via={app.via} size={14} />
+                <span className="hm-part-t">{appSaid}</span>
+              </>
+            ) : (
+              <>
+                <span className="hm-st hm-st-amber">
+                  <i />
+                </span>
+                <span className="hm-part-t">{machine ? `No app to start on ${machine.name}` : 'No agent app yet'}</span>
+              </>
+            ),
+            app ? `${appTip}\nThe agent app, its model and its effort` : 'Choose an agent app',
+            app ? `Agent app: ${appTip}` : machine ? `No app to start on ${machine.name}` : 'No agent app yet',
+          )}
+          {modeChoice &&
+            part(
+              'mode',
+              <>
+                <Glyph name={MODE_ICON[modeChoice.id] ?? 'ask'} size={14} />
+                <span className="hm-part-t">{short >= 1 ? (MODE_SHORT[modeChoice.id] ?? modeChoice.label) : modeChoice.label}</span>
+              </>,
+              `${modeChoice.label}\n${modeChoice.says ?? 'What the agent may do without asking'}`,
+              `Mode: ${modeChoice.label}`,
+            )}
+          {otherMachine &&
+            part(
+              'machine',
+              <>
+                <Glyph name="laptop" size={14} />
+                <span className="hm-part-t">{machine?.name ?? 'No machine'}</span>
+              </>,
+              `${machine?.name ?? 'No machine'}\nThe machine it runs on`,
+              `Machine: ${machine?.name ?? 'none'}`,
+            )}
+          {part(
+            'folder',
+            <>
+              <Glyph name="folder" size={14} />
+              <span className="hm-part-t">{chosenFolder ? sub.name : 'Choose a folder'}</span>
+            </>,
+            chosenFolder ? `${chosenFolder}\nThe folder it works in${otherMachine || !machine ? '' : `, on ${machine.name}`}` : 'Choose the folder it works in',
+            chosenFolder ? `Folder: ${chosenFolder}` : 'Choose a folder',
+          )}
+        </div>
         {!open && note && (
           <p className={`hm-hint hm-hint--${note.tone}`} role={note.tone === 'bad' ? 'alert' : 'status'}>
             {note.tone !== 'plain' && (

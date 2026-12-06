@@ -660,46 +660,53 @@
   align-items: center;
   gap: 2px;
   min-width: 0;
+  min-height: 32px;
 }
-.hm-chips {
+/* Who starts it and where, in one quiet line under the box. Nothing in it is ever cut off: its
+   words are made short to keep it on one row, and what is still too long goes on to a second */
+.hm-line {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
   min-width: 0;
+  padding: 8px 4px 0;
 }
-.hm-chip {
+.hm-part {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 9px;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
   border-radius: 8px;
   font-size: 13px;
-  line-height: 16px;
-  color: var(--fg);
-  white-space: nowrap;
-  min-width: 0;
-  transition: background 0.12s;
+  line-height: 18px;
+  color: var(--fg-2);
+  text-align: left;
+  transition:
+    background 0.12s,
+    color 0.12s;
 }
-.hm-chip > .glyph {
-  color: var(--fg-3);
-}
-.hm-chip > svg {
+.hm-part > svg {
   flex: none;
 }
-.hm-v {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.hm-part > .glyph {
+  color: var(--fg-3);
 }
-.hm-chip .hm-narrow {
-  display: none;
+.hm-part-t {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.hm-chip:hover {
+.hm-part:hover {
   background: var(--panel-2);
+  color: var(--fg);
 }
-.hm-chip:active,
-.hm-chip[aria-expanded="true"] {
+.hm-part:active,
+.hm-part[aria-expanded="true"] {
   background: var(--panel-3);
+  color: var(--fg);
 }
 .hm-start {
   display: inline-flex;
@@ -1514,18 +1521,13 @@ button.hm-about .hm-end {
     row-gap: 0;
   }
   .hm-composer textarea {
-    grid-column: 1;
     padding: 0 6px 8px;
   }
   .hm-start {
-    grid-column: 2;
-    grid-row: 1;
-    align-self: end;
     width: 36px;
     height: 36px;
     padding: 0;
     justify-content: center;
-    margin: 0 0 8px;
   }
   .hm-start span {
     display: none;
@@ -1534,37 +1536,22 @@ button.hm-about .hm-end {
     width: 18px;
     height: 18px;
   }
-  .hm-bar {
-    grid-column: 1 / -1;
-    gap: 0;
-    align-items: flex-start;
-  }
   .hm-attach {
     width: 36px;
     height: 36px;
     border-radius: 10px;
     margin-left: -2px;
   }
-  .hm-chips {
-    flex: 1;
-    gap: 0;
-    flex-wrap: wrap;
+  .hm-line {
+    padding: 6px 0 0;
+    gap: 0 2px;
   }
-  .hm-chip {
-    height: 36px;
-    padding: 0 8px;
+  .hm-part {
+    min-height: 36px;
+    padding: 6px 8px;
     font-size: 14px;
+    line-height: 20px;
     border-radius: 10px;
-    max-width: 100%;
-  }
-  .hm-composer.has-model .hm-chip[data-picker="app"] {
-    flex-basis: 100%;
-  }
-  .hm-chip .hm-wide {
-    display: none;
-  }
-  .hm-chip .hm-narrow {
-    display: inline;
   }
   .hm-hint {
     position: static;
