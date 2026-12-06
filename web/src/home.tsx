@@ -602,7 +602,7 @@ export function Frame({
             </a>
           )}
           <You display={display} onTour={onTour} onSignOut={onSignOut} />
-          <nav className="hm-nav" aria-label="It on a phone">
+          <nav className="hm-nav" aria-label="It">
             {[{ to: '/' as const, label: 'Home', icon: 'home' as const, phone: true }, ...LINKS]
               .filter((l) => l.phone)
               .map((l) => (
