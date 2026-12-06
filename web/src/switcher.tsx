@@ -7,7 +7,7 @@ import { useQuery } from 'convex/react'
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { AppMark, appName } from './appmark'
 import { Glyph, type GlyphName } from './glyphs'
-import { Context, RowStatus } from './home'
+import { Context, RowStatus, rowTip } from './home'
 import {
   awake,
   clock,
@@ -35,6 +35,8 @@ interface Item {
   marks: [number, number][]
   context: ReactNode
   right?: ReactNode
+  /** What the pointer resting on it says, where the row says it in a word or a dot alone. */
+  tip?: string
   run: () => void
 }
 interface Group {
@@ -103,6 +105,8 @@ export function Switcher({ owner, pages, onClose, startable }: { owner: boolean;
           marks: f.marks,
           context: <Context w={f.item.s.w} home={home} />,
           right: <RowStatus r={f.item.r} now={now} />,
+          // The same words the workspace's row in the sidebar says, so that a dot alone is said in words here too
+          tip: rowTip(f.item.s, now),
           run: go(`/w/${f.item.s.w.key}`),
         })),
       })
@@ -259,7 +263,9 @@ export function Switcher({ owner, pages, onClose, startable }: { owner: boolean;
           <input
             // biome-ignore lint/a11y/noAutofocus: opened by the person a moment ago, to type in
             autoFocus
-            placeholder={phone ? 'Search' : startable ? 'Go to a workspace, page, machine or screen' : `Find a ${NOUN.one}`}
+            placeholder={
+              phone ? 'Search' : startable ? (owner ? 'Go to a workspace, page, machine or screen' : `Go to a workspace or ${NOUN.one}`) : `Find a ${NOUN.one}`
+            }
             aria-label="Go to"
             role="combobox"
             aria-expanded="true"
@@ -314,6 +320,7 @@ export function Switcher({ owner, pages, onClose, startable }: { owner: boolean;
                     role="option"
                     tabIndex={-1}
                     aria-selected={at === active}
+                    title={it.tip}
                     onMouseMove={() => at !== active && setAt(at)}
                     onClick={() => it.run()}
                   >

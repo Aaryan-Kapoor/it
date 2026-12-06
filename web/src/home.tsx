@@ -73,8 +73,8 @@ export function Context({ w, home }: { w: Pick<WorkspaceRow, 'folder' | 'machine
   )
 }
 
-/** The words a row says when the pointer rests on it: how it runs, and its state in a sentence. */
-const rowTip = (s: Seen, now: number) =>
+/** The words a workspace's row says when the pointer rests on it, here and in the switcher: how it runs, and its state in a sentence. */
+export const rowTip = (s: Seen, now: number) =>
   `${appChoiceName(s.w.harness, s.w.via)} on ${s.w.machine.name ?? 'its machine'}, in ${s.w.folder}\n${stateSaid(s, now)}`
 
 // ---------- tips ----------

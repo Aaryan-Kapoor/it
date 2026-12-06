@@ -551,6 +551,18 @@ describe('the switcher', () => {
     expect(items[0]!.querySelector('.hm-row-st')!.textContent).toBe('Could not start25m')
     expect(items.map((i) => i.querySelector('.sw-t')!.textContent)).toContain('Deploy checklist')
     expect(items.map((i) => i.querySelector('.sw-c')!.textContent)).toContain('From Claude Code’s own window')
+    expect((host.querySelector('.sw-in input') as HTMLInputElement).placeholder).toBe('Go to a workspace, page, machine or screen')
+  })
+
+  test('a workspace at work, drawn as a dot alone, is said in the same words as its row in the sidebar', async () => {
+    await switcher()
+    const chair = [...host.querySelectorAll('.sw-i')].find((i) => i.textContent?.includes('A chair for the reading nook')) as HTMLElement
+    expect(chair.querySelector('[aria-label="Working"]')).not.toBeNull()
+    act(() => root.unmount())
+    host.remove()
+    await shown()
+    expect(chair.getAttribute('title')).toBe(row('A chair for the reading nook').getAttribute('data-tip'))
+    expect(chair.getAttribute('title')).toMatch(/^Claude Code on studio, in it\n/)
   })
 
   test('typing underlines what matched, offers to start an agent with the words, and hands them to the box without starting', async () => {
@@ -574,6 +586,8 @@ describe('the switcher', () => {
   test('a screen is offered its workspaces and pages, and nothing that manages or starts', async () => {
     await switcher(false)
     expect([...host.querySelectorAll('.sw-g')].map((g) => g.textContent)).toEqual(['Workspaces5 of 6', 'Pages'])
+    // It promises only what it lists
+    expect((host.querySelector('.sw-in input') as HTMLInputElement).placeholder).toBe('Go to a workspace or page')
     await typeIn(host.querySelector('.sw-in input') as HTMLInputElement, 'zzz')
     expect(host.querySelector('.sw-none')!.textContent).toBe('Nothing matches “zzz”.')
   })
