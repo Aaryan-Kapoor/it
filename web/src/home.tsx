@@ -163,6 +163,8 @@ interface MenuAt {
   y: number
   right?: boolean
   up?: boolean
+  /** How wide it is at least, to be as wide as what opened it. */
+  width?: number
 }
 
 /** A small menu by the button that opened it, or at the pointer: the arrows move in it, Escape closes it and gives the keyboard back. */
@@ -171,6 +173,7 @@ function Menu({ at, items, foot, onClose }: { at: MenuAt; items: MenuItem[]; foo
   useEffect(() => {
     const m = box.current
     if (!m) return
+    if (at.width) m.style.minWidth = `${at.width}px`
     const w = m.offsetWidth
     const h = m.offsetHeight
     m.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, at.right ? at.x - w : at.x))}px`
@@ -412,7 +415,7 @@ function You({ display, onTour, onSignOut }: { display: FrameDisplay | null; onT
         onClick={(e) => {
           if (at) return setAt(null)
           const r = e.currentTarget.getBoundingClientRect()
-          setAt({ x: r.left, y: r.top - 6, up: true })
+          setAt({ x: r.left, y: r.top - 6, up: true, width: r.width })
         }}
       >
         <span className="hm-you-ic">
