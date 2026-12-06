@@ -414,7 +414,7 @@ try {
   )
   check(
     'and the person is told where the terms are, and what to run next',
-    /It License, which is in .*LICENSE\.md/.test(one.said) && /setup/.test(one.said),
+    /Sustainable Use License, which is in .*LICENSE\.md/.test(one.said) && /setup/.test(one.said),
     one.said,
   )
   check(
@@ -1812,7 +1812,9 @@ try {
       writeFileSync(path.join(folder, 'backend', 'db.sqlite3'), 'pages')
       return folder
     }
-    const older = earlier('an-earlier-release', readFileSync(path.join(built, 'LICENSE.md')))
+    // A release from before there was a record carried the It License 1.1, which the Codex
+    // plugin folder still holds word for word, and never the license releases carry now.
+    const older = earlier('an-earlier-release', readFileSync(path.join(root, 'addons/codex/plugins/it-bridge/LICENSE.md')))
     const overOlder = await install('an-earlier-release')
     check(
       'a folder that an earlier release made before there was an installation record is installed over, and what It kept there stays',
