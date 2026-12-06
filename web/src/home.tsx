@@ -1,9 +1,9 @@
-// The home, in the owner's browser: a sidebar that holds the one list of every workspace, and a
-// stage that holds a question and the start box in a lot of room. Nothing is answered here: a
-// workspace that needs the person says so in its row, and is answered in the workspace. The
-// sidebar's top has notifications and a menu, and its foot the one line about an agent app in
-// trouble and the pages the home leads to. On a phone the list is the page, under the box, and
-// those pages are a bar under the thumb.
+// The owner's frame: a sidebar that stays where it is on the home and on every view it leads to,
+// and the view beside it. The sidebar holds every way to go somewhere, the one list of every
+// workspace, the bell, and at its foot this display, with what is this browser's. The home's own
+// view is a question and the start box in a lot of room. Nothing is answered here: a workspace
+// that needs the person says so in its row, and is answered in the workspace. On a phone the view
+// is the page, the home's list is under its box, and the ways to go are a bar under the thumb.
 import { newer, TAKES } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -11,10 +11,11 @@ import { version } from '../package.json'
 import { AppMark, appChoiceName } from './appmark'
 import { Glyph, type GlyphName } from './glyphs'
 import { clock, contextOf, type MachineRow, ordered, type RowState, type Seen, seeAll, stateSaid, troubleOf, type WorkspaceRow, whenAgo } from './home-data'
-import { api, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
+import { api, navigate, refusal, renaming, serverNow, useBackendTakes, useNow, useStored } from './lib'
 import { Bell, say } from './notifications'
+import { pushSupport, turnOnPush } from './push'
 import { useSession } from './session'
-import { isPhone, StartBox, type StartBoxApi, usePhone } from './startbox'
+import { focusBox, isPhone, StartBox, type StartBoxApi } from './startbox'
 import { backSaid, pinnedSaid, sayArchived } from './workspace-data'
 import './home.css'
 
@@ -72,8 +73,8 @@ export function Context({ w, home }: { w: Pick<WorkspaceRow, 'folder' | 'machine
   )
 }
 
-/** The words a row says when the pointer rests on it: how it runs, and its state in a sentence. */
-const rowTip = (s: Seen, now: number) =>
+/** The words a workspace's row says when the pointer rests on it, here and in the switcher: how it runs, and its state in a sentence. */
+export const rowTip = (s: Seen, now: number) =>
   `${appChoiceName(s.w.harness, s.w.via)} on ${s.w.machine.name ?? 'its machine'}, in ${s.w.folder}\n${stateSaid(s, now)}`
 
 // ---------- tips ----------
@@ -151,19 +152,32 @@ interface MenuItem {
   icon?: GlyphName
   label: ReactNode
   keys?: string
+  /** What the pointer resting on it says, where its label does not say it all. */
+  tip?: string
   run: () => void
 }
 
-/** A small menu under the button that opened it, or at the pointer: the arrows move in it, Escape closes it and gives the keyboard back. */
-function Menu({ at, items, foot, onClose }: { at: { x: number; y: number; right?: boolean }; items: MenuItem[]; foot?: ReactNode; onClose: () => void }) {
+/** Where a menu opens: under the button that opened it, or over it (`up`), or at the pointer. */
+interface MenuAt {
+  x: number
+  y: number
+  right?: boolean
+  up?: boolean
+  /** How wide it is at least, to be as wide as what opened it. */
+  width?: number
+}
+
+/** A small menu by the button that opened it, or at the pointer: the arrows move in it, Escape closes it and gives the keyboard back. */
+function Menu({ at, items, foot, onClose }: { at: MenuAt; items: MenuItem[]; foot?: ReactNode; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const m = box.current
     if (!m) return
+    if (at.width) m.style.minWidth = `${at.width}px`
     const w = m.offsetWidth
     const h = m.offsetHeight
     m.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, at.right ? at.x - w : at.x))}px`
-    m.style.top = `${Math.max(8, Math.min(innerHeight - h - 8, at.y))}px`
+    m.style.top = `${Math.max(8, at.up ? at.y - h : Math.min(innerHeight - h - 8, at.y))}px`
     m.querySelector<HTMLElement>('.hm-mi')?.focus({ preventScroll: true })
     const away = (e: MouseEvent) => !m.contains(e.target as Node) && onClose()
     document.addEventListener('mousedown', away)
@@ -189,6 +203,7 @@ function Menu({ at, items, foot, onClose }: { at: { x: number; y: number; right?
           type="button"
           role="menuitem"
           className="hm-mi"
+          title={it.tip}
           onClick={() => {
             onClose()
             it.run()
@@ -204,78 +219,424 @@ function Menu({ at, items, foot, onClose }: { at: { x: number; y: number; right?
   )
 }
 
-/** The menu at the top of the sidebar: settings, pairing a screen, the tour, signing out, and which It this is. */
-function MoreMenu({ onTour, onSignOut }: { onTour: () => void; onSignOut: () => void }) {
+/** Whether the connection to It is up now. */
+function useLive(): boolean {
   const convex = useConvex()
-  const { service } = useSession()
-  const [at, setAt] = useState<{ x: number; y: number; right?: boolean } | null>(null)
-  const phone = usePhone()
-  const live = useSyncExternalStore(
+  return useSyncExternalStore(
     useCallback((fn: () => void) => convex.subscribeToConnectionState(fn), [convex]),
     () => convex.connectionState().isWebSocketConnected,
   )
-  const updated = newer(service?.version, version) ? (service?.version as string) : null
+}
+
+/** The newer It that is running, where this tab still has the site of an older one, or nothing. */
+function useUpdated(): string | null {
+  const { service } = useSession()
+  return newer(service?.version, version) ? (service?.version as string) : null
+}
+
+/** This display, as the sidebar is told of it. */
+export interface FrameDisplay {
+  id: string
+  name: string
+  named: boolean
+  push: boolean
+}
+
+/** Whether notifications can be offered in this browser, where they are off: never where the browser cannot have them or was told to refuse them. */
+function pushOffered(display: FrameDisplay | null): boolean {
+  if (!display || display.push) return false
+  try {
+    const support = pushSupport()
+    return support !== 'unsupported' && support !== 'denied'
+  } catch {
+    return false
+  }
+}
+
+/** Which It this is, and whether it can be reached, said at the foot of a menu: or, where It was updated under this tab, that, with Reload. */
+function About() {
+  const live = useLive()
+  const updated = useUpdated()
+  return updated ? (
+    <button type="button" role="menuitem" className="hm-mi hm-about" onClick={() => location.reload()}>
+      It {updated} is running. This tab has It {version}.<span className="hm-end">Reload</span>
+    </button>
+  ) : (
+    <div className="hm-about">
+      It {version}
+      <span className={`hm-st ${live ? 'hm-st-live' : 'hm-st-off'}`}>
+        {live && <i />}
+        {live ? 'Live' : 'Offline'}
+      </span>
+    </div>
+  )
+}
+
+/**
+ * What the sidebar's menus offer for this browser and the person: naming this display, turning on
+ * notifications here, pairing a screen, the tour, and signing out. A phone, which has no sidebar
+ * beside the page, is offered Settings in it as well.
+ */
+function useYouItems({
+  display,
+  phone,
+  onName,
+  onTour,
+  onSignOut,
+}: {
+  display: FrameDisplay | null
+  phone: boolean
+  onName: () => void
+  onTour: () => void
+  onSignOut: () => void
+}): () => MenuItem[] {
+  const convex = useConvex()
+  const [, setPushAsked] = useStored('it.pushAsked')
+  return () => [
+    ...(phone ? [{ icon: 'sliders' as const, label: 'Settings', run: () => navigate('/settings') }] : []),
+    ...(display
+      ? [
+          {
+            icon: 'pencil' as const,
+            label: display.named ? 'Rename this display' : 'Name this display',
+            tip: 'Agents send pages to a display by its name',
+            run: onName,
+          },
+        ]
+      : []),
+    ...(pushOffered(display)
+      ? [
+          {
+            icon: 'bell' as const,
+            label: 'Turn on notifications',
+            tip: 'Get a notification here when the site is closed',
+            run: () =>
+              void turnOnPush(convex).then((result) => {
+                if (result === 'on') setPushAsked('yes')
+                else say(result, 'error')
+              }),
+          },
+        ]
+      : []),
+    { icon: 'pair', label: 'Pair a screen', run: () => navigate('/displays') },
+    { icon: 'guide', label: 'Take the tour', run: onTour },
+    { icon: 'out', label: 'Sign out', run: onSignOut },
+  ]
+}
+
+/** This display's name, changed in the sidebar's foot: Enter or Save keeps it, Escape leaves it as it was. */
+function NameDisplay({ display, onDone }: { display: FrameDisplay; onDone: () => void }) {
+  const rename = useMutation(api.displays.rename)
+  const [name, setName] = useState(display.named ? display.name : '')
+  const [error, setError] = useState('')
+  const save = async () => {
+    try {
+      await renaming(rename({ displayId: display.id as never, name }), name)
+      onDone()
+    } catch (err) {
+      setError(refusal(err).message)
+    }
+  }
+  return (
+    <form
+      className="hm-name"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void save()
+      }}
+    >
+      <label className="hm-name-row">
+        <Glyph name="display" size={16} className="hm-name-ic" />
+        <input
+          // biome-ignore lint/a11y/noAutofocus: opened by the person a moment ago
+          autoFocus
+          aria-label="Name for this display"
+          placeholder="Kitchen TV"
+          maxLength={60}
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value)
+            setError('')
+          }}
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape') return
+            e.preventDefault()
+            e.stopPropagation()
+            onDone()
+          }}
+        />
+        <button type="submit" className="hm-name-save" disabled={!name.trim()}>
+          Save
+        </button>
+      </label>
+      {error ? (
+        <p className="hm-name-note hm-name-bad" role="alert">
+          {error}
+        </p>
+      ) : (
+        <p className="hm-name-note">Agents send pages to a display by its name.</p>
+      )}
+    </form>
+  )
+}
+
+/**
+ * The sidebar's foot, on a laptop: this display, by its name, with which It this is and whether it
+ * can be reached under it. It opens the menu of what is this browser's and the person's.
+ */
+function You({ display, onTour, onSignOut }: { display: FrameDisplay | null; onTour: () => void; onSignOut: () => void }) {
+  const live = useLive()
+  const updated = useUpdated()
+  const [at, setAt] = useState<MenuAt | null>(null)
+  const [naming, setNaming] = useState(false)
   const close = useCallback(() => setAt(null), [])
+  const items = useYouItems({ display, phone: false, onName: () => setNaming(true), onTour, onSignOut })
+  if (naming && display)
+    return (
+      <NameDisplay
+        display={display}
+        onDone={() => {
+          setNaming(false)
+          requestAnimationFrame(() => document.querySelector<HTMLElement>('.hm-you')?.focus())
+        }}
+      />
+    )
+  const asks = display !== null && !display.named
   return (
     <>
       <button
         type="button"
-        className="hm-ib"
-        aria-label="More"
+        className="hm-you"
+        aria-label={`This display, ${display?.name ?? 'not known yet'}`}
         aria-haspopup="menu"
         aria-expanded={at !== null}
-        data-tip="Settings and more"
+        data-tip={asks ? 'Name this display, so that agents can send pages to it' : 'This display, notifications, the tour and signing out'}
+        data-side="right"
         onClick={(e) => {
           if (at) return setAt(null)
           const r = e.currentTarget.getBoundingClientRect()
-          setAt(phone ? { x: r.right, y: r.bottom + 6, right: true } : { x: r.left, y: r.bottom + 6 })
+          setAt({ x: r.left, y: r.top - 6, up: true, width: r.width })
+        }}
+      >
+        <span className="hm-you-ic">
+          <Glyph name="display" size={16} />
+          {(asks || updated) && <i className="hm-flag" aria-hidden="true" />}
+        </span>
+        <span className="hm-you-t">
+          <span className="hm-you-name">{display?.name ?? 'This display'}</span>
+          <span className="hm-you-it">
+            <i className={live ? 'is-live' : undefined} aria-hidden="true" />
+            {updated ? `It ${updated} is running` : `It ${version} · ${live ? 'Live' : 'Offline'}`}
+          </span>
+        </span>
+        <Glyph name="more" size={15} className="hm-you-more" />
+      </button>
+      {at && <Menu at={at} onClose={close} items={items()} foot={<About />} />}
+    </>
+  )
+}
+
+/** The menu at the top of a phone's page, which has no sidebar foot: the same as that foot's, with Settings. */
+function PhoneMenu({ display, onTour, onSignOut }: { display: FrameDisplay | null; onTour: () => void; onSignOut: () => void }) {
+  const [at, setAt] = useState<MenuAt | null>(null)
+  const [naming, setNaming] = useState(false)
+  const updated = useUpdated()
+  const close = useCallback(() => setAt(null), [])
+  const items = useYouItems({ display, phone: true, onName: () => setNaming(true), onTour, onSignOut })
+  return (
+    <>
+      <button
+        type="button"
+        className="hm-ib hm-only-phone"
+        aria-label="More"
+        aria-haspopup="menu"
+        aria-expanded={at !== null}
+        onClick={(e) => {
+          if (at) return setAt(null)
+          const r = e.currentTarget.getBoundingClientRect()
+          setAt({ x: r.right, y: r.bottom + 6, right: true })
         }}
       >
         <Glyph name="more" size={17} />
-        {updated && <i className="hm-flag" aria-hidden="true" />}
+        {(updated || (display !== null && !display.named)) && <i className="hm-flag" aria-hidden="true" />}
       </button>
-      {at && (
-        <Menu
-          at={at}
-          onClose={close}
-          items={[
-            { icon: 'sliders', label: 'Settings', run: () => navigate('/settings') },
-            { icon: 'pair', label: 'Pair a screen', run: () => navigate('/displays') },
-            { icon: 'guide', label: 'Take the tour', run: onTour },
-            { icon: 'out', label: 'Sign out', run: onSignOut },
-          ]}
-          foot={
-            <>
-              <hr />
-              {updated ? (
-                <button type="button" role="menuitem" className="hm-mi hm-about" onClick={() => location.reload()}>
-                  It {updated} is running. This tab has It {version}.<span className="hm-end">Reload</span>
-                </button>
-              ) : (
-                <div className="hm-about">
-                  It {version}
-                  <span className={`hm-st ${live ? 'hm-st-live' : 'hm-st-off'}`}>
-                    {live && <i />}
-                    {live ? 'Live' : 'Offline'}
-                  </span>
-                </div>
-              )}
-            </>
-          }
-        />
+      {at && <Menu at={at} onClose={close} items={items()} foot={<About />} />}
+      {naming && display && (
+        <div className="hm-name-sheet">
+          <NameDisplay display={display} onDone={() => setNaming(false)} />
+        </div>
       )}
     </>
   )
 }
 
-// ---------- the home ----------
+// ---------- the frame ----------
 
-/** The home in the owner's browser. */
-export function Home({ onFind, onTour, onSignOut }: { onFind: () => void; onTour: () => void; onSignOut: () => void }) {
+/** The owner's views that the sidebar leads to, each drawn beside it. */
+export const FRAMED = ['/', '/pages', '/machines', '/displays', '/settings'] as const
+export type Framed = (typeof FRAMED)[number]
+export const isFramed = (path: string): path is Framed => (FRAMED as readonly string[]).includes(path)
+
+/** Where the sidebar leads, in its order: each with its picture, and whether a phone has it in the bar under the thumb. */
+const LINKS: readonly { to: Framed; label: string; icon: GlyphName; phone: boolean }[] = [
+  { to: '/pages', label: 'Pages', icon: 'grid', phone: true },
+  { to: '/machines', label: 'Machines', icon: 'laptop', phone: true },
+  { to: '/displays', label: 'Displays', icon: 'display', phone: true },
+  { to: '/settings', label: 'Settings', icon: 'sliders', phone: false },
+]
+
+/**
+ * The owner's frame: the sidebar, which stays where it is on the home and on each view it leads to,
+ * and that view beside it. The sidebar holds every way to go somewhere (a new workspace, the
+ * switcher, the pages, machines, displays and settings), the list of workspaces, the bell, and at
+ * its foot this display with what is this browser's. On a phone the view is the page, under a bar
+ * with the bell and the menu, and the ways to go are a bar under the thumb.
+ */
+export function Frame({
+  at,
+  count,
+  display,
+  notices,
+  onFind,
+  onTour,
+  onSignOut,
+  children,
+}: {
+  at: Framed
+  /** How many pages there are, said beside Pages once it is known. */
+  count: number | undefined
+  display: FrameDisplay | null
+  /** What is said over the view, such as a sign-in that is still owed, drawn above it in its own column. */
+  notices?: ReactNode
+  onFind: () => void
+  onTour: () => void
+  onSignOut: () => void
+  /** The view, for every place but the home, which the frame draws itself. */
+  children?: ReactNode
+}) {
   const list = useQuery(api.workspaces.list, {}) as WorkspaceRow[] | undefined
   const machines = useQuery(api.machines.list, {}) as MachineRow[] | undefined
   const now = useNow(5_000)
   const tips = useTips()
+  const trouble = machines ? troubleOf(machines, now) : null
+  const home = machines?.find((m) => m.runsIt)?.id ?? null
+  const go = (to: Framed) => {
+    if (to === '/' && at === '/') {
+      document.querySelector('.hm')?.scrollTo?.({ top: 0 })
+      focusBox()
+    } else navigate(to)
+  }
+  const link = (to: Framed, label: string, icon: GlyphName, extra?: ReactNode) => (
+    <a
+      key={to}
+      href={to}
+      aria-current={at === to ? 'page' : undefined}
+      onClick={(e) => {
+        e.preventDefault()
+        go(to)
+      }}
+    >
+      <Glyph name={icon} size={16} className="hm-way-ic" />
+      <span className="hm-way-t">{label}</span>
+      {extra}
+    </a>
+  )
+  return (
+    <div className="hm" data-at={at === '/' ? 'home' : at.slice(1)}>
+      <aside className="hm-side">
+        <header className="hm-top">
+          <a
+            className="hm-logo"
+            href="/"
+            aria-label="It, home"
+            onClick={(e) => {
+              e.preventDefault()
+              go('/')
+            }}
+          >
+            <Wordmark />
+          </a>
+          <span className="hm-grow" />
+          <button type="button" className="hm-ib hm-only-phone" aria-label="Search" onClick={onFind}>
+            <Glyph name="search" size={20} />
+          </button>
+          <Bell side />
+          <PhoneMenu display={display} onTour={onTour} onSignOut={onSignOut} />
+        </header>
+        <nav className="hm-ways" aria-label="It">
+          {link('/', 'New workspace', 'plus')}
+          <button type="button" className="hm-search" onClick={onFind} data-tip="Go to any workspace, page, machine or screen" data-side="right">
+            <Glyph name="search" size={16} className="hm-way-ic" />
+            <span className="hm-way-t">Go to</span>
+            <kbd>{FIND_KEY}</kbd>
+          </button>
+          {LINKS.map((l) =>
+            link(
+              l.to,
+              l.label,
+              l.icon,
+              l.to === '/pages' && count !== undefined ? (
+                <span className="hm-way-n">{count}</span>
+              ) : l.to === '/machines' && trouble ? (
+                <i className="hm-flag" role="img" aria-label="needs a look" />
+              ) : undefined,
+            ),
+          )}
+        </nav>
+        {list ? <Workspaces list={list} now={now} home={home} /> : <div className="hm-list" />}
+        <footer className="hm-foot">
+          {trouble && (
+            <a
+              className="hm-trouble"
+              href="/machines"
+              data-tip={trouble.tip}
+              data-side="right"
+              onClick={(e) => {
+                e.preventDefault()
+                navigate('/machines')
+              }}
+            >
+              <Glyph name="alert" size={15} className="hm-warn" />
+              <span>{trouble.line}</span>
+              <Glyph name="right" size={13} className="hm-go" />
+            </a>
+          )}
+          <You display={display} onTour={onTour} onSignOut={onSignOut} />
+          <nav className="hm-nav" aria-label="It">
+            {[{ to: '/' as const, label: 'Home', icon: 'home' as const, phone: true }, ...LINKS]
+              .filter((l) => l.phone)
+              .map((l) => (
+                <a
+                  key={l.to}
+                  href={l.to}
+                  aria-current={at === l.to ? 'page' : undefined}
+                  onClick={(e) => {
+                    e.preventDefault()
+                    if (l.to === '/' && at === '/') document.querySelector('.hm')?.scrollTo?.({ top: 0 })
+                    else navigate(l.to)
+                  }}
+                >
+                  <Glyph name={l.icon} size={15} className="hm-nav-ic" />
+                  {l.label}
+                  {l.to === '/machines' && trouble && <i className="hm-flag" role="img" aria-label="needs a look" />}
+                </a>
+              ))}
+          </nav>
+        </footer>
+      </aside>
+      <div className="hm-main">
+        {notices}
+        {at === '/' ? <HomeStage list={list} machines={machines} now={now} /> : <div className="hm-site">{children}</div>}
+      </div>
+      {tips}
+    </div>
+  )
+}
+
+// ---------- the home ----------
+
+/** The home's stage: a question, and the start box in a lot of room. */
+function HomeStage({ list, machines, now }: { list: WorkspaceRow[] | undefined; machines: MachineRow[] | undefined; now: number }) {
   const box = useRef<StartBoxApi>(null)
   // The slash puts the keyboard in the box from anywhere on the home but a field
   useEffect(() => {
@@ -294,93 +655,34 @@ export function Home({ onFind, onTour, onSignOut }: { onFind: () => void; onTour
   useEffect(() => {
     if (ready && !isPhone()) box.current?.focus()
   }, [ready])
-  if (list === undefined || machines === undefined) return <main className="hm hm--loading" role="status" />
-  const trouble = troubleOf(machines, now)
-  const home = machines.find((m) => m.runsIt)?.id ?? null
+  if (list === undefined || machines === undefined) return <main className="hm-stage hm--loading" role="status" />
   return (
-    <div className="hm">
-      <aside className="hm-side">
-        <header className="hm-top">
-          <a
-            className="hm-logo"
-            href="/"
-            aria-label="It, home"
-            onClick={(e) => {
-              e.preventDefault()
-              box.current?.focus()
-            }}
-          >
-            <Wordmark />
-          </a>
-          <span className="hm-grow" />
-          <button type="button" className="hm-ib hm-only-phone" aria-label="Search" onClick={onFind}>
-            <Glyph name="search" size={20} />
-          </button>
-          <Bell side />
-          <MoreMenu onTour={onTour} onSignOut={onSignOut} />
-        </header>
-        <button type="button" className="hm-search" onClick={onFind} data-tip="Go to any workspace, page, machine or screen" data-side="right">
-          <Glyph name="search" size={15} />
-          <span>Search</span>
-          <kbd>{FIND_KEY}</kbd>
-        </button>
-        <Workspaces list={list} now={now} home={home} />
-        <footer className="hm-foot">
-          {trouble && (
-            <a
-              className="hm-trouble"
-              href="/machines"
-              data-tip={trouble.tip}
-              data-side="right"
-              onClick={(e) => {
-                e.preventDefault()
-                navigate('/machines')
-              }}
-            >
-              <Glyph name="alert" size={15} className="hm-warn" />
-              <span>{trouble.line}</span>
-              <Glyph name="right" size={13} className="hm-go" />
-            </a>
-          )}
-          <nav className="hm-nav" aria-label="It">
-            {(
-              [
-                ['/', 'Home', 'home', true],
-                ['/pages', 'Pages', 'grid', false],
-                ['/machines', 'Machines', 'laptop', false],
-                ['/displays', 'Displays', 'display', false],
-              ] as const
-            ).map(([to, label, icon, phoneOnly]) => (
-              <a
-                key={to}
-                href={to}
-                data-phone={phoneOnly ? '' : undefined}
-                aria-current={to === '/' ? 'page' : undefined}
-                onClick={(e) => {
-                  e.preventDefault()
-                  if (to === '/') document.querySelector('.hm')?.scrollTo?.({ top: 0 })
-                  else navigate(to)
-                }}
-              >
-                <Glyph name={icon} size={15} className="hm-nav-ic" />
-                {label}
-                {to === '/machines' && trouble && <i className="hm-flag" role="img" aria-label="needs a look" />}
-              </a>
-            ))}
-          </nav>
-        </footer>
-      </aside>
-      <main className="hm-stage">
-        <section className="hm-home">
-          <div className="hm-col">
-            <h1 id="hm-ask">What should an agent make?</h1>
-            <StartBox machines={machines} now={now} first={list.length === 0} api={box} />
-          </div>
-        </section>
-      </main>
-      {tips}
-    </div>
+    <main className="hm-stage">
+      <section className="hm-home">
+        <div className="hm-col">
+          <h1 id="hm-ask">What should an agent make?</h1>
+          <StartBox machines={machines} now={now} first={list.length === 0} api={box} />
+        </div>
+      </section>
+    </main>
   )
+}
+
+/** The home in the owner's browser: the frame, at the home. */
+export function Home({
+  count,
+  display = null,
+  onFind,
+  onTour,
+  onSignOut,
+}: {
+  count?: number
+  display?: FrameDisplay | null
+  onFind: () => void
+  onTour: () => void
+  onSignOut: () => void
+}) {
+  return <Frame at="/" count={count} display={display} onFind={onFind} onTour={onTour} onSignOut={onSignOut} />
 }
 
 /** It's name, as the site draws it, with the green dot. */

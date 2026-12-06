@@ -1,10 +1,14 @@
 // The start box in a stand-in browser with a stand-in backend: Enter starts with the choices as
 // they stand and goes to the workspace at once, Shift and Enter is a new line, Tab takes the
-// example, the one picker is worked with the keyboard and never takes what cannot be started, a
-// model and an effort are offered only where the machine offers them and are remembered for each
-// app, a mode only for the apps It gives one, a refusal is said under the box, files go with a
-// start in the backend's five steps under one start id, a file that cannot go is said at once, and
-// the box opens filled in from a failed start.
+// example, the box holds only what is typed, the attach button and Start, and the choices are one
+// line under it that is never cut off, the one picker is worked with the keyboard and never takes
+// what cannot be started, a model and an effort are offered only where the machine offers them and
+// are remembered for each app, a mode only for the apps It gives one, a refusal is said under the
+// box, files go with a start in the backend's five steps under one start id, a file that cannot go
+// is said at once, and the box opens filled in from a failed start.
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { getFunctionName } from 'convex/server'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -172,19 +176,132 @@ describe('the start box', () => {
     expect(area().value).toBe('Make me a dashboard for this project that I can leave open')
   })
 
-  test('the chips say the app with its mode, the machine and the folder, and the app chip names a model and effort only once chosen', async () => {
+  test('the box holds only what is typed, the attach button and Start, and the choices are one line under it', async () => {
     await shown()
-    expect(chip('app').textContent).toBe('Claude Code Auto')
-    expect(chip('machine').textContent).toBe('studio')
-    expect(chip('folder').textContent).toContain('~/code/it-site')
+    const box = host.querySelector('.hm-composer') as HTMLElement
+    expect([...box.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Attach files or pictures', 'Start'])
+    expect(box.querySelector('[data-picker]')).toBeNull()
+    const line = host.querySelector('.hm-line') as HTMLElement
+    expect(line.previousElementSibling).toBe(box)
+    expect([...line.querySelectorAll('[data-picker]')].map((p) => p.getAttribute('data-picker'))).toEqual(['app', 'mode', 'folder'])
+  })
+
+  test('the line says the app with its model and effort, the mode by itself, and the folder by its name, with the whole path to the pointer', async () => {
+    await shown()
+    expect(chip('app').textContent).toBe('Claude Code')
+    expect(chip('mode').textContent).toBe('Auto')
+    expect(chip('mode').getAttribute('aria-label')).toBe('Mode: Auto')
+    // One machine can start an agent, so the machine is not said
+    expect(chip('machine')).toBeNull()
+    expect(chip('folder').textContent).toBe('it-site')
+    expect(chip('folder').getAttribute('data-tip')).toContain('~/code/it-site')
+    expect(chip('folder').getAttribute('aria-label')).toBe('Folder: ~/code/it-site')
     localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'opus' }, effort: { 'claude-code': 'high' } }))
     act(() => root.unmount())
     host.remove()
     await shown()
-    expect(chip('app').textContent).toBe('Claude Code Opus 5.5 · High · Auto')
+    expect(chip('app').textContent).toBe('Claude Code · Opus 5.5 · High')
+    expect(chip('app').getAttribute('aria-label')).toBe('Agent app: Claude Code · Claude Opus 5.5 · High effort')
+    expect(chip('mode').textContent).toBe('Auto')
   })
 
-  test('the first chip opens who starts it, and the arrows move as the eye does: down a column, across the columns, and down into the mode', async () => {
+  test('each part of the line opens the picker where it is chosen: the app and the mode who starts it, the folder and the machine where', async () => {
+    const tower = { ...machine, id: 'm2', name: 'tower', runsIt: false, system: 'linux' }
+    await shown([machine, tower])
+    await act(async () => chip('mode').click())
+    expect(picker()!.dataset.pane).toBe('agent')
+    expect(picker()!.querySelector('.is-active')!.id).toMatch(/^hm-opt-mode-/)
+    expect(chip('mode').getAttribute('aria-expanded')).toBe('true')
+    expect(chip('app').getAttribute('aria-expanded')).toBe('false')
+    await act(async () => chip('machine').click())
+    expect(picker()!.dataset.pane).toBe('where')
+    expect(picker()!.querySelector('.is-active')!.id).toMatch(/^hm-opt-machine-/)
+    expect(chip('machine').getAttribute('aria-expanded')).toBe('true')
+    // Pressed again, the part that opened it closes it
+    await act(async () => chip('machine').click())
+    expect(picker()).toBeNull()
+  })
+
+  test('a long machine name and a long folder are said whole, the words are made short before the line goes to a second row, and nothing in it is ever cut off', async () => {
+    const zephyrus = {
+      ...machine,
+      id: 'm1',
+      name: 'cbak-zephyrus-g16',
+      starts: [...machine.starts, 't3:claude-code'],
+      folders: [{ path: '/home/cbak/programming/it-start', name: 'it-start', at: NOW }],
+      startModels: { ...machine.startModels, 't3:claude-code': machine.startModels['claude-code'] },
+    }
+    const studio = { ...machine, id: 'm2', name: 'studio', runsIt: false }
+    localStorage.setItem(
+      'it.start.choices',
+      JSON.stringify({
+        machine: 'm1',
+        app: { m1: 't3:claude-code' },
+        model: { 't3:claude-code': 'opus' },
+        effort: { 't3:claude-code': 'high' },
+        mode: { 'claude-code': 'bypassPermissions' },
+      }),
+    )
+    // A stand-in for the browser's layout: each part is as wide as its words, and a part that no longer fits in the room goes to the next row
+    let room = 1000
+    const top = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetTop')!
+    Object.defineProperty(HTMLElement.prototype, 'offsetTop', {
+      configurable: true,
+      get(this: HTMLElement) {
+        if (!this.classList.contains('hm-part')) return 0
+        const parts = [...(this.parentElement?.children ?? [])]
+        const before = parts.slice(0, parts.indexOf(this) + 1).reduce((n, p) => n + (p.textContent?.length ?? 0) + 4, 0)
+        return before > room ? 30 : 0
+      },
+    })
+    try {
+      await shown([zephyrus, studio])
+      expect(chip('app').textContent).toBe('Claude Code in T3 Code · Opus 5.5 · High')
+      expect(chip('mode').textContent).toBe('Bypass Permissions')
+      expect(chip('machine').textContent).toBe('cbak-zephyrus-g16')
+      expect(chip('folder').textContent).toBe('it-start')
+      expect(chip('folder').getAttribute('data-tip')!.split('\n')[0]).toBe('/home/cbak/programming/it-start')
+      act(() => root.unmount())
+      host.remove()
+      // Too little room for the whole words: the mode is made short first, and then the app's name
+      room = 90
+      await shown([zephyrus, studio])
+      expect(chip('mode').textContent).toBe('Bypass')
+      expect(chip('app').textContent).toBe('Claude Code in T3 Code · Opus 5.5 · High')
+      act(() => root.unmount())
+      host.remove()
+      room = 80
+      await shown([zephyrus, studio])
+      expect(chip('mode').textContent).toBe('Bypass')
+      expect(chip('app').textContent).toBe('Claude Code · Opus 5.5 · High')
+      // The machine and the folder are never made shorter
+      expect(chip('machine').textContent).toBe('cbak-zephyrus-g16')
+      expect(chip('folder').textContent).toBe('it-start')
+      expect(chip('mode').getAttribute('aria-label')).toBe('Mode: Bypass Permissions')
+      expect(chip('app').getAttribute('aria-label')).toBe('Agent app: Claude Code in T3 Code · Claude Opus 5.5 · High effort')
+      act(() => root.unmount())
+      host.remove()
+      // Where nothing makes it one row, it goes to a second row in its whole words, since making them short would gain nothing
+      room = 60
+      await shown([zephyrus, studio])
+      expect(chip('mode').textContent).toBe('Bypass Permissions')
+      expect(chip('app').textContent).toBe('Claude Code in T3 Code · Opus 5.5 · High')
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'offsetTop', top)
+    }
+  })
+
+  test('the line’s stylesheet lets it go to a second row and cuts none of its words', () => {
+    const sheet = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'home.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    const rules = [...sheet.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel]) => /\.hm-(line|part)/.test(sel!))
+    expect(rules.length).toBeGreaterThan(0)
+    for (const [, sel, body] of rules) {
+      expect(body, sel).not.toMatch(/text-overflow|overflow:\s*hidden|white-space:\s*nowrap|-webkit-line-clamp/)
+    }
+    expect(rules.find(([, sel]) => sel!.trim() === '.hm-line')![2]).toMatch(/flex-wrap:\s*wrap/)
+  })
+
+  test('the app opens who starts it, and the arrows move as the eye does: down a column, across the columns, and down into the mode', async () => {
     await shown()
     await act(async () => chip('app').click())
     expect(picker()!.dataset.pane).toBe('agent')
@@ -204,7 +321,7 @@ describe('the start box', () => {
     expect(box.querySelector('.is-active')!.id).toMatch(/^hm-opt-mode-/)
     await key(box, 'ArrowRight')
     await key(box, 'Enter')
-    expect(chip('app').textContent).toContain('Accept edits')
+    expect(chip('mode').textContent).toBe('Accept edits')
     // Tab crosses to where it runs, and Escape closes and gives the keyboard back to the box
     await key(box, 'Tab')
     expect(picker()!.dataset.pane).toBe('where')
@@ -222,13 +339,15 @@ describe('the start box', () => {
     expect(picker()!.querySelector('.hm-pk-note')!.textContent).toBe('Default is whatever Claude Code is set to use on studio.')
     await act(async () => option('model', 'Sonnet').click())
     await act(async () => option('effort', 'Max').click())
-    expect(chip('app').textContent).toBe('Claude Code Sonnet 5.5 · Max · Auto')
+    expect(chip('app').textContent).toBe('Claude Code · Sonnet 5.5 · Max')
+    expect(chip('mode').textContent).toBe('Auto')
     // Codex has its own, and coming back to Claude Code brings its choice back
     await act(async () => option('app', 'Codex').click())
-    expect(chip('app').textContent).toBe('Codex Approve for me')
+    expect(chip('app').textContent).toBe('Codex')
+    expect(chip('mode').textContent).toBe('Approve for me')
     expect(options('model').find((o) => o.getAttribute('aria-selected') === 'true')!.textContent).toBe('Default')
     await act(async () => option('app', 'Claude Code').click())
-    expect(chip('app').textContent).toBe('Claude Code Sonnet 5.5 · Max · Auto')
+    expect(chip('app').textContent).toBe('Claude Code · Sonnet 5.5 · Max')
     await type('Make me a dashboard')
     await key(area(), 'Enter')
     expect(starts()[0]!.args).toMatchObject({ harness: 'claude-code', model: 'sonnet', effort: 'max', mode: 'auto' })
@@ -243,6 +362,7 @@ describe('the start box', () => {
     expect(picker()!.querySelector('.hm-pk-band')).toBeNull()
     expect(picker()!.dataset.cols).toBe('1')
     expect(chip('app').textContent).toBe('Hermes Agent')
+    expect(chip('mode')).toBeNull()
     await type('Play chess with me')
     await key(area(), 'Enter')
     expect(starts()[0]!.args).toMatchObject({ harness: 'hermes' })
@@ -274,14 +394,15 @@ describe('the start box', () => {
     expect(picker()!.dataset.pane).toBe('where')
     expect(option('folder', 'Use ~/code/new-thing').classList.contains('is-active')).toBe(true)
     await key(picker()!, 'Enter')
-    expect(chip('folder').textContent).toContain('~/code/new-thing')
+    expect(chip('folder').textContent).toBe('new-thing')
+    expect(chip('folder').getAttribute('aria-label')).toBe('Folder: ~/code/new-thing')
     await type('go')
     await key(area(), 'Enter')
     expect(starts()[0]!.args.folder).toBe('~/code/new-thing')
     expect(JSON.parse(localStorage.getItem('it.start.choices') ?? '{}').folder).toEqual({ m1: '~/code/new-thing' })
   })
 
-  test('the folder chip opens where it runs, on the machines where the machine has used no folder yet', async () => {
+  test('the folder opens where it runs, on the machines where the machine has used no folder yet', async () => {
     await shown([{ ...machine, folders: [] }])
     await act(async () => chip('folder').click())
     expect(picker()!.dataset.pane).toBe('where')
@@ -297,7 +418,8 @@ describe('the start box', () => {
     await act(async () => option('app', 'Codex')?.click?.())
     await act(async () => option('machine', 'tower').click())
     expect(chip('machine').textContent).toBe('tower')
-    expect(chip('folder').textContent).toContain('/srv/billing')
+    expect(chip('folder').textContent).toBe('billing')
+    expect(chip('folder').getAttribute('data-tip')).toContain('/srv/billing')
     expect(options('folder').map((o) => o.textContent)).toEqual(['/srv/billing'])
   })
 

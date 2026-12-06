@@ -845,6 +845,103 @@ describe('a report that met trouble', () => {
   }, 10_000)
 })
 
+describe('the owner, where It has workspaces', () => {
+  const PAGES = [
+    {
+      id: 'page-1',
+      slug: 'plan',
+      title: 'Kitchen plan',
+      version: 1,
+      updatedAt: Date.now(),
+      agent: 'pi',
+      machine: 'here',
+      run: null,
+      pending: 0,
+      pinned: false,
+    },
+    {
+      id: 'page-2',
+      slug: 'chess',
+      title: 'Evening chess',
+      version: 1,
+      updatedAt: Date.now(),
+      agent: 'pi',
+      machine: 'here',
+      run: null,
+      pending: 0,
+      pinned: false,
+    },
+  ]
+  beforeEach(() => {
+    answers['displays:register'] = () => ({ ...DISPLAY, takes: ['workspaces.start'] })
+    answers['displays:heartbeat'] = () => ({ now: Date.now(), takes: ['workspaces.start'] })
+    watched['workspaces:list'] = []
+    watched['machines:list'] = []
+    watched['artifacts:list'] = PAGES
+  })
+  const lit = () => [...host.querySelectorAll('.hm-ways a[aria-current="page"]')].map((a) => a.textContent)
+
+  test('the home and every view it leads to are drawn beside one sidebar, which is not drawn afresh from one to the next, under no bar', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    const side = host.querySelector('.hm-side')
+    expect(side).not.toBeNull()
+    expect(host.querySelector('header.bar')).toBeNull()
+    expect(host.querySelector('.hm-composer')).not.toBeNull()
+    expect(lit()).toEqual(['New workspace'])
+    // The count of pages is beside Pages, as it was in the bar
+    expect(host.querySelector('.hm-ways a[href="/pages"]')!.textContent).toBe('Pages2')
+    const { navigate } = await import('./lib')
+    for (const [at, way] of [
+      ['/pages', 'Pages2'],
+      ['/machines', 'Machines'],
+      ['/displays', 'Displays'],
+      ['/settings', 'Settings'],
+      ['/', 'New workspace'],
+    ] as const) {
+      await act(async () => {
+        navigate(at)
+        await tick()
+      })
+      expect(host.querySelector('.hm-side'), at).toBe(side)
+      expect(host.querySelector('header.bar'), at).toBeNull()
+      expect(lit(), at).toEqual([way])
+      expect(host.querySelector('.shell')!.getAttribute('data-view')).toBe('home')
+      if (at !== '/') expect(host.querySelector('.hm-main > .hm-site > main'), at).not.toBeNull()
+    }
+  })
+
+  test('the pages keep their search, which is in the view itself and finds a page by its title', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/pages')
+    const field = host.querySelector('.hm-site .grid-search') as HTMLInputElement
+    expect(field.getAttribute('aria-label')).toBe('Search pages')
+    expect(host.querySelector('.hm-site .grid-toolbar-head h2')!.textContent).toBe('Pages')
+    expect([...host.querySelectorAll('.card-title')].map((t) => t.textContent)).toEqual(expect.arrayContaining(['Kitchen plan', 'Evening chess']))
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'chess')
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect([...host.querySelectorAll('.card-title')].map((t) => t.textContent)).toEqual(['Evening chess'])
+  })
+
+  test('a page that is shown has the window to itself, with no sidebar', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:get'] = PAGES[0]
+    await start('/p/plan')
+    expect(host.querySelector('.hm-side')).toBeNull()
+    expect(host.querySelector('.shell')!.getAttribute('data-view')).toBe('page')
+  })
+
+  test('a screen keeps its grid of pages and the bar over it, and is given no sidebar', async () => {
+    cookie = CODES.screencode0000000002!
+    await start('/')
+    expect(host.querySelector('.hm-side')).toBeNull()
+    expect(host.querySelector('header.bar')).not.toBeNull()
+    expect(sections()).toEqual(['Pages'])
+  })
+})
+
 describe('a display locked to a page', () => {
   const PAGE = { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
   const locked = { ...DISPLAY, lockedTo: { id: 'page-1', slug: 'plan', title: 'Plan' }, lockEnded: false }
