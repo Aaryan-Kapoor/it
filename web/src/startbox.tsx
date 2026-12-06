@@ -121,11 +121,8 @@ const MODE_ICON: Record<string, GlyphName> = {
 type Group = 'app' | 'model' | 'effort' | 'mode' | 'machine' | 'folder'
 /** A part of the line under the box, each of which opens the picker where it is chosen. */
 type Part = 'app' | 'mode' | 'machine' | 'folder'
-/** Whether what is in a row has gone on to a second row. */
-const wraps = (row: HTMLElement): boolean => {
-  const parts = [...row.children] as HTMLElement[]
-  return parts.some((p) => p.offsetTop > (parts[0]?.offsetTop ?? 0) + 1)
-}
+/** How many rows what is in a line takes, counted by where each part of it begins. */
+const rowsOf = (line: HTMLElement): number => new Set(([...line.children] as HTMLElement[]).map((p) => Math.round(p.offsetTop))).size
 type Pane = 'agent' | 'where'
 type Tab = 'agent' | 'model' | 'where'
 const PANE: Record<Group, Pane> = { app: 'agent', model: 'agent', effort: 'agent', mode: 'agent', machine: 'where', folder: 'where' }
@@ -713,18 +710,26 @@ export function StartBox({
   }, [])
   const words = [appWhole, model?.label, effort, modeChoice?.id, otherMachine ? machine?.name : '', sub.name].join('|')
   const shortFor = useRef('')
+  /** How many rows the line took at each step of shortness tried for the room and the words it has now. */
+  const tried = useRef<number[]>([])
   // Begun again from the whole words whenever the room or the words change, and made shorter one
-  // step at a time, before the browser draws it, until it is one row. What is still too long then
-  // goes on to a second row, and is never cut off
+  // step at a time, before the browser draws it, until it is one row. Where no step makes it one
+  // row, it is drawn at the least short step that takes the fewest rows: what is still too long
+  // goes on to another row, and is never cut off
   useLayoutEffect(() => {
     const el = line.current
     if (!el) return
     const now = `${room}|${words}`
     if (shortFor.current !== now) {
       shortFor.current = now
+      tried.current = []
       if (short !== 0) return setShort(0)
     }
-    if (short < 2 && wraps(el)) setShort(short + 1)
+    if (tried.current.length > short) return
+    tried.current[short] = rowsOf(el)
+    if (tried.current[short]! > 1 && short < 2) return setShort(short + 1)
+    const best = tried.current.indexOf(Math.min(...tried.current))
+    if (best !== short) setShort(best)
   })
   const part = (name: Part, label: ReactNode, tip: string, whole: string) => (
     <button

@@ -270,15 +270,22 @@ describe('the start box', () => {
       expect(chip('app').textContent).toBe('Claude Code in T3 Code · Opus 5.5 · High')
       act(() => root.unmount())
       host.remove()
-      room = 70
+      room = 80
       await shown([zephyrus, studio])
       expect(chip('mode').textContent).toBe('Bypass')
       expect(chip('app').textContent).toBe('Claude Code · Opus 5.5 · High')
-      // The machine and the folder are never made shorter: what does not fit goes to a second row
+      // The machine and the folder are never made shorter
       expect(chip('machine').textContent).toBe('cbak-zephyrus-g16')
       expect(chip('folder').textContent).toBe('it-start')
       expect(chip('mode').getAttribute('aria-label')).toBe('Mode: Bypass Permissions')
       expect(chip('app').getAttribute('aria-label')).toBe('Agent app: Claude Code in T3 Code · Claude Opus 5.5 · High effort')
+      act(() => root.unmount())
+      host.remove()
+      // Where nothing makes it one row, it goes to a second row in its whole words, since making them short would gain nothing
+      room = 60
+      await shown([zephyrus, studio])
+      expect(chip('mode').textContent).toBe('Bypass Permissions')
+      expect(chip('app').textContent).toBe('Claude Code in T3 Code · Opus 5.5 · High')
     } finally {
       Object.defineProperty(HTMLElement.prototype, 'offsetTop', top)
     }
