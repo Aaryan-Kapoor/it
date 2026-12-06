@@ -443,9 +443,6 @@ button {
 .grid-search-wrap--own .grid-search {
   padding-right: 12px;
 }
-.grid-toolbar--framed .grid-sort {
-  order: 1;
-}
 .grid-toolbar--framed .grid-toolbar-left {
   order: 2;
   flex: 1 0 100%;
@@ -528,6 +525,9 @@ button {
 .grid-sort option {
   background: var(--overlay);
   color: var(--fg);
+}
+.grid-toolbar--framed .grid-sort {
+  order: 1;
 }
 
 .grid {
