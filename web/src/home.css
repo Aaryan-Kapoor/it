@@ -1,9 +1,13 @@
-/* The home, and the switcher that opens over any part of the site. Three planes of tone and no
-   more, as on the rest of the site: the sidebar and what floats are darker than the page, the page
-   is at rest, and the box that starts an agent is the brightest surface. Type: 11, 12, 13, 14 and
-   16, and a headline of 24. Space: a grid of four. Amber, red and green appear only on a state. */
+/* The owner's frame, its home, and the switcher that opens over any part of the site. Three planes
+   of tone and no more, as on the rest of the site: the sidebar and what floats are darker than the
+   page, the page is at rest, and the box that starts an agent is the brightest surface. Type: 11,
+   12, 13, 14 and 16, and a headline of 24. Space: a grid of four. Amber, red and green appear only
+   on a state. The frame's own tokens are the sidebar's and the home's: a view of the site drawn
+   beside the sidebar keeps the site's own. */
 
-.hm,
+.hm-side,
+.hm-stage,
+.hm-tip,
 .sw-wrap,
 .notif-panel--side {
   color-scheme: dark;
@@ -33,13 +37,14 @@
   --hm-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 12px 32px -16px rgba(0, 0, 0, 0.8);
   --hm-shadow-pop: 0 2px 6px rgba(0, 0, 0, 0.4), 0 32px 80px -24px rgba(0, 0, 0, 0.95);
   --hm-font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, "Helvetica Neue", Helvetica, Arial, sans-serif;
-  --side-w: 288px;
   --glow: rgba(255, 255, 255, 0.032);
   --tip-bg: #1d1d1d;
   --tip-line: rgba(255, 255, 255, 0.1);
 }
 @media (prefers-color-scheme: light) {
-  .hm,
+  .hm-side,
+  .hm-stage,
+  .hm-tip,
   .sw-wrap,
   .notif-panel--side {
     color-scheme: light;
@@ -85,30 +90,32 @@
   display: flex;
   flex-direction: column;
 }
-.hm,
+.hm-side,
+.hm-stage,
+.hm-tip,
 .sw-wrap {
   font: 400 14px / 20px var(--hm-font);
   letter-spacing: -0.003em;
 }
-:where(.hm, .sw-wrap) :is(button, input, textarea) {
+:where(.hm-side, .hm-stage, .sw-wrap) :is(button, input, textarea) {
   font: inherit;
   color: inherit;
   letter-spacing: inherit;
 }
-:where(.hm, .sw-wrap) button {
+:where(.hm-side, .hm-stage, .sw-wrap) button {
   background: none;
   border: 0;
   cursor: pointer;
 }
-:where(.hm) a {
+:where(.hm-side, .hm-stage) a {
   text-decoration: none;
 }
-:where(.hm) :focus-visible {
+:where(.hm-side, .hm-stage) :focus-visible {
   outline: 2px solid var(--fg);
   outline-offset: 2px;
   border-radius: 8px;
 }
-.hm kbd,
+:is(.hm-side, .hm-stage) kbd,
 .sw-wrap kbd {
   font: 500 11px / 16px var(--hm-font);
   min-width: 18px;
@@ -123,7 +130,7 @@
   white-space: nowrap;
   letter-spacing: 0;
 }
-.hm time,
+:is(.hm-side, .hm-stage) time,
 .sw-wrap time {
   font-variant-numeric: tabular-nums;
 }
@@ -137,8 +144,9 @@
   color: var(--fg-3);
 }
 
-/* ───── The shell ───── */
+/* ───── The frame: the sidebar, and the view beside it ───── */
 .hm {
+  --side-w: 288px;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -148,6 +156,26 @@
 }
 .hm--loading {
   display: block;
+}
+.hm-main {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* A view of the site beside the sidebar: it scrolls by itself, in the site's own type and tokens */
+.hm-site {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+  padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+}
+.hm-site::-webkit-scrollbar {
+  display: none;
 }
 .hm-side {
   display: flex;
@@ -229,29 +257,73 @@
   background: var(--amber);
   box-shadow: 0 0 0 2px var(--side);
 }
+/* Every way to go somewhere, one under the other, the one that is open lit */
+.hm-ways {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 8px;
+  flex: none;
+}
+.hm-ways a,
 .hm-search {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  width: 100%;
   height: 32px;
-  margin: 0 8px;
-  padding: 0 7px 0 10px;
+  padding: 0 8px 0 10px;
   border-radius: 8px;
-  background: var(--panel);
-  color: var(--fg-3);
   font-size: 13px;
+  line-height: 16px;
+  color: var(--fg-2);
   text-align: left;
-  flex: none;
   transition:
     background 0.12s,
     color 0.12s;
 }
-.hm-search span {
-  flex: 1;
-}
+.hm-ways a:hover,
 .hm-search:hover {
+  background: var(--panel);
+  color: var(--fg);
+}
+.hm-ways a:active,
+.hm-search:active {
   background: var(--panel-2);
-  color: var(--fg-2);
+}
+.hm-ways a[aria-current="page"] {
+  background: var(--panel-2);
+  color: var(--fg);
+  font-weight: 500;
+}
+.hm-way-ic {
+  flex: none;
+  color: var(--fg-3);
+}
+.hm-search:hover .hm-way-ic,
+.hm-ways a:hover .hm-way-ic,
+.hm-ways a[aria-current="page"] .hm-way-ic {
+  color: var(--fg);
+}
+.hm-way-t {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+.hm-way-n {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--fg-3);
+  font-variant-numeric: tabular-nums;
+}
+.hm-ways .hm-flag {
+  position: static;
+  margin-right: 4px;
+  box-shadow: none;
+}
+.hm-search kbd {
+  font-weight: 400;
 }
 .hm-label {
   font: 500 12px / 16px var(--hm-font);
@@ -483,7 +555,7 @@
 
 .hm-foot {
   flex: none;
-  padding: 8px;
+  padding: 6px 8px 8px;
   border-top: 1px solid var(--line);
 }
 .hm-trouble {
@@ -522,49 +594,148 @@
 .hm-trouble:hover .hm-go {
   opacity: 1;
 }
-.hm-nav {
-  display: flex;
-  justify-content: space-between;
-  gap: 2px;
-}
-.hm-nav a {
-  position: relative;
+/* This display, at the sidebar's foot: its name, and which It this is and whether it can be reached */
+.hm-you {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 10px;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 8px 6px 8px;
   border-radius: 8px;
-  font-size: 12px;
-  color: var(--fg-2);
-  transition:
-    background 0.12s,
-    color 0.12s;
+  text-align: left;
+  transition: background 0.12s;
 }
-.hm-nav a:hover {
+.hm-you:hover,
+.hm-you[aria-expanded="true"] {
+  background: var(--panel);
+}
+.hm-you-ic {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   background: var(--panel-2);
+  color: var(--fg-2);
+  flex: none;
+}
+.hm-you-ic .hm-flag {
+  top: -2px;
+  right: -2px;
+}
+.hm-you-t {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.hm-you-name {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
   color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.hm-nav a:active {
-  background: var(--panel-3);
+.hm-you-it {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fg-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
-.hm-nav a {
-  --ic: var(--fg-3);
+.hm-you-it i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--fg-4);
+  flex: none;
 }
-.hm-nav a:hover {
-  --ic: currentColor;
+.hm-you-it i.is-live {
+  background: var(--green);
 }
-.hm-nav-ic {
-  color: var(--ic);
+.hm-you-more {
+  flex: none;
+  color: var(--fg-3);
 }
-.hm-nav .hm-flag,
-.hm-nav a[data-phone] {
+.hm-name {
+  padding: 4px 0 2px;
+}
+.hm-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 4px 0 10px;
+  border-radius: 10px;
+  background: var(--card);
+  border: 1px solid var(--line-3);
+}
+.hm-name-ic {
+  flex: none;
+  color: var(--fg-3);
+}
+.hm-name input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  outline: 0;
+  font-size: 13px;
+}
+.hm-name input::placeholder {
+  color: var(--fg-3);
+  opacity: 1;
+}
+.hm-name-save {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  background: var(--go-bg);
+  color: var(--go-fg);
+  font-size: 12px;
+  font-weight: 600;
+  flex: none;
+}
+.hm-name-save:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.hm-name-note {
+  padding: 6px 4px 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--fg-3);
+}
+.hm-name-bad {
+  color: var(--red-ink);
+}
+.hm-name-sheet {
+  position: fixed;
+  z-index: 70;
+  left: 12px;
+  right: 12px;
+  top: 60px;
+  padding: 8px;
+  background: var(--pop);
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  box-shadow: var(--hm-shadow-pop);
+}
+/* The bar under the thumb on a phone, which a laptop has as the ways at the sidebar's top */
+.hm-nav {
   display: none;
 }
 
 /* ───── The stage: a box, and room ───── */
 .hm-stage {
+  flex: 1;
   position: relative;
   min-width: 0;
   min-height: 0;
@@ -584,7 +755,7 @@
 .hm-col {
   width: min(720px, 100%);
 }
-.hm h1 {
+.hm-stage h1 {
   font: 600 24px / 32px var(--hm-font);
   letter-spacing: -0.02em;
   text-align: center;
@@ -1496,21 +1667,25 @@ button.hm-about .hm-end {
     right: 5px;
     box-shadow: 0 0 0 2px var(--bg);
   }
-  .hm-search {
-    display: none;
+  .hm-main {
+    order: 1;
+    display: block;
   }
   .hm-stage {
-    order: 1;
     display: block;
     background: none;
     overflow: visible;
+  }
+  .hm-site {
+    overflow: visible;
+    padding-bottom: 24px;
   }
   .hm-home {
     overflow: visible;
     padding: 8px 16px 0;
     display: block;
   }
-  .hm h1 {
+  .hm-stage h1 {
     text-align: left;
     margin: 0 0 12px;
     padding: 0 2px;
@@ -1603,6 +1778,11 @@ button.hm-about .hm-end {
     font-size: 14px;
     padding: 12px 10px;
   }
+  /* The list of workspaces is the home's page on a phone, and no other view's */
+  .hm:not([data-at="home"]) .hm-label,
+  .hm:not([data-at="home"]) .hm-list {
+    display: none;
+  }
   .hm-foot {
     order: 9;
     position: sticky;
@@ -1613,19 +1793,32 @@ button.hm-about .hm-end {
     border-top: 1px solid var(--line);
     background: var(--bg);
   }
-  .hm-trouble {
+  .hm-trouble,
+  .hm-ways,
+  .hm-you,
+  .hm-name {
     display: none;
+  }
+  .hm-name-sheet .hm-name {
+    display: block;
+  }
+  .hm-name-sheet .hm-name-row {
+    height: 44px;
+  }
+  .hm-name-sheet input {
+    font-size: 16px;
   }
   .hm-nav {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     gap: 0;
   }
-  .hm-nav a[data-phone] {
-    display: flex;
-  }
   .hm-nav a {
+    position: relative;
+    display: flex;
     flex-direction: column;
+    align-items: center;
+    justify-content: center;
     gap: 3px;
     height: 60px;
     padding: 0;
@@ -1634,14 +1827,6 @@ button.hm-about .hm-end {
     font-weight: 500;
     color: var(--fg-3);
     border-radius: 12px;
-  }
-  .hm-nav a,
-  .hm-nav a:hover,
-  .hm-nav a:active {
-    background: none;
-  }
-  .hm-nav a {
-    --ic: currentColor;
   }
   .hm-nav-ic {
     width: 22px;

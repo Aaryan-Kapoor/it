@@ -10,7 +10,7 @@ import { Copyable } from './dialog'
 import { Finder } from './finder'
 import { leaveFullscreen } from './fullscreen'
 import { Glyph } from './glyphs'
-import { Home } from './home'
+import { Frame, type Framed, isFramed } from './home'
 import {
   api,
   backendTakes,
@@ -887,7 +887,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   // A workspace has the window to itself, as a page does
   const workspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
-  const home = workspaces && owner && path === '/'
+  // The owner's home and the views it leads to are drawn beside one sidebar, which stays where it
+  // is from one to the next. A display locked to a page reaches only its settings, under the bar
+  const frameAt: Framed | null = workspaces && owner && lockedTo === undefined && isFramed(path) ? path : null
+  const framed = frameAt !== null
   const view = (
     <Guard key={path} shown={slug}>
       {workspace && isWorkspaceId(workspace) ? (
@@ -911,7 +914,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               </span>
             </p>
           )}
-          <Grid pages={pages} owner={owner} query={query} onQuery={setQuery} />
+          <Grid pages={pages} owner={owner} query={query} onQuery={setQuery} framed={framed} />
         </>
       )}
     </Guard>
@@ -927,17 +930,26 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     </>
   )
   return (
-    <div className="shell" data-view={slug || workspace ? 'page' : home ? 'home' : 'site'}>
+    <div className="shell" data-view={slug || workspace ? 'page' : framed ? 'home' : 'site'}>
       {slug || workspace ? (
         <>
           {notices}
           <div className="page-container">{view}</div>
         </>
-      ) : home ? (
+      ) : frameAt ? (
         <div className="hm-wrap">
-          {notices}
-          <Guard key={path}>
-            <Home onFind={() => setFinding(true)} onTour={() => setTour(true)} onSignOut={signOut} />
+          <Guard key="frame">
+            <Frame
+              at={frameAt}
+              count={pages?.length}
+              display={display ?? null}
+              notices={notices}
+              onFind={() => setFinding(true)}
+              onTour={() => setTour(true)}
+              onSignOut={signOut}
+            >
+              {view}
+            </Frame>
           </Guard>
         </div>
       ) : (

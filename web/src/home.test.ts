@@ -2,8 +2,9 @@
 // every workspace, what needs the person first and then what is at work and then the rest, each
 // state drawn one way; a row opens its workspace, and is renamed, pinned and archived from its menu
 // or its keys, with a way back; the archived are read a page at a time and brought back; the one
-// line about an agent app in trouble; and the switcher over every workspace, page, machine and
-// screen, which hands words to the start box without starting anything.
+// line about an agent app in trouble; the sidebar's ways and its foot, which are the same on every
+// view the sidebar leads to; and the switcher over every workspace, page, machine and screen,
+// which hands words to the start box without starting anything.
 import { TAKES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { act, createElement } from 'react'
@@ -178,6 +179,7 @@ const DONE = ws({ key: 'wdoneaaaaaaaaaaaaaaa', title: 'Release 0.2: what changed
 let root: Root
 let host: HTMLElement
 const signedOut: string[] = []
+const DISPLAY = { id: 'display-1', name: 'Chrome on Linux', named: false, push: false }
 async function shown(more: string[] = []) {
   const { learnTakes } = await import('./lib')
   learnTakes([TAKES.workspaces, TAKES.asks, TAKES.screens, TAKES.showOn, ...more])
@@ -196,6 +198,42 @@ async function shown(more: string[] = []) {
     ),
   )
 }
+/** The frame at one of the views it leads to, with that view beside the sidebar. */
+async function framed(at: '/' | '/pages' | '/machines' | '/displays' | '/settings', display: typeof DISPLAY | null = DISPLAY, count?: number) {
+  const { learnTakes } = await import('./lib')
+  learnTakes([TAKES.workspaces, TAKES.asks, TAKES.screens, TAKES.showOn])
+  const { Frame } = await import('./home')
+  const { Toasts } = await import('./notifications')
+  const view = createElement('main', { className: 'list-view', id: 'the-view' }, `The view at ${at}`)
+  const frame = (to: typeof at) =>
+    createElement(
+      'div',
+      null,
+      createElement(
+        Frame,
+        {
+          at: to,
+          count,
+          display,
+          onFind: () => signedOut.push('find'),
+          onTour: () => signedOut.push('tour'),
+          onSignOut: () => signedOut.push('out'),
+        },
+        view,
+      ),
+      createElement(Toasts),
+    )
+  if (!host?.isConnected) {
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+  }
+  await act(async () => root.render(frame(at)))
+}
+const ways = () => [...host.querySelectorAll('.hm-ways a, .hm-ways button')] as HTMLElement[]
+const lit = () =>
+  ways()
+    .filter((a) => a.getAttribute('aria-current') === 'page')
+    .map((a) => a.querySelector('.hm-way-t')!.textContent)
 async function switcher(owner = true) {
   const { learnTakes } = await import('./lib')
   learnTakes([TAKES.workspaces, TAKES.screens])
@@ -383,19 +421,115 @@ describe('the home', () => {
     expect(host.querySelector('.hm-nav [aria-label="needs a look"]')).not.toBeNull()
   })
 
-  test('the foot leads to Pages, Machines and Displays, Search opens the switcher, and the menu has settings, pairing, the tour and signing out', async () => {
-    await shown()
-    const nav = [...host.querySelectorAll('.hm-nav a')] as HTMLAnchorElement[]
-    expect(nav.map((a) => a.textContent)).toEqual(['Home', 'Pages', 'Machines', 'Displays'])
-    await act(async () => nav[1]!.click())
+  test('the sidebar leads to a new workspace, Go to, the pages with their count, machines, displays and settings, and a phone has the same in a bar under the thumb', async () => {
+    const { FIND_KEY } = await import('./home')
+    await framed('/', DISPLAY, 12)
+    expect(ways().map((a) => a.textContent)).toEqual(['New workspace', `Go to${FIND_KEY}`, 'Pages12', 'Machines', 'Displays', 'Settings'])
+    expect(lit()).toEqual(['New workspace'])
+    await act(async () => ways()[2]!.click())
     expect(went).toEqual(['/pages'])
+    await act(async () => ways()[5]!.click())
+    expect(went).toEqual(['/pages', '/settings'])
     await act(async () => (host.querySelector('.hm-search') as HTMLButtonElement).click())
     expect(signedOut).toEqual(['find'])
+    // A new workspace, asked for on the home, is the box, which is given the keyboard
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    await act(async () => ways()[0]!.click())
+    expect(went).toEqual(['/pages', '/settings'])
+    expect(document.activeElement).toBe(host.querySelector('.hm-composer textarea'))
+    const phone = [...host.querySelectorAll('.hm-nav a')] as HTMLAnchorElement[]
+    expect(phone.map((a) => a.textContent)).toEqual(['Home', 'Pages', 'Machines', 'Displays'])
+  })
+
+  test('the sidebar stays as it is on every view it leads to, with that view beside it and the way to it lit, and the home’s box only on the home', async () => {
+    await framed('/', DISPLAY, 3)
+    const side = host.querySelector('.hm-side')
+    const list = host.querySelector('.hm-list')
+    expect(host.querySelector('.hm-composer')).not.toBeNull()
+    expect(host.querySelector('#the-view')).toBeNull()
+    for (const [at, way] of [
+      ['/pages', 'Pages'],
+      ['/machines', 'Machines'],
+      ['/displays', 'Displays'],
+      ['/settings', 'Settings'],
+    ] as const) {
+      await framed(at, DISPLAY, 3)
+      // The same sidebar, not one drawn afresh, so that nothing in it moves
+      expect(host.querySelector('.hm-side')).toBe(side)
+      expect(host.querySelector('.hm-list')).toBe(list)
+      expect(lit()).toEqual([way])
+      expect(host.querySelector('.hm')!.getAttribute('data-at')).toBe(at.slice(1))
+      expect(host.querySelector('.hm-main .hm-site #the-view')!.textContent).toBe(`The view at ${at}`)
+      expect(host.querySelector('.hm-composer')).toBeNull()
+      expect(host.querySelector('.hm-nav a[aria-current="page"]')?.textContent ?? null).toBe(way === 'Settings' ? null : way)
+    }
+    // A workspace's row still opens it from any of them
+    await act(async () => row('A chair for the reading nook').click())
+    expect(went).toEqual(['/w/wchairaaaaaaaaaaaaaa'])
+  })
+
+  test('the foot is this display, by its name, with which It this is and whether it is live, and its menu names it, turns on notifications, pairs a screen, gives the tour and signs out', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    vi.stubGlobal('Notification', { permission: 'default' })
+    Object.assign(navigator, { serviceWorker: {} })
+    vi.stubGlobal('PushManager', function PushManager() {})
+    try {
+      await framed('/pages')
+      const you = host.querySelector('.hm-you') as HTMLButtonElement
+      expect(you.querySelector('.hm-you-name')!.textContent).toBe('Chrome on Linux')
+      expect(you.querySelector('.hm-you-it')!.textContent).toMatch(/^It \d+\.\d+\.\d+.* · Live$/)
+      // A display with no name of its own is asked for one, quietly
+      expect(you.querySelector('.hm-flag')).not.toBeNull()
+      await act(async () => you.click())
+      const items = [...document.querySelectorAll('.hm-menu .hm-mi')] as HTMLButtonElement[]
+      expect(items.map((b) => b.textContent)).toEqual(['Name this display', 'Turn on notifications', 'Pair a screen', 'Take the tour', 'Sign out'])
+      expect(document.querySelector('.hm-menu .hm-about')!.textContent).toMatch(/^It \d+\.\d+\.\d+.*Live$/)
+      await act(async () => items[3]!.click())
+      expect(signedOut).toEqual(['tour'])
+      await act(async () => you.click())
+      await act(async () => ([...document.querySelectorAll('.hm-menu .hm-mi')] as HTMLButtonElement[]).at(-1)!.click())
+      expect(signedOut).toEqual(['tour', 'out'])
+    } finally {
+      vi.unstubAllGlobals()
+      delete (navigator as { serviceWorker?: unknown }).serviceWorker
+    }
+  })
+
+  test('naming this display is done in the foot, where Escape leaves it as it was and Save keeps the name', async () => {
+    await framed('/machines')
+    await act(async () => (host.querySelector('.hm-you') as HTMLButtonElement).click())
+    await act(async () => ([...document.querySelectorAll('.hm-menu .hm-mi')] as HTMLButtonElement[])[0]!.click())
+    const field = host.querySelector('.hm-name input') as HTMLInputElement
+    expect(field.getAttribute('aria-label')).toBe('Name for this display')
+    expect(document.activeElement).toBe(field)
+    await key(field, 'Escape')
+    expect(host.querySelector('.hm-name')).toBeNull()
+    await act(async () => (host.querySelector('.hm-you') as HTMLButtonElement).click())
+    await act(async () => ([...document.querySelectorAll('.hm-menu .hm-mi')] as HTMLButtonElement[])[0]!.click())
+    await typeIn(host.querySelector('.hm-name input') as HTMLInputElement, 'Kitchen TV')
+    answers['displays:rename'] = null
+    await act(async () => (host.querySelector('.hm-name button[type="submit"]') as HTMLButtonElement).click())
+    expect(asked.at(-1)).toEqual({ name: 'displays:rename', args: { displayId: 'display-1', name: 'Kitchen TV' } })
+    expect(host.querySelector('.hm-name')).toBeNull()
+    // Named, it is offered to be named again, and asks for nothing
+    await framed('/machines', { ...DISPLAY, name: 'Kitchen TV', named: true, push: true })
+    expect(host.querySelector('.hm-you .hm-flag')).toBeNull()
+    await act(async () => (host.querySelector('.hm-you') as HTMLButtonElement).click())
+    expect(([...document.querySelectorAll('.hm-menu .hm-mi')] as HTMLButtonElement[]).map((b) => b.textContent)).toEqual([
+      'Rename this display',
+      'Pair a screen',
+      'Take the tour',
+      'Sign out',
+    ])
+  })
+
+  test('a phone has the same menu at the top of its page, with Settings in it, since it has no sidebar beside the page', async () => {
+    await shown()
     await act(async () => (host.querySelector('[aria-label="More"]') as HTMLButtonElement).click())
     const items = [...document.querySelectorAll('.hm-menu .hm-mi')] as HTMLButtonElement[]
     expect(items.map((b) => b.textContent)).toEqual(['Settings', 'Pair a screen', 'Take the tour', 'Sign out'])
     await act(async () => items[2]!.click())
-    expect(signedOut).toEqual(['find', 'tour'])
+    expect(signedOut).toEqual(['tour'])
   })
 
   test('with nothing yet, the list says so, and the box says what will happen and offers a few things to ask', async () => {
