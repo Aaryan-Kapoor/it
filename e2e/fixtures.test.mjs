@@ -44,7 +44,7 @@ describe('the end-to-end run', () => {
   test('marks every title it publishes under, every machine and display it names and every notification it sends', () => {
     const titles = given(run, /\[\s*'create',\s*([^,]+),/g)
     const machines = [...given(run, /(?<!\.)\bjoin\(\w+, ([^,)]+)/g), ...given(run, /'--name',\s*([^,\]]+\)?)/g)]
-    const displays = given(run, /\.reminders input'\)\.fill\(([^)]+)\)/g)
+    const displays = given(run, /\.(?:reminders|hm-name) input'\)\.fill\(([^)]+)\)/g)
     const notes = given(run, /\[\s*'notify',\s*([^,\]]+)/g)
     expect(titles.length).toBeGreaterThanOrEqual(8)
     expect(machines).toHaveLength(9)

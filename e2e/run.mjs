@@ -112,8 +112,13 @@ function check(name, ok, detail = '') {
 const section = (title) => console.log(`\n${title}`)
 /** The sections the bar over the site offers, by their names alone: a count beside one, as Pages has, is no part of its name. */
 const tabsOf = (p) => p.locator('header.bar nav a').evaluateAll((links) => links.map((a) => a.firstChild?.textContent ?? '').join())
-/** The places the home leads to, at the foot of its sidebar. */
-const homeLinksOf = (p) => p.locator('.hm-nav a').evaluateAll((links) => links.map((a) => a.textContent ?? '').join())
+/** The ways the owner's sidebar leads, at its top, by their names alone: the count beside Pages is no part of its name. */
+const homeLinksOf = (p) => p.locator('.hm-ways .hm-way-t').evaluateAll((names) => names.map((n) => n.textContent ?? '').join())
+/** Opens the menu at the foot of the owner's sidebar, which holds what is this browser's: its name, notifications, the tour and signing out. */
+const footMenu = async (p) => {
+  await p.locator('.hm-you').click()
+  await p.locator('.hm-menu').waitFor()
+}
 async function until(fn, ms = 10_000, every = 200) {
   const end = Date.now() + ms
   for (;;) {
@@ -1311,8 +1316,8 @@ try {
     'the address `it site` prints pairs the browser as the owner’s, and the code is gone from its address bar',
     (await until(() => paired(page), 20_000)) &&
       page.url() === `${APP}/` &&
-      // The home, which leads to the pages and the two sections only the owner's browser has
-      (await until(async () => (await homeLinksOf(page)) === 'Home,Pages,Machines,Displays')) &&
+      // The home, whose sidebar leads to the pages and to what only the owner's browser has
+      (await until(async () => (await homeLinksOf(page)) === 'New workspace,Go to,Pages,Machines,Displays,Settings')) &&
       (await sessionOf(page)).role === 'owner',
     (await page.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 200),
   )
@@ -3663,12 +3668,17 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     displays.length >= 1 && displays.some((d) => /^(Chrome|Firefox) on /.test(d.name) && !d.named),
     JSON.stringify(displays),
   )
-  // The bar over the site's pages asks for a name for the display; the home has no bar
+  // The owner names the display from the foot of the sidebar, which every view of theirs has
   await page.goto(`${APP}/pages`)
-  await page.locator('.chip.ask', { hasText: 'Name this display' }).click()
-  await page.locator('.reminders input').fill(WALL)
-  await page.locator('.reminders button[type=submit]').click()
-  check('the person names the display from the top bar', await until(async () => (await it(A, ['displays'])).some((d) => d.name === WALL && d.named)))
+  await footMenu(page)
+  await page.getByRole('menuitem', { name: 'Name this display' }).click()
+  await page.locator('.hm-name input').fill(WALL)
+  await page.locator('.hm-name button[type=submit]').click()
+  check(
+    'the person names the display from the foot of the sidebar',
+    (await until(async () => (await it(A, ['displays'])).some((d) => d.name === WALL && d.named))) &&
+      (await until(() => page.locator('.hm-you-name', { hasText: WALL }).isVisible())),
+  )
   const shownOnWall = await it(A, ['open', slug, '--on', WALL.toLowerCase()])
   check('an agent brings a page up on a display by name', shownOnWall.shownOn.includes(WALL) && (await until(() => page.url().endsWith(`/p/${slug}`))))
   const nowhere = await it(A, ['open', slug, '--on', 'nowhere']).then(
@@ -5837,7 +5847,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     'This browser could not be signed out, because It could not be reached to end its pairing. It is still paired with It: try again when the connection is back, or stay paired.'
   const saysItCouldNot = () => until(() => staying.page.getByRole('alert').filter({ hasText: COULD_NOT }).isVisible(), 30_000)
   const asksToSignOut = async () => {
-    await staying.page.locator('button[aria-label="More"]').click()
+    await footMenu(staying.page)
     await staying.page.getByRole('menuitem', { name: 'Sign out' }).click()
   }
   await staying.context.route(`${APP}/session/end`, (route) => route.abort('connectionfailed'))
@@ -5893,7 +5903,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const toldOfTheOwners = toldItIsOver(theOwners)
   const second = await one.context.newPage()
   await second.goto(`${APP}/`)
-  await second.locator('button[aria-label="More"]').click()
+  await footMenu(second)
   // Its other tab learns that the browser has signed out, and names the session it held
   nowNotPaired(one, 'the owner’s browser signed out in one of its tabs', { asks: 8 })
   const signedOutFrom = Date.now()
@@ -5937,13 +5947,13 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const pairedAgainFrom = Date.now()
   await pairAsOwner(page)
   nowPairedOrClosed(one)
-  // The bar over the pages names the display this browser is. It is gone to as a person goes, by
-  // the home's link and with no load of the page, since a load would name the old session again
-  await page.locator('.hm-nav a', { hasText: 'Pages' }).click()
+  // The foot of the sidebar names the display this browser is. The pages are gone to as a person
+  // goes, by the sidebar's link and with no load of the page, since a load would name the old session again
+  await page.locator('.hm-ways a', { hasText: 'Pages' }).click()
   check(
     'a browser that signed out is paired again with a new address from `it site`, and is the display it was',
     (await sessionOf(page)).role === 'owner' &&
-      (await until(() => page.locator('.reminders .chip', { hasText: WALL }).isVisible())) &&
+      (await until(() => page.locator('.hm-you-name', { hasText: WALL }).isVisible())) &&
       (await it(A, ['displays'])).filter((d) => d.name === WALL).length === 1,
     JSON.stringify(await it(A, ['displays'])),
   )
@@ -6109,11 +6119,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await leavingTab.goto(`${APP}/pages`)
   // The tab signs out with what it knows of its own display, which it has once it shows the
   // display's name. Until then it has nothing to leave behind for the backend, and says it cannot sign out
-  await awaited('the tab did not come to know its own display', () => leavingTab.locator('.reminders .chip').first().isVisible(), 20_000)
+  await awaited('the tab did not come to know its own display', () => leavingTab.locator('.hm-you-name', { hasText: WALL }).isVisible(), 20_000)
   const itsDisplayThen = await displayOf(page)
   const toldOfItThen = toldItIsOver(itsDisplayThen)
   goSilent()
-  await leavingTab.locator('button[aria-label="More"]').click()
+  await footMenu(leavingTab)
   nowNotPaired(one, 'the owner’s browser signed out in one of its tabs with the backend out of reach', { asks: 8 })
   await leavingTab.getByRole('menuitem', { name: 'Sign out' }).click()
   check(
@@ -7309,7 +7319,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       await asking.fill(prompt)
       // With a file, attached in the start box itself
       if (file) await attach(atHome.locator('.hm-composer [aria-label="Attach files or pictures"]').first(), file)
-      // Each chip opens the one picker on its own half, where a choice is pressed
+      // Each part of the line under the box opens the one picker on its own half, where a choice is pressed
       const chip = (name) => atHome.locator(`button[data-picker="${name}"]`)
       const choose = async (name, text) => {
         await chip(name).click()
@@ -7319,8 +7329,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
           .first()
           .click()
       }
-      // The machine, of the several that are the owner's, Codex there, and the folder, typed as a person types a path
-      await choose('machine', machineName)
+      // The machine, of the several that are the owner's: from its own part of the line where
+      // another machine could start an agent too, and otherwise from the folder's, whose half of
+      // the picker holds the machines. Then Codex there, and the folder, typed as a person types a path
+      await choose((await chip('machine').count()) ? 'machine' : 'folder', machineName)
       await choose('app', /^Codex$/)
       await chip('folder').click()
       // What is typed as a path is offered as the folder, or finds the folder of that path the machine has used, and Enter takes it
