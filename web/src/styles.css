@@ -4463,3 +4463,36 @@ fieldset.media-bar {
   font-size: 10px;
   color: var(--fg-muted);
 }
+
+/* Narrower, the bar's way to the switcher takes less room, and on a tablet it is an icon alone */
+@media (max-width: 1100px) {
+  .bar-goto {
+    width: 210px;
+  }
+}
+@media (max-width: 760px) {
+  .bar-goto {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+    border-color: transparent;
+    background: none;
+  }
+  .bar-goto-words,
+  .bar-goto-kbd {
+    display: none;
+  }
+}
+
+/* On a phone the bar's switcher is an icon beside the bell */
+@media (max-width: 520px) {
+  .bar-goto {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: end;
+    margin-right: -6px;
+  }
+  .grid-header:has(.bar-goto) .grid-meta {
+    margin-right: 36px;
+  }
+}
