@@ -60,6 +60,7 @@ import { printCleanly, verdict } from '../logs.mjs'
 import { launch, pairAsOwner } from '../site.mjs'
 import { itsOwnT3 } from './t3-code/its-own.mjs'
 import { otherProtocol } from './t3-code/other-protocol.mjs'
+import { slowSteps, timedUp } from './windows.mjs'
 
 printCleanly()
 const argv = process.argv.slice(2)
@@ -692,14 +693,14 @@ try {
       detached: !windows,
       stdio: ['ignore', openSync(path.join(logs, 'serve.out.log'), 'a'), openSync(path.join(logs, 'serve.log'), 'a')],
     })
-    return untilTrue(async () => {
-      const s = await it(['status'])
-      return s.running && s.connector?.ok ? s : null
-      // A Windows runner was seen to take more than two minutes the first time
-    }, 300_000)
+    coming = timedUp(() => it(['status']))
+    // A Windows runner was seen to take more than two minutes the first time
+    return untilTrue(() => coming.up(), 300_000)
   }
-  if (!check('It runs, with its connector', await startIt(), readFileSync(path.join(logs, 'serve.log'), 'utf8').slice(-1500)))
+  let coming = timedUp(async () => ({}))
+  if (!check('It runs, with its connector', await startIt(), coming.said(readFileSync(path.join(logs, 'serve.log'), 'utf8'))))
     throw new Error('It did not start')
+  if (slowSteps(readFileSync(path.join(logs, 'serve.log'), 'utf8'))) console.log(slowSteps(readFileSync(path.join(logs, 'serve.log'), 'utf8')))
 
   // A page made in the conversation the thread holds, named as Claude Code's add-on names it
   const inThread = { IT_HARNESS: 'claude-code', IT_SESSION: conversation }

@@ -109,7 +109,8 @@ export const picture = internalQuery({
       }
     }
     return {
-      pages: pages.length,
+      // A workspace's own record is no page
+      pages: pages.filter((p) => p.workspace === undefined).length,
       displays: displays.length,
       machines: machines.length,
       conversations,

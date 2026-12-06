@@ -34,7 +34,7 @@ import { ConvexHttpClient } from 'convex/browser'
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
 import { runSync } from '../child'
 import { FUNCTIONS_HASH, functions } from '../functions.generated'
-import { ask, backendAt, direct, inHome, Problem, psQuote, readJson, VERSION } from '../lib'
+import { ask, backendAt, direct, inHome, Problem, psQuote, readJson, tookSaid, VERSION } from '../lib'
 import {
   backendFolder,
   doorKey,
@@ -2397,7 +2397,9 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
     }
     // What the person is told of a database that will not open: whether this program began it and never loaded a function into it
     const neverLoaded = !database || (note.made !== undefined && note.functions === undefined && note.unsettled === undefined)
+    const starting = performance.now()
     child = await up(file, config, lock, neverLoaded, say, signal)
+    tookSaid(say, 'backend_program_up', starting)
     say(`backend: started (pid ${child.pid})`)
     // It runs on the data: a program kept for another release is of no more use now. One that
     // cannot be removed now, as one that is still running on Windows cannot, is left for the next time.
@@ -2448,7 +2450,9 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
       note = { ...note, loading: FUNCTIONS_HASH }
       writeNote(note)
       try {
+        const loading = performance.now()
         await load(config, say, signal)
+        tookSaid(say, 'functions_load', loading)
         const { loading: _, behind: __, unsettled: ___, ...rest } = note
         // Only now is the database at this version of It, and nothing of it is unlearned
         note = { ...rest, functions: FUNCTIONS_HASH, functionsOf: VERSION, load: wanted, port: config.port }

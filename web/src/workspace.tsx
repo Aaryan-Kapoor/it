@@ -1,0 +1,876 @@
+// A workspace: one conversation with an agent started from It, at `/w/<key>`. Before the agent
+// has a page it is a conversation over a field of dots: the person's words, what It knows of the
+// start, the agent's own lines and words, and a box to type in. When the agent opens its page,
+// the conversation changes into that page, which fills the window with the agent's seat over it.
+// What the person types goes to the agent from the site, never from the page.
+import './workspace.css'
+
+import { TAKES } from '@it/protocol'
+import { useMutation, useQuery } from 'convex/react'
+import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { AppMark, appChoiceName, appName } from './appmark'
+import { FilesSent } from './attach'
+import { copy } from './brand'
+import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
+import type { MachineRow } from './home-data'
+import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
+import type { Listening } from './listening'
+import { ownerOf } from './media'
+import { Mount } from './mount'
+import { say } from './notifications'
+import { refusedClick, refusedLately, thisSession } from './outbox'
+import { ActionStatus, RefusedClick, RefusedLately, type Turn, useUnreachable } from './pages'
+import { progressFor } from './progress'
+import type { PageConnection } from './readiness'
+import { useSeat } from './seat'
+import { useSession } from './session'
+import {
+  type Again,
+  backSaid,
+  NOTHING_TO_STOP,
+  pinnedSaid,
+  QUESTION_CLOSED,
+  sayArchived,
+  useConnected,
+  useControls,
+  useRemedies,
+  useTyping,
+  useWorkspace,
+} from './workspace-data'
+import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
+import { AskCard, HomeMark, I, type MenuProps, openSwitcher, Rename, Seat, SeatMenu, seatClock, TypeBox, Who } from './workspace-seat'
+import {
+  allowedFor,
+  clockOf,
+  clockSince,
+  conversationOf,
+  deliverySaid,
+  type FailureWords,
+  failureOf,
+  hasSpoken,
+  type Remedy,
+  resumeCommand,
+  type Said,
+  seatLine,
+  shortened,
+  startCommand,
+  stateWord,
+  stepsOf,
+  stoppable,
+  toneOf,
+  typingStartsAgain,
+  type Workspace,
+  waitsForYou,
+} from './workspace-words'
+
+/** What the remedies of a failed start are asked of before the workspace is there, which is nothing. */
+const NO_WORKSPACE: Again = { key: '', title: '', harness: '', via: null, machine: { id: '', name: null }, folderPath: '', mode: null }
+const NO_FAILURE: FailureWords = { headline: '', happened: '', todo: '', step: '', short: '', remedies: [], showsInTerminal: false }
+
+/** The workspace at `/w/<key>`. */
+export function WorkspaceView({ workspaceKey }: { workspaceKey: string }) {
+  return (
+    <NoSuchBoundary key={workspaceKey}>
+      <WorkspaceIn wkey={workspaceKey} />
+    </NoSuchBoundary>
+  )
+}
+
+/** A workspace that is not the person's, or no longer there, is said to be so, with the way home. Anything else is the site's to handle. */
+class NoSuchBoundary extends Component<{ children: ReactNode }, { gone: boolean }> {
+  override state = { gone: false }
+  static getDerivedStateFromError(err: unknown) {
+    if (refusal(err).code !== 'not_found') throw err
+    return { gone: true }
+  }
+  override render() {
+    if (!this.state.gone) return this.props.children
+    return (
+      <main className="ws ws-gone" role="alert">
+        <p>There is no such workspace. It may have been made room for, or this link is for another It.</p>
+        <button type="button" onClick={() => navigate('/')}>
+          Go home
+        </button>
+      </main>
+    )
+  }
+}
+
+type Phase = 'forming' | 'changing' | 'page'
+
+function WorkspaceIn({ wkey }: { wkey: string }) {
+  const { user: who, role, service } = useSession()
+  const user = who ?? ''
+  const allowed = allowedFor(role)
+  const { w, now, status, failure } = useWorkspace(wkey)
+  const doings = w?.doings ?? []
+  const typing = useTyping(user, wkey, w?.messages)
+  const controls = useControls(user)
+  const connected = useConnected()
+  const display = useQuery(api.displays.mine, { key: displayKey() })
+  const machines = useQuery(api.machines.list, allowed.retry ? {} : 'skip') as MachineRow[] | undefined
+  const machine = machines?.find((m) => m.id === w?.machine.id)
+  // What can be done about a start that failed, from the words of its failure
+  const failed = status === 'failed' && w ? failureOf(w, failure) : null
+  const remedies = useRemedies(w ?? NO_WORKSPACE, failure, failed ?? NO_FAILURE, machines, now, allowed.retry && failed !== null)
+  const slug = w?.face?.slug
+  const page = useQuery(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip')
+  const answer = useMutation(api.workspaces.answer)
+  const [answering, setAnswering] = useState(false)
+
+  // ══ Which of its views it is in: the conversation, the change into the page, or the page ══
+  const [phase, setPhase] = useState<Phase | null>(null)
+  const hasFace = Boolean(w?.face)
+  useEffect(() => {
+    if (!w) return
+    // A workspace that has its page when it is opened shows it at once, with no change
+    if (phase === null) setPhase(hasFace ? 'page' : 'forming')
+    else if (phase === 'forming' && hasFace) setPhase('changing')
+    else if (phase !== 'forming' && !hasFace) setPhase('forming')
+  }, [w, hasFace, phase])
+
+  const [seatOpen, setSeatOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const [seatShown, setSeatShown] = useState(false)
+  const [focusDock, setFocusDock] = useState(0)
+  /** What the page's own script last failed with, and which version of the page that was. */
+  const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
+
+  const root = useRef<HTMLDivElement>(null)
+  const forming = useRef<HTMLDivElement>(null)
+  const faceBox = useRef<HTMLDivElement>(null)
+  const cells = useRef<HTMLCanvasElement>(null)
+  const agentFace = useRef<HTMLSpanElement>(null)
+  // Where the page asks for the seat (seat.ts): the workspace's own view holds both the page and the seat, and does not scroll
+  const seat = useSeat(root)
+  const placement = { placed: seat.placed, style: seat.placed ? seat.style : {} }
+  // The seat drawn otherwise (opened or closed, with a question or without, in another state)
+  // settles again, shielded, before it takes a press: a press aimed at what was there lands nowhere
+  const seatLook = w && status ? `${seatOpen}|${seatLine(w, status, now).kind}|${w.ask?.id ?? ''}` : ''
+  const { spot } = seat
+  useLayoutEffect(() => {
+    if (seatLook) spot.unsettle()
+  }, [seatLook, spot])
+
+  useEffect(() => {
+    if (w) document.title = `${w.title} · It`
+    return () => {
+      document.title = 'It'
+    }
+  }, [w])
+
+  // ══ The change ══
+  const ready = useCallback(() => faceBox.current?.querySelector('iframe[data-shown="true"], .mount-note[role="alert"]') != null, [])
+  useEffect(() => {
+    if (phase !== 'changing') return
+    const face = faceBox.current
+    const canvas = cells.current
+    if (!face || !canvas) return
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (still) {
+      // Less motion: the page fades in once it is ready, and the seat appears
+      face.style.clipPath = ''
+      face.style.opacity = '0'
+      const begun = performance.now()
+      let raf = 0
+      const wait = () => {
+        if (!ready() && performance.now() - begun < WAIT_FOR_PAGE_MS) {
+          raf = requestAnimationFrame(wait)
+          return
+        }
+        face.style.transition = 'opacity 0.2s'
+        face.style.opacity = '1'
+        if (forming.current) forming.current.style.opacity = '0'
+        setSeatShown(true)
+        raf = window.setTimeout(() => setPhase('page'), 220) as unknown as number
+      }
+      raf = requestAnimationFrame(wait)
+      return () => {
+        cancelAnimationFrame(raf)
+        clearTimeout(raf)
+      }
+    }
+    face.style.clipPath = 'path("M0 0Z")'
+    let shown = false
+    return runChange(
+      canvas,
+      () => {
+        const at = root.current?.getBoundingClientRect()
+        const box = agentFace.current?.getBoundingClientRect()
+        return box && at ? { x: box.right - at.left, y: box.bottom - at.top } : { x: (at?.width ?? 0) / 2, y: (at?.height ?? 0) / 3 }
+      },
+      ready,
+      (t, clip) => {
+        if (forming.current) forming.current.style.opacity = String(Math.max(0, Math.min(1, 1 - (t - 0.1) / 0.3)))
+        face.style.clipPath = clip ?? ''
+        if (t > SEAT_AT && !shown) {
+          shown = true
+          setSeatShown(true)
+        }
+      },
+      () => setPhase('page'),
+    )
+  }, [phase, ready])
+  useEffect(() => {
+    if (phase === 'page' && faceBox.current) {
+      faceBox.current.style.clipPath = ''
+      faceBox.current.style.opacity = ''
+    }
+    if (phase === 'forming') setSeatShown(false)
+  }, [phase])
+
+  // The page is told whether the seat is drawn over it, so that it leaves room for it only then
+  const seatDrawn = Boolean(w?.face) && (phase === 'page' || seatShown)
+  useEffect(() => seat.spot.show(seatDrawn), [seat.spot, seatDrawn])
+
+  // ══ What the page knows of its agent, which the bar said, and which the page is told ══
+  const recent = useQuery(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip')
+  const unreachable = useUnreachable()
+  const work = page ? { turn: (page as { turn?: Turn | null }).turn ?? null, machineSeenAt: page.machineSeenAt, stoppedAt: page.stoppedAt } : undefined
+  const progress = page ? progressFor(recent, unreachable ? undefined : work, now, (page as { listening?: Listening }).listening) : null
+  const progressSaid = progress ? JSON.stringify(progress) : null
+  const faulted = page && fault?.of === `${page.id}:${page.version}` ? fault : null
+
+  // ══ Keys: / to type, Escape to close and twice to go home, ⌘. to stop, F for fullscreen ══
+  const lastEscape = useRef(0)
+  const statusNow = status
+  const stop = useCallback(() => {
+    if (!w || !allowed.stop) return
+    void controls.stop({ key: w.key }).then(
+      (r) => r.stopping || say(NOTHING_TO_STOP),
+      (err) => say(refusal(err).message, 'error'),
+    )
+  }, [w, allowed.stop, controls])
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+      const t = e.target as HTMLElement | null
+      const typingHere = t?.closest?.('input, textarea, select, [contenteditable="true"]') != null
+      if (e.key === 'Escape') {
+        if (escapeLeavesFullscreen() || document.querySelector('.modal-overlay, .finder-overlay, .notif-panel')) return
+        if (seatOpen) {
+          setSeatOpen(false)
+          return
+        }
+        if (performance.now() - lastEscape.current < 900) navigate('/')
+        lastEscape.current = performance.now()
+        return
+      }
+      if (e.key === '.' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault()
+        stop()
+        return
+      }
+      if (typingHere || e.metaKey || e.ctrlKey || e.altKey) return
+      if (e.key === '/') {
+        e.preventDefault()
+        if (phase === 'page') setSeatOpen(true)
+        else setFocusDock((n) => n + 1)
+      } else if (e.key === 'f' || e.key === 'F') {
+        if (!fullscreenAvailable()) return
+        e.preventDefault()
+        if (document.fullscreenElement) leaveFullscreen().catch(() => {})
+        else enterFullscreen().catch(() => say('This browser did not go fullscreen.', 'error'))
+      }
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [seatOpen, phase, stop])
+
+  const conversation = useMemo(
+    () => (w && statusNow ? conversationOf(w, typing.held, statusNow, now, connected) : []),
+    [w, typing.held, statusNow, now, connected],
+  )
+
+  if (!w || !statusNow || phase === null) return <main className="ws" ref={root} role="status" />
+
+  const app = appName(w.harness)
+  const waits = waitsForYou(w, statusNow)
+  const tone = toneOf(statusNow, waits)
+  const since = clockSince(w, statusNow)
+  const clock = seatClock(since, now)
+  const line = seatLine(w, statusNow, now)
+  const conversationId = w.conversation
+
+  const onAnswer = (value: string) => {
+    if (!w.ask || answering) return
+    setAnswering(true)
+    // One answer to one question: the same id however often it is pressed, so that a lost answer sent again is the same answer
+    answer({ key: w.key, ask: w.ask.id, choice: value, displayKey: displayKey(), clientActionId: `answer-${w.ask.id}`, expectedSession: thisSession() })
+      .catch((err: unknown) => say((refusal(err) as { closed?: boolean }).closed ? QUESTION_CLOSED : refusal(err).message, 'error'))
+      .finally(() => setAnswering(false))
+  }
+  const remedy = (r: Remedy, typed?: string, files?: File[]) => remedies.run(r, typed, files).catch((err) => say(refusal(err).message, 'error'))
+  const onRetry = remedies.list.some((x) => x.r === 'retry') ? () => void remedy('retry') : null
+  const onSend = async (text: string, files: File[] = []): Promise<boolean> => {
+    // A start that failed before its conversation began has nothing for a message to go to: it is started again, with what was typed added
+    if (typingStartsAgain(w, statusNow)) {
+      // With files, the home's box is opened with all of it, to be started from there, since a start again from here sends no file
+      await remedy(files.length ? 'edit' : 'retry', text, files)
+      return true
+    }
+    return typing.send(text, files)
+  }
+
+  const menu: MenuProps = {
+    w,
+    allowed,
+    open: menuOpen,
+    onOpen: setMenuOpen,
+    onRename: (title) => void controls.rename({ key: w.key, title }).catch((err) => say(refusal(err).message, 'error')),
+    onRenameAsked: () => {
+      if (phase === 'page') setSeatOpen(true)
+      setRenaming(true)
+    },
+    onPin: () =>
+      void (w.pinned ? controls.unpin({ key: w.key }) : controls.pin({ key: w.key })).then(
+        () => say(pinnedSaid(!w.pinned)),
+        (err) => say(refusal(err).message, 'error'),
+      ),
+    onArchive: () =>
+      void controls.archive({ key: w.key }).then(
+        () => {
+          sayArchived(w.title, () => controls.unarchive({ key: w.key }))
+          navigate('/')
+        },
+        (err) => say(refusal(err).message, 'error'),
+      ),
+    onUnarchive: () =>
+      void controls.unarchive({ key: w.key }).then(
+        () => say(backSaid(w.title)),
+        (err) => say(refusal(err).message, 'error'),
+      ),
+    faceId: page?.id ?? null,
+    display: display ? { id: display.id, lockedTo: display.lockedTo ?? null } : null,
+    system: machine?.system ?? null,
+    conversation: conversationId,
+  }
+
+  const notices = page ? (
+    <div className="ws-p-notes">
+      {faulted && (
+        <span className="ws-note" data-tone="bad" role="alert" title={faulted.message}>
+          This page has an error in it, so it may not send what you do. {faulted.agentTold ? 'It has been sent to your agent' : 'Tell your agent'}:{' '}
+          {faulted.message}
+        </span>
+      )}
+      <RefusedClick user={user} artifactId={page.id} />
+      <RefusedLately user={user} artifactId={page.id} />
+      <span className="ws-clicks" role="status">
+        <ActionStatus
+          artifactId={page.id as Id<'artifacts'>}
+          user={user}
+          machine={page.machine}
+          machineSeenAt={page.machineSeenAt}
+          machineGone={page.machineGone === true}
+          machinePaused={page.machinePaused ?? null}
+          addonRuntime={page.addonRuntime ?? null}
+          pending={page.pending}
+          wakes={page.wake}
+          mayWake={role === 'owner'}
+          mayRetry={role === 'owner' && service?.functions === 'current'}
+          connection={(page as { connection?: PageConnection | null }).connection}
+          harness={page.session?.harness ?? page.agent}
+          agent={app}
+          stoppedAt={page.stoppedAt}
+          wakeFailed={page.wakeFailed}
+          answeredAt={page.answeredAt ?? null}
+          turn={(page as { turn?: Turn | null }).turn ?? null}
+          faulted={Boolean(faulted)}
+          slug={page.slug}
+          conversation={!('session' in page) || page.session !== null}
+          workspace
+        />
+      </span>
+    </div>
+  ) : null
+  const alert = faulted
+    ? 'This page has an error in it. Open the seat to see it.'
+    : page && (refusedClick(user, page.id) || refusedLately(user, page.id))
+      ? 'Something done on this page was not sent. Open the seat to see why.'
+      : null
+
+  return (
+    <main className="ws" ref={root} data-phase={phase}>
+      {w.face && phase !== 'forming' && (
+        <div className="ws-face" ref={faceBox}>
+          {page ? (
+            <Mount
+              key={`${page.id}:${page.version}:${display?.epoch ?? 0}`}
+              artifactId={page.id as Id<'artifacts'>}
+              title={page.title}
+              user={user}
+              madeBy={{ agent: app, machine: page.machine, owner: ownerOf(page) }}
+              progress={progressSaid}
+              seat={seat.spot}
+              onFault={(message, agentTold) => setFault({ of: `${page.id}:${page.version}`, message, agentTold })}
+            />
+          ) : null}
+        </div>
+      )}
+      {phase !== 'page' && (
+        <div className="ws-forming" ref={forming}>
+          <Forming
+            w={w}
+            status={statusNow}
+            now={now}
+            app={app}
+            allowed={allowed}
+            conversation={conversation}
+            doings={doings}
+            agentFace={agentFace}
+            menu={menu}
+            renaming={renaming}
+            setRenaming={setRenaming}
+            onSend={onSend}
+            onStop={stop}
+            stopAsked={controls.stopping}
+            remedies={remedies.list}
+            onRemedy={(r) => void remedy(r)}
+            remedying={remedies.busy}
+            filesNote={remedies.filesNote}
+            failed={failed}
+            onAnswer={onAnswer}
+            answering={answering}
+            focusDock={focusDock}
+            startedHere={w.startedOn !== null && w.startedOn === display?.id}
+            system={machine?.system ?? null}
+            conversationId={conversationId}
+            changing={phase === 'changing'}
+          />
+        </div>
+      )}
+      {phase === 'changing' && <canvas className="ws-cells" ref={cells} />}
+      {(phase === 'page' || seatShown) && w.face && (
+        <Seat
+          w={w}
+          tone={tone}
+          line={line}
+          clock={line.kind === 'working' ? clock : null}
+          working={stoppable(statusNow)}
+          allowed={allowed}
+          conversation={conversation}
+          doings={doings}
+          open={seatOpen}
+          onOpen={(o) => {
+            setSeatOpen(o)
+            setMenuOpen(false)
+          }}
+          onSend={onSend}
+          onStop={stop}
+          stopAsked={controls.stopping}
+          onRetry={onRetry}
+          retrying={remedies.busy}
+          onAnswer={onAnswer}
+          answering={answering}
+          menu={menu}
+          notices={notices}
+          alert={alert}
+          pageId={page?.id ?? null}
+          pageTitle={page?.title ?? w.title}
+          user={user}
+          placement={placement}
+          settling={!seat.still}
+          appearing={phase === 'changing'}
+          renaming={renaming}
+          setRenaming={setRenaming}
+          now={now}
+        />
+      )}
+    </main>
+  )
+}
+
+// ══ Before the page ══
+
+interface FormingProps {
+  w: Workspace
+  status: NonNullable<ReturnType<typeof useWorkspace>['status']>
+  now: number
+  app: string
+  allowed: ReturnType<typeof allowedFor>
+  conversation: Said[]
+  doings: { text: string; at: number }[]
+  agentFace: RefObject<HTMLSpanElement | null>
+  menu: MenuProps
+  renaming: boolean
+  setRenaming: (on: boolean) => void
+  onSend: (text: string, files?: File[]) => Promise<boolean>
+  onStop: () => void
+  stopAsked: boolean
+  remedies: { r: Remedy; label: string }[]
+  onRemedy: (r: Remedy) => void
+  remedying: boolean
+  filesNote: string | null
+  failed: FailureWords | null
+  onAnswer: (value: string) => void
+  answering: boolean
+  focusDock: number
+  startedHere: boolean
+  system: string | null
+  conversationId: string | null
+  changing: boolean
+}
+
+/** The conversation before the agent has a page, over the field the page will be made of. */
+function Forming(p: FormingProps) {
+  const { w, status, now, app } = p
+  const field = useRef<HTMLCanvasElement>(null)
+  const fieldOf = useRef<Field | null>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const quiet = status === 'failed' || status === 'stopped'
+  const waits = waitsForYou(w, status)
+  const tone = toneOf(status, waits)
+  const steps = stepsOf(w, status, now)
+
+  // The field, which ripples out from the agent's face each time it says what it is doing. It is
+  // made once for the view, and what changes about it is told to it below
+  // biome-ignore lint/correctness/useExhaustiveDependencies: made once for the view
+  useEffect(() => {
+    const canvas = field.current
+    if (!canvas) return
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    const f = new Field(canvas, () => p.agentFace.current?.getBoundingClientRect() ?? null, quiet, still)
+    fieldOf.current = f
+    const sized = new ResizeObserver(() => f.redraw())
+    sized.observe(canvas)
+    return () => {
+      sized.disconnect()
+      f.stop()
+      fieldOf.current = null
+    }
+  }, [])
+  useEffect(() => fieldOf.current?.setQuiet(quiet), [quiet])
+  const doingAt = w.doing?.at
+  useEffect(() => {
+    if (doingAt) fieldOf.current?.ripple(1)
+  }, [doingAt])
+  // New words keep the newest in view, where the person was already at the bottom
+  const count = p.conversation.length + (w.doing ? 1 : 0) + (w.ask ? 1 : 0)
+  useEffect(() => {
+    void count
+    const s = scroller.current
+    if (s && s.scrollHeight - s.scrollTop - s.clientHeight < 240) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' })
+  }, [count])
+
+  const firstSaid = p.conversation.find((m) => m.first)
+  const rest = p.conversation.filter((m) => !m.first)
+  // The lines before the one it is on now: the one it is on is said large, and once only
+  const before = w.doing ? p.doings.filter((d) => d.at < (w.doing?.at ?? 0)) : p.doings
+  const past = (w.doing && before[before.length - 1]?.text === w.doing.text ? before.slice(0, -1) : before).slice(-4)
+  const clockMs =
+    status === 'failed' && w.facts.ended
+      ? w.facts.ended.at - w.createdAt
+      : (() => {
+          const s = clockSince(w, status)
+          return s === null ? null : now - s
+        })()
+  const working = status === 'working' || status === 'starting' || status === 'waiting'
+  const startsAgain = typingStartsAgain(w, status)
+  const placeholder = waits
+    ? 'Or answer in your own words…'
+    : status === 'failed'
+      ? `Say something, and It starts ${app} again with it…`
+      : working
+        ? `Tell ${app} something while it works…`
+        : `Tell ${app} something…`
+
+  return (
+    <>
+      <canvas className="ws-field" ref={field} />
+      <Corner {...p} />
+      <div className="ws-convo" ref={scroller}>
+        <div className="ws-convo-in">
+          {firstSaid && (
+            <div className="ws-you-said">
+              <p>{firstSaid.text}</p>
+              <FilesSent files={firstSaid.files} />
+              <small>
+                You, {timeOf(firstSaid.at)}
+                {p.startedHere ? ' · from this screen' : ''}
+              </small>
+            </div>
+          )}
+          <div className={`ws-agent is-${tone}`}>
+            <span className="ws-agent-face" ref={p.agentFace}>
+              <AppMark harness={w.harness} size={17} />
+            </span>
+            <div className="ws-agent-col">
+              <div className="ws-agent-head">
+                <b>{app}</b>
+                <span>{stateWord(status, waits, hasSpoken(w))}</span>
+                {clockMs !== null && <span className="ws-agent-clock">{clockOf(clockMs)}</span>}
+              </div>
+              <div className="ws-steps">
+                {steps.map((s) => (
+                  <div key={s.text} className={`ws-step is-${s.kind}`}>
+                    {s.kind === 'done' ? I.check() : s.kind === 'bad' ? I.x() : <span className="ws-spin" />}
+                    <span>{s.text}</span>
+                    <span className="ws-step-t">{s.since !== undefined ? clockOf(now - s.since) : (s.at ?? '')}</span>
+                  </div>
+                ))}
+              </div>
+              {(past.length > 0 || w.doing) && (
+                <div className="ws-doing">
+                  {past.map((d) => (
+                    <div key={`${d.at}:${d.text}`} className="ws-doing-past">
+                      {I.check()}
+                      <span>{d.text}</span>
+                    </div>
+                  ))}
+                  {w.doing && (
+                    <div key={w.doing.at} className={`ws-doing-now${working ? '' : ' is-still'}`} role="status" aria-live="polite">
+                      <i />
+                      <span className={working ? 'ws-shimmer' : undefined}>{w.doing.text}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+              {rest.map((m) =>
+                m.who === 'agent' ? (
+                  <p key={m.id} className="ws-words">
+                    {m.text}
+                  </p>
+                ) : (
+                  <div key={m.id} className="ws-you-said ws-you-said--later">
+                    {m.text && <p>{m.text}</p>}
+                    <FilesSent files={m.files} />
+                    <small>
+                      You, {timeOf(m.at)}
+                      {m.delivery && <span className={`ws-delivery is-${m.delivery.is}`}> · {deliverySaid(m.delivery, app)}</span>}
+                    </small>
+                  </div>
+                ),
+              )}
+              {w.ask && <AskCard ask={w.ask} app={app} allowed={p.allowed} onAnswer={p.onAnswer} answering={p.answering} now={now} />}
+              {status === 'failed' && <FailCard {...p} />}
+            </div>
+          </div>
+        </div>
+      </div>
+      {p.allowed.type ? (
+        <div className="ws-dock">
+          <TypeBox app={app} draftKey={w.key} onSend={p.onSend} placeholder={placeholder} className="ws-dock-in" focusKey={p.focusDock}>
+            {working && p.allowed.stop && (
+              <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title="Stop (⌘.)">
+                {I.stop()} <span>{p.stopAsked || w.stopping ? 'Stopping…' : 'Stop'}</span>
+              </button>
+            )}
+          </TypeBox>
+          <div className="ws-dock-note">
+            {startsAgain || status === 'failed' ? (
+              'Typing here starts it again, with what you type added.'
+            ) : (
+              <>
+                <span className="ws-dock-say">When {app} opens its page, the page takes this window and this conversation moves to its corner.</span>{' '}
+                <OpensOn w={w} />
+              </>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="ws-dock ws-dock--screen">
+          <div className="ws-dock-screen">
+            <Who w={w} tone={tone} />
+            <span>{w.doing && working ? w.doing.text : `${app} ${stateWord(status, waits)}`}</span>
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+/**
+ * The screen the workspace's page is to open on as well, while that choice still waits: chosen
+ * with its start or here, and changed here until the agent opens its page.
+ */
+function OpensOn({ w }: { w: Workspace }) {
+  const takesShowOn = useBackendTakes(TAKES.startShowOn)
+  const takesScreens = useBackendTakes(TAKES.screens)
+  const takes = takesShowOn && takesScreens
+  const screens = useQuery(api.displays.screens, takes ? { key: displayKey() } : 'skip') as
+    | { id: string; name: string; here: boolean; paired: boolean; awakeUntil: number | null; lockedTo: { title: string } | null }[]
+    | undefined
+  const choose = useMutation(api.workspaces.showOn)
+  const [open, setOpen] = useState(false)
+  const box = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e: PointerEvent) => !(e.target instanceof Node && box.current?.contains(e.target)) && setOpen(false)
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      setOpen(false)
+    }
+    document.addEventListener('pointerdown', away)
+    document.addEventListener('keydown', key, true)
+    return () => {
+      document.removeEventListener('pointerdown', away)
+      document.removeEventListener('keydown', key, true)
+    }
+  }, [open])
+  const others = (screens ?? []).filter((d) => d.paired && !d.here)
+  if (!takes || !others.length) return null
+  const chosen = others.find((d) => d.id === w.showOn) ?? null
+  const pick = (id: string | null) => {
+    setOpen(false)
+    void choose({ key: w.key, displayId: id as Id<'displays'> | null, expectedSession: thisSession() }).then(
+      () => say(id ? `It opens on ${others.find((d) => d.id === id)?.name ?? 'that screen'} as well, once its page is ready.` : 'It opens here only.'),
+      (err) => {
+        const r = refusal(err) as ReturnType<typeof refusal> & { locked?: unknown; notPaired?: unknown }
+        say(r.locked ? 'That screen is locked to another page. Unlock it there first.' : r.message, 'error')
+      },
+    )
+  }
+  return (
+    <span className="ws-opens" ref={box}>
+      {chosen && (
+        <>
+          It opens on <b>{chosen.name}</b> as well.{' '}
+        </>
+      )}
+      <button type="button" className="ws-opens-b" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {chosen ? 'Change' : 'Open it on a screen as well'}
+      </button>
+      {open && (
+        <span className="ws-menu ws-opens-pop" role="menu" aria-label="Where its page opens">
+          <button type="button" role="menuitem" className={`ws-mi${chosen ? '' : ' is-on'}`} onClick={() => pick(null)}>
+            {I.screen()}
+            <span>Here only</span>
+            <span className="ws-mi-k">{chosen ? null : I.check()}</span>
+          </button>
+          {others.map((d) => (
+            <button
+              type="button"
+              role="menuitem"
+              key={d.id}
+              className={`ws-mi${chosen?.id === d.id ? ' is-on' : ''}`}
+              disabled={Boolean(d.lockedTo)}
+              title={d.lockedTo ? `Locked to ${d.lockedTo.title}. Unlock it there first.` : undefined}
+              onClick={() => pick(d.id)}
+            >
+              {I.screen()}
+              <span>
+                {d.name}
+                {d.lockedTo ? <small> · locked</small> : d.awakeUntil === null || d.awakeUntil < Date.now() ? <small> · asleep</small> : null}
+              </span>
+              <span className="ws-mi-k">{chosen?.id === d.id ? I.check() : null}</span>
+            </button>
+          ))}
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** Over the conversation before the page: the way home, the workspace's name, and Go to and More. With a page, all of it is in the seat. */
+function Corner(p: FormingProps) {
+  const { w } = p
+  return (
+    <div className="ws-corner">
+      <a
+        className="ws-home-btn"
+        href="/"
+        title="Home (esc twice)"
+        aria-label="Home"
+        onClick={(e) => {
+          e.preventDefault()
+          navigate('/')
+        }}
+      >
+        {I.back()}
+        <HomeMark className="ws-home-mark" />
+      </a>
+      <div className="ws-corner-title">
+        {p.renaming ? (
+          <Rename
+            title={w.title}
+            onDone={(t) => {
+              p.setRenaming(false)
+              if (t !== null) p.menu.onRename(t)
+            }}
+          />
+        ) : (
+          <b>
+            {p.allowed.rename ? (
+              <button type="button" className="ws-title-btn" title="Rename" onClick={() => p.setRenaming(true)}>
+                {w.title}
+              </button>
+            ) : (
+              w.title
+            )}
+          </b>
+        )}
+        <small>
+          <AppMark harness={w.harness} via={w.via} size={12} />
+          {[appChoiceName(w.harness, w.via), w.machine.name, w.folder].filter(Boolean).join(' · ')}
+        </small>
+      </div>
+      <span className="ws-sp" />
+      <button type="button" className="ws-ib" title="Go to a workspace or page (⌘K)" aria-label="Go to a workspace or page" onClick={openSwitcher}>
+        {I.search()}
+      </button>
+      <span className="ws-corner-more">
+        <button
+          type="button"
+          className="ws-ib"
+          title="More"
+          aria-label="More"
+          aria-haspopup="menu"
+          aria-expanded={p.menu.open}
+          onClick={() => p.menu.onOpen(!p.menu.open)}
+        >
+          {I.more()}
+        </button>
+        <SeatMenu {...p.menu} inView={{ goTo: true, title: p.allowed.rename }} />
+      </span>
+    </div>
+  )
+}
+
+/** Why the start failed, in It's own words, with the command that shows the rest in a terminal, and what can be done. */
+function FailCard(p: FormingProps) {
+  const { w } = p
+  const words = p.failed
+  if (!words) return null
+  // Where the agent said something, its conversation is there to continue; where it did not, the app is run again as It ran it
+  const command = words.showsInTerminal
+    ? hasSpoken(w)
+      ? (resumeCommand(w.harness, w.via, p.conversationId, w.folderPath, p.system) ?? startCommand(w.harness, w.folderPath, w.mode, p.system))
+      : startCommand(w.harness, w.folderPath, w.mode, p.system, w.harness === 'claude-code' && w.via === null ? p.conversationId : null)
+    : null
+  return (
+    <div className="ws-fail" role="alert">
+      <h3>
+        <span className="ws-sdot" data-s="failed" />
+        {words.headline}
+      </h3>
+      <p>
+        {words.happened} {words.todo}
+      </p>
+      {command && (
+        <div className="ws-copy">
+          <span>$</span>
+          <code title={command}>{shortened(command)}</code>
+          <button type="button" onClick={async () => say((await copy(command)) ? 'Command copied' : 'Copy failed')}>
+            {I.link(12)} Copy
+          </button>
+        </div>
+      )}
+      {p.filesNote && p.remedies.some((x) => x.r === 'retry') && <p className="ws-fail-files">{p.filesNote} Try again starts it without them.</p>}
+      {p.remedies.length > 0 && (
+        <div className="ws-fail-a">
+          {p.remedies.map((x, i) => (
+            <button type="button" key={x.r} data-primary={i === 0 || undefined} disabled={p.remedying} onClick={() => p.onRemedy(x.r)}>
+              {x.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+const timeOf = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()

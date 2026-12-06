@@ -21,6 +21,7 @@ import {
   STORE_KEY,
 } from '@it/protocol'
 import { embeds } from './embeds'
+import { seat } from './seat'
 
 interface Config {
   app: string
@@ -332,6 +333,7 @@ function withKept(s: State, kept: State): State {
 
 function receive(message: SiteToPage): void {
   if (players.received(message)) return
+  if (agentSeat.received(message)) return
   if (message.type === 'it:state') {
     sent = isObject(message.state) ? message.state : {}
     revision = message.revision
@@ -561,6 +563,11 @@ function store(key: string, value: unknown): Promise<unknown> {
 // Players and maps from the providers on It's list, which the site hosts over the page where the
 // site says that it does (embeds.ts)
 const players = embeds(send, id)
+// Where the page wants the seat of its workspace's agent, told to a site that draws one (seat.ts).
+// Nothing of it is held for a channel to come: where the seat goes is told afresh over each
+const agentSeat = seat((message) => {
+  if (port) post(port, message)
+})
 
 /** What a page is told of a value it kept with a site that takes one at a time, which was on its way when its channel to the site was lost. */
 const LOST = 'The page lost its channel to It for a moment, so this may not have been kept. Keep it again.'
@@ -579,6 +586,7 @@ function lost(): void {
   port.close()
   port = null
   players.lost()
+  agentSeat.lost()
   // What was asked of the microphone or the camera and not answered is held again, before what
   // was held still, and sent over the next channel once the site has counted this document's
   // load there: the site ended whatever it had begun for it as it let the channel go
@@ -645,6 +653,7 @@ window.addEventListener('message', (e) => {
     else post(port, m)
   }
   players.hosted(e.data.embeds === true)
+  agentSeat.opened(e.data.seat === true)
   sendHeld()
   flush()
 })
@@ -2448,6 +2457,15 @@ const api = {
   get isFullscreen() {
     return itsFullscreen ? itsElement() !== null : browsersFullscreen() !== null
   },
+  /**
+   * Whether It draws the seat of this page's agent over the page now, as it does where the page is
+   * shown in its workspace. While it does, the page's `<html>` carries `data-it-seat`.
+   */
+  get seat() {
+    return agentSeat.shown
+  },
+  /** Calls `fn(shown)` whenever `It.seat` changes, and at once where it is true. Returns how to stop hearing. */
+  onSeat: agentSeat.onSeat,
 }
 
 Object.defineProperty(window, 'It', { value: api, writable: false })

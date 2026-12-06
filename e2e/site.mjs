@@ -498,7 +498,8 @@ export function expectations({ linger = 3000 } = {}) {
 /** Whether a tab shows the site as a paired browser sees it. */
 export const paired = (page) =>
   page
-    .locator('header.bar')
+    .locator('header.bar, .hm')
+    .first()
     .isVisible()
     .catch(() => false)
 /** Waits for a tab to show the site as a paired browser sees it, and says what it shows when it does not. */

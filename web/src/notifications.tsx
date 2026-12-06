@@ -4,6 +4,7 @@
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { IconBell } from './brand'
+import { Glyph } from './glyphs'
 import { ago, api, displayKey, type Id, navigate, refusal, useNow } from './lib'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
@@ -23,10 +24,16 @@ const TOAST_MS = 8_000
 
 // ---------- the site's own words ----------
 
+/** One thing the person can do about what the site said, such as Undo after something was archived. */
+export interface SaidAction {
+  label: string
+  run: () => void
+}
 interface Said {
   id: number
   text: string
   tone: 'info' | 'error'
+  action?: SaidAction
 }
 let said: Said[] = []
 let nextId = 1
@@ -34,18 +41,19 @@ const hearers = new Set<() => void>()
 const tell = () => {
   for (const fn of hearers) fn()
 }
-/** Shows a few words over whatever is on screen, for a moment. */
-export function say(text: string, tone: Said['tone'] = 'info'): void {
-  const id = nextId++
-  said = [...said, { id, text, tone }]
+const unsay = (id: number) => {
+  said = said.filter((s) => s.id !== id)
   tell()
-  setTimeout(
-    () => {
-      said = said.filter((s) => s.id !== id)
-      tell()
-    },
-    tone === 'error' ? 6000 : 2600,
-  )
+}
+/**
+ * Shows a few words over whatever is on screen, for a moment, with one thing to do about them
+ * where there is one. Words with something to do stay long enough to be read and done.
+ */
+export function say(text: string, tone: Said['tone'] = 'info', action?: SaidAction): void {
+  const id = nextId++
+  said = [...said, { id, text, tone, ...(action ? { action } : {}) }]
+  tell()
+  setTimeout(() => unsay(id), action ? 7000 : tone === 'error' ? 6000 : 2600)
 }
 const watchSaid = (fn: () => void) => {
   hearers.add(fn)
@@ -146,8 +154,24 @@ export function Toasts() {
   return (
     <div className="toasts toast-stack" aria-live="polite">
       {own.map((s) => (
-        <div key={`own-${s.id}`} className={`toast toast--own${s.tone === 'error' ? ' toast--error' : ''}`} role={s.tone === 'error' ? 'alert' : 'status'}>
+        <div
+          key={`own-${s.id}`}
+          className={`toast toast--own${s.tone === 'error' ? ' toast--error' : ''}${s.action ? ' toast--act' : ''}`}
+          role={s.tone === 'error' ? 'alert' : 'status'}
+        >
           <p className="toast-text">{s.text}</p>
+          {s.action && (
+            <button
+              type="button"
+              className="toast-btn toast-own-act"
+              onClick={() => {
+                unsay(s.id)
+                s.action?.run()
+              }}
+            >
+              {s.action.label}
+            </button>
+          )}
         </div>
       ))}
       {fresh.map((n) => (
@@ -180,8 +204,8 @@ export function Toasts() {
   )
 }
 
-/** The bell and its tray, with a count of what has not been seen on this display. `compact` is the bell of the bar over a page. */
-export function Bell({ compact = false }: { compact?: boolean }) {
+/** The bell and its tray, with a count of what has not been seen on this display. `compact` is the bell of the bar over a page, and `side` the bell at the top of the home's sidebar. */
+export function Bell({ compact = false, side = false }: { compact?: boolean; side?: boolean }) {
   const notes = useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined
   const seen = useMutation(api.notifications.seen)
   const dismiss = useMutation(api.notifications.dismiss)
@@ -215,21 +239,21 @@ export function Bell({ compact = false }: { compact?: boolean }) {
       <button
         ref={opener}
         type="button"
-        className={`icon bell notif-btn ${compact ? 'nav-action' : 'grid-icon-btn'}`}
+        className={side ? 'hm-ib bell' : `icon bell notif-btn ${compact ? 'nav-action' : 'grid-icon-btn'}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         title="Notifications"
         aria-label={unseen ? `Notifications, ${unseen} new` : 'Notifications'}
         onClick={() => setOpen(!open)}
       >
-        <IconBell />
-        {unseen > 0 && <span className="count notif-badge">{unseen > 9 ? '9+' : unseen}</span>}
+        {side ? <Glyph name="bell" size={17} /> : <IconBell />}
+        {unseen > 0 && <span className={side ? 'hm-count count' : 'count notif-badge'}>{unseen > 9 ? '9+' : unseen}</span>}
       </button>
       {open && (
         <div
           ref={panel}
           tabIndex={-1}
-          className={`tray-panel notif-panel${compact ? ' notif-panel--low' : ''}`}
+          className={`tray-panel notif-panel${compact ? ' notif-panel--low' : ''}${side ? ' notif-panel--side' : ''}`}
           role="dialog"
           aria-modal="true"
           aria-label="Notifications"

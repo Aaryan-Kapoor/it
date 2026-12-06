@@ -369,7 +369,7 @@ try {
     notStopping()
     const tab = await (await browser.newContext()).newPage()
     await tab.goto(pairing)
-    await tab.locator('header.bar').waitFor({ timeout: 30_000 })
+    await tab.locator('header.bar, .hm').first().waitFor({ timeout: 30_000 })
 
     // Claude Code as a host such as T3 Code runs it: one process, messages in and events out as
     // lines of JSON. It may run `it` and nothing else without asking, as It's own reopening of

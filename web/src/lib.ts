@@ -461,10 +461,14 @@ export function keepTo(path: string | null): void {
 window.addEventListener('popstate', () => {
   if (leaves(location.pathname)) history.replaceState(null, '', keptTo)
 })
-export function navigate(path: string, replace = false): void {
+/**
+ * Goes to another address of the site. `state` goes with the address in the browser's history,
+ * for the view there to read, as the home's start box reads what it is to be opened filled in with.
+ */
+export function navigate(path: string, replace = false, state: unknown = null): void {
   const to = leaves(path) ? keptTo! : path
   if (to === location.pathname) return
-  history[replace ? 'replaceState' : 'pushState'](null, '', to)
+  history[replace ? 'replaceState' : 'pushState'](to === path ? state : null, '', to)
   for (const fn of listeners) fn()
 }
 export const usePath = () => useSyncExternalStore(subscribe, () => location.pathname)

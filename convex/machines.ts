@@ -8,6 +8,8 @@ import {
   newer,
   noWakeHere,
   QUOTA,
+  startHow,
+  startModeOf,
   TURN_ON_AGAIN_MS,
   TURN_ON_MS,
   TURNS_ON,
@@ -29,6 +31,7 @@ import { ownMachine, requireMachine, requireOwner } from './lib/authz'
 import { fail } from './lib/errors'
 import { NOT_LOADED_MOST } from './lib/listening'
 import { log } from './lib/log'
+import { byPerson, followPage, workspaceOf } from './lib/workspace'
 import { addonRuntime, session } from './schema'
 import { lineOf, pairedOf, revokeMachine } from './sessions'
 
@@ -54,6 +57,11 @@ const view = (m: Doc<'machines'>) => ({
   // The permission mode each app's reopened conversations run in, where one was chosen: any other is `automatic` (see `wakeModeOf`)
   wakeModes: m.wakeModes ?? [],
   runs: m.runs ?? [],
+  // The starts its connector says it can make (`startRoute`), and the folders its conversations ran in, newest first
+  starts: m.starts ?? [],
+  folders: m.folders ?? [],
+  // The models and the efforts a start may choose, by the route of each way of starting: a route with none offers no choice
+  startModels: m.startModels ?? {},
   // How many conversations open there have not loaded It's add-on: `it status` says so
   notLoaded: m.offAt === undefined ? (m.notLoaded ?? []).length : 0,
 })
@@ -329,7 +337,7 @@ export const turningOn = mutation({
 })
 
 /** How many conversations a machine may say it is running at once. Its connector runs only a few commands at a time. */
-const RUNS_MOST = 20
+export const RUNS_MOST = 20
 
 /** Why a machine whose It is from before the choice of mode was not let reopen a conversation, as the page says it: which machine to update, and how. */
 const olderIt = (name: string) =>
@@ -349,17 +357,38 @@ export const runBegan = mutation({
     // and is told to the machine as this run's own.
     // A click that is no longer there, or whose page is not, is not there to be reopened for
     // either: its page was deleted meanwhile, and what the stop said of it went with it.
+    const carried: Doc<'actions'>[] = []
     for (const id of ids ?? []) {
       const actionId = ctx.db.normalizeId('actions', id)
       const x = actionId ? await ctx.db.get(actionId) : null
       if (!x || x.userId !== machine.userId || !(await ctx.db.get(x.artifactId))) return { stopped: true }
       if (x.route === 'stopped' || (await stoppedSince(ctx, x))) return { stopped: true }
+      carried.push(x)
     }
+    // A conversation that a workspace begun on this machine runs in is reopened for what is sent
+    // to it whether or not Auto-wake is on, since the person started it from It and works in it
+    // there, and in the mode it was started in
+    const workspace = wakesOn(machine.system, machine.reopens) ? await workspaceOf(ctx, machine._id, s.harness, s.id) : null
     // And reopening may have been switched off for this app since the machine last heard: it
     // is asked here, where it is kept, and not only of what the machine remembers of it. (A
     // connector that names no clicks is one from before this was asked, and is taken at its word)
-    if (ids !== undefined && !(wakesOn(machine.system, machine.reopens) && (machine.wakes ?? []).some((w) => w.harness === s.harness)))
-      return { stopped: false, off: true }
+    const wakeOn = wakesOn(machine.system, machine.reopens) && (machine.wakes ?? []).some((w) => w.harness === s.harness)
+    if (!workspace && ids !== undefined && !wakeOn) return { stopped: false, off: true }
+    // Without Auto-wake, a workspace's conversation is reopened only for what the person sent it:
+    // what they typed to it or answered there, or did on one of its pages (`offeredUnder`). What a
+    // page of it sent with no sign of anyone at it waits for Auto-wake, as on any page
+    if (workspace && ids !== undefined && !wakeOn && !carried.some((x) => x.workspaceId === workspace._id && byPerson(x))) return { stopped: false, off: true }
+    if (workspace) {
+      const mode = startModeOf(s.harness, workspace.mode)
+      const others = (machine.runs ?? []).filter((r) => r.harness !== s.harness || r.sessionId !== s.id)
+      await ctx.db.patch(machine._id, {
+        runs: [
+          ...others,
+          { harness: s.harness.slice(0, 40), sessionId: s.id.slice(0, 200), since: Date.now(), ...(run ? { run: run.slice(0, 64) } : {}) },
+        ].slice(-RUNS_MOST),
+      })
+      return { stopped: false, ...(mode !== null ? { mode } : {}) }
+    }
     // The mode it runs in is asked here too, where the person's choice is kept, so that one changed
     // a moment ago holds for this run
     const mode = wakeModeOf(machine.wakeModes, s.harness)
@@ -549,6 +578,8 @@ export const inherit = internalMutation({
     for (const a of batch.page) {
       if (a.machineId !== from) continue
       await ctx.db.patch(a._id, { machineId: heir._id })
+      // A workspace begun on that identity is the later one's, with its own record
+      await followPage(ctx, a, { machineId: heir._id })
       await ctx.scheduler.runAfter(0, internal.actions.readdress, { artifactId: a._id })
     }
     if (!batch.isDone) await ctx.scheduler.runAfter(0, internal.machines.inherit, { from, to: heir._id, cursor: batch.continueCursor })
@@ -561,7 +592,14 @@ export const me = query({
   args: {},
   handler: async (ctx) => {
     const { machine } = await requireMachine(ctx)
-    return view(machine)
+    return {
+      ...view(machine),
+      // The stops the person asked of this machine's conversations, each by its conversation and
+      // when it was asked, the newest of each: the connector puts one asked since it last heard to
+      // the thread of T3 Code that holds the conversation, where one does, since It runs nothing
+      // there to end itself. A workspace whose conversation It does not know yet is named by its id
+      stops: (machine.stops ?? []).map((s) => ({ harness: s.harness, sessionId: s.sessionId, at: s.at })),
+    }
   },
 })
 
@@ -626,8 +664,10 @@ export const report = mutation({
     reopens: v.optional(v.boolean()),
     /** The apps its It reopens in the mode chosen for them, or `true` from an It that knew Codex's alone: one from before the choice does not say. */
     modes: v.optional(v.union(v.boolean(), v.array(v.string()))),
+    /** The starts its connector can make, by their routes (`startRoute`), where the backend names `TAKES.workspaces`: one from before workspaces does not say. */
+    starts: v.optional(v.array(v.string())),
   },
-  handler: async (ctx, { connectorVersion, harnesses, latest, system, paused, reopens, modes }) => {
+  handler: async (ctx, { connectorVersion, harnesses, latest, system, paused, reopens, modes, starts }) => {
     const { machine } = await requireMachine(ctx)
     const clean = kept(harnesses)
     // The newest version it has learned of is kept until it learns of another: a report made before it has looked says nothing of it
@@ -654,6 +694,12 @@ export const report = mutation({
         : modesKnown(modes)
             .slice(0, 20)
             .map((h) => h.slice(0, 40))
+    // What it can start, likewise, and only routes It knows
+    const known = (r: string) => {
+      const [via, harness] = r.includes(':') ? r.split(':', 2) : [undefined, r]
+      return startHow(harness ?? '', via) !== null
+    }
+    const startsNow = starts === undefined ? (moved ? undefined : machine.starts) : [...new Set(starts.filter(known))].slice(0, 20)
     const first = firstWord(machine, on, can)
     // Turning an add-on back on is over, done or not, once the machine no longer has it turned off: nothing is left to say of it
     const turns = (machine.turnOn ?? []).filter(
@@ -668,6 +714,7 @@ export const report = mutation({
       machine.paused === held &&
       machine.reopens === can &&
       JSON.stringify(machine.modes ?? null) === JSON.stringify(chooses ?? null) &&
+      JSON.stringify(machine.starts ?? null) === JSON.stringify(startsNow ?? null) &&
       !first
     // Written each time it says so, less a little for a report that comes a moment early: the
     // site calls a machine off once it has been quiet for a few of these
@@ -682,6 +729,7 @@ export const report = mutation({
         paused: held,
         reopens: can,
         modes: chooses,
+        starts: startsNow,
         turnOn: turns.length ? turns : undefined,
         ...(first ?? {}),
         // An upgrade that was asked for on the site is over once the machine runs another version:

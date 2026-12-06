@@ -39,7 +39,7 @@ import { printCleanly, verdict } from '../logs.mjs'
 import { launch, pairAsOwner } from '../site.mjs'
 import { newestFromUser, shellTool, standInModel, textOf } from './pi/model.mjs'
 import { startPi } from './pi/rpc.mjs'
-import { homeOnWindows, nodeAlone, patience, runRoot, systemPath, windows } from './windows.mjs'
+import { homeOnWindows, nodeAlone, patience, runRoot, slowSteps, systemPath, timedUp, windows } from './windows.mjs'
 
 printCleanly()
 const PACKAGE = '@earendil-works/pi-coding-agent'
@@ -367,11 +367,10 @@ body = (async () => {
       env,
       stdio: ['ignore', openSync(path.join(logs, 'serve.out.log'), 'w'), openSync(path.join(logs, 'serve.log'), 'w')],
     })
-    const up = await untilTrue(async () => {
-      const s = await it(['status'])
-      return s.running && s.connector?.ok ? s : null
-    }, patience(90_000))
-    if (!check('It runs, with its connector', up, readFileSync(path.join(logs, 'serve.log'), 'utf8').slice(-1500))) throw new Error('It did not start')
+    const coming = timedUp(() => it(['status']))
+    const up = await untilTrue(() => coming.up(), patience(90_000))
+    if (!check('It runs, with its connector', up, coming.said(readFileSync(path.join(logs, 'serve.log'), 'utf8')))) throw new Error('It did not start')
+    if (slowSteps(readFileSync(path.join(logs, 'serve.log'), 'utf8'))) console.log(slowSteps(readFileSync(path.join(logs, 'serve.log'), 'utf8')))
     check('and has heard from no add-on of Pi’s yet', (await loaded())?.state !== 'active', await loaded())
 
     // With no model at all, as Pi first starts for someone who has not chosen one
