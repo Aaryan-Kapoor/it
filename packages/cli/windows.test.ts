@@ -276,14 +276,20 @@ describe('a lock left by a process whose number Windows gave to another after a 
 
   test.skipIf(process.platform === 'win32')('the process found under the number is the holder only by when it was started', () => {
     asWindows(() => {
-      const lock = fileTime(Date.now() - 5 * 3600 * 1000)
+      // A start with a part of a microsecond in it, as Windows PowerShell tells one
+      const lock = (BigInt(fileTime(Date.now() - 5 * 3600 * 1000)) + 7n).toString()
+      const apart = (by: bigint) => (BigInt(lock) + by).toString()
       expect(isHolder(null, lock)).toBe(false)
       expect(isHolder(lock, lock)).toBe(true)
       // The list of processes tells it a microsecond less exactly
       expect(isHolder((BigInt(lock) - (BigInt(lock) % 10n)).toString(), lock)).toBe(true)
       // svchost.exe, started after the restart under the number the holder had
       expect(isHolder(fileTime(Date.now() - 60_000), lock)).toBe(false)
-      expect(sameStart((BigInt(lock) + 10n).toString(), lock)).toBe(false)
+      // Less than a microsecond apart, either way, is one start, and a whole microsecond is another
+      expect(sameStart(apart(9n), lock)).toBe(true)
+      expect(sameStart(apart(-9n), lock)).toBe(true)
+      expect(sameStart(apart(10n), lock)).toBe(false)
+      expect(sameStart(apart(-10n), lock)).toBe(false)
       expect(isHolder(undefined, '')).toBe(true)
       expect(isHolder('anything', '')).toBe(true)
     })
