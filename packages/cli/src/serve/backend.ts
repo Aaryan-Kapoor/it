@@ -451,31 +451,15 @@ export function sameStart(found: string, noted: string): boolean {
   return apart > -10n && apart < 10n
 }
 
-/** How long before the machine was last started a start has to be for it to be counted as before it, in hundreds of nanoseconds: ten minutes. */
-const BOOT_MARGIN = 6_000_000_000n
-/**
- * Whether a start It noted on Windows, as the system tells it there, was before the machine was
- * last started, by a margin that the system's measure of how long it has been up cannot get
- * wrong. No process started then still runs, whatever number it had. Asked only where the
- * process that has the number now will not say when it was started: a clock set forward since
- * the machine started could make a start after it look as if it was before.
- */
-export function beforeThisBoot(noted: string, uptimeSeconds = os.uptime(), now = Date.now()): boolean {
-  if (process.platform !== 'win32' || !/^\d+$/.test(noted) || !(uptimeSeconds > 0)) return false
-  const booted = (BigInt(Math.floor(now - uptimeSeconds * 1000)) + 11_644_473_600_000n) * 10_000n
-  return BigInt(noted) < booted - BOOT_MARGIN
-}
-
 /**
  * Whether the process found under a lock's number is the one the lock names, from when the
  * system says it was started (`startOf`) and when the lock says. None found is not it. One whose
- * start the system will not tell is taken to be it, unless the lock's own start was before the
- * machine was last started. A lock that says nothing of when is believed of whatever has the
- * number.
+ * start the system will not tell is taken to be it. A lock that says nothing of when is believed
+ * of whatever has the number.
  */
 export function isHolder(found: string | null | undefined, noted: string): boolean {
   if (found === null) return false
-  if (found === undefined) return !beforeThisBoot(noted)
+  if (found === undefined) return true
   return noted === '' || sameStart(found, noted)
 }
 
@@ -1259,9 +1243,7 @@ async function noneLeft(config: ServiceConfig, say: (line: string) => void, sign
   const pid = left?.program
   // A number that is no process's own would mean every process in this program's group
   if (left && left.where === where() && typeof pid === 'number' && Number.isInteger(pid) && pid > 1) {
-    let started = startOf(pid)
-    // One whose start Windows will not tell is not the program when the program was started before the machine was last started
-    if (started === undefined && typeof left.programStarted === 'string' && beforeThisBoot(left.programStarted)) started = null
+    const started = startOf(pid)
     if (started === undefined || (started !== null && typeof left.programStarted !== 'string'))
       throw new Problem(
         `A program is running under the number the backend program on this folder had (pid ${pid}), and It cannot tell whether it is that one.`,

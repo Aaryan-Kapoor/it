@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, test } from 'vitest'
 import { psQuote, RUN_ONCE, WINDOWS_CLEANUP, WINDOWS_PATH_MOST, windowsDeletionCommand } from './src/lib'
-import { beforeThisBoot, isHolder, sameStart, startOf } from './src/serve/backend'
+import { isHolder, sameStart, startOf } from './src/serve/backend'
 import {
   askedTwice,
   failure,
@@ -254,11 +254,8 @@ describe('a lock left by a process whose number Windows gave to another after a 
       rmSync(commands, { recursive: true, force: true })
     }
   }
-  // When the lock's holder was started, and when the machine was last started after it, as Windows tells times: hundreds of nanoseconds since 1601
+  // When something was started, as Windows tells times: hundreds of nanoseconds since 1601
   const fileTime = (ms: number) => ((BigInt(ms) + 11_644_473_600_000n) * 10_000n).toString()
-  const now = Date.UTC(2026, 10, 21, 5, 0, 0)
-  const upFor = 3 * 3600 // the machine was restarted three hours ago
-  const noted = fileTime(now - 5 * 3600 * 1000) // the holder was started five hours ago, before the restart
 
   test.skipIf(process.platform === 'win32')(
     'a start that Windows PowerShell will not tell is asked of the list of processes, and a number nobody has is none',
@@ -277,20 +274,6 @@ describe('a lock left by a process whose number Windows gave to another after a 
     },
   )
 
-  test.skipIf(process.platform === 'win32')('a holder whose start cannot be told is gone when it was started before the machine was', () => {
-    asWindows(() => {
-      expect(beforeThisBoot(noted, upFor, now)).toBe(true)
-      // Started after the restart, or within the margin before it, it may still run
-      expect(beforeThisBoot(fileTime(now - 2 * 3600 * 1000), upFor, now)).toBe(false)
-      expect(beforeThisBoot(fileTime(now - upFor * 1000 - 60_000), upFor, now)).toBe(false)
-      // A lock that says nothing of when, or the system saying nothing of how long it has been up, proves nothing
-      expect(beforeThisBoot('', upFor, now)).toBe(false)
-      expect(beforeThisBoot(noted, 0, now)).toBe(false)
-    })
-    // Elsewhere a machine's start is told another way
-    expect(beforeThisBoot(noted, upFor, now)).toBe(false)
-  })
-
   test.skipIf(process.platform === 'win32')('the process found under the number is the holder only by when it was started', () => {
     asWindows(() => {
       const lock = fileTime(Date.now() - 5 * 3600 * 1000)
@@ -301,11 +284,19 @@ describe('a lock left by a process whose number Windows gave to another after a 
       // svchost.exe, started after the restart under the number the holder had
       expect(isHolder(fileTime(Date.now() - 60_000), lock)).toBe(false)
       expect(sameStart((BigInt(lock) + 10n).toString(), lock)).toBe(false)
-      // Not told at all: gone only where the holder was started before the machine was
-      if (os.uptime() < 4 * 3600) expect(isHolder(undefined, lock)).toBe(false)
-      expect(isHolder(undefined, fileTime(Date.now()))).toBe(true)
       expect(isHolder(undefined, '')).toBe(true)
       expect(isHolder('anything', '')).toBe(true)
+    })
+  })
+
+  test.skipIf(process.platform === 'win32')('a process that neither Windows PowerShell nor the list of processes will date is taken to be the holder', () => {
+    asWindows((answer) => {
+      // The holder was started five hours ago, however long ago the machine was started
+      const lock = fileTime(Date.now() - 5 * 3600 * 1000)
+      answer('unknown\n')
+      expect(isHolder(startOf(process.pid), lock)).toBe(true)
+      answer('')
+      expect(isHolder(startOf(process.pid), lock)).toBe(true)
     })
   })
 })
