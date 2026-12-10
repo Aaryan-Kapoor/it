@@ -21,6 +21,7 @@ import {
   STORE_KEY,
 } from '@it/protocol'
 import { embeds } from './embeds'
+import { tallness } from './height'
 import { seat } from './seat'
 
 interface Config {
@@ -568,6 +569,10 @@ const players = embeds(send, id)
 const agentSeat = seat((message) => {
   if (port) post(port, message)
 })
+// How tall this document is, told to a site that frames it as the small page of a call (height.ts)
+const tall = tallness((message) => {
+  if (port) post(port, message)
+})
 
 /** What a page is told of a value it kept with a site that takes one at a time, which was on its way when its channel to the site was lost. */
 const LOST = 'The page lost its channel to It for a moment, so this may not have been kept. Keep it again.'
@@ -587,6 +592,7 @@ function lost(): void {
   port = null
   players.lost()
   agentSeat.lost()
+  tall.lost()
   // What was asked of the microphone or the camera and not answered is held again, before what
   // was held still, and sent over the next channel once the site has counted this document's
   // load there: the site ended whatever it had begun for it as it let the channel go
@@ -654,6 +660,7 @@ window.addEventListener('message', (e) => {
   }
   players.hosted(e.data.embeds === true)
   agentSeat.opened(e.data.seat === true)
+  tall.opened(e.data.call === true)
   sendHeld()
   flush()
 })

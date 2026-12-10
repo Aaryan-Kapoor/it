@@ -23,7 +23,7 @@
 // grants, control messages) is signed, and checked here against the backend's public keys.
 import { createHash, randomBytes } from 'node:crypto'
 import { statfs } from 'node:fs/promises'
-import { AUDIENCE, contentPort, contentType, httpsPort, isSafePath, LIMITS, onThisMachine, policyHost, SANDBOX, STORAGE, UPLOAD } from '@it/protocol'
+import { ATTENTION, AUDIENCE, contentPort, contentType, httpsPort, isSafePath, LIMITS, onThisMachine, policyHost, SANDBOX, STORAGE, UPLOAD } from '@it/protocol'
 import { createRemoteJWKSet, customFetch, errors, jwtVerify } from 'jose'
 import { createFiles, type Declared, type Files, nameOf } from './files'
 import { createLimits, type Limits } from './limits'
@@ -70,7 +70,7 @@ export interface Asked {
   address: string
 }
 
-/** One showing of a page: what its ticket said, and when it was opened and last asked under. */
+/** One showing of a page, or of the small page of a call for one: what its ticket said, and when it was opened and last asked under. */
 interface Showing {
   mount: string
   person: string
@@ -79,7 +79,7 @@ interface Showing {
   epoch: number
   /** The page's id, for the page's own use. */
   page: string
-  /** Where this version's bytes are kept. */
+  /** Where this version's bytes are kept, or those of the call's small page. */
   prefix: string
   version: string
   made: number
@@ -102,15 +102,20 @@ interface Service {
 }
 
 // Where bytes are kept: u/<person>/<page>/<version>/ for a version of a page, and beside the
-// versions u/<person>/<page>/f<id>/ for the files that were sent with one action on the page,
-// which are declared, uploaded, checked and deleted as a version's are. Each part is a plain id,
-// so a prefix can never mean more than it says, and deleting a page or everything of a person's
-// takes both kinds with it.
+// versions u/<person>/<page>/f<id>/ for the files that were sent with one action on the page and
+// u/<person>/<page>/c<id>/ for the small page of one call for the page (`it attention`), which
+// are declared, uploaded, checked and deleted as a version's are. Each part is a plain id, so a
+// prefix can never mean more than it says, and deleting a page or everything of a person's takes
+// every kind with it.
 const VERSION_PREFIX = /^u\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[0-9]+\/$/
 const FILE_PREFIX = /^u\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/f[A-Za-z0-9_-]+\/$/
-/** What may be declared and uploaded: a version, or a file sent with an action. */
-const UPLOADED_PREFIX = (prefix: string) => VERSION_PREFIX.test(prefix) || FILE_PREFIX.test(prefix)
-const ANY_PREFIX = /^u\/[A-Za-z0-9_-]+\/([A-Za-z0-9_-]+\/([0-9]+\/|f[A-Za-z0-9_-]+\/)?)?$/
+/** The small page of a call: one file, `ATTENTION.file`, which is shown as a page is and from nowhere else. */
+const CALL_PREFIX = /^u\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/c[A-Za-z0-9_-]+\/$/
+/** What may be declared and uploaded: a version, a file sent with an action, or the small page of a call. */
+const UPLOADED_PREFIX = (prefix: string) => VERSION_PREFIX.test(prefix) || FILE_PREFIX.test(prefix) || CALL_PREFIX.test(prefix)
+/** What a showing may be of: a version of a page, or the small page of a call for one. */
+const SHOWN_PREFIX = (prefix: string) => VERSION_PREFIX.test(prefix) || CALL_PREFIX.test(prefix)
+const ANY_PREFIX = /^u\/[A-Za-z0-9_-]+\/([A-Za-z0-9_-]+\/([0-9]+\/|[fc][A-Za-z0-9_-]+\/)?)?$/
 /** The names the files sent with one action are declared under, in their order: 1, 2 and so on. */
 const ATTACHED = /^[1-9][0-9]?$/
 /** Everything of one person's. */
@@ -457,7 +462,7 @@ async function open(it: Service, ticket: string, bare: Bare): Promise<Response> 
     /^[0-9]+$/.test(t.v as string) &&
     Number.isInteger(t.e) &&
     (t.e as number) >= 0 &&
-    VERSION_PREFIX.test(t.p as string)
+    SHOWN_PREFIX(t.p as string)
   if (!ok) {
     // Not a ticket the backend made for a showing: forged, altered or expired. Anyone can send
     // one as often as they like, so it is said by its reason alone
@@ -508,8 +513,8 @@ async function open(it: Service, ticket: string, bare: Bare): Promise<Response> 
     made: at,
     used: at,
   })
-  // The one line that says a display opened a page
-  it.log.log('showing.opened', { ...who, page: t.a as string, version: t.v as string, mount })
+  // The one line that says a display opened a page, or the small page of a call for it
+  it.log.log('showing.opened', { ...who, page: t.a as string, version: t.v as string, mount, ...(CALL_PREFIX.test(t.p as string) ? { call: true } : {}) })
   return bare(303, { location: `/s/${token}/v/${t.v}/index.html` })
 }
 
@@ -837,6 +842,9 @@ async function control(it: Service, request: Request, asked: Asked): Promise<Res
       if (files.length > LIMITS.actionFiles || total > LIMITS.actionFilesBytes) return refuse(400, 'malformed')
       if (files.some((f, i) => f.path !== String(i + 1) || (f.size as number) > LIMITS.actionFileBytes)) return refuse(400, 'malformed')
     }
+    // The small page of a call is one file under one name, and no larger than a call may carry
+    if (CALL_PREFIX.test(prefix) && (files.length !== 1 || files[0]!.path !== ATTENTION.file || !((files[0]!.size as number) <= LIMITS.attentionBytes)))
+      return refuse(400, 'malformed')
     const clean: { path: string; size: number; sha256: string }[] = []
     for (const f of files) {
       if (!isSafePath(f.path) || !Number.isInteger(f.size) || (f.size as number) < 0 || (f.size as number) > LIMITS.fileBytes) return refuse(400, 'malformed')

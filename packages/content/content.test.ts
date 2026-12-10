@@ -1941,6 +1941,79 @@ describe('files sent with actions', () => {
   })
 })
 
+describe('the small page of a call', () => {
+  ownService(false)
+  const SMALL = '<p>Move 312 files to the Trash?</p><button onclick="It.action(\'move\')">Move them</button>'
+  const callPrefix = (id: string, page = 'page1') => `u/${USER}/${page}/c${id}/`
+
+  test('is declared as one file under its own name, no larger than a call may carry, and in a folder that names one call', async () => {
+    const prefix = callPrefix('declared')
+    const big = (size: number) => ({ path: 'index.html', size, sha256: sha256('x') })
+    expect((await stage(prefix, [entry('page.html', SMALL)])).status).toBe(400)
+    expect((await stage(prefix, [entry('index.html', SMALL), entry('more.js', 'x')])).status).toBe(400)
+    expect((await stage(prefix, [big(LIMITS.attentionBytes + 1)])).status).toBe(400)
+    expect((await stage(`u/${USER}/page1/c/`, [entry('index.html', SMALL)])).status).toBe(400)
+    expect((await stage(`u/${USER}/page1/cx/y/`, [entry('index.html', SMALL)])).status).toBe(400)
+    expect((await stage(prefix, [big(LIMITS.attentionBytes)])).status).toBe(200)
+    expect((await stage(prefix, [entry('index.html', SMALL)])).status).toBe(200)
+  })
+
+  test('is uploaded under its grant, checked as it arrives, and nothing else is taken into its folder', async () => {
+    const prefix = callPrefix('uploaded')
+    const files = [entry('index.html', SMALL)]
+    await stage(prefix, files)
+    expect((await upload('index.html', `${SMALL}!`, { prefix, sha: sha256(SMALL) })).status).toBe(400)
+    expect((await upload('more.js', 'x', { prefix })).status).toBe(403)
+    // A grant for another call's folder, or for the page's own version, writes nothing here
+    expect((await upload('index.html', SMALL, { prefix, grant: await grantFor(callPrefix('another')) })).status).toBe(403)
+    expect((await control('verify', { prefix, files })).json()).toEqual({ ok: false, missing: ['index.html'] })
+    expect((await upload('index.html', SMALL, { prefix })).status).toBe(200)
+    expect((await control('verify', { prefix, files })).json()).toEqual({ ok: true, missing: [] })
+    // No grant to read a file sent with an action reads it: it is shown, and never handed out
+    const read = await sign('it-download', prefix, { p: prefix })
+    expect((await door('/download/1', { headers: { authorization: `Bearer ${read}` } })).status).toBe(401)
+  })
+
+  test('is shown as a page is: from the pages’ port, under a token of its own, sandboxed, with It placed first and bound to the page the call is for', async () => {
+    const prefix = callPrefix('shown')
+    await seedFiles(prefix, { 'index.html': SMALL })
+    // The page's own version is there beside it, and is no part of this showing
+    await seedFiles(`u/${USER}/page1/7/`, { 'index.html': INDEX, 'asset.js': 'window.loaded = true' })
+    const s = await open({ p: prefix, v: '7' })
+    const r = await show(`${s.at}/v/7/index.html`, { headers: DOCUMENT })
+    expect(r.status).toBe(200)
+    expectConfined('the small page', r)
+    // It is first, before the fragment's own markup, and says the page and the version the call is for
+    expect(r.text.indexOf('window.__IT__=')).toBeLessThan(r.text.indexOf('<p>Move 312 files'))
+    expect(r.text).toContain(`window.__IT__={"app":"${SITE}","id":"plan","version":7,"keep":"${s.at}/__it/keep"}`)
+    expect(r.text).toContain(SMALL)
+    expect((await show(`${s.at}/__it/keep`)).status).toBe(204)
+    // Nothing of the page's version is served under the call's showing, and nothing of the call under the page's
+    expect((await show(`${s.at}/v/7/asset.js`)).status).toBe(404)
+    const page = await open({ p: `u/${USER}/page1/7/`, v: '7' })
+    expect((await show(`${page.at}/v/7/index.html`, { headers: DOCUMENT })).text).toContain('<h1>Private page</h1>')
+    expect(wrote((e) => e.event === 'showing.opened' && e.mount === s.m)).toMatchObject({ call: true, page: 'page1', version: '7' })
+    expect(wrote((e) => e.event === 'showing.opened' && e.mount === page.m)?.call).toBeUndefined()
+  })
+
+  test('ends its showings when the call goes, and goes with its page and with everything of its person’s', async () => {
+    const prefix = callPrefix('ended')
+    await seedFiles(prefix, { 'index.html': SMALL })
+    const s = await open({ p: prefix })
+    expect((await control('delete', { prefix })).json()).toMatchObject({ more: false })
+    expect((await show(`${s.at}/v/1/index.html`, { headers: DOCUMENT })).status).toBe(401)
+    // A ticket made for it before it went opens nothing, and nothing is declared or uploaded under it again
+    expect((await redeem(ticket(newMount(), { p: prefix }))).status).toBe(401)
+    expect((await stage(prefix, [entry('index.html', SMALL)])).status).toBe(409)
+    const onPage = callPrefix('with-page', 'goes')
+    await seedFiles(onPage, { 'index.html': SMALL })
+    const shown = await open({ p: onPage, a: 'goes' })
+    expect((await control('delete', { prefix: `u/${USER}/goes/` })).json().more).toBe(false)
+    expect((await show(`${shown.at}/v/1/index.html`, { headers: DOCUMENT })).status).toBe(401)
+    expect((await control('verify', { prefix: onPage, files: [entry('index.html', SMALL)] })).json()).toEqual({ ok: false, missing: ['index.html'] })
+  })
+})
+
 describe('uploads', () => {
   ownService(false)
 
