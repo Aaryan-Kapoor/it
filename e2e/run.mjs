@@ -2320,10 +2320,17 @@ try {
 
   // ------------------------------------------------------------------
   section('Clicks')
-  // Before anyone has touched the page, its own script sends an action
+  // Before anyone has touched the page, its own script sends an action. Chromium takes a script the
+  // run has the page run for a press in it, says so with what the page sends for five seconds, and
+  // the site counts that for half a minute: so the page is shown afresh, which forgets it, and sends
+  // its action once the run's own script in it has worn off, as a page's script would with nobody there
+  await page.reload()
+  await pageIn(page, { id: slug })
   await page.locator('.page-title').click()
-  await inShown((mark) => window.It.action('auto', { note: `${mark}nobody clicked` }), PRIVATE_MARK)
-  const auto = await until(async () => (await it(A, ['actions', '--id', slug])).find((x) => x.action === 'auto'))
+  await inShown((mark) => {
+    setTimeout(() => window.It.action('auto', { note: `${mark}nobody clicked` }), 5500)
+  }, PRIVATE_MARK)
+  const auto = await until(async () => (await it(A, ['actions', '--id', slug])).find((x) => x.action === 'auto'), 20_000)
   check('an action a page sends by itself is marked as such for the agent', auto?.sentByThePageItself === true, JSON.stringify(auto))
   const full = auto ? await it(A, ['action', auto.id]) : {}
   check(
