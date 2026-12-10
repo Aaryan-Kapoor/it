@@ -90,13 +90,13 @@ describe.skipIf(!program || process.platform === 'win32')('the largest changes t
   const patch = (slug: string, body: unknown, ...more: string[]) => ran(['patch', slug, '--file', inFile(body), ...more])
   const stateOf = async (slug: string) => (await ran(['state', slug])).said as { state: Record<string, any>; revision: number }
   const made = async (slug: string) => expect((await ran(['create', slug, '--id', slug, '--html', '<p>A page.</p>'])).code).toBe(0)
-  /** What the backend program answers its own key: how many records of what pages keep there are in all. */
-  const records = async () => {
+  /** What the backend program answers its own key: how many records of what pages keep there are in all, or how many notes that records were left behind to be removed. */
+  const records = async (tableName: 'stored' | 'leftBehind' = 'stored') => {
     const { adminKey } = JSON.parse(readFileSync(path.join(folder, 'it/service.json'), 'utf8')) as { adminKey: string }
     const answered = await fetch(`${backendAt(Number(new URL(origin).port)).api}/api/query`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Convex ${adminKey}` },
-      body: JSON.stringify({ path: '_system/frontend/tableSize:default', args: { tableName: 'stored', componentId: null }, format: 'json' }),
+      body: JSON.stringify({ path: '_system/frontend/tableSize:default', args: { tableName, componentId: null }, format: 'json' }),
       signal: AbortSignal.timeout(10_000),
     })
     const said = (await answered.json()) as { status: string; value?: number }
@@ -204,6 +204,8 @@ describe.skipIf(!program || process.platform === 'win32')('the largest changes t
     expect(await stateOf('most')).toEqual({ state: { title: 'others' }, revision: 5 })
     // The records each of those changes left behind are removed afterwards, until none of what the page kept is there
     expect([await until(async () => (await records()) === before, 120_000), (await records()) - before]).toEqual([true, 0])
+    // And with the last of them goes the note that there were any to remove
+    expect([await until(async () => (await records('leftBehind')) === 0, 30_000), await records('leftBehind')]).toEqual([true, 0])
   }, 420_000)
 
   test('a page fills what it may keep itself, its agent changes all of that at once, and the page goes on changing it', async () => {
@@ -263,5 +265,6 @@ describe.skipIf(!program || process.platform === 'win32')('the largest changes t
     expect(await stateOf('own')).toEqual({ state: {}, revision: 3 * writes + 1 })
     const named = before + LIMITS.storeKeysAtOnce
     expect([await until(async () => (await records()) === named, 120_000), (await records()) - before]).toEqual([true, LIMITS.storeKeysAtOnce])
+    expect([await until(async () => (await records('leftBehind')) === 0, 30_000), await records('leftBehind')]).toEqual([true, 0])
   }, 420_000)
 })
