@@ -1,0 +1,58 @@
+name: Something in It does not work
+description: What happened, what was expected, and how to make it happen again, as `it triage` has an agent draft it.
+labels: [via-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. Please look first for an issue that already says the same thing, and add to that one instead.
+
+        Before you file, take out of everything below the path of your home folder, the names of your machines, displays, pages and conversations, any address on your network, and anything that looks like a token, a key or a password. This issue is public.
+
+        If what you found is a way past something It says it keeps closed, do not file it here. `docs/SECURITY.md` says how to tell us privately.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, and what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What was expected
+      description: What should have happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: As few as still make it happen, numbered.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of It
+      description: What `it version` prints.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: The system and chip, and how It was installed.
+      placeholder: macOS with an ARM chip, installed by the install script
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Codes and log lines
+      description: The codes It gave, and only the lines of `it service logs` that matter.
+      render: text
