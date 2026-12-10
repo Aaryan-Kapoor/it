@@ -29,6 +29,7 @@ import {
 } from '@it/protocol'
 import { useConvex, useMutation } from 'convex/react'
 import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { type Attendance, attendance } from './attended'
 import { askTwice } from './backend'
 import { ago, api, backendNow, displayKey, refusal, useNow } from './lib'
@@ -82,17 +83,30 @@ export function useStill(box: RefObject<Element | null>, look: unknown, of: (r: 
   useEffect(() => {
     // Nothing yet at the first look, which is the drawing that began the first settling
     let was: string | null = null
-    let frame = requestAnimationFrame(function looked() {
+    // Looked at before the browser paints a frame, on each frame, and as soon as it has laid out a
+    // change of size, and the cover is put on at once, in that same frame
+    const look = () => {
       const r = box.current?.getBoundingClientRect()
-      const now = r ? of(r) : ''
-      if (now !== was) {
-        if (was !== null) unsettle()
-        was = now
-      }
+      const at = r ? of(r) : ''
+      if (at === was) return
+      const before = was
+      was = at
+      if (before !== null) flushSync(unsettle)
+    }
+    let frame = requestAnimationFrame(function looked() {
+      look()
       frame = requestAnimationFrame(looked)
     })
+    // Its own size, and the size of what holds it, which changes as anything beside it grows
+    const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(look) : null
+    const el = box.current
+    if (sized && el) {
+      sized.observe(el)
+      if (el.parentElement) sized.observe(el.parentElement)
+    }
     return () => {
       cancelAnimationFrame(frame)
+      sized?.disconnect()
       clearTimeout(settling.current)
     }
   }, [box, unsettle, of])

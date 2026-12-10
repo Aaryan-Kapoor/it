@@ -610,6 +610,66 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
     )
 
   test.skipIf(!installed(type))(
+    'the seat around a call whose small page says it is taller is covered in the very frame that draws it taller',
+    async () => {
+      const page = await drawn('seat')
+      try {
+        await watchCover(page, '.ws-seat', '.ws-seat .ws-shield')
+        await grow(page, FRAME.seat, 300)
+        await page.waitForTimeout(1000)
+        const seen = await coverSeen(page)
+        expect(seen.length).toBeGreaterThan(0)
+        expect(seen.filter(([, , on]) => !on)).toEqual([])
+      } finally {
+        await page.close()
+      }
+    },
+    60_000,
+  )
+
+  test.skipIf(!installed(type))(
+    'a notification that one above it moves by growing taller is covered in the very frame that draws it moved',
+    async () => {
+      const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
+      const set = (notes: unknown[]) => page.evaluate((n) => (window as unknown as { setNotes: (n: unknown[]) => void }).setNotes(n), notes)
+      try {
+        await page.goto(`${origin}/?draw=toasts`)
+        await page.waitForFunction(() => typeof (window as unknown as { setNotes?: unknown }).setNotes === 'function')
+        await set([])
+        await set([note('n2', 2000), note('n1', 1000, [{ label: 'Yes', action: 'yes' }])])
+        await page.locator('.toast', { hasText: 'The words of n1' }).waitFor()
+        await page.evaluate(() => {
+          ;([...document.querySelectorAll('.toast')].find((t) => t.textContent?.includes('The words of n1')) as HTMLElement).id = 'watched'
+        })
+        await page.waitForFunction(() => document.querySelector('#watched .note-shield') === null && document.querySelectorAll('.note-shield').length === 0)
+        await page.evaluate(() => {
+          const el = document.getElementById('watched') as HTMLElement
+          const seen: [number, number, boolean][] = []
+          ;(window as unknown as { coverSeen: typeof seen }).coverSeen = seen
+          let was = el.getBoundingClientRect().top
+          // Told after layout and before the frame is painted, as the stack the notifications are in grows
+          new ResizeObserver(() => {
+            const r = el.getBoundingClientRect()
+            if (r.top === was) return
+            seen.push([r.top, r.height, el.querySelector('.note-shield') !== null])
+            was = r.top
+          }).observe(el.parentElement as HTMLElement)
+        })
+        // The one above says more, with the same id: nothing before the watched one changed but its height
+        const longer = { ...note('n2', 2000), text: 'The words of n2, '.repeat(12) }
+        await set([longer, note('n1', 1000, [{ label: 'Yes', action: 'yes' }])])
+        await page.waitForTimeout(1000)
+        const seen = await coverSeen(page)
+        expect(seen.length).toBeGreaterThan(0)
+        expect(seen.filter(([, , on]) => !on)).toEqual([])
+      } finally {
+        await page.close()
+      }
+    },
+    60_000,
+  )
+
+  test.skipIf(!installed(type))(
     'a notification that another coming above it moves is covered in the very frame that draws it moved',
     async () => {
       const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
