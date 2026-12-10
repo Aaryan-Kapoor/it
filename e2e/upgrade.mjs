@@ -78,7 +78,7 @@ try {
     while (Date.now() < end) {
       if (
         await tab
-          .locator('header.bar, .hm')
+          .locator('header.bar, .hm, .fr')
           .first()
           .isVisible()
           .catch(() => false)

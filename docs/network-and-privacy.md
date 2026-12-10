@@ -32,7 +32,7 @@ It reports counts of how it is used, and it does so unless you turn it off. The 
 
 One port is chosen, and every other is counted from it. It is 4700 unless `IT_PORT` names another. The first run writes the port into `service.json`, and wherever `IT_PORT` is set afterwards it is used in place of the one written there.
 
-Another port is another address for the site. A browser that was paired stays paired, since its pairing is kept for the machine's name on every port. It is taken for a new display all the same, since what says which display it is was kept for the old address, and the display it was before is still listed on the Displays page. A machine that joined keeps the address it joined by, port and all, and has to be told the new one with `IT_URL`, or join again.
+Another port is another address for the site. A browser that was paired stays paired, since its pairing is kept for the machine's name on every port. It is taken for a new display all the same, since what says which display it is was kept for the old address, and the display it was before is still listed on the Screens tab. A machine that joined keeps the address it joined by, port and all, and has to be told the new one with `IT_URL`, or join again.
 
 | Port | What listens there | Who can reach it |
 |---|---|---|

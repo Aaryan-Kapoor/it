@@ -1,6 +1,6 @@
 // A browser on the site, for the end-to-end scripts, and the two ways one is paired: as the
 // owner's, from the machine It runs on with `it site`, and as a screen's, with a code that the
-// owner's browser shows under Displays.
+// owner's browser shows under Screens.
 import { createHash } from 'node:crypto'
 import { chromium, firefox } from 'playwright'
 import { it, noteWhenSeen, patiently, STACK } from './lib.mjs'
@@ -498,7 +498,7 @@ export function expectations({ linger = 3000 } = {}) {
 /** Whether a tab shows the site as a paired browser sees it. */
 export const paired = (page) =>
   page
-    .locator('header.bar, .hm')
+    .locator('header.bar, .fr')
     .first()
     .isVisible()
     .catch(() => false)

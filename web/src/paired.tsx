@@ -64,7 +64,7 @@ function letInBy(by: Paired['invitedBy']): string {
 }
 
 /**
- * Every paired browser, on the Displays page: which displays it is, or that it is none; whether
+ * Every paired browser, on the Screens tab: which displays it is, or that it is none; whether
  * it is the owner's or a screen; when it was paired, and by whose code; and when it was last
  * used. Each can be ended, and all but the one being read on can be ended at once. Before the
  * person confirms an ending, they are told how many paired browsers and machines go with it.

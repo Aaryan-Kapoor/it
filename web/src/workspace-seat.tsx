@@ -1022,7 +1022,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
         <div className="ws-sub-screens">
           <span className="ws-eyebrow">Show it on</span>
           {screens === undefined && <p className="ws-term-note">Looking for your screens…</p>}
-          {screens !== undefined && others.length === 0 && <p className="ws-term-note">You have no other screen. Pair one under Displays.</p>}
+          {screens !== undefined && others.length === 0 && <p className="ws-term-note">You have no other screen. Pair one under Screens.</p>}
           {others.map((d) => {
             const awake = d.awakeUntil !== null && d.awakeUntil > Date.now()
             const here = (d.shows ?? d.asked)?.slug === m.w.face?.slug

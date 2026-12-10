@@ -884,6 +884,11 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     if (framing && path === '/pages') navigate('/', true)
   }, [framing, path])
+  // What was searched for is let go of on leaving the pages by a tab: the bar's search is the pages', and narrows nothing else
+  const besidePages = framing && isFramed(path) && path !== '/' && path !== '/pages'
+  useEffect(() => {
+    if (besidePages) setQuery('')
+  }, [besidePages])
 
   if (leaving) return <Splash note="Signing out…" />
   if (stillIn)

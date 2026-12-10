@@ -3715,21 +3715,22 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // of each new one, and the notification is sent then.
   const toldOfNotifications = keptToldOf(page)
   await page.goto(`${APP}/`)
-  await until(() => page.locator('header.bar, .hm').first().isVisible())
+  await until(() => page.locator('header.bar, .fr').first().isVisible())
   await awaited('the site that was opened was not given its notifications', () => toldOfNotifications.has('notifications:list'), 20_000, 50)
   toldOfNotifications.stop()
   const NOTE = `The deploy finished (${PRIVATE_MARK}${slug.slice(-5)})`
   await it(A, ['notify', NOTE, '--id', slug, '--button', 'Roll back=rollback', '--button', 'Fine=ok'])
   check('a notification appears as a toast', await until(() => page.locator('.toast', { hasText: NOTE }).isVisible()))
-  check('and is counted on the bell', await until(() => page.locator('.bell .count').isVisible()))
   await page.locator('.toast button', { hasText: 'Roll back' }).click()
   const pressed = await until(async () => (await it(A, ['actions', '--id', slug])).find((x) => x.action === 'rollback'))
   check('pressing its button comes back as an action on the page', Boolean(pressed), JSON.stringify(pressed))
   if (pressed) await it(A, ['ack', pressed.id, '--failed'])
+  // The bell and its tray are in the bar over a page: the bar over the owner's pages has none
+  await page.goto(`${APP}/p/${slug}`)
+  check('and is counted on the bell in the bar over a page', await until(() => page.locator('.bell .notif-badge').isVisible()))
   await page.locator('.bell').click()
   check('and it is kept in the tray, where it can be read again', await until(() => page.locator('.tray-panel', { hasText: NOTE }).isVisible()))
   await page.keyboard.press('Escape')
-  await page.goto(`${APP}/p/${slug}`)
   check(
     'an agent that could not do what was asked can say so, and the site tells the person',
     await until(() => page.locator('.status', { hasText: 'Your agent could not do that' }).isVisible(), 15_000),
@@ -4025,7 +4026,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   section('A screen')
   const forScreen = await screenCode(one)
   check(
-    'the owner’s Displays page gives a code for another screen, in fours to be typed, and no address that only this machine could open',
+    'the owner’s Screens tab gives a code for another screen, in fours to be typed, and no address that only this machine could open',
     /^([a-z2-7]{4} ){4}[a-z2-7]{4}$/.test(forScreen.shown) && forScreen.address === null,
     `${forScreen.shown.replace(/[a-z2-7]/g, '·')}; address shown: ${forScreen.address !== null}`,
   )
@@ -4274,7 +4275,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
 
   // ------------------------------------------------------------------
   section('Paired browsers')
-  /** The rows of the list of paired browsers, on the owner's Displays page. */
+  /** The rows of the list of paired browsers, on the owner's Screens tab. */
   const pairedRows = (p) => p.locator('section', { has: p.getByRole('heading', { name: 'Paired browsers' }) }).locator('li.row')
   /** Every paired browser there is, as the backend lists them for the owner: what the list on the page comes to show. */
   const pairedNow = async () => (await ask('query', 'sessions:list', {}, (await sessionOf(page)).token)).value ?? []
@@ -4315,7 +4316,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await pairedRows(page).first().waitFor({ timeout: 15_000 })
   const pairedAtFirst = await pairedRows(page).allInnerTexts()
   check(
-    'the Displays page lists every paired browser: the one it is read on as the owner’s, and the screen',
+    'the Screens tab lists every paired browser: the one it is read on as the owner’s, and the screen',
     pairedAtFirst.filter((row) => /This browser/.test(row) && /Yours/.test(row)).length === 1 &&
       pairedAtFirst.some((row) => row.includes(SCREEN) && /Screen/.test(row)),
     `${pairedAtFirst.length} rows`,
@@ -4518,7 +4519,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await page.goto(`${APP}/displays`)
   const itsRowThere = page.locator('li.row', { has: page.locator('.row-name', { hasText: LATE }) })
   await awaited(
-    'the owner’s Displays page did not list that browser’s display by its name',
+    'the owner’s Screens tab did not list that browser’s display by its name',
     () => itsRowThere.getByRole('button', { name: 'Forget' }).isVisible(),
     20_000,
   )
@@ -4601,7 +4602,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   )
   const listedAgain = (await it(A, ['displays'])).find((d) => d.name === LATE)?.paired
   check(
-    'a display whose browser’s pairing has ended stays, and is said to be not paired where an agent lists the displays and on the owner’s Displays page; an agent that asks for a page on it is refused, with why and with the page’s link; and paired again, the browser is that same display',
+    'a display whose browser’s pairing has ended stays, and is said to be not paired where an agent lists the displays and on the owner’s Screens tab; an agent that asks for a page on it is refused, with why and with the page’s link; and paired again, the browser is that same display',
     JSON.stringify(whileEnded) ===
       JSON.stringify({
         listedAs: ['it: false', 'the owner’s: true', 'the screen’s: true'],
@@ -4662,7 +4663,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const pairedByIt = await pairedByScript(`${APP}/pair#${await codeFrom(pairedAfresh, 'a screen')}`)
   await page.goto(`${APP}/displays`)
   await awaited(
-    'the owner’s Displays page did not list that browser’s display once it was paired again',
+    'the owner’s Screens tab did not list that browser’s display once it was paired again',
     () => itsRowThere.getByRole('button', { name: 'Forget' }).isVisible(),
     20_000,
   )
@@ -5149,7 +5150,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       )),
     JSON.stringify(turnedOff),
   )
-  // The same from the site: the owner chooses who can reach It under Displays, and the service
+  // The same from the site: the owner chooses who can reach It under Screens, and the service
   // does what `it network` has it do, with nothing run at a terminal. Where the machine is one
   // the internet reaches, as a rented one is, the site asks first, and is told yes.
   if (mayOpen) {
@@ -6654,7 +6655,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   nowPairedOrClosed(one)
   await page.goto(`${APP}/displays`)
   const endAllOthers = page.getByRole('button', { name: 'End all others' })
-  await awaited('the Displays page did not offer to end all other browsers', () => endAllOthers.isEnabled(), 20_000)
+  await awaited('the Screens tab did not offer to end all other browsers', () => endAllOthers.isEnabled(), 20_000)
   let saidBeforeEndingAll = ''
   page.once('dialog', (d) => {
     saidBeforeEndingAll = d.message()

@@ -733,7 +733,7 @@ async function part2() {
   const site = json((await it(['site', '--no-open'])).out)
   if (!site?.url) throw new Error('`it site --no-open` gave no address')
   await tab.goto(site.url)
-  const paired = await until(() => tab.locator('header.bar, .hm').first().isVisible(), 20_000)
+  const paired = await until(() => tab.locator('header.bar, .fr').first().isVisible(), 20_000)
   check('a browser is paired with It as a person pairs one', paired)
   if (!paired) throw new Error('the browser was not paired')
 

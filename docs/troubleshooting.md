@@ -13,7 +13,7 @@ This is the one to check first, and it takes a minute. What you did is kept mean
 
 ## A start that came to nothing
 
-A workspace whose agent app could not be started, or ended before its agent joined, says so on the home and in the workspace, by one of these codes. The service's log says the same code for the start, by the workspace's id, and `it service logs` on that machine prints it. It shows nothing of what an agent app prints, so where the app itself went wrong, the reason is in the app: start it yourself in that folder, at a terminal on that machine, and it says why.
+A workspace whose agent app could not be started, or ended before its agent joined, says so in the workspace, by one of these codes, and its card on Pages says that it could not start. The service's log says the same code for the start, by the workspace's id, and `it service logs` on that machine prints it. It shows nothing of what an agent app prints, so where the app itself went wrong, the reason is in the app: start it yourself in that folder, at a terminal on that machine, and it says why.
 
 | Code | What it means | What to do |
 |---|---|---|
@@ -124,12 +124,12 @@ Codex runs It's hooks in PowerShell, which does not run a program whose path is 
 
 ## A pairing address that does not work
 
-A code pairs one browser, once, and works for ten minutes. An address from `it site`, or one made on the Displays page, is refused once its code has been used or its ten minutes are over, and the way on is a new one: run `it site` again, or choose "Add a display" again.
+A code pairs one browser, once, and works for ten minutes. An address from `it site`, or one made on the Screens tab, is refused once its code has been used or its ten minutes are over, and the way on is a new one: run `it site` again, or choose "Add a screen" again.
 
 - **Too many wrong codes.** The door lets one address try ten wrong codes a minute. After that it refuses every code from that address until the minute is over, a right one included, so wait a minute and use a code made just now.
 - **A screen that was paired asks to be paired again.** A browser keeps its pairing for the name or the address it opened the machine by. A screen paired at `http://192.168.1.20:4700` is not paired at the machine's host name or at another of its addresses, so open It by the address the screen was paired at. If the router has given the machine another address, pair the screen again, and give the machine a fixed address on the router to keep that from happening.
 - **A phone on shared Wi-Fi cannot open the address at all.** Many venues', hotels' and offices' Wi-Fi keeps the devices on it from reaching each other, so a phone there cannot open the machine's address, and nothing says why. Use your tailnet instead: install Tailscale on the phone, sign in with the same account as the machine It runs on, run `it network tailscale` there, and open the address it gives. [Phones and shared Wi-Fi](screens.md#phones-and-shared-wi-fi) says more.
-- **Another screen cannot open the address at all.** `it network` says whether the network is on and at which addresses other devices open the site. A firewall on the machine has to let the site's port and the pages' port through, 4700 and 4701 unless you chose others. An address that says `localhost` is for the machine It runs on, and no other device can open it. To have the links agents give at an address another device can open, choose one under Displays, in "Links agents give".
+- **Another screen cannot open the address at all.** `it network` says whether the network is on and at which addresses other devices open the site. A firewall on the machine has to let the site's port and the pages' port through, 4700 and 4701 unless you chose others. An address that says `localhost` is for the machine It runs on, and no other device can open it. To have the links agents give at an address another device can open, choose one under Screens, in "Links agents give".
 - **"It does not answer to this name."** It answers to the machine's own names and addresses and to nothing else. Open it by one of the addresses `it network` lists.
 
 ## A page that cannot use the microphone or the camera

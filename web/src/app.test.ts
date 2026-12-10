@@ -951,12 +951,14 @@ describe('the owner, where It has workspaces', () => {
       await tick()
     })
     expect(document.activeElement).not.toBe(field())
-    // Typed on another tab, the words search the pages
+    // Going to another tab lets go of what was searched for, and typed there, the words search the pages
+    await typed('chess')
     const { navigate } = await import('./lib')
     await act(async () => {
       navigate('/machines')
       await tick()
     })
+    expect(field().value).toBe('')
     await typed('plan')
     expect(location.pathname).toBe('/')
     expect(names()).toEqual(['Kitchen plan'])

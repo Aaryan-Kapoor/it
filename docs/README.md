@@ -1,7 +1,7 @@
 # It's documentation
 
 - [Installing It, and the first run](install.md): what you need, installing, `it setup`, running in the background, a newer It, and stopping and removing It.
-- [Screens](screens.md): opening the site, the home and a workspace, pairing a phone, a tablet or a TV, and turning the network on and off.
+- [Screens](screens.md): opening the site, your pages and a workspace, pairing a phone, a tablet or a TV, and turning the network on and off.
 - [Agents](agents.md): connecting the agent apps you use, starting an agent from It, agents on another computer, and revoking a machine.
 - [Add-ons](add-ons.md): what to expect of each agent app, how each is started from It, and what It does not do.
 - [What It keeps](data.md): where everything is kept, backing it up, a newer It on the same data, how long things are kept, how much It takes, and erasing everything.
