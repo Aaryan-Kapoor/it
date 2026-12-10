@@ -495,3 +495,89 @@ describe('what is kept of a call', () => {
     expect(await f.calls()).toEqual([])
   })
 })
+
+describe('what an It from before calls left of a workspace’s questions', () => {
+  /** A question as that It kept one that was open, and an answer the person chose to an earlier one, as it kept that among the messages. */
+  const OPEN = {
+    id: 'qopenopenopenopen',
+    question: 'May I move 312 files to the Trash?',
+    detail: 'They come to 4.1 GB.',
+    code: 'mv ~/Downloads/old/* ~/.Trash/',
+    options: [
+      { value: 'move', label: 'Move them', primary: true },
+      { value: 'keep', label: 'Keep them' },
+    ],
+    at: Date.UTC(2026, 10, 30),
+  }
+  async function left(f: Awaited<ReturnType<typeof fixture>>) {
+    return f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      const now = await ctx.db
+        .query('workspaceNow')
+        .withIndex('by_workspace', (q) => q.eq('workspaceId', ws!._id))
+        .unique()
+      await ctx.db.patch(now!._id, { ask: OPEN })
+      const answered = await ctx.db.insert('workspaceMessages', {
+        userId: ws!.userId,
+        workspaceId: ws!._id,
+        who: 'person',
+        text: 'In the Documents folder',
+        at: Date.UTC(2026, 10, 29),
+        answers: { ask: 'qearlierearlier0', question: 'Where do the invoices go?', value: 'documents' },
+      })
+      return { now: now!._id, answered }
+    })
+  }
+
+  test('fits what is kept now: the question is open no longer, and the answer is read in the conversation and in the records as what was asked and what was answered', async () => {
+    const f = await fixture()
+    const ids = await left(f)
+    // Nothing of the question is said to anyone, and the workspace does not wait on it
+    const got = await f.owner.query(api.workspaces.get, { key: f.key })
+    expect(got).toMatchObject({ call: null, waitsOn: null, asking: false })
+    expect(got).not.toHaveProperty('ask')
+    expect((await f.owner.query(api.workspaces.list, {}))[0]).toMatchObject({ call: null, waitsOn: null })
+    // Its agent is told nothing: nothing waits for its conversation
+    expect((await f.inbox()).clicks).toEqual([])
+    // The answer stays in the conversation, by the question's words and the answer's own
+    expect(got.messages.find((m) => m.id === ids.answered)).toMatchObject({
+      who: 'person',
+      text: 'In the Documents folder',
+      answers: { call: 'qearlierearlier0', sentence: 'Where do the invoices go?' },
+    })
+    const started = await f.owner.mutation(api.account.exportStart, {})
+    const { messages } = await f.owner.query(api.account.exportWorkspaceMessages, { owner: started.owner, key: f.key, cursor: null })
+    expect(messages.find((m) => m.text === 'In the Documents folder')).toMatchObject({ answers: { call: 'Where do the invoices go?' } })
+    expect(await f.owner.query(api.account.exportWorkspace, { owner: started.owner, key: f.key })).toMatchObject({ call: null })
+    // A call made meanwhile is the workspace's, whatever was left there
+    const call = await f.laptop.action(api.attention.call, { key: f.key, sentence: 'A word first' })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: call.call })
+  })
+
+  test('is settled a batch at a time: the question is taken away, the answer is kept as the answer to a call is, and once none is left nothing is read or written', async () => {
+    const f = await fixture()
+    const ids = await left(f)
+    // More answers than one batch takes
+    await f.t.run(async (ctx) => {
+      const m = (await ctx.db.get(ids.answered))!
+      for (let i = 0; i < 120; i++)
+        await ctx.db.insert('workspaceMessages', { ...{ ...m, _id: undefined, _creationTime: undefined }, text: `Answer ${i}`, at: m.at + i + 1 } as never)
+    })
+    await f.t.mutation(internal.workspaces.settleOld, {})
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    const after = await f.t.run(async (ctx) => ({ now: await ctx.db.get(ids.now), messages: await ctx.db.query('workspaceMessages').collect() }))
+    expect(after.now).not.toHaveProperty('ask')
+    // What the agent last said and did beside it is as it was
+    expect(after.now).toMatchObject({ workspaceId: expect.anything() })
+    const old = after.messages.filter((m) => m.answers !== undefined)
+    expect(old).toHaveLength(121)
+    expect(old.every((m) => JSON.stringify(m.answers) === JSON.stringify({ call: 'qearlierearlier0', sentence: 'Where do the invoices go?' }))).toBe(true)
+    expect(old.map((m) => m.text)).toContain('In the Documents folder')
+    // Run again, it changes nothing: an answer to a call is none of what it looks for
+    const call = await f.framed({ key: f.key })
+    await f.answer(call.call, 'move')
+    const before = JSON.stringify(await f.t.run((ctx) => ctx.db.query('workspaceMessages').collect()))
+    await f.t.mutation(internal.workspaces.settleOld, {})
+    expect(JSON.stringify(await f.t.run((ctx) => ctx.db.query('workspaceMessages').collect()))).toBe(before)
+  })
+})

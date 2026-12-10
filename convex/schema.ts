@@ -724,9 +724,27 @@ export default defineSchema({
     doings: v.optional(v.array(v.object({ text: v.string(), at: v.number() }))),
     /** When its agent first said anything through It: what it is doing, its words, or a call. */
     firstHeardAt: v.optional(v.number()),
+    /**
+     * A question its agent had open under an It from before calls, where an agent asked with a
+     * question and its answers, as that It kept it. Nothing reads it: the question is closed, as a
+     * stop closed one, and its agent is told nothing. It is taken away a batch at a time
+     * (`workspaces.settleOld`).
+     */
+    ask: v.optional(
+      v.object({
+        id: v.string(),
+        question: v.string(),
+        detail: v.optional(v.string()),
+        code: v.optional(v.string()),
+        options: v.array(v.object({ value: v.string(), label: v.string(), primary: v.optional(v.boolean()) })),
+        at: v.number(),
+      }),
+    ),
   })
     .index('by_workspace', ['workspaceId'])
-    .index('by_user', ['userId']),
+    .index('by_user', ['userId'])
+    // The ones that still hold a question from an It before calls, which are few and soon none
+    .index('by_ask', ['ask.at']),
 
   // A workspace's conversation as the site shows it: what the person typed to it, and what its
   // agent said with `it say`. The newest `LIMITS.workspaceMessages` of each are kept.
@@ -738,13 +756,21 @@ export default defineSchema({
     at: v.number(),
     /** The action it went as, where it is the person's. */
     actionId: v.optional(v.id('actions')),
-    /** Where it is what the small page of a call sent when the person answered there: which call, in its agent's sentence. Its text is the action's name. */
-    answers: v.optional(v.object({ call: v.string(), sentence: v.string() })),
+    /**
+     * Where it is the person's answer to a call: which call, in its agent's sentence. Its text is
+     * the name of the action the call's small page sent. One an It from before calls kept, of an
+     * answer chosen to a question, says which question, its words and the value chosen, and its
+     * text is the answer's own words: it is read as a call of that question's words, and written
+     * so a batch at a time (`workspaces.settleOld`).
+     */
+    answers: v.optional(v.union(v.object({ call: v.string(), sentence: v.string() }), v.object({ ask: v.string(), question: v.string(), value: v.string() }))),
     /** The files the person sent with it, as its action carries them: each file's name, kind and size, in the order they are numbered from 1. */
     files: v.optional(v.array(v.object({ name: v.string(), type: v.string(), size: v.number() }))),
   })
     .index('by_workspace', ['workspaceId', 'at'])
-    .index('by_user', ['userId']),
+    .index('by_user', ['userId'])
+    // The answers kept by an It from before calls, in the shape it kept them in, which are soon none
+    .index('by_answered_before', ['answers.ask']),
 
   // An agent calling for the person with `it attention`, for a page: one of its conversation's,
   // or the record of its workspace's own where the call is the workspace's. One is open for a page

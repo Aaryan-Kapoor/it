@@ -117,6 +117,12 @@ async function callOf(ctx: QueryCtx, ws: Doc<'workspaces'>, face: Doc<'artifacts
   const c = (await openCall(ctx, ws.page)) ?? (face ? await openCall(ctx, face._id) : null)
   return c ? callSaid(c) : null
 }
+/**
+ * The call a message answers, where it is the person's answer to one. An answer an It from before
+ * calls kept, to a question its agent asked, is read as a call of that question's words.
+ */
+export const answeredOf = (answers: Doc<'workspaceMessages'>['answers']): { call: string; sentence: string } | null =>
+  answers === undefined ? null : 'ask' in answers ? { call: answers.ask, sentence: answers.question } : answers
 /** The lines its agent gave of what it was doing, oldest first: those kept, or for a workspace from before they were kept, the one it has. */
 const doingsOf = (now: Doc<'workspaceNow'> | null) => now?.doings ?? (now?.doing ? [now.doing] : [])
 /** Whether a machine is there to take a start now: it has a connector, which has not said it is stopping and has been heard from lately. */
@@ -778,7 +784,7 @@ export const get = query({
           fate: x ? fateOf(x) : null,
           handedAt: x?.delivery === 'handed_off' && x.route !== 'stopped' ? (x.handedAt ?? null) : null,
           // The call it answers, where it is what the small page of a call sent when the person answered there
-          answers: m.answers ?? null,
+          answers: answeredOf(m.answers),
           // The files sent with it, by their names, kinds and sizes, numbered from 1 in this order
           files: m.files ?? null,
         }
@@ -1010,6 +1016,35 @@ export const unpin = mutation({
     const ws = await ownWorkspace(ctx, user._id, key)
     await rateLimit(ctx, 'workspaceEdit', user._id)
     if (ws.pinned !== undefined) await ctx.db.patch(ws._id, { pinned: undefined })
+    return null
+  },
+})
+
+/**
+ * What an It from before calls left of a workspace's questions is settled, a batch at a time. A
+ * question that was open then is closed, as a stop closed one: it is taken away, and its agent,
+ * which no longer has a command to ask one with, is told nothing. An answer the person chose to
+ * one, kept among the workspace's messages, is written as the answer to a call is kept, with the
+ * question's words as the call's sentence and the answer's own words as its text, so that the
+ * conversation goes on saying what was asked and what was answered. Run every minute: once
+ * nothing of that It's is left, it reads nothing.
+ */
+export const settleOld = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const open = await ctx.db
+      .query('workspaceNow')
+      .withIndex('by_ask', (q) => q.gt('ask.at', 0))
+      .take(BATCH)
+    for (const now of open) await ctx.db.patch(now._id, { ask: undefined })
+    const answered = await ctx.db
+      .query('workspaceMessages')
+      .withIndex('by_answered_before', (q) => q.gt('answers.ask', ''))
+      .take(BATCH)
+    for (const m of answered) await ctx.db.patch(m._id, { answers: answeredOf(m.answers) ?? undefined })
+    // Each batch takes what it settled out of what it reads, so the next starts afresh
+    if (open.length === BATCH || answered.length === BATCH) await ctx.scheduler.runAfter(0, internal.workspaces.settleOld, {})
+    if (open.length || answered.length) log('workspace.settled_old', { questions: open.length, answers: answered.length })
     return null
   },
 })

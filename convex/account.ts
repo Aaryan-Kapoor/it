@@ -19,6 +19,7 @@ import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { endSession, pairedOf } from './sessions'
 import { wholeState } from './state'
+import { answeredOf } from './workspaces'
 
 /** Starts an export: counts it against the limit, and answers with what there is to fetch. */
 export const exportStart = mutation({
@@ -210,7 +211,7 @@ export const exportWorkspaceMessages = query({
         who: m.who,
         text: m.text,
         at: m.at,
-        ...(m.answers ? { answers: { call: m.answers.sentence } } : {}),
+        ...(m.answers ? { answers: { call: answeredOf(m.answers)!.sentence } } : {}),
         // The files sent with it, by their names: a record of them, and not the files
         ...(m.files?.length ? { files: m.files.map((f) => ({ name: f.name, type: f.type, size: f.size })) } : {}),
       })),
