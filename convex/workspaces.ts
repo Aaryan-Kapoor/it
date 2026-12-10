@@ -547,16 +547,22 @@ async function removeWorkspace(ctx: MutationCtx, ws: Doc<'workspaces'>): Promise
   if (page) {
     // What waited on it stops counting against the person the moment it is gone, as with a page
     if (page.waiting) await bump(ctx, ws.userId, { waiting: -page.waiting })
-    // Files sent with what the workspace was sent are the only bytes the content service keeps
-    // of it, since it was never published: they go with it, an upload still under way among them.
+    // Files sent with what the workspace was sent, and the small page of a call made for it, are
+    // the only bytes the content service keeps of it, since it was never published: they go with
+    // it, an upload still under way among them.
     // Their records go with the rest of what hangs off it. No receipt of its deletion is kept for the person
     const files = await ctx.db
       .query('attachments')
       .withIndex('by_artifact', (q) => q.eq('artifactId', page._id))
       .first()
+    // And so is the small page of a call its agent made for the workspace itself, one still on its way among them
+    const called = await ctx.db
+      .query('calls')
+      .withIndex('by_artifact', (q) => q.eq('artifactId', page._id))
+      .first()
     await ctx.db.delete(page._id)
     await ctx.scheduler.runAfter(0, internal.retention.purgeArtifact, { artifactId: page._id })
-    if (files) await removeLater(ctx, prefixOf(ws.userId, page._id), { grantMayBeLive: true })
+    if (files || called) await removeLater(ctx, prefixOf(ws.userId, page._id), { grantMayBeLive: true })
   }
   const now = await nowOf(ctx, ws._id)
   if (now) await ctx.db.delete(now._id)

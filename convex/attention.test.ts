@@ -435,6 +435,40 @@ describe('what a call is held to', () => {
   })
 })
 
+describe('a workspace that goes', () => {
+  test('to make room for another takes its own call with it, and the folder its small page is kept in', async () => {
+    const f = await fixture()
+    await f.framed({ key: f.key })
+    const own = await f.ownRecord()
+    await f.owner.mutation(api.workspaces.archive, { key: f.key })
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      for (let i = 0; i < LIMITS.workspaces - 1; i++)
+        await ctx.db.insert('workspaces', {
+          ...ws!,
+          _id: undefined,
+          _creationTime: undefined,
+          key: `wfill${i}`,
+          clientId: `fill-${i}-00000`,
+          archivedAt: undefined,
+        } as never)
+      await ctx.db.patch(f.ids.laptop, { lastSeenAt: Date.now() })
+    })
+    await f.owner.mutation(api.workspaces.start, {
+      machineId: f.ids.laptop,
+      harness: 'codex',
+      folder: '/home/ana/files',
+      prompt: 'One more',
+      displayKey: DISPLAY,
+      clientId: 'start-2-0000',
+    })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(await f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect()).some((w) => w.key === f.key))).toBe(false)
+    expect(await f.calls()).toEqual([])
+    expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${own}/`)
+  })
+})
+
 describe('what a call tells the person', () => {
   test('a notification that says its sentence goes to the display in use, leads to its page, and is put away when the call ends', async () => {
     const f = await fixture()
