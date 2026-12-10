@@ -38,18 +38,20 @@ export const byPerson = (x: { attended?: boolean; screenTyped?: boolean }): bool
 
 /**
  * The workspace a click is offered to its machine under (an action's `workspaceId`), beside the
- * conversation it is addressed to: the one whose own record it is on, for a start and for what
- * is typed to or answered in a workspace; and, for a click on a page of a workspace's
- * conversation, that workspace, where the click is the person's own (`byPerson`). Such a click
- * reopens the workspace's conversation as what is typed to it does, whether or not Auto-wake is
- * on. What a page sent with no sign of anyone at it, and what a screen typed above a page before
- * the page's conversation was a workspace's, are offered under none, and wait as they do on any
- * page, for Auto-wake and its limits.
+ * conversation it is addressed to, where the click is the person's own (`byPerson`): the one whose
+ * own record it is on, for a start, for what is typed to a workspace and for an answer to its own
+ * call; and, for a click on a page of a workspace's conversation, an answer to that page's call
+ * among them, that workspace. Such a click reopens the workspace's conversation as what is typed
+ * to it does, whether or not Auto-wake is on. A start and what is typed are always the person's,
+ * since only the owner's own browsers record them. What a page or the small page of a call sent
+ * with no sign of anyone at it, and what a screen typed above a page before the page's
+ * conversation was a workspace's, are offered under none, and wait as they do on any page, for
+ * Auto-wake and its limits.
  */
 export async function offeredUnder(ctx: QueryCtx, page: Doc<'artifacts'> | null, person: boolean): Promise<Id<'workspaces'> | undefined> {
-  if (!page) return undefined
+  if (!page || !person) return undefined
   if (page.workspace !== undefined) return page.workspace
-  if (!person || !page.machineId || !page.session) return undefined
+  if (!page.machineId || !page.session) return undefined
   return (await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id))?._id
 }
 

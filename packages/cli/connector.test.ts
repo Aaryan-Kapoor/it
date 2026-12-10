@@ -9381,6 +9381,19 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     })
     // Sent by the page itself, with no sign of anyone at it, and Auto-wake off: it waits
     offer(pressed('by-itself-5', false))
+    // And so does what the small page of a call made for the workspace itself sent by itself
+    offer({
+      id: 'answer-by-itself-5',
+      artifact: `.${KEY}`,
+      title: '',
+      name: 'may',
+      payload: '{}',
+      at: Date.now() - 1000,
+      attended: false,
+      session: { harness: 'codex', id: 'thread-5' },
+      workspace: KEY,
+      call: { sentence: 'Which week suits you?' },
+    })
     await pause(1500)
     expect(app.started()).toBe(false)
     // Done by the person on the workspace's page: its conversation is reopened, in the words for a page's action

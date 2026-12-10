@@ -254,6 +254,29 @@ describe('a call for a workspace', () => {
     expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${await f.ownRecord()}/c${call.call}/`)
   })
 
+  test('answered by its small page with no sign of anyone at it, waits for Auto-wake as a page’s action does, and is not offered under the workspace', async () => {
+    const f = await fixture()
+    const call = await f.framed({ key: f.key })
+    const { actionId } = await f.owner.mutation(api.attention.answer, {
+      call: call.call,
+      displayKey: DISPLAY,
+      envelope: { v: 1, clientActionId: 'answer-by-itself', name: 'move', payload: '{}', attended: false },
+    })
+    // It is the call's answer all the same, and ends the call
+    expect(await f.calls()).toEqual([])
+    const kept = (await f.t.run((ctx) => ctx.db.get(actionId)))!
+    expect(kept).toMatchObject({ attended: false, call: { id: call.call }, harness: 'codex', sessionId: 'thread-3' })
+    // But nothing reopens the conversation for it whatever Auto-wake says: the machine is not offered it among the workspace's
+    expect(kept.workspaceId).toBeUndefined()
+    expect((await f.inbox()).clicks.map((c) => c.id)).not.toContain(actionId)
+    // Its conversation open, or Auto-wake on for its app, it is offered there as a page's action is, said as the call's answer
+    const listened = await f.laptop.query(api.delivery.inboxPage, { listening: [f.conversation], queues: [], after: [] })
+    expect(listened.clicks.find((c) => c.id === actionId)).toMatchObject({ workspace: f.key, call: { sentence: SENTENCE }, attended: false })
+    // A conversation carried on, or readdressed for any other reason, is offered it under no workspace still
+    await f.t.mutation(internal.actions.readdress, { artifactId: await f.ownRecord() })
+    expect((await f.t.run((ctx) => ctx.db.get(actionId)))!.workspaceId).toBeUndefined()
+  })
+
   test('is made only by the workspace’s own machine, shown and answered only by the owner’s own browsers, and its small page sends under none of the site’s own names', async () => {
     const f = await fixture()
     expect(await code(f.studio.action(api.attention.call, { key: f.key, sentence: SENTENCE }))).toBe('not_found')
