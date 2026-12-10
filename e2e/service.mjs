@@ -438,6 +438,31 @@ process.once('SIGTERM', () => {
             stood.state === 'not loaded',
           `${alone.said.slice(-900)}\nstatus: ${JSON.stringify(stood)}`,
         )
+        // The label switched off for that account, which it stays across logins. With no login
+        // there is no `gui/<uid>` to switch it off in or to ask, so launchd is told and asked
+        // through `user/<uid>`, as It asks it. What launchd makes of that is printed, and It's
+        // reading is held to it only where launchd itself lists the label as switched off there
+        const own = `user/${uid}`
+        const offThere = sudo('-u', account, '-H', 'launchctl', 'disable', `${own}/dev.it`)
+        try {
+          const listedThere = sudo('-u', account, '-H', 'launchctl', 'print-disabled', own)
+          const line = listedThere.said.split('\n').find((said) => said.includes('"dev.it"'))
+          console.log(
+            `launchd, told to switch the label off in ${own} for an account with no login at the screen: disable ended with ${offThere.code}${offThere.said ? ` (${offThere.said.split('\n').join(' / ')})` : ''}, print-disabled ended with ${listedThere.code} and lists the label as:${line ?? ` (no line) ${listedThere.said.split('\n').slice(0, 3).join(' / ')}`}`,
+          )
+          if (offThere.code === 0 && listedThere.code === 0 && /^\s*"dev\.it" => disabled\s*$/.test(line ?? '')) {
+            const offStood = as(['service', 'status', '--json'], 60_000).json ?? {}
+            check(
+              'with its label switched off as well, the definition kept for an account with no login at the screen is no registration',
+              offStood.registered === false && offStood.state === 'disabled',
+              `status: ${JSON.stringify(offStood)}`,
+            )
+          } else console.log('  ----  launchd did not list the label as switched off there, so how It reads that was not tried on this Mac')
+        } finally {
+          const onThere = sudo('-u', account, '-H', 'launchctl', 'enable', `${own}/dev.it`)
+          if (offThere.code === 0 && onThere.code !== 0)
+            console.log(`  ----  the label could not be switched on again for the account: ${onThere.said.slice(-300)}`)
+        }
         const out = as(['uninstall', '--yes', '--json'], 180_000)
         check('and that account’s It is taken off again whole', out.code === 0 && out.json?.removed === true, out.said.slice(-600))
       } finally {
