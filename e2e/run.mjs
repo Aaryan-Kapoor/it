@@ -7232,26 +7232,71 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       told.startsWith('[It] The user started you from It') && told.includes(marked('Plan a week in Lisbon')),
       `${told.length} characters`,
     )
-    // Once its turn is over, the person answers the question its agent asked, as the site does, and the answer reopens its conversation
+    // Once its turn is over, the call its agent made is the workspace's, with its small page, which is served as a page is
     const idle = await until(async () => (await workspaceOf(key))?.status === 'idle', 60_000, 500)
-    const question = (await workspaceOf(key))?.ask
+    const call = await until(async () => (await workspaceOf(key))?.call, 30_000, 500)
     // (Nothing more is asked of a workspace that was not made: the backend writes down what a call it refuses for its shape carried)
     const nothing = { ok: false, code: 'not_made' }
+    const showing = !call ? nothing : await ask('mutation', 'attention:show', { call: call.id, displayKey }, await ownerToken())
+    const ticket = showing.ok ? await ask('action', 'mounts:ticket', { mountId: showing.value.mountId }, await ownerToken()) : nothing
+    // Where pages are shown: the port after the site's, on the same host
+    const shownAt = `${new URL(APP).protocol}//${new URL(APP).hostname}:${Number(new URL(APP).port) + 1}`
+    const traded = ticket.ok ? await plain(`${shownAt}/open/${ticket.value.ticket}`) : undefined
+    const smallAt = traded?.headers.location ? new URL(traded.headers.location, shownAt).href : undefined
+    const small = smallAt ? await plain(smallAt, { headers: { accept: 'text/html' } }) : undefined
+    check(
+      'the call its agent made with `it attention` is the workspace’s, and its small page is shown from the pages’ port as a page is: under a ticket, sandboxed, as it was written, with It placed first and bound to the workspace',
+      call?.sentence === 'Which week suits you?' &&
+        call.framed === true &&
+        small?.status === 200 &&
+        /^sandbox /.test(small.headers['content-security-policy'] ?? '') &&
+        !/allow-same-origin/.test(small.headers['content-security-policy'] ?? '') &&
+        small.text.includes("<p>Pick a week.</p><button onclick=\"It.action('may', { label: 'In May' })\">In May</button>") &&
+        small.text.indexOf('window.__IT__=') < small.text.indexOf('<p>Pick a week.</p>') &&
+        small.text.includes(`"id":"${key}"`),
+      JSON.stringify({
+        call,
+        showing: showing.ok || showing.code,
+        ticket: ticket.ok || ticket.code,
+        status: small?.status,
+        policy: small?.headers['content-security-policy'],
+      }),
+    )
+    // The person answers on the small page, as the site sends it for the page, and the answer reopens its conversation
     const answered =
-      !key || !question
+      !key || !call
         ? nothing
         : await ask(
             'mutation',
-            'workspaces:answer',
-            { key, ask: question?.id, choice: 'may', displayKey, clientActionId: `e2e-answer-${randomBytes(6).toString('hex')}` },
+            'attention:answer',
+            {
+              call: call.id,
+              displayKey,
+              envelope: {
+                v: 1,
+                clientActionId: `e2e-answer-${randomBytes(6).toString('hex')}`,
+                name: 'may',
+                payload: JSON.stringify({ label: 'In May' }),
+                attended: true,
+              },
+            },
             await ownerToken(),
           )
     const reopenedFile = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${key}.txt`)
-    const gotAnswer = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes('"In May" (value "may")'), 60_000, 500)
+    const answerSaid = 'The small page of your call in It, in the workspace this conversation is, sent this just after someone used it: may {"label":"In May"}'
+    const gotAnswer = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes(answerSaid), 60_000, 500)
+    const closed = !call
+      ? nothing
+      : await ask(
+          'mutation',
+          'attention:answer',
+          { call: call.id, displayKey, envelope: { v: 1, clientActionId: `e2e-answer-${randomBytes(6).toString('hex')}`, name: 'june', payload: '{}' } },
+          await ownerToken(),
+        )
     check(
-      'the question its agent asked is the workspace’s, and the person’s answer reaches the agent by reopening its conversation, in the words for an answer',
-      question?.question === 'Which week suits you?' && question.options.length === 2 && answered.ok && Boolean(gotAnswer),
-      `${JSON.stringify({ question, answered })} connector said: ${connectorW.log.slice(-600)}`,
+      'the person’s answer on the small page reaches the agent by reopening its conversation, in the words for the answer to a call, and ends the call, so that a second answer is refused',
+      Boolean(idle) && answered.ok && Boolean(gotAnswer) && (await workspaceOf(key))?.call === null && closed.code === 'conflict',
+      `${JSON.stringify({ call, answered, closed: closed.ok || closed.code })} connector said: ${connectorW.log.slice(-600)}`,
     )
     // And what the person types to it once that turn is over reopens it again
     await until(async () => (await workspaceOf(key))?.status === 'idle', 60_000, 500)
@@ -7369,24 +7414,48 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       Boolean(siteKey) && existsSync(siteSaved) && readFileSync(siteSaved).equals(readFileSync(fromTheBox)),
       `saved: ${existsSync(siteSaved)}`,
     )
-    // The question its agent asked is answered in the seat, by the answer's own button
+    // The call its agent made is shown in the seat, with its small page in a frame of its own, and is answered by the small page's own button
     const siteReopened = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${siteKey}.txt`)
-    await atHome
-      .locator('.ws-seat')
-      .getByRole('button', { name: 'Open the conversation' })
-      .first()
-      .click()
-      .catch(() => {})
-    const answerButton = atHome.locator('.ws-seat').getByRole('button', { name: 'In May' }).first()
+    const inSeat = atHome.locator('.ws-seat .call')
+    const sentenceShown = await until(
+      async () =>
+        (await inSeat
+          .locator('.call-sentence')
+          .first()
+          .innerText()
+          .catch(() => '')) === 'Which week suits you?',
+      30_000,
+      250,
+    )
+    const answerButton = atHome.frameLocator('.ws-seat .call iframe').getByRole('button', { name: 'In May' })
     const offeredAnswer = await until(() => answerButton.isVisible(), 30_000, 250)
+    // The frame is as tall as the small page says it is, and no taller than the site lets a call be
+    const frameBox = offeredAnswer ? await atHome.locator('.ws-seat .call iframe').boundingBox() : null
+    // A call that has only just come takes no press: the press is made once it does
+    if (offeredAnswer) await until(async () => (await inSeat.first().getAttribute('data-fresh')) === null, 5000, 100)
     if (offeredAnswer) await answerButton.click()
     const answeredHere = offeredAnswer
-      ? await until(() => existsSync(siteReopened) && readFileSync(siteReopened, 'utf8').includes('"In May" (value "may")'), 60_000, 500)
+      ? await until(
+          () =>
+            existsSync(siteReopened) &&
+            readFileSync(siteReopened, 'utf8').includes(
+              'The small page of your call in It, in the workspace this conversation is, sent this just after someone used it: may {"label":"In May"}',
+            ),
+          60_000,
+          500,
+        )
       : undefined
+    const goneFromSeat = await until(async () => (await inSeat.count()) === 0, 20_000, 250)
     check(
-      'the question its agent asked is shown in the seat with its own answers, and the one pressed reaches the agent',
-      Boolean(offeredAnswer) && Boolean(answeredHere),
-      `${atHome.url().replace(/#.*/, '')} says: ${(
+      'the call its agent made is shown in the seat with its sentence and its small page as written, the button pressed there reaches the agent as the call’s answer, said to have come just after someone used it, and the call goes from the seat',
+      Boolean(sentenceShown) &&
+        Boolean(offeredAnswer) &&
+        Boolean(answeredHere) &&
+        Boolean(goneFromSeat) &&
+        frameBox !== null &&
+        frameBox.height >= 40 &&
+        frameBox.height <= 640,
+      `${JSON.stringify({ sentenceShown: Boolean(sentenceShown), offeredAnswer: Boolean(offeredAnswer), frame: frameBox })} ${atHome.url().replace(/#.*/, '')} says: ${(
         await atHome
           .locator('.ws-seat')
           .first()
@@ -7396,7 +7465,13 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         .replace(/\s+/g, ' ')
         .slice(0, 300)}`,
     )
-    // And what is typed in the seat reaches it too
+    // And what is typed in the seat reaches it too: the seat is opened, where its box to type in is
+    await atHome
+      .locator('.ws-seat')
+      .getByRole('button', { name: 'Open the conversation' })
+      .first()
+      .click()
+      .catch(() => {})
     const typeHere = atHome.locator('.ws-seat').getByLabel('Tell Codex something').first()
     const canType = await until(() => typeHere.isVisible(), 20_000, 250)
     const fromTheSeat = path.join(W, 'notes.txt')
@@ -7462,7 +7537,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
     const askingRun = await stopFromSite(marked('Plan it all, and take your time'))
     check(
-      'and so is one whose agent asked a question and works on while the question is open',
+      'and so is one whose agent called for the person and works on while the call is open',
       askingRun.working && askingRun.offered && askingRun.stopped,
       JSON.stringify(askingRun),
     )
