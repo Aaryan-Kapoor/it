@@ -447,6 +447,36 @@ describe('the Claude Code add-on', () => {
     expect(host.submits).toHaveLength(1)
   })
 
+  test('a prompt that Claude Code answers for late is told by the receipt its click went off under, though the click was offered under a later taking meanwhile', async () => {
+    const host = await start()
+    const told = () => asked.filter((a) => a.path === '/ack').map((a) => [a.body.ids, a.body.receipts])
+    offered = [{ id: 'click-1', text: 'A click', receipt: 'receipt-of-the-first-taking' } as Click]
+    await host.tick()
+    expect(host.submits).toHaveLength(1)
+    // Claude Code has not answered for the prompt yet when another conversation takes this one's
+    // place in the window. The connector has taken the click anew for that one, and offers it
+    // under the receipt of that taking, which has handed nothing over
+    host.state.session = 'session-other'
+    offered = [{ id: 'click-1', text: 'A click', receipt: 'receipt-of-the-second-taking' } as Click]
+    await host.tick()
+    await host.settle()
+    expect(asked.at(-1)!.path).toBe('/clicks?harness=claude-code&session=session-other&receipts=1')
+    expect(told()).toEqual([])
+    // Now it answers: the click went off under the first taking, and is told by that receipt,
+    // which the connector refuses for a click it holds under a later one
+    host.submits[0]!.settle()
+    await host.settle()
+    expect(told()).toEqual([[['click-1'], ['receipt-of-the-first-taking']]])
+    expect(host.submits).toHaveLength(1)
+    // Offered again, as a click is whose hand-over the connector did not take: Claude has it,
+    // and that is said of the taking it is offered under now
+    offered = [{ id: 'click-1', text: 'A click', receipt: 'receipt-of-the-second-taking' } as Click]
+    await host.tick()
+    await until(() => told().length === 2, 'the connector is told that Claude has the click it offers again')
+    expect(told().at(-1)).toEqual([['click-1'], ['receipt-of-the-second-taking']])
+    expect(host.submits).toHaveLength(1)
+  })
+
   test('a click starts a turn in a few words, as the person’s own message, and nothing the page sent is put into them', async () => {
     const host = await start()
     const click = {

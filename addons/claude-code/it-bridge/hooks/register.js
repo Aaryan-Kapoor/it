@@ -229,12 +229,15 @@ const briefOf = (clicks) => clicks.map((c) => (typeof c.brief === 'string' && c.
 /**
  * Told to the connector, and told again on a later check if that fails. `woke` says whether the
  * click started a turn (true) or joined one that was running (false); it is left out when that
- * is not known, as when an earlier report is repeated.
+ * is not known, as when an earlier report is repeated. Each click is told by the receipt it was
+ * handed over under (`by`): the one it is offered with now, unless whoever hands it over took
+ * the receipts earlier, as a prompt does that is answered for only once Claude Code has taken it.
  */
-const report = ($, ids, woke, turnOver) =>
+const receiptsOf = (ids) => ids.map((id) => receipts.get(id) ?? null)
+const report = ($, ids, woke, turnOver, by = receiptsOf(ids)) =>
   void ask($, '/ack', {
     ids,
-    receipts: ids.map((id) => receipts.get(id) ?? null),
+    receipts: by,
     ...(woke === undefined ? {} : { woke }),
     turn: working(),
     ...(turnOver ? { turnOver: true } : {}),
@@ -263,6 +266,10 @@ function handOver($) {
   if (refusals && Date.now() - refusedAt < WAITS[Math.min(refusals, WAITS.length) - 1]) return
   const clicks = pending.splice(0)
   for (const c of clicks) submitting.add(c.id)
+  // The receipt each goes off under, taken now: by the time Claude Code answers for the prompt
+  // the connector may have taken a click anew and offered it under another receipt, to this
+  // conversation or to one that has taken its place, and that later taking has handed nothing over
+  const by = receiptsOf(clicks.map((c) => c.id))
   const began = generation
   const before = turns
   const talk = talks
@@ -322,6 +329,7 @@ function handOver($) {
         // conversation was cleared meanwhile, which is the same conversation going on. Not where
         // another conversation has taken its place: the turns since then are that one's
         talk === talks && before !== turns && !running,
+        by,
       )
     },
     (err) => refused(err),
