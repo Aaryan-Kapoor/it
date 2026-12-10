@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, test } from 'vitest'
-import { codexRulesIn, decided } from './src/codex-rules'
+import { CODEX_RULES_MOST, codexRulesIn, decided } from './src/codex-rules'
 import { CODEX_ASKED, CODEX_RULE, CODEX_RULES, CODEX_SAVE_RULE } from './src/codex-settings'
 
 const rules = () => CODEX_RULES.split('\n').filter((line) => line && !line.startsWith('#'))
@@ -109,6 +109,9 @@ const WRITTEN: [string, string][] = [
   ['with an escape in the word', 'prefix_rule(pattern=["\\x69t"], decision="allow")\n'],
   ['with a line carried on by a backslash', 'prefix_rule(pattern=["it"], \\\n    decision="allow")\n'],
   ['with no new line at the end', 'prefix_rule(pattern=["it"], decision="allow")'],
+  ['with a semicolon at the end of its line', 'prefix_rule(pattern=["it"]);\n'],
+  ['with a semicolon after each call on its line', 'prefix_rule(pattern=["git"]);prefix_rule(pattern=["it"]);  # mine\n'],
+  ['with an empty list of examples', 'prefix_rule(pattern=["it"], match=[], not_match=[])\n'],
   ['beside the rules It writes', CODEX_RULES],
 ]
 test.each(WRITTEN)('the rule is read where it is written %s', (_, text) => {
@@ -149,12 +152,55 @@ const UNFOLLOWED: [string, string, boolean][] = [
   ['an empty pattern', 'prefix_rule(pattern=[], decision="allow")\n', true],
   ['two calls on a line with nothing between them', 'prefix_rule(pattern=["git"]) prefix_rule(pattern=["it"])\n', true],
   ['a mark at the start of the file that Codex does not read', '\uFEFFprefix_rule(pattern=["it"], decision="allow")\n', true],
+  // An empty statement: a semicolon with no call before it, or one more than a line may end with
+  ['a semicolon before the first call', ';prefix_rule(pattern=["it"])\n', true],
+  ['two semicolons after the call', 'prefix_rule(pattern=["it"]);;\n', true],
+  ['two semicolons between two calls', 'prefix_rule(pattern=["git"]);; prefix_rule(pattern=["it"])\n', true],
+  ['a line that is only a semicolon', 'prefix_rule(pattern=["it"])\n;\n', true],
+  // Escapes Starlark refuses, though JavaScript would make a character of them
+  ['an escape for half of a surrogate pair', 'prefix_rule(pattern=["it"], justification="\\ud800")\n', true],
+  ['a surrogate pair written as two escapes', 'prefix_rule(pattern=["it\\ud83d\\ude00"])\nprefix_rule(pattern=["it"])\n', true],
+  ['a justification that Codex takes for spaces alone', 'prefix_rule(pattern=["it"], decision="allow", justification="\\u0085")\n', true],
+  // Examples that Codex splits into words otherwise than at spaces, as a shell would
+  ['an example that a new line splits into words', 'prefix_rule(pattern=["it"], not_match=["it\\nstatus"])\n', true],
+  ['an example that is only a remark to a shell', 'prefix_rule(pattern=["it"], not_match=["#it"])\n', true],
+  ['an empty example', 'prefix_rule(pattern=["it"], not_match=[""])\n', true],
+  ['an example with no words', 'prefix_rule(pattern=["it"], match=[[]])\n', true],
+  ['brackets ten thousand deep', `prefix_rule(pattern=${'['.repeat(10_000)}"it"${']'.repeat(10_000)})\n`, true],
+  ['a list deeper than a rule has', 'prefix_rule(pattern=[[["it"]]])\n', true],
+  // Which Codex reads, by means the reader does not have or is not sure of
+  ['a carriage return in an example', 'prefix_rule(pattern=["it"], not_match=["it\\rstatus"])\n', false],
+  ['a vertical tab in an example', 'prefix_rule(pattern=["it"], not_match=["it\\x0bstatus"])\n', false],
+  ['an example with a character a shell gives a meaning', 'prefix_rule(pattern=["it"], match=["it $x"])\n', false],
+  ['an escape for a character past ASCII', 'prefix_rule(pattern=["i\\xfft"])\nprefix_rule(pattern=["it"])\n', false],
+  ['a tab in a string', 'prefix_rule(pattern=["it"], justification="a\tb")\n', false],
+  ['a line separator in a remark', '# Mine\u2028\nprefix_rule(pattern=["it"])\n', false],
+  ['more than the reader reads', 'prefix_rule(pattern=["it"])\n'.repeat(Math.ceil(CODEX_RULES_MOST / 27) + 1), false],
   ['a value kept under a name', 'P = ["it"]\nprefix_rule(pattern=P, decision="allow")\n', false],
   ['words joined together', 'prefix_rule(pattern=["i" + "t"], decision="allow")\n', false],
   ['a call of another kind', 'host_executable(name="it", paths=["/usr/bin/it"])\n', false],
 ]
 test.each(UNFOLLOWED)('It cannot tell where the file has %s', (_, text) => {
   expect(codexRulesIn(text)).toBeUndefined()
+})
+
+test('the reader never throws, and is quick on the largest file it reads and on anything larger', () => {
+  const most = 'prefix_rule(pattern=["it"])\n'.repeat(Math.floor(CODEX_RULES_MOST / 28))
+  for (const text of [
+    most,
+    `${most}${'x'.repeat(CODEX_RULES_MOST)}`,
+    'prefix_rule(pattern='.repeat(50_000),
+    `prefix_rule(pattern=${'['.repeat(100_000)}"it"${']'.repeat(100_000)})\n`,
+    '['.repeat(CODEX_RULES_MOST),
+    '"'.repeat(CODEX_RULES_MOST),
+    '\\\n'.repeat(CODEX_RULES_MOST / 2),
+    ';'.repeat(1000),
+  ]) {
+    const started = performance.now()
+    expect(() => codexRulesIn(text)).not.toThrow()
+    expect(performance.now() - started).toBeLessThan(1000)
+  }
+  expect(decided(codexRulesIn(most)!, ['it'])).toBe('allow')
 })
 
 const found = spawnSync('codex', ['--version'], { encoding: 'utf8', shell: process.platform === 'win32' })
