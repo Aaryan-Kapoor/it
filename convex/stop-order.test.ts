@@ -579,6 +579,21 @@ describe('what a stop took stands in front of nothing that is offered', () => {
     },
   )
 
+  test('where the oldest clicks of a queue hold what such a stop took of a conversation, the array inbox offers the first of the rest of them, in their order', async () => {
+    const { machine, page, pageOf, legacyClick, legacyStop } = await setup()
+    const other = await pageOf('other', OTHER)
+    const stopped = Date.now() - 10 * MINUTE
+    // The oldest of the queue: three that the stop took and left, and twelve made since
+    for (let i = 0; i < 3; i++) await legacyClick(page, stopped + MINUTE + i, SESSION, { madeAt: stopped - MINUTE + i })
+    const since: Id<'actions'>[] = []
+    for (let i = 0; i < 12; i++) since.push(await legacyClick(page, stopped + 2 * MINUTE + i))
+    // And more of another conversation than the array inbox reads of a queue's oldest, so that it has not read the whole queue
+    for (let i = 0; i < 40; i++) await legacyClick(other, stopped + 3 * MINUTE + i, OTHER)
+    await legacyStop(stopped)
+    const offered = (await machine.query(api.delivery.inbox, { listening: [], queues: [SESSION.harness] })).filter((c) => c.session?.id === SESSION.id)
+    expect(offered.map((c) => c.id)).toEqual(since.slice(0, 8))
+  })
+
   test('the oldest thing a person did themselves is found past what such a stop took, beside the timer clicks of a page', async () => {
     const { page, offered, legacyClick, legacyStop } = await setup()
     const stopped = Date.now() - 10 * MINUTE
