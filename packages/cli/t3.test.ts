@@ -161,8 +161,8 @@ describe('a note of its server that T3 Code left behind when it ended', () => {
     expect(saidOf(folder).length).toBeGreaterThan(0)
   }, 90_000)
 
-  /** A moment by both clocks, in milliseconds from where a test begins, with the calendar's clock at another moment only where a test says so. */
-  const at = (ran: number, day = ran) => ({ ran, day: 1_800_000_000_000 + day })
+  /** A moment by the three clocks, in milliseconds from where a test begins, with the calendar's clock and the one that counts a sleep at another moment only where a test says so. */
+  const at = (ran: number, day = ran, up = ran) => ({ ran, day: 1_800_000_000_000 + day, up })
   /** The run of refusals after each of these askings was refused in turn, each given by when it was asked and when that was heard. */
   const refusedAt = (...askings: [asked: ReturnType<typeof at>, heard?: ReturnType<typeof at>][]) =>
     askings.reduce<ReturnType<typeof refusalsAfter>>((run, [asked, heard]) => refusalsAfter(run, 'refused', asked, heard ?? asked), undefined)
@@ -173,7 +173,7 @@ describe('a note of its server that T3 Code left behind when it ended', () => {
       Array.from({ length: times }, (_, n): [ReturnType<typeof at>, ReturnType<typeof at>] => [at(n * ms), at(n * ms + comes)])
     expect(refusedFor(refusedAt(...every(2000, 5)))).toBe(8000)
     expect(refusedFor(refusedAt(...every(2000, 6)))).toBe(10_000)
-    // Where a refusal is two seconds in coming, as on Windows, the first is heard two seconds in, and ten seconds are up with the seventh
+    // Where a refusal is two seconds in coming, as where the system tries again before it gives one, the first is heard two seconds in, and ten seconds are up with the seventh
     expect(refusedFor(refusedAt(...every(2000, 6, 2000)))).toBe(8000)
     expect(refusedFor(refusedAt(...every(2000, 7, 2000)))).toBe(10_000)
     // One refusal is no time at all, however long it was in coming, and neither is none
@@ -188,17 +188,21 @@ describe('a note of its server that T3 Code left behind when it ended', () => {
     // Nor is it for the refusals after: ten seconds are counted from the late one
     expect(refusedFor(refusedAt([at(0)], [at(60_000)], [at(62_000)], [at(64_000)], [at(66_000)], [at(68_000)]))).toBe(8000)
     expect(refusedFor(refusedAt([at(0)], [at(60_000)], [at(62_000)], [at(64_000)], [at(66_000)], [at(68_000)], [at(70_000)]))).toBe(10_000)
-    // Six seconds from one asking to the next refusal are one run, and a moment more are two
-    expect(refusedFor(refusedAt([at(0)], [at(6000)]))).toBe(6000)
-    expect(refusedFor(refusedAt([at(0)], [at(6001)]))).toBe(0)
-    expect(refusedFor(refusedAt([at(0)], [at(4000), at(6000)]))).toBe(4000)
-    expect(refusedFor(refusedAt([at(0)], [at(4000), at(6001)]))).toBeLessThan(0)
+    // Six seconds from one asking to the next refusal are one run, and a moment more by either clock are two, where the clock that counts a sleep says two seconds less, as much as it can fall short
+    expect(refusedFor(refusedAt([at(0)], [at(6000, 6000, 4000)]))).toBe(6000)
+    expect(refusedFor(refusedAt([at(0)], [at(6001, 6001, 4000)]))).toBe(0)
+    expect(refusedFor(refusedAt([at(0)], [at(6000, 6001, 4000)]))).toBe(0)
+    expect(refusedFor(refusedAt([at(0)], [at(4000), at(6000, 6000, 4000)]))).toBe(4000)
+    expect(refusedFor(refusedAt([at(0)], [at(4000), at(6001, 6001, 4000)]))).toBeLessThan(0)
+    // By that clock four seconds are one run and a moment more are two, since it may say up to two seconds less than passed
+    expect(refusedFor(refusedAt([at(0)], [at(4000)]))).toBe(4000)
+    expect(refusedFor(refusedAt([at(0)], [at(4000, 4000, 4001)]))).toBe(0)
     // An asking made in time and heard late, as where this program was held up while it waited: the refusals before it are not counted, and the one after it is one run with it
     expect(refusedAt([at(0)], [at(2000), at(6500)])).toEqual({ since: at(6500), asked: at(2000) })
     expect(refusedAt([at(0)], [at(2000), at(6500)], [at(6500)])).toEqual({ since: at(6500), asked: at(6500) })
     expect(refusedFor(refusedAt([at(0)], [at(2000), at(6500)], [at(6500)], [at(8500)]))).toBe(2000)
-    // A machine that slept for an hour between two askings two seconds apart. Where the clock that only goes forward stood still meanwhile, as on Linux, the calendar's says so
-    expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(4000, 3_604_000)]))).toBe(0)
+    // A machine that slept for an hour between two askings two seconds apart. Where the clock that only goes forward stood still meanwhile, as on Linux, the calendar's says so, and so does the clock that counts a sleep
+    expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(4000, 3_604_000, 3_604_000)]))).toBe(0)
     // And where it went on through the sleep, as on Windows, it says so itself, whatever the calendar's says
     expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(3_604_000)]))).toBe(0)
     expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(3_604_000, 4000)]))).toBe(0)
@@ -206,6 +210,33 @@ describe('a note of its server that T3 Code left behind when it ended', () => {
     expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(4000, 4000 - 3_600_000)], [at(6000, 6000 - 3_600_000)]))).toBe(6000)
     // Nor does one set forward by less than refusals may be apart count for anything
     expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(4000, 7000)], [at(6000, 9000)]))).toBe(6000)
+  })
+
+  test('begins the count again after a sleep that the clock that only goes forward missed and a calendar set back as far hid, by the clock that counts a sleep', () => {
+    const run = refusedAt([at(0)], [at(2000)], [at(4000)], [at(6000)], [at(8000)])
+    expect(refusedFor(run)).toBe(8000)
+    // A minute asleep, as Linux's clock that only goes forward does not count it, and the calendar set back a minute before the next refusal: both say two seconds, and only the clock that counts a sleep says sixty-two
+    const woke = { ran: 10_000, day: 1_800_000_000_000 + 10_000, up: 70_000 }
+    expect(refusedFor(refusalsAfter(run, 'refused', woke, woke))).toBe(0)
+    // The same on Windows and on macOS, where the clock that only goes forward counts the sleep itself, under Node
+    expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(64_000, 4000, 64_000)]))).toBe(0)
+    // Without the sleep the run goes on, on macOS too, where the clock that counts a sleep is read to the second and two seconds may read as three
+    expect(
+      refusedFor(refusedAt([at(0)], [at(2000)], [at(4000, 4000, 5000)], [at(6000, 6000, 6000)], [at(8000, 8000, 9000)], [at(10_000, 10_000, 10_000)])),
+    ).toBe(10_000)
+    // A shorter sleep that the calendar set back hides from the other two clocks still begins the count again, once that clock says more than four seconds
+    expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(4000, 4000, 7000)]))).toBe(0)
+  })
+
+  test('gives no note up where the clock that counts a sleep cannot be read, or goes back, since a sleep could then be hidden', () => {
+    const never = (...ups: number[]) => refusedAt(...ups.map((up, n): [ReturnType<typeof at>] => [at(n * 2000, n * 2000, up)]))
+    // Not read at all, as where Node cannot and Bun says nought: every refusal is the first of a run, and ten seconds are never up
+    expect(refusedFor(never(...Array.from({ length: 10 }, () => Number.NaN)))).toBe(0)
+    // Read at some askings and not at the one after
+    expect(refusedFor(never(0, 2000, 4000, Number.NaN, 8000, 10_000))).toBe(2000)
+    // Gone back by more than its grain can say
+    expect(refusedFor(never(0, 2000, 4000, 1999))).toBe(0)
+    expect(refusedFor(never(0, 2000, 4000, 2000))).toBe(6000)
   })
 
   test('begins the count again after a connection that was taken, one neither taken nor refused in time, and any other error', () => {

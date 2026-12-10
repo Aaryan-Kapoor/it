@@ -177,10 +177,13 @@ const REFUSED_FOR_MS = 10_000
  * same run. A refusal says only what the address did at some moment between the asking and the
  * hearing, so this is the longest that an address can have gone without being seen to refuse
  * inside a run. Where nothing runs late a refusal is heard two seconds after the asking before it
- * began, and four on Windows, where a refusal is two seconds in coming, and this leaves two more
- * for a timer or a program that is a little late. Past it this program was held up, the machine
- * slept or a timer ran late, and the address may have taken connections all the while: the
- * refusals before say nothing of that time, and the run begins again with this one.
+ * began, on Windows as well: from Windows 10's version 1709, Node and Bun have the system give up
+ * at once on an address of this machine that refuses, where it would otherwise try again for two
+ * seconds. This leaves the rest for a timer or a program that is late, and for the clock that
+ * counts a sleep, which some systems give only to the second (`UP_GRAIN_MS`). Past it this
+ * program was held up, the machine slept or a timer ran late, and the address may have taken
+ * connections all the while: the refusals before say nothing of that time, and the run begins
+ * again with this one. A shorter stall, sleep or late asking does not end the run.
  */
 const REFUSED_APART_MS = 6_000
 /** How long an address is given to take a connection. One that has not by then has not refused one. */
@@ -189,18 +192,52 @@ const LISTENS_MS = 5_000
 const LISTENING_MOST = 64
 
 /**
- * A moment by both of the machine's clocks: the one that only goes forward, and the calendar's.
- * The first tells how long something lasted, which the calendar's cannot, since it is set back
- * and forward. But on Linux it stands still while the machine sleeps, where only the calendar's
- * shows that it slept, and on Windows it goes on through a sleep.
+ * How much less than passed between them two readings of the clock that counts a sleep can say.
+ * macOS gives it in whole seconds, as the calendar's second less the second the machine started
+ * in, and Bun on Linux gives it rounded up to the second, so each reading can be up to a second
+ * off, and what two of them say passed up to two seconds short.
+ */
+const UP_GRAIN_MS = 2_000
+
+/**
+ * A moment by three of the machine's clocks: the one that only goes forward, the calendar's, and
+ * the one that counts from when the machine started, its sleeps among it. The first tells how
+ * long something lasted, which the calendar's cannot, since it is set back and forward. On Linux
+ * it stands still while the machine sleeps, and the calendar's then shows the sleep only where
+ * it was not set back by as much meanwhile. The third counts a sleep however the calendar is set,
+ * and is the one that sees such a sleep: Linux reads it from the clock its kernel keeps for that
+ * (`/proc/uptime` under Node, `sysinfo` under Bun), Windows from the count of milliseconds since it
+ * started, sleeps included (`GetTickCount64`), and macOS as the calendar less the moment it
+ * started, which it moves with the calendar whenever the calendar is set. Where it cannot be
+ * read, it is not a number.
  */
 export interface Moment {
   ran: number
   day: number
+  up: number
 }
-const moment = (): Moment => ({ ran: performance.now(), day: Date.now() })
-/** How long passed between two moments at the most: the longer of what the two clocks say, so that a sleep either of them saw is counted. */
-const passed = (from: Moment, to: Moment): number => Math.max(to.ran - from.ran, to.day - from.day)
+/** The clock that counts from when the machine started, in milliseconds, or not a number where it cannot be read: Node throws, and Bun says nought. */
+const upNow = (): number => {
+  try {
+    const up = os.uptime()
+    return Number.isFinite(up) && up > 0 ? up * 1000 : Number.NaN
+  } catch {
+    return Number.NaN
+  }
+}
+const moment = (): Moment => ({ ran: performance.now(), day: Date.now(), up: upNow() })
+/**
+ * How long passed between two moments at the most: the longest of what the three clocks say,
+ * the one that counts a sleep given what its grain may have hidden, so that a sleep any of them
+ * saw is counted. Without that clock at both moments, or where it went back, a sleep could be
+ * hidden by a calendar set back as far, and no time at all is said to be short enough: no two
+ * refusals are then one run, and a note is never given up.
+ */
+const passed = (from: Moment, to: Moment): number => {
+  const up = to.up - from.up
+  if (!(up >= -UP_GRAIN_MS)) return Number.POSITIVE_INFINITY
+  return Math.max(to.ran - from.ran, to.day - from.day, up + UP_GRAIN_MS)
+}
 
 /** A run of refusals: when its first was heard, and when the asking that its latest answered began. */
 export interface Refusals {
@@ -214,7 +251,8 @@ type Knocked = 'taken' | 'refused' | 'unsure'
  * The run of refusals after one more answer, which was asked for at one moment and heard at
  * another. Anything but a refusal ends the run: a connection taken, one neither taken nor refused
  * in time, or any other error. A refusal goes on with the run only where it was heard no more
- * than `REFUSED_APART_MS` after the asking before it began, and begins a run of its own otherwise.
+ * than `REFUSED_APART_MS` after the asking before it began, by whichever clock says longer
+ * (`passed`), and begins a run of its own otherwise.
  */
 export function refusalsAfter(run: Refusals | undefined, how: Knocked, asked: Moment, heard: Moment): Refusals | undefined {
   if (how !== 'refused') return undefined
@@ -225,8 +263,9 @@ export function refusalsAfter(run: Refusals | undefined, how: Knocked, asked: Mo
  * For how long a run of refusals shows its address to have refused: from when the first was
  * heard, which is no earlier than the address refused it, to when the asking for the latest
  * began, which is no later. It is told by the clock that only goes forward, which no correction
- * of the calendar's lengthens; a sleep that this clock counts is longer than refusals of one
- * run are apart, and begins another.
+ * of the calendar's lengthens. A sleep longer than refusals of one run may be apart begins
+ * another run, and a shorter one that this clock does not count makes the count shorter than
+ * the time that passed, never longer.
  */
 export function refusedFor(run: Refusals | undefined): number {
   return run ? run.asked.ran - run.since.ran : 0
@@ -324,9 +363,11 @@ export function knock(
  * connection, away from whoever asks here, and what it said is what the next look goes by.
  *
  * Only an address that has refused every connection for `forMs` says that T3 Code is gone, and
- * only refusals that were really heard one soon after another add up to that (`refusalsAfter`,
- * `refusedFor`): time in which this program was held up, the machine slept or an asking came
- * late is time in which the address was asked nothing, and is not counted. A server that takes a
+ * only refusals that were heard one soon after another add up to that (`refusalsAfter`,
+ * `refusedFor`): a refusal heard more than six seconds after the asking before it began, by
+ * whichever clock says longer, begins the count again, whether this program was held up, the
+ * machine slept or an asking came late. A shorter while of any of those does not, and refusals
+ * heard at once six seconds apart count all the time between them. A server that takes a
  * connection, or is too busy to take or refuse one in time, is running, however slowly it
  * answers, and so is one that has not been asked yet, or has refused for a shorter while: taken
  * for gone, a conversation one of its threads holds could be reopened beside the thread. A
