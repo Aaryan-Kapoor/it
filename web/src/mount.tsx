@@ -31,6 +31,7 @@ import {
 } from '@it/protocol'
 import { useConvex } from 'convex/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { attendance, SITE_TOUCH_MS, siteTouchedAt } from './attended'
 import { askTwice } from './backend'
 import { EmbedLayer } from './embeds'
 import {
@@ -85,23 +86,6 @@ const ACTION_PER_SECOND = 15
  */
 const STORE_BURST = 40
 const STORE_PER_SECOND = 2 * (1000 / STORE_EVERY_MS)
-/** How long after the person last did something in a page an action from it still counts as theirs. */
-const ATTENDED_MS = 30_000
-/**
- * How long the browser goes on saying "the person just acted" after a click on the site itself:
- * five seconds, in every browser that says it at all, and a moment more for the clocks to agree.
- */
-const SITE_TOUCH_MS = 5020
-// When the person last clicked, tapped or pressed a key on the site itself. The site sees its
-// own, and never those inside a page's frame, which belong to another origin; a page can cause
-// neither. Noted from the moment the site loads, so that the click which opens a page counts.
-let siteTouchedAt = 0
-const siteTouched = () => {
-  siteTouchedAt = Date.now()
-}
-// A touch counts from when the finger lifts, which is when the browser starts saying so, as
-// well as from when it lands
-for (const kind of ['pointerdown', 'pointerup', 'mouseup', 'touchend', 'click', 'keydown', 'keyup']) window.addEventListener(kind, siteTouched, true)
 /** How long a page has to load and say hello. */
 const READY_MS = 20_000
 /** How long a page may take to say hello before the person is told where pages come from, which a page usually does in a second or two. */
@@ -280,56 +264,10 @@ export function Mount({
     /** The framing again that a showing which ran out too soon after the last one is waiting for. */
     let later: ReturnType<typeof setTimeout> | undefined
 
-    // "At the page" means the person did something in it lately. A browser tells this page when
-    // the person has just clicked, tapped or typed anywhere in it, frames included, and a script
-    // cannot make it say so. That is looked at often, and a look that finds it true while the
-    // frame has the keyboard is remembered for a while, since a page may send its action some
-    // seconds after the click that caused it. Where a browser does not tell, the frame having
-    // the keyboard is all there is to go on.
-    //
-    // The browser says the same for a few seconds after a click on the site itself: on the card
-    // that opened this page, say. That is not the person doing something in the page, and a
-    // page could take the keyboard for itself in that moment. So what the browser says within
-    // those few seconds of a click on the site is not counted. A page that sends an action in
-    // that time is asked to wait until they are over, and then it is looked at again: a real
-    // click in the page is still being reported by the browser then, and the site's own is not.
-    let touchedAt = 0
-    const activation = (navigator as { userActivation?: { isActive: boolean } }).userActivation
-    // A page can also be brought up while the browser is still reporting a click made somewhere
-    // else: in the page that was showing before, say, when an agent shows another. That click
-    // was not made in this page either, and is waited out in the same way.
-    const before = activation?.isActive ? Date.now() : 0
-    const lastElsewhere = () => Math.max(siteTouchedAt, before)
-    const inFrame = () => document.visibilityState === 'visible' && document.activeElement === frame.current
-    const look = () => {
-      if (inFrame() && (activation ? activation.isActive && Date.now() - lastElsewhere() > SITE_TOUCH_MS : true)) touchedAt = Date.now()
-    }
-    const looking = setInterval(look, 500)
-    /**
-     * Whether the person was at the page when it sent an action. What matters is how things
-     * stood at that moment, so that is noted at once; where the person goes while the answer
-     * is being waited for (back to the grid, to another tab) changes nothing.
-     */
-    const attended = (): boolean | (() => Promise<boolean>) => {
-      look()
-      const focused = inFrame()
-      if (!focused) return false
-      if (Date.now() - touchedAt < ATTENDED_MS) return true
-      const noted = siteTouchedAt
-      const unsure = lastElsewhere() + SITE_TOUCH_MS - Date.now()
-      if (!activation?.isActive || unsure <= 0) return false
-      // The browser says the person has just acted, but so soon after a click on the site
-      // itself that it cannot yet be told which click it means. Once the site's own has worn
-      // off, a click in the page is still being reported. Another click on the site meanwhile
-      // makes it impossible to tell, and then it is not counted.
-      return async () => {
-        // Looked at the moment the earlier click has stopped being what the browser may be
-        // reporting, and no later: a click made in the page soon after is itself only
-        // reported for so long
-        await new Promise((r) => setTimeout(r, unsure))
-        return siteTouchedAt === noted && activation.isActive
-      }
-    }
+    // Whether the person was at the page when it sent an action (attended.ts): a press in the
+    // page, as the browser reports it, and not one on the site or before the page was shown
+    const presence = attendance(() => frame.current)
+    const { activation, inFrame, lastElsewhere, attended } = presence
     const toPage = (to: MessagePort, message: SiteToPage) => to.postMessage(message)
     // The players and maps of the document the frame shows now, which go when it does
     const embeds = layer.current
@@ -1130,9 +1068,9 @@ export function Mount({
         // site's for its own. Once the site's has worn off, a click in the page is still being
         // reported, and the address is opened then. Another click on the site meanwhile makes
         // it impossible to tell, and then it is not opened at all.
-        const noted = siteTouchedAt
+        const noted = siteTouchedAt()
         setTimeout(() => {
-          if (live && siteTouchedAt === noted && activation?.isActive && inFrame()) open()
+          if (live && siteTouchedAt() === noted && activation?.isActive && inFrame()) open()
         }, unsure)
         return
       }
@@ -1163,7 +1101,7 @@ export function Mount({
         // timed from the click or key itself, and not from when the page was framed, which can be
         // seconds later while the browser still reports the click that opened it: a click in the
         // page after that one has worn off counts. Leaving needs none of this
-        if (asked.on && (!inFrame() || (activation && !activation.isActive) || Date.now() - siteTouchedAt <= SITE_TOUCH_MS || fullscreenJustLeft()))
+        if (asked.on && (!inFrame() || (activation && !activation.isActive) || Date.now() - siteTouchedAt() <= SITE_TOUCH_MS || fullscreenJustLeft()))
           return refuse(NOT_FROM_THE_PAGE)
         ;(asked.on ? enterFullscreen() : leaveFullscreen()).then(
           () => toPage(to, { type: 'it:result', requestId, ok: true }),
@@ -1307,7 +1245,7 @@ export function Mount({
       clearTimeout(slowly)
       clearTimeout(timer)
       clearTimeout(later)
-      clearInterval(looking)
+      presence.stop()
       window.removeEventListener('message', onMessage)
       document.removeEventListener('securitypolicyviolation', frameRefused)
       framed?.removeEventListener('load', loaded)

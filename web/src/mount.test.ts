@@ -516,7 +516,7 @@ describe('the frame around a page', () => {
     await passes(4000)
     expect(submitted()).toEqual([])
     active = false
-    await passes(1600)
+    await passes(2100)
     await sent('click-0020')
     expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0020', attended: false })
     // The same, but the person really does click in the page a moment later: the browser is
@@ -524,7 +524,7 @@ describe('the frame around a page', () => {
     window.dispatchEvent(new Event('pointerdown'))
     active = true
     await sends('click-0021')
-    await passes(5600)
+    await passes(6100)
     await sent('click-0021')
     expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0021', attended: true })
   })
@@ -597,7 +597,7 @@ describe('the frame around a page', () => {
     expect(opened.length).toBe(5)
     // Nobody clicked in the page: once the site's click has worn off the browser says nobody has just acted, and nothing is opened
     active = false
-    await passes(1100)
+    await passes(2100)
     expect(opened.length).toBe(5)
     // The person really does click in the page a moment after a click on the site: the browser is
     // still reporting that once the site's has worn off, and the address is opened then
@@ -606,7 +606,7 @@ describe('the frame around a page', () => {
     await asks('https://elsewhere.test/g')
     await passes(4000)
     expect(opened.length).toBe(5)
-    await passes(1100)
+    await passes(2100)
     expect(opened.at(-1)).toEqual(['https://elsewhere.test/g', '_blank', 'noopener,noreferrer'])
     // Another click on the site meanwhile makes it impossible to tell, and nothing is opened
     await passes(6000)
@@ -614,10 +614,10 @@ describe('the frame around a page', () => {
     await asks('https://elsewhere.test/h')
     await passes(2000)
     window.dispatchEvent(new Event('pointerdown'))
-    await passes(3100)
+    await passes(4100)
     expect(opened.length).toBe(6)
     // Long after any click on the site, a click in the page opens the address at once
-    await passes(6000)
+    await passes(7000)
     await asks('https://elsewhere.test/i')
     expect(opened.at(-1)).toEqual(['https://elsewhere.test/i', '_blank', 'noopener,noreferrer'])
     // Nor while the frame does not have the keyboard, however the browser says the person has just acted
@@ -1002,7 +1002,7 @@ describe('fullscreen, which a page asks the site for', () => {
     window.dispatchEvent(new Event('pointerdown'))
     expect(page.ask({ type: 'it:fullscreen', requestId: 'f-1', on: true })).toEqual([])
     // The browser stops saying so of the site's click within a few seconds, and goes on saying it of a later click in the page
-    later += 5100
+    later += 6100
     expect(page.ask({ type: 'it:fullscreen', requestId: 'f-2', on: true })).toEqual(['enter'])
     await act(() => tick())
     expect(page.heard.filter((m) => m.type === 'it:result')).toEqual([
