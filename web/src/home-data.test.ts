@@ -1,35 +1,24 @@
-// What the home works out from what the backend gives: how each workspace stands as time passes,
-// the order of the one list and how each row draws its state, the one line about an agent app in
-// trouble, what the switcher finds, what the start box may offer on each machine (its apps, models,
-// efforts and modes) and where it begins, and how a refusal reads.
+// What is worked out from what the backend gives of workspaces and machines: how each workspace
+// stands as time passes, how an age and a refusal read, and what the start box may offer on each
+// machine (its apps, models, efforts and modes) and where it begins.
 import { ALIVE, type WorkspaceFacts } from '@it/protocol'
 import { describe, expect, test } from 'vitest'
 import {
   appChoices,
-  clock,
-  contextOf,
   defaultMode,
   effortLabel,
-  findIn,
   type MachineRow,
   machineOnline,
-  matchText,
   modelShort,
   modelsOffered,
-  ordered,
   remember,
   remembered,
-  rowState,
-  seeAll,
   shortAge,
   shortPath,
   standing,
   startingChoices,
   startRefusal,
-  stateSaid,
-  troubleOf,
   type WorkspaceRow,
-  waitingOf,
 } from './home-data'
 
 const NOW = new Date(2026, 11, 5, 18, 42).getTime()
@@ -92,71 +81,9 @@ describe('how a workspace stands', () => {
     expect(standing(w, NOW).status).toBe('working')
     expect(standing(w, NOW + ALIVE.onlineMs + 10_000).status).toBe('idle')
   })
-
-  test('a choice on its page is waited on there, a call its agent made needs the person, and so does a failed start', () => {
-    expect(waitingOf(ws({ asking: true, face: { slug: 'looks', title: 'Looks', version: 1 } }), 'idle')).toBe('page')
-    expect(waitingOf(ws({ asking: true }), 'idle')).toBe('said')
-    const call = { id: 'n1', sentence: 'May I?', at: NOW, framed: false }
-    expect(waitingOf(ws({ call }), 'idle')).toBe('call')
-    // As the backend says it
-    expect(waitingOf(ws({ waitsOn: 'page', face: { slug: 'looks', title: 'Looks', version: 1 } }), 'idle')).toBe('page')
-    expect(waitingOf(ws({ waitsOn: 'words' }), 'idle')).toBe('said')
-    expect(waitingOf(ws({ waitsOn: null, asking: true }), 'idle')).toBeNull()
-    expect(waitingOf(ws(), 'failed')).toBe('failed')
-    // A workspace whose agent is at work again waits on nobody, whatever it said before
-    expect(waitingOf(ws({ asking: true }), 'working')).toBeNull()
-    expect(waitingOf(ws({ waitsOn: 'words' }), 'working')).toBeNull()
-    // A call is open until it is answered, taken back or stopped, whatever its agent does meanwhile
-    expect(waitingOf(ws({ call }), 'working')).toBe('call')
-  })
-
-  test('the one list puts what needs the person first, a failed start before the longest wait, then what is at work newest first, then the rest', () => {
-    const a = ws({ title: 'a', asking: true, said: { text: 'a', at: NOW - 4 * MIN } })
-    const b = ws({ title: 'b', asking: true, said: { text: 'b', at: NOW - 11 * MIN } })
-    const failed = ws({
-      title: 'failed',
-      status: 'failed',
-      facts: facts({ bound: false, ended: { at: NOW - 2 * MIN, outcome: 'failed', failure: 'exited' } }),
-    })
-    const older = ws({ title: 'older', facts: facts({ turn: { since: NOW - 20 * MIN, endedAt: null } }) })
-    const newer = ws({ title: 'newer', facts: facts({ turn: { since: NOW - 2 * MIN, endedAt: null } }) })
-    const idle = ws({ title: 'idle', updatedAt: NOW - 5 * MIN })
-    const pinned = ws({ title: 'pinned', pinned: true, updatedAt: NOW - 3 * 24 * 60 * MIN })
-    const stopped = ws({ title: 'stopped', facts: facts({ stoppedAt: NOW - MIN }), updatedAt: NOW - 60 * MIN })
-    const list = ordered(seeAll([a, idle, b, stopped, failed, older, pinned, newer], NOW))
-    expect(list.map((x) => x.s.w.title)).toEqual(['failed', 'b', 'a', 'newer', 'older', 'pinned', 'idle', 'stopped'])
-    expect(list.map((x) => x.r.rank)).toEqual([0, 0, 0, 1, 1, 2, 2, 2])
-  })
 })
 
 describe('the words', () => {
-  test('each state is drawn one way, and its time counts from when it came into that state', () => {
-    const state = (w: WorkspaceRow) => rowState(seeAll([w], NOW)[0]!)
-    expect(state(ws({ status: 'failed', facts: facts({ bound: false, ended: { at: NOW - 25 * MIN, outcome: 'failed', failure: 'exited' } }) }))).toEqual({
-      tone: 'red',
-      word: 'Could not start',
-      since: NOW - 25 * MIN,
-      rank: 0,
-    })
-    expect(state(ws({ asking: true, said: { text: 'Pick one', at: NOW - 7 * MIN } }))).toMatchObject({ tone: 'amber', word: 'Needs you', since: NOW - 7 * MIN })
-    // Working says nothing in words: the dot is the sign, and its time counts the turn
-    expect(state(ws({ facts: facts({ turn: { since: NOW - 16_000, endedAt: null } }) }))).toMatchObject({ tone: 'live', word: null, since: NOW - 16_000 })
-    expect(state(ws({ facts: facts({ stoppedAt: NOW - MIN }), updatedAt: NOW - MIN }))).toMatchObject({ tone: 'off', word: 'Stopped' })
-    expect(state(ws({ updatedAt: NOW - 40 * MIN }))).toMatchObject({ tone: 'rest', word: null, since: NOW - 40 * MIN })
-  })
-
-  test('every time is written the same short way, and said in full when the pointer rests on a row', () => {
-    expect([16_000, 11 * MIN, 3 * 60 * MIN, 2 * 24 * 60 * MIN].map(clock)).toEqual(['16s', '11m', '3h', '2d'])
-    expect(stateSaid(seeAll([ws({ asking: true, said: { text: 'x', at: NOW - 11 * MIN } })], NOW)[0]!, NOW)).toBe('Has waited for you 11 minutes')
-    expect(stateSaid(seeAll([ws({ facts: facts({ turn: { since: NOW - MIN, endedAt: null } }) })], NOW)[0]!, NOW)).toBe('Has worked for 1 minute')
-    expect(stateSaid(seeAll([ws({ updatedAt: NOW - 24 * 60 * MIN })], NOW)[0]!, NOW)).toBe('Finished 1 day ago')
-  })
-
-  test('the label over a title is the folder, and the machine only where it is not the one It runs on', () => {
-    expect(contextOf(ws(), 'm1')).toEqual({ folder: 'it', machine: null })
-    expect(contextOf(ws({ machine: { id: 'm2', name: 'tower' } }), 'm1')).toEqual({ folder: 'it', machine: 'tower' })
-  })
-
   test('ages are as short as a line has room for', () => {
     expect(shortAge(NOW - 30_000, NOW)).toBe('now')
     expect(shortAge(NOW - 7 * MIN, NOW)).toBe('7 min')
@@ -180,50 +107,6 @@ describe('the words', () => {
     expect(startRefusal({ code: 'invalid', cannotStart: true }, 'Codex', 'tower')).toContain('too old to start Codex')
     expect(startRefusal({ code: 'rate_limited' }, 'Codex', 'tower')).toBe('Starts came too fast. Try again in a moment.')
     expect(startRefusal({ code: 'limit', message: 'You have 500 workspaces.' }, 'Codex', 'tower')).toBe('You have 500 workspaces.')
-  })
-
-  test('an agent app in trouble on a machine that is on gives the sidebar one line, and nothing is said when all is well', () => {
-    const studio = machine({
-      harnesses: [
-        { id: 'claude-code', addon: 'connected' },
-        { id: 'opencode', addon: 'needs_approval' },
-        { id: 'pi', addon: 'too_old' },
-        { id: 'hermes', addon: 'not_connected' },
-      ],
-      wanted: ['claude-code', 'opencode', 'pi'],
-    })
-    const t = troubleOf([studio], NOW)
-    expect(t?.line).toBe('OpenCode and Pi need a look')
-    expect(t?.tip).toBe('On studio, OpenCode needs your approval and Pi is too old to connect.\nOpen Machines to see to them.')
-    expect(t?.byMachine.get('m1')).toBe(2)
-    expect(troubleOf([machine()], NOW)).toBeNull()
-    // A machine that is off says nothing of its apps here: Machines says it is off
-    expect(troubleOf([{ ...studio, off: true }], NOW)).toBeNull()
-    expect(troubleOf([machine({ harnesses: [{ id: 'pi', addon: 'error' }], wanted: ['pi'] })], NOW)?.line).toBe('Pi needs a look')
-  })
-})
-
-describe('the quick switcher', () => {
-  test('underlines where the letters were found, best match first', () => {
-    expect(matchText('A chair for the reading nook', 'ch')).toEqual({ score: 80, marks: [[2, 4]] })
-    expect(matchText('Checklist', 'ch')?.score).toBe(100)
-    expect(matchText('Release notes', 'rln')?.marks).toEqual([
-      [0, 1],
-      [2, 3],
-      [8, 9],
-    ])
-    expect(matchText('Evening chess', 'xyz')).toBeNull()
-    const found = findIn(['Evening chess', 'Checklist for the release', 'Tax documents'], 'ch', (t) => t)
-    expect(found.map((f) => f.item)).toEqual(['Checklist for the release', 'Evening chess'])
-    // Found by another of its words, with nothing to underline
-    expect(
-      findIn(
-        [{ name: 'Q4', folder: 'money' }],
-        'mon',
-        (t) => t.name,
-        (t) => [t.folder],
-      ),
-    ).toEqual([{ item: { name: 'Q4', folder: 'money' }, marks: [], score: 10 }])
   })
 })
 

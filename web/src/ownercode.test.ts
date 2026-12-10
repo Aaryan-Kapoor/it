@@ -162,7 +162,7 @@ describe('what the person is shown', () => {
   test('the owner: the site as it was, with a sentence that the address is for the other screen, which goes once it has been read', async () => {
     const session = await start()
     // Everything the owner's browser shows is there: it is paired as it was, and registers as the display it is
-    expect([...host.querySelectorAll('nav a')].map((a) => a.textContent)).toEqual(['Pages', 'Machines', 'Displays'])
+    expect([...host.querySelectorAll('nav a')].map((a) => a.textContent)).toEqual(['Pages', 'Machines', 'Screens'])
     expect(asked).toContain('displays:register')
     expect(host.textContent).not.toContain('Connect this browser')
     const notice = host.querySelector('.notice[role="status"]')!

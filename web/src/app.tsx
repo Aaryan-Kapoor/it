@@ -935,14 +935,21 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       ) : owner && path === '/displays' ? (
         <Displays thisDisplay={display?.id} />
       ) : path === '/settings' ? (
-        <Settings user={user} owner={owner} display={display ?? null} onSignOut={signOut} />
+        <Settings
+          user={user}
+          owner={owner}
+          display={display ?? null}
+          onSignOut={signOut}
+          onTour={frameAt ? () => setTour(true) : undefined}
+          tabbed={frameAt !== null}
+        />
       ) : (
         <>
           {/* A screen that was given an address of the owner's is shown its pages, and told why */}
           {!owner && (path === '/machines' || path === '/displays') && (
             <p className="notice" role="status">
               <span>
-                This browser is paired as a screen, which can open every page and answer on it. {path === '/machines' ? 'Machines' : 'Displays'} is shown in a
+                This browser is paired as a screen, which can open every page and answer on it. {path === '/machines' ? 'Machines' : 'Screens'} is shown in a
                 browser paired as yours: run `it site` where It runs to pair one.
               </span>
             </p>
@@ -1086,7 +1093,7 @@ export function TopBar({
           <nav aria-label="Sections">
             {tab('/', NOUN.Many)}
             {owner && tab('/machines', 'Machines')}
-            {owner && tab('/displays', 'Displays')}
+            {owner && tab('/displays', 'Screens')}
           </nav>
         )}
       </div>

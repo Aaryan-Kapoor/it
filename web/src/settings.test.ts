@@ -129,7 +129,7 @@ describe('what each kind of session is offered', () => {
       li.querySelector('.row-sub')!.textContent,
     ])
     expect(said).toEqual([
-      ['Chrome on LinuxThis display', 'Open now'],
+      ['Chrome on LinuxThis screen', 'Open now'],
       ['Kitchen TVNot paired', 'Shows nothing until its browser is paired again'],
     ])
     // It can still be named and forgotten
@@ -205,7 +205,7 @@ describe('what each kind of session is offered', () => {
     await show(createElement(Settings, { user: 'user-1', owner: false, display: mine, onSignOut }))
     expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Rename', 'Sign out'])
     expect(host.textContent).toContain('Paired as a screen')
-    for (const theOwners of ['Download my data', 'Erase everything', 'Forget', 'Add a display']) expect(host.textContent).not.toContain(theOwners)
+    for (const theOwners of ['Download my data', 'Erase everything', 'Forget', 'Add a screen']) expect(host.textContent).not.toContain(theOwners)
     await press('Rename')
     await type(host.querySelector('input[aria-label="Display name"]') as HTMLInputElement, 'Kitchen TV')
     await press('Save')
@@ -293,7 +293,7 @@ describe('the switch that opens a display to agents or closes it', () => {
   })
 })
 
-describe('locking a display to a page from the Displays page', () => {
+describe('locking a display to a page from the Screens tab', () => {
   test('the owner locks a display to one of the pages, and unlocks it, and a locked display says to which page', async () => {
     const { learnTakes } = await import('./lib')
     learnTakes(['displays.lock'])

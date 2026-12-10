@@ -1,5 +1,5 @@
-// What the home is made of, apart from how it is drawn: the person's workspaces as the backend
-// lists them, how each stands by the clock now, the order of the one list and what each row says,
+// What the person's workspaces, machines and pages are, as the backend lists them, and what is
+// worked out from that apart from how anything is drawn: how a workspace stands by the clock now,
 // what the start box may offer on each machine (its apps, models, efforts, modes and folders), how
 // a refusal reads, and what this browser remembers of the choices the person made. Everything here
 // is worked out from what the backend gave, and nothing from what an agent printed, which It never
@@ -92,22 +92,6 @@ export interface MachineRow {
   startModels?: StartModels
 }
 
-/** One display as `displays.list` gives it, as far as the switcher reads it. */
-export interface DisplayRow {
-  id: string
-  name: string
-  lastSeenAt: number
-  paired?: boolean
-  lockedTo: { id: string; slug: string; title: string } | null
-  /** What it shows now, and how large its window is, where the backend gives them. */
-  showing?: { slug: string; title: string; workspace?: string | null } | null
-  viewport?: { width: number; height: number } | null
-  /** The device its window makes it, whether it is this browser, and until when it is taken to be open, where the backend gives them. */
-  kind?: 'phone' | 'tablet' | 'tv' | 'computer' | null
-  here?: boolean
-  awakeUntil?: number | null
-}
-
 /** One screen as `displays.screens` gives it. */
 export interface ScreenRow {
   id: string
@@ -121,19 +105,6 @@ export interface ScreenRow {
   shows: { slug: string; title: string; workspace: string | null } | null
   lockedTo: { slug: string; title: string; workspace: string | null } | null
 }
-/** A screen as the home draws it, from `displays.screens`. */
-export const screenOf = (s: ScreenRow): DisplayRow => ({
-  id: s.id,
-  name: s.name,
-  lastSeenAt: s.lastSeenAt,
-  paired: s.paired,
-  lockedTo: s.lockedTo ? { id: s.lockedTo.slug, slug: s.lockedTo.slug, title: s.lockedTo.title } : null,
-  showing: s.shows,
-  viewport: s.viewport,
-  kind: s.kind,
-  here: s.here,
-  awakeUntil: s.awakeUntil,
-})
 
 /** One page as `artifacts.list` gives it. */
 export interface PageRow {
@@ -159,151 +130,6 @@ export function standing(w: WorkspaceRow, now: number): { status: WorkspaceStatu
 }
 
 export const atWork = (status: WorkspaceStatus): boolean => status === 'working' || status === 'starting' || status === 'waiting'
-
-/**
- * What a workspace waits on the person for, where it does: a call its agent made for them with
- * `it attention` (`call`), a choice its page carries (`page`), something its agent said and
- * has had no answer to (`said`), or a start that failed (`failed`). One answer has one place: a
- * workspace whose page carries the choice is only pointed to.
- */
-export type Waiting = 'call' | 'page' | 'said' | 'failed'
-export function waitingOf(w: WorkspaceRow, status: WorkspaceStatus): Waiting | null {
-  if (status === 'failed') return 'failed'
-  // A call is open until it is answered, taken back or stopped, whatever the agent does meanwhile
-  if (w.call) return 'call'
-  if (w.waitsOn !== undefined) return w.waitsOn === 'page' && status === 'idle' ? 'page' : w.waitsOn === 'words' && status === 'idle' ? 'said' : null
-  if (!w.asking || status !== 'idle') return null
-  return w.face ? 'page' : 'said'
-}
-
-/** Since when a workspace has waited on the person, for "waited 4 min" and to put the longest waiting first. */
-export function waitingSince(w: WorkspaceRow, waiting: Waiting): number {
-  if (waiting === 'failed') return w.milestones?.ended?.at ?? w.facts?.ended?.at ?? w.updatedAt
-  if (waiting === 'call') return w.call?.at ?? w.updatedAt
-  return w.said?.at ?? w.updatedAt
-}
-
-/** When a workspace's agent began what it is doing now, for the clock beside it. */
-export function runningSince(w: WorkspaceRow): number {
-  const f = w.facts
-  const turn = f?.turn && f.turn.endedAt === null ? f.turn.since : null
-  return turn ?? f?.run?.since ?? w.createdAt
-}
-
-export interface Seen {
-  w: WorkspaceRow
-  status: WorkspaceStatus
-  failure: StartFailure | null
-  stopping: boolean
-  waiting: Waiting | null
-}
-/** Every workspace with how it stands now. */
-export const seeAll = (list: readonly WorkspaceRow[], now: number): Seen[] =>
-  list.map((w) => {
-    const s = standing(w, now)
-    return { w, ...s, waiting: waitingOf(w, s.status) }
-  })
-
-// ---------- the one list ----------
-
-/** A length of time as short as the list's column of times has room for, in one form everywhere: "16s", "11m", "3h", "2d". */
-export function clock(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000))
-  if (s < 60) return `${s}s`
-  if (s < 3600) return `${Math.floor(s / 60)}m`
-  if (s < 86_400) return `${Math.floor(s / 3600)}h`
-  return `${Math.floor(s / 86_400)}d`
-}
-
-/** A length of time in words, for the sentence a row says when the pointer rests on it: "11 minutes", "a day". */
-export function spell(ms: number): string {
-  const s = Math.max(0, Math.floor(ms / 1000))
-  const [n, word] =
-    s < 60 ? [s, 'second'] : s < 3600 ? [Math.floor(s / 60), 'minute'] : s < 86_400 ? [Math.floor(s / 3600), 'hour'] : [Math.floor(s / 86_400), 'day']
-  return `${n} ${word}${n === 1 ? '' : 's'}`
-}
-
-/**
- * How a row draws its workspace's state, in the one way each state is drawn on the home and in the
- * switcher: a failed start and what needs the person in words of their colour, a running one as a
- * green dot alone, a stopped one in grey, and a finished one by its time only. `since` is when it
- * came into the state it shows, which its time counts from, and `rank` is its part of the list.
- */
-export interface RowState {
-  tone: 'red' | 'amber' | 'live' | 'off' | 'rest'
-  word: string | null
-  since: number
-  rank: 0 | 1 | 2
-}
-export function rowState(s: Seen): RowState {
-  if (s.waiting === 'failed') return { tone: 'red', word: 'Could not start', since: waitingSince(s.w, 'failed'), rank: 0 }
-  if (s.waiting) return { tone: 'amber', word: 'Needs you', since: waitingSince(s.w, s.waiting), rank: 0 }
-  if (atWork(s.status)) return { tone: 'live', word: null, since: runningSince(s.w), rank: 1 }
-  if (s.status === 'stopped') return { tone: 'off', word: 'Stopped', since: s.w.updatedAt, rank: 2 }
-  return { tone: 'rest', word: null, since: s.w.updatedAt, rank: 2 }
-}
-
-/** The sentence a row says of its state when the pointer rests on it. */
-export function stateSaid(s: Seen, now: number): string {
-  const r = rowState(s)
-  const long = spell(now - r.since)
-  if (r.tone === 'red') return `Could not start, ${long} ago`
-  if (r.tone === 'amber') return `Has waited for you ${long}`
-  if (r.tone === 'live') return s.status === 'working' ? `Has worked for ${long}` : `Starting, for ${long}`
-  if (r.tone === 'off') return `Stopped ${long} ago`
-  return `Finished ${long} ago`
-}
-
-/**
- * The one list, in its order: what needs the person first, a start that failed before the rest
- * and then the longest waiting; then what is at work, the newest first; then everything else, what
- * the person pinned first and then the most lately active.
- */
-export function ordered(seen: readonly Seen[]): { s: Seen; r: RowState }[] {
-  return seen
-    .map((s) => ({ s, r: rowState(s) }))
-    .sort((a, b) => {
-      if (a.r.rank !== b.r.rank) return a.r.rank - b.r.rank
-      if (a.r.rank === 0) return Number(b.r.tone === 'red') - Number(a.r.tone === 'red') || a.r.since - b.r.since
-      if (a.r.rank === 1) return b.r.since - a.r.since
-      return Number(b.s.w.pinned === true) - Number(a.s.w.pinned === true) || b.s.w.updatedAt - a.s.w.updatedAt
-    })
-}
-
-/** The label over a title: the folder, and the machine only where it is not the one It runs on. */
-export const contextOf = (w: Pick<WorkspaceRow, 'folder' | 'machine'>, home: string | null): { folder: string; machine: string | null } => ({
-  folder: w.folder,
-  machine: w.machine.id === home ? null : (w.machine.name ?? null),
-})
-
-/** What a machine's agent app has gone wrong with, as a few words after its name, where it needs the person. */
-const TROUBLE: Record<string, string> = {
-  needs_approval: 'needs your approval',
-  too_old: 'is too old to connect',
-  error: 'could not connect',
-  disabled: 'is turned off',
-}
-
-/** The agent apps that need a look, on the machines that are on: the sidebar's one line about them, and what it says when the pointer rests on it. */
-export function troubleOf(machines: readonly MachineRow[], now: number): { line: string; tip: string; byMachine: Map<string, number> } | null {
-  const names: string[] = []
-  const said: string[] = []
-  const byMachine = new Map<string, number>()
-  for (const m of machines) {
-    if (!machineOnline(m, now)) continue
-    const bad = m.harnesses.filter((h) => m.wanted.includes(h.id) && TROUBLE[h.addon])
-    if (!bad.length) continue
-    byMachine.set(m.id, bad.length)
-    for (const h of bad) if (!names.includes(appName(h.id))) names.push(appName(h.id))
-    said.push(`On ${m.name}, ${andList(bad.map((h) => `${appName(h.id)} ${TROUBLE[h.addon]}`))}.`)
-  }
-  if (!names.length) return null
-  return {
-    line: `${andList(names)} need${names.length === 1 ? 's' : ''} a look`,
-    tip: `${said.join(' ')}\nOpen Machines to see to ${names.length === 1 ? 'it' : 'them'}.`,
-    byMachine,
-  }
-}
 
 /** How long ago, as short as a line has room for: "4 min", "2 h", "yesterday", "3 days". */
 export function shortAge(at: number, now: number): string {
@@ -385,54 +211,6 @@ export function alternativesFor(
 
 // ---------- the quick switcher ----------
 
-/** Where typed letters are found in a name: a score, higher for a better match, and the stretches to underline. Null where they are not. */
-export function matchText(text: string, typed: string): { score: number; marks: [number, number][] } | null {
-  const q = typed.trim().toLowerCase()
-  if (!q) return { score: 1, marks: [] }
-  const t = text.toLowerCase()
-  const at = t.indexOf(q)
-  if (at >= 0) {
-    const wordStart = at === 0 || /[\s\-_./:]/.test(t[at - 1] ?? '')
-    return { score: at === 0 ? 100 : wordStart ? 80 : 60, marks: [[at, at + q.length]] }
-  }
-  // Each letter in turn, as the start of a word where it can be: "rln" finds "Release notes"
-  const marks: [number, number][] = []
-  let from = 0
-  for (const c of q) {
-    if (c === ' ') continue
-    const i = t.indexOf(c, from)
-    if (i < 0) return null
-    const last = marks.at(-1)
-    if (last && last[1] === i) last[1] = i + 1
-    else marks.push([i, i + 1])
-    from = i + 1
-  }
-  return { score: 20 - Math.min(15, marks.length), marks }
-}
-
-export interface Found<T> {
-  item: T
-  marks: [number, number][]
-  score: number
-}
-/** What of a list matches what was typed, by its name and then by its other words, best first. */
-export function findIn<T>(items: readonly T[], typed: string, name: (t: T) => string, also: (t: T) => string[] = () => [], most = 6): Found<T>[] {
-  const out: Found<T>[] = []
-  for (const item of items) {
-    const m = matchText(name(item), typed)
-    if (m) {
-      out.push({ item, marks: m.marks, score: m.score })
-      continue
-    }
-    const q = typed.trim().toLowerCase()
-    if (q && also(item).some((a) => a.toLowerCase().includes(q))) out.push({ item, marks: [], score: 10 })
-  }
-  // A stable sort keeps the list's own order, the most lately active first, among matches as good as each other
-  return out.sort((a, b) => b.score - a.score).slice(0, most)
-}
-
-// ---------- what the start box offers ----------
-
 /** Whether a machine is there to take a start now, as the backend judges it. */
 export const machineOnline = (m: MachineRow, now: number): boolean => m.connectorVersion !== null && !m.off && !m.paused && now - m.lastSeenAt < ALIVE.onlineMs
 
@@ -452,8 +230,6 @@ export interface AppChoice {
   detail?: string
   fix?: { kind: 'connect' | 'turnOn' | 'machines'; label: string }
 }
-
-const isConnected = (m: MachineRow, h: AppOnMachine) => m.wanted.includes(h.id) && (h.addon === 'connected' || h.addon === 'needs_approval')
 
 /** One app's standing on a machine, as the machines panel shows it. */
 export function appStanding(m: MachineRow, h: AppOnMachine): AppChoice {
@@ -522,9 +298,6 @@ export function appChoices(m: MachineRow): AppChoice[] {
 }
 
 export const choiceId = (harness: string, via: string | null): string => (via ? `${via}:${harness}` : harness)
-
-/** Whether any machine has an app connected, which is what tells a first visit from the rest. */
-export const anyConnected = (machines: readonly MachineRow[]): boolean => machines.some((m) => m.harnesses.some((h) => isConnected(m, h)))
 
 /** The mode a start is made in where the person chose none here: the one chosen for the app on that machine, or the app's own default. */
 export function defaultMode(harness: string, m: MachineRow | null): string | null {
@@ -655,10 +428,3 @@ export function startingChoices(
 export function newClientId(): string {
   return `start-${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')}`
 }
-
-// ---------- screens ----------
-
-/** How long a display may go unheard from and still be taken to be open. A display says it is there every minute. */
-export const AWAKE_MS = 150_000
-export const awake = (d: DisplayRow, now: number): boolean =>
-  d.awakeUntil !== undefined ? d.awakeUntil !== null && now < d.awakeUntil : now - d.lastSeenAt < AWAKE_MS

@@ -246,7 +246,7 @@ export function Bell({ compact = false }: { compact?: boolean }) {
         onClick={() => setOpen(!open)}
       >
         <IconBell />
-        {unseen > 0 && <span className="count notif-badge">{unseen > 9 ? '9+' : unseen}</span>}
+        {unseen > 0 && <span className="notif-badge">{unseen > 9 ? '9+' : unseen}</span>}
       </button>
       {open && (
         <div

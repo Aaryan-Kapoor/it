@@ -121,12 +121,6 @@ export function Machines() {
   if (machines === undefined) return <main className="list-view" role="status" />
   return (
     <main className="list-view">
-      <header className="list-head">
-        <h2>Machines</h2>
-        <button type="button" className="primary" onClick={() => setAdding(true)}>
-          Add a machine
-        </button>
-      </header>
       {machines.length === 0 && (
         <div className="panel panel-pad">
           <p className="modal-lede">No machine is connected. Run this where It runs:</p>
@@ -136,6 +130,11 @@ export function Machines() {
       {machines.map((m) => (
         <MachineCard key={m.id} m={m} now={now} host={machines.find((x) => x.runsIt)?.connectorVersion ?? null} />
       ))}
+      <p className="list-add">
+        <button type="button" className="primary" onClick={() => setAdding(true)}>
+          Add a machine
+        </button>
+      </p>
       {adding && <AddMachine onClose={done} />}
     </main>
   )

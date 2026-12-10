@@ -393,7 +393,7 @@ describe('what each kind of session is shown', () => {
   test('the owner has the machines and the displays beside the pages', async () => {
     cookie = CODES.ownercode00000000001!
     await start()
-    expect(sections()).toEqual(['Pages', 'Machines', 'Displays'])
+    expect(sections()).toEqual(['Pages', 'Machines', 'Screens'])
   })
 
   test('a screen has its pages and its own settings, and no way to what is the owner’s, by a link or by an address', async () => {
@@ -879,66 +879,154 @@ describe('the owner, where It has workspaces', () => {
     watched['machines:list'] = []
     watched['artifacts:list'] = PAGES
   })
-  const lit = () => [...host.querySelectorAll('.hm-ways a[aria-current="page"]')].map((a) => a.textContent)
+  const lit = () => [...host.querySelectorAll('.fr-tabs a[aria-current="page"]')].map((a) => a.textContent)
+  const names = () => [...host.querySelectorAll('.gr-name')].map((t) => t.textContent)
+  const field = () => host.querySelector('.fr-find input') as HTMLInputElement
+  const typed = (words: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), words)
+      field().dispatchEvent(new Event('input', { bubbles: true }))
+      await tick()
+    })
 
-  test('the home and every view it leads to are drawn beside one sidebar, which is not drawn afresh from one to the next, under no bar', async () => {
+  test('the grid of pages and every view beside it are drawn under one bar of four tabs, which is not drawn afresh from one to the next', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')
-    const side = host.querySelector('.hm-side')
-    expect(side).not.toBeNull()
+    const bar = host.querySelector('.fr-bar')
+    expect(bar).not.toBeNull()
+    // The bar the site had is the screen's, and the owner is given no sidebar
     expect(host.querySelector('header.bar')).toBeNull()
-    expect(host.querySelector('.hm-composer')).not.toBeNull()
-    expect(lit()).toEqual(['New workspace'])
-    // The count of pages is beside Pages, as it was in the bar
-    expect(host.querySelector('.hm-ways a[href="/pages"]')!.textContent).toBe('Pages2')
+    expect(host.querySelector('.hm-side')).toBeNull()
+    expect([...host.querySelectorAll('.fr-tabs a')].map((a) => a.textContent)).toEqual(['Pages', 'Machines', 'Screens', 'Settings'])
+    expect(lit()).toEqual(['Pages'])
+    // The front screen is the grid, with what starts an agent at its foot
+    expect(names()).toEqual(expect.arrayContaining(['Kitchen plan', 'Evening chess']))
+    expect(host.querySelector('.gr-start .hm-composer')).not.toBeNull()
+    // Nothing else is in the bar: the mark, the tabs and the search
+    expect([...bar!.children].map((c) => c.className)).toEqual(['fr-mark', 'fr-tabs', 'fr-gap', 'fr-find', 'fr-find-open'])
     const { navigate } = await import('./lib')
-    for (const [at, way] of [
-      ['/pages', 'Pages2'],
+    for (const [at, tab] of [
       ['/machines', 'Machines'],
-      ['/displays', 'Displays'],
+      ['/displays', 'Screens'],
       ['/settings', 'Settings'],
-      ['/', 'New workspace'],
+      ['/', 'Pages'],
     ] as const) {
       await act(async () => {
         navigate(at)
         await tick()
       })
-      expect(host.querySelector('.hm-side'), at).toBe(side)
+      expect(host.querySelector('.fr-bar'), at).toBe(bar)
       expect(host.querySelector('header.bar'), at).toBeNull()
-      expect(lit(), at).toEqual([way])
-      expect(host.querySelector('.shell')!.getAttribute('data-view')).toBe('home')
-      if (at !== '/') expect(host.querySelector('.hm-main > .hm-site > main'), at).not.toBeNull()
+      expect(lit(), at).toEqual([tab])
+      expect(host.querySelector('.shell')!.getAttribute('data-view')).toBe('frame')
+      expect(host.querySelector('.fr-view > main'), at).not.toBeNull()
     }
   })
 
-  test('the pages keep their search, which is in the view itself and finds a page by its title', async () => {
+  test('the address the grid of pages had still shows it, and becomes the one it has now', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/pages')
-    const field = host.querySelector('.hm-site .grid-search') as HTMLInputElement
-    expect(field.getAttribute('aria-label')).toBe('Search pages')
-    expect(host.querySelector('.hm-site .grid-toolbar-head h2')!.textContent).toBe('Pages')
-    expect([...host.querySelectorAll('.card-title')].map((t) => t.textContent)).toEqual(expect.arrayContaining(['Kitchen plan', 'Evening chess']))
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'chess')
-      field.dispatchEvent(new Event('input', { bubbles: true }))
-    })
-    expect([...host.querySelectorAll('.card-title')].map((t) => t.textContent)).toEqual(['Evening chess'])
+    expect(lit()).toEqual(['Pages'])
+    expect(names()).toEqual(expect.arrayContaining(['Kitchen plan', 'Evening chess']))
+    expect(location.pathname).toBe('/')
   })
 
-  test('a page that is shown has the window to itself, with no sidebar', async () => {
+  test('the search in the bar narrows the grid as it is typed, and from another tab goes to the pages', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    expect([field().getAttribute('aria-label'), field().getAttribute('placeholder')]).toEqual(['Search', 'Search'])
+    await typed('chess')
+    expect(names()).toEqual(['Evening chess'])
+    // The first Escape takes the words away, and the next leaves the field
+    field().focus()
+    await act(async () => {
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      await tick()
+    })
+    expect(field().value).toBe('')
+    expect(document.activeElement).toBe(field())
+    expect(names()).toHaveLength(2)
+    await act(async () => {
+      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      await tick()
+    })
+    expect(document.activeElement).not.toBe(field())
+    // Typed on another tab, the words search the pages
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/machines')
+      await tick()
+    })
+    await typed('plan')
+    expect(location.pathname).toBe('/')
+    expect(names()).toEqual(['Kitchen plan'])
+  })
+
+  test('the search’s keys put the keyboard in it from any tab, and from an opened page, which goes back to the pages for it', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:get'] = PAGES[0]
+    await start('/settings')
+    const keys = () =>
+      act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))
+        await new Promise((r) => requestAnimationFrame(r))
+        await tick()
+      })
+    await keys()
+    expect(document.activeElement).toBe(field())
+    expect(location.pathname).toBe('/settings')
+    // No finder opens over the owner's views
+    expect(host.querySelector('.finder-overlay')).toBeNull()
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/p/plan')
+      await tick()
+    })
+    expect(host.querySelector('.fr-bar')).toBeNull()
+    await keys()
+    expect(location.pathname).toBe('/')
+    expect(document.activeElement).toBe(field())
+  })
+
+  test('a page that is shown has the window to itself, with no bar of tabs', async () => {
     cookie = CODES.ownercode00000000001!
     watched['artifacts:get'] = PAGES[0]
     await start('/p/plan')
+    expect(host.querySelector('.fr-bar')).toBeNull()
     expect(host.querySelector('.hm-side')).toBeNull()
     expect(host.querySelector('.shell')!.getAttribute('data-view')).toBe('page')
   })
 
-  test('a screen keeps its grid of pages and the bar over it, and is given no sidebar', async () => {
+  test('a card is noted as seen while its page is open, and the white dot it had is gone when the grid is back', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:get'] = PAGES[0]
+    // This browser has kept what was opened since before both pages last changed
+    localStorage.setItem('it.grid.seen', JSON.stringify({ since: 1, at: {} }))
+    await start('/')
+    const dotted = () =>
+      [...host.querySelectorAll('.gr-card')].filter((c) => c.querySelector('.gr-unseen')).map((c) => c.querySelector('.gr-name')!.textContent)
+    expect(dotted().sort()).toEqual(['Evening chess', 'Kitchen plan'])
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/p/plan')
+      await tick()
+    })
+    await act(async () => {
+      navigate('/')
+      await tick()
+    })
+    expect(dotted()).toEqual(['Evening chess'])
+    // And the keys are on the card that was open
+    expect(document.activeElement?.querySelector('.gr-name')?.textContent).toBe('Kitchen plan')
+  })
+
+  test('a screen keeps its grid of pages and the bar over it, and is given no tabs of the owner’s', async () => {
     cookie = CODES.screencode0000000002!
     await start('/')
-    expect(host.querySelector('.hm-side')).toBeNull()
+    expect(host.querySelector('.fr-bar')).toBeNull()
     expect(host.querySelector('header.bar')).not.toBeNull()
     expect(sections()).toEqual(['Pages'])
+    expect(host.querySelector('.gr-start')).toBeNull()
   })
 })
 

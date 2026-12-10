@@ -316,10 +316,10 @@ export function sayArchived(title: string, bringBack: () => Promise<unknown>): v
 }
 
 /** What is said once a workspace is pinned or unpinned, from the home or its own menu. */
-export const pinnedSaid = (pinned: boolean): string => (pinned ? 'Pinned to the top of your workspaces.' : 'Unpinned.')
+export const pinnedSaid = (pinned: boolean): string => (pinned ? 'Pinned.' : 'Unpinned.')
 
 /** What is said once an archived workspace is brought back, from the home or its own menu. */
-export const backSaid = (title: string): string => `“${title}” is back among your workspaces.`
+export const backSaid = (title: string): string => `“${title}” is back among your pages.`
 
 /** What is said when Stop finds nothing running, wherever it was pressed. */
 export const NOTHING_TO_STOP = 'Nothing was running to stop.'

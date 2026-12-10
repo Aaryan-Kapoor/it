@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { version } from '../package.json'
 import { About } from './about'
 import { Dialog } from './dialog'
+import { LIVE_FIRST_KEPT, liveFirstKept } from './grid-data'
 import {
   ago,
   api,
@@ -114,7 +115,7 @@ function DisplayItem({
         <span className="row-main">
           <span className="row-name">
             {d.name}
-            {here && <span className="chip quiet">This display</span>}
+            {here && <span className="chip quiet">This screen</span>}
             {d.paired === false && (
               <span className="chip quiet" title="Its browser’s pairing has ended. It shows nothing until that browser is paired again.">
                 Not paired
@@ -277,12 +278,6 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
   if (displays === undefined || paired === undefined || left === undefined) return <main className="list-view" role="status" />
   return (
     <main className="list-view">
-      <header className="list-head">
-        <h2>Displays</h2>
-        <button type="button" className="primary" onClick={() => setAdding(true)}>
-          Add a display
-        </button>
-      </header>
       {error && (
         <p className="error" role="alert">
           {error}
@@ -293,6 +288,11 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
           <DisplayItem key={d.id} d={d} here={d.id === thisDisplay} owner now={now} act={act} along={alongWith(d.id)} pages={pages} />
         ))}
       </ul>
+      <p className="list-add">
+        <button type="button" className="primary" onClick={() => setAdding(true)}>
+          Add a screen
+        </button>
+      </p>
       <Network />
       <Links />
       <PairedBrowsers />
@@ -320,7 +320,7 @@ function Network() {
         {net.addresses.length > 0 && (
           <p className="panel-said">
             Another device opens It at <span className="mono">{net.addresses[0]}</span>
-            {net.addresses.length > 1 ? `, or at one of ${net.addresses.length - 1} more that “Add a display” lists.` : '.'}
+            {net.addresses.length > 1 ? `, or at one of ${net.addresses.length - 1} more that “Add a screen” lists.` : '.'}
           </p>
         )}
         <PhoneNote className="panel-said" />
@@ -388,7 +388,7 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
   const ranOut = made !== null && made.expiresAt <= now
   const address = made && where.address ? `${where.address}/pair#${encodeURIComponent(made.code)}` : null
   return (
-    <Dialog eyebrow="Displays" title="Add a display" onClose={onClose} className="pairing">
+    <Dialog eyebrow="Screens" title="Add a screen" onClose={onClose} className="pairing">
       {ranOut ? (
         <>
           <p className="modal-lede">That code has run out.</p>
@@ -497,10 +497,54 @@ function LivePreviews() {
   )
 }
 
+/**
+ * What the person chose for the grid of pages, at the top of the owner's Settings: whether the
+ * cards whose agent is at work and the cards that need the person come before the rest. Kept in
+ * this browser, as the order of the grid is, and read by the grid when it is next drawn.
+ */
+function PagesFirst() {
+  const [first, setFirst] = useState(() => liveFirstKept(localStorage.getItem(LIVE_FIRST_KEPT)))
+  return (
+    <ul className="rows panel">
+      <li className="row">
+        <label className="switch switch--row">
+          <span className="row-name">Working and Needs you first</span>
+          <input
+            type="checkbox"
+            role="switch"
+            aria-checked={first}
+            checked={first}
+            onChange={() => {
+              localStorage.setItem(LIVE_FIRST_KEPT, first ? 'off' : 'on')
+              setFirst(!first)
+            }}
+          />
+        </label>
+      </li>
+    </ul>
+  )
+}
+
 /** What the person types to confirm, which is also the word the backend asks for with a request of that weight. */
 const PHRASE = 'erase everything'
 
-export function Settings({ user, owner, display, onSignOut }: { user: string; owner: boolean; display: DisplayRow | null; onSignOut: () => void }) {
+export function Settings({
+  user,
+  owner,
+  display,
+  onSignOut,
+  onTour,
+  tabbed = false,
+}: {
+  user: string
+  owner: boolean
+  display: DisplayRow | null
+  onSignOut: () => void
+  /** Opens the way into the tour. */
+  onTour?: () => void
+  /** Whether the view is under the owner's bar, where a tab already names it and the grid of pages has its own settings here. */
+  tabbed?: boolean
+}) {
   const requestDeletion = useMutation(api.account.requestDeletion)
   const now = useNow()
   const [rowError, act] = useAct()
@@ -585,9 +629,12 @@ export function Settings({ user, owner, display, onSignOut }: { user: string; ow
   }, [])
   return (
     <main className="list-view">
-      <header className="list-head">
-        <h2>Settings</h2>
-      </header>
+      {!tabbed && (
+        <header className="list-head">
+          <h2>Settings</h2>
+        </header>
+      )}
+      {tabbed && <PagesFirst />}
       {/* A display locked to a page leads back to it from here, and to nowhere else, and is unlocked here */}
       {display?.lockedTo && <LockedHere display={display} lockedTo={display.lockedTo} act={act} />}
       {rowError && (
@@ -645,6 +692,20 @@ export function Settings({ user, owner, display, onSignOut }: { user: string; ow
             {downloadNote && <p role="status">{downloadNote}</p>}
           </section>
           <About />
+          {onTour && (
+            <ul className="rows panel">
+              <li className="row">
+                <span className="row-main">
+                  <span className="row-name">The tour</span>
+                </span>
+                <span className="row-actions">
+                  <button type="button" onClick={onTour}>
+                    Take the tour
+                  </button>
+                </span>
+              </li>
+            </ul>
+          )}
         </>
       )}
       {error && !erasing && (

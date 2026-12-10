@@ -458,7 +458,7 @@ describe('the whole site, paired, on plain http', () => {
     await start()
     // Registered as a display, and shown the pages
     expect(calls).toEqual(expect.arrayContaining(['/session/token', 'displays:register', 'displays:heartbeat', 'displays:signOutToken']))
-    expect(sections()).toEqual(['Pages', 'Machines', 'Displays'])
+    expect(sections()).toEqual(['Pages', 'Machines', 'Screens'])
     expect(host.querySelector('.card-title')?.textContent).toBe('Plan')
     // The token that signs this display out is kept
     expect(JSON.stringify({ ...localStorage })).toContain('sign-out-token')
@@ -507,11 +507,12 @@ describe('the whole site, paired, on plain http', () => {
     await press('Settings')
     expect(host.textContent).toContain('Paired as yours')
     await go('Machines')
-    expect(host.querySelector('h2')?.textContent).toBe('Machines')
+    // The tab names the view, and no heading says it again
+    expect(host.querySelector('.list-view h2')).toBeNull()
     expect(host.textContent).toContain('the laptop')
-    await go('Displays')
-    expect(host.querySelector('h2')?.textContent).toBe('Displays')
-    await press('Add a display')
+    await go('Screens')
+    expect(host.querySelector('.list-view h2')).toBeNull()
+    await press('Add a screen')
     await settle()
     expect(calls).toContain('sessions:inviteScreen')
     expect(host.querySelector('.pair-address')?.textContent).toBe('http://workstation.lan:4700/pair#screencode0000000002')
@@ -525,7 +526,7 @@ describe('the whole site, paired, on plain http', () => {
   test.each(['owner', 'screen'] as const)('a display paired as the %s’s opens a page, and what is done on it reaches It, a photo with it', async (role) => {
     cookie = { session: 'session-1', role }
     await start()
-    expect(sections()).toEqual(role === 'owner' ? ['Pages', 'Machines', 'Displays'] : ['Pages'])
+    expect(sections()).toEqual(role === 'owner' ? ['Pages', 'Machines', 'Screens'] : ['Pages'])
     // Opened from its card
     await act(async () => {
       host.querySelector<HTMLAnchorElement>('a.card-title')!.click()

@@ -91,7 +91,7 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-describe('the paired browsers on the Displays page', () => {
+describe('the paired browsers on the Screens tab', () => {
   test('every paired browser is shown, with the displays it is or that it is none, what it may do, and what let it in', async () => {
     const { PairedBrowsers } = await import('./paired')
     await show(createElement(PairedBrowsers))

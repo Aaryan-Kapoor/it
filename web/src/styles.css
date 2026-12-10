@@ -413,44 +413,6 @@ button {
   display: none;
 }
 
-/* The grid beside the owner's sidebar, with no bar over it: its own heading and search lead the
-   row, the sort ends it, and the filters, where there are any, are a row of their own under it */
-.grid-toolbar--framed {
-  flex-wrap: wrap;
-  row-gap: 14px;
-  padding-top: 26px;
-}
-.grid-toolbar-head {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-  min-width: 0;
-  flex: 1 1 0;
-}
-.grid-toolbar-head h2 {
-  font-size: 23px;
-  font-weight: 620;
-  letter-spacing: -0.024em;
-  line-height: 1.18;
-  flex: none;
-}
-.grid-toolbar-head .grid-search-wrap--own {
-  order: 0;
-  flex: 0 1 280px;
-  width: auto;
-  min-width: 0;
-}
-.grid-search-wrap--own .grid-search {
-  padding-right: 12px;
-}
-.grid-toolbar--framed .grid-toolbar-left {
-  order: 2;
-  flex: 1 0 100%;
-}
-.grid-toolbar--framed .grid-toolbar-left:empty {
-  display: none;
-}
-
 .grid-chip {
   flex: 0 0 auto;
   background: transparent;
@@ -526,10 +488,6 @@ button {
   background: var(--overlay);
   color: var(--fg);
 }
-.grid-toolbar--framed .grid-sort {
-  order: 1;
-}
-
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
@@ -3377,6 +3335,19 @@ span.card-fallback {
   line-height: 1.18;
 }
 
+/* The button that adds one more to a list, under the list and at its right */
+.list-add {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -12px;
+}
+/* A switch that is the whole of its row: what it switches at the left, the switch at the right */
+.switch--row {
+  flex: 1;
+  justify-content: space-between;
+  color: var(--fg);
+}
+
 .list-view section {
   display: flex;
   flex-direction: column;
@@ -4569,85 +4540,4 @@ fieldset.media-bar {
 .glyph {
   display: block;
   flex: none;
-}
-
-/* The count beside a section of the bar, as Pages 349 */
-.grid-chip-n {
-  margin-left: 7px;
-  font-size: 11px;
-  color: var(--fg-faint);
-  font-variant-numeric: tabular-nums;
-}
-
-/* The bar's way to go to a workspace, page or screen, which opens the switcher */
-.bar-goto {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: clamp(200px, 22vw, 320px);
-  height: 34px;
-  padding: 0 6px 0 11px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--interactive);
-  color: var(--fg-muted);
-  font-size: 13px;
-  cursor: pointer;
-  transition: border-color 0.18s var(--ease-swift);
-}
-.bar-goto:hover {
-  border-color: var(--line-strong);
-}
-.bar-goto-words {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: left;
-}
-.bar-goto-kbd {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 5px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  font-family: var(--mono);
-  font-size: 10px;
-  color: var(--fg-muted);
-}
-
-/* Narrower, the bar's way to the switcher takes less room, and on a tablet it is an icon alone */
-@media (max-width: 1100px) {
-  .bar-goto {
-    width: 210px;
-  }
-}
-@media (max-width: 760px) {
-  .bar-goto {
-    width: 32px;
-    padding: 0;
-    justify-content: center;
-    border-color: transparent;
-    background: none;
-  }
-  .bar-goto-words,
-  .bar-goto-kbd {
-    display: none;
-  }
-}
-
-/* On a phone the bar's switcher is an icon beside the bell */
-@media (max-width: 520px) {
-  .bar-goto {
-    grid-column: 1;
-    grid-row: 1;
-    justify-self: end;
-    margin-right: -6px;
-  }
-  .grid-header:has(.bar-goto) .grid-meta {
-    margin-right: 36px;
-  }
 }

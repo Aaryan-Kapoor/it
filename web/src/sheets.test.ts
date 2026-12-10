@@ -20,6 +20,7 @@ const styled = new Set(sheets.flatMap((s) => [...s.text.matchAll(/\.(-?[a-zA-Z_]
 const UNSTYLED = new Set([
   'badge',
   'bar',
+  'bell',
   'caption',
   'card-meta',
   'check-name',
