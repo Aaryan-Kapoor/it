@@ -145,12 +145,18 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
     setOrderMenu(null)
     orderButton.current?.focus()
   }, [])
-  const closeCardMenu = useCallback(() => {
-    setCardMenu((m) => {
-      if (m) requestAnimationFrame(() => cardEl(grid.current, m.key)?.focus())
-      return null
-    })
-  }, [])
+  /** Puts the keys on a card, once what was drawn over it has gone. */
+  const backTo = useCallback((key: string) => requestAnimationFrame(() => cardEl(grid.current, key)?.focus()), [])
+  // Closed with nothing chosen, a card's menu gives the keys back to its card: what is chosen from it puts them where it needs them
+  const closeCardMenu = useCallback(
+    (chose: boolean) => {
+      setCardMenu((m) => {
+        if (m && !chose) backTo(m.key)
+        return null
+      })
+    },
+    [backTo],
+  )
 
   if (!ready) return <main className="gr-view" role="status" />
 
@@ -166,7 +172,17 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
     c.workspace
       ? [
           { label: 'Rename', run: () => setRenaming(c.key) },
-          ...(pins ? [{ label: c.pinned ? 'Unpin' : 'Pin', run: () => togglePin(c) }] : []),
+          ...(pins
+            ? [
+                {
+                  label: c.pinned ? 'Unpin' : 'Pin',
+                  run: () => {
+                    togglePin(c)
+                    backTo(c.key)
+                  },
+                },
+              ]
+            : []),
           {
             label: 'Archive',
             run: () => {
@@ -176,12 +192,25 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
           },
         ]
       : [
-          { label: 'Copy link', run: async () => say((await copy(`${location.origin}${c.href}`)) ? 'Link copied' : 'Copy failed') },
-          { label: c.pinned ? 'Unpin' : 'Pin', run: () => togglePin(c) },
+          {
+            label: 'Copy link',
+            run: async () => {
+              backTo(c.key)
+              say((await copy(`${location.origin}${c.href}`)) ? 'Link copied' : 'Copy failed')
+            },
+          },
+          {
+            label: c.pinned ? 'Unpin' : 'Pin',
+            run: () => {
+              togglePin(c)
+              backTo(c.key)
+            },
+          },
           {
             label: 'Delete',
             run: () => {
               if (confirm(`Delete “${c.title}”? It will leave every screen.`)) void remove({ artifactId: c.page!.id as Id<'artifacts'> }).catch(failed)
+              else backTo(c.key)
             },
           },
         ]
@@ -297,9 +326,10 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
           </>
         )}
       </div>
-      {/* The place the pill takes: what starts an agent is, for now, the start box as it was on the home, in a plain strip at the grid's foot */}
+      {/* The place the pill takes: what starts an agent is, for now, the start box as it was on the home, in a plain strip at the
+          grid's foot. It is drawn without what it says to someone who has started nothing, which is the grid's own to say */}
       <div className="gr-start">
-        <div className="gr-start-in">{machines ? <StartBox machines={machines} now={now} first={list.length === 0} /> : null}</div>
+        <div className="gr-start-in">{machines ? <StartBox machines={machines} now={now} first={false} /> : null}</div>
       </div>
       {orderMenu && (
         <Menu

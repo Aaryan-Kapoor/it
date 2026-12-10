@@ -6630,8 +6630,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     'when the tour’s pages are taken away at its end, the screen goes back to the pages, and with nothing begun it offers things to ask for',
     onTourMenu === true &&
       (await until(
-        // The pages, which with nothing begun offer under what starts an agent a few things to ask, each of which a press puts in the start box
-        async () => new URL(three.page.url()).pathname === '/' && (await three.page.locator('.hm-first button.hm-try').count()) === 3,
+        // The pages, which with nothing begun offer a few things to ask an agent for, each to copy, over what starts an agent
+        async () =>
+          new URL(three.page.url()).pathname === '/' &&
+          (await three.page.locator('.starters-list li').count()) > 0 &&
+          (await three.page.locator('.gr-start .hm-composer').count()) === 1,
         30_000,
         500,
       )) &&

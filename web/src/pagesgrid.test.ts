@@ -548,7 +548,13 @@ describe('a card’s menu', () => {
     await ask(card('Three days in Lisbon'))
     expect(rows()).toEqual(['Rename', 'Pin', 'Archive'])
     await click(row('Rename'))
+    // The field keeps the keys: the menu that closed does not take them back to the card
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(r))
+      await new Promise((r) => requestAnimationFrame(r))
+    })
     const input = host.querySelector('.gr-rename') as HTMLInputElement
+    expect(document.activeElement).toBe(input)
     expect(input.value).toBe('Three days in Lisbon')
     await typeIn(input, 'Lisbon, in May')
     await key(input, 'Enter')
@@ -592,6 +598,13 @@ describe('a card’s menu', () => {
     vi.unstubAllGlobals()
     await ask(card('This morning’s brief'))
     expect(rows()).toEqual(['Copy link', 'Unpin', 'Delete'])
+    // Closed with nothing chosen, the menu gives the keys back to its card
+    await key(document.activeElement!, 'Escape')
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(r))
+    })
+    expect(menu()).toBeNull()
+    expect(document.activeElement).toBe(card('This morning’s brief'))
   })
 })
 

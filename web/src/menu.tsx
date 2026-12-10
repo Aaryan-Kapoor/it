@@ -18,7 +18,11 @@ export interface MenuAt {
   right?: boolean
 }
 
-export function Menu({ at, rows, onClose, label }: { at: MenuAt; rows: MenuRow[]; onClose: () => void; label: string }) {
+/**
+ * `onClose` is told whether a row was chosen: closed with nothing chosen, the keyboard goes back
+ * to whoever opened the menu, and after a choice it goes where what was chosen puts it.
+ */
+export function Menu({ at, rows, onClose, label }: { at: MenuAt; rows: MenuRow[]; onClose: (chose: boolean) => void; label: string }) {
   const box = useRef<HTMLDivElement>(null)
   const choice = rows.some((r) => r.chosen !== undefined)
   // Kept inside the window, measured before it is drawn
@@ -32,12 +36,13 @@ export function Menu({ at, rows, onClose, label }: { at: MenuAt; rows: MenuRow[]
     ;(m.querySelector<HTMLElement>('[aria-checked="true"]') ?? m.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true })
   }, [at])
   useEffect(() => {
-    const away = (e: Event) => box.current && !box.current.contains(e.target as Node) && onClose()
+    const away = (e: Event) => box.current && !box.current.contains(e.target as Node) && onClose(false)
+    const left = () => onClose(false)
     document.addEventListener('pointerdown', away, true)
-    window.addEventListener('blur', onClose)
+    window.addEventListener('blur', left)
     return () => {
       document.removeEventListener('pointerdown', away, true)
-      window.removeEventListener('blur', onClose)
+      window.removeEventListener('blur', left)
     }
   }, [onClose])
   const keys = (e: KeyboardEvent) => {
@@ -52,14 +57,14 @@ export function Menu({ at, rows, onClose, label }: { at: MenuAt; rows: MenuRow[]
     } else if (e.key === 'Escape' || e.key === 'Tab') {
       e.preventDefault()
       e.stopPropagation()
-      onClose()
+      onClose(false)
     }
   }
   return (
     <div className="menu-pop" role="menu" aria-label={label} ref={box} onKeyDown={keys}>
       {rows.map((r) => {
         const choose = () => {
-          onClose()
+          onClose(true)
           r.run()
         }
         return choice ? (
