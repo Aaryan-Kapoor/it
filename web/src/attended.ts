@@ -99,11 +99,19 @@ export function attendance(frame: () => HTMLIFrameElement | null): Attendance {
       // being reported. Another click on the site meanwhile makes it impossible to tell, and then
       // it is not counted.
       return async () => {
+        // A press anywhere else in the tab, in another page's frame too, is just as fresh a press
+        // to the browser, and takes the keyboard there. So the frame must keep the keyboard all the
+        // while, and have it still at the end, for what the browser then says to be about it
+        let kept = true
+        const watch = setInterval(() => {
+          if (!inFrame()) kept = false
+        }, 20)
         // Looked at the moment the earlier press has stopped being what the browser may be
         // reporting, and no later: a press made in the frame soon after is itself only reported
         // for so long
         await new Promise((r) => setTimeout(r, unsure))
-        return touched === noted && activation.isActive
+        clearInterval(watch)
+        return kept && inFrame() && touched === noted && activation.isActive
       }
     },
     anew: () => {

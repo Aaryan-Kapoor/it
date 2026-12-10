@@ -89,6 +89,8 @@ import { createElement as h } from 'react'
 import { createRoot } from 'react-dom/client'
 import { CallWindow } from './calls'
 import { CallCard } from './call'
+import { attendance } from './attended'
+import { CHANNEL_VERSION, contentPort, SANDBOX } from '@it/protocol'
 import { Toasts } from './notifications'
 import { Seat } from './workspace-seat'
 import { allowedFor } from './workspace-words'
@@ -100,6 +102,14 @@ const site = document.body.appendChild(document.createElement('button'))
 site.id = 'site'
 site.textContent = 'Something of the site’s'
 site.style.cssText = 'position:fixed;left:8px;top:8px;z-index:1000;width:160px;height:40px'
+const pages = location.protocol + '//' + location.hostname + ':' + contentPort(Number(location.port))
+// Another page of an agent's, in a frame of its own beside the call, as the page under a call or
+// the seat is: a press in it is a press in neither the site nor the call
+const under = document.body.appendChild(document.createElement('iframe'))
+under.id = 'under'
+under.setAttribute('sandbox', SANDBOX)
+under.src = pages + '/under'
+under.style.cssText = 'position:fixed;left:720px;top:60px;z-index:1000;width:260px;height:200px;border:0'
 if (what === 'window')
   root.render(
     h('div', { className: 'pl-dock', 'data-shape': 'window' },
@@ -107,6 +117,30 @@ if (what === 'window')
         h(CallWindow, { queue: [call('c1'), call('c2')], later: [], onLater: () => {}, onClose: () => {} }))),
   )
 else if (what === 'toasts') root.render(h(Toasts))
+else if (what === 'page') {
+  // An ordinary page in its frame, whose actions the site marks by the same rule as a call's answer
+  // (attended.ts), as mount.tsx does: each answer the site's word on whether the person was at it
+  const f = document.getElementById('root').appendChild(document.createElement('iframe'))
+  f.id = 'page-frame'
+  f.setAttribute('sandbox', SANDBOX)
+  f.src = pages + '/small'
+  f.style.cssText = 'display:block;width:640px;height:200px;border:0'
+  const presence = attendance(() => f)
+  window.addEventListener('message', (e) => {
+    if (e.source !== f.contentWindow || e.data?.type !== 'it:hello') return
+    const c = new MessageChannel()
+    c.port1.onmessage = async (m) => {
+      presence.heard?.(m)
+      if (m.data?.type !== 'it:action') return
+      window.asked.push('page:action')
+      let was = presence.attended(m)
+      if (typeof was === 'function') was = await was()
+      ;(window.attended = window.attended || []).push(was)
+      c.port1.postMessage({ type: 'it:result', requestId: m.data.requestId, ok: true, actionId: 'action-1' })
+    }
+    e.source.postMessage({ type: 'it:port', v: CHANNEL_VERSION }, '*', [c.port2])
+  })
+}
 else if (what === 'seat') {
   // A workspace whose agent made a call with a small page, drawn in the seat that floats over its page
   const now = Date.now()
@@ -163,8 +197,8 @@ const SMALL = `<!doctype html><html><head><script>window.__IT__ = { app: 'SITE',
 </body></html>`
 
 /** Where the frame of a call's small page is drawn, in each place the site draws one. */
-const FRAME = { window: '.cw-page[data-in] iframe', card: '.call iframe', seat: '.ws-seat .call iframe' } as const
-const PLACE = { window: 'in the window on Pages', card: 'under a page’s bar', seat: 'in the seat' } as const
+const FRAME = { window: '.cw-page[data-in] iframe', card: '.call iframe', seat: '.ws-seat .call iframe', page: '#page-frame' } as const
+const PLACE = { window: 'in the window on Pages', card: 'under a page’s bar', seat: 'in the seat', page: 'that is an ordinary page' } as const
 
 describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, type) => {
   let browser: Browser
@@ -205,6 +239,10 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, ty
     const pagesServer = http.createServer((req, res) => {
       if (req.url === '/runtime.js') return res.writeHead(200, { 'content-type': 'text/javascript' }).end(RUNTIME)
       if (req.url === '/keep') return res.writeHead(204).end()
+      if (req.url === '/under')
+        return res
+          .writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+          .end('<!doctype html><body style="margin:0"><button style="width:100%;height:200px">Another page</button></body>')
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(SMALL.replace('SITE', origin))
     })
     for (let tries = 0; tries < 50; tries++) {
@@ -226,7 +264,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, ty
   })
 
   /** The site drawn as the test asks, with the small page of its call shown, as tall as it first says, and settled. */
-  async function drawn(draw: 'window' | 'card' | 'seat'): Promise<Page> {
+  async function drawn(draw: keyof typeof FRAME): Promise<Page> {
     const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
     await page.goto(`${origin}/?draw=${draw}`)
     const frame = FRAME[draw]
@@ -237,7 +275,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, ty
   /** What the person's answers were each marked as by the site, in the order they were sent. */
   const marked = (page: Page) => page.evaluate(() => (window as unknown as { attended?: boolean[] }).attended ?? [])
 
-  for (const place of ['window', 'card', 'seat'] as const)
+  for (const place of ['window', 'card', 'seat', 'page'] as const)
     test.skipIf(!installed(type))(
       `a small page ${PLACE[place]} that takes the keyboard by itself after a press on the site's own, and answers, is not marked as the person's`,
       async () => {
@@ -259,7 +297,34 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, ty
       60_000,
     )
 
-  for (const place of ['window', 'card', 'seat'] as const)
+  for (const place of ['window', 'card', 'seat', 'page'] as const)
+    test.skipIf(!installed(type))(
+      `a small page ${PLACE[place]} that takes the keyboard by itself after a press on the site's own, and answers while the person presses another page, is not marked as the person's`,
+      async () => {
+        const page = await drawn(place)
+        try {
+          await page.frameLocator('#under').locator('button').waitFor()
+          // The site is pressed; the small page, which nobody touched, takes the keyboard and answers
+          // 0.7 s later; and while the site waits to tell whose the browser's word is, the person presses
+          // another page, which the browser reports as just as fresh a press, in the same tab
+          await page
+            .frameLocator(FRAME[place])
+            .locator('#yes')
+            .evaluate(() => (window as unknown as { steal: (ms: number) => void }).steal(700))
+          await page.locator('#site').click()
+          await page.waitForTimeout(3000)
+          const other = (await page.locator('#under').boundingBox())!
+          await page.mouse.click(other.x + other.width / 2, other.y + other.height / 2)
+          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+          expect(await marked(page)).toEqual([false])
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
+  for (const place of ['window', 'card', 'seat', 'page'] as const)
     test.skipIf(!installed(type))(
       `a press on a small page ${PLACE[place]} is the person's answer`,
       async () => {
