@@ -11,6 +11,7 @@ import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked,
 import { copy, Mark } from './brand'
 import { type Call, CallCard, SeenCall } from './call'
 import { OthersNeed } from './calls'
+import { FIND_KEY } from './frame'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
 import { Bell, say } from './notifications'
@@ -157,17 +158,17 @@ export const I = {
     ),
 }
 
-/** Opens the quick switcher, as ⌘K does anywhere on the site. */
+/** Goes to Pages with the keys in its search, as ⌘K does anywhere on the site. */
 export const openSwitcher = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))
 
-/** The It mark as the seat's first button, which goes home. */
+/** The It mark as the seat's first button, which goes to Pages. */
 export function HomeMark({ className }: { className: string }) {
   return (
     <a
       className={className}
       href="/"
-      title="Home (esc twice)"
-      aria-label="Home"
+      title="Pages (esc twice)"
+      aria-label="Pages"
       onClick={(e) => {
         e.preventDefault()
         navigate('/')
@@ -413,7 +414,7 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
             </small>
           </div>
           <MediaAllowedSlot user={p.user} page={p.pageId} title={p.pageTitle} />
-          <OthersNeed mine={(c) => c.workspace === p.w.key} />
+          <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
           <span className="ws-bell">
             <Bell compact />
           </span>
@@ -873,13 +874,13 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
           <Row
             key={it}
             icon={I.grid()}
-            keys={['⌘', 'K']}
+            keys={FIND_KEY.startsWith('⌘') ? ['⌘', 'K'] : ['Ctrl', 'K']}
             onClick={() => {
               done()
               openSwitcher()
             }}
           >
-            All workspaces
+            Search pages
           </Row>
         )
       case 'show':

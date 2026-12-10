@@ -13,6 +13,7 @@ import { FilesSent } from './attach'
 import { copy } from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
+import { FIND_KEY } from './frame'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
 import type { MachineRow } from './home-data'
 import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
@@ -90,7 +91,7 @@ class NoSuchBoundary extends Component<{ children: ReactNode }, { gone: boolean 
       <main className="ws ws-gone" role="alert">
         <p>There is no such workspace. It may have been made room for, or this link is for another It.</p>
         <button type="button" onClick={() => navigate('/')}>
-          Go home
+          Back to Pages
         </button>
       </main>
     )
@@ -767,8 +768,8 @@ function Corner(p: FormingProps) {
       <a
         className="ws-home-btn"
         href="/"
-        title="Home (esc twice)"
-        aria-label="Home"
+        title="Pages (esc twice)"
+        aria-label="Pages"
         onClick={(e) => {
           e.preventDefault()
           navigate('/')
@@ -804,7 +805,7 @@ function Corner(p: FormingProps) {
       </div>
       <span className="ws-sp" />
       <OthersNeed mine={(c) => c.workspace === w.key} />
-      <button type="button" className="ws-ib" title="Go to a workspace or page (⌘K)" aria-label="Go to a workspace or page" onClick={openSwitcher}>
+      <button type="button" className="ws-ib" title={`Search pages (${FIND_KEY})`} aria-label="Search pages" onClick={openSwitcher}>
         {I.search()}
       </button>
       <span className="ws-corner-more">
