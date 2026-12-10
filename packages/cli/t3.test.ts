@@ -201,7 +201,7 @@ describe('a note of its server that T3 Code left behind when it ended', () => {
     expect(refusedAt([at(0)], [at(2000), at(6500)])).toEqual({ since: at(6500), asked: at(2000) })
     expect(refusedAt([at(0)], [at(2000), at(6500)], [at(6500)])).toEqual({ since: at(6500), asked: at(6500) })
     expect(refusedFor(refusedAt([at(0)], [at(2000), at(6500)], [at(6500)], [at(8500)]))).toBe(2000)
-    // A machine that slept for an hour between two askings two seconds apart. Where the clock that only goes forward stood still meanwhile, as on Linux, the calendar's says so, and so does the clock that counts a sleep
+    // A machine that slept for an hour between two askings two seconds apart. Where the clock that only goes forward stood still meanwhile, as under Node on Linux, the calendar's says so, and so does the clock that counts a sleep
     expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(4000, 3_604_000, 3_604_000)]))).toBe(0)
     // And where it went on through the sleep, as on Windows, it says so itself, whatever the calendar's says
     expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(3_604_000)]))).toBe(0)
@@ -215,7 +215,7 @@ describe('a note of its server that T3 Code left behind when it ended', () => {
   test('begins the count again after a sleep that the clock that only goes forward missed and a calendar set back as far hid, by the clock that counts a sleep', () => {
     const run = refusedAt([at(0)], [at(2000)], [at(4000)], [at(6000)], [at(8000)])
     expect(refusedFor(run)).toBe(8000)
-    // A minute asleep, as Linux's clock that only goes forward does not count it, and the calendar set back a minute before the next refusal: both say two seconds, and only the clock that counts a sleep says sixty-two
+    // A minute asleep, as the clock that only goes forward does not count it under Node on Linux, and the calendar set back a minute before the next refusal: both say two seconds, and only the clock that counts a sleep says sixty-two
     const woke = { ran: 10_000, day: 1_800_000_000_000 + 10_000, up: 70_000 }
     expect(refusedFor(refusalsAfter(run, 'refused', woke, woke))).toBe(0)
     // The same on Windows and on macOS, where the clock that only goes forward counts the sleep itself, under Node
