@@ -2320,16 +2320,33 @@ try {
 
   // ------------------------------------------------------------------
   section('Clicks')
-  // Before anyone has touched the page, its own script sends an action. Chromium takes a script the
-  // run has the page run for a press in it, says so with what the page sends for five seconds, and
-  // the site counts that for half a minute: so the page is shown afresh, which forgets it, and sends
-  // its action once the run's own script in it has worn off, as a page's script would with nobody there
+  // Before anyone has touched the page, its own script sends an action. A script the run has the
+  // page run through Playwright is taken by Chromium for a press in it, and the site counts that for
+  // half a minute: so the page is shown afresh, which forgets it, is waited for from the site alone,
+  // and its action is sent through Chromium's own protocol, as a script of the page's with nobody there
   await page.reload()
-  await pageIn(page, { id: slug })
+  await until(async () => (await page.locator('.mount iframe[data-shown="true"]').count()) === 1 && shownFrame(page) !== undefined, 20_000)
   await page.locator('.page-title').click()
-  await inShown((mark) => {
-    setTimeout(() => window.It.action('auto', { note: `${mark}nobody clicked` }), 5500)
-  }, PRIVATE_MARK)
+  const sentQuietly = `window.It.action('auto', { note: ${JSON.stringify(`${PRIVATE_MARK}nobody clicked`)} })`
+  // Only Chromium has that protocol, and only Chromium says anything of one frame: elsewhere the
+  // script is run as before. The page's frame shares the tab's process, so the script is put into
+  // its document from a world of the run's own there, asked to run with no gesture
+  const noGesture = await page
+    .context()
+    .newCDPSession(page)
+    .catch(() => null)
+  if (noGesture) {
+    const shownAt = shownFrame(page).url()
+    const find = (tree) => (tree.frame.url === shownAt ? tree.frame.id : (tree.childFrames ?? []).map(find).find(Boolean))
+    const frameId = find((await noGesture.send('Page.getFrameTree')).frameTree)
+    const { executionContextId } = await noGesture.send('Page.createIsolatedWorld', { frameId, worldName: 'e2e-no-gesture' })
+    await noGesture.send('Runtime.evaluate', {
+      contextId: executionContextId,
+      expression: `{ const s = document.createElement('script'); s.textContent = ${JSON.stringify(sentQuietly)}; document.head.append(s) }`,
+      userGesture: false,
+    })
+    await noGesture.detach()
+  } else await inShown((mark) => window.It.action('auto', { note: `${mark}nobody clicked` }), PRIVATE_MARK)
   const auto = await until(async () => (await it(A, ['actions', '--id', slug])).find((x) => x.action === 'auto'), 20_000)
   check('an action a page sends by itself is marked as such for the agent', auto?.sentByThePageItself === true, JSON.stringify(auto))
   const full = auto ? await it(A, ['action', auto.id]) : {}
