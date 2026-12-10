@@ -19,6 +19,7 @@
   --pl-veil: rgba(2, 2, 2, 0.58);
   --pop-shadow: var(--shadow-pop);
   --pl-fade: 132px;
+  --cw-head: var(--panel);
 }
 @media (prefers-color-scheme: light) {
   .pl-dock,
@@ -35,6 +36,7 @@
     --pl-veil: rgba(246, 246, 247, 0.76);
     --pop-shadow: 0 16px 48px rgba(0, 0, 0, 0.18);
     --pl-fade: 72px;
+    --cw-head: color-mix(in oklab, var(--fg) 7%, var(--bg));
   }
 }
 
@@ -65,6 +67,9 @@
 }
 .pl-dock[data-shape="room"] {
   top: 32px;
+}
+.pl-dock[data-shape="window"] {
+  bottom: 24px;
 }
 .pl {
   position: relative;
@@ -121,7 +126,7 @@
   .cw-body {
     transition:
       height 0.22s var(--ease-out),
-      opacity 0.16s var(--ease-out);
+      opacity 0.2s var(--ease-swift);
   }
   .pop {
     animation: pop-in 0.14s var(--ease-out) both;
@@ -208,12 +213,10 @@
   white-space: nowrap;
   cursor: pointer;
 }
-.pl-need:hover {
-  background: var(--panel-2);
-}
 .pl-need:focus-visible {
   outline: 2px solid var(--fg);
   outline-offset: 2px;
+  border-radius: 17px;
 }
 .pl-need i {
   width: 6px;
@@ -247,8 +250,8 @@
   gap: 9px;
   height: 44px;
   padding: 0 8px 0 14px;
-  border-bottom: 1px solid var(--line);
-  background: var(--panel);
+  border-bottom: 1px solid var(--line-strong);
+  background: var(--cw-head);
   font-size: 13px;
   line-height: 19.5px;
 }
@@ -312,14 +315,12 @@
   color: inherit;
   cursor: pointer;
 }
+/* An arrow that leads nowhere is dim, and its ring is not where the keys are on it */
 .cw-pager button[aria-disabled="true"] {
-  opacity: 0.28;
   cursor: default;
 }
-.cw-pager button:not([aria-disabled="true"]):hover,
-.cw-later:hover {
-  background: var(--panel-2);
-  color: var(--fg);
+.cw-pager [aria-disabled="true"] svg {
+  opacity: 0.28;
 }
 .cw-later {
   flex: none;
@@ -333,10 +334,24 @@
   cursor: pointer;
 }
 .cw-pager button:focus-visible,
-.cw-later:focus-visible,
-.cw-open:focus-visible {
+.cw-later:focus-visible {
   outline: 2px solid var(--fg);
   outline-offset: -2px;
+}
+.cw-pager button:focus-visible {
+  border-radius: 8px;
+}
+.cw-later:focus-visible {
+  border-radius: 9px;
+}
+/* What answers the pointer does so only where there is one: a finger leaves nothing lit behind it */
+@media (hover: hover) {
+  .pl-need:hover,
+  .cw-pager button:not([aria-disabled="true"]):hover,
+  .cw-later:hover {
+    background: var(--panel-2);
+    color: var(--fg);
+  }
 }
 /* Under the head, the small page of the call in view, on its agent's own ground. The others that
    are framed lie under it, out of sight and out of reach, so that the window knows the tallest */
@@ -373,7 +388,7 @@
   pointer-events: none;
 }
 .cw[data-sent] .cw-body {
-  opacity: 0.45;
+  opacity: 0.35;
 }
 /* A call that is its sentence alone: its sentence, plainly, and the way to its page */
 .cw-plain {
@@ -400,6 +415,11 @@
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
+}
+.cw-open:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+  border-radius: 11px;
 }
 
 /* What is behind the composer is dimmed and a little blurred */
@@ -1204,7 +1224,8 @@
   .pl-end {
     margin-right: 6px;
   }
-  .pl-need {
+  .pl-need,
+  .pl-need:focus-visible {
     height: 44px;
     border-radius: 22px;
   }
@@ -1227,7 +1248,7 @@
     width: 44px;
     height: 44px;
   }
-  .cw-pager .glyph {
+  .cw-pager svg {
     width: 20px;
     height: 20px;
   }
