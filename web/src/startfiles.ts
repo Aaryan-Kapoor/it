@@ -8,7 +8,7 @@ import type { ConvexReactClient } from 'convex/react'
 import { api, type Id, refusal } from './lib'
 import { type Carried, carried, settled, thisSession, upload } from './outbox'
 
-/** What a start is asked with, as `workspaces.start` takes it. The model and the effort, the app's own words for them, are left out for the app's own default. */
+/** What a start is asked with, as `workspaces.start` takes it. The model and the effort, the app's own words for them, are left out for the app's own default, and the screen for the one it is started from. */
 export interface StartAsk {
   machineId: Id<'machines'>
   harness: string
@@ -19,6 +19,8 @@ export interface StartAsk {
   effort?: string
   prompt: string
   displayKey: string
+  /** The screen it is to appear on once its agent opens a page, where that is not the one it was started from. */
+  showOn?: Id<'displays'>
   clientId: string
 }
 

@@ -10,9 +10,11 @@
   flex-direction: column;
   min-height: 0;
 }
+/* The pill floats over the grid's foot (pill.css), so the grid keeps room there for its last cards to scroll clear of it */
 .gr-scroll {
   flex: 1;
   min-height: 0;
+  padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scrollbar-width: none;
@@ -426,27 +428,6 @@
   background: var(--panel-2);
 }
 
-/* What starts an agent, in a plain strip at the grid's foot: the place the pill takes. The start
-   box is drawn as it is (home.css), and its picker opens over it, since there is no room under it. */
-.gr-start {
-  flex: none;
-  position: relative;
-  z-index: 6;
-  padding: 12px var(--gutter) calc(12px + env(safe-area-inset-bottom, 0px));
-  border-top: 1px solid var(--line);
-  background: var(--bg);
-}
-.gr-start-in {
-  width: min(720px, 100%);
-  margin: 0 auto;
-}
-@media (min-width: 721px) {
-  .gr-start .hm-pk {
-    top: auto;
-    bottom: calc(100% + 8px);
-  }
-}
-
 /* A menu: a few rows by what opened it, each large enough to choose comfortably */
 .menu-pop {
   position: fixed;
@@ -541,9 +522,6 @@
   }
   .gr-foot {
     padding: 0 14px 28px;
-  }
-  .gr-start {
-    padding: 10px 12px calc(10px + env(safe-area-inset-bottom, 0px));
   }
   .menu-pop button {
     height: 48px;

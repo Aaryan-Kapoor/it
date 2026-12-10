@@ -1,0 +1,326 @@
+// The menus of the composer, which Settings opens too: the model, with its side list of agent
+// apps, its search, its favourites and its efforts; how it asks; the machine, with the switch that
+// runs the app as a T3 Code thread; the folder; the screen it is shown on; and the plus. Each is
+// drawn in a `Pop` (pop.tsx), and offers only what `useChoices` says can be started: what cannot
+// be chosen is dim, with what is true of it at its row's edge.
+import { type ReactNode, useState } from 'react'
+import { AppMark } from './appmark'
+import type { Choices } from './composer-choices'
+import { defaultName, favouriteRows, isFavourite, type ModelRow, machineState, modelRows, modelsFound, screenChoices } from './composer-data'
+import { Glyph } from './glyphs'
+import { effortLabel, looksLikePath, type ScreenRow } from './home-data'
+import { Pop, type PopRow, PopRows, usePhone } from './pop'
+
+/** A menu of the composer, by what it chooses. */
+export type MenuName = 'model' | 'asks' | 'machine' | 'folder' | 'show' | 'plus'
+
+interface MenuProps {
+  c: Choices
+  anchor: HTMLElement | null
+  over?: HTMLElement | null
+  onClose: (refocus: boolean) => void
+}
+
+/** An agent app's mark in its small box, as it stands before a model's name. */
+export function AppBox({ harness }: { harness: string }) {
+  return (
+    <span className="cp-mk">
+      <AppMark harness={harness} size={12} />
+    </span>
+  )
+}
+
+// ---------- what each control says ----------
+
+/** The model's control: the app's mark, the model in weight, and its effort beside it. */
+export function ModelSaid({ c }: { c: Choices }) {
+  if (!c.app) return <span className="cp-state">no agent app</span>
+  return (
+    <>
+      <AppBox harness={c.app.harness} />
+      <b>{c.model?.name ?? defaultName(c.app.harness)}</b>
+      {c.effort && <span className="cp-eff">{effortLabel(c.effort)}</span>}
+    </>
+  )
+}
+
+/** The machine's control: its name, `T3` where the app runs as a thread there, and its state where no start can be made on it. */
+export function machineSaid(c: Choices, now: number): string {
+  if (!c.machine) return 'no machine'
+  return [c.machine.name, c.t3 ? 'T3' : null, machineState(c.machine, now)].filter(Boolean).join(' · ')
+}
+
+// ---------- the model ----------
+
+const FAVOURITES = '★'
+
+export function ModelMenu({ c, anchor, over, onClose }: MenuProps) {
+  const phone = usePhone()
+  const [view, setView] = useState<string>(c.app?.harness ?? FAVOURITES)
+  const [q, setQ] = useState('')
+  const typed = q.trim()
+  const inView = c.rows.find((r) => r.harness === view)
+  const rows: ModelRow[] = typed
+    ? modelsFound(c.rows, c.machine, c.t3, typed)
+    : view === FAVOURITES
+      ? favouriteRows(c.starred, c.rows, c.machine, c.t3)
+      : inView && (inView.here || inView.elsewhere)
+        ? modelRows(inView, c.machine, c.t3)
+        : []
+  /** Across apps, each model is said with its app's mark before it. */
+  const marked = Boolean(typed) || view === FAVOURITES
+  const chosen = (x: ModelRow) => c.app?.harness === x.harness && (c.model?.id ?? '') === x.id
+  const choose = (x: ModelRow) => {
+    c.chooseModel(x)
+    onClose(true)
+  }
+  const side = (id: string, label: ReactNode, more: { off?: boolean; name: string }) => (
+    <button
+      key={id}
+      type="button"
+      className="pop-side-b"
+      aria-pressed={!typed && view === id}
+      aria-disabled={more.off ? true : undefined}
+      aria-label={more.name}
+      onClick={() => {
+        if (more.off) return
+        setQ('')
+        setView(id)
+      }}
+    >
+      {label}
+    </button>
+  )
+  return (
+    <Pop anchor={anchor} over={over} label="Model" className="pop--model" onClose={onClose}>
+      <div className="pop-side">
+        {side(
+          FAVOURITES,
+          <>
+            <Glyph name="star" size={15} />
+            {!phone && <span>Favourites</span>}
+          </>,
+          { name: 'Favourites' },
+        )}
+        {c.rows.map((r) =>
+          side(
+            r.harness,
+            <>
+              {!phone && <AppBox harness={r.harness} />}
+              <span>{r.name}</span>
+              {(r.elsewhere || r.state) && <small>{r.elsewhere?.name ?? r.state}</small>}
+            </>,
+            { off: Boolean(r.state), name: r.name },
+          ),
+        )}
+      </div>
+      <div className="pop-main">
+        <input
+          className="pop-field"
+          type="text"
+          value={q}
+          placeholder="Search"
+          aria-label="Search"
+          spellCheck={false}
+          autoComplete="off"
+          enterKeyHint="search"
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' || !typed || !rows[0]) return
+            e.preventDefault()
+            choose(rows[0])
+          }}
+        />
+        <div className="pop-list">
+          {rows.length === 0 && <p className="pop-none">{typed ? 'No match' : view === FAVOURITES ? 'None yet' : ''}</p>}
+          {rows.map((x) => (
+            <div key={`${x.harness}:${x.id}`} className="pop-mrow">
+              <button type="button" className="pop-row" data-row="" role="menuitemradio" aria-checked={chosen(x)} onClick={() => choose(x)}>
+                <span className="pop-tick">{chosen(x) && <Glyph name="check" size={16} />}</span>
+                {marked && <AppBox harness={x.harness} />}
+                <span className="pop-name">{x.name}</span>
+              </button>
+              <button type="button" className="pop-star" aria-label={`Favourite: ${x.name}`} aria-pressed={isFavourite(c.starred, x)} onClick={() => c.star(x)}>
+                <Glyph name="star" size={17} />
+              </button>
+            </div>
+          ))}
+        </div>
+        {c.efforts.length > 0 && (
+          <div className="pop-effort">
+            {/* biome-ignore lint/a11y/useSemanticElements: one row of toggles, which a fieldset would draw a box around */}
+            <div className="pop-seg" role="group" aria-label="Effort">
+              {c.efforts.map((e) => (
+                <button key={e} type="button" aria-pressed={c.effort === e} onClick={() => c.chooseEffort(e)}>
+                  {effortLabel(e)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    </Pop>
+  )
+}
+
+// ---------- how it asks ----------
+
+export function AsksMenu({ c, anchor, over, onClose }: MenuProps) {
+  const rows: PopRow[] = c.askings.map((a) => ({
+    key: a.id,
+    label: a.name,
+    chosen: c.asking?.id === a.id,
+    danger: a.never,
+    run: () => {
+      c.chooseAsking(a.id)
+      onClose(true)
+    },
+  }))
+  return (
+    <Pop anchor={anchor} over={over} label="How it asks" onClose={onClose}>
+      <PopRows rows={rows} />
+    </Pop>
+  )
+}
+
+// ---------- the machine ----------
+
+export function MachineMenu({ c, anchor, over, onClose }: MenuProps) {
+  const rows: PopRow[] = c.machineRows.map((m) => ({
+    key: m.id,
+    label: m.name,
+    chosen: c.machine?.id === m.id,
+    state: m.state,
+    off: !m.usable,
+    run: () => {
+      c.chooseMachine(m.id)
+      onClose(true)
+    },
+  }))
+  return (
+    <Pop anchor={anchor} over={over} label="Machine" onClose={onClose}>
+      <PopRows rows={rows} />
+      {c.t3Offered && (
+        <div className="pop-switch">
+          <span>In T3 Code</span>
+          <button type="button" role="switch" aria-checked={c.t3} aria-label="In T3 Code" disabled={c.t3Only} onClick={() => c.chooseT3(!c.t3)} />
+        </div>
+      )}
+    </Pop>
+  )
+}
+
+// ---------- the folder ----------
+
+export function FolderMenu({ c, anchor, over, onClose }: MenuProps) {
+  const [q, setQ] = useState('')
+  const typed = q.trim()
+  const all = c.folders.map((f) => f.path)
+  if (c.folder && !all.includes(c.folder)) all.unshift(c.folder)
+  const shown = typed ? all.filter((p) => p.toLowerCase().includes(typed.toLowerCase())) : all
+  // What is typed as a path of its own is offered as the folder to use
+  const want = typed.replace(/[\\/]+$/, '') || typed
+  const own = looksLikePath(q) && (want.length > 1 || want === '~') && !all.includes(want) ? want : null
+  const choose = (path: string) => {
+    c.chooseFolder(path)
+    onClose(true)
+  }
+  // A long path is cut from its left, so that the folder's own name stays
+  const rows: PopRow[] = [...(own ? [own] : []), ...shown].map((p) => ({
+    key: p,
+    label: <bdi>{p}</bdi>,
+    mono: true,
+    chosen: c.folder === p,
+    run: () => choose(p),
+  }))
+  return (
+    <Pop anchor={anchor} over={over} label="Folder" className="pop--folder" onClose={onClose}>
+      <input
+        className="pop-field pop-mono"
+        type="text"
+        value={q}
+        placeholder="Path"
+        aria-label="Path"
+        spellCheck={false}
+        autoComplete="off"
+        autoCapitalize="off"
+        enterKeyHint="done"
+        onChange={(e) => setQ(e.target.value)}
+        onKeyDown={(e) => {
+          const first = own ?? (typed ? shown[0] : undefined)
+          if (e.key !== 'Enter' || !first) return
+          e.preventDefault()
+          choose(first)
+        }}
+      />
+      <PopRows rows={rows} />
+    </Pop>
+  )
+}
+
+// ---------- the screen it is shown on ----------
+
+export function ShowMenu({
+  screens,
+  show,
+  onShow,
+  anchor,
+  over,
+  onClose,
+}: {
+  screens: readonly ScreenRow[]
+  /** The screen chosen, or nothing for this one. */
+  show: string | null
+  onShow: (id: string | null) => void
+  anchor: HTMLElement | null
+  over?: HTMLElement | null
+  onClose: (refocus: boolean) => void
+}) {
+  const rows: PopRow[] = screenChoices(screens).map((s) => ({
+    key: s.id ?? '',
+    label: s.name,
+    chosen: show === s.id,
+    state: s.state,
+    off: !s.usable,
+    run: () => {
+      onShow(s.id)
+      onClose(true)
+    },
+  }))
+  return (
+    <Pop anchor={anchor} over={over} right label="Show on" onClose={onClose}>
+      <PopRows rows={rows} />
+    </Pop>
+  )
+}
+
+// ---------- the plus ----------
+
+export function PlusMenu({
+  onFiles,
+  anchor,
+  over,
+  onClose,
+}: {
+  onFiles: () => void
+  anchor: HTMLElement | null
+  over?: HTMLElement | null
+  onClose: (refocus: boolean) => void
+}) {
+  return (
+    <Pop anchor={anchor} over={over} label="Add" onClose={onClose}>
+      <PopRows
+        rows={[
+          {
+            key: 'files',
+            label: 'Files',
+            run: () => {
+              onClose(false)
+              onFiles()
+            },
+          },
+        ]}
+      />
+    </Pop>
+  )
+}

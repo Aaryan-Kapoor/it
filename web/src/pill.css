@@ -1,0 +1,1129 @@
+/* The pill, the composer it becomes, and the menus the composer opens, in the site's own tokens
+   (styles.css). Depth is tone: a menu is the darkest surface, the composer a step lighter, the
+   page behind them at rest, and the composer's thin row a step lighter again. In light, what
+   floats has an edge and a soft shadow, since tone cannot lift white off white. Red is only a
+   mode that never asks. */
+
+.pl-dock,
+.pl-veil,
+.pop,
+.pop-ground,
+.starts {
+  --pl-2: color-mix(in oklab, var(--fg) 70%, var(--bg));
+  --pl-3: color-mix(in oklab, var(--fg) 58%, var(--bg));
+  --pl-glass: rgba(13, 13, 13, 0.9);
+  --pl-glass-open: rgba(9, 9, 9, 0.95);
+  --pl-edge: var(--line-strong);
+  --pl-shadow:
+    0 1px 1px rgba(0, 0, 0, 0.4), 0 18px 50px -12px rgba(0, 0, 0, 0.9), 0 50px 120px -40px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --pl-veil: rgba(2, 2, 2, 0.58);
+  --pop-shadow: var(--shadow-pop);
+  --pl-fade: 132px;
+}
+@media (prefers-color-scheme: light) {
+  .pl-dock,
+  .pl-veil,
+  .pop,
+  .pop-ground,
+  .starts {
+    --pl-2: color-mix(in oklab, var(--fg) 72%, var(--bg));
+    --pl-3: color-mix(in oklab, var(--fg) 62%, var(--bg));
+    --pl-glass: rgba(255, 255, 255, 0.94);
+    --pl-glass-open: rgba(255, 255, 255, 0.97);
+    --pl-edge: rgba(0, 0, 0, 0.3);
+    --pl-shadow: 0 16px 48px rgba(0, 0, 0, 0.18);
+    --pl-veil: rgba(246, 246, 247, 0.76);
+    --pop-shadow: 0 16px 48px rgba(0, 0, 0, 0.18);
+    --pl-fade: 72px;
+  }
+}
+
+/* ---------- the pill, and where it floats ---------- */
+
+.pl-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 22px;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  padding: 0 14px;
+  pointer-events: none;
+}
+/* The short fade the pill floats over, so that the cards under it go quietly */
+.pl-dock::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 0;
+  right: 0;
+  bottom: -22px;
+  height: var(--pl-fade);
+  background: linear-gradient(to top, var(--bg) 16%, transparent);
+  pointer-events: none;
+}
+.pl-dock[data-shape="room"] {
+  top: 32px;
+}
+.pl {
+  position: relative;
+  width: min(700px, 100%);
+  border: 1px solid var(--pl-edge);
+  border-radius: 28px;
+  background: var(--pl-glass);
+  -webkit-backdrop-filter: blur(26px) saturate(1.6);
+  backdrop-filter: blur(26px) saturate(1.6);
+  box-shadow: var(--pl-shadow);
+  overflow: hidden;
+  pointer-events: auto;
+}
+.pl[data-shape="rest"]:hover,
+.pl[data-drop] {
+  border-color: color-mix(in oklab, var(--fg) 34%, transparent);
+}
+.pl[data-shape="rest"]:has(.pl-words:focus-visible) {
+  border-color: color-mix(in oklab, var(--fg) 62%, transparent);
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+.pl[data-shape="composer"],
+.pl[data-shape="room"] {
+  border-radius: 22px;
+  background: var(--pl-glass-open);
+}
+.pl[data-shape="composer"] {
+  width: min(820px, 100%);
+}
+.pl[data-shape="room"] {
+  width: min(1120px, 100%);
+  height: 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pl {
+    transition:
+      transform 0.28s var(--ease-out),
+      border-color 0.2s var(--ease-swift);
+  }
+  .pl[data-shape="rest"]:hover {
+    transform: translateY(-2px);
+  }
+  .cp {
+    animation: cp-in 0.18s var(--ease-out) both;
+  }
+  .pop {
+    animation: pop-in 0.14s var(--ease-out) both;
+  }
+  .pop--sheet {
+    animation: sheet-in 0.2s var(--ease-out) both;
+  }
+}
+@keyframes cp-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+.pl-rest {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+}
+/* The whole pill is one button */
+.pl-words {
+  flex: 1;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0 22px;
+  border: 0;
+  background: none;
+  color: var(--pl-2);
+  font-size: 15px;
+  line-height: 22.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.pl-words:focus-visible {
+  outline: 0;
+}
+.pl-words[data-draft] {
+  color: var(--fg);
+}
+.pl-words span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pl-end {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-right: 12px;
+}
+.pl-rest:has(.pl-end) .pl-words {
+  padding-right: 0;
+}
+
+/* What is behind the composer is dimmed and a little blurred */
+.pl-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: var(--pl-veil);
+  -webkit-backdrop-filter: blur(1.5px);
+  backdrop-filter: blur(1.5px);
+}
+
+/* ---------- the composer ---------- */
+
+.cp {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 120px);
+  color: var(--fg);
+}
+.cp-marks {
+  position: absolute;
+  z-index: 2;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  gap: 8px;
+}
+.cp-mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--pl-2);
+  cursor: pointer;
+}
+.cp-mark:hover {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+.cp-shut .glyph {
+  stroke-width: 1.5;
+}
+
+/* What is attached, as chips over the words */
+.cp-atts {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 14px;
+  padding: 14px 80px 0 20px;
+}
+.cp-att {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  max-width: 280px;
+  padding: 0 6px 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 12.5px;
+  line-height: 18.75px;
+  overflow: hidden;
+}
+.cp-att-pic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 27px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--pl-2);
+  overflow: hidden;
+}
+.cp-att-pic[data-file] {
+  width: 27px;
+}
+.cp-att-pic canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.cp-att b {
+  min-width: 0;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cp-att-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--pl-3);
+  cursor: pointer;
+}
+.cp-att-x:hover {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+.cp-att-edit {
+  flex: none;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cp-att-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--fg);
+}
+
+.cp-words {
+  flex: none;
+  display: block;
+  width: 100%;
+  min-height: 92px;
+  padding: 16px 84px 8px 20px;
+  border: 0;
+  outline: 0;
+  background: none;
+  resize: none;
+  color: var(--fg);
+  font-size: 17px;
+  line-height: 25.5px;
+  letter-spacing: -0.008em;
+}
+.cp-words:focus-visible {
+  outline: 0;
+}
+.cp-words::placeholder {
+  color: var(--pl-3);
+}
+
+/* In the box, under the words: the plus, the model with its effort, how it asks, and send */
+.cp-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 20px 14px;
+}
+.cp-plus {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  margin-right: 6px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg);
+  cursor: pointer;
+}
+.cp-plus:hover,
+.cp-plus[aria-expanded="true"] {
+  background: var(--panel-2);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--fg) 45%, transparent);
+}
+.cp-b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--pl-2);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 20.25px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cp-b:hover,
+.cp-b[aria-expanded="true"],
+.cp-b[data-lit] {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+.cp-b b {
+  min-width: 0;
+  color: var(--fg);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cp-eff {
+  margin-left: 2px;
+}
+.cp-asks {
+  margin-left: 6px;
+}
+.cp-asks[data-danger],
+.cp-asks[data-danger]:hover {
+  color: var(--danger);
+}
+.cp-down {
+  flex: none;
+  color: var(--pl-2);
+  stroke-width: 2;
+}
+.cp-state {
+  color: var(--pl-2);
+}
+/* An agent app's mark, in its small box */
+.cp-mk {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--panel-2);
+  color: var(--fg);
+}
+.cp-grow {
+  flex: 1;
+  min-width: 8px;
+}
+.cp-send {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fg);
+  color: var(--bg);
+  opacity: 0.3;
+  cursor: default;
+  transition: opacity 0.15s;
+}
+.cp-send[data-ready] {
+  opacity: 1;
+  cursor: pointer;
+}
+.cp[data-busy] .cp-send {
+  opacity: 0.55;
+}
+
+/* What the composer says where something is in the way */
+.cp-said {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 0 20px 13px 24px;
+  color: var(--pl-2);
+  font-size: 13px;
+  line-height: 19px;
+}
+.cp-said i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  transform: translateY(-1px);
+}
+.cp-said[data-tone="wait"] i {
+  background: var(--pl-3);
+}
+.cp-said button,
+.cp-note button {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cp-said button:hover,
+.cp-note button:hover {
+  background: var(--panel-2);
+}
+
+/* Under the box, a thin row a step lighter: the machine, the folder, and the screen it is shown on */
+.cp-where {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 50px;
+  padding: 8px 14px 9px 20px;
+  background: var(--panel);
+  color: var(--pl-2);
+  font-size: 12.5px;
+  line-height: 18.75px;
+}
+.cp-w {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 19.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cp-w:hover,
+.cp-w[aria-expanded="true"],
+.cp-w[data-lit] {
+  background: var(--panel-2);
+}
+.cp-w[data-other] {
+  font-weight: 650;
+}
+.cp-w--path {
+  max-width: 340px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 18.75px;
+}
+/* A long path is cut from its left, so that the folder's own name stays */
+.cp-path {
+  min-width: 0;
+  direction: rtl;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cp-show {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.cp-label {
+  color: var(--pl-3);
+}
+.cp-note {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 10px;
+  font-size: 12.5px;
+  line-height: 17.5px;
+  white-space: nowrap;
+}
+
+/* More room: the box is a large sheet, with what is attached shown large at its side */
+.cp[data-big] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto auto auto;
+  height: 100%;
+  max-height: none;
+}
+.cp[data-big][data-files] {
+  grid-template-columns: minmax(0, 1fr) 248px;
+}
+.cp[data-big] .cp-words {
+  grid-column: 1;
+  grid-row: 1;
+  height: 100%;
+}
+.cp[data-big] .cp-row {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.cp[data-big] .cp-said {
+  grid-column: 1 / -1;
+  grid-row: 3;
+}
+.cp[data-big] .cp-where {
+  grid-column: 1 / -1;
+  grid-row: 4;
+}
+.cp[data-big] .cp-atts {
+  display: none;
+}
+.cp[data-big][data-files] .cp-atts {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 10px;
+  padding: 54px 16px 14px 8px;
+  overflow-y: auto;
+}
+.cp[data-big] .cp-att {
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  height: auto;
+  max-width: none;
+  padding: 6px 6px 9px;
+}
+.cp[data-big] .cp-att-pic {
+  width: auto;
+  height: auto;
+  aspect-ratio: 16 / 10;
+}
+.cp[data-big] .cp-att-pic[data-file] {
+  width: auto;
+  aspect-ratio: auto;
+  height: 54px;
+}
+.cp[data-big] .cp-att b {
+  padding: 0 4px;
+}
+.cp[data-big] .cp-att-x {
+  position: absolute;
+  top: 11px;
+  right: 11px;
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+}
+.cp[data-big] .cp-att-edit {
+  align-self: flex-start;
+  margin-left: 4px;
+}
+
+/* ---------- a menu ---------- */
+
+.pop {
+  position: fixed;
+  z-index: 90;
+  min-width: 208px;
+  max-width: 380px;
+  max-height: 440px;
+  padding: 8px;
+  border: 1px solid var(--pl-edge);
+  border-radius: 14px;
+  background: var(--overlay);
+  box-shadow: var(--pop-shadow);
+  color: var(--fg);
+  outline: 0;
+  overflow-y: auto;
+}
+.pop-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font-size: 14.5px;
+  line-height: 21.75px;
+  text-align: left;
+  cursor: pointer;
+}
+.pop-row:hover,
+.pop-row:focus-visible {
+  outline: 0;
+  background: var(--panel-2);
+}
+.pop-row[aria-disabled="true"] {
+  background: none;
+  color: var(--pl-3);
+  cursor: default;
+}
+.pop-tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+}
+.pop-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pop-row[data-danger] .pop-name {
+  color: var(--danger);
+}
+.pop-mono {
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 19.5px;
+}
+.pop-name.pop-mono {
+  direction: rtl;
+  text-align: left;
+}
+/* What is true of a row, at its edge */
+.pop-row small {
+  flex: none;
+  max-width: 60%;
+  color: var(--pl-3);
+  font-size: 12.5px;
+  line-height: 16.25px;
+}
+.pop-field {
+  display: block;
+  width: 100%;
+  height: 40px;
+  margin: 0 0 4px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: 0;
+  background: var(--interactive);
+  color: var(--fg);
+  font-size: 14.5px;
+}
+.pop-field.pop-mono {
+  font-size: 13.5px;
+}
+.pop-field::placeholder {
+  color: var(--pl-3);
+}
+.pop-field:focus-visible {
+  outline: 0;
+  border-color: var(--line-strong);
+}
+.pop--folder {
+  min-width: 340px;
+}
+/* The switch that runs the app as a T3 Code thread, under the machines */
+.pop-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  padding: 10px 6px 2px 10px;
+  border-top: 1px solid var(--line);
+  color: var(--pl-2);
+  font-size: 13px;
+  line-height: 19.5px;
+}
+.pop-switch button {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--panel-2);
+  cursor: pointer;
+}
+.pop-switch button::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--pl-2);
+  transition: transform 0.15s var(--ease-swift);
+}
+.pop-switch button[aria-checked="true"] {
+  background: var(--fg);
+}
+.pop-switch button[aria-checked="true"]::after {
+  background: var(--bg);
+  transform: translateX(16px);
+}
+.pop-switch button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* The model: the agent apps at its side, and the models of the one in view */
+.pop--model {
+  display: grid;
+  grid-template-columns: 196px 360px;
+  max-width: none;
+  padding: 0;
+  overflow: hidden;
+}
+.pop-side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  background: var(--panel);
+}
+.pop-side-b {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--pl-2);
+  font-size: 13.5px;
+  line-height: 20.25px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pop-side-b:hover {
+  color: var(--fg);
+}
+.pop-side-b[aria-pressed="true"] {
+  background: var(--panel-2);
+  color: var(--fg);
+  font-weight: 600;
+}
+.pop-side-b[aria-disabled="true"] {
+  color: var(--pl-3);
+  cursor: default;
+}
+.pop-side-b small {
+  margin-left: auto;
+  padding-left: 10px;
+  color: var(--pl-3);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+}
+.pop-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px;
+}
+.pop--model .pop-field {
+  flex: none;
+  margin-bottom: 6px;
+  padding: 0 12px;
+  border-radius: 10px;
+}
+.pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 180px;
+  max-height: 270px;
+  overflow-y: auto;
+}
+.pop-mrow {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.pop-mrow .pop-row {
+  flex: 1;
+  min-width: 0;
+}
+.pop-star {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--pl-3);
+  cursor: pointer;
+}
+.pop-star:hover {
+  color: var(--fg);
+}
+.pop-star[aria-pressed="true"] {
+  color: var(--fg);
+}
+.pop-star[aria-pressed="true"] .glyph {
+  fill: currentColor;
+}
+.pop-none {
+  padding: 20px 12px 20px 38px;
+  color: var(--pl-3);
+  font-size: 13px;
+  line-height: 19.5px;
+}
+.pop-effort {
+  flex: none;
+  margin-top: 6px;
+  padding: 10px 0 2px;
+  border-top: 1px solid var(--line);
+}
+.pop-seg {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--panel-2);
+}
+.pop-seg button {
+  flex: 1 1 auto;
+  height: 34px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--pl-2);
+  font-size: 13px;
+  line-height: 19.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pop-seg button:hover {
+  color: var(--fg);
+}
+.pop-seg button[aria-pressed="true"] {
+  background: color-mix(in oklab, var(--fg) 17%, transparent);
+  color: var(--fg);
+  font-weight: 600;
+}
+
+/* ---------- Settings: what new pages start with ---------- */
+
+.starts {
+  margin: 0 0 6px;
+}
+.starts-name {
+  margin: 0 0 8px;
+  color: var(--pl-2);
+  font-size: 13px;
+  line-height: 19.5px;
+}
+.starts-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 78px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+.starts-row .cp-asks {
+  margin-left: 0;
+}
+.starts-row .cp-w {
+  height: 36px;
+}
+
+/* ---------- a phone ---------- */
+
+@media (max-width: 720px) {
+  .pl-dock {
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    padding: 0 10px;
+  }
+  .pl-dock::before {
+    bottom: calc(-8px - env(safe-area-inset-bottom, 0px));
+  }
+  /* The composer sits on the keyboard, and where a sheet has taken the keyboard's place, a little over the sheet */
+  .pl-dock:not([data-shape="rest"]) {
+    bottom: calc(8px + max(env(safe-area-inset-bottom, 0px), var(--kb, 0px)));
+  }
+  :root[data-sheet="open"] .pl-dock:not([data-shape="rest"]) {
+    bottom: calc(8px + var(--sheet-h, 0px));
+  }
+  :root[data-sheet="typing"] .pl-dock:not([data-shape="rest"]) {
+    visibility: hidden;
+  }
+  .pl-words {
+    padding: 0 24px;
+  }
+  .pl-end {
+    margin-right: 6px;
+  }
+  .cp {
+    max-height: calc(100dvh - 16px - var(--kb, 0px));
+  }
+  .cp-marks {
+    top: 4px;
+    right: 4px;
+  }
+  .cp-mark {
+    width: 44px;
+    height: 44px;
+  }
+  .cp-atts {
+    padding: 14px 56px 0 12px;
+  }
+  .cp-words {
+    min-height: 112px;
+    padding: 16px 56px 8px 12px;
+  }
+  .cp-row {
+    gap: 2px;
+    padding: 6px 12px 8px;
+  }
+  .cp-plus,
+  .cp-send {
+    width: 44px;
+    height: 44px;
+  }
+  .cp-plus {
+    margin-right: 2px;
+  }
+  .cp-b {
+    gap: 5px;
+    height: 42px;
+    padding: 0 5px;
+  }
+  .cp-asks {
+    margin-left: 0;
+  }
+  .cp-said {
+    padding: 0 14px 10px 16px;
+  }
+  .cp-note-row {
+    display: flex;
+    padding: 0 6px 8px 4px;
+  }
+  .cp-where {
+    gap: 0 4px;
+    min-height: 49px;
+    padding: 2px 6px 2px 4px;
+  }
+  .cp-w {
+    height: 44px;
+    font-size: 14px;
+    line-height: 21px;
+  }
+  .cp-w--path {
+    font-size: 12.5px;
+  }
+  .cp-path {
+    direction: ltr;
+  }
+
+  /* A sheet, from the foot of the screen, with its handle */
+  .pop-ground {
+    position: fixed;
+    inset: 0;
+    z-index: 89;
+    background: rgba(0, 0, 0, 0.45);
+  }
+  .pop--sheet {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    min-width: 0;
+    max-width: none;
+    max-height: 72dvh;
+    padding: 0 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    border-width: 1px 1px 0;
+    border-radius: 22px 22px 0 0;
+  }
+  /* While a field in it is typed in, it takes the whole height */
+  .pop--sheet[data-typing] {
+    top: 8px;
+    max-height: none;
+  }
+  .pop-handle {
+    display: grid;
+    place-items: center;
+    height: 24px;
+    touch-action: none;
+  }
+  .pop-handle::before {
+    content: "";
+    width: 38px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--line-strong);
+  }
+  .pop--sheet .pop-row {
+    min-height: 48px;
+  }
+  .pop--sheet.pop--model {
+    display: flex;
+    flex-direction: column;
+    padding: 0 0 calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+  .pop--sheet .pop-side {
+    flex: none;
+    flex-direction: row;
+    gap: 4px;
+    padding: 4px 10px 8px;
+    border-bottom: 1px solid var(--line);
+    background: none;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .pop--sheet .pop-side-b {
+    height: 44px;
+  }
+  .pop--sheet .pop-side-b small {
+    margin-left: 6px;
+    padding-left: 0;
+  }
+  .pop--sheet .pop-list {
+    max-height: 40dvh;
+  }
+  /* Typed in, the search has the sheet: the apps at its head give their room to what is found */
+  .pop--sheet[data-typing] .pop-side {
+    display: none;
+  }
+  .pop--sheet[data-typing] .pop-main {
+    flex: 1;
+  }
+  .pop--sheet[data-typing] .pop-list {
+    flex: 1;
+    max-height: none;
+  }
+  .pop--sheet .pop-star {
+    width: 44px;
+    height: 44px;
+  }
+  .pop--sheet .pop-seg button {
+    height: 44px;
+  }
+}

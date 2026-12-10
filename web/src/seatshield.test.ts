@@ -87,7 +87,7 @@ const chromiumHere = (() => {
 if (!chromiumHere) console.log('  skip  the seat’s shield in Chromium: Playwright has no Chromium installed on this machine')
 
 // The site's own stylesheets, as it loads them, read from beside this file
-const css = ['styles.css', 'home.css', 'workspace.css'].map((f) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), f), 'utf8')).join('\n')
+const css = ['styles.css', 'workspace.css'].map((f) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), f), 'utf8')).join('\n')
 
 /** The placed seat's own markup, as the view draws it, settling or not: or, with a call its agent made, the floating seat's with the call in it. */
 async function markup(settling: boolean, call: { id: string; sentence: string; at: number; framed: boolean } | null = null): Promise<string> {

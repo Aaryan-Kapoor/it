@@ -899,9 +899,9 @@ describe('the owner, where It has workspaces', () => {
     expect(host.querySelector('.hm-side')).toBeNull()
     expect([...host.querySelectorAll('.fr-tabs a')].map((a) => a.textContent)).toEqual(['Pages', 'Machines', 'Screens', 'Settings'])
     expect(lit()).toEqual(['Pages'])
-    // The front screen is the grid, with what starts an agent at its foot
+    // The front screen is the grid, with the pill that starts an agent over its foot
     expect(names()).toEqual(expect.arrayContaining(['Kitchen plan', 'Evening chess']))
-    expect(host.querySelector('.gr-start .hm-composer')).not.toBeNull()
+    expect(host.querySelector('.pl-dock .pl')).not.toBeNull()
     // Nothing else is in the bar: the mark, the tabs and the search
     expect([...bar!.children].map((c) => c.className)).toEqual(['fr-mark', 'fr-tabs', 'fr-gap', 'fr-find', 'fr-find-open'])
     const { navigate } = await import('./lib')
@@ -1028,7 +1028,7 @@ describe('the owner, where It has workspaces', () => {
     expect(host.querySelector('.fr-bar')).toBeNull()
     expect(host.querySelector('header.bar')).not.toBeNull()
     expect(sections()).toEqual(['Pages'])
-    expect(host.querySelector('.gr-start')).toBeNull()
+    expect(host.querySelector('.pl')).toBeNull()
   })
 })
 

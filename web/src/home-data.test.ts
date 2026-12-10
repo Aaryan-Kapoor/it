@@ -1,5 +1,5 @@
 // What is worked out from what the backend gives of workspaces and machines: how each workspace
-// stands as time passes, how an age and a refusal read, and what the start box may offer on each
+// stands as time passes, how an age and a refusal read, and what a start may be offered on each
 // machine (its apps, models, efforts and modes) and where it begins.
 import { ALIVE, type WorkspaceFacts } from '@it/protocol'
 import { describe, expect, test } from 'vitest'
@@ -110,7 +110,7 @@ describe('the words', () => {
   })
 })
 
-describe('what the start box offers', () => {
+describe('what a start may be offered', () => {
   test('only what the backend would start: connected, and named among the machine’s starts', () => {
     const m = machine({
       harnesses: [

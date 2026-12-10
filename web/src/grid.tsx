@@ -4,12 +4,13 @@
 // sentence, and with a white dot before its name that something came of it since it was last
 // opened. Over the grid are the filters and the order. The order is fixed when the grid is drawn
 // for a filter, a search or an order, so that no card moves because an agent finished, and a new
-// card goes first. At the grid's foot is what starts an agent.
+// card goes first. Over the grid's foot floats the pill, which starts an agent.
 import { TAKES } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppMark } from './appmark'
 import { copy } from './brand'
+import { stayKept } from './composer-data'
 import { Glyph } from './glyphs'
 import {
   arranged,
@@ -38,9 +39,8 @@ import { api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes
 import { Menu, type MenuAt, type MenuRow } from './menu'
 import { say } from './notifications'
 import { DeletionStatus } from './pages'
+import { openPill, Pill } from './pill'
 import { Preview } from './preview'
-import { focusBox, handToBox, StartBox } from './startbox'
-import { useTips } from './tips'
 import { sayArchived } from './workspace-data'
 import './grid.css'
 
@@ -80,8 +80,10 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
   const [cardMenu, setCardMenu] = useState<{ key: string; at: MenuAt } | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const grid = useRef<HTMLUListElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
   const orderButton = useRef<HTMLButtonElement>(null)
-  const tips = useTips()
+  /** The card of what was just started, which gets the keys once the grid has it. */
+  const [fresh, setFresh] = useState<string | null>(null)
 
   const organize = useMutation(api.artifacts.organize)
   const remove = useMutation(api.artifacts.remove)
@@ -126,7 +128,7 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
     if (card) cardEl(grid.current, card.key)?.focus()
   }, [hasCards])
 
-  // Typing anywhere on Pages begins a page: the letter lands in what starts an agent, and so does the slash
+  // Typing anywhere on Pages begins a page: the slash opens the composer in the pill's place, and a letter opens it with the letter typed
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
@@ -134,12 +136,24 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
       if (at?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('[role="dialog"], [role="menu"]')) return
       if (e.key === '/') {
         e.preventDefault()
-        focusBox()
-      } else if (e.key.length === 1 && /\S/.test(e.key) && at?.tagName !== 'BUTTON') focusBox()
+        openPill()
+      } else if (e.key.length === 1 && /\S/.test(e.key) && at?.tagName !== 'BUTTON') {
+        e.preventDefault()
+        openPill({ typed: e.key })
+      }
     }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [])
+
+  // What was just started is the first card, and the keys are on it as soon as the grid has it
+  const freshThere = fresh !== null && shown.some((c) => c.key === fresh)
+  useEffect(() => {
+    if (!fresh || !freshThere) return
+    scroller.current?.scrollTo?.({ top: 0 })
+    cardEl(grid.current, fresh)?.focus({ preventScroll: true })
+    setFresh(null)
+  }, [fresh, freshThere])
 
   const closeOrder = useCallback(() => {
     setOrderMenu(null)
@@ -159,6 +173,15 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
   )
 
   if (!ready) return <main className="gr-view" role="status" />
+
+  /** A start was made: its page opens where the person asked for that, and else its card comes up first here. */
+  const started = (key: string, open: boolean) => {
+    if (open || !stayKept()) return navigate(`/w/${key}`)
+    // The new card is shown whatever was being looked for: among everything, or among what is at work
+    if (showing !== 'all' && showing !== 'working') setShowing('all')
+    if (query) onQuery('')
+    setFresh(`w:${key}`)
+  }
 
   const togglePin = (c: GridCard) =>
     void (
@@ -236,7 +259,7 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
   const menuCard = cardMenu ? all.find((c) => c.key === cardMenu.key) : undefined
   return (
     <main className="gr-view">
-      <div className="gr-scroll">
+      <div className="gr-scroll" ref={scroller}>
         {all.length === 0 && showing !== 'archived' && !typed ? (
           <DeletionStatus empty />
         ) : (
@@ -282,9 +305,8 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
                           type="button"
                           className="gr-make"
                           onClick={() => {
-                            handToBox(typed)
+                            openPill({ words: typed })
                             onQuery('')
-                            focusBox()
                           }}
                         >
                           Make it
@@ -326,11 +348,8 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
           </>
         )}
       </div>
-      {/* The place the pill takes: what starts an agent is, for now, the start box as it was on the home, in a plain strip at the
-          grid's foot. It is drawn without what it says to someone who has started nothing, which is the grid's own to say */}
-      <div className="gr-start">
-        <div className="gr-start-in">{machines ? <StartBox machines={machines} now={now} first={false} /> : null}</div>
-      </div>
+      {/* The pill floats over the grid's foot. What it says to someone who has started nothing is the grid's own to say */}
+      {machines && <Pill machines={machines} screens={screens} now={now} onStarted={started} />}
       {orderMenu && (
         <Menu
           label="Order"
@@ -347,7 +366,6 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
         />
       )}
       {cardMenu && menuCard && <Menu label={menuCard.title} at={cardMenu.at} onClose={closeCardMenu} rows={rowsFor(menuCard)} />}
-      {tips}
     </main>
   )
 }

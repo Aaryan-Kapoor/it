@@ -2,7 +2,8 @@
 // one card for every workspace and every page that is no workspace's face, each state drawn one
 // way; the filters and their dots; the order, its menu, and that no card moves because an agent
 // finished; the search and "Make it"; the keys; pinning; a card's menu, with renaming, archiving
-// and deleting; the archived pages and bringing one back; and the strip that starts an agent.
+// and deleting; the archived pages and bringing one back; and the pill that starts an agent, with
+// the new card coming up first.
 import { TAKES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { act, createElement } from 'react'
@@ -17,6 +18,10 @@ vi.mock('convex/react', () => ({
   useAction: () => async () => null,
   useConvex: () => ({
     query: async (fn: unknown) => data[getFunctionName(fn as never)] ?? {},
+    mutation: async (fn: unknown, args: Record<string, unknown>) => {
+      asked.push({ name: getFunctionName(fn as never), args })
+      return { key: 'wnewaaaaaaaaaaaaaaaa' }
+    },
     subscribeToConnectionState: () => () => {},
     connectionState: () => ({ isWebSocketConnected: true }),
   }),
@@ -129,7 +134,7 @@ const machine = {
   harnesses: [{ id: 'claude-code', version: '2.1.4', addon: 'connected' }],
   wanted: ['claude-code'],
   starts: ['claude-code'],
-  folders: [],
+  folders: [{ path: '~/code/it', name: 'it', at: NOW }],
 }
 const screen = (over: Record<string, unknown>) => ({
   here: false,
@@ -176,7 +181,7 @@ const filter = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.
 const menu = () => document.querySelector('.menu-pop') as HTMLElement | null
 const rows = () => [...(menu()?.querySelectorAll('button') ?? [])].map((b) => b.textContent)
 const row = (label: string) => [...(menu()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === label) as HTMLButtonElement
-const box = () => host.querySelector('.gr-start textarea') as HTMLTextAreaElement
+const box = () => host.querySelector('.cp-words') as HTMLTextAreaElement | null
 const toasts = () => [...host.querySelectorAll('.toast')].map((t) => t.textContent)
 const click = (el: Element) => act(async () => (el as HTMLElement).click())
 async function key(on: EventTarget, k: string, more: KeyboardEventInit = {}) {
@@ -196,7 +201,10 @@ async function typeIn(field: HTMLInputElement, text: string) {
 }
 const calls = (name: string) => asked.filter((a) => a.name === name).map((a) => a.args)
 
-beforeEach(() => {
+beforeEach(async () => {
+  // What was left in the composer is kept for as long as the tab is open, so each test lets go of the one before
+  const { changeDraft } = await import('./attach')
+  changeDraft('it:new', () => ({ text: '', files: [], failed: null }))
   // The clock stands where the cards below were written
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
@@ -428,7 +436,7 @@ describe('the search', () => {
     expect(names()).toEqual(['Pull request 557', 'Test run time', 'Release notes for version 50'])
   })
 
-  test('where nothing is found it says so in one line, and Make it puts the words in what starts an agent, added to what was there', async () => {
+  test('where nothing is found it says so in one line, and Make it opens the composer with the words, added to any draft', async () => {
     query = 'a chessboard'
     await draw()
     expect(cards()).toHaveLength(0)
@@ -436,15 +444,16 @@ describe('the search', () => {
     const make = host.querySelector('.gr-make') as HTMLButtonElement
     expect(make.textContent).toBe('Make it')
     await click(make)
-    // The search is emptied, and nothing was started
+    // The search is emptied, the composer is open with the words, and nothing was started
     expect(queries).toEqual([''])
-    expect(box().value).toBe('a chessboard')
+    expect(box()!.value).toBe('a chessboard')
     expect(calls('workspaces:start')).toEqual([])
     // Words that were already there are kept, and the new ones follow them
+    await key(box()!, 'Escape')
     query = 'with a clock'
     await draw()
     await click(host.querySelector('.gr-make') as HTMLButtonElement)
-    expect(box().value).toBe('a chessboard\nwith a clock')
+    expect(box()!.value).toBe('a chessboard\nwith a clock')
   })
 })
 
@@ -475,28 +484,36 @@ describe('the keys', () => {
     expect(up.defaultPrevented).toBe(true)
   })
 
-  test('typing a letter anywhere on the grid, or the slash, puts the keys in what starts an agent', async () => {
+  test('typing a letter anywhere on the grid opens the composer with the letter typed, and the slash opens it', async () => {
     await draw()
     const first = cards()[0]!
     first.focus()
     const letter = await key(first, 'm')
     expect(document.activeElement).toBe(box())
-    // The letter is left for the box to take
-    expect(letter.defaultPrevented).toBe(false)
-    first.focus()
-    const slash = await key(first, '/')
+    // The letter is put into the words, and is not typed a second time
+    expect(box()!.value).toBe('m')
+    expect(letter.defaultPrevented).toBe(true)
+    // While it is open, what is typed is the composer's own
+    await key(box()!, 'x')
+    expect(box()!.value).toBe('m')
+    await key(box()!, 'Escape')
+    expect(box()).toBeNull()
+    cards()[0]!.focus()
+    const slash = await key(cards()[0]!, '/')
     expect(document.activeElement).toBe(box())
+    expect(box()!.value).toBe('m')
     expect(slash.defaultPrevented).toBe(true)
+    await key(box()!, 'Escape')
     // Not with a modifier held, which is the browser's or the search's
-    first.focus()
-    await key(first, 'r', { ctrlKey: true })
-    await key(first, 'k', { metaKey: true })
-    expect(document.activeElement).toBe(first)
+    cards()[0]!.focus()
+    await key(cards()[0]!, 'r', { ctrlKey: true })
+    await key(cards()[0]!, 'k', { metaKey: true })
+    expect(box()).toBeNull()
     // And not from a button, whose keys are its own
     const pinned = filter('Pinned')
     pinned.focus()
     await key(pinned, 'm')
-    expect(document.activeElement).toBe(pinned)
+    expect(box()).toBeNull()
   })
 
   test('back from an opened page the keys are on its card', async () => {
@@ -634,20 +651,71 @@ describe('the archived pages', () => {
 })
 
 describe('what starts an agent', () => {
-  test('is the start box in a strip at the grid’s foot, and the grid has nothing else under it', async () => {
+  const NEW = ws('wnewaaaaaaaaaaaaaaaa', 'A scoreboard for Friday', { facts: working, updatedAt: NOW })
+  /** Writes in the composer and sends it. */
+  const send = async (words: string, more: KeyboardEventInit = {}) => {
+    await click(host.querySelector('.pl-words') as HTMLElement)
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    await act(async () => {
+      set.call(box(), words)
+      box()!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await key(box()!, 'Enter', more)
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+  }
+
+  test('is the pill, which floats over the grid’s foot, and the grid has nothing else under it', async () => {
     await draw()
     const view = host.querySelector('.gr-view') as HTMLElement
-    expect([...view.children].map((c) => c.className)).toEqual(['gr-scroll', 'gr-start'])
-    expect(view.querySelector('.gr-start .hm-composer')).not.toBeNull()
-    expect(box().getAttribute('aria-label')).toBe('What should the agent do?')
+    expect([...view.children].map((c) => c.className)).toEqual(['gr-scroll', 'pl-dock'])
+    expect(view.querySelector('.pl')!.textContent).toBe('Make something new')
   })
 
-  test('with no pages and no workspaces there are no filters, and the strip is still there', async () => {
+  test('with no pages and no workspaces there are no filters, and the pill is still there', async () => {
     data['workspaces:list'] = []
     data['artifacts:list'] = []
     await draw()
     expect(host.querySelector('.gr-head')).toBeNull()
     expect(cards()).toHaveLength(0)
-    expect(host.querySelector('.gr-start .hm-composer')).not.toBeNull()
+    expect(host.querySelector('.pl')).not.toBeNull()
+  })
+
+  test('after a start the person stays on Pages, and the new card comes up first with the keys on it, and no other card moves', async () => {
+    await draw()
+    const before = names()
+    await send('A scoreboard for Friday')
+    expect(calls('workspaces:start')).toHaveLength(1)
+    expect(went).toEqual([])
+    expect(box()).toBeNull()
+    // The backend lists it a moment later
+    data['workspaces:list'] = [NEW, LISBON, NOTES, PR, RUNS]
+    await draw()
+    expect(names()).toEqual(['A scoreboard for Friday', ...before])
+    expect(document.activeElement).toBe(card('A scoreboard for Friday'))
+  })
+
+  test('a start made while a filter or a search hides it shows everything, so that the new card is there', async () => {
+    query = 'lisbon'
+    await draw()
+    await click(filter('Pinned'))
+    await send('A scoreboard for Friday')
+    expect(queries).toEqual([''])
+    query = ''
+    await draw()
+    expect(filter('All').getAttribute('aria-pressed')).toBe('true')
+    // The backend lists it a moment later, and it goes first among everything
+    data['workspaces:list'] = [NEW, LISBON, NOTES, PR, RUNS]
+    await draw()
+    expect(names()[0]).toBe('A scoreboard for Friday')
+    expect(document.activeElement).toBe(card('A scoreboard for Friday'))
+  })
+
+  test('Ctrl and Enter opens the new page, and so does every start once staying on Pages is switched off', async () => {
+    await draw()
+    await send('A scoreboard for Friday', { ctrlKey: true })
+    expect(went).toEqual(['/w/wnewaaaaaaaaaaaaaaaa'])
+    localStorage.setItem('it.start.stay', 'off')
+    await send('Another')
+    expect(went).toEqual(['/w/wnewaaaaaaaaaaaaaaaa', '/w/wnewaaaaaaaaaaaaaaaa'])
   })
 })
