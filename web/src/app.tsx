@@ -492,7 +492,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const [tour, setTour] = useState(false)
   const closeFinder = useCallback(() => setFinding(false), [])
   const closeTour = useCallback(() => setTour(false), [])
-  // The owner's views are drawn under one bar, whose search finds a page from anywhere. A screen, and a display locked to a page, keep the bar and the finder they had
+  // The owner's views are drawn under one bar, whose search finds a page from anywhere. A screen, and a display locked to a page, have a bar and a finder of their own
   const framing = workspaces && owner && !display?.lockedTo
   // The search's keys work from anywhere on the site but a dialog: under the owner's bar they put
   // the keyboard in its search, from an opened page too, which goes back to the pages for it
