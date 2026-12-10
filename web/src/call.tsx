@@ -68,11 +68,16 @@ export const CALL_HEIGHTS = { most: 12, withinMs: 10_000 } as const
  * is taller, a call that comes above it, the window being made smaller. What the view itself
  * changes, it says in `look`: a change there takes the stillness away before that drawing is
  * painted, and not on the frame after. While it is not still, the view lays a shield of the
- * site's own over it, or has its small page take no press.
+ * site's own over it, or has its small page take no press. The box is whatever element `box`
+ * holds at each look, which may come to be drawn, or be drawn anew, after this began: whichever it
+ * is, its size and its holder's are watched from the moment it is there, and one that is no longer
+ * held is watched no longer.
  */
 export function useStill(box: RefObject<Element | null>, look: unknown, of: (r: DOMRect) => string = whole): boolean {
   const [still, setStill] = useState(false)
   const settling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  /** Watches the element `box` holds now, where it is not the one watched already. */
+  const watch = useRef<() => void>(() => {})
   const unsettle = useCallback(() => {
     setStill(false)
     clearTimeout(settling.current)
@@ -80,12 +85,15 @@ export function useStill(box: RefObject<Element | null>, look: unknown, of: (r: 
   }, [])
   // biome-ignore lint/correctness/useExhaustiveDependencies: begun again each time it is drawn otherwise
   useLayoutEffect(() => unsettle(), [look, unsettle])
+  // Each time the view is drawn, as soon as it is drawn: the element may have come or been replaced
+  useLayoutEffect(() => watch.current())
   useEffect(() => {
     // Nothing yet at the first look, which is the drawing that began the first settling
     let was: string | null = null
     // Looked at before the browser paints a frame, on each frame, and as soon as it has laid out a
     // change of size, and the cover is put on at once, in that same frame
     const look = () => {
+      follow()
       const r = box.current?.getBoundingClientRect()
       const at = r ? of(r) : ''
       if (at === was) return
@@ -93,20 +101,30 @@ export function useStill(box: RefObject<Element | null>, look: unknown, of: (r: 
       was = at
       if (before !== null) flushSync(unsettle)
     }
+    // Its own size, and the size of what holds it, which changes as anything beside it grows
+    const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(look) : null
+    let watched: Element | null = null
+    let holder: Element | null = null
+    const follow = () => {
+      const el = box.current
+      if (!sized || (el === watched && (el?.parentElement ?? null) === holder)) return
+      if (watched) sized.unobserve(watched)
+      if (holder) sized.unobserve(holder)
+      watched = el
+      holder = el?.parentElement ?? null
+      if (watched) sized.observe(watched)
+      if (holder) sized.observe(holder)
+    }
+    watch.current = follow
+    follow()
     let frame = requestAnimationFrame(function looked() {
       look()
       frame = requestAnimationFrame(looked)
     })
-    // Its own size, and the size of what holds it, which changes as anything beside it grows
-    const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(look) : null
-    const el = box.current
-    if (sized && el) {
-      sized.observe(el)
-      if (el.parentElement) sized.observe(el.parentElement)
-    }
     return () => {
       cancelAnimationFrame(frame)
       sized?.disconnect()
+      watch.current = () => {}
       clearTimeout(settling.current)
     }
   }, [box, unsettle, of])

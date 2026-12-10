@@ -85,7 +85,7 @@ export const ConvexProvider = ({ children }) => children
 
 /** The site's code that draws a call, with what each test draws by it. */
 const ENTRY = `
-import { createElement as h, useRef } from 'react'
+import { createElement as h, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { CallWindow } from './calls'
 import { CallCard, useStill } from './call'
@@ -162,11 +162,19 @@ else if (what === 'seat') {
   }
   const allowed = allowedFor('owner')
   const open = new URLSearchParams(location.search).has('open')
+  // Drawn a moment after the workspace, as a workspace draws its seat only once it has one to draw
+  const late = new URLSearchParams(location.search).has('late')
   // Shielded while it settles after any change of its size, as a workspace has it (workspace.tsx)
   function Held(props) {
     const box = useRef(null)
     const still = useStill(box, null)
-    return h(Seat, { ...props, box, settling: !still })
+    const [drawn, setDrawn] = useState(!late)
+    useEffect(() => {
+      if (drawn) return
+      const t = setTimeout(() => setDrawn(true), 300)
+      return () => clearTimeout(t)
+    }, [drawn])
+    return drawn ? h(Seat, { ...props, box, settling: !still }) : null
   }
   root.render(
     h('main', { className: 'ws', style: { position: 'relative', width: '1000px', height: '800px' } },
@@ -616,6 +624,33 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       try {
         await watchCover(page, '.ws-seat', '.ws-seat .ws-shield')
         await grow(page, FRAME.seat, 300)
+        await page.waitForTimeout(1000)
+        const seen = await coverSeen(page)
+        expect(seen.length).toBeGreaterThan(0)
+        expect(seen.filter(([, , on]) => !on)).toEqual([])
+      } finally {
+        await page.close()
+      }
+    },
+    60_000,
+  )
+
+  test.skipIf(!installed(type))(
+    'a seat drawn after its workspace, which grows after the site has looked at it in a frame, is covered in that very frame',
+    async () => {
+      const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
+      try {
+        await page.goto(`${origin}/?draw=seat&late`)
+        await page.waitForFunction(() => document.querySelector('.ws-seat .call-frame[data-shown="true"]') !== null, null, { timeout: 20_000 })
+        await page.waitForFunction(() => document.querySelector('.ws-seat .ws-shield') === null)
+        await watchCover(page, '.ws-seat', '.ws-seat .ws-shield')
+        // Grown by something that runs in the frame after the site's own look at it, as anything may
+        await page.evaluate(() =>
+          requestAnimationFrame(() => {
+            const seat = document.querySelector('.ws-seat') as HTMLElement
+            seat.style.height = `${seat.offsetHeight + 60}px`
+          }),
+        )
         await page.waitForTimeout(1000)
         const seen = await coverSeen(page)
         expect(seen.length).toBeGreaterThan(0)
