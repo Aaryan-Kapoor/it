@@ -469,6 +469,25 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       60_000,
     )
 
+  test.skipIf(!installed(type))(
+    'a press in a frame inside an ordinary page is the person’s, for an action the page sends seven seconds later',
+    async () => {
+      const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
+      try {
+        await page.goto(`${origin}/?draw=page&doc=/nested`)
+        await page.waitForFunction(() => document.getElementById('page-frame')?.dataset.shown === 'true', null, { timeout: 20_000 })
+        await page.waitForTimeout(CALL_STILL_MS + 400)
+        await tell(page, '#page-frame', 'later:7000')
+        await page.frameLocator('#page-frame').frameLocator('#inner').locator('#in').click()
+        await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+        expect(await marked(page)).toEqual([true])
+      } finally {
+        await page.close()
+      }
+    },
+    60_000,
+  )
+
   for (const place of ['window', 'card', 'seat', 'page'] as const)
     test.skipIf(!installed(type))(
       `a press on a small page ${PLACE[place]} a moment after a press on the site's own is the person's answer where the browser says whose the press was`,

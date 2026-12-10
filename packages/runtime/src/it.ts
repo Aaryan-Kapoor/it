@@ -293,6 +293,10 @@ if (STAMPS) {
     if (e.isTrusted) touched()
   }
   for (const kind of ['pointerdown', 'pointerup', 'keydown', 'touchend']) addEventListener(kind, acted, true)
+  const activation = (navigator as { userActivation?: { isActive: boolean } }).userActivation
+  setInterval(() => {
+    if (activation?.isActive) touched()
+  }, 500)
 }
 
 // The site ends what a document asked of the microphone or the camera at the first load of the
