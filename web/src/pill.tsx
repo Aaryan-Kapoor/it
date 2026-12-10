@@ -8,7 +8,7 @@
 // as long as it is open, so that closing the composer, or leaving Pages and coming back, loses
 // nothing. Files dropped anywhere on Pages are attached, and open the composer.
 import { TAKES } from '@it/protocol'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useAttach, useDraft } from './attach'
 import { Composer } from './composer'
 import { useChoices } from './composer-choices'
@@ -82,14 +82,21 @@ export function Pill({
     showKept = id
     setShown(id)
   }
+  /** Whether the pill is to have the keys once it is drawn at rest again. */
+  const keysBack = useRef(false)
   const close = (keys = true) => {
+    keysBack.current = keys
     setHolds('rest')
     setBig(false)
     setOpened(null)
     c.quiet()
-    // The keys go back to the pill, which is where the composer was
-    if (keys) requestAnimationFrame(() => words.current?.focus({ preventScroll: true }))
   }
+  // The keys go back to the pill, which is where the composer was, as soon as it is drawn: before the next key is pressed
+  useLayoutEffect(() => {
+    if (holds !== 'rest' || !keysBack.current) return
+    keysBack.current = false
+    words.current?.focus({ preventScroll: true })
+  }, [holds])
 
   // Asked for from elsewhere on Pages: a letter typed there lands in the words, and words handed over are added to the draft
   useEffect(() => {
