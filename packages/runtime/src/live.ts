@@ -549,10 +549,19 @@ export function putBack(doc: Document, carry: unknown): void {
     const el = field(name) as HTMLInputElement | null
     if (!el || secret(el)) continue
     if (kind === 'checked' && el.localName === 'input' && (el.type === 'checkbox' || el.type === 'radio')) {
-      const [was, set] = [el.checked, value === true]
-      el.checked = set
+      // A radio that is checked unchecks the others of its group, and each of them is taken back to how it was
+      const group =
+        el.type === 'radio' && el.name
+          ? Array.from(doc.querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
+              (r) => r.name === el.name && r.form === el.form && r.getRootNode() === el.getRootNode(),
+            )
+          : [el]
+      const was = group.map((r) => r.checked)
+      el.checked = value === true
+      const set = group.map((r) => r.checked)
       undo.push(() => {
-        if (el.checked === set) el.checked = was
+        if (!group.every((r, i) => r.checked === set[i])) return
+        for (const [i, r] of group.entries()) r.checked = was[i] === true
       })
     } else if (kind === 'selected' && el.localName === 'select' && Array.isArray(value)) {
       const options = Array.from((el as unknown as HTMLSelectElement).options)

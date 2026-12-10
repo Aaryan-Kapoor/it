@@ -631,6 +631,19 @@ describe('what a document carries to the one that takes its place', () => {
     expect($<HTMLSelectElement>(next, '#s').value).toBe('a')
     expect($<HTMLDetailsElement>(next, '#d').open).toBe(false)
     expect(next.activeElement).not.toBe($(next, 'textarea'))
+    // A choice of one among several: the one the new version chose is chosen again when the person goes back to what the old one chose
+    const radios = (chosen: string) =>
+      page(['a', 'b', 'c'].map((v) => `<input type="radio" name="size" id="${v}" value="${v}"${v === chosen ? ' checked' : ''}>`).join(''))
+    const was = used(radios('a'))
+    $<HTMLInputElement>(was, '#b').checked = true
+    const picked = JSON.parse(JSON.stringify(carried(was)))
+    $<HTMLInputElement>(was, '#a').checked = true
+    const back = JSON.parse(JSON.stringify(carried(was)))
+    const now = used(radios('c'))
+    putBack(now, picked)
+    expect(['a', 'b', 'c'].map((v) => $<HTMLInputElement>(now, `#${v}`).checked)).toEqual([false, true, false])
+    putBack(now, back)
+    expect(['a', 'b', 'c'].map((v) => $<HTMLInputElement>(now, `#${v}`).checked)).toEqual([false, false, true])
     // What the page's own script has set in a field since is not taken out with what was put back
     const scripted = used()
     putBack(scripted, first)
