@@ -478,6 +478,27 @@ describe('a call for a page', () => {
     expect((await f.owner.query(api.artifacts.get, { slug: 'bills' }))!.call).toBeNull()
   })
 
+  test('that was declared with a small page which has not arrived is opened only for the conversation that has the page then, on the same machine as on another', async () => {
+    const f = await fixture()
+    const begun = await f.laptop.action(api.attention.call, { slug: 'bills', sentence: SENTENCE, html: HTML })
+    // Whatever gives the page to another conversation of the same machine meanwhile, and ends no call itself
+    await f.t.run((ctx) => ctx.db.patch(f.ids.bills, { session: { harness: 'codex', id: 'thread-11' } }))
+    expect(await code(f.laptop.action(api.attention.finish, { call: begun.call }))).toBe('not_found')
+    expect(await f.calls()).toEqual([])
+    expect(await f.owner.query(api.attention.open, {})).toEqual([])
+    expect((await f.owner.query(api.artifacts.get, { slug: 'bills' }))!.call).toBeNull()
+    // Its bytes go, now and again later, since a grant to upload them may still be good
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    const prefix = `u/${f.ids.user}/${f.ids.bills}/c${begun.call}/`
+    expect(content.calls.filter((c) => c.op === 'delete' && c.body.prefix === prefix).length).toBeGreaterThanOrEqual(2)
+    // A call made for the conversation that has the page now opens as any does
+    expect(await f.framed({ slug: 'bills' })).toMatchObject({ open: true })
+    // And a workspace's own call, whose own record goes wherever the workspace's conversation carries on, opens there
+    const own = await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE, html: HTML })
+    await f.laptop.mutation(api.artifacts.carryOn, { from: f.conversation, to: { harness: 'claude-code', id: 'thread-3b' } })
+    expect(await f.laptop.action(api.attention.finish, { call: own.call })).toMatchObject({ open: true })
+  })
+
   test('is not shown on a display locked to another page', async () => {
     const f = await fixture()
     const call = await f.framed({ slug: 'bills' })

@@ -790,6 +790,11 @@ export default defineSchema({
     open: v.boolean(),
     /** The machine whose agent made it. */
     machineId: v.id('machines'),
+    /**
+     * The conversation that had its page when it was made, where the page is no workspace's own
+     * record: one whose small page arrives after another conversation has the page is never opened.
+     */
+    session: v.optional(session),
     /** The notification that told of it, which is put away when the call goes. */
     notificationId: v.optional(v.id('notifications')),
     createdAt: v.number(),

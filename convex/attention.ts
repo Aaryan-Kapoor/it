@@ -179,6 +179,7 @@ export const _call = internalMutation({
       ...(html ? { html } : {}),
       open: false,
       machineId: machine._id,
+      ...(page.workspace === undefined && page.session ? { session: page.session } : {}),
       createdAt: Date.now(),
     })
     const where = ws ? { workspace: ws.key } : { id: page.slug }
@@ -245,24 +246,41 @@ export const _toFinish = internalQuery({
   },
 })
 
-/** The content service holds the small page of a call whole: the call is open. */
+/**
+ * Whether the page of a call is still had by whoever made the call: the same machine, and for a
+ * page, the same conversation, whatever moved it to another meanwhile. A workspace's own record
+ * goes wherever the workspace's conversation carries on, and its call with it.
+ */
+const stillHas = (page: Doc<'artifacts'>, c: Doc<'calls'>): boolean =>
+  page.machineId === c.machineId && (page.workspace !== undefined || (page.session?.harness === c.session?.harness && page.session?.id === c.session?.id))
+
+/**
+ * The content service holds the small page of a call whole: the call is open. A call whose page
+ * another conversation has by now, on this machine or another, is ended instead, and never
+ * opened: its answer would reach a conversation that did not make it. Answers which it was.
+ */
 export const _open = internalMutation({
   args: { call: v.string() },
   handler: async (ctx, { call: key }) => {
     const { user, machine } = await requireMachine(ctx)
     const c = await byKey(ctx, user._id, key)
     if (!c || c.machineId !== machine._id) fail('not_found', 'No such call.')
-    if (c.open) return { replaced: false }
+    if (c.open) return { replaced: false, handed: false }
     const page = (await ctx.db.get(c.artifactId)) ?? fail('not_found', 'No such call.')
+    if (!stillHas(page, c)) {
+      await endCall(ctx, c, 'handed')
+      return { replaced: false, handed: true }
+    }
     const ws = page.workspace !== undefined ? await ctx.db.get(page.workspace) : null
-    return { replaced: await makeOpen(ctx, c, page, ws) }
+    return { replaced: await makeOpen(ctx, c, page, ws), handed: false }
   },
 })
 
 /**
  * The machine says it has uploaded the small page of a call. The content service reads it back,
- * and where it is there whole the call is open, in place of the one that was open for its page.
- * Said again of a call that is open, it changes nothing.
+ * and where it is there whole the call is open, in place of the one that was open for its page,
+ * unless the page is another conversation's by now. Said again of a call that is open, it changes
+ * nothing.
  */
 export const finish = action({
   args: { call: v.string() },
@@ -277,7 +295,9 @@ export const finish = action({
       throw new ConvexError({ code: 'unavailable', message: 'The small page of the call could not be checked just now. Call again in a moment.' })
     }
     if (!found.ok) throw new ConvexError({ code: 'conflict', message: 'The small page of that call has not arrived whole. Call again.' })
-    const { replaced } = await overClashes(() => ctx.runMutation(internal.attention._open, { call: key }))
+    const { replaced, handed } = await overClashes(() => ctx.runMutation(internal.attention._open, { call: key }))
+    // Ended for being another conversation's page by now, as a hand-over ends a call: there is no such call any more
+    if (handed) throw new ConvexError({ code: 'not_found', message: 'No such call: its page is another conversation’s now.' })
     return { call: key, open: true, replaced }
   },
 })
