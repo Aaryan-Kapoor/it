@@ -1841,7 +1841,7 @@ async function uninstall(a: Args) {
           // The file of rules It wrote for Codex went with the add-on. A rule the person wrote, or a
           // file of It's they changed, is theirs, and is not taken out. It is said to be there, since
           // it lets whatever is named `it` out of Codex's sandbox from now on.
-          if (codexRuleLetsItOut())
+          if (codexRuleLetsItOut() === true)
             say(
               `Codex: a rule that lets \`it\` run outside Codex’s sandbox is still in Codex’s rules folder, in a file It did not write or that was changed after It wrote it (\`${CODEX_RULE_FILE}\` is where It keeps its own). Delete the rule now that It is gone.`,
             )
