@@ -660,6 +660,50 @@ function keptToldOf(tab) {
   tab.on('websocket', onConnection)
   return { has: (name) => answered.has(name), stop: () => tab.off('websocket', onConnection) }
 }
+/**
+ * Listens to a tab's live connection from now on, and tells how many deadlines for sending a click
+ * again the tab has been given: asked for, answered, and the answer in hand, which the tab has
+ * once the backend has told it of everything up to the moment of that answer. Begun before the
+ * tab is taken to the site.
+ */
+function deadlinesGiven(tab) {
+  const read = (text) => {
+    try {
+      return JSON.parse(String(text))
+    } catch {
+      return undefined
+    }
+  }
+  const at = (ts) => Buffer.from(String(ts), 'base64').readBigUInt64LE(0)
+  let given = 0
+  const onConnection = (connection) => {
+    if (!new URL(connection.url()).pathname.endsWith('/sync')) return
+    const asked = new Set()
+    const answered = []
+    const parts = []
+    let reached = -1n
+    const settle = () => {
+      for (let i = answered.length - 1; i >= 0; i--) if (answered[i] <= reached) given += answered.splice(i, 1).length
+    }
+    connection.on('framesent', ({ payload }) => {
+      const said = read(payload)
+      if (said?.type === 'Mutation' && /replayGrant$/.test(String(said.udfPath))) asked.add(said.requestId)
+    })
+    connection.on('framereceived', ({ payload }) => {
+      let said = read(payload)
+      if (said?.type === 'TransitionChunk') {
+        parts.push(said.chunk)
+        if (said.partNumber !== said.totalParts - 1) return
+        said = read(parts.splice(0).join(''))
+      }
+      if (said?.type === 'MutationResponse' && asked.delete(said.requestId) && said.success) answered.push(at(said.ts))
+      if (said?.type === 'Transition') reached = at(said.endVersion.ts)
+      settle()
+    })
+  }
+  tab.on('websocket', onConnection)
+  return { count: () => given, stop: () => tab.off('websocket', onConnection) }
+}
 /** Keeps every address a tab is taken to from now on, in the order it went there, by its path on the site. */
 function addressesOf(tab) {
   const went = []
@@ -2422,6 +2466,7 @@ try {
   // as one the page sent by itself, and does not leave it in the browser until the site is next
   // opened there. The tab is in a browser of its own, which has no other tab to send it
   const closing = began(await launch())
+  const givenThere = deadlinesGiven(closing.page)
   await pairAsOwner(closing.page)
   await closing.page.goto(`${APP}/p/${slug}`)
   await pageIn(closing.page, { id: slug })
@@ -2430,16 +2475,18 @@ try {
   const siteClickedAt = Date.now()
   await closing.page.frameLocator('.mount iframe').locator('#approve').click()
   // Kept in the browser, still marked as the page's own because it is still being judged, and
-  // given the deadline it is to be sent under: then the tab is closed, inside the hold, which
-  // ends five seconds after the click on the site
-  const keptToGo = () =>
-    closing.page.evaluate(() =>
+  // the deadline it is to be sent under given to the tab, which holds it until the click goes:
+  // then the tab is closed, inside the hold, which ends five seconds after the click on the site
+  const keptToGo = async () =>
+    givenThere.count() > 0 &&
+    (await closing.page.evaluate(() =>
       Object.keys(localStorage)
         .filter((name) => name.startsWith('it.outbox.'))
         .map((name) => JSON.parse(localStorage.getItem(name)))
-        .some((kept) => kept.envelope?.attended === false && typeof kept.replayUntil === 'number'),
-    )
+        .some((kept) => kept.envelope?.attended === false),
+    ))
   const heldThere = Boolean(await until(keptToGo, 3500, 50)) && Date.now() - siteClickedAt < 4500
+  givenThere.stop()
   const closedAt = Date.now()
   await closing.page.close()
   const sentAsItClosed = await until(
