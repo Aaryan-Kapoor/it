@@ -798,11 +798,14 @@ const HELD_SAID_MS = 30 * 60_000
  * another. Its connector stops by itself once that It no longer knows the machine, which was
  * revoked on the site or went when everything was erased, and nothing is left for the service
  * to run: no site is served there, and the machine is enrolled anew only by leaving with `it
- * logout` and joining again, which sets a service up of its own. So the service ends with its
- * connector, and ends well, which every system that keeps it running takes for a service that
- * was stopped on purpose, and does not start again until the machine next starts or the person
- * next signs in (`../service`). Ended as a failure, it would be started again every few
- * seconds, to find the same each time, for as long as the machine was on.
+ * logout` and joining again, which sets a service up of its own. The connector says that this
+ * is why it stopped only on that It's own word for it, and only once every run it had started
+ * is ended (`runConnector`): a connector that stopped by itself for anything else leaves the
+ * service waiting as it is. So the service ends with its connector, and ends well, which
+ * every system that keeps it running takes for a service that was stopped on purpose, and does
+ * not start again until the machine next starts or the person next signs in (`../service`).
+ * Ended as a failure, it would be started again every few seconds, to find the same each time,
+ * for as long as the machine was on.
  */
 export async function connector(
   say: (line: string) => void,
