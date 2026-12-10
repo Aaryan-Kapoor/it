@@ -34,11 +34,11 @@
  * line, which wins over the settings: full access in a person's own settings is not carried into
  * it. So whether `it` reaches It there is asked apart, of the mode (`codexReopenedLetsItOut`).
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { WAKE_MODES } from '@it/protocol'
-import { codexRulesIn, decided, type PrefixRule } from './codex-rules'
+import { CODEX_RULES_MOST, codexRulesIn, decided, type PrefixRule } from './codex-rules'
 
 /** The rule that lets `it`, and nothing else, run outside Codex's sandbox: one line of a file in Codex's `rules` folder. */
 export const CODEX_RULE = 'prefix_rule(pattern=["it"], decision="allow")'
@@ -154,17 +154,30 @@ function codexRules(home: string): PrefixRule[] | CodexRulesUnknown {
   }
   const all: PrefixRule[] = []
   for (const file of names.filter((name) => name.endsWith('.rules')).sort()) {
-    let text: string
-    try {
-      text = readFileSync(path.join(dir, file), 'utf8')
-    } catch {
-      return { unknown: 'unread', file }
-    }
-    const rules = codexRulesIn(text)
-    if (!rules) return { unknown: 'unfollowed', file }
+    const rules = rulesOf(path.join(dir, file))
+    if (rules === null) continue
+    if (!Array.isArray(rules)) return { unknown: rules, file }
     all.push(...rules)
   }
   return all
+}
+
+/**
+ * The rules of one file, null where it is not there, or why It cannot tell them. Only a file is
+ * read, and only one small enough for the reader to follow, so that nothing in the folder can keep
+ * setup waiting: a larger one is one It does not follow.
+ */
+function rulesOf(file: string): PrefixRule[] | CodexRulesUnknown['unknown'] | null {
+  let text: string
+  try {
+    const found = statSync(file)
+    if (!found.isFile()) return 'unread'
+    if (found.size > CODEX_RULES_MOST) return 'unfollowed'
+    text = readFileSync(file, 'utf8')
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unread'
+  }
+  return codexRulesIn(text) ?? 'unfollowed'
 }
 
 /**
@@ -430,15 +443,11 @@ export function codexShutSaid(
  * be read or followed, that is what is said, since It cannot tell.
  */
 export function codexRulesWarning(home = codexHome()): string | null {
-  let text: string
-  try {
-    text = readFileSync(path.join(home, ...CODEX_RULES_REL.split('/')), 'utf8')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return null
+  const rules = rulesOf(path.join(home, ...CODEX_RULES_REL.split('/')))
+  if (rules === null) return null
+  if (rules === 'unread')
     return `Codex: It could not read your rules file \`${CODEX_RULE_FILE}\`, so it cannot tell whether \`it save\` asks first. Make sure you can read it, and that it has the \`it save\` prompt rule: ${CODEX_SAVE_RULE}`
-  }
-  const rules = codexRulesIn(text)
-  if (!rules)
+  if (rules === 'unfollowed')
     return `Codex: It cannot follow how your rules file \`${CODEX_RULE_FILE}\` is written, so it cannot tell whether \`it save\` asks first. It follows a rules file made only of \`prefix_rule\` calls whose values are written out. Check that file, and that it has the \`it save\` prompt rule: ${CODEX_SAVE_RULE}`
   const save = decided(rules, ['it', 'save'])
   if (save === 'prompt' || save === 'forbidden') return null

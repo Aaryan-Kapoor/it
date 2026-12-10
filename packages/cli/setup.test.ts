@@ -29,6 +29,7 @@ import { HARNESSES, type Harness } from '@it/protocol'
 import { build } from 'esbuild'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { ADDONS, SKILL } from './src/addons.generated'
+import { CODEX_RULES_MOST } from './src/codex-rules'
 import { CODEX_RULE_FILE, CODEX_RULES, CODEX_RULES_REL, CODEX_SAVE_RULE, CODEX_SHUT_SAID } from './src/codex-settings'
 import { shutIn, VERSION } from './src/lib'
 import { keepOriginal, ORIGINAL_LIMIT, restoreAbsent } from './src/preserve'
@@ -4142,6 +4143,18 @@ describe('whether Codex, as it is set, lets `it` reach It', () => {
       expect(saidUnread).toContain('runs in Read Only,')
       expect(saidUnread).toContain('Make sure you can read it')
       expect(codexRulesWarning(home)).toMatch(/^Codex: It could not read your rules file `[^`]*`, so it cannot tell whether `it save` asks first\./)
+      // A file larger than the reader follows is not read at all, though every line of it is the rule
+      rmSync(path.join(rules, 'it.rules'), { recursive: true })
+      writeFileSync(path.join(rules, 'it.rules'), `${CODEX_RULE}\n`.repeat(Math.ceil(CODEX_RULES_MOST / CODEX_RULE.length)))
+      expect(codexRuleLetsItOut(home)).toEqual({ unknown: 'unfollowed', file: 'it.rules' })
+      expect(codexRulesWarning(home)).toMatch(/^Codex: It cannot follow how your rules file `[^`]*` is written/)
+      // And a pipe of that name, which a reader would wait on for ever, is not read either
+      if (process.platform !== 'win32') {
+        rmSync(path.join(rules, 'it.rules'))
+        expect(spawnSync('mkfifo', [path.join(rules, 'it.rules')]).status).toBe(0)
+        expect(codexRuleLetsItOut(home)).toEqual({ unknown: 'unread', file: 'it.rules' })
+        expect(codexRulesWarning(home)).toMatch(/^Codex: It could not read your rules file/)
+      }
       // A rules folder that cannot be read
       rmSync(rules, { recursive: true })
       writeFileSync(rules, '')
