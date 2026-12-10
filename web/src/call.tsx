@@ -70,9 +70,22 @@ export function answerOf(envelope: { name?: unknown; payload?: unknown }): { nam
 /**
  * The small page of a call, in its frame. `most` is the most height the frame is given, where
  * the place it is shown in has less room than a call may take. `onAnswered` is told once the
- * call's answer has been accepted.
+ * call's answer has been accepted, and `onHeight` how tall the small page says it is, held to
+ * what a call's frame may be, each time it says so.
  */
-export function CallFrame({ call, title, most, onAnswered }: { call: Call; title: string; most?: number; onAnswered?: () => void }) {
+export function CallFrame({
+  call,
+  title,
+  most,
+  onAnswered,
+  onHeight,
+}: {
+  call: Call
+  title: string
+  most?: number
+  onAnswered?: () => void
+  onHeight?: (height: number) => void
+}) {
   const convex = useConvex()
   const frame = useRef<HTMLIFrameElement>(null)
   const [address, setAddress] = useState<string | null>(null)
@@ -84,6 +97,8 @@ export function CallFrame({ call, title, most, onAnswered }: { call: Call; title
   const lapsedAt = useRef(0)
   const answered = useRef(onAnswered)
   answered.current = onAnswered
+  const heard = useRef(onHeight)
+  heard.current = onHeight
   const limit = most ?? CALL_FRAME.maxHeight
 
   // A showing of the call's small page, as a page's is asked for: a mount, and its one ticket
@@ -149,7 +164,10 @@ export function CallFrame({ call, title, most, onAnswered }: { call: Call; title
         } | null
         if (asked?.type === 'it:height') {
           const tall = frameHeight(asked.height)
-          if (tall !== null) setHeight(tall)
+          if (tall !== null) {
+            setHeight(tall)
+            heard.current?.(tall)
+          }
           return
         }
         if (asked?.type === 'it:lapsed') {

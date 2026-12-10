@@ -2972,8 +2972,9 @@ span.card-fallback {
   color: var(--ok);
 }
 .call-frame {
-  border-top: 1px solid var(--line);
+  /* A document's own ground, until the small page draws its own, with the site's line over it */
   background: #fff;
+  box-shadow: 0 -1px 0 var(--line);
   transition: height 0.18s var(--ease-out);
 }
 .call-page {
@@ -3017,6 +3018,10 @@ span.card-fallback {
   overflow-wrap: anywhere;
 }
 .call-away {
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
   width: 26px;
   height: 26px;
   flex: none;

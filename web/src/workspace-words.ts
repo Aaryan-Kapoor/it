@@ -162,7 +162,7 @@ export function toneOf(status: WorkspaceStatus, waitsForYou: boolean): Tone {
 
 /**
  * Whether there is something to stop: a run or a turn going on, or a start that is on its way,
- * whatever the seat's line says. An agent that asked a question may still be working.
+ * whatever the seat's line says. An agent that called for the person may still be working.
  */
 export const stoppable = (status: WorkspaceStatus): boolean => status === 'working' || status === 'starting' || status === 'waiting'
 

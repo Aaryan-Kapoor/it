@@ -301,7 +301,8 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
         <span className="ws-sepv" />
         <Who w={p.w} tone={p.tone} />
         <span className="ws-cap-line" role="status" aria-live="polite">
-          <Line text={line.text} className="ws-cap-main" />
+          {/* A call's sentence is said once: in the head over its small page where it has one, and here where it has none */}
+          <Line text={p.w.call?.framed ? 'Needs you' : line.text} className="ws-cap-main" />
           {line.after && <small> · {line.after}</small>}
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}

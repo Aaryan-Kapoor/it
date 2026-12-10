@@ -275,6 +275,8 @@ describe('a call its agent made, in the seat', () => {
     await seat({ settling: true })
     await settle()
     expect(host.querySelector('.ws-seat--cap .call .call-sentence')!.textContent).toBe(CALL.sentence)
+    // Its sentence is said once, in the head over its small page, and the seat's own line says only that it needs the person
+    expect(host.querySelector('.ws-cap-main')!.textContent).toBe('Needs you')
     expect(shown).toEqual(['call1'])
     const f = frame()!
     expect(f.getAttribute('src')).toBe(`http://${location.hostname}:${Number(location.port || 80) + 1}/open/a-ticket`)
@@ -304,6 +306,10 @@ describe('a call its agent made, in the seat', () => {
     expect(host.querySelector('.call .call-sentence')!.textContent).toBe(CALL.sentence)
     expect(frame()).toBeNull()
     expect(shown).toEqual([])
+    // Closed, the seat's own line says the sentence, since no card does
+    await seat({ w: { ...W, call: plain } })
+    expect(host.querySelector('.ws-cap-main')!.textContent).toBe(CALL.sentence)
+    expect(host.querySelector('.ws-seat--cap .call')).toBeNull()
     const { allowedFor } = await import('./workspace-words')
     await seat({ open: true, allowed: allowedFor('screen') })
     await settle()

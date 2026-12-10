@@ -147,7 +147,8 @@ describe('the frame of a call', () => {
     expect(frameHeight(100_000)).toBe(CALL_FRAME.maxHeight)
     expect(frameHeight(500, 300)).toBe(300)
     for (const no of [0, -40, Number.NaN, Number.POSITIVE_INFINITY, '200', null, undefined, {}]) expect(frameHeight(no)).toBeNull()
-    await framed({ most: 320 })
+    const told: number[] = []
+    await framed({ most: 320, onHeight: (h: number) => void told.push(h) })
     const { port } = await greeted()
     await send(port, { type: 'it:height', height: 180 })
     expect(box().style.height).toBe('180px')
@@ -158,6 +159,8 @@ describe('the frame of a call', () => {
     expect(box().style.height).toBe('320px')
     await send(port, { type: 'it:height', height: 64 })
     expect(box().style.height).toBe('64px')
+    // Whoever draws the frame is told each height the small page said, held to what a call's frame may be and not to this place's room
+    expect(told).toEqual([180, 640, 64])
   })
 
   test('sends what its small page sends as the call’s answer, with the site’s own word for whether anyone was there, and tells the small page what became of it', async () => {
