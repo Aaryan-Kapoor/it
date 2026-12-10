@@ -744,7 +744,7 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   serve: [0, 'serve [--log <file>]'],
   service: [1, 'service install | uninstall | status | logs'],
   skill: [0, 'skill'],
-  tour: [3, "tour [--wait] [show <name> | show next | answer <action-id> [- | '<json>' | --file <path>] | next | clear]"],
+  tour: [3, "tour [--wait | --guide] [show <name> | show next | answer <action-id> [- | '<json>' | --file <path>] | next | clear]"],
   telemetry: [1, 'telemetry [on | off]'],
   upgrade: [0, 'upgrade [--check]'],
   updates: [1, 'updates [on | off]'],
@@ -766,6 +766,33 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   save: [2, 'save <action-id> <file> [--number <n>]'],
   ack: [1, 'ack <action-id> [--failed]'],
 }
+const RUNNING =
+  '`it serve` runs It in this terminal, and `it service install | uninstall | status | logs` registers it to run in the background, takes it away, says how it is, or prints what it wrote down.'
+/**
+ * The commands that do what a person most often types another word for. A word that names no
+ * command, and is one of these, is answered with the command that does it. Nothing here runs
+ * anything.
+ */
+const NEAR: Record<string, string> = {
+  start: RUNNING,
+  stop: RUNNING,
+  restart: RUNNING,
+  run: RUNNING,
+  pair: '`it site` opens the site in a browser on this machine and pairs that browser. Other screens are paired from there.',
+  logs: '`it service logs` prints what the background service last wrote down.',
+  log: '`it service logs` prints what the background service last wrote down.',
+  install: '`it setup` sets It up on this machine and connects your agent apps.',
+  connect: '`it setup` sets It up on this machine and connects your agent apps.',
+  doctor: '`it status` says whether It is running, where its site is, and what is connected.',
+  check: '`it status` says whether It is running, where its site is, and what is connected.',
+  show: '`it open <id>` brings a page up on a display, and `it create` publishes one.',
+  publish: '`it create` publishes a page, and `it open <id>` brings it up on a display.',
+  '-V': '`it version` says which version of It this is.',
+}
+/** The refusal of a word that names no command, with the command that does what it most likely meant where there is one. */
+const noSuchCommand = (cmd: string): Problem =>
+  new Problem(`No such command: ${cmd}`, 'invalid', Object.hasOwn(NEAR, cmd) ? `${NEAR[cmd]} Run \`it help\` for every command.` : 'Run `it help`.')
+
 /**
  * Refuses a word a command has no use for. One left after a switch (`--force false`) would
  * otherwise be dropped in silence and the switch read as given, which for `ack --failed` or
@@ -1285,10 +1312,20 @@ async function tourAnswer(a: Args, counted: (code?: string) => void) {
   })
 }
 
+/** What a person who types `it tour` at a terminal is told, in place of the guide an agent follows. */
+const TOUR_FOR_A_PERSON = [
+  'The tour is given by your agent, on your screen, and takes a couple of minutes. To start it, say this to your agent:',
+  '',
+  '  Give me the It tour.',
+  '',
+  'An agent that wants the guide it follows prints it with `it tour --guide`.',
+]
+
 /**
  * The tour an agent gives of It. With nothing after it, the guide is printed for the agent to
- * follow. `show` publishes one of the tour's pages and brings it up, starting afresh each time,
- * and `clear` removes every page of the tour and nothing else.
+ * follow, and a person at a terminal is told how to ask their agent for the tour. `show`
+ * publishes one of the tour's pages and brings it up, starting afresh each time, and `clear`
+ * removes every page of the tour and nothing else.
  *
  * Which things the person has been shown is kept in the menu's own state, as `seen`, so that
  * the menu marks them when it is shown again, and `show next` is the next of them that has
@@ -1296,10 +1333,14 @@ async function tourAnswer(a: Args, counted: (code?: string) => void) {
  * what comes next is the ending.
  */
 async function tour(a: Args, counted: (code?: string) => void) {
-  const USAGE = "tour [--wait] [show <name> | show next | answer <action-id> [- | '<json>'] | next | clear]"
+  const USAGE = "tour [--wait | --guide] [show <name> | show next | answer <action-id> [- | '<json>'] | next | clear]"
   const what = a._[0]
   if (a.flags.wait === true && what === undefined) return tourWhenAsked(a)
-  if (what === undefined) return written(process.stdout, GUIDE)
+  // A person who types `it tour` at a terminal is told where the tour is given. The guide is for
+  // the agent that gives it, and is printed for anything else, and with --guide wherever it is
+  // run: an agent app It does not know may give its commands a terminal, and would otherwise be
+  // taken for a person
+  if (what === undefined) return a.flags.guide !== true && forPerson(a) ? tell(TOUR_FOR_A_PERSON) : written(process.stdout, GUIDE)
   if (what === 'answer' || what === 'next') return tourAnswer(a, counted)
   if (what === 'clear') {
     const cleared = await call<{ requested: { slug: string; job: string }[]; kept: string[]; seen: number }>('mutation', api.tour.clear, {})
@@ -2272,6 +2313,22 @@ async function setupApps(a: Args, guided: boolean): Promise<HarnessStatus[]> {
   return found
 }
 
+/**
+ * How the end of a setup at a terminal says that no agent app is connected. Where apps It can
+ * connect were found and left unconnected, it names them and says how to connect them. Where
+ * none was found, it names the apps It looks for and says what to do, since an agent can use It
+ * only once it knows of it.
+ */
+function noAppConnected(usable: readonly { id: Harness }[]): string {
+  const other = 'Any other agent can use It with what `it skill` prints.'
+  if (usable.length) {
+    const names = [...new Set(usable.map((h) => KNOWN[h.id].label))]
+    return `No agent app is connected. ${listed(names)} ${names.length > 1 ? 'are' : 'is'} on this machine: \`it setup\` connects ${names.length > 1 ? 'them' : 'it'}. ${other}`
+  }
+  const looked = HARNESSES.filter(supported).map((id) => KNOWN[id].label)
+  return `No agent app is connected, because none that It connects to was found on this machine. It looks for ${listed(looked)}: install one, then run \`it setup\` again to connect it. ${other}`
+}
+
 /** Leads a person through setup, network access and pairing their first screen. */
 async function settingUpLed(a: Args, begunAlready = false) {
   // What the parts say in sentences is kept, and said at the end where the person has to act on it
@@ -2502,16 +2559,12 @@ async function settingUpLed(a: Args, begunAlready = false) {
       flow.line(`  1. Start it, and leave it running:      ${flow.green(`${it} serve`)}`)
       flow.line(`  2. In another terminal, open its site:  ${flow.green(`${it} site`)}`)
       flow.line()
-      flow.line(
-        on.length
-          ? `Then say this to your agent:  ${flow.green('Give me the It tour.')}`
-          : 'No agent app is connected: `it skill` prints what to give any agent, and `it setup` connects one later.',
-      )
+      flow.line(on.length ? `Then say this to your agent:  ${flow.green('Give me the It tour.')}` : noAppConnected(usable))
     } else if (on.length) {
       flow.line(`${flow.bold('It is ready.')} Say this to your agent:`)
       flow.line()
       flow.line(`  ${flow.green('Give me the It tour.')}`)
-    } else flow.line(`${flow.bold('It is ready.')} No agent app is connected: \`it skill\` prints what to give any agent, and \`it setup\` connects one later.`)
+    } else flow.line(`${flow.bold('It is ready.')} ${noAppConnected(usable)}`)
     flow.line()
     // The terminal the install script ran in was open before `it` was on its PATH, and a person
     // who types `it` there next is told that there is no such command. One who was told above
@@ -3707,7 +3760,10 @@ This machine
                                  conversation is named after the agent app that starts it.
   it tour [show <name> | clear]  Print the tour an agent gives of It. With show, bring up one of
                                  its pages, or with show next the next one not yet seen, and
-                                 with clear, remove them all.
+                                 with clear, remove them all. Run by a person at a terminal,
+                                 it says how to ask an agent for the tour instead.
+  it tour --guide                Print the guide an agent follows to give the tour, wherever
+                                 it is run.
   it tour --wait [--timeout <seconds>]
                                  Wait until the person presses "Take the tour" on the site, and
                                  print the tour then. For an agent that has just installed It.
@@ -3786,7 +3842,7 @@ async function main(given: string[]): Promise<void> {
   }
   // A word that names no command is refused before anything is written, the files that count usage among them
   // The table also names a command with its subcommand, as `tour show`, which is no word a command line can name
-  if (!Object.hasOwn(OPTIONS, cmd) || cmd.includes(' ')) throw new Problem(`No such command: ${cmd}`, 'invalid', 'Run `it help`.')
+  if (!Object.hasOwn(OPTIONS, cmd) || cmd.includes(' ')) throw noSuchCommand(cmd)
   noMore(cmd, a)
   if (cmd === 'setup' || cmd === 'login') checkInstallationFolder(home())
   // A rejected command changes no reporting setting either.
@@ -4475,7 +4531,7 @@ async function main(given: string[]): Promise<void> {
       return out({ id, outcome: a.flags.failed ? 'failed' : 'succeeded' })
     }
     default:
-      throw new Problem(`No such command: ${cmd}`, 'invalid', 'Run `it help`.')
+      throw noSuchCommand(cmd)
   }
 }
 

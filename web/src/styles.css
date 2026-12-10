@@ -3654,6 +3654,12 @@ form.row-main {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent);
 }
 
+/* Where no agent app is connected, the dot does not say that all is well */
+.hello-eyebrow--off::before {
+  background: var(--fg-faint);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg-faint) 22%, transparent);
+}
+
 .hello-h {
   font-family: "It Display", var(--font);
   font-size: clamp(40px, 4.7vw, 76px);
@@ -3771,6 +3777,12 @@ form.row-main {
   letter-spacing: -0.01em;
   cursor: pointer;
   transition: transform 0.14s var(--ease-swift);
+}
+/* The same, as a link to another part of the site */
+a.hello-go {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
 }
 .hello-go:hover {
   background: color-mix(in oklab, var(--fg) 88%, var(--bg));
