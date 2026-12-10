@@ -508,6 +508,10 @@ const DROP_AT_ONCE = 100
  * before clicks had one, and is before the stop. A step with no place to go by was scheduled for
  * a stop made before stops had one: it goes by the clock, as it was scheduled to, and takes only
  * the clicks of that time, every click with a place having been written after that stop.
+ *
+ * Either way a step reads only what it drops, by an index: nothing is read and then left where
+ * it is, so no number of clicks that a stop keeps can stand in front of one it takes, and a step
+ * that drops nothing has nothing left to drop.
  */
 async function dropWaiting(
   ctx: MutationCtx,
@@ -519,10 +523,10 @@ async function dropWaiting(
   artifactId?: Id<'artifacts'>,
 ): Promise<{ count: number; more: boolean }> {
   // A step with no place to go by reads the clicks that have none, which are those of its time
-  // and no others, so that no number of later clicks is read on the way to them. They are read
-  // in the order they were recorded, the oldest first, and of what is read those made up to the
-  // stop's moment are dropped: what was made after it was done knowing the agent was stopped
-  const old = (x: Doc<'actions'>) => x.createdAt <= at
+  // and no others, and of those the ones that arrived up to the stop's moment, the oldest first:
+  // what arrived after it was done knowing the agent was stopped, and is kept. Both are told in
+  // the index, so that neither the clicks made since that stop nor any number of later ones are
+  // read on the way to what the step is to drop
   let count = 0
   // How many of them still counted as waiting for the person: all but those of a page that has
   // been deleted meanwhile, which gave back everything that was waiting on it when it went
@@ -540,7 +544,7 @@ async function dropWaiting(
         break
       }
       // Written after the stop: the person did that knowing the agent was stopped, and it is kept
-      const read = await ctx.db
+      const batch = await ctx.db
         .query('actions')
         .withIndex('by_user_route_sequence', (q) => {
           const waiting = q
@@ -550,11 +554,10 @@ async function dropWaiting(
             .eq('sessionId', of.id)
             .eq('machineId', addressed)
             .eq('parkedBy', aside)
-          return sequence === undefined ? waiting.eq('sequence', undefined) : waiting.lt('sequence', sequence)
+          return sequence === undefined ? waiting.eq('sequence', undefined).lte('createdAt', at) : waiting.lt('sequence', sequence)
         })
         .take(room)
-      const batch = sequence === undefined ? read.filter(old) : read
-      if (read.length === room) more = true
+      if (batch.length === room) more = true
       for (const x of batch) {
         await ctx.db.patch(x._id, {
           delivery: 'handed_off',
@@ -585,15 +588,14 @@ async function dropWaiting(
         more = true
         break
       }
-      const read = await ctx.db
+      const batch = await ctx.db
         .query('actions')
         .withIndex('by_artifact_delivery_sequence', (q) => {
           const waiting = q.eq('artifactId', artifactId).eq('delivery', delivery)
-          return sequence === undefined ? waiting.eq('sequence', undefined) : waiting.lt('sequence', sequence)
+          return sequence === undefined ? waiting.eq('sequence', undefined).lte('createdAt', at) : waiting.lt('sequence', sequence)
         })
         .take(room)
-      const batch = sequence === undefined ? read.filter(old) : read
-      if (read.length === room) more = true
+      if (batch.length === room) more = true
       for (const x of batch) {
         await ctx.db.patch(x._id, {
           delivery: 'handed_off',

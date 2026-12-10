@@ -159,7 +159,50 @@ async function setup() {
       else await ctx.db.insert('tallies', { userId: user, waiting: 1, stagingCount: 0, stagingBytes: 0 })
       return id
     })
-  return { t, user, machineId, page, pageOf, browser, machine, click, run, stop, stopOf, row, stoppedOf, offered, everyWay, settle, setClock, legacyClick }
+  /** A stop as It before stops had a place in the order kept it: its time alone, with the machine and with each page of the conversation. */
+  const legacyStop = (at: number, pages = [page], of = SESSION) =>
+    t.run(async (ctx) => {
+      await ctx.db.patch(machineId, { stops: [{ harness: of.harness, sessionId: of.id, at }] })
+      for (const p of pages) await ctx.db.patch(p, { stoppedThrough: at })
+    })
+  /** A step of such a stop that It before this left to run: scheduled with the stop's time and the page, which is all it was given. */
+  const legacyStep = (at: number, on = page, of = SESSION) =>
+    t.run(async (ctx) => {
+      await ctx.scheduler.runAfter(0, internal.artifacts.dropRest, { userId: user, machineId, session: of, at, artifactId: on })
+    })
+  /** How many steps of a stop were scheduled in all, besides the one the stop itself is. */
+  const steps = async () =>
+    (await t.run((ctx) => ctx.db.system.query('_scheduled_functions').collect())).filter((job) => job.name === 'artifacts:dropRest').length
+  /** How many clicks count as waiting: on each of the pages named, and for the person. */
+  const waitingOn = async (...pages: Id<'artifacts'>[]) =>
+    t.run(async (ctx) => [
+      ...(await Promise.all(pages.map(async (p) => (await ctx.db.get(p))!.waiting ?? 0))),
+      (await ctx.db.query('tallies').first())!.waiting,
+    ])
+  return {
+    t,
+    user,
+    machineId,
+    page,
+    pageOf,
+    browser,
+    machine,
+    click,
+    run,
+    stop,
+    stopOf,
+    row,
+    stoppedOf,
+    offered,
+    everyWay,
+    settle,
+    setClock,
+    legacyClick,
+    legacyStop,
+    legacyStep,
+    steps,
+    waitingOn,
+  }
 }
 
 describe('the order of clicks and stops, which the clock does not decide', () => {
@@ -291,6 +334,54 @@ describe('the order of clicks and stops, which the clock does not decide', () =>
     expect(await offered(OTHER)).toEqual(everyWay([after]))
     expect(await machine.mutation(api.delivery.claim, { ids: [...before, after], for: OTHER })).toEqual([after])
   })
+
+  test('a stop with nothing waiting leaves no step to run, and one with exactly as many as a step takes looks once more and ends', async () => {
+    const { click, run, stop, stoppedOf, steps, waitingOn, page, settle } = await setup()
+    await run()
+    await stop()
+    expect(await steps()).toBe(0)
+    // A hundred are what one step takes: the stop's own step drops them all, and the one it leaves to run finds nothing and leaves none
+    const waiting: Id<'actions'>[] = []
+    for (let i = 0; i < 100; i++) waiting.push(await click())
+    await run()
+    await stop()
+    expect((await stoppedOf(waiting)).filter(Boolean)).toHaveLength(100)
+    await settle()
+    expect(await steps()).toBe(1)
+    const after = await click()
+    await settle()
+    expect(await stoppedOf([after])).toEqual([false])
+    expect(await waitingOn(page)).toEqual([1, 1])
+  })
+
+  test('a stop made while the steps of an earlier one are still to run takes what they had not come to, and each thing goes once', async () => {
+    const { click, run, stop, stopOf, row, stoppedOf, steps, waitingOn, page, settle } = await setup()
+    const waiting: Id<'actions'>[] = []
+    for (let i = 0; i < 150; i++) {
+      await vi.advanceTimersByTimeAsync(2000)
+      waiting.push(await click())
+    }
+    await run()
+    await stop()
+    const first = (await stopOf()).sequence!
+    expect((await stoppedOf(waiting)).filter(Boolean)).toHaveLength(100)
+    // The step for the other fifty has not run when the person does three things more, the conversation is reopened, and they stop it again
+    for (let i = 0; i < 3; i++) waiting.push(await click())
+    await run()
+    await stop()
+    const second = (await stopOf()).sequence!
+    expect(second).toBeGreaterThan(first)
+    expect((await stoppedOf(waiting)).filter(Boolean)).toHaveLength(153)
+    const after = await click()
+    await settle()
+    // The earlier stop's step found nothing left for it, and ended
+    expect(await steps()).toBe(1)
+    const by = await Promise.all(waiting.map(async (id) => (await row(id)).stoppedSequence))
+    expect(by.filter((n) => n === first)).toHaveLength(100)
+    expect(by.filter((n) => n === second)).toHaveLength(53)
+    expect(await stoppedOf([after])).toEqual([false])
+    expect(await waitingOn(page)).toEqual([1, 1])
+  })
 })
 
 describe('clicks and stops kept before they had a place in the order', () => {
@@ -340,5 +431,116 @@ describe('clicks and stops kept before they had a place in the order', () => {
     expect(await stoppedOf([late, since, after])).toEqual([true, false, false])
     expect(await offered()).toEqual(everyWay([since, after]))
     expect(await machine.mutation(api.delivery.claim, { ids: [since, after], for: SESSION })).toEqual([since, after])
+  })
+
+  test('a step of such a stop that was still to run when It was brought up to date comes to what was made up to the stop, though a hundred clicks made since were recorded before it', async () => {
+    const { machine, page, row, stoppedOf, settle, legacyClick, legacyStop, legacyStep, steps, waitingOn } = await setup()
+    // As It before this left them. A hundred things were done on the page. Then the clock of the
+    // machine It ran on was set back, a hundred and one more were done, and the person stopped
+    // the conversation: the first hundred carry later times than the stop, and are kept. Of the
+    // rest the stop's own step dropped a hundred, and left the last to a step of its own
+    const stopped = Date.now() - 10 * MINUTE
+    const since: Id<'actions'>[] = []
+    for (let i = 0; i < 100; i++) since.push(await legacyClick(page, stopped + MINUTE + i))
+    const left = await legacyClick(page, stopped - MINUTE)
+    await legacyStop(stopped)
+    await legacyStep(stopped)
+    // It is brought up to date, and the step runs as these functions
+    await settle()
+    expect(await row(left)).toMatchObject({ delivery: 'handed_off', route: 'stopped' })
+    expect(await row(left)).not.toHaveProperty('stoppedSequence')
+    expect((await stoppedOf(since)).filter(Boolean)).toEqual([])
+    expect(await waitingOn(page)).toEqual([100, 100])
+    // One step was all it took: it read what it was to drop, and nothing was left for another
+    expect(await steps()).toBe(1)
+    expect(await machine.mutation(api.delivery.claim, { ids: [left, since[0]!], for: SESSION })).toEqual([since[0]])
+  })
+
+  test('the steps of such a stop take all that was made up to it, a hundred at a time, from among any number made since, on each page and however each is addressed, and nothing that has a place', async () => {
+    const { t, machineId, page, pageOf, click, row, stoppedOf, settle, setClock, legacyClick, legacyStop, legacyStep, steps, waitingOn } = await setup()
+    const second = await pageOf('second')
+    const stopped = Date.now() - 10 * MINUTE
+    const on = (i: number) => (i % 2 ? second : page)
+    // What was made since the stop was recorded first, more of it on each page than one step reads, and more again among what was made before
+    const since: Id<'actions'>[] = []
+    const before: Id<'actions'>[] = []
+    for (let i = 0; i < 240; i++) since.push(await legacyClick(on(i), stopped + MINUTE + i))
+    for (let i = 0; i < 260; i++) {
+      before.push(await legacyClick(on(i), stopped - HOUR + i))
+      if (i % 5 === 0) since.push(await legacyClick(on(i), stopped + 2 * MINUTE + i))
+    }
+    await t.run(async (ctx) => {
+      // Some of each are addressed to nobody, as they are while their page changes hands: only their page finds those
+      for (const id of [...before.slice(0, 8), ...since.slice(0, 4)]) await ctx.db.patch(id, { machineId: undefined })
+      // One the machine has in hand, and one it set aside
+      await ctx.db.patch(before[20]!, { delivery: 'leased', leaseMachineId: machineId, leaseExpiresAt: Date.now() + MINUTE })
+      await ctx.db.patch(before[21]!, { machineId: undefined, parkedBy: machineId })
+    })
+    await legacyStop(stopped, [page, second])
+    // It is brought up to date. The clock is set back past the stop, and what the person does
+    // now has a place in the order and an earlier time than the stop
+    setClock(-HOUR)
+    const placed = [await click(page), await click(second)]
+    for (const id of placed) expect((await row(id)).createdAt).toBeLessThan(stopped)
+    // The steps that were left to run, one for each page, as the stop scheduled them
+    await legacyStep(stopped, page)
+    await legacyStep(stopped, second)
+    await settle()
+    expect((await stoppedOf(before)).filter(Boolean)).toHaveLength(260)
+    for (const id of before) expect(await row(id)).not.toHaveProperty('stoppedSequence')
+    expect((await stoppedOf([...since, ...placed])).filter(Boolean)).toEqual([])
+    // What is left counts as waiting, and nothing else does: 292 made since and the two with a place, half on each page
+    expect(since).toHaveLength(292)
+    expect(await waitingOn(page, second)).toEqual([147, 147, 294])
+    // More steps than the two that were left: each took a hundred at most and left the rest to the next
+    expect(await steps()).toBeGreaterThan(3)
+  })
+
+  test('such a step that finds exactly as many as a step takes looks once more and ends, and one that finds nothing ends at once', async () => {
+    const { page, stoppedOf, settle, legacyClick, legacyStop, legacyStep, steps, waitingOn } = await setup()
+    const stopped = Date.now() - 10 * MINUTE
+    const since: Id<'actions'>[] = []
+    const before: Id<'actions'>[] = []
+    for (let i = 0; i < 100; i++) {
+      since.push(await legacyClick(page, stopped + MINUTE + i))
+      before.push(await legacyClick(page, stopped - MINUTE - i))
+    }
+    await legacyStop(stopped)
+    await legacyStep(stopped)
+    await settle()
+    expect((await stoppedOf(before)).filter(Boolean)).toHaveLength(100)
+    expect((await stoppedOf(since)).filter(Boolean)).toEqual([])
+    expect(await steps()).toBe(2)
+    // Another step of the same stop, with nothing left that was made up to it and a hundred made since: it takes nothing and leaves no step
+    await legacyStep(stopped)
+    await settle()
+    expect(await steps()).toBe(3)
+    expect((await stoppedOf(since)).filter(Boolean)).toEqual([])
+    expect(await waitingOn(page)).toEqual([100, 100])
+  })
+
+  test('a stop made while a step of such a stop is still to run takes what that step had not come to and what its stop had kept, and each thing goes once', async () => {
+    const { page, click, run, stop, stopOf, row, stoppedOf, settle, legacyClick, legacyStop, legacyStep, waitingOn } = await setup()
+    const stopped = Date.now() - 10 * MINUTE
+    const since: Id<'actions'>[] = []
+    const before: Id<'actions'>[] = []
+    for (let i = 0; i < 100; i++) since.push(await legacyClick(page, stopped + MINUTE + i))
+    for (let i = 0; i < 150; i++) before.push(await legacyClick(page, stopped - MINUTE - i))
+    await legacyStop(stopped)
+    await legacyStep(stopped)
+    // It is brought up to date before that step runs. The person does something on the page, the
+    // conversation is reopened for it, and they stop it: everything there by then was there
+    // before this stop, also what the earlier one had kept
+    const again = await click()
+    await run()
+    await stop()
+    const placed = (await stopOf()).sequence!
+    const after = await click()
+    await settle()
+    expect((await stoppedOf([...before, ...since, again])).filter(Boolean)).toHaveLength(251)
+    // What the earlier stop kept went with this one, and so did what was done after it was brought up to date
+    for (const id of [...since, again]) expect(await row(id)).toMatchObject({ stoppedSequence: placed })
+    expect(await stoppedOf([after])).toEqual([false])
+    expect(await waitingOn(page)).toEqual([1, 1])
   })
 })

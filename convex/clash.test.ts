@@ -343,10 +343,13 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
    * says it orders a missing field below every number. The stand-in backend the other tests run
    * on orders it so, and this asks the program itself. A step of a stop that has no place reads
    * by the clock, and is to leave alone what has a place, which it tells by the field being
-   * absent. Such records are written as a backup would bring them back, by the backend
-   * program's own way of adding records, since no function of It's writes one any more.
+   * absent: of the records without the field it reads those of up to a time, which is a range
+   * of the index after a field that is not there, and is to come to them past any number of
+   * later ones recorded before them. Such records are written as a backup would bring them
+   * back, by the backend program's own way of adding records, since no function of It's
+   * writes one any more.
    */
-  test('a step of a stop that has a place drops the clicks that have none, and a step of a stop that has none leaves alone the clicks that have one', async () => {
+  test('a step of a stop that has a place drops the clicks that have none, and a step of a stop that has none leaves alone the clicks that have one and comes to its own past a hundred made since', async () => {
     const { adminKey } = JSON.parse(readFileSync(path.join(folder, 'it/service.json'), 'utf8')) as { adminKey: string }
     const { api } = backendAt(Number(new URL(origin).port))
     const asAdmin = async (kind: 'query' | 'mutation', name: string, args: Record<string, unknown>) => {
@@ -360,8 +363,20 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
       if (result.status !== 'success') throw new Error(`${name} was refused: ${result.errorMessage}`)
       return result.value
     }
-    const rows = async (table: string) =>
-      ((await asAdmin('query', '_system/cli/tableData', { table, order: 'asc', paginationOpts: { numItems: 100, cursor: null } })) as { page: any[] }).page
+    /** Every record of a table, read a hundred at a time. */
+    const rows = async (table: string) => {
+      const all: any[] = []
+      for (let cursor: string | null = null; ; ) {
+        const read = (await asAdmin('query', '_system/cli/tableData', { table, order: 'asc', paginationOpts: { numItems: 100, cursor } })) as {
+          page: any[]
+          isDone: boolean
+          continueCursor: string
+        }
+        all.push(...read.page)
+        if (read.isDone) return all
+        cursor = read.continueCursor
+      }
+    }
     const add = async (table: string, documents: Record<string, unknown>[]) => {
       const said = (await asAdmin('mutation', '_system/frontend/addDocument', { table, documents })) as { success?: boolean } | null
       expect(said?.success ?? true).toBe(true)
@@ -371,7 +386,7 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
     const now = Date.now()
     const placed = { harness: 'codex', id: 'thread-stop-with-a-place' }
     const unplaced = { harness: 'codex', id: 'thread-stop-with-none' }
-    await add('artifacts', [{ userId: user._id, slug: 'ordering', title: 'Ordering', lastVersion: 1, bytes: 0, createdAt: now, updatedAt: now, waiting: 6 }])
+    await add('artifacts', [{ userId: user._id, slug: 'ordering', title: 'Ordering', lastVersion: 1, bytes: 0, createdAt: now, updatedAt: now, waiting: 107 }])
     const page = (await rows('artifacts')).find((a) => a.slug === 'ordering')
     const click = (clientActionId: string, sessionId: string, more: Record<string, unknown> = {}) => ({
       userId: user._id,
@@ -388,6 +403,11 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
       sessionId,
       ...more,
     })
+    // Recorded first, and made after the stop that has no place: as many as one step reads, which it is to keep and to read past
+    await add(
+      'actions',
+      Array.from({ length: 100 }, (_, n) => click(`ordering-old-since-${n}`, unplaced.id, { createdAt: now + 60_000 + n })),
+    )
     await add('actions', [
       click('ordering-none', placed.id),
       click('ordering-before', placed.id, { sequence: 5 }),
@@ -395,13 +415,15 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
       click('ordering-old-none', unplaced.id),
       click('ordering-old-placed', unplaced.id, { sequence: 7 }),
       click('ordering-old-later', unplaced.id, { createdAt: now + 60_000 }),
+      // Addressed to nobody, as a click is while its page changes hands: only its page finds it
+      click('ordering-old-loose', unplaced.id, { machineId: undefined }),
     ])
     // A step of a stop that has its place, 10, in the order: what has no place came before it
     await asAdmin('mutation', 'artifacts:dropRest', { userId: user._id, machineId: machine._id, session: placed, at: 0, sequence: 10 })
-    // A step of a stop from before stops had a place, made at this moment by the clock
-    await asAdmin('mutation', 'artifacts:dropRest', { userId: user._id, machineId: machine._id, session: unplaced, at: now })
+    // A step of a stop from before stops had a place, made at this moment by the clock and asked from the page
+    await asAdmin('mutation', 'artifacts:dropRest', { userId: user._id, machineId: machine._id, session: unplaced, at: now, artifactId: page._id })
     const after = new Map((await rows('actions')).filter((x) => x.clientActionId.startsWith('ordering-')).map((x) => [x.clientActionId, x]))
-    expect([...after.keys()]).toHaveLength(6)
+    expect([...after.keys()]).toHaveLength(107)
     expect(after.get('ordering-none')).toMatchObject({ delivery: 'handed_off', route: 'stopped', stoppedSequence: 10 })
     expect(after.get('ordering-before')).toMatchObject({ delivery: 'handed_off', route: 'stopped', stoppedSequence: 10 })
     expect(after.get('ordering-after')).toMatchObject({ delivery: 'pending' })
@@ -409,5 +431,7 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
     expect(after.get('ordering-old-none')).not.toHaveProperty('stoppedSequence')
     expect(after.get('ordering-old-placed')).toMatchObject({ delivery: 'pending' })
     expect(after.get('ordering-old-later')).toMatchObject({ delivery: 'pending' })
+    expect(after.get('ordering-old-loose')).toMatchObject({ delivery: 'handed_off', route: 'stopped' })
+    expect([...after.values()].filter((x) => x.clientActionId.startsWith('ordering-old-since-') && x.delivery === 'pending')).toHaveLength(100)
   })
 })

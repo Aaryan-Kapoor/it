@@ -586,9 +586,11 @@ export default defineSchema({
     // before they were numbered first, then by number
     .index('by_artifact_seq', ['artifactId', 'delivery', 'seq'])
     // A page's clicks in the order they were written, those from before they had a place first:
-    // what was done last on a page is told by this, and what a stop is to drop of it
+    // what was done last on a page is told by this, and what a stop is to drop of it. Those
+    // that wait are kept by when they arrived as well, after their place: of the ones with no
+    // place, a step of a stop that has none reads those that arrived up to its moment, and no others
     .index('by_artifact_sequence', ['artifactId', 'sequence'])
-    .index('by_artifact_delivery_sequence', ['artifactId', 'delivery', 'sequence'])
+    .index('by_artifact_delivery_sequence', ['artifactId', 'delivery', 'sequence', 'createdAt'])
     .index('by_route', ['machineId', 'delivery', 'harness', 'sessionId', 'createdAt'])
     // By when each click was made: a harness's queue and a closed conversation are offered
     // clicks by these, so that what was made before Auto-wake's cutoff, or before a stop, is
@@ -605,8 +607,9 @@ export default defineSchema({
     // One person's clicks for one conversation by whose they are to deliver, oldest first: with
     // no machine and not set aside, they are the ones any of the person's machines may take
     .index('by_user_route', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'createdAt'])
-    // The same in the order they were written, which is the order a stop drops them by
-    .index('by_user_route_sequence', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'sequence'])
+    // The same in the order they were written, which is the order a stop drops them by, and
+    // those with no place in it by when they arrived, which is what a stop that has none drops by
+    .index('by_user_route_sequence', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'sequence', 'createdAt'])
     // The same by when each was made: a conversation held in a thread of T3 Code is asked for
     // only what was made after a moment, and what was made before it is outside what is read
     .index('by_user_route_made', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'madeAt'])
