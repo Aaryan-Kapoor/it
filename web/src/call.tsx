@@ -5,14 +5,18 @@
 // of its own with a ticket of its own, sandboxed, and it reaches the site only over the channel
 // the site hands it. The site believes one thing it says: that it wants to send an action. The
 // site sends that for it as the call's answer, which ends the call, and gives the frame the
-// height the small page says it has, within bounds of the site's own. Nothing else is taken from
-// it: it keeps nothing, opens no device and hosts no player.
+// height the small page says it has, within bounds of the site's own. Where calls are shown one
+// after another, it also takes from the small page that an arrow or Escape was pressed in it and
+// left alone, while the keyboard is in its frame, and does with the key what it does with its
+// own. Nothing else is taken from it: it keeps nothing, opens no device and hosts no player.
 //
 // A call with no small page is its sentence alone, and ends when the person opens its page in a
 // browser of their own (`useSeen`).
 import {
   type AttentionCall,
   CALL_FRAME,
+  CALL_KEYS,
+  type CallKey,
   CHANNEL_VERSION,
   contentPort,
   jsonText,
@@ -76,7 +80,9 @@ export function answerOf(envelope: { name?: unknown; payload?: unknown }): { nam
  * page taller than that scrolls in it. `onAnswered` is told once the call's answer has been
  * accepted, and `onHeight` how tall the small page says it is, held to what a call's frame may
  * be, each time it says so. While `quiet`, the small page is framed and measured and nothing it
- * sends is taken for the call's answer: it is not the one the person is looking at.
+ * sends is taken for the call's answer: it is not the one the person is looking at. `onKey` is
+ * told of an arrow or Escape that was pressed in the small page and that the page did not use,
+ * while the keyboard is in its frame.
  */
 export function CallFrame({
   call,
@@ -86,6 +92,7 @@ export function CallFrame({
   quiet = false,
   onAnswered,
   onHeight,
+  onKey,
 }: {
   call: Call
   title: string
@@ -94,6 +101,7 @@ export function CallFrame({
   quiet?: boolean
   onAnswered?: () => void
   onHeight?: (height: number) => void
+  onKey?: (key: CallKey) => void
 }) {
   const convex = useConvex()
   const frame = useRef<HTMLIFrameElement>(null)
@@ -110,6 +118,8 @@ export function CallFrame({
   heard.current = onHeight
   const hushed = useRef(quiet)
   hushed.current = quiet
+  const keyed = useRef(onKey)
+  keyed.current = onKey
   const limit = most ?? CALL_FRAME.maxHeight
 
   // A showing of the call's small page, as a page's is asked for: a mount, and its one ticket
@@ -171,6 +181,7 @@ export function CallFrame({
           type?: unknown
           requestId?: unknown
           height?: unknown
+          key?: unknown
           envelope?: { clientActionId?: unknown; name?: unknown; payload?: unknown }
         } | null
         if (asked?.type === 'it:height') {
@@ -179,6 +190,11 @@ export function CallFrame({
             setHeight(tall)
             heard.current?.(tall)
           }
+          return
+        }
+        if (asked?.type === 'it:key') {
+          // Believed only while the keyboard is in this frame, where a key can have been pressed in it
+          if (!hushed.current && document.activeElement === frame.current && CALL_KEYS.includes(asked.key as CallKey)) keyed.current?.(asked.key as CallKey)
           return
         }
         if (asked?.type === 'it:lapsed') {

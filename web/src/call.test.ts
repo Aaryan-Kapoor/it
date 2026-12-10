@@ -242,6 +242,44 @@ describe('the frame of a call', () => {
     await arrived(() => asked.filter((a) => a.fn === 'attention:show').length === 2)
     await arrived(() => frame()?.src === `${PAGES}/open/ticket-for-mount-2`)
   })
+
+  test('given one height by the place it is shown in, keeps it whatever its small page says, tells how tall the page is, and scrolls only a page that is taller', async () => {
+    const heights: number[] = []
+    await framed({ room: 300, onHeight: (h: number) => void heights.push(h) })
+    expect(box().style.height).toBe('300px')
+    const { port } = await greeted()
+    await send(port, { type: 'it:height', height: 120 })
+    expect(box().style.height).toBe('300px')
+    expect(frame().getAttribute('scrolling')).toBe('no')
+    await send(port, { type: 'it:height', height: 520 })
+    expect(box().style.height).toBe('300px')
+    expect(frame().getAttribute('scrolling')).toBe('auto')
+    expect(heights).toEqual([120, 520])
+  })
+
+  test('while it is framed out of the person’s sight, takes nothing its small page sends for an answer, and still says how tall the page is', async () => {
+    const heights: number[] = []
+    await framed({ quiet: true, onHeight: (h: number) => void heights.push(h) })
+    const { port } = await greeted()
+    const got = heard(port)
+    await send(port, { type: 'it:height', height: 200 })
+    await send(port, action('delete'))
+    expect(heights).toEqual([200])
+    expect(answers()).toEqual([])
+    expect(answered).toBe(0)
+    expect(got).toEqual([{ type: 'it:result', requestId: 'r-click-00000001', ok: false, error: expect.stringContaining('not in front of the person') }])
+  })
+
+  test('takes an arrow or Escape from its small page only while the keyboard is in its frame, and no other key', async () => {
+    const keys: string[] = []
+    await framed({ onKey: (key: string) => void keys.push(key) })
+    const { port } = await greeted()
+    await send(port, { type: 'it:key', key: 'Escape' })
+    expect(keys).toEqual([])
+    frame().focus()
+    for (const key of ['Escape', 'ArrowLeft', 'ArrowRight', 'Enter', 'a', 7, undefined]) await send(port, { type: 'it:key', key })
+    expect(keys).toEqual(['Escape', 'ArrowLeft', 'ArrowRight'])
+  })
 })
 
 describe('a call as it is shown', () => {

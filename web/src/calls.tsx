@@ -290,6 +290,8 @@ export function CallWindow({
                 room={room}
                 quiet={!inView}
                 onAnswered={() => setSent(c)}
+                // An arrow or Escape pressed in the small page, which it left alone, does what it does in the window
+                onKey={(key) => (key === 'Escape' ? close(true) : step(key === 'ArrowRight' ? 1 : -1))}
                 onHeight={(tall) => setHeights((was) => (was[id] === tall ? was : { ...was, [id]: tall }))}
               />
             </div>

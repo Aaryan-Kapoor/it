@@ -1995,6 +1995,16 @@ export type PageToSite =
    * much room, within what it has.
    */
   | { type: 'it:height'; height: number }
+  /**
+   * One of the keys the site's window of calls goes by (`CALL_KEYS`) was pressed in the small page
+   * of a call, and the page did not use it: sent only to a site that said it frames a call
+   * (`call: true` on its port). No other key is told, and nothing that is typed.
+   */
+  | { type: 'it:key'; key: CallKey }
+
+/** The keys a site that shows calls one after another goes by: the arrows from one call to the next, and Escape to close. */
+export const CALL_KEYS = ['Escape', 'ArrowLeft', 'ArrowRight'] as const
+export type CallKey = (typeof CALL_KEYS)[number]
 
 /**
  * The frame the site shows the small page of a call in (`it attention`): the least and the most
