@@ -32,7 +32,7 @@ import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEf
 import { flushSync } from 'react-dom'
 import { type Attendance, attendance } from './attended'
 import { askTwice } from './backend'
-import { ago, api, backendNow, displayKey, refusal, useNow } from './lib'
+import { ageSaid, api, backendNow, displayKey, refusal, useNow } from './lib'
 import { thisSession } from './outbox'
 
 export type Call = AttentionCall
@@ -413,7 +413,7 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
       <div className="call-head">
         <i className="call-dot" aria-hidden="true" />
         <span className="call-sentence">{call.sentence}</span>
-        <span className="call-since">{answered ? 'Sent' : ago(call.at, now).replace(' ago', '')}</span>
+        <span className="call-since">{answered ? 'Sent' : ageSaid(call.at, now)}</span>
       </div>
       {call.framed &&
         (shows ? (
