@@ -139,6 +139,7 @@ import { failure as endedSaying } from './serve/ended'
 import { begin } from './serve/firstrun'
 import { serve } from './serve/index'
 import { onTheInternet, reachable } from './serve/network'
+import { startupStatus } from './serve/startup'
 import { funnelSaid, funnelWarning, inspectFunnel, servedAs, tailnetAddresses, tailnetName } from './serve/tailnet'
 import * as service from './service'
 import {
@@ -171,6 +172,7 @@ import { printEnv } from './shell-env'
 import { shellKind, shellName, zshDirectory } from './shell-profile'
 import { GUIDE, NAMES, END as TOUR_END, TOUR_PREFIX, START as TOUR_START, STEPS as TOUR_STEPS, tourPage } from './tour'
 import { answerAction, dropPicture, dropPictures, keepPicture, pictureLeft, picturesFile, START_SLUG } from './tour-answer'
+import { FOR_A_PERSON, guideFor, type Installation } from './triage'
 import { inUnloadedOpenCode } from './unclaimed'
 import { finishInstallationRemoval, installationFile, removeInstallationFiles, stepOutOf, withInstallationLock } from './uninstall-files'
 import { fetchNewer, keepBase, latest, watch, watched, withCurrentProgram } from './upgrade'
@@ -745,6 +747,7 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   service: [1, 'service install | uninstall | status | logs'],
   skill: [0, 'skill'],
   tour: [3, "tour [--wait | --guide] [show <name> | show next | answer <action-id> [- | '<json>' | --file <path>] | next | clear]"],
+  triage: [0, 'triage [--print]'],
   telemetry: [1, 'telemetry [on | off]'],
   upgrade: [0, 'upgrade [--check]'],
   updates: [1, 'updates [on | off]'],
@@ -3521,6 +3524,78 @@ async function status(a: Args) {
 }
 
 /**
+ * `it triage`: when something in It does not work. Run by an agent, or by anything that is not a
+ * person at a terminal, it prints the guide the agent follows to find out why with the person,
+ * with the facts of this installation filled in. A person at a terminal is told in a few
+ * sentences what triage is and what to say to their agent, and `--print` prints the guide for
+ * them all the same. Who runs it is told as `command.run` tells it. `--json` prints the facts
+ * alone. It changes nothing, and works where It is not running and where it is not set up, since
+ * that is when it is needed.
+ */
+async function triage(a: Args) {
+  const person = sessionAsked() === undefined && (process.stdout.isTTY === true || process.stderr.isTTY === true)
+  if (person && a.flags.print !== true && a.flags.json !== true) return tell(FOR_A_PERSON)
+  const found = await installationHere()
+  if (a.flags.json === true) return out(found)
+  return written(process.stdout, guideFor(found))
+}
+
+/**
+ * The facts of this installation, by the means `it status` uses, each asked by itself so that one
+ * that cannot be learned is said as unknown and the rest are still said. Nothing here reads the
+ * log or prints what a file of It's holds: the network setting is read as a word, and the
+ * failed start as its code and count.
+ */
+async function installationHere(): Promise<Installation> {
+  const program = usage.thisProgram()
+  const known = <T>(learn: () => T): T | null => {
+    try {
+      return learn()
+    } catch {
+      return null
+    }
+  }
+  const base = { version: VERSION, installed: program.installed, os: program.os, arch: program.arch, folder: home(), log: service.logFile() }
+  const none = { service: null, found: null, backend: null, connector: null, network: null, apps: null, startup: null }
+  if (known(keptFromHome) !== false) return { ...base, setUp: 'kept out', ...none }
+  const here = known(() => existsSync(settingsFile()) && !elsewhere()) === true
+  const setUp = here ? 'here' : known(enrolledHere) === true ? 'joined' : 'not set up'
+  const background = known(() => service.status())
+  const startup = background?.startup ?? known(startupStatus) ?? null
+  const apps = await detectAll().then(
+    (found) => found.map((h) => asLoaded(h)).map((h) => ({ id: h.id, name: appName(h.id), ...(h.version ? { version: h.version } : {}), addon: h.addon })),
+    () => null,
+  )
+  const facts = {
+    ...base,
+    setUp,
+    service: background ? { registered: background.registered, state: background.state } : null,
+    apps,
+    startup: startup ? { code: startup.code, failures: startup.failures, paused: startup.paused } : null,
+  } as const
+  if (setUp === 'not set up') return { ...facts, found: null, backend: null, connector: null, network: null }
+  const found = await answers()
+  const blocked = found === 'not let ask'
+  const port = here ? known(basePort) : undefined
+  const backendAnswers = here && !blocked && typeof port === 'number' ? await healthy(backendAt(port).site).catch(() => null) : null
+  const connector = blocked
+    ? null
+    : await connectorHealth().then(
+        (c) => c !== null,
+        () => null,
+      )
+  // The setting alone, read as `networkNow` reads it, and not this machine's addresses, which are nothing an agent needs here
+  const config = here ? known(readConfig) : null
+  return {
+    ...facts,
+    found,
+    backend: backendAnswers,
+    connector,
+    network: !config ? null : !config.network ? 'off' : config.tailnet === true ? 'tailnet' : config.internet === true ? 'internet' : 'network',
+  }
+}
+
+/**
  * Why the service could not start, said with no terminal, for the codes where fixed words say
  * what is to be done and that is not to run the service again. Told to run `it serve` in a
  * terminal to read why, an agent that has just run `it serve` runs it again and is told the
@@ -3783,6 +3858,10 @@ This machine
                                  answer is read from standard input. It may be in a file
                                  instead, with --file <path>.
   it tour next                   Wait for the next thing done on the tour's first page.
+  it triage [--print]            When something in It does not work: run by an agent, print a
+                                 guide to finding out why with the person, with the facts of
+                                 this installation filled in. Run at a terminal, say what to
+                                 tell your agent. --print prints the guide there too.
   it telemetry [on | off]        Say whether It reports usage counts, or turn that on or off.
                                  It reports them until it is turned off.
   it upgrade [--check]           Put the newest It in place of this one, and start it again where
@@ -3859,7 +3938,7 @@ async function main(given: string[]): Promise<void> {
   // first screen of the site says it. Not by a command that only prints what it was asked for,
   // nor by `it telemetry`, which is how a person turns it off before it has begun. The service
   // begins it for itself as it starts.
-  if (!['serve', 'service', 'version', '--version', '-v', 'skill', 'telemetry'].includes(cmd)) usage.begin()
+  if (!['serve', 'service', 'version', '--version', '-v', 'skill', 'telemetry', 'triage'].includes(cmd)) usage.begin()
   switch (cmd) {
     case 'version':
     case '--version':
@@ -4187,6 +4266,8 @@ async function main(given: string[]): Promise<void> {
     }
     case 'status':
       return status(a)
+    case 'triage':
+      return triage(a)
     case 'setup': {
       const was = enrolledHere() || existsSync(settingsFile())
       await setup(a)
