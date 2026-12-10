@@ -259,6 +259,8 @@ async function install(
     script = path.join(root, windows ? 'install/install.ps1' : 'install/install.sh'),
     // What is given after the script, as `sh -s -- login ...` gives it to one read from a pipe
     args = [],
+    // A line of PowerShell run after a piped script in the same session, as what a person types next is
+    after = '',
   } = {},
 ) {
   mkdirSync(home, { recursive: true })
@@ -282,6 +284,7 @@ async function install(
       ? `& ([scriptblock]::Create([IO.File]::ReadAllText('${ps1.replaceAll("'", "''")}'))) ${args.map((word) => `'${word.replaceAll("'", "''")}'`).join(' ')}`
       : `Get-Content -Raw -LiteralPath '${ps1.replaceAll("'", "''")}' | Invoke-Expression`,
     "if ((Test-Path variable:root) -or (Test-Path function:Get-File) -or $ErrorActionPreference -ne 'Continue' -or [Net.ServicePointManager]::SecurityProtocol -ne $itTestTls) { Write-Output 'something was left behind in the session'; exit 9 }",
+    after,
   ].join('\n')
   const r = windows
     ? await run('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...(piped ? encoded(pipedIn) : ['-File', ps1, ...args])], env, home, started)
@@ -411,7 +414,7 @@ try {
   )
   check(
     'and the person is told where the terms are, and what to run next',
-    /It License, which is in .*LICENSE\.md/.test(one.said) && /setup/.test(one.said),
+    /Sustainable Use License, which is in .*LICENSE\.md/.test(one.said) && /setup/.test(one.said),
     one.said,
   )
   check(
@@ -597,6 +600,60 @@ try {
         read(path.join(fish.home, '.bashrc')) === null &&
         fish.said.includes(fishFile),
       `${fish.said}\n${read(fishFile)}`,
+    )
+    // A Korn shell reads .profile when it starts as a login shell, as sh does, and is told what sh is told
+    const ksh = await install('ksh', {}, { shell: '/bin/ksh' })
+    check(
+      'someone whose shell is ksh, which reads .profile, gets the line there and is told that a new terminal has the folder',
+      ksh.code === 0 &&
+        read(path.join(ksh.home, '.profile'))?.includes(`\nexport PATH='${path.dirname(ksh.it)}':"$PATH"\n`) &&
+        ksh.said.includes(`Added ${path.dirname(ksh.it)} to your PATH, in ~/.profile. Open a new terminal, or run:  export PATH=`),
+      `${ksh.said}\n${read(path.join(ksh.home, '.profile'))}`,
+    )
+    // nushell, elvish, xonsh, csh and tcsh never read .profile, and the line is not one they read. The line still goes
+    // in .profile, where the session of a desktop may read it, and nothing is promised of a new terminal
+    const mayNotRead = (r) =>
+      `Your shell, nu, is not one It knows, and it may not read that file. If a new terminal does not find \`it\`, add ${path.dirname(r.it)} to the PATH in the file your shell reads when it starts.\n`
+    const promised = /Added |Open a new terminal|every new terminal|On your PATH|or run:|export PATH/
+    const nu = await install('nushell', {}, { shell: '/usr/bin/nu' })
+    check(
+      'someone whose shell the script does not know, as nushell, is told that their shell may not read .profile and which folder to add, and is offered no line and promised no new terminal',
+      nu.code === 0 &&
+        read(path.join(nu.home, '.profile'))?.includes(`\nexport PATH='${path.dirname(nu.it)}':"$PATH"\n`) &&
+        nu.said.includes(`~/.profile was given the line that puts ${path.dirname(nu.it)} on the PATH. ${mayNotRead(nu)}`) &&
+        !promised.test(nu.said),
+      `${nu.said}\n${read(path.join(nu.home, '.profile'))}`,
+    )
+    const nuAgain = await install('nushell', {}, { shell: '/usr/bin/nu' })
+    check(
+      'installing again there adds the line no second time, and still says that the shell may not read the file that has it',
+      nuAgain.code === 0 &&
+        read(path.join(nuAgain.home, '.profile')).split('\nexport PATH=').length === 2 &&
+        nuAgain.said.includes(`~/.profile has the line that puts ${path.dirname(nuAgain.it)} on the PATH. ${mayNotRead(nuAgain)}`) &&
+        !promised.test(nuAgain.said),
+      `${nuAgain.said}\n${read(path.join(nuAgain.home, '.profile'))}`,
+    )
+    const nuWatched = await install('nushell-watched', {}, { shell: '/usr/bin/nu', terminal: true })
+    check(
+      'at a terminal it is said in a line marked as one to mind, and not as done',
+      nuWatched.code === 0 &&
+        // The mark is yellow, and the colour ends before the words
+        nuWatched.said.includes(
+          `!\u001b[0m ~/.profile was given the line that puts ${path.dirname(nuWatched.it)} on the PATH. ${mayNotRead(nuWatched).trim()}`,
+        ) &&
+        !promised.test(nuWatched.said),
+      nuWatched.said,
+    )
+    mkdirSync(path.join(tmp, 'tcsh'), { recursive: true })
+    writeFileSync(path.join(tmp, 'tcsh', '.profile'), '# mine\n', { mode: 0o400 })
+    const tcsh = await install('tcsh', {}, { shell: '/bin/tcsh' })
+    check(
+      'and where .profile cannot be changed, such a person is told to add the folder in the file their shell reads, with no line',
+      tcsh.code === 0 &&
+        read(path.join(tcsh.home, '.profile')) === '# mine\n' &&
+        tcsh.said.includes(`Your PATH could not be changed. Add ${path.dirname(tcsh.it)} to it yourself, in the file your shell reads when it starts.\n`) &&
+        !promised.test(tcsh.said),
+      tcsh.said,
     )
     mkdirSync(path.join(tmp, 'bash'), { recursive: true })
     writeFileSync(path.join(tmp, 'bash', '.bash_profile'), '# mine\n')
@@ -1409,6 +1466,62 @@ try {
       await new Promise((resolve) => host.close(resolve))
     }
 
+    // ---------- a bare `it`, which Windows PowerShell has another command for ----------
+    // Windows comes with Pester, a test framework whose own command is called `It`, and PowerShell
+    // reads names without regard to capitals: wherever It's folder is not on the PATH, a bare `it`
+    // is Pester's, and what it says is about a Describe block. The folder goes on the PATH that
+    // Windows keeps for the account, in the registry, which a test leaves alone on a person's
+    // machine. So this is run only where CI is set, on a machine that is thrown away afterwards,
+    // and the folder is taken off that PATH again when it ends.
+    if (process.env.CI) {
+      const pester = await inPowerShell('Get-Command it | ForEach-Object { "$($_.CommandType) $($_.Source)" }', {
+        folder: path.join(tmp, 'windows-pester', '.it'),
+        home: tmp,
+      })
+      check(
+        'Windows PowerShell takes a bare `it` for Pester’s command where It’s folder is not on the PATH',
+        /^Function Pester\s*$/m.test(pester.said),
+        pester.said,
+      )
+      const typed = await install(
+        'windows-pester',
+        { IT_INSTALL_NO_PATH: undefined },
+        { piped: true, after: "Write-Output ('typed next: ' + (Get-Command it).CommandType + ' ' + ((it --version) -join ''))" },
+      )
+      try {
+        check(
+          'in the PowerShell that installed it, a bare `it` typed next runs It and not Pester’s command',
+          typed.code === 0 && /typed next: Application .*"version"/.test(typed.flat) && !/Describe/.test(typed.said),
+          typed.said,
+        )
+        // A terminal opened afterwards has the PATH Windows keeps: the machine's, then the account's
+        const fresh = await inPowerShell(
+          "$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User'); powershell -NoProfile -Command \"Write-Output ('fresh: ' + (Get-Command it).CommandType + ' ' + ((it --version) -join ''))\"",
+          typed,
+        )
+        check(
+          'in a PowerShell opened after the install, with Pester there, a bare `it` runs It',
+          fresh.status === 0 && /fresh: Application .*"version"/.test(fresh.said.replace(/\s+/g, ' ')) && !/Describe/.test(fresh.said),
+          fresh.said,
+        )
+        // An app that was open before the install runs its commands with the PATH it started with,
+        // and there the program's whole path, as setup gives it to an agent, is what runs It
+        const byPath = await inPowerShell(`${typed.it.replaceAll('\\', '/')} --version`, typed)
+        check(
+          'where the folder is not on the PATH, the program’s whole path with forward slashes runs It',
+          byPath.status === 0 && /"version"/.test(byPath.said) && !/Describe/.test(byPath.said),
+          byPath.said,
+        )
+      } finally {
+        const dir = path.join(typed.folder, 'bin').replaceAll("'", "''")
+        const undone = await inPowerShell(
+          `$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey('Environment'); $kept = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); $kind = $key.GetValueKind('Path'); $key.SetValue('Path', (@($kept -split ';' | Where-Object { $_ -and $_ -ne '${dir}' }) -join ';'), $kind); $key.Close(); Write-Output ([Environment]::GetEnvironmentVariable('Path', 'User'))`,
+          typed,
+        )
+        check('the folder is taken off the account’s PATH again', undone.status === 0 && !undone.said.includes(path.join(typed.folder, 'bin')), undone.said)
+      }
+    }
+
     // ---------- a processor without SSE4.2 ----------
     // Windows is asked through IsProcessorFeaturePresent, which cannot be made to say no for
     // SSE4.2 on a processor that has it. So a copy of the script asks instead for 3DNow!, which
@@ -1753,7 +1866,9 @@ try {
       writeFileSync(path.join(folder, 'backend', 'db.sqlite3'), 'pages')
       return folder
     }
-    const older = earlier('an-earlier-release', readFileSync(path.join(built, 'LICENSE.md')))
+    // A release from before there was a record carried the It License 1.1, which the Codex
+    // plugin folder still holds word for word, and never the license releases carry now.
+    const older = earlier('an-earlier-release', readFileSync(path.join(root, 'addons/codex/plugins/it-bridge/LICENSE.md')))
     const overOlder = await install('an-earlier-release')
     check(
       'a folder that an earlier release made before there was an installation record is installed over, and what It kept there stays',

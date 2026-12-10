@@ -19,7 +19,7 @@ import { AUDIENCE, contentPort, EMBED_HOSTS, SANDBOX, UPLOAD } from '@it/protoco
 import { build } from 'esbuild'
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
-import { Problem } from './src/lib'
+import { Problem, VERSION } from './src/lib'
 import { doorKey } from './src/serve/config'
 import { type Arrival, boundPort, type DoorParts, inheritable, makeContent, makeDoor, startDoor } from './src/serve/door'
 import { BRIDGE, isPrivate } from './src/serve/network'
@@ -1084,7 +1084,8 @@ describe('What the door passes on to the backend', () => {
       expect(got.headers['cache-control']).toBe('no-store')
       expect(got.cookies).toEqual(SET)
       const current = await ask(door.base, { method: 'POST', path: '/session/token', headers: [own(), ['Cookie', `it_session_good=${role}`]] })
-      expect(JSON.parse(current.body).service).toEqual({ functions: 'current' })
+      // With the version of It that runs, which a tab opened before an update compares with its own site
+      expect(JSON.parse(current.body).service).toEqual({ functions: 'current', version: VERSION })
       const refused = await ask(behind.base, { method: 'POST', path: '/session/token', headers: headers.slice(0, 2) })
       expect(refused.status).toBe(401)
       expect(JSON.parse(refused.body)).not.toHaveProperty('service')
@@ -3747,6 +3748,33 @@ describe('Over https, through Tailscale on this machine', () => {
     // The site as it always was, for this machine itself
     const plain = policyOf((await answer(secure(), { host: `localhost:${door.base}` })).headers.get('content-security-policy'))
     expect(plain['frame-src']).toEqual([`http://localhost:${contentPort(door.base)}`, ...EMBED_HOSTS.map((name) => `https://${name}`)])
+  })
+
+  test('A request Tailscale hands on over https is answered by the door as it listens, the site and a page alike', async () => {
+    const listening = await open(false, {}, backend, { https: NAME })
+    try {
+      const handed = (port: number, path: string) =>
+        ask(port, {
+          path,
+          host: `${NAME}:${port + 2}`,
+          headers: [
+            ['X-Forwarded-Proto', 'https'],
+            ['X-Forwarded-For', '100.101.42.17'],
+            ['X-Forwarded-Host', `${NAME}:${port + 2}`],
+          ],
+        })
+      expect((await handed(listening.base, '/')).status).toBe(200)
+      // A page is handed to the content service at the https address it was asked for
+      const page = await handed(contentPort(listening.base), '/s/x/index.html')
+      expect(page.status).toBe(200)
+      expect(JSON.parse(page.body)).toMatchObject({ which: 'showing', path: '/s/x/index.html', host: `${NAME}:${contentPort(listening.base) + 2}` })
+      // A target written out in full is still held to the place the request was sent to
+      expect((await handed(listening.base, `http://${NAME}:${listening.base + 2}/`)).status).toBe(200)
+      expect((await handed(listening.base, `http://elsewhere.example:${listening.base + 2}/`)).status).toBe(400)
+      expect((await handed(listening.base, `http://${NAME}:${listening.base}/`)).status).toBe(400)
+    } finally {
+      await listening.stop()
+    }
   })
 
   test('A page shown over https may be framed only by the site at its https address', async () => {

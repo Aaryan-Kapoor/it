@@ -12,7 +12,7 @@ const NOBODY = { waitingUntil: null, by: null, askedAt: null, takenAt: null, don
 let tour: Record<string, unknown> | undefined
 let machines: {
   wanted?: string[]
-  harnesses: { id: string; addon: string }[]
+  harnesses: { id: string; addon: string; detail?: string }[]
   lastSeenAt?: number
   connectorVersion?: string | null
   off?: boolean
@@ -123,6 +123,15 @@ describe('the way into the tour, for someone with no pages', () => {
     expect(await said({ harnesses: [{ id: 'codex', addon: 'needs_approval' }] })).toBe('It is ready to show pages')
     expect(host.textContent).toContain('needs add-on approval')
     expect(host.textContent).toContain('can still receive queued clicks')
+    // What to do, as a person who runs Codex in a terminal does it, and with no app to look for
+    expect(host.textContent).toContain('Codex needs add-on approval. Start Codex again, and choose “Trust all and continue” when it asks to review hooks.')
+    expect(host.textContent).not.toContain('Open the app')
+    expect(host.textContent).not.toContain('In T3 Code')
+    // Where T3 Code is on that machine too, as setup's words for Codex there say, it is said that nothing needs approving in T3 Code
+    const t3 =
+      'Start Codex again, and choose "Trust all and continue" when it says the hooks need review. In T3 Code, Codex never asks this, and nothing needs approving there: what you do on a page reaches its threads through T3 Code.'
+    await said({ harnesses: [{ id: 'codex', addon: 'needs_approval', detail: t3 }] })
+    expect(host.textContent).toContain('open conversation. In T3 Code, Codex never asks this, and nothing needs approving there.')
   })
 
   test('disconnecting an app takes precedence over its last connected inventory report', async () => {
@@ -365,5 +374,86 @@ describe('the film on the first screen', () => {
     await changes(true)
     await changes(false)
     expect(film.told).toEqual([true, false])
+  })
+})
+
+describe('the tour’s first page, for a browser that has just come to its pages', () => {
+  const up = [
+    { id: 'page-1', slug: 'notes', version: 2, tour: null },
+    { id: 'page-2', slug: 'tour-start', version: 1, tour: 'start' },
+  ]
+
+  test('is gone to where it is up, no tour is over, and this browser has not been taken to this showing of it', async () => {
+    const { tourPageToOpen } = await import('./welcome')
+    expect(tourPageToOpen(up, { doneAt: null }, null)).toEqual({ showing: 'page-2:1', slug: 'tour-start' })
+    // Put up again, it is another showing of the same page, and is gone to once more
+    expect(tourPageToOpen([up[0]!, { ...up[1]!, version: 2 }], { doneAt: null }, 'page-2:1')).toEqual({ showing: 'page-2:2', slug: 'tour-start' })
+  })
+
+  test('a browser is taken to a showing once where it keeps the note, and once where it will keep nothing or cannot be asked', async () => {
+    const { tourOpening } = await import('./welcome')
+    const show = (id: string, version = 1) => [{ id, slug: 'tour-start', version, tour: 'start' }]
+    const kept = new Map<string, string>()
+    const keeps = () => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) })
+    expect(tourOpening(show('kept'), { doneAt: null }, keeps)).toBe('tour-start')
+    expect(kept.get('it.tour.opened')).toBe('kept:1')
+    expect(tourOpening(show('kept'), { doneAt: null }, keeps)).toBeNull()
+    // Where what it keeps throws, as in a browser that lets a site keep nothing
+    const throws = () => ({
+      getItem: () => {
+        throw new Error('no')
+      },
+      setItem: () => {
+        throw new Error('no')
+      },
+    })
+    expect(tourOpening(show('thrown'), { doneAt: null }, throws)).toBe('tour-start')
+    expect(tourOpening(show('thrown'), { doneAt: null }, throws)).toBeNull()
+    expect(tourOpening(show('thrown', 2), { doneAt: null }, throws)).toBe('tour-start')
+    expect(tourOpening(show('thrown', 2), { doneAt: null }, throws)).toBeNull()
+    // Where asking for the store itself throws
+    const none = (): never => {
+      throw new Error('no store')
+    }
+    expect(tourOpening(show('none'), { doneAt: null }, none)).toBe('tour-start')
+    expect(tourOpening(show('none'), { doneAt: null }, none)).toBeNull()
+    // Where the note cannot be written and an older one is read each time
+    const full = () => ({
+      getItem: () => 'older:1',
+      setItem: () => {
+        throw new Error('full')
+      },
+    })
+    expect(tourOpening(show('full'), { doneAt: null }, full)).toBe('tour-start')
+    expect(tourOpening(show('full'), { doneAt: null }, full)).toBeNull()
+    expect(tourOpening(show('full'), { doneAt: NOW }, keeps)).toBeNull()
+  })
+
+  test('is not gone to a second time, nor once a tour was finished or declined, nor before the backend has said how things stand, nor where it has nothing published', async () => {
+    const { tourPageToOpen } = await import('./welcome')
+    expect(tourPageToOpen(up, { doneAt: null }, 'page-2:1')).toBeNull()
+    expect(tourPageToOpen(up, { doneAt: NOW }, null)).toBeNull()
+    expect(tourPageToOpen(up, undefined, null)).toBeNull()
+    expect(tourPageToOpen(undefined, { doneAt: null }, null)).toBeNull()
+    expect(tourPageToOpen([{ id: 'page-2', slug: 'tour-start', version: null, tour: 'start' }], { doneAt: null }, null)).toBeNull()
+    expect(tourPageToOpen([up[0]!], { doneAt: null }, null)).toBeNull()
+  })
+
+  test('is gone to only on a display that agents may use, and not before the display is known', async () => {
+    const { tourMayOpenOn } = await import('./welcome')
+    expect(tourMayOpenOn({ agents: true })).toBe(true)
+    // A browser that has no display yet has kept no agent away
+    expect(tourMayOpenOn(null)).toBe(true)
+    expect(tourMayOpenOn({ agents: false })).toBe(false)
+    expect(tourMayOpenOn(undefined)).toBe(false)
+  })
+
+  test('a page under the tour’s id that is not the tour’s own is gone to by nobody: one someone published or took, another of the tour’s pages there, and any from a backend that does not say', async () => {
+    const { tourPageToOpen } = await import('./welcome')
+    expect(tourPageToOpen([{ id: 'page-2', slug: 'tour-start', version: 1, tour: null }], { doneAt: null }, null)).toBeNull()
+    expect(tourPageToOpen([{ id: 'page-2', slug: 'tour-start', version: 1, tour: 'menu' }], { doneAt: null }, null)).toBeNull()
+    expect(tourPageToOpen([{ id: 'page-2', slug: 'tour-start', version: 1 }], { doneAt: null }, null)).toBeNull()
+    // The menu, which a person reaches only by asking for more, is no page a browser is taken to
+    expect(tourPageToOpen([{ id: 'page-3', slug: 'tour-menu', version: 1, tour: 'menu' }], { doneAt: null }, null)).toBeNull()
   })
 })

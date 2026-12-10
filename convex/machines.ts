@@ -1,4 +1,25 @@
-import { ALIVE, HARNESSES, LIMITS, newer, noWakeHere, QUOTA, UPGRADE_MS, WAKES, wakesOn } from '@it/protocol'
+import {
+  ALIVE,
+  CONVERSATIONS_OWN,
+  HARNESSES,
+  type Harness,
+  LIMITS,
+  modesKnown,
+  newer,
+  noWakeHere,
+  QUOTA,
+  TURN_ON_AGAIN_MS,
+  TURN_ON_MS,
+  TURNS_ON,
+  UPGRADE_MS,
+  WAKE_MODE_LEGACY,
+  WAKE_MODES,
+  WAKES,
+  wakeModeOf,
+  wakeModeRank,
+  wakeNoteFits,
+  wakesOn,
+} from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc } from './_generated/dataModel'
@@ -22,11 +43,16 @@ const view = (m: Doc<'machines'>) => ({
   off: m.offAt !== undefined,
   latest: m.latest ?? null,
   upgrade: m.upgrade ?? null,
+  turnOn: m.turnOn ?? [],
   harnesses: m.harnesses ?? [],
   wanted: m.wanted ?? [],
   reopens: m.reopens ?? false,
+  // Whether its It reopens a conversation in the mode chosen for it, as it says in its reports: one from before the choice runs each app as it always did
+  modes: modesKnown(m.modes),
   // Only where It reopens conversations at all: what was switched on for a machine of another system says nothing
   wakes: wakesOn(m.system, m.reopens) ? (m.wakes ?? []) : [],
+  // The permission mode each app's reopened conversations run in, where one was chosen: any other is `automatic` (see `wakeModeOf`)
+  wakeModes: m.wakeModes ?? [],
   runs: m.runs ?? [],
   // How many conversations open there have not loaded It's add-on: `it status` says so
   notLoaded: m.offAt === undefined ? (m.notLoaded ?? []).length : 0,
@@ -155,6 +181,47 @@ export const wake = mutation({
 })
 
 /**
+ * The person chooses the permission mode a conversation of one agent app that It reopens on a
+ * machine runs in: one of the modes that app offers (`WAKE_MODES`). Only for an app that has a
+ * choice. What is chosen decides what a press on any page of that app's may start on the machine
+ * with nobody watching, so, as with Auto-wake, the choice is theirs alone: from a browser paired as
+ * their own, and never by a machine, a screen, or a page.
+ */
+export const wakeMode = mutation({
+  args: { machineId: v.id('machines'), harness: v.string(), mode: v.string() },
+  handler: async (ctx, { machineId, harness, mode }) => {
+    const { user } = await requireOwner(ctx)
+    const m = await ownMachine(ctx, user._id, machineId)
+    const list = WAKE_MODES[harness as Harness]
+    if (!list) fail('invalid', 'There is no choice of how a conversation of that agent app is reopened.')
+    if (!list.choices.some((c) => c.id === mode)) fail('invalid', 'That agent app has no such mode.')
+    const others = (m.wakeModes ?? []).filter((w) => w.harness !== harness)
+    await ctx.db.patch(m._id, { wakeModes: [...others, { harness, mode }].slice(-HARNESSES.length) })
+    log('machine.wake_mode', { userId: user._id, machineId: m._id, harness, mode })
+    return null
+  },
+})
+
+/**
+ * The machine says how a conversation it is running for It was in fact reopened, where that is not
+ * as the person chose (`WAKE_NOTE_WHYS`): by a code and the two modes' names, of its own run, by
+ * its name. The page says it in It's own words (`wakeNoteText`), for as long as the run is there,
+ * and never in words a machine sent.
+ */
+export const runNoted = mutation({
+  args: { for: session, run: v.string(), why: v.string(), mode: v.string(), instead: v.string() },
+  handler: async (ctx, { for: s, run, why, mode, instead }) => {
+    const { machine } = await requireMachine(ctx)
+    if (!wakeNoteFits(s.harness, why, mode, instead)) fail('invalid', 'That is not something It says of how a conversation was reopened.')
+    const runs = machine.runs ?? []
+    const its = (r: (typeof runs)[number]) => r.harness === s.harness && r.sessionId === s.id && r.run === run
+    if (!runs.some(its)) return { noted: false }
+    await ctx.db.patch(machine._id, { runs: runs.map((r) => (its(r) ? { ...r, note: `${why}:${mode}:${instead}` } : r)) })
+    return { noted: true }
+  },
+})
+
+/**
  * The person asks, from a browser of their own, for a machine to be brought to the newest
  * version of It. Nothing in the asking says which version or where from: the machine fetches
  * what the place releases are kept says is newest, and checks it as an install does, so the most
@@ -207,14 +274,73 @@ export const upgrading = mutation({
   },
 })
 
+/**
+ * The person asks, from a browser of their own, for a machine to turn It's add-on back on in an
+ * agent app that has it turned off there. The add-on is never turned on again by itself, since
+ * the person may have turned it off on purpose, so this is the one way the site has of turning it
+ * on. Nothing in the asking but the app's name reaches the machine: its connector runs that
+ * app's own command for turning It's add-on on, with nothing from the site on its command line,
+ * and only where it finds the app connected there and the add-on turned off. So the most that
+ * someone in the person's browser can do with this is have a machine turn on It's own add-on in
+ * an app the person connected there. Answered by the machine with `turningOn`.
+ */
+export const turnOn = mutation({
+  args: { machineId: v.id('machines'), harness: v.string() },
+  handler: async (ctx, { machineId, harness }) => {
+    const { user } = await requireOwner(ctx)
+    const m = await ownMachine(ctx, user._id, machineId)
+    if (m.revoked) fail('not_found', 'No such machine.')
+    if (!(TURNS_ON as readonly string[]).includes(harness)) fail('invalid', 'It cannot turn its add-on back on in that agent app from here.')
+    if (!(m.wanted ?? []).includes(harness)) fail('invalid', 'Connect that agent app on this machine first.')
+    if (!(m.harnesses ?? []).some((h) => h.id === harness && h.addon === 'disabled'))
+      fail('conflict', 'That machine does not say that the app has It’s add-on turned off.')
+    const now = m.turnOn ?? []
+    const was = now.find((t) => t.harness === harness)
+    // Asked for again while it is asked for or at work, it is the same asking
+    if (was && (was.state === 'asked' || was.state === 'working') && Date.now() - was.at < TURN_ON_MS) return null
+    // And not again at once after it failed, so that nobody can keep a machine running the app's command over and over
+    if (was?.state === 'failed' && Date.now() - was.at < TURN_ON_AGAIN_MS) fail('rate_limited', 'Wait a few seconds before trying again.')
+    await ctx.db.patch(m._id, {
+      turnOn: [...now.filter((t) => t.harness !== harness), { harness, at: Date.now(), state: 'asked' as const }].slice(-HARNESSES.length),
+    })
+    log('machine.turn_on_asked', { userId: user._id, machineId: m._id, harness })
+    return null
+  },
+})
+
+/**
+ * The machine says how far turning an add-on back on has got. Only an app that it was asked to
+ * turn on for is spoken of. Answers whether it was: a machine runs the app's command only once
+ * It has taken its word that it is at work on an asking It has.
+ */
+export const turningOn = mutation({
+  args: { harness: v.string(), state: v.union(v.literal('working'), v.literal('failed'), v.literal('done')), why: v.optional(v.string()) },
+  handler: async (ctx, { harness, state, why }) => {
+    const { machine } = await requireMachine(ctx)
+    const now = machine.turnOn ?? []
+    const was = now.find((t) => t.harness === harness)
+    // At work is said only of what was asked for, or of what a connector that stopped had begun
+    if (!was || (state === 'working' && was.state !== 'asked' && was.state !== 'working')) return false
+    await ctx.db.patch(machine._id, {
+      turnOn: now.map((t) => (t === was ? { harness: t.harness, at: Date.now(), state, ...(state === 'failed' && why ? { why: why.slice(0, 300) } : {}) } : t)),
+    })
+    return true
+  },
+})
+
 /** How many conversations a machine may say it is running at once. Its connector runs only a few commands at a time. */
 const RUNS_MOST = 20
+
+/** Why a machine whose It is from before the choice of mode was not let reopen a conversation, as the page says it: which machine to update, and how. */
+const olderIt = (name: string) =>
+  `${name} runs an It from before the choice of mode, which cannot reopen this conversation in the mode chosen for it. Run \`it upgrade\` on ${name} for the choice to hold there, or choose another mode under Machines`
 
 /** The machine says that it has reopened a conversation, which is running from now until it says otherwise. */
 export const runBegan = mutation({
   /** `run` names this run among all there have been of the conversation, so that the ending of an earlier one, told late, does not take this one's place away. */
-  args: { for: session, run: v.optional(v.string()), ids: v.optional(v.array(v.string())) },
-  handler: async (ctx, { for: s, run, ids }) => {
+  /** `modes` says the machine's It reopens a conversation in the mode chosen for it: one from before that does not say so, and reopens it in `WAKE_MODE_LEGACY` whatever is chosen. */
+  args: { for: session, run: v.optional(v.string()), ids: v.optional(v.array(v.string())), modes: v.optional(v.union(v.boolean(), v.array(v.string()))) },
+  handler: async (ctx, { for: s, run, ids, modes }) => {
     const { machine } = await requireMachine(ctx)
     // What it is reopened for may have been stopped while the machine was getting ready: a
     // person who pressed Stop beside a run that was only still listed stopped that, and
@@ -234,13 +360,51 @@ export const runBegan = mutation({
     // connector that names no clicks is one from before this was asked, and is taken at its word)
     if (ids !== undefined && !(wakesOn(machine.system, machine.reopens) && (machine.wakes ?? []).some((w) => w.harness === s.harness)))
       return { stopped: false, off: true }
+    // The mode it runs in is asked here too, where the person's choice is kept, so that one changed
+    // a moment ago holds for this run
+    const mode = wakeModeOf(machine.wakeModes, s.harness)
+    // A machine whose It is from before the choice runs the app in its old mode whatever is chosen.
+    // Where the person has chosen a mode that allows less than that, it is not let start a run, and
+    // the page says which machine to update; where it allows more, the run goes ahead and the page
+    // says the machine runs less. Where they have chosen nothing, it runs as that It always ran it,
+    // and nothing is said: an update of the It a machine joined never takes Auto-wake away from it
+    // An app with modes and no ceiling of its own is taken to be one an older It may run in its most permissive mode
+    const legacy = WAKE_MODE_LEGACY[s.harness as Harness] ?? WAKE_MODES[s.harness as Harness]?.choices.find((c) => c.id !== CONVERSATIONS_OWN)?.id
+    const chosen = (machine.wakeModes ?? []).some((m) => m.harness === s.harness)
+    let said = {}
+    // An app the machine does not say it knows the modes of is one it runs as an It from before the choice
+    const knows = modesKnown(modes).includes(s.harness)
+    if (mode !== null && legacy && !knows && chosen && mode !== legacy) {
+      if (wakeModeRank(s.harness, mode) > wakeModeRank(s.harness, legacy)) {
+        const others = (machine.fails ?? []).filter((f) => f.harness !== s.harness || f.sessionId !== s.id)
+        // Kept through that It's word that nothing ran (`runEnded`), which would otherwise take it away
+        await ctx.db.patch(machine._id, {
+          fails: [
+            ...others,
+            {
+              harness: s.harness.slice(0, 40),
+              sessionId: s.id.slice(0, 200),
+              at: Date.now(),
+              why: olderIt((machine.name ?? 'This machine').slice(0, 60)),
+              kept: true,
+            },
+          ].slice(-RUNS_MOST),
+        })
+        return { stopped: false, off: true }
+      }
+      said = { note: `older:${mode}:${legacy}` }
+    }
     const others = (machine.runs ?? []).filter((r) => r.harness !== s.harness || r.sessionId !== s.id)
+    // It runs now, so what was kept of its not being let run is over
+    const fails = (machine.fails ?? []).filter((f) => !f.kept || f.harness !== s.harness || f.sessionId !== s.id)
     await ctx.db.patch(machine._id, {
-      runs: [...others, { harness: s.harness.slice(0, 40), sessionId: s.id.slice(0, 200), since: Date.now(), ...(run ? { run: run.slice(0, 64) } : {}) }].slice(
-        -RUNS_MOST,
-      ),
+      ...(fails.length !== (machine.fails ?? []).length ? { fails } : {}),
+      runs: [
+        ...others,
+        { harness: s.harness.slice(0, 40), sessionId: s.id.slice(0, 200), since: Date.now(), ...(run ? { run: run.slice(0, 64) } : {}), ...said },
+      ].slice(-RUNS_MOST),
     })
-    return { stopped: false }
+    return { stopped: false, ...(mode !== null ? { mode } : {}) }
   },
 })
 
@@ -259,7 +423,8 @@ export const runEnded = mutation({
     // earlier It begins them, and never of one that has a name.
     const left = s ? now.filter((r) => r.harness !== s.harness || r.sessionId !== s.id || r.run !== run) : []
     const fails = machine.fails ?? []
-    const stillFailed = s && ok ? fails.filter((f) => f.harness !== s.harness || f.sessionId !== s.id) : fails
+    // What was said of a machine whose It is too old for the mode chosen stays, though that It says its run went well: it never ran
+    const stillFailed = s && ok ? fails.filter((f) => f.kept || f.harness !== s.harness || f.sessionId !== s.id) : fails
     if (left.length !== now.length || stillFailed.length !== fails.length) await ctx.db.patch(machine._id, { runs: left, fails: stillFailed })
     // Whether a person had asked for that run to be stopped: the connector may not have heard of
     // it yet, and the run that carried the word is gone with this. Asked of the stops kept as
@@ -459,8 +624,10 @@ export const report = mutation({
     system: v.optional(v.string()),
     paused: v.optional(v.string()),
     reopens: v.optional(v.boolean()),
+    /** The apps its It reopens in the mode chosen for them, or `true` from an It that knew Codex's alone: one from before the choice does not say. */
+    modes: v.optional(v.union(v.boolean(), v.array(v.string()))),
   },
-  handler: async (ctx, { connectorVersion, harnesses, latest, system, paused, reopens }) => {
+  handler: async (ctx, { connectorVersion, harnesses, latest, system, paused, reopens, modes }) => {
     const { machine } = await requireMachine(ctx)
     const clean = kept(harnesses)
     // The newest version it has learned of is kept until it learns of another: a report made before it has looked says nothing of it
@@ -478,14 +645,29 @@ export const report = mutation({
     // That it reopens closed conversations on Windows, likewise: kept from a report that does not
     // say, as the plainer report does not, and only where it comes from the same version
     const can = reopens === undefined ? (moved ? undefined : machine.reopens) : reopens || undefined
+    // That it reopens a conversation in the mode chosen for it, likewise
+    const chooses =
+      modes === undefined
+        ? moved
+          ? undefined
+          : machine.modes
+        : modesKnown(modes)
+            .slice(0, 20)
+            .map((h) => h.slice(0, 40))
     const first = firstWord(machine, on, can)
+    // Turning an add-on back on is over, done or not, once the machine no longer has it turned off: nothing is left to say of it
+    const turns = (machine.turnOn ?? []).filter(
+      (t) => t.state === 'asked' || t.state === 'working' || clean.some((h) => h.id === t.harness && h.addon === 'disabled'),
+    )
     const same =
       JSON.stringify(machine.harnesses ?? []) === JSON.stringify(clean) &&
+      turns.length === (machine.turnOn ?? []).length &&
       machine.connectorVersion === connectorVersion &&
       machine.latest === knows &&
       machine.system === on &&
       machine.paused === held &&
       machine.reopens === can &&
+      JSON.stringify(machine.modes ?? null) === JSON.stringify(chooses ?? null) &&
       !first
     // Written each time it says so, less a little for a report that comes a moment early: the
     // site calls a machine off once it has been quiet for a few of these
@@ -499,6 +681,8 @@ export const report = mutation({
         system: on,
         paused: held,
         reopens: can,
+        modes: chooses,
+        turnOn: turns.length ? turns : undefined,
         ...(first ?? {}),
         // An upgrade that was asked for on the site is over once the machine runs another version:
         // it is kept as done, with the version, for the site to say what is left to do there

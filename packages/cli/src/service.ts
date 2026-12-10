@@ -8,12 +8,12 @@
 // program itself, last: by asking and by nothing else on Linux and macOS, and on Windows, where
 // that program cannot be counted on to hear, by ending it once it has been asked. What stops
 // the service is held to asking, on every system.
-import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { STORAGE } from '@it/protocol'
-import { home, inHome, PROFILE_VARS, psQuote, readJson, rename, writeFlushed } from './lib'
+import { cutShort, runSync } from './child'
+import { home, inHome, itFirst, PROFILE_VARS, psQuote, readJson, rename, writeFlushed } from './lib'
 import { holderRuns } from './serve/backend'
 import { storageAsked } from './serve/config'
 import { resetStartup, startupStatus } from './serve/startup'
@@ -29,6 +29,21 @@ export interface ServiceStatus {
   /** Something the person should know about how it was set up. */
   note?: string
   startup?: ReturnType<typeof startupStatus>
+}
+
+/** Whether this Linux runs inside WSL, where Windows starts it and stops it. */
+export function inWsl(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env, release: string = os.release()): boolean {
+  return platform === 'linux' && (Boolean(env.WSL_DISTRO_NAME) || /microsoft/i.test(release))
+}
+/**
+ * What a person is told of a background service inside WSL. Windows stops a WSL distribution a
+ * little while after its last window closes, and the service with it, however the service is
+ * registered, and starts it again when a window is opened. It does nothing to keep WSL running.
+ */
+export function wslSaid(env: NodeJS.ProcessEnv = process.env): string {
+  const name = (env.WSL_DISTRO_NAME ?? '').trim()
+  const window = /^[\w .-]{1,40}$/.test(name) ? `${name} window` : 'WSL window'
+  return `This Linux runs in WSL, and Windows stops it, and It with it, within a minute of its last window closing. Keep one ${window} open while you use It: opening one again brings It back.`
 }
 
 /** The command the service runs: this program, by the address it was started from. */
@@ -210,7 +225,7 @@ function run(cmd: string, args: string[], forMs?: number): Ran {
   // the path it started with unless it is given one, and Node along the path as it is now.
   // Given it, both find the system's command where this program would be told to look.
   const began = Date.now()
-  const r = spawnSync(cmd, args, {
+  const r = runSync(cmd, args, {
     encoding: 'utf8',
     windowsHide: true,
     env: process.env,
@@ -220,8 +235,9 @@ function run(cmd: string, args: string[], forMs?: number): Ran {
   const ok = r.status === 0 && !r.error
   const ms = Date.now() - began
   const name = path.win32.basename(cmd).replace(/\.exe$/i, '')
-  // Ended at its limit, and only where the limit had been reached: one ended sooner is asked again
-  const timedOut = forMs !== undefined && ms >= forMs * 0.9 && ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' || !!r.signal)
+  // Ended at its limit. One that the limit ended before its time has been run once more by
+  // `runSync`, so a limit that ended this one is believed, and it is not asked again.
+  const timedOut = forMs !== undefined && ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' || (!!r.signal && !cutShort(ms, forMs)))
   return { ok, out, status: r.status, timedOut, why: ok ? '' : failure(name === 'powershell' ? 'PowerShell' : name, { ...r, out }, ms, forMs) }
 }
 /** How long the system is given to answer a question about the service. */
@@ -242,7 +258,9 @@ function must(cmd: string, args: string[], what: string): void {
 // was told to leave alone), where usage is reported to, whether the person's shell may be asked
 // what it gives a program, which only the service ever asks, and where the person keeps each
 // harness's settings when that is not the usual place, so that the connector looks where the
-// shell that ran `it setup` looked.
+// shell that ran `it setup` looked. Where T3 Code keeps its things is among them for the same
+// reason: the connector finds T3 Code's server by the note in that folder (`t3Server`), and
+// without the folder's name it would look in the usual place and find no T3 Code to hand a click to.
 //
 // Whether usage is reported at all is not in the list. That is kept in a file in It's folder,
 // which the service reads. A copy of the off switch saved in a service's definition would turn
@@ -250,6 +268,8 @@ function must(cmd: string, args: string[], what: string): void {
 // Nor, for the same reason, is whether It looks for a newer version: where the shell that
 // registers the service says that it is not to, that is written into the same file as
 // `it updates off` writes (see `install`).
+/** The setting by which a person names the folder T3 Code keeps its things in, where it is not `~/.t3`. */
+const T3_HOME_VAR = 'T3CODE_HOME'
 export function environment(from: NodeJS.ProcessEnv = process.env): Record<string, string> {
   // A service is never given an amount to keep that it would refuse once it is running
   storageAsked(from)
@@ -270,12 +290,20 @@ export function environment(from: NodeJS.ProcessEnv = process.env): Record<strin
     'IT_TELEMETRY_URL',
     'IT_SHELL_ENV',
     ...PROFILE_VARS,
+    T3_HOME_VAR,
   ])
     if (from[k]) out[k] = from[k]!
   // A folder or a file named from where the shell stood would be looked for from wherever the
-  // service stands: It's own, the backend program, and each place the person keeps a harness's
-  // settings. Where a backend program is fetched from is an address, and is carried as it was given.
-  for (const k of ['IT_HOME', 'IT_BACKEND_BIN', ...PROFILE_VARS]) if (out[k] && !path.isAbsolute(out[k])) out[k] = path.resolve(out[k])
+  // service stands: It's own, the backend program, each place the person keeps a harness's
+  // settings, and T3 Code's. Where a backend program is fetched from is an address, and is carried as it was given.
+  for (const k of ['IT_HOME', 'IT_BACKEND_BIN', ...PROFILE_VARS, T3_HOME_VAR]) if (out[k] && !path.isAbsolute(out[k])) out[k] = path.resolve(out[k])
+  // With It's own folder of programs first: the shell that runs setup may have been opened
+  // before It was installed, and an app the service starts runs `it` by its name alone. A
+  // Windows PATH that the launcher could hold only without it is written as the shell gave it,
+  // rather than not at all: the service puts its folder first for each app it starts anyway.
+  const given = out.PATH ?? ''
+  const first = itFirst({ PATH: given }, process.platform, out.IT_HOME ? path.join(out.IT_HOME, 'bin') : inHome('bin')).PATH!
+  if (process.platform !== 'win32' || launcherHolds('PATH', first) || !launcherHolds('PATH', given)) out.PATH = first
   return out
 }
 
@@ -353,6 +381,8 @@ ${Object.entries(env)
 // command and begin another, a quote included: a quote would otherwise switch that reading on
 // and off, and a value with one in it could say what is run next.
 const cmdValue = (v: string) => v.replace(/[\^&|<>()"]/g, '^$&').replace(/%/g, '%%')
+/** Whether the launcher sets a variable to this value: it writes no line longer than 8000 characters, which keeps within the 8191 that cmd.exe reads. */
+const launcherHolds = (k: string, v: string) => `set ${k}=${cmdValue(v)}`.length <= 8000
 function cmdWord(w: string): string {
   if (/^[A-Za-z0-9_.-]+$/.test(w)) return w
   // No file on Windows has a quote in its name, so a word with one is not a path this program made
@@ -395,9 +425,8 @@ export function windowsLauncher(cmd: string[], env: Record<string, string>): str
   for (const [k, v] of Object.entries(env)) {
     // Nothing set is left as the task has it: an empty value would take the variable away
     if (!v || /[\r\n]/.test(v)) continue
-    const line = `set ${k}=${cmdValue(v)}`
-    // cmd.exe reads no line longer than this. A PATH that is, is left as the task has it.
-    if (line.length <= 8000) lines.push(line)
+    // A value too long for a line of the launcher is left as the task has it, as a very long PATH may be.
+    if (launcherHolds(k, v)) lines.push(`set ${k}=${cmdValue(v)}`)
   }
   // The program is started again five seconds after it has ended as a failure, as systemd and
   // launchd are told to start it again: ended from outside or fallen over, it comes back by
@@ -500,8 +529,10 @@ export type Asked = { ok: boolean; out: string; why?: string }
 /**
  * PowerShell, asked something it only has to answer. A question it did not answer is put to it
  * once more, unless it was ended at its time limit, which a second try would only wait out
- * again: a question changes nothing, and one that failed once, with nothing printed, has been
- * seen to be answered the next time. Where it fails twice, both failures are said.
+ * again: a question changes nothing, and one that failed once has been seen to be answered the
+ * next time. One that a limit ended before its time is not counted here: `runSync` has already
+ * run it once more, so that one question can start PowerShell three times, and never more.
+ * Where it fails twice, both failures are said.
  */
 export function askedTwice(ask: (script: string) => Ran, script: string): Ran {
   const first = ask(script)
@@ -890,14 +921,21 @@ export function install(): ServiceStatus {
     // had it so for reasons of their own, it is left as they had it. It is It's doing only
     // where the system said that the account did not stay, and then let It turn that on. A
     // system that would not say may have had it on for the person's other services, and one
-    // that refused It has it on, if ever, by someone else's hand.
+    // that refused It has it on, if ever, by someone else's hand. Refused where the system said
+    // the account stays already, as where an administrator has it so, It does not stop at
+    // logout, and nothing is said of it.
     const asked = run('loginctl', ['show-user', os.userInfo().username, '--property=Linger'], ASKED_MS)
     const stayedNot = asked.ok && /^Linger=no$/m.test(asked.out)
-    if (!run('loginctl', ['enable-linger', os.userInfo().username]).ok)
+    const stayed = asked.ok && /^Linger=yes$/m.test(asked.out)
+    if (!run('loginctl', ['enable-linger', os.userInfo().username]).ok && !stayed) {
+      const now = status()
       return {
-        ...status(),
-        note: 'It will stop when you log out of this machine: `loginctl enable-linger` was refused. Ask whoever runs the machine to allow it.',
+        ...now,
+        note: ['It will stop when you log out of this machine: `loginctl enable-linger` was refused. Ask whoever runs the machine to allow it.', now.note]
+          .filter(Boolean)
+          .join(' '),
       }
+    }
     try {
       if (stayedNot && !existsSync(lingerNote())) writeFileSync(lingerNote(), '', { mode: 0o600 })
       const previous = before === null ? undefined : systemdHome(before)
@@ -1003,7 +1041,11 @@ export function uninstall(patience = STOP_MS): void {
 export function status(): ServiceStatus {
   const system = systemStatus()
   const startup = startupStatus()
-  return startup ? { ...system, startup } : system
+  // Inside WSL, what Windows does with the Linux It runs in is said beside a service that starts
+  // by itself, and not beside one whose starting was stopped after it failed: opening a window
+  // would not bring that one back, and what is said of its startup says what would
+  const wsl = system.registered && process.platform === 'linux' && inWsl() && !startup?.paused ? { note: wslSaid() } : {}
+  return { ...system, ...wsl, ...(startup ? { startup } : {}) }
 }
 
 function systemStatus(): ServiceStatus {
@@ -1014,7 +1056,8 @@ function systemStatus(): ServiceStatus {
     return { registered: false, state: 'not installed', where: process.platform === 'darwin' ? plistPath() : unitPath() }
   if (process.platform === 'linux') {
     const r = run('systemctl', ['--user', 'is-active', `${NAME}.service`], ASKED_MS)
-    return { registered: existsSync(unitPath()) && enabled(), state: r.out.split('\n')[0] || 'unknown', where: unitPath() }
+    const registered = existsSync(unitPath()) && enabled()
+    return { registered, state: r.out.split('\n')[0] || 'unknown', where: unitPath() }
   }
   if (process.platform === 'darwin') {
     const r = run('launchctl', ['print', `${launchdDomain()}/${LABEL}`], ASKED_MS)

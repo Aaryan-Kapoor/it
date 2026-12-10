@@ -22,7 +22,7 @@ import http from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { briefClick, describeClick, LIMITS, PORTS, STORAGE, sizeSaid } from '@it/protocol'
+import { briefClick, describeClick, LIMITS, PORTS, STORAGE, sizeSaid, WAKE_MODES } from '@it/protocol'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { ADDONS, SKILL } from './src/addons.generated'
 import { agentApp, agentAppsAbove, appsFrom, linuxProc, type Proc, psAbove, psTable, psWords } from './src/ancestry'
@@ -32,10 +32,13 @@ import {
   backend,
   changeWhole,
   clashed,
+  codexMayAsk,
   currentSession,
   forgetMachine,
   harnessEnv,
+  inHome,
   home as installationFolder,
+  itFirst,
   joinLine,
   notReached,
   overClashes,
@@ -930,17 +933,26 @@ describe('what a machine tells It of itself, to an It that may be older', () => 
   const full = { connectorVersion: '0.2.0', harnesses: [], system: 'win32', paused: '' }
   const plainest = { connectorVersion: '0.2.0', harnesses: [] }
 
-  test('on Windows the fullest report says too that the machine reopens closed conversations there, and each refused is made again with less', () => {
-    expect(reports('win32', full, plainest, { plain: false, unsaid: false })).toEqual([{ ...full, reopens: true }, full, plainest])
+  test('on Windows the fullest report says too that the machine reopens closed conversations there, and in the mode chosen, and each refused is made again with less', () => {
+    expect(reports('win32', full, plainest, { plain: false, unsaid: false })).toEqual([
+      { ...full, reopens: true, modes: Object.keys(WAKE_MODES) },
+      { ...full, reopens: true },
+      full,
+      plainest,
+    ])
+    // An It older than the choice of mode that takes the word from Windows is still given that word
+    expect(reports('win32', full, plainest, { plain: false, unsaid: false, unmoded: true })).toEqual([{ ...full, reopens: true }, full, plainest])
     // An It that refused the word from Windows lately is given the rest, and one that refused the fuller report the plainest
-    expect(reports('win32', full, plainest, { plain: false, unsaid: true })).toEqual([full, plainest])
+    expect(reports('win32', full, plainest, { plain: false, unsaid: true })).toEqual([{ ...full, modes: Object.keys(WAKE_MODES) }, full, plainest])
+    expect(reports('win32', full, plainest, { plain: false, unsaid: true, unmoded: true })).toEqual([full, plainest])
     expect(reports('win32', full, plainest, { plain: true, unsaid: false })).toEqual([plainest])
   })
 
-  test('on Linux and macOS it says nothing of it, since the system is enough there', () => {
+  test('on Linux and macOS it says nothing of reopening there, since the system is enough, and on every system that it reopens in the mode chosen', () => {
     for (const platform of ['linux', 'darwin']) {
       const said = { ...full, system: platform }
-      expect(reports(platform, said, plainest, { plain: false, unsaid: false })).toEqual([said, plainest])
+      expect(reports(platform, said, plainest, { plain: false, unsaid: false })).toEqual([{ ...said, modes: Object.keys(WAKE_MODES) }, said, plainest])
+      expect(reports(platform, said, plainest, { plain: false, unsaid: false, unmoded: true })).toEqual([said, plainest])
       expect(reports(platform, said, plainest, { plain: true, unsaid: false })).toEqual([plainest])
     }
   })
@@ -1233,6 +1245,20 @@ describe('which conversation a command is run in', () => {
           else expect(note).toBeUndefined()
         })
       }
+
+  test('what is said to Codex alone is withheld only from another app known to have run the command from inside a Codex conversation', () => {
+    const codex = { CODEX_THREAD_ID: 'the-codex-one' }
+    const both = { ...codex, CLAUDE_CODE_SESSION_ID: 'the-claude-one', IT_HARNESS: 'claude-code', IT_SESSION: 'the-claude-one' }
+    expect(codexMayAsk(sessionAsked(codex, unseen))).toBe(true)
+    // Claude Code started from inside Codex, and seen to be the nearer
+    expect(codexMayAsk(sessionAsked(both, () => ['claude-code', 'codex']))).toBe(false)
+    // Codex started from inside Claude Code, which inherited Claude Code's marks
+    expect(codexMayAsk(sessionAsked(both, () => ['codex', 'claude-code']))).toBe(true)
+    // Neither seen, as in a sandbox that hides what is above: Codex may still have run it
+    expect(codexMayAsk(sessionAsked(both, unseen))).toBe(true)
+    expect(codexMayAsk(sessionAsked({ CLAUDE_CODE_SESSION_ID: 'the-claude-one' }, unseen))).toBe(false)
+    expect(codexMayAsk(sessionAsked({}, unseen))).toBe(false)
+  })
 
   test('an inner Claude Code conversation keeps its page when it was started from inside Codex and neither can be seen above', () => {
     const env = { CODEX_THREAD_ID: 'outer-codex', CLAUDE_CODE_SESSION_ID: 'inner-claude', IT_HARNESS: 'claude-code', IT_SESSION: 'inner-claude' }
@@ -1529,7 +1555,12 @@ describe('what takes It’s folder off the PATH Windows keeps, when It is taken 
   test('reads the PATH as Windows keeps it and writes back what is left as the kind of value it was, and only where the folder was on it', () => {
     expect(line).toContain("$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')")
     expect(line).toContain("$k.SetValue('Path', ($keep -join ';'), $k.GetValueKind('Path'))")
-    expect(line).toContain("if ($keep.Count -eq $all.Count) { 'absent' } else {")
+    expect(line).toContain("if ($keep.Count -eq $all.Count -and -not $begun) { 'absent' } else {")
+    expect(line).toContain("if ($keep.Count -ne $all.Count) { $k.SetValue('Path'")
+    // A mark is put down before the PATH is written and taken up only after running programs are told
+    expect(line).toContain(
+      "$k.SetValue('IT_PATH_CHANGED', '1'); if ($keep.Count -ne $all.Count) { $k.SetValue('Path', ($keep -join ';'), $k.GetValueKind('Path')) }; [Environment]::SetEnvironmentVariable('IT_PATH_CHANGED', '1', 'User'); $k.DeleteValue('IT_PATH_CHANGED', $false);",
+    )
     expect(line).not.toContain("GetEnvironmentVariable('Path'")
     expect(line).not.toContain("SetEnvironmentVariable('Path'")
     expect(line).not.toContain('\n')
@@ -1570,7 +1601,15 @@ describe('what takes It’s folder off the PATH Windows keeps, when It is taken 
         expect(after.split('|')[0]!.split(';').filter(Boolean)).toEqual(before.split('|')[0]!.split(';').filter(Boolean))
         if (!before.endsWith('|none')) expect(after).toBe(before)
         expect(ps(windowsPathRemoval(folder)).stdout.trim()).toBe('absent')
+        // Ended partway, after the PATH was written and before running programs were told, it
+        // finishes what it began when it is run again, and leaves the PATH as it was
+        ps("[Environment]::SetEnvironmentVariable('IT_PATH_CHANGED', '1', 'User')")
+        expect(ps(windowsPathRemoval(folder)).stdout.trim()).toBe('off')
+        expect(ps("[Environment]::GetEnvironmentVariable('IT_PATH_CHANGED', 'User') -eq $null").stdout.trim()).toBe('True')
+        expect(kept()).toBe(after)
+        expect(ps(windowsPathRemoval(folder)).stdout.trim()).toBe('absent')
       } finally {
+        ps("[Environment]::SetEnvironmentVariable('IT_PATH_CHANGED', [NullString]::Value, 'User')")
         // Whatever became of the test, the PATH is put back exactly as it was found
         const [value, kind] = [before.slice(0, before.lastIndexOf('|')), before.slice(before.lastIndexOf('|') + 1)]
         if (kind !== 'none')
@@ -1609,6 +1648,43 @@ describe('running a harness’s own commands', () => {
     } finally {
       for (const k of Object.keys(process.env)) if (!(k in before)) delete process.env[k]
       Object.assign(process.env, before)
+    }
+  })
+})
+
+describe('It’s own folder of programs, first on the PATH of an app It starts', () => {
+  test('on Linux and macOS it is put first, and nothing else is changed', () => {
+    expect(itFirst({ PATH: '/usr/bin:/bin', HOME: '/home/a' }, 'linux', '/home/a/.it/bin')).toEqual({ PATH: '/home/a/.it/bin:/usr/bin:/bin', HOME: '/home/a' })
+  })
+  test('a PATH that has it already has it once, and first, so that another `it` on the PATH is not the one found', () => {
+    for (const given of ['/opt/other:/home/a/.it/bin:/bin', '/opt/other:/home/a/.it/bin/:/bin:/home/a/.it/bin', '/home/a/.it/bin:/opt/other:/bin'])
+      expect(itFirst({ PATH: given }, 'darwin', '/home/a/.it/bin').PATH).toBe('/home/a/.it/bin:/opt/other:/bin')
+  })
+  test('an empty PATH, or none, is It’s folder alone, with no empty folder after it to stand for wherever a shell is', () => {
+    expect(itFirst({ PATH: '' }, 'linux', '/home/a/.it/bin')).toEqual({ PATH: '/home/a/.it/bin' })
+    expect(itFirst({}, 'linux', '/home/a/.it/bin')).toEqual({ PATH: '/home/a/.it/bin' })
+    // Away from Windows a variable's name is spelled as it is, and `Path` is some other variable
+    expect(itFirst({ Path: '/x' }, 'linux', '/home/a/.it/bin')).toEqual({ Path: '/x', PATH: '/home/a/.it/bin' })
+  })
+  test('on Windows the PATH keeps the name it is spelled with, and It’s folder is known however its PATH spells it', () => {
+    const bin = 'C:\\Users\\a\\.it\\bin'
+    expect(itFirst({ Path: 'C:\\Windows\\system32;C:\\Windows' }, 'win32', bin)).toEqual({ Path: `${bin};C:\\Windows\\system32;C:\\Windows` })
+    expect(itFirst({ PATH: 'C:\\Windows' }, 'win32', bin)).toEqual({ PATH: `${bin};C:\\Windows` })
+    // Both spellings, as a plain object can have: each has It's folder first
+    expect(itFirst({ PATH: 'C:\\Windows', Path: 'C:\\Tools' }, 'win32', bin)).toEqual({ PATH: `${bin};C:\\Windows`, Path: `${bin};C:\\Tools` })
+    expect(itFirst({ Path: 'C:\\Windows;c:/users/A/.IT/bin/;C:\\Tools' }, 'win32', bin)).toEqual({ Path: `${bin};C:\\Windows;C:\\Tools` })
+    expect(itFirst({ Path: '' }, 'win32', bin)).toEqual({ Path: bin })
+  })
+  test('what an app this program starts is given has this It’s folder first, though this program’s own PATH does not have it', () => {
+    const before = process.env.PATH
+    try {
+      process.env.PATH = ['/opt/other', '/usr/bin'].join(path.delimiter)
+      const env = harnessEnv()
+      const named = Object.keys(env).filter((k) => (process.platform === 'win32' ? k.toUpperCase() === 'PATH' : k === 'PATH'))
+      expect(named.length).toBeGreaterThan(0)
+      for (const k of named) expect(env[k]).toBe([inHome('bin'), '/opt/other', '/usr/bin'].join(path.delimiter))
+    } finally {
+      process.env.PATH = before
     }
   })
 })
@@ -1685,6 +1761,8 @@ describe('reaching the connector over a port', () => {
 
 describe('background service definitions', () => {
   const cmd = ['/usr/bin/node', '/home/a user/it.mjs', 'serve', '--log', '/tmp/log']
+  // The PATH a service is given: It's own folder of programs first, then the shell's
+  const withIt = (given: string, itHome = installationFolder()) => [path.join(itHome, 'bin'), given].join(path.delimiter)
   test('systemd: every word quoted, percent signs escaped, restarts always', () => {
     const unit = systemdUnit(cmd, { PATH: '/bin:/usr/bin', IT_HOME: '/tmp/100%/it' })
     expect(unit).toContain('ExecStart="/usr/bin/node" "/home/a user/it.mjs" "serve" "--log" "/tmp/log"')
@@ -1730,7 +1808,13 @@ describe('background service definitions', () => {
       HERMES_HOME: '/work/hermes',
       OTHER: 'x',
     })
-    expect(env).toEqual({ PATH: '/bin', IT_HOME: '/h', CODEX_HOME: '/work/codex', CLAUDE_CONFIG_DIR: '/work/claude', HERMES_HOME: '/work/hermes' })
+    expect(env).toEqual({
+      PATH: withIt('/bin', '/h'),
+      IT_HOME: '/h',
+      CODEX_HOME: '/work/codex',
+      CLAUDE_CONFIG_DIR: '/work/claude',
+      HERMES_HOME: '/work/hermes',
+    })
   })
   test('launchd: values are escaped for XML', () => {
     const plist = launchdPlist(['/bin/it', 'a<b>&c'], { PATH: '/bin' })
@@ -1768,7 +1852,8 @@ describe('background service definitions', () => {
     ])
     const [unit, plist, launcher] = [systemdUnit(cmd, env), launchdPlist(cmd, env), windowsLauncher(cmd, env)]
     for (const [k, v] of Object.entries(env)) {
-      expect(unit).toContain(`Environment="${k}=${v}"\n`)
+      // systemd reads a backslash as more than itself, and the unit writes one twice: the PATH on Windows has some
+      expect(unit).toContain(`Environment="${k}=${v.replace(/\\/g, '\\\\')}"\n`)
       expect(plist).toContain(`<key>${k}</key><string>${v}</string>`)
       expect(launcher).toContain(`\r\nset ${k}=${v}\r\n`)
     }
@@ -1777,7 +1862,7 @@ describe('background service definitions', () => {
   })
   test('the service keeps how much It keeps on the disk, as the shell that installed it said, and is never given an amount It would refuse', () => {
     const env = environment({ PATH: '/bin', IT_PAGES_GB: '500', IT_ACTION_FILES_GB: '0.5', IT_KEEP_FREE_GB: '10' })
-    expect(env).toEqual({ PATH: '/bin', IT_PAGES_GB: '500', IT_ACTION_FILES_GB: '0.5', IT_KEEP_FREE_GB: '10' })
+    expect(env).toEqual({ PATH: withIt('/bin'), IT_PAGES_GB: '500', IT_ACTION_FILES_GB: '0.5', IT_KEEP_FREE_GB: '10' })
     expect(storageAsked(env)).toEqual({ pages: 500 * 1024 ** 3, actionFiles: 512 * 1024 ** 2, keepFree: 10 * 1024 ** 3 })
     // Where none is given, what It keeps by itself
     expect(storageAsked({})).toEqual({ pages: STORAGE.pages.bytes, actionFiles: STORAGE.actionFiles.bytes, keepFree: STORAGE.keepFree.bytes })
@@ -1800,12 +1885,12 @@ describe('background service definitions', () => {
   })
   test('and fetches a backend program from where that shell was told to, which is an address and is carried as it was given', () => {
     for (const address of ['https://mirror.example/convex-backend/releases', 'http://127.0.0.1:23390/releases', 'releases'])
-      expect(environment({ PATH: '/bin', IT_BACKEND_RELEASES: address })).toEqual({ PATH: '/bin', IT_BACKEND_RELEASES: address })
+      expect(environment({ PATH: '/bin', IT_BACKEND_RELEASES: address })).toEqual({ PATH: withIt('/bin'), IT_BACKEND_RELEASES: address })
   })
   test('and for each harness’s settings where that same shell did, when the person named the place from where they stood', () => {
     const env = environment({ PATH: '/bin', CODEX_HOME: 'profiles/codex', CLAUDE_CONFIG_DIR: '/work/claude', XDG_CONFIG_HOME: '.config' })
     expect(env).toEqual({
-      PATH: '/bin',
+      PATH: withIt('/bin'),
       CODEX_HOME: path.resolve('profiles/codex'),
       CLAUDE_CONFIG_DIR: '/work/claude',
       XDG_CONFIG_HOME: path.resolve('.config'),
@@ -2267,13 +2352,13 @@ describe('add-ons carried by the CLI', () => {
     for (const [id, addon] of Object.entries(ADDONS))
       for (const [name, text] of Object.entries(addon.files))
         if (/\.(js|py)$/.test(name))
-          expect(text.split('\n').slice(0, 2).join(' '), `${id}/${name}`).toMatch(/Copyright \(c\) 2026 Aaryan Kapoor\. .*It License 1\.1\..*LICENSE\.md/)
+          expect(text.split('\n').slice(0, 2).join(' '), `${id}/${name}`).toMatch(/Copyright \(c\) 2026 Aaryan Kapoor\. .*\(SUL-1\.0\)\..*LICENSE\.md/)
   })
   test('a package.json names the license, in every package', () => {
     const root = path.join(__dirname, '../..')
     const tracked = execFileSync('git', ['ls-files', '*package.json'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean)
     expect(tracked.length).toBeGreaterThan(5)
-    for (const file of tracked) expect(JSON.parse(readFileSync(path.join(root, file), 'utf8')).license, file).toBe('SEE LICENSE IN LICENSE.md')
+    for (const file of tracked) expect(JSON.parse(readFileSync(path.join(root, file), 'utf8')).license, file).toBe('SUL-1.0')
   })
   test("Codex's hooks are one fixed command for every event", () => {
     const hooks = JSON.parse(ADDONS.codex!.files['plugins/it-bridge/hooks/hooks.json']!) as { hooks: Record<string, { hooks: { command: string }[] }[]> }

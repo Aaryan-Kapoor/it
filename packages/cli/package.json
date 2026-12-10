@@ -1,8 +1,8 @@
 {
   "name": "it-cli",
-  "version": "0.1.39",
+  "version": "0.1.45",
   "private": true,
-  "license": "SEE LICENSE IN LICENSE.md",
+  "license": "SUL-1.0",
   "type": "module",
   "bin": {
     "it": "dist/it.mjs"

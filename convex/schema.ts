@@ -97,11 +97,12 @@ export default defineSchema({
 
   // Whether the agent a page belongs to is at work: since when a turn of a conversation has
   // been running, as the machine it runs on said, and when that turn ended. A machine says so
-  // only of a conversation it has handed something done on a page to, and each conversation on
-  // a machine has one record, written again in place. Both times are this backend's own, taken
-  // as it is told. Kept apart from the machine's record, which every page that is open and the
-  // list of machines read: a turn begins and ends far oftener than anything else about a
-  // machine changes, and written there, each would have had all of that asked for again.
+  // of a conversation it has handed something done on a page to, and of one whose add-on says a
+  // turn of it is running, and each conversation on a machine has one record, written again in
+  // place. Both times are this backend's own, taken as it is told. Kept apart from the machine's
+  // record, which every page that is open and the list of machines read: a turn begins and ends
+  // far oftener than anything else about a machine changes, and written there, each would have
+  // had all of that asked for again.
   turns: defineTable({
     userId: v.id('users'),
     machineId: v.id('machines'),
@@ -260,6 +261,22 @@ export default defineSchema({
         version: v.optional(v.string()),
       }),
     ),
+    /**
+     * Turning It's add-on back on in an agent app that has it turned off, as the person asked
+     * on the site, one entry for each app, and how far it has got: asked, being done by the
+     * machine, done, or failed with why in a sentence. An entry that is asked for or at work
+     * and has said nothing more for `TURN_ON_MS` was cut short.
+     */
+    turnOn: v.optional(
+      v.array(
+        v.object({
+          harness: v.string(),
+          at: v.number(),
+          state: v.union(v.literal('asked'), v.literal('working'), v.literal('failed'), v.literal('done')),
+          why: v.optional(v.string()),
+        }),
+      ),
+    ),
     /** When its connector said it was stopping, if it has and has not been heard from since: the machine is off from then, and not only once it has been quiet for a while. */
     offAt: v.optional(v.number()),
     /** What the connector found installed, and what the person asked to be connected. */
@@ -273,9 +290,27 @@ export default defineSchema({
     wakes: v.optional(v.array(v.object({ harness: v.string(), since: v.number() }))),
     // The agent apps the person has switched reopening off for on this machine: it is not switched on for them again by anything but the person
     wakesOff: v.optional(v.array(v.string())),
+    /** That its connector reopens a conversation in the mode chosen for it, as it says in its reports. */
+    modes: v.optional(v.union(v.boolean(), v.array(v.string()))),
+    /**
+     * The permission mode the person chose for each agent app's reopened conversations on this
+     * machine, by its name (`WAKE_MODES`). An app with none is `automatic` (see `wakeModeOf`). Only
+     * they choose, from a browser of their own.
+     */
+    wakeModes: v.optional(v.array(v.object({ harness: v.string(), mode: v.string() }))),
     /** The conversations this machine is running now because It reopened them, each since when, and whether someone has asked for it to be stopped. */
     runs: v.optional(
-      v.array(v.object({ harness: v.string(), sessionId: v.string(), since: v.number(), stop: v.optional(v.boolean()), run: v.optional(v.string()) })),
+      v.array(
+        v.object({
+          harness: v.string(),
+          sessionId: v.string(),
+          since: v.number(),
+          stop: v.optional(v.boolean()),
+          run: v.optional(v.string()),
+          /** What the bar above its page says of how it was reopened, where that is not as the person chose: see `CODEX_UNREVIEWED`. */
+          note: v.optional(v.string()),
+        }),
+      ),
     ),
     /** The last few conversations a person stopped, and when: what was waiting for one by then is not reopened for. */
     stops: v.optional(v.array(v.object({ harness: v.string(), sessionId: v.string(), at: v.number(), run: v.optional(v.string()) }))),
@@ -287,7 +322,8 @@ export default defineSchema({
      */
     notLoaded: v.optional(v.array(v.object({ harness: v.string(), sessionId: v.string(), since: v.number() }))),
     /** The last few conversations that could not be reopened, when, and why in the connector's own words: never what a command printed. */
-    fails: v.optional(v.array(v.object({ harness: v.string(), sessionId: v.string(), at: v.number(), why: v.string() }))),
+    // `kept`: said by the backend itself of a machine whose It is too old for the mode chosen, and kept until a run of that conversation begins
+    fails: v.optional(v.array(v.object({ harness: v.string(), sessionId: v.string(), at: v.number(), why: v.string(), kept: v.optional(v.boolean()) }))),
     /** When it was last written down that this machine, revoked, asked for a token: said once an hour and not each time. */
     refusalSaidAt: v.optional(v.number()),
     /** The earlier identity of the same computer whose place this one took, if it took one's. */
@@ -512,6 +548,8 @@ export default defineSchema({
     handedAt: v.optional(v.number()),
     /** What became of the work the click started, as far as It can tell. */
     outcome: v.optional(v.union(v.literal('running'), v.literal('succeeded'), v.literal('failed'), v.literal('unknown'))),
+    /** When its agent last said what became of it. The page's bar says no more of a failure once the agent has changed the page after this. */
+    settledAt: v.optional(v.number()),
     /** The files it carried beside what it carried, in order, each received whole, and the record they are kept under. */
     attachment: v.optional(v.id('attachments')),
     files: v.optional(v.array(v.object({ name: v.string(), type: v.string(), size: v.number(), sha256: v.string() }))),
@@ -725,6 +763,7 @@ export default defineSchema({
     internet: v.optional(v.boolean()),
     /** Why the internet reaches the machine It runs on, in words that finish "This machine …", where it does. */
     exposed: v.optional(v.string()),
+    funnel: v.optional(v.union(v.literal('off'), v.literal('public'), v.literal('unknown'))),
     /**
      * The machine's name on its tailnet, such as `studio.tail1234.ts.net`, while the door is open
      * to the network and answers to that name: kept to the tailnet, or open to every network on

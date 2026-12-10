@@ -18,6 +18,7 @@ import {
   ALIVE,
   briefClick,
   type Click,
+  CODEX_INTERRUPTED,
   describeClick,
   LEASE_MS,
   LISTENING_MOST,
@@ -26,9 +27,15 @@ import {
   parseJson,
   QUEUES,
   RETENTION,
+  T3_CHECKING,
   TAKES,
+  TURN_ON_MS,
+  TURNS_ON,
+  WAKE_MODES,
   WAKE_MOST,
   WAKES,
+  wakeModeBelow,
+  wakeModeOf,
   wakesOn,
 } from '@it/protocol'
 import { ADDON_API, type AddonRuntime, AddonRuntimes } from './addon-runtime'
@@ -68,17 +75,19 @@ import {
 } from './lib'
 import { incompatible } from './login'
 import { opencodePlugins, opencodeRefusedAt, unchangedSince } from './opencode-refused'
-import { profileEnvironment, profileOf, readProfile } from './profiles'
+import { claudeFolder, profileEnvironment, profileOf, readProfile } from './profiles'
 import { addonMarks, conversationFolder, conversationProfile, forgetAddonMark, noteConversation, publishedWithoutAddon } from './publish'
 import { alone, lockHeld } from './serve/backend'
 import * as service from './service'
-import { claudeFolders, detectAll, type HarnessStatus, newerProgramSeen, reconcile } from './setup'
+import { claudeFolders, codexHooksPending, detectAll, type HarnessStatus, KNOWN, newerProgramSeen, reconcile, turnBackOn } from './setup'
 import {
   type T3,
   T3_HELD_MOST,
   type T3Now,
   type T3Search,
+  t3Counted,
   t3Held,
+  t3NearRead,
   t3Refusal,
   t3Running,
   t3RunsNow,
@@ -88,18 +97,32 @@ import {
   t3ThreadOf,
   wentUnanswered,
 } from './t3'
+import { keepPictureFor } from './tour-answer'
 import { fetchNewer, LOOKS_EVERY_MS, latest, watching as looksForNewer } from './upgrade'
 import { agentOf, begin, record, startSender, thisMachine, thisProgram, three, timeBand } from './usage'
 import {
   Budget,
   bootId,
+  type Carrying,
+  CLAUDE_AUTO_UNCHECKED,
+  CLAUDE_REFUSED_ROOT,
+  type ClaudeRuns,
+  CODEX_CHANGED_SAID,
+  CODEX_MODE_REFUSED,
+  CODEX_REVIEW_ENDED,
   carrying,
   carryOn,
   claudeModeOf,
+  claudeRefusesRoot,
+  claudeRunMode,
   claudeWroteAt,
   codexHolder,
+  codexInterruptedAt,
+  codexMode,
   endTree,
   fromAnotherStart,
+  LEFT_ENDED,
+  LEFT_MAY_RUN,
   listsProcesses,
   mayWake,
   NO_PS,
@@ -107,11 +130,12 @@ import {
   processes,
   SINCE_TOLD,
   STOPPED,
+  signedOut,
   WAS_CUT_OFF,
   WAS_STOPPED,
-  WOKEN,
   windowsProgram,
   windowsPrograms,
+  wokenNote,
 } from './wake'
 import { wakeWhy } from './wake-why'
 
@@ -142,6 +166,8 @@ export interface ConnectorInfo {
 }
 
 const LIVE_MS = 5_000 // an add-on that asked this recently is listening
+/** How often the log says again that an app has It’s add-on turned off, while it stays so. */
+const OFF_SAID_MS = 6 * 3_600_000
 const KNOWN_MS = 90_000 // and one that asked this recently is still worth watching clicks for
 const HOLD_MS = 6_000 // how long a claimed click waits for an add-on that has stopped asking: one that is there asks every second
 const RENEW_MS = 10_000 // how often the lease on a held click is extended
@@ -150,6 +176,9 @@ const HOOK_HOLD_MS = 60_000 // and this is how long it is held before Codex's qu
 const TURN_QUIET_MS = 30 * 60_000 // a turn that has run no hook for this long is taken to be over
 const TURN_SAID_MS = 20_000 // an add-on that says whether a turn is running, and has not said so for this long, is no longer known to have one
 const TURN_BEGINS_MS = 30_000 // how long a conversation that was handed a click, and is to begin a turn for it, is watched for that turn to begin
+const TURN_IDS_MOST = 5 // and how many at most where pages made under more of them were handed something
+const TURN_RECORDS_MOST = 200 // how many ids It is told turns under at once, in all: as many records as the backend keeps for a machine (TURNS_MOST), so that none that is running is pushed out
+const TURN_NAMES_MOST = 3 // how many of a conversation's ids It is told its turn under, where nothing was handed to it: its own and its latest earlier ones (TURNS_MOST in the backend leaves room for this many of each conversation listened for)
 const WAIT_MS = 5_000 // an `it wait` that said so this recently is still waiting
 const WAIT_AGAIN_MS = 120_000 // how long after an `it wait` ended its conversation, where it is one never heard from, is taken to be coming to wait again
 const QUEUE_WAITS = [0, 10_000, 60_000, 600_000] // how long before each try at a harness's own queue; after the last, the click is left waiting
@@ -168,9 +197,25 @@ const CLAUDE_QUIET_MS = 20_000
  * reopened: a moment, so that a few things done in quick succession go in the one message. No
  * longer than that. A conversation that is open asks for its clicks every second, and one that
  * has not asked for five is not listening, which is known the instant the click arrives: there
- * is nothing more to wait for.
+ * is nothing more to wait for. Except just after this connector began to listen (`ADDONS_HEARD_MS`).
  */
 const SETTLE_MS = 300
+/**
+ * How long after this connector began to listen nothing is reopened, except a Codex
+ * conversation. Until then a conversation that has not asked has not been silent: it may be
+ * open, with an add-on that has yet to find this connector. Every add-on of an app whose
+ * conversations are taken to be open by their add-on's asking (Claude Code, Pi, OpenCode and
+ * Hermes) reads the connector's note again at most every three seconds while none answers it,
+ * asks once a second, and gives up on a question after three seconds: so the add-on of every
+ * open conversation has asked within seven seconds of the note being written. That holds where
+ * the connector an add-on last found is gone, or refuses its word, as one at the same socket
+ * does. Where the add-on found it at a port, as on Windows, and something else has taken that
+ * port since and answers there with anything but a refusal, the add-on goes on asking there for
+ * up to half a minute, and is not waited for that long. Reopened before
+ * that, an open conversation would run a second copy of itself beside the person's own, with
+ * the click. Codex says by its own lock whether a conversation is open, which is known at once.
+ */
+export const ADDONS_HEARD_MS = 7_000
 /** How far ahead of It's clock this machine's may be and still be let in: a proof made further ahead is refused at `/bridge/token`. */
 const CLOCK_SLACK_MS = 60_000
 const SERVE_MOST = 8 // how many clicks one answer to an add-on carries
@@ -227,6 +272,31 @@ const cutOffFile = () => inHome('cut-off.json')
 const runsFile = () => inHome('runs.json')
 /** Where the conversations whose last reopened turn a person stopped are kept until each has been told so. */
 const stoppedFile = () => inHome('stopped.json')
+/** When It began and ended each of its last runs of each Claude Code conversation: see `claudeModeOf`. */
+const claudeRunsFile = () => inHome('claude-runs.json')
+/**
+ * Keeps the note of It's runs of each Claude Code conversation small without ever letting a turn
+ * that one of them began count as anyone's choice of mode (see `claudeModeOf`). A conversation
+ * with more than `most` runs has its oldest two kept as one, from the first one's beginning to the
+ * second one's end. Beyond `conversations`, a conversation all of whose runs have ended is let go
+ * of, and leaves its last end behind under `*`, before which every turn begun without a window is
+ * taken for one that may be It's, in every conversation. One that may still be running is kept.
+ */
+export function trimClaudeRuns(runs: Map<string, [number, number | null][]>, most = 20, conversations = 300): void {
+  for (const [id, list] of runs)
+    while (id !== '*' && list.length > most) {
+      const [first, second] = list.splice(0, 2) as [[number, number | null], [number, number | null]]
+      list.unshift([first[0], second[1]])
+    }
+  for (let over = [...runs.keys()].filter((id) => id !== '*').length - conversations; over > 0; over--) {
+    const id = [...runs.keys()].find((k) => k !== '*' && runs.get(k)!.every(([, to]) => to !== null))
+    if (id === undefined) break
+    const ends = runs.get(id)!.map(([, to]) => to as number)
+    runs.delete(id)
+    const before = runs.get('*')?.[0]?.[1] ?? 0
+    runs.set('*', [[0, Math.max(before, ...ends)]])
+  }
+}
 /** A word with the article it takes: "an opencode conversation", "a codex conversation". */
 const a = (word: string) => `${/^[aeiou]/i.test(word) ? 'an' : 'a'} ${word}`
 const lockFile = () => inHome('connector.lock')
@@ -287,16 +357,32 @@ function claimedAndLeft(): string[] {
   return [...out]
 }
 
+/** The agent apps whose modes this It knows, and reopens in the mode chosen for them: said to It in reports and as each run begins. */
+const MODES_KNOWN = Object.keys(WAKE_MODES)
+
 /**
  * What a machine tells It of itself in a report, fullest first, each to be made in turn where It
- * refuses the one before, as an It older than this program does. On Windows the fullest says as
- * well that the machine reopens closed conversations there (see `wakesOn`). Where It refused the
- * fuller report lately (`plain`), it is given the plainest alone, and where it refused the word
- * from Windows lately (`unsaid`), it is given the rest.
+ * refuses the one before, as an It older than this program does. The fullest says as well that
+ * this It reopens a conversation in the mode chosen for its app (`modes`, see `runBegan`), and on
+ * Windows that the machine reopens closed conversations there (see `wakesOn`). Where It refused the
+ * fuller report lately (`plain`), it is given the plainest alone, and where it refused those words
+ * lately (`unsaid`), it is given the rest.
  */
-export function reports<T extends object, U extends object>(platform: string, full: T, plainest: U, lately: { plain: boolean; unsaid: boolean }): (T | U)[] {
+export function reports<T extends object, U extends object>(
+  platform: string,
+  full: T,
+  plainest: U,
+  lately: { plain: boolean; unsaid: boolean; unmoded?: boolean },
+): (T | U)[] {
   if (lately.plain) return [plainest]
-  return platform === 'win32' && !lately.unsaid ? [{ ...full, reopens: true }, full, plainest] : [full, plainest]
+  // Each word is let go of by itself: an It that takes the word from Windows and is older than the choice of mode is still told the first
+  const windows = platform === 'win32' && !lately.unsaid
+  return [
+    ...(lately.unmoded ? [] : [{ ...full, ...(windows ? { reopens: true } : {}), modes: MODES_KNOWN }]),
+    ...(windows ? [{ ...full, reopens: true }] : []),
+    full,
+    plainest,
+  ]
 }
 /** Whether It refused a call for what it said, as an It that is older than this program refuses a field it does not know, and not because the call did not reach it or was not answered. */
 export const refusedFor = (err: unknown): boolean => ['error', 'invalid'].includes((err as { code?: string })?.code ?? '')
@@ -390,6 +476,17 @@ export function codexCommand(platform: string, pathVar: string, exists: (file: s
   if (platform !== 'win32') return ['codex']
   for (const found of windowsPrograms('codex', pathVar, exists, read)) if (found) return found
   return null
+}
+/** The permission mode chosen for each app's reopened conversations on this machine, as It last said (`wakeModes`). */
+let wakeModesNow: readonly { harness: string; mode: string }[] = []
+/**
+ * The permission mode a conversation of `harness` that this machine reopens is to run in, as the
+ * person chose it under Machines (`WAKE_MODES`): the mode's name, the app's default where nothing
+ * was chosen or It has not said yet, or null for an app that has no choice. A connector is one
+ * machine, so this is this machine's. The run itself asks It again as it begins (`runBegan`).
+ */
+export function wakeModeFor(harness: string): string | null {
+  return wakeModeOf(wakeModesNow, harness)
 }
 /** The words that start Codex with the environment it is given, for a click queued in an open Codex and for a closed conversation reopened alike. */
 export const codexIn = (env: NodeJS.ProcessEnv): string[] | null =>
@@ -513,7 +610,11 @@ const lockLost = () => new Problem('Another connector has taken this folder’s 
  * anything is done as the folder's connector that another could not undo: before it listens,
  * and before it writes down where it listens.
  */
-export async function runConnector(say: (line: string) => void): Promise<void> {
+export async function runConnector(
+  say: (line: string) => void,
+  /** How long after it begins to listen it reopens nothing: `ADDONS_HEARD_MS`, which only a test that is about something else shortens. */
+  addonsHeardMs = ADDONS_HEARD_MS,
+): Promise<void> {
   const other = await alreadyRunning()
   if (other) throw alreadyThere(other)
   const left = lockHolder()
@@ -525,7 +626,7 @@ export async function runConnector(say: (line: string) => void): Promise<void> {
       () => {
         mine = true
         if (left !== undefined && left !== process.pid) say(`took over from a connector that is gone and left its lock behind (pid ${left})`)
-        return connecting(say, discovery)
+        return connecting(say, discovery, addonsHeardMs)
       },
       0,
     )
@@ -599,6 +700,14 @@ export const OPEN_WITHOUT_ADDON =
  */
 export const PI_OPEN_WITHOUT_ADDON =
   'its conversation is open without It’s add-on, as when it was open before It was installed, so It did not start a second copy of it: type /reload in it, or open it again if you closed it, and what you did reaches it'
+/**
+ * What the page says of why a conversation could not be reopened, where its app's last words
+ * show that the app is signed out on this machine (`signedOut`): in It's words, and not the
+ * app's, which for Codex are a status code and a request's id. Shown after "Couldn't wake <app>:".
+ */
+export const signedOutWhy = (app: string): string => `${app} is signed out on this machine, so it could not run: open ${app} and sign in`
+/** What the page says of a click for a Codex conversation that is open and whose last turn the person interrupted (`CODEX_INTERRUPTED` in the protocol). */
+export { CODEX_INTERRUPTED }
 /** What the page says after why a Pi conversation could not be reopened, where it has not loaded It's add-on either (`notLoadedToo`). */
 export const PI_NOT_LOADED =
   'Its conversation has not loaded It’s add-on either, as when it was open before It was installed: if it is still open, type /reload in it, and what you did reaches it'
@@ -630,7 +739,7 @@ const FITS_EVERY_MS = 60_000
 const REFUSED_EVERY_MS = 5_000
 
 /** Everything the connector does once the folder's lock is its own. */
-async function connecting(say: (line: string) => void, discovery: ClaudeDiscovery): Promise<void> {
+async function connecting(say: (line: string) => void, discovery: ClaudeDiscovery, addonsHeardMs: number): Promise<void> {
   // Something that goes wrong again and again (the backend cannot be reached, say) is said once
   // every ten minutes for each thing it is about, however many other lines come in between
   const saidAt = new Map<string, number>()
@@ -687,13 +796,21 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * that asks for its clicks has shown that it is there, and is answered once its app is chosen.
    */
   const connected = (harness: string) => chosen(harness) && found.some((h) => h.id === harness && (h.addon === 'connected' || h.addon === 'needs_approval'))
+  /**
+   * Whether a conversation of this app that a thread of T3 Code holds may be handed a click
+   * through T3 Code's own server: once the app is chosen, whatever its add-on is. That way runs
+   * no command of the app's and asks nothing of its add-on, so an add-on that the app has turned
+   * off, or that is not there yet, keeps nothing from a thread. Every other way is still
+   * `connected`'s.
+   */
+  const throughT3 = chosen
   // The agent apps the person has switched reopening on for on this machine, and since when, as
   // It says. Until It has said, none is.
   let wakesNow = new Map<string, number>()
   // And never on a system It does not reopen conversations on, whatever It says is switched on
   const wakes = (harness: string, at: number) => wakesOn(process.platform, true) && mayWake(wakesNow, harness, at)
 
-  const sessions = new Map<string, { seen: number; busy: boolean; busyAt: number }>()
+  const sessions = new Map<string, { seen: number; busy: boolean; busyAt: number; begunAt?: number }>()
   // A conversation that was cleared carries on under a new id; its pages follow it
   const aliases = new Map<string, string>(Object.entries(readJson<Record<string, string>>(aliasFile()) ?? {}))
   const follow = (key: string) => {
@@ -821,13 +938,18 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     // it to be over, so that a click is not kept for a hook that may never come. Nothing is said
     // of it here: that no hook ran is not the turn saying that it ended
     if (s.busy && now - s.busyAt >= TURN_QUIET_MS) return null
+    // A Codex turn the person interrupted runs no hook to say that it ended, and Codex stays open
+    // with the conversation: its own file of the conversation says so, and the turn is over. A hook
+    // of that turn may still run after it, which says nothing of a turn begun since: only the hook
+    // that runs as a turn begins does
+    if (s.busy && key.startsWith('codex:') && codexStoppedSinceBegun(key, s.begunAt ?? 0)) return false
     return turnRunning(key, now)
   }
   /**
-   * A conversation that was handed something done on a page, watched until the turn that deals
-   * with it is over: It is told when a turn of it is running and when that turn has ended, and
-   * the page shows its agent at work for exactly that long. Nothing is told of a conversation
-   * that was handed nothing, so that what is written is two records' worth for each thing done.
+   * A conversation that was handed something done on a page, or that is heard to be running a
+   * turn, watched until the turn that deals with it is over: It is told when a turn of it is
+   * running and when that turn has ended, and its pages show its agent at work for exactly that
+   * long. What is written is two records' worth for each turn.
    *
    * `names` are the ids its pages know the conversation by, which are the ones It is told under,
    * and `told` those of them It has been told a running turn of. `owed` says that what was
@@ -842,6 +964,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   interface Watched {
     names: Set<string>
     told: Set<string>
+    /** Those of them It is being told this moment are running, and has not answered. */
+    telling: Set<string>
+    /** Those of them It was told are running without its answer coming back: It may have taken it, so they are taken back as told ones are, and told again while the turn runs. */
+    maybe: Set<string>
     owed: boolean
     behind: boolean
     finished: boolean
@@ -863,6 +989,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     return now
   }
   const watchedTurns = new Map<string, Watched>()
+  /**
+   * How many ids It may be told turns under now, in all: those each watch may tell, and those it
+   * has told, or is telling, and not taken back, which a watch that was merged into it while It
+   * was being told may have added without the id being one of its own. A merge never adds to the count.
+   */
+  const idsWatched = (): number => {
+    let n = 0
+    for (const w of watchedTurns.values()) n += new Set([...w.names, ...w.told, ...w.telling, ...w.maybe]).size
+    return n
+  }
   /** The conversation each click was handed to, for as long as It has yet to confirm the hand-over. */
   const handedTo = new Map<string, string>()
   /** Whether It has been told, since this connector started, that none of this machine's turns is known any more. */
@@ -888,7 +1024,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       return
     }
     // What It was told is taken back at once where it is no longer known
-    if (w.owed && !(running === null && w.told.size)) {
+    if (w.owed && !(running === null && (w.told.size || w.maybe.size))) {
       w.idleAt ??= steady()
       if (steady() - w.idleAt < TURN_BEGINS_MS) {
         w.want = 'wait'
@@ -907,10 +1043,18 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    */
   const handedOver = (click: Offered, key: string, starts: boolean, finished = false): void => {
     if (!click.session || turnsTaken === false) return
+    // No more conversations than are listened for, and no more ids of one than It has room for:
+    // past that its turn goes untold, and its page says what it says where nothing is known of one
+    if (!watchedTurns.has(key) && watchedTurns.size >= LISTENING_MOST) return
+    const known = watchedTurns.get(key)
+    if (known && !known.names.has(click.session.id) && known.names.size >= TURN_IDS_MOST) return
+    if (!known?.names.has(click.session.id) && idsWatched() >= TURN_RECORDS_MOST) return
     handedTo.set(click.id, key)
     const w = watchedTurns.get(key) ?? {
       names: new Set<string>(),
       told: new Set<string>(),
+      telling: new Set<string>(),
+      maybe: new Set<string>(),
       owed: false,
       behind: false,
       finished: false,
@@ -950,8 +1094,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if (there) {
       // Merged names and endings still need reporting, even when both watches already want ended.
       there.generation++
-      for (const name of w.names) there.names.add(name)
+      for (const name of w.names) if (there.names.size < TURN_IDS_MOST || w.told.has(name) || w.telling.has(name) || w.maybe.has(name)) there.names.add(name)
       for (const name of w.told) there.told.add(name)
+      for (const name of w.telling) there.telling.add(name)
+      for (const name of w.maybe) there.maybe.add(name)
       there.owed ||= w.owed
       there.behind ||= w.behind
       there.finished ||= w.finished
@@ -961,9 +1107,35 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     } else watchedTurns.set(key, w)
     turnSeen(key)
   }
-  /** A conversation said how its turn stands: looked at the moment it is said, so that a turn that ends and another that begins at once are seen as two. */
+  /**
+   * A conversation said how its turn stands: looked at the moment it is said, so that a turn that
+   * ends and another that begins at once are seen as two. One that is not watched is watched from
+   * the moment a turn of it is running, whether or not it was handed anything, so that every page
+   * of it shows its agent at work for as long as that turn runs. It is told under its own id and
+   * under the ids it had before it was cleared, which pages made then still know it by.
+   */
   const turnSeen = (key: string): void => {
-    const w = watchedTurns.get(key)
+    let w = watchedTurns.get(key)
+    // No more conversations than are listened for, so that It has room for every one that is said to be running
+    if (!w && turnsTaken !== false && watchedTurns.size < LISTENING_MOST && idsWatched() < TURN_RECORDS_MOST && turnKnown(key, Date.now()) === true) {
+      const names = new Set([key.slice(key.indexOf(':') + 1)])
+      // The latest few, since a conversation cleared many times is told of under each, as many as there is room for
+      const room = Math.min(TURN_NAMES_MOST, TURN_RECORDS_MOST - idsWatched())
+      for (const [from] of [...aliases].reverse()) if (names.size < room && follow(from) === key) names.add(from.slice(from.indexOf(':') + 1))
+      w = {
+        names,
+        told: new Set(),
+        telling: new Set(),
+        maybe: new Set(),
+        owed: false,
+        behind: false,
+        finished: false,
+        generation: 0,
+        idleAt: null,
+        want: 'wait',
+      }
+      watchedTurns.set(key, w)
+    }
     if (!w) return
     const before = w.want
     lookAtTurn(key, w)
@@ -998,48 +1170,74 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         turnsForgotten = true
       }
       for (const id of handedTo.keys()) if (!toConfirm.has(id)) handedTo.delete(id)
-      for (const [key, w] of watchedTurns) {
+      // What is no longer running is told first: where It takes only so much at once, a turn that
+      // ended is not left said to be running behind turns that have begun
+      for (const [key, w] of watchedTurns) lookAtTurn(key, w)
+      // Each conversation is told apart from the others, so that what It refuses of one keeps nothing back of the rest
+      const tellOne = async (key: string, w: Watched): Promise<void> => {
         lookAtTurn(key, w)
         const harness = key.slice(0, key.indexOf(':'))
         if (w.want === 'running') {
-          for (const id of w.names) {
-            if (kept(w).told.has(id)) continue
-            await call('mutation', api.turns.say, { for: { harness, id }, running: true })
-            kept(w).told.add(id)
+          for (const id of [...w.names]) {
+            // Not one that a merge meanwhile left out of the watch it was merged into, which has no room for it
+            if (kept(w).told.has(id) || !kept(w).names.has(id)) continue
+            kept(w).telling.add(id)
+            try {
+              await call('mutation', api.turns.say, { for: { harness, id }, running: true })
+              kept(w).told.add(id)
+              kept(w).maybe.delete(id)
+            } catch (err) {
+              kept(w).maybe.add(id)
+              throw err
+            } finally {
+              kept(w).telling.delete(id)
+            }
           }
-          continue
+          return
         }
         if (w.want === 'wait') {
           // The turn It was told of is over, and the one that is owed has not begun by the next
           // pass: nothing is known to be running, so what It was told is taken back, and the
           // conversation is watched on
-          if (!settle) continue
-          for (const id of [...w.told]) {
+          if (!settle) return
+          for (const id of new Set([...w.told, ...w.maybe])) {
             await call('mutation', api.turns.say, { for: { harness, id } })
             kept(w).told.delete(id)
+            kept(w).maybe.delete(id)
           }
-          continue
+          return
         }
         // An ending that It was never told the turn of is told all the same, under every id its pages know it by
         const generation = w.generation
         const ended = w.want === 'ended' && w.finished
-        if (w.want === 'ended' && (w.told.size || ended) && [...handedTo.values()].includes(key)) continue
-        for (const id of ended ? [...w.names] : [...w.told]) {
+        if (w.want === 'ended' && (w.told.size || w.maybe.size || ended) && [...handedTo.values()].includes(key)) return
+        for (const id of new Set(ended ? [...w.names, ...w.maybe] : [...w.told, ...w.maybe])) {
           await call('mutation', api.turns.say, {
             for: { harness, id },
             ...(w.want === 'ended' ? { running: false } : {}),
             ...(ended && !w.told.has(id) ? { untold: true } : {}),
           })
           kept(w).told.delete(id)
+          kept(w).maybe.delete(id)
         }
         // A newer hand-over or turn change still needs its own ending told.
-        if (w.generation !== generation) continue
+        if (w.generation !== generation) return
         // Only this watch's own: one it was merged into meanwhile may have an ending of its own still to tell
         if (ended) w.finished = false
         // Something may have been handed to it while It was being told
         lookAtTurn(key, w)
-        if (watchedTurns.get(key) === w && (w.want === 'ended' || w.want === 'unknown') && !w.told.size) watchedTurns.delete(key)
+        if (watchedTurns.get(key) === w && (w.want === 'ended' || w.want === 'unknown') && !w.told.size && !w.maybe.size) watchedTurns.delete(key)
       }
+      let failed: unknown = null
+      for (const [key, w] of [...watchedTurns].sort(([, a], [, b]) => Number(a.want === 'running') - Number(b.want === 'running'))) {
+        if (watchedTurns.get(key) !== w) continue
+        try {
+          await tellOne(key, w)
+        } catch (err) {
+          failed ??= err
+        }
+      }
+      if (failed) throw failed
     } catch (err) {
       // Tried again with the next pass, and not at once
       tellTurnsAgain = false
@@ -1089,6 +1287,55 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * a click's wait, and what T3 Code says in the end is kept for the clicks that come after.
    */
   const T3_ASKED_MS = 5_000
+  /**
+   * How long, from when a click's wait begins (`t3HoldFrom`), which is when it first asked where
+   * it could be reopened from then on, a Claude Code or Codex conversation is kept from
+   * being reopened while T3 Code has yet to say whether one of its threads holds it, and every
+   * thread that works in the conversation's folder has not yet been read. Past that the click
+   * goes the way it would without T3 Code. T3 Code's real server listed three thousand threads in
+   * two thirds of a second and read them four at a time in a few milliseconds each, and gave It a
+   * session in a second or two; a thread that holds a conversation works in its folder, and those
+   * threads are read first. So a T3 Code that is well has said what matters within a few seconds,
+   * and this leaves room for one that is slow, or is asked for It's session for the first time,
+   * without leaving a person's click to wait for one that never answers, or for a search over
+   * every thread of a large workspace, which took a minute and more.
+   */
+  const T3_UNDECIDED_MS = 15_000
+  /**
+   * Whether the search under way for a conversation has read every thread that works in the
+   * conversation's folder, as T3 Code last listed them, and found that none holds it. A thread
+   * that holds a conversation is one of those, so a click for it goes the way it would without
+   * T3 Code, while the search goes on over the rest for the clicks that come after. Read from
+   * the search as it stands, so that a listing that finds one of those threads changed makes it
+   * untrue at once; a search that has ended or been dropped says nothing.
+   */
+  const t3NearCleared = (key: string): boolean => {
+    const search = t3Searches.get(key)
+    return search !== undefined && t3NearRead(search)
+  }
+  /**
+   * When each click's wait for T3 Code before a reopening began (`from`), and when it was last
+   * offered here (`seen`), by the clock that only goes forward. The wait begins when the click
+   * could first be reopened, counted back to when it first asked T3 Code, but by no more than
+   * the time a click waits for T3 Code to name a thread (`T3_ASKED_MS`): a click that waited for
+   * another reason, as with Auto-wake off, is still given T3 Code's time once it could be
+   * reopened. Unlike `t3Waits` it is kept while the click is away from this machine, as while it
+   * is claimed for a reopening, or a reopening for it runs and fails, so that a click that comes
+   * back is not given the wait again: it is let go of a while after the click was last offered.
+   */
+  const t3HoldFrom = new Map<string, { from: number; seen: number }>()
+  /** How long after it was last offered here a click's wait is let go of. */
+  const T3_HOLD_KEPT_MS = 30 * 60_000
+  /** When a click's wait for T3 Code before a reopening began, which is now where it has not begun. */
+  const t3HoldStart = (click: Offered): number => {
+    const now = steady()
+    const asked = t3Waits.get(click.id)
+    if (!t3HoldFrom.has(click.id)) t3HoldFrom.set(click.id, { from: Math.max(asked ?? now, now - T3_ASKED_MS), seen: now })
+    return t3HoldFrom.get(click.id)!.from
+  }
+  /** The clicks whose reopening has been said to wait for T3 Code, and those whose wait for it has been said to be over. */
+  const t3HeldSaid = new Set<string>()
+  const t3OverSaid = new Set<string>()
   /**
    * The conversations T3 Code has said it holds in a thread, each with that thread, as written
    * down in It's folder: a click for one goes to its thread and nowhere else. It is not reopened
@@ -1228,8 +1475,59 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if (!key.startsWith('claude-code:') && !key.startsWith('codex:')) return false
     if (t3Only(key)) return true
     if (!t3Seen?.server) return false
+    if (t3NearCleared(key)) return false
     const known = t3Known.get(key)
     return !(known !== undefined && known !== 'asking' && known.thread === null && Date.now() - known.at < T3_AGAIN_MS)
+  }
+  /** How many threads the conversation's search has read and found not to hold it, of how many T3 Code listed, for the log. */
+  const t3Count = (key: string): string => {
+    const search = t3Searches.get(key)
+    const { read, listed } = search ? t3Counted(search) : { read: 0, listed: 0 }
+    return `${read} of ${listed} threads read`
+  }
+  /**
+   * Whether a click would be kept from reopening its conversation at this moment for want of
+   * T3 Code's word, as `t3HoldsBack` decides, without telling or logging anything: asked again of
+   * a reopening that waited for its turn, since a thread may have been found to hold the
+   * conversation meanwhile, or a listing may have found a thread of its folder changed.
+   */
+  const t3Unsure = (click: Offered, key: string): boolean => {
+    const from = t3HoldStart(click)
+    if (!t3Undecided(key)) return false
+    if (t3Only(key)) return true
+    return steady() - from < T3_UNDECIDED_MS
+  }
+  /**
+   * Whether a click is kept from reopening its conversation for now, because T3 Code has yet to
+   * say whether one of its threads holds it (`t3Undecided`). One whose clicks go to a thread and
+   * nowhere else always is. Any other is kept for `T3_UNDECIDED_MS` from when its wait began
+   * (`t3HoldFrom`), which is when it first asked where it could be reopened from then on, and its
+   * page says meanwhile that It is checking: past that it is reopened as it would be without T3
+   * Code. Each is said once in the log, by code and count.
+   */
+  const t3HoldsBack = (click: Offered, key: string): boolean => {
+    // Begun the first time it could be reopened, whatever T3 Code has said by then
+    const from = t3HoldStart(click)
+    if (!t3Undecided(key)) return false
+    if (t3Only(key)) return true
+    const waited = steady() - from
+    if (waited >= T3_UNDECIDED_MS) {
+      if (!t3OverSaid.has(click.id)) {
+        t3OverSaid.add(click.id)
+        say(
+          `T3 Code did not say in ${T3_UNDECIDED_MS / 1000} seconds whether one of its threads holds a conversation, so its click goes the way it would without T3 Code (t3_wait_over, ${t3Count(key)})`,
+        )
+      }
+      return false
+    }
+    if (!t3HeldSaid.has(click.id)) {
+      t3HeldSaid.add(click.id)
+      say(`a reopening waits while T3 Code says whether one of its threads holds the conversation (t3_undecided, ${t3Count(key)})`)
+    }
+    // Told only where It keeps it with the click: told as why the conversation could not be woken, it would say that something failed
+    if (tellWay() === 'kept') tellHeld(click, T3_CHECKING)
+    soon(T3_UNDECIDED_MS - waited + 10)
+    return true
   }
   /**
    * Keeps the thread ids that the searches of every conversation hold together to
@@ -1291,7 +1589,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (!t3Waits.has(click)) t3Waits.set(click, steady())
       until = t3Waits.get(click)! + T3_ASKED_MS
     }
-    const waiting = steady() < until
+    // Not once every thread in the conversation's folder has been read and none holds it
+    const waiting = steady() < until && !t3NearCleared(key)
     const stillAsking = () => (waiting ? 'asking' : otherwise('T3 Code has not yet said which thread holds it'))
     if (known === 'asking') return stillAsking()
     // A click waits for a search that is to go on only where it goes on before the click's wait is over
@@ -1328,7 +1627,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           if (why)
             seldom(
               't3-session',
-              `T3 Code is running here and gave It no session (${why}): what is done on the pages of its threads waits until it does, and no Claude Code or Codex conversation is reopened outside it meanwhile`,
+              `T3 Code is running here and gave It no session (${why}): what is done on the pages of its threads waits until it does, and meanwhile a closed Claude Code or Codex conversation is reopened outside it only after a wait of ${T3_UNDECIDED_MS / 1000} seconds`,
             )
         } else if (result.status === 'limited') {
           // What the search has read is kept, and it goes on no further by itself. The next
@@ -1698,6 +1997,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       await recovery.removeMark(entry.id)
     }
     const who = `${a(agentOf(harness))} conversation (${short(threadOf(key))})`
+    // Its short line goes the way the mark says: to a thread of T3 Code once the app is chosen, as any click does, and into Codex's queue only while Codex is connected
+    const open = () => (current()?.fallback?.via === 't3' ? throughT3(harness) : connected(harness))
     const after = (ms: number, what: () => void) => {
       const timer = setTimeout(() => {
         markTimers.delete(timer)
@@ -1711,7 +2012,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // Not into an app the person has disconnected since: what the mark stood for stays as it is, for a hook of the app once it is connected again
       if (!chosen(harness)) return
       // Recovery and the current machine settings must have answered before a restored mark can send anything.
-      if (unfitting || givingBack !== 'done' || !connected(harness)) return after(MARK_ASKED_MS, line)
+      if (unfitting || givingBack !== 'done' || !open()) return after(MARK_ASKED_MS, line)
       const fallback = copy.fallback
       if (!fallback) return
       const keyNow = follow(where() ?? key)
@@ -1729,7 +2030,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       }
       // The disk may have taken time. A hook, disconnection or shutdown that arrived
       // meanwhile takes precedence over sending the fallback whose attempt was reserved.
-      if (closing || unfitting || recovery.stopped || !kept() || !chosen(harness) || !connected(harness)) return
+      if (closing || unfitting || recovery.stopped || !kept() || !chosen(harness) || !open()) return
       if (fallback.via === 'codex' && !codexOpen(follow(where() ?? key))) return
       void (
         fallback.via === 't3'
@@ -1762,7 +2063,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (current()?.retry?.nextAt === null) return
       after(ms, () => {
         if (!chosen(harness)) return
-        if (unfitting || givingBack !== 'done' || !connected(harness)) return wait()
+        if (unfitting || givingBack !== 'done' || !open()) return wait()
         unmarked.add(where() ?? key)
         say(`${who} was given a mark and none of its hooks said it had what the mark stood for; it is given the short line now, and from here on`)
         line()
@@ -2076,6 +2377,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     clockSeen = now
     return now + setBack
   }
+  /** When this connector began to listen to add-ons, by the clock that only goes forward: once its note says where it is (`ADDONS_HEARD_MS`). */
+  let listeningSince: number | undefined
+  /** How long a conversation of this app that is not listening must wait yet before it may be reopened, since the add-ons of open ones may not have found this connector yet. */
+  const heardLeft = (harness: string): number =>
+    harness === 'codex' ? 0 : listeningSince === undefined ? addonsHeardMs : Math.max(0, listeningSince + addonsHeardMs - performance.now())
   /** When this machine first saw each click that waits for a closed conversation, by the clock that is never set back. */
   const firstSeen = new Map<string, number>()
   /**
@@ -2119,7 +2425,20 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * stopped, as that connector wrote them down. Each is told so when it is reopened for the
    * same thing again, once.
    */
-  const cutOff = new Set<string>(readJson<string[]>(cutOffFile()) ?? [])
+  const cutOff = new Set<string>()
+  /**
+   * Those of them whose turn may have left something running: It could not tell what was left
+   * of the run, and the person let go of it with `it runs clear`. Every other turn that was cut
+   * off had what it left ended before its conversation could be reopened. In the file such a
+   * conversation is written as `{ key, left: 'unknown' }`, and every other by its key alone.
+   */
+  const mayRun = new Set<string>()
+  for (const noted of readJson<unknown[]>(cutOffFile()) ?? []) {
+    const key = typeof noted === 'string' ? noted : (noted as { key?: unknown } | null)?.key
+    if (typeof key !== 'string') continue
+    cutOff.add(key)
+    if (typeof noted !== 'string' && (noted as { left?: unknown }).left === 'unknown') mayRun.add(key)
+  }
   // Each is owed until its conversation has been told, which may be several starts of this
   // connector later: so the list is kept in its file for as long as anything is on it
   /** Whether the notes as they stand are on the disk: where they could not be written, a run's own note is kept in their place. */
@@ -2127,8 +2446,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const keepCutOff = () => {
     try {
       while (cutOff.size > 200) cutOff.delete(cutOff.values().next().value!)
+      // What is said of a turn's leavings goes with the word that it was cut off
+      for (const key of mayRun) if (!cutOff.has(key)) mayRun.delete(key)
       if (over) return
-      if (cutOff.size) writePrivate(cutOffFile(), [...cutOff])
+      if (cutOff.size)
+        writePrivate(
+          cutOffFile(),
+          [...cutOff].map((key) => (mayRun.has(key) ? { key, left: 'unknown' } : key)),
+        )
       else rmSync(cutOffFile(), { force: true })
       cutOffKept = true
     } catch {
@@ -2170,6 +2495,81 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   let unread = false
   /** And it could not be moved aside either, so it is still where the note of runs is written. */
   let unreadWhereItWas = false
+  /**
+   * When this It began and ended each of its last runs of each Claude Code conversation, by the
+   * conversation's id: a turn Claude Code wrote down in that time may be one It's run started,
+   * and says nothing of the mode anyone chose (see `claudeModeOf`). Kept in a file across a
+   * restart. Null where the file is there and could not be read: every turn of the command for
+   * running without a window is then taken for one that may be It's.
+   */
+  const claudeRuns: Map<string, [number, number | null][]> | null = (() => {
+    if (!existsSync(claudeRunsFile())) return new Map()
+    const kept = readJson<unknown>(claudeRunsFile())
+    const well =
+      kept !== null &&
+      typeof kept === 'object' &&
+      !Array.isArray(kept) &&
+      Object.values(kept).every(
+        (runs) =>
+          Array.isArray(runs) &&
+          runs.every((r) => Array.isArray(r) && r.length === 2 && typeof r[0] === 'number' && (r[1] === null || typeof r[1] === 'number')),
+      )
+    if (!well) {
+      say(
+        'the note of when It ran each Claude Code conversation could not be read; a turn begun with Claude Code’s command for running without a window is taken for one It may have run',
+      )
+      return null
+    }
+    // A run whose end was never written down was left by a connector that stopped in the middle
+    // of it, and is taken to go on until It has made sure that nothing of it is left (`endClaudeRuns`)
+    return new Map(Object.entries(kept as Record<string, [number, number | null][]>))
+  })()
+  /** Writes that note down, as it stands: the last twenty runs of each of the last three hundred conversations. */
+  /**
+   * Writes that note down, as it stands, and says whether it was written. It is kept small without
+   * ever letting a turn of one of It's runs count as anyone's choice: the oldest two runs of a
+   * conversation with more than twenty are kept as one, from the first one's beginning to the
+   * second one's end, and a conversation let go of where there are more than three hundred leaves
+   * its last end behind under `*`, before which every turn written down as `sdk-cli` is taken
+   * for one that may be It's, in every conversation.
+   */
+  const keepClaudeRuns = (): boolean => {
+    if (!claudeRuns || over) return true
+    try {
+      trimClaudeRuns(claudeRuns)
+      if (claudeRuns.size) writePrivate(claudeRunsFile(), Object.fromEntries(claudeRuns))
+      else rmSync(claudeRunsFile(), { force: true })
+      return true
+    } catch (err) {
+      seldom('claude-runs', `the note of when It ran each Claude Code conversation could not be written (${(err as NodeJS.ErrnoException).code ?? 'error'})`)
+      return false
+    }
+  }
+  /**
+   * Notes that nothing is left of the runs of a conversation that a connector before this one
+   * left, as a look at them has made sure or the person has said with `it runs clear`: each
+   * that had no end is given this moment as its end, and the note is written down.
+   */
+  const endClaudeRuns = (key: string) => {
+    if (!key.startsWith('claude-code:') || !claudeRuns) return
+    const runs = claudeRuns.get(key.slice('claude-code:'.length))
+    if (!runs?.some(([, to]) => to === null)) return
+    const now = Date.now()
+    for (const run of runs) if (run[1] === null) run[1] = now
+    keepClaudeRuns()
+  }
+  /**
+   * Ends each run with no end of a conversation that the note of runs from before does not
+   * name, as one is where a connector stopped after it noted the run's beginning here and before
+   * it noted the run itself: there is no run of it from before to make sure of. Looked at once,
+   * after the runs from before are noted as held (`unsettled`); never while the note of runs
+   * could not be read, which says nothing of which conversations ran.
+   */
+  const endUnnotedClaudeRuns = () => {
+    if (!claudeRuns || unread) return
+    for (const [id, runs] of claudeRuns)
+      if (id !== '*' && runs.some(([, to]) => to === null) && !unsettled.has(`claude-code:${id}`)) endClaudeRuns(`claude-code:${id}`)
+  }
   const running = new Map<string, Run>()
   /**
    * The runs from before this connector started that could not be checked on, or could not be
@@ -2263,11 +2663,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (cutOff.delete(key)) keepCutOff()
     } else {
       cutOff.add(key)
+      // Nothing of the run is left, as this look has made sure: where a clear of it had already
+      // written down that something may still be running, and was cut short before it let go of
+      // the run's note, that word no longer holds
+      mayRun.delete(key)
       keepCutOff()
       if (!cutOffKept) return false
     }
     if (over) return false
     unsettled.delete(key)
+    endClaudeRuns(key)
     // What was set aside for it while it was held is tried again
     revive(key.slice(0, colon), key.slice(colon + 1))
     return true
@@ -2319,6 +2724,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       say(`${UNREAD.replace(/^It could/, 'it could')} (the note is kept as ${unreadWhereItWas ? 'runs.json' : 'runs.json.unreadable'} in It’s folder)`)
     // Every old run must be in the next durable copy before the first one is ended.
     for (const [key, run] of Object.entries(noted)) unsettled.set(key, run)
+    endUnnotedClaudeRuns()
     for (const [key, run] of Object.entries(noted)) {
       if (!(await settleOld(key, run)))
         say(
@@ -2446,6 +2852,15 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     }
     return true
   }
+  /** Gives back the reopening `room` counted, for one that was not started after all. */
+  function unroom(key: string, attended: boolean): void {
+    const now = Date.now()
+    machineBudget.giveBack(now)
+    const b = budgets.get(key)
+    if (!b) return
+    b.all.giveBack(now)
+    if (!attended) b.unattended.giveBack(now)
+  }
   /**
    * Runs an app's own command that carries a conversation on, in the folder the conversation
    * was held in, and says so to It for as long as it runs, so that the person sees it and can
@@ -2453,10 +2868,30 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    */
   /** The last line a reopened app printed where it ended badly, by conversation, until its next reopening. */
   const saidLast = new Map<string, string>()
-  // What a reopened app printed is kept in a file only while it runs. One that was left by a
-  // connector that was ended in the middle of a run goes now.
+  /** It's runs of a Claude Code conversation, as `claudeModeOf` takes them. */
+  const claudeRunsOf = (id: string): ClaudeRuns | null => (claudeRuns ? [...(claudeRuns.get(id) ?? []), ...(claudeRuns.get('*') ?? [])] : null)
+  /**
+   * The permission modes Claude Code lately started a reopened run in another mode when asked
+   * for, and when, for each folder of Claude Code's settings: for an hour after, a run with the
+   * same settings is asked for a lesser one (see `claudeReopening`). Another profile may offer
+   * what this one does not.
+   */
+  const claudeRefused = new Map<string, number>()
+  const refusedKey = (folder: string, mode: string) => `${folder}\0${mode}`
+  const refusedNow = (folder: string): Set<string> => {
+    const now = new Set<string>()
+    for (const [key, at] of claudeRefused) {
+      if (Date.now() - at > 60 * 60_000) claudeRefused.delete(key)
+      else if (key.startsWith(`${folder}\0`)) now.add(key.slice(folder.length + 1))
+    }
+    return now
+  }
+  // What a reopened app printed is kept in a file only while it runs, and on Windows how its run
+  // went, as its keeper says it, beside that. One that was left by a connector that was ended in
+  // the middle of a run goes now.
   try {
-    for (const name of readdirSync(inHome('logs'))) if (/^reopened-\d+-\d+\.txt$/.test(name)) rmSync(inHome('logs', name), { force: true })
+    for (const name of readdirSync(inHome('logs')))
+      if (/^reopened-\d+-\d+(?:\.txt|-[0-9a-f-]{36}\.kept)$/.test(name)) rmSync(inHome('logs', name), { force: true })
   } catch {}
   async function carry(
     session: { harness: string; id: string },
@@ -2481,19 +2916,35 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     await shellLearned()
     const env = profileEnvironment(now.harness, conversationProfile(now) ?? conversationProfile(session), harnessEnv())
     if (typeof env === 'string') return env
-    const how = carrying(now.harness, now.id, text, {
-      codex: codexIn(env),
-      // On Windows an app is started by where its program is, which its name alone does not say there
-      ...(process.platform === 'win32' && now.harness !== 'codex'
-        ? { start: windowsProgram(PROGRAM[now.harness] ?? now.harness, env.PATH ?? env.Path ?? '', existsSync, (f) => readFileSync(f, 'utf8')) }
-        : {}),
-      itHome: home(),
-      // The mode the person last had the conversation in, and where `it` is installed
-      mode: now.harness === 'claude-code' ? (claudeModeOf(now.id, cwd, env.CLAUDE_CONFIG_DIR) ?? claudeModeOf(session.id, cwd, env.CLAUDE_CONFIG_DIR)) : null,
-      itAt: [
-        ...new Set([path.join(home(), 'bin', process.platform === 'win32' ? 'it.exe' : 'it'), process.execPath].filter((p) => /[\\/]it(\.exe)?$/.test(p))),
-      ],
-    })
+    // In the mode chosen for it under Machines, as far as this app here can be: for Codex, without
+    // its reviewer where this Codex may not have one
+    const codexVersion = found.find((h) => h.id === 'codex')?.version
+    let chosen = wakeModeFor(now.harness)
+    const runIn = (mode: string | null) => (now.harness === 'codex' && mode !== null ? codexMode(codexVersion, mode) : { mode, unreviewed: false })
+    const carryingWith = (mode: string | null) =>
+      carrying(now.harness, now.id, text, {
+        codex: codexIn(env),
+        ...(mode !== null ? { wakeMode: mode } : {}),
+        // On Windows an app is started by where its program is, which its name alone does not say there
+        ...(process.platform === 'win32' && now.harness !== 'codex'
+          ? { start: windowsProgram(PROGRAM[now.harness] ?? now.harness, env.PATH ?? env.Path ?? '', existsSync, (f) => readFileSync(f, 'utf8')) }
+          : {}),
+        itHome: home(),
+        // The mode the conversation was last in, and where `it` is installed
+        mode:
+          now.harness === 'claude-code'
+            ? (claudeModeOf(now.id, cwd, claudeFolder(env), claudeRunsOf(now.id)) ?? claudeModeOf(session.id, cwd, claudeFolder(env), claudeRunsOf(session.id)))
+            : null,
+        // Which modes this Claude Code would not give lately, and whether it refuses Bypass Permissions here
+        ...(now.harness === 'claude-code'
+          ? { refused: refusedNow(`${claudeFolder(env)}\0${cwd}`), root: process.platform !== 'win32' && claudeRefusesRoot(env, process.getuid?.()) }
+          : {}),
+        itAt: [
+          ...new Set([path.join(home(), 'bin', process.platform === 'win32' ? 'it.exe' : 'it'), process.execPath].filter((p) => /[\\/]it(\.exe)?$/.test(p))),
+        ],
+      })
+    let runMode = runIn(chosen)
+    let how = carryingWith(runMode.mode)
     if (typeof how === 'string') return how
     if (reopenedNow.has(key)) return 'it is being reopened already'
     // This connector is stopping, or does not fit the It it joined: nothing is started
@@ -2512,12 +2963,24 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     const runId = randomUUID()
     runNames.set(key, runId)
     let ended: string | null = 'it did not end'
+    /** The conversation as the log named it when it said it was being reopened, so that how that ended is said too. */
+    let begun: string | undefined
     try {
       // It is told first, and nothing is started where it could not be told: it is by that
       // word that the page says the agent is working, and offers to stop it
-      const told = await call<{ stopped?: boolean; off?: boolean } | null>('mutation', api.machines.runBegan, { for: session, run: runId, ids }).then(
+      let saidMode = undefined as string | undefined
+      const told = await call<{ stopped?: boolean; off?: boolean; mode?: string } | null>('mutation', api.machines.runBegan, {
+        for: session,
+        run: runId,
+        ids,
+        // The apps this It reopens in the mode chosen for them
+        modes: MODES_KNOWN,
+      }).then(
         // Stopped meanwhile, or reopening switched off since this machine last heard: either way nothing is started
-        (said) => (said?.stopped || said?.off ? ('stopped' as const) : true),
+        (said) => {
+          saidMode = said?.mode
+          return said?.stopped || said?.off ? ('stopped' as const) : true
+        },
         () => false,
       )
       if (!told) {
@@ -2530,6 +2993,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         ended = NOT_STARTED
         return ended
       }
+      // Written down as it is about to begin and, however it ends, as it ends, by a shortened id, a
+      // count and a fixed word: a reopening that worked otherwise left no line at all, and could not be told from none
+      begun = `${a(agentOf(now.harness))} conversation (${short(now.id)})`
+      say(`${begun} is being reopened for ${ids.length} click${ids.length === 1 ? '' : 's'}`)
       // Everything that could have changed while this was being got ready is looked at once
       // more, at the last moment before anything runs: the connector stopping, the machine
       // ceasing to fit, the hold on what it is reopened for being lost, and the person
@@ -2548,52 +3015,175 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         ended = NOT_STARTED
         return ended
       }
+      // The mode as It has it now, where the person chose another a moment ago, before this machine
+      // heard of it: what they chose last is what this run is in
+      // (Read as this It reads a mode: one a newer It names that this one does not know is the one that allows least)
+      if (saidMode !== undefined && saidMode !== chosen) {
+        chosen = wakeModeOf([{ harness: now.harness, mode: saidMode }], now.harness)
+        runMode = runIn(chosen)
+        const again = carryingWith(runMode.mode)
+        if (typeof again === 'string') {
+          ended = again
+          return ended
+        }
+        how = again
+      }
+      // Said on the page beside the run, where it is not run in the mode the person chose, by a code
+      // and the modes' names: the page says it in It's words (`wakeNoteText`)
+      const noted = (why: 'refused' | 'unreviewed' | 'raised', mode: string, instead: string) =>
+        call('mutation', api.machines.runNoted, { for: session, run: runId, why, mode, instead }).catch(() => {})
+      // For Claude Code, where the mode it is started in is less than chosen, as It knows before it starts: said
+      // before it starts, and waited for, so that nothing said once Claude Code has written down its mode comes before it
+      if (how.note?.why === 'refused') await noted(how.note.why, how.note.mode, how.note.instead)
+      if (runMode.unreviewed && chosen) void noted('unreviewed', chosen, runMode.mode ?? '')
+      // Codex saying, as it starts, that its administrator's requirements put a value of their own in
+      // place of one It gave, which may allow more than was chosen: the run is ended there
+      const noticed = now.harness === 'codex' ? (printed: string) => (CODEX_CHANGED_SAID.test(printed) ? CODEX_MODE_REFUSED : undefined) : undefined
       saidLast.delete(key)
-      ended = await carryOn(
-        how,
-        cwd,
-        { harness: now.harness, session: now.id, run: runId },
-        {
-          env,
-          signal: stop.signal,
-          // Ended without the system saying what of it was left: it stays noted, and is looked at again before its conversation is next reopened
-          unsure: () => {
-            const run = running.get(key)
-            if (run) unsettled.set(key, { ...run, unsure: true })
+      // Whether an attempt ended without the system saying that all of it was gone: nothing more is started beside it
+      let uncertain = false
+      const reopen = (how: Carrying) =>
+        carryOn(
+          how,
+          cwd,
+          { harness: now.harness, session: now.id, run: runId },
+          {
+            env,
+            ...(noticed ? { noticed } : {}),
+            signal: stop.signal,
+            // Ended without the system saying what of it was left: it stays noted, and is looked at again before its conversation is next reopened
+            unsure: () => {
+              uncertain = true
+              const run = running.get(key)
+              if (run) unsettled.set(key, { ...run, unsure: true })
+            },
+            // Ended because its fifteen minutes were over, in the middle of whatever it was
+            // doing: what it was reopened for is tried again, and the turn that tries it is told
+            // that an earlier one was cut off and may have done part of the work
+            overtime: () => {
+              cutOff.add(key)
+              keepCutOff()
+            },
+            // Killed, or failing, in the middle of its turn: what it was reopened for is tried
+            // again, and the turn that tries it is told, as after a restart, that the one before
+            // was cut off and may have done part of the work
+            brokeOff: () => {
+              cutOff.add(key)
+              keepCutOff()
+            },
+            keepIn: inHome('logs'),
+            said: (words) => saidLast.set(key, words),
+            // Written down before it is given anything to do, or it is not to run: see `carryOn`
+            began: (pid, since, cgroup) => {
+              if (since === undefined) throw new Error('which process it is could not be told')
+              const boot = bootId()
+              // This conservative copy predates every signal and every possible disk failure.
+              // Only a verified ending removes it. A crash cannot turn missing evidence into
+              // permission to reopen beside a detached command.
+              running.set(key, { pid, since, told: SINCE_TOLD, run: runId, unsure: true, ...(boot ? { boot } : {}), ...(cgroup ? { cgroup } : {}) })
+              try {
+                keepRuns(true)
+              } catch (err) {
+                running.delete(key)
+                throw err
+              }
+            },
           },
-          // Ended because its fifteen minutes were over, in the middle of whatever it was
-          // doing: what it was reopened for is tried again, and the turn that tries it is told
-          // that an earlier one was cut off and may have done part of the work
-          overtime: () => {
-            cutOff.add(key)
-            keepCutOff()
-          },
-          // Killed, or failing, in the middle of its turn: what it was reopened for is tried
-          // again, and the turn that tries it is told, as after a restart, that the one before
-          // was cut off and may have done part of the work
-          brokeOff: () => {
-            cutOff.add(key)
-            keepCutOff()
-          },
-          keepIn: inHome('logs'),
-          said: (words) => saidLast.set(key, words),
-          // Written down before it is given anything to do, or it is not to run: see `carryOn`
-          began: (pid, since, cgroup) => {
-            if (since === undefined) throw new Error('which process it is could not be told')
-            const boot = bootId()
-            // This conservative copy predates every signal and every possible disk failure.
-            // Only a verified ending removes it. A crash cannot turn missing evidence into
-            // permission to reopen beside a detached command.
-            running.set(key, { pid, since, told: SINCE_TOLD, run: runId, unsure: true, ...(boot ? { boot } : {}), ...(cgroup ? { cgroup } : {}) })
-            try {
-              keepRuns(true)
-            } catch (err) {
-              running.delete(key)
-              throw err
+        )
+      // A Claude Code run is noted as It's from now, before it starts, so that a turn begun in it
+      // by anything it starts is not taken for anyone's choice of mode
+      const runFrom = Date.now()
+      const ofRuns = now.harness === 'claude-code' && claudeRuns ? [...(claudeRuns.get(now.id) ?? []), [runFrom, null] as [number, number | null]] : null
+      if (ofRuns && claudeRuns) {
+        claudeRuns.delete(now.id)
+        claudeRuns.set(now.id, ofRuns)
+        // Not written down, it is not to run: a turn something in it began could be taken, after a restart, for a choice of anyone's
+        if (!keepClaudeRuns()) {
+          claudeRuns.get(now.id)?.pop()
+          ended = 'It could not write down that it was reopening this conversation, so it was not reopened'
+          return ended
+        }
+      }
+      // And the mode Claude Code began it in is looked for as soon as it has written it down. Where
+      // that is not the mode It asked for, Claude Code would not give that one, as where Auto is not
+      // offered to the person's account or model, or a setting turns the mode off: the bar says so
+      // while the run goes on, and later runs ask for the next one down for a while
+      const lookFor = (asked: Carrying) => {
+        let looking = asked.mode !== undefined
+        const done = (async () => {
+          // For as long as the run goes on: Claude Code writes it down as the turn begins, however late that is
+          while (looking) {
+            await new Promise((r) => setTimeout(r, 500))
+            const given = claudeRunMode(now.id, cwd, runFrom, claudeFolder(env))
+            if (given === null) continue
+            if (given !== asked.mode && asked.mode) {
+              claudeRefused.set(refusedKey(`${claudeFolder(env)}\0${cwd}`, asked.mode), Date.now())
+              say(`${a(now.harness)} conversation (${short(key)}) was reopened, and Claude Code started it in another permission mode than It asked for`)
+              await noted('refused', asked.mode, given)
             }
-          },
-        },
-      )
+            // Where it runs in more than the conversation was last in, that is said once Claude Code has written down that it does
+            else if (asked.note?.why === 'raised') await noted('raised', asked.note.mode, asked.note.instead)
+            return
+          }
+        })()
+        return () => {
+          looking = false
+          return done
+        }
+      }
+      let stopLooking = lookFor(how)
+      ended = await reopen(how)
+      await stopLooking()
+      // Claude Code refused Bypass Permissions as it began, because it runs as root, and started
+      // nothing: it is reopened at once in the next mode down, and later runs ask for that one first
+      if (ended === CLAUDE_REFUSED_ROOT && !stop.signal.aborted && !uncertain) {
+        claudeRefused.set(refusedKey(`${claudeFolder(env)}\0${cwd}`, 'bypassPermissions'), Date.now())
+        const instead = carryingWith(runMode.mode)
+        if (typeof instead !== 'string' && instead.mode && instead.mode !== 'bypassPermissions') {
+          say(
+            `${a(now.harness)} conversation (${short(key)}) was refused Bypass Permissions by Claude Code, as It runs as root; it is reopened in the mode below`,
+          )
+          await noted('refused', 'bypassPermissions', instead.mode)
+          how = instead
+          stopLooking = lookFor(how)
+          ended = await reopen(how)
+          await stopLooking()
+        }
+      }
+      // Ended, unless It could not make sure that nothing of it is left: then it counts as going on
+      // until that is made sure of (`endClaudeRuns`)
+      if (ofRuns && !unsettled.has(key)) ofRuns[ofRuns.length - 1]![1] = Date.now()
+      keepClaudeRuns()
+      // Claude Code ended a turn in auto mode itself, whose actions its check could not reach: it
+      // ran, and is handed over as any turn that ran (see `CLAUDE_AUTO_UNCHECKED`)
+      if (ended === CLAUDE_AUTO_UNCHECKED) {
+        say(
+          `${a(now.harness)} conversation (${short(key)}) was reopened in auto mode, and Claude Code could not reach that mode’s check; it is taken as handed over`,
+        )
+        ended = null
+      }
+      // Codex would not run in the mode given, as its administrator's requirements forbid it: it is
+      // reopened at once in the next mode down, which allows less, and so on, never in one that
+      // allows more, and the page says so. Where there is none below, it is a failure as any is
+      while (ended === CODEX_MODE_REFUSED && !stop.signal.aborted && !uncertain && runMode.mode !== null) {
+        const below = wakeModeBelow(now.harness, runMode.mode)
+        if (below === null) break
+        const refused = runMode.mode
+        const fallback = runIn(below)
+        const instead = carryingWith(fallback.mode)
+        if (typeof instead === 'string' || fallback.mode === null) break
+        say(`${a(now.harness)} conversation (${short(key)}) was refused its mode by Codex's requirements; it is reopened in the one below`)
+        void noted('refused', refused, fallback.mode)
+        runMode = fallback
+        ended = await reopen(instead)
+      }
+      // Codex interrupted the turn under its reviewer: it ran, its refusals are in the conversation,
+      // and it is handed over as any turn that ran, so that the same request is not put to the
+      // reviewer again (see `CODEX_REVIEW_ENDED`)
+      if (ended === CODEX_REVIEW_ENDED) {
+        say(`${a(now.harness)} conversation (${short(key)}) was reopened and Codex interrupted its turn under its reviewer; it is taken as handed over`)
+        ended = null
+      }
       // It ran: what was set aside for this conversation after too many tries is its to be given again
       if (ended === null) revive(now.harness, now.id)
       // It ended badly by itself: a key it lacked may be in the person's shell by the next try
@@ -2617,6 +3207,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       }
       return ended
     } finally {
+      // How the reopening said to be beginning ended, however it ended: a run that threw is `other`
+      if (begun)
+        say(
+          `${begun} ended its reopened run (${ended === null ? 'done' : ended === STOPPED ? 'stopped' : ended === NOT_STARTED ? 'not_started' : wakeWhy(ended)})`,
+        )
       reopenedNow.delete(key)
       runNames.delete(key)
       stoppedRun.delete(key)
@@ -2667,7 +3262,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    */
   const notReopened = async (session: { harness: string; id: string }, why: string) => {
     const words = saidLast.get(follow(keyOf(session.harness, session.id)))
-    const said = words ? `${why}, and its last words were: ${words}` : why
+    const said =
+      words && signedOut(session.harness, words)
+        ? signedOutWhy(APP_NAMES[session.harness] ?? session.harness)
+        : words
+          ? `${why}, and its last words were: ${words}`
+          : why
     // Why its reopening failed is said all the same, since the conversation may be gone for good,
     // and after it what lets it hear the page where it is still open. A conversation known to be
     // open without the add-on is not reopened at all (`keptShut`), so this is said only of one
@@ -2811,7 +3411,13 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
               if (t?.reason === reason && t.via === via) Object.assign(t, { asking: false, said: true })
             }
             const first = some[0]!.session!
-            if (reason !== null)
+            if (reason === CODEX_INTERRUPTED)
+              seldom(
+                `interrupted:${keyOf(first.harness, first.id)}`,
+                `a codex conversation (${short(keyOf(first.harness, first.id))}) is open and its last turn was interrupted, so Codex would keep a click in its queue until the next message there; its page says to send one`,
+              )
+            // Said in the log when the reopening was held back for it (`t3HoldsBack`)
+            else if (reason !== null && reason !== T3_CHECKING)
               seldom(
                 `shut:${keyOf(first.harness, first.id)}`,
                 `${a(first.harness)} conversation (${short(keyOf(first.harness, first.id))}) is open without It’s add-on, so it is not reopened; its page says to type ${reloadIn(first.harness)} in it`,
@@ -2873,7 +3479,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    */
   const keptShut = (click: Offered, open: readonly OpenClaude[]): boolean => {
     if (!unloaded(click.session!, open)) {
-      if (click.heldBack !== undefined) tellHeld(click, null)
+      // What T3 Code's word holds back is told, and taken away, by `t3HoldsBack` and the pass
+      if (click.heldBack !== undefined && click.heldBack !== T3_CHECKING) tellHeld(click, null)
       return false
     }
     tellHeld(click, click.session!.harness === 'pi' ? PI_OPEN_WITHOUT_ADDON : OPEN_WITHOUT_ADDON)
@@ -2888,7 +3495,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if (session.harness !== 'claude-code') return false
     const cwd = conversationFolder(session)
     const env = profileEnvironment(session.harness, conversationProfile(session), harnessEnv())
-    const wrote = cwd && typeof env !== 'string' ? claudeWroteAt(session.id, cwd, env.CLAUDE_CONFIG_DIR) : null
+    const wrote = cwd && typeof env !== 'string' ? claudeWroteAt(session.id, cwd, claudeFolder(env)) : null
     if (wrote === null || now - wrote >= CLAUDE_QUIET_MS) return false
     // What this machine's own reopening of it wrote is not somebody at work in it
     const ours = ranUntil.get(follow(keyOf(session.harness, session.id)))
@@ -2910,6 +3517,26 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const codexOpen = (key: string) => {
     const holder = codexHold(key)
     return holder === null ? null : holder === 'elsewhere'
+  }
+  /**
+   * Whether a Codex conversation's last turn was interrupted, as Codex's own file of it says
+   * (`codexInterruptedAt`), and no turn has begun since. A hook that said a turn began after the
+   * interruption counts as well as the file: Codex may not have written of that turn yet.
+   */
+  const codexInterrupted = (key: string): boolean => {
+    const env = profileEnvironment('codex', conversationProfile({ harness: 'codex', id: threadOf(key) }), harnessEnv())
+    if (typeof env === 'string') return false
+    const at = codexInterruptedAt(threadOf(key), env.CODEX_HOME)
+    if (at === null) return false
+    const s = sessions.get(key)
+    return !(s?.busy === true && s.busyAt > at)
+  }
+  /** Whether a Codex conversation's last turn was interrupted, as Codex's own file of it says, since a turn was last heard to begin. */
+  const codexStoppedSinceBegun = (key: string, begunAt: number): boolean => {
+    const env = profileEnvironment('codex', conversationProfile({ harness: 'codex', id: threadOf(key) }), harnessEnv())
+    if (typeof env === 'string') return false
+    const at = codexInterruptedAt(threadOf(key), env.CODEX_HOME)
+    return at !== null && at > begunAt
   }
   const codexPut = (thread: string, text: string) => {
     const env = profileEnvironment('codex', conversationProfile({ harness: 'codex', id: thread }), harnessEnv())
@@ -2938,6 +3565,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     const key = follow(keyOf(harness, line))
     /** The other clicks waiting for the same conversation, which go with this one in the same message. */
     let withIt: Offered[] = []
+    /** Whether a reopening was counted against the conversation (`room`), and for clicks someone was at the page for. */
+    let counted: { attended: boolean } | undefined
+    /** Whether the reopening was not started because T3 Code may yet name a thread that holds the conversation. */
+    let forT3 = false
     const giveBack = async () => {
       for (const c of withIt) {
         journal('released', c.id)
@@ -2959,13 +3590,23 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // is done: so it is left where the waiter takes it.
       if (awaited(click, Date.now())) return
       // Nor is the app's command run once the app is not connected any more: the person may have
-      // disconnected it while the click stood in line
-      if (!connected(harness)) return
+      // disconnected it while the click stood in line. T3 Code's server, which runs no command of
+      // the app's, is asked only that the app is still chosen.
+      const stillFor = () => (t3 ? throughT3(harness) : connected(harness))
+      if (!stillFor()) return
       // Nor is a conversation reopened once the person has switched that off, or more often than it may be
       if ((reopening && !wakes(harness, click.at)) || (starting && !room(key, someoneThere(click, offered)))) return
+      // Nor once a thread of T3 Code has been found to hold it while the click stood in line, as
+      // a search that went on, or the conversation being heard from, may find, nor while T3 Code
+      // may yet name one: the click is looked at afresh on the next pass
+      if (reopening && t3Unsure(click, key)) return
       // Codex's queue is for a conversation some Codex has open. One that was closed while this
       // click stood in line is not given it: the click is looked at afresh on the next pass.
       if (!reopening && !t3 && codexOpen(key) !== true) return
+      // Nor one whose last turn the person interrupted while this click stood in line: Codex
+      // would keep it until their next message there, and the click is looked at afresh on the
+      // next pass, which has the page say what brings it on
+      if (!reopening && !t3 && codexInterrupted(key)) return
       // Only if it is still for this conversation on this machine: the page may have changed
       // hands while the click stood in line here
       // The hold is counted from before it was asked for: It starts counting when it gives it,
@@ -2980,7 +3621,15 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // And looked at once more, now that the claim is answered: a waiter that began while it
       // was being asked for cannot take what this machine holds, so it is given back to it. It
       // is given back as well when Codex was disconnected in that time.
-      if (closing || unfitting || awaited(click, Date.now()) || !connected(harness) || (reopening && !wakes(harness, click.at))) {
+      if (
+        closing ||
+        unfitting ||
+        awaited(click, Date.now()) ||
+        !stillFor() ||
+        (reopening && !wakes(harness, click.at)) ||
+        (reopening && t3Unsure(click, key)) ||
+        (!reopening && !t3 && codexInterrupted(key))
+      ) {
         journal('released', click.id)
         await release(click.id).catch(() => {})
         return
@@ -3047,6 +3696,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           await release(click.id).catch(() => {})
           return
         }
+        if (reopening) counted = { attended: [click, ...withIt].some((c) => c.attended !== false) }
       }
       // Getting this far may have taken most of the time the hold is good for (a slow answer,
       // twice over). Then it is made good again before anything is started on the strength of
@@ -3073,6 +3723,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           await release(click.id).catch(() => {})
           return
         }
+      }
+      // And once more before the conversation is reopened: a thread of T3 Code found to hold it
+      // while the clicks were being claimed has them, and nothing is run beside it
+      if (reopening && t3Unsure(click, key)) {
+        // Nothing was started, so nothing is counted against the conversation for it
+        if (counted) unroom(key, counted.attended)
+        await giveBack()
+        journal('released', click.id)
+        await release(click.id).catch(() => {})
+        return
       }
       // The command can take as long as a lease lasts, so the lease is kept up while it runs.
       // Only a renewal the backend confirmed keeps it. Told that a click of this hand-over is
@@ -3142,6 +3802,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // Still not settled, it is reopened for nothing: said below, by `carry`, as why
       /** Whether this turn is told that the one before it was cut off: decided before it begins, since its own ending may make such a note anew. */
       const toldCutOff = cutOff.has(key)
+      /** What it is told became of what that turn had started: ended by It, or let go of by the person while It could not tell. */
+      const toldLeft = mayRun.has(key) ? LEFT_MAY_RUN : LEFT_ENDED
       const sent: { click: Offered; toWaiter: boolean; given?: Given; printed?: boolean } = { click, toWaiter: false }
       submitting.set(click.id, sent)
       // What is put into a conversation that is open, or into a thread: the mark alone, where a
@@ -3174,9 +3836,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           // not the same note every time.
           await carry(
             click.session!,
-            `${[click, ...withIt].map((c) => describeClick(asClick(c))).join('\n\n')}\n\n${WOKEN}${stoppedByPerson.has(key) ? `\n\n${WAS_STOPPED}` : ''}${toldCutOff ? `\n\n${WAS_CUT_OFF}` : ''}`,
-            // Still wanted at the moment it would start: the app connected, and reopening switched on for it
-            () => connected(harness) && wakes(harness, click.at),
+            `${[click, ...withIt].map((c) => describeClick(asClick(c))).join('\n\n')}\n\n${wokenNote(harness)}${stoppedByPerson.has(key) ? `\n\n${WAS_STOPPED}` : ''}${toldCutOff ? `\n\n${WAS_CUT_OFF} ${toldLeft}` : ''}`,
+            // Still wanted at the moment it would start: the app connected, reopening switched on
+            // for it, and no thread of T3 Code found to hold it, or about to be, meanwhile
+            () => {
+              if (!connected(harness) || !wakes(harness, click.at)) return false
+              forT3 = t3Unsure(click, key)
+              return !forT3
+            },
             [click, ...withIt].map((c) => c.id),
             mine,
           ).then((ended) => {
@@ -3224,6 +3891,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // connector that starts next: nobody stopped it, and nothing is counted against it
       // Never started: given back as it was, with nothing counted against the conversation and no note used up
       if (refused === NOT_STARTED) {
+        // Kept from running for T3 Code's word at the last moment: nothing is counted against the conversation for it
+        if (forT3 && counted) unroom(key, counted.attended)
         lostHold.delete(mine)
         await giveBack()
         journal('released', click.id)
@@ -3443,7 +4112,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     routing = true
     try {
       // Discovery outlives the click that started it, including a completed fallback delivery.
-      for (const [key, session] of t3Pending) if (connected(session.harness)) t3For(key, session)
+      for (const [key, session] of t3Pending) if (throughT3(session.harness)) t3For(key, session)
       await retireLostClaims()
       await recovery
         .pruneWaiters(Date.now(), (key, restored) => (!restored || sessions.has(follow(key))) && !turnRunning(follow(key), Date.now()))
@@ -3621,6 +4290,13 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       now = Date.now()
 
       for (const id of t3Waits.keys()) if (!offeredHere.has(id)) t3Waits.delete(id)
+      for (const [id, held] of t3HoldFrom)
+        if (offeredHere.has(id)) held.seen = steady()
+        else if (steady() - held.seen > T3_HOLD_KEPT_MS) {
+          t3HoldFrom.delete(id)
+          t3HeldSaid.delete(id)
+          t3OverSaid.delete(id)
+        }
       // Before anything is decided about any of them: a click the person asked to have tried
       // again may be one that a click behind it would otherwise wait for, or go with
       for (const click of offeredHere.values()) retried(click)
@@ -3644,7 +4320,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         const session = click.session
         let thread: ReturnType<typeof t3For>
         const heldInT3 = (): boolean => {
-          thread = connected(session.harness) && !reopenedNow.has(key) ? t3For(key, session, click.id) : undefined
+          thread = throughT3(session.harness) && !reopenedNow.has(key) ? t3For(key, session, click.id) : undefined
           return thread !== undefined
         }
         const s = sessions.get(key)
@@ -3663,6 +4339,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         const seen = hookSeen.get(click.id)
         const fresh = seen?.tag === tag(click) && performance.now() - seen.at < FRESH_MS
         const forAddOn = listening || (inTurn && fresh && !queuedBefore)
+        // Whether this pass keeps it from reopening while T3 Code has yet to say, or for being open without It's add-on, each of which its page says
+        let heldForT3 = false
+        let shut = false
         // Which of the other ways it goes, asked only where the first does not take it
         const way = forAddOn
           ? undefined
@@ -3673,16 +4352,40 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
               // write it, and refuses another. A run of It's own that is ending holds it until it
               // has gone, which is a moment, and the click is reopened for then.
               // Nor while T3 Code, running here, has yet to say that none of its threads holds it:
-              // reopened outside T3 Code, a conversation a thread holds would run beside the thread
-              reopens: () =>
-                wakes(session.harness, click.at) &&
-                connected(session.harness) &&
-                (!codex || (!reopenedNow.has(key) && codexHold(key) === false)) &&
-                !runtimes.blocksWake(session.harness) &&
-                !t3Undecided(key) &&
-                // Asked last, since it tells the page: only of a click that would otherwise be reopened for
-                !keptShut(click, openThisPass),
+              // reopened outside T3 Code, a conversation a thread holds would run beside the
+              // thread. That is waited for only so long (`t3HoldsBack`)
+              reopens: () => {
+                if (
+                  !wakes(session.harness, click.at) ||
+                  !connected(session.harness) ||
+                  (codex && (reopenedNow.has(key) || codexHold(key) !== false)) ||
+                  runtimes.blocksWake(session.harness)
+                )
+                  return false
+                // Asked last, since each tells the page: only of a click that would otherwise be
+                // reopened for. One that is open without It's add-on is not reopened whatever T3
+                // Code says, and its wait for T3 Code begins only once nothing else keeps it shut
+                shut = keptShut(click, openThisPass)
+                if (shut) return false
+                heldForT3 = t3HoldsBack(click, key)
+                return !heldForT3
+              },
             })
+        // A Codex that has the conversation open, and whose last turn the person interrupted,
+        // keeps what its queue is given until their next message there, and no hook of that
+        // turn is still to come. Put in the queue, the click would be said to be with the
+        // agent while nothing ran. It waits here instead, its page says what brings it on, and
+        // it is as new to the turn that message begins as one made then, so that turn's hooks
+        // hand it over. A conversation held in a thread of T3 Code goes to its thread as ever.
+        if (codex && (forAddOn || way === 'queue') && !t3Only(key) && codexInterrupted(key)) {
+          tellHeld(click, CODEX_INTERRUPTED)
+          hookSeen.delete(click.id)
+          hookSeen.set(click.id, { tag: tag(click), at: performance.now() })
+          continue
+        }
+        if (click.heldBack === CODEX_INTERRUPTED) tellHeld(click, null)
+        // Its page said It was checking with T3 Code, and this pass does not keep it for that
+        if (click.heldBack === T3_CHECKING && !heldForT3 && !shut) tellHeld(click, null)
         if (forAddOn) {
           // Route 1: the add-on will ask for it, or the running turn's next hook will
           const asked = steady()
@@ -3740,7 +4443,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           // that the click waits, and goes with the next reopening. Nor while it is at work in a
           // window It cannot see into: it is looked at again once it is quiet. Never where It
           // knows it is open without It's add-on (`keptShut`): that click waits for /reload-plugins, or /reload in Pi.
-          const left = SETTLE_MS - beenThere(click, now)
+          // Nor in the first seconds after this connector began to listen, when an open
+          // conversation's add-on may not have found it yet (`ADDONS_HEARD_MS`): heard by then,
+          // the conversation is given the click by its add-on instead.
+          const left = Math.max(SETTLE_MS - beenThere(click, now), heardLeft(session.harness))
           if (left > 0) {
             waitingBehind.add(key)
             soon(left + 10)
@@ -3914,6 +4620,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (typeof body.busy === 'boolean') {
         s.busy = body.busy
         s.busyAt = Date.now()
+        if (body.busy && body.begins === true) s.begunAt = s.busyAt
         // A turn has begun in a conversation that It is not reopening: the person is in it
         // themselves, and what they stopped is no longer its last turn. The note of the stop
         // is let go, where it would otherwise be told to the agent at some later reopening,
@@ -3979,20 +4686,36 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         const unreadToo = unread && (shown === null || body.unread === true)
         // Each is still owed the word that a turn of its was cut off, and that is written down
         // first: where it cannot be, nothing is let go of, and the person is told so
+        /** Those newly said to have been let go of, and to be said so no longer where they are not let go of after all: a run that stays held is still looked at, and may yet be ended. */
+        const letGo: string[] = []
+        const keptOn = () => {
+          for (const key of letGo) mayRun.delete(key)
+          if (letGo.length) keepCutOff()
+        }
         for (const key of keys) {
           if (unsettled.get(key)?.stopped || stoppedByPerson.has(key)) rememberStopped(key)
-          else cutOff.add(key)
+          else {
+            cutOff.add(key)
+            // Nothing of the run was ended, and whatever it started may be there still: its next turn is told that as well
+            if (!mayRun.has(key)) letGo.push(key)
+            mayRun.add(key)
+          }
         }
         keepCutOff()
-        if ((keys.length && !cutOffKept) || keys.some((key) => pendingStops.has(key))) return [200, { cleared: 0, unkept: true }]
+        if ((keys.length && !cutOffKept) || keys.some((key) => pendingStops.has(key))) {
+          keptOn()
+          return [200, { cleared: 0, unkept: true }]
+        }
         const clearing = keys.map((key) => [key, unsettled.get(key)!] as const)
         for (const key of keys) unsettled.delete(key)
         try {
           if (keys.length) keepRuns(true)
         } catch {
           for (const [key, run] of clearing) unsettled.set(key, run)
+          keptOn()
           return [200, { cleared: 0, unkept: true }]
         }
+        for (const key of keys) endClaudeRuns(key)
         // What was set aside meanwhile is tried again: for each conversation that was held,
         // and where none was reopened at all, for every conversation this machine had given up on
         const back = new Set(keys)
@@ -4010,6 +4733,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           for (const { for: tried } of toPark.values()) if (tried) back.add(keyOf(tried.harness, tried.id))
           unread = false
           unreadWhereItWas = false
+          // The person says that nothing It reopened before is running: nothing of a run with no end is either
+          if (claudeRuns) for (const id of claudeRuns.keys()) if (id !== '*') endClaudeRuns(`claude-code:${id}`)
         }
         for (const [id, { for: tried }] of [...toPark]) if (tried && back.has(keyOf(tried.harness, tried.id))) toPark.delete(id)
         for (const key of back) revive(key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1))
@@ -4232,6 +4957,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   }
   try {
     writePrivate(infoFile(), info)
+    listeningSince = performance.now()
   } catch (err) {
     // Where the note cannot be written, on a disk that is full say, nothing can find this
     // connector. What it opened is closed, so that the next try, half a minute on, does not
@@ -4263,7 +4989,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     for (const h of found)
       record('app.seen', {
         agent: agentOf(h.id),
-        addon: h.addon,
+        // A published field, whose words do not change here: an add-on the app has turned off is counted as it was before It told the two apart
+        addon: h.addon === 'disabled' ? 'not_connected' : h.addon,
         version: /^\d{1,4}\.\d{1,4}\.\d{1,4}/.exec(h.version ?? '')?.[0] ?? 'unknown',
         wake: wakesOn(process.platform, true) && wakesNow.has(h.id),
       })
@@ -4363,7 +5090,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       const now = follow(key)
       for (const k of [key, now, ...(earlier.get(now) ?? [])]) {
         noted.add(k)
-        if (connected(k.slice(0, k.indexOf(':')))) ids.add(k)
+        if (throughT3(k.slice(0, k.indexOf(':')))) ids.add(k)
       }
     }
     // Counted whether or not they are here, so that what one is offered while here is still
@@ -4470,6 +5197,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         }
         inbox = clicks
         for (const click of clicks) recoveredClicks.delete(click.id)
+        // A picture that an action of the tour's first page carried is written to a file for its agent now, so that it is there when the agent is told
+        for (const click of clicks) keepPictureFor(click, conversationFolder)
         void route()
       },
       (err) => {
@@ -4504,6 +5233,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   let plainUntil = 0
   /** And until when a machine on Windows leaves out of its report that it reopens conversations there, for the same reason. */
   let unsaidUntil = 0
+  /** Until when the word that this It reopens in the mode chosen is left out of reports, where It refused it lately. */
+  let unmodedUntil = 0
   const lookForNewer = async () => {
     if (!looksForNewer()) latestKnown = ''
     else {
@@ -4548,6 +5279,91 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       upgradingNow = false
     }
   }
+  /**
+   * An app that has It's add-on turned off, which the person may have done on purpose, is said
+   * in the log by a code, when it is first found so and then every few hours while it stays so,
+   * and not with every look: It does not turn the add-on on again, and the site says how to.
+   */
+  const offSaid = new Map<string, number>()
+  const sayOff = () => {
+    for (const h of found) {
+      if (h.addon !== 'disabled' || !chosen(h.id)) {
+        offSaid.delete(h.id)
+        continue
+      }
+      const at = offSaid.get(h.id)
+      if (at !== undefined && Date.now() - at < OFF_SAID_MS) continue
+      offSaid.set(h.id, Date.now())
+      say(
+        `${KNOWN[h.id].label}: addon_disabled: the app has It’s add-on turned off, so none of its conversations is handed a click but through T3 Code; It turns it on again only when the person asks, under Machines or with it setup`,
+      )
+    }
+  }
+  // Turning an add-on back on, as the person asked on the site: with the app's own command,
+  // for an app the person connected here whose add-on this machine finds turned off, and with
+  // nothing from the site but which app. What became of it goes back to the site in a sentence.
+  const turningNow = new Set<string>()
+  // The apps this connector has begun to turn on. One that It has down as being turned on, and
+  // that this connector never began, was begun by a connector that stopped before it was done,
+  // and is done again: it changes nothing where the add-on is on by now.
+  const begunHere = new Set<string>()
+  // The askings this connector stopped claiming once no answer came back, each by when it was
+  // asked: heard of again, as It's every report has it heard of, one is not begun again. One the
+  // person makes afresh, once It takes this one to have been cut short, is another asking.
+  const gaveUp = new Map<string, number | undefined>()
+  const turnOnAsked = async (harness: string, at?: number) => {
+    if (turningNow.has(harness)) return
+    turningNow.add(harness)
+    begunHere.add(harness)
+    try {
+      // Only an asking that It answers it has taken this machine's word for is acted on: one It
+      // no longer has, or an It that does not answer so, waits. Nothing else has an asking taken
+      // up again until It takes it to have been cut short (`TURN_ON_MS`), so one whose answer did
+      // not come back is asked again a few times before then, after a short wait that grows. It
+      // takes the same word twice for one asking, and the app's command is run once, after the
+      // answer that does come back.
+      let claimed: unknown
+      let answered = false
+      const began = steady()
+      for (let wait = 1000; ; wait = Math.min(wait * 2, 30_000)) {
+        try {
+          claimed = await call('mutation', api.machines.turningOn, { harness, state: 'working' })
+          answered = true
+          break
+        } catch {}
+        if (closing || steady() - began + wait > TURN_ON_MS - 60_000) break
+        await new Promise((resolve) => setTimeout(resolve, wait).unref())
+        if (closing) break
+      }
+      // No answer came back at all: one of the claims may have reached It all the same, and It
+      // then has the asking down as at work, which this connector began and is not to begin again
+      if (!answered) {
+        if (gaveUp.size > 20) gaveUp.clear()
+        gaveUp.set(harness, at)
+        return
+      }
+      if (claimed !== true) {
+        begunHere.delete(harness)
+        return
+      }
+      const answer =
+        (TURNS_ON as readonly string[]).includes(harness) && chosen(harness)
+          ? await turnBackOn(harness as (typeof TURNS_ON)[number])
+          : { ok: false as const, why: 'That agent app is not connected on this machine, so nothing was changed.', code: 'not_chosen' }
+      const label = KNOWN[harness as keyof typeof KNOWN]?.label ?? 'an agent app'
+      say(answer.ok ? `${label}: It’s add-on was turned back on, as asked on the site` : `${label}: turn_on_failed: ${answer.code}`)
+      // Looked at afresh, so that the site has the app as it is now before it is told this is over
+      if (!closing) {
+        found = await detectAll()
+        watch()
+        sayOff()
+        await report()
+      }
+      await call('mutation', api.machines.turningOn, answer.ok ? { harness, state: 'done' } : { harness, state: 'failed', why: answer.why }).catch(() => {})
+    } finally {
+      turningNow.delete(harness)
+    }
+  }
   // What is installed on the machine is looked at when the connector starts, when what is
   // wanted changes, when an add-on that was found waiting for the person's yes speaks, and
   // every half hour: each look runs every harness's own command. The report in between says
@@ -4571,6 +5387,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         makeWay()
         found = await detectAll()
         watch()
+        sayOff()
       } finally {
         looking = false
       }
@@ -4589,7 +5406,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     }
     // And on Windows that it reopens closed conversations there, which an It from before one did
     // takes nothing of: each report that It refuses is made again with less, down to the plainest
-    const tries = reports(process.platform, full, legacy, { plain: Date.now() < plainUntil, unsaid: Date.now() < unsaidUntil })
+    const tries = reports(process.platform, full, legacy, {
+      plain: Date.now() < plainUntil,
+      unsaid: Date.now() < unsaidUntil,
+      unmoded: Date.now() < unmodedUntil,
+    })
     await (async () => {
       for (const [n, args] of tries.entries())
         try {
@@ -4600,7 +5421,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           // The word from Windows is left out only where It refused the report for what it said. A
           // report that did not reach It, or was not answered, says nothing of that, and made again
           // without the word just after an update, it would have It take the word away
-          if ('reopens' in args) {
+          if ('modes' in args) {
+            if (!refusedFor(err)) throw err
+            unmodedUntil = Date.now() + 10 * 60_000
+          } else if ('reopens' in args) {
             if (!refusedFor(err)) throw err
             unsaidUntil = Date.now() + 10 * 60_000
           } else plainUntil = Date.now() + 10 * 60_000
@@ -4620,10 +5444,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     (me: {
       wanted: string[]
       wakes?: { harness: string; since: number }[]
+      wakeModes?: { harness: string; mode: string }[]
       runs?: { harness: string; sessionId: string; stop?: boolean; run?: string }[]
       upgrade?: { state: string; version?: string } | null
+      turnOn?: { harness: string; state: string; at?: number }[]
     }) => {
       if (me.upgrade?.state === 'asked') void upgradeAsked(me.upgrade.version)
+      for (const t of me.turnOn ?? []) {
+        if (t.state === 'asked' && t.at !== undefined && gaveUp.get(t.harness) === t.at) continue
+        if (t.state === 'asked' || (t.state === 'working' && !begunHere.has(t.harness))) void turnOnAsked(t.harness, t.at)
+      }
       // A conversation the person asked to have stopped is stopped. One that It has down as
       // running and that is not, which a connector that died leaves behind, is said to be over.
       for (const r of me.runs ?? []) {
@@ -4655,6 +5485,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // Read each time, whatever else changed or did not: it changes nothing that is installed
       const before = [...wakesNow.keys()].sort().join(',')
       wakesNow = new Map((me.wakes ?? []).map((w) => [w.harness, w.since]))
+      // A mode chosen anew is tried as it is at the next reopening: what Claude Code refused before it was chosen is let go of
+      const modesNow = me.wakeModes ?? []
+      if (JSON.stringify(modesNow) !== JSON.stringify(wakeModesNow)) claudeRefused.clear()
+      wakeModesNow = modesNow
       if ([...wakesNow.keys()].sort().join(',') !== before) {
         watch()
         void route()
@@ -4736,6 +5570,15 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   }, 1000)
   // Which open Claude Code conversations have not loaded It's add-on, looked at every few seconds
   const looksOpen = setInterval(() => void reportNotLoaded(), 5_000)
+  // Whether Codex's hooks, found waiting for the person's yes, have been trusted since. Codex
+  // notes that in its settings as the person chooses "Trust all and continue", and may run no
+  // hook of It's until their next message, so its settings are read every few seconds while it
+  // waits, and the machine is looked at again once they say so: the site stops asking at once
+  const looksTrusted = setInterval(() => {
+    try {
+      if (found.some((h) => h.id === 'codex' && h.addon === 'needs_approval') && !codexHooksPending()) void lookAgain()
+    } catch {}
+  }, 3_000)
   // Whether OpenCode refused to load It's add-on, which only its log says: looked at every few
   // seconds while OpenCode is connected, and as soon as the apps have been looked at
   function lookForRefusal() {
@@ -4811,6 +5654,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   })
   clearInterval(tick)
   clearInterval(looksOpen)
+  clearInterval(looksTrusted)
   clearInterval(looksRefused)
   clearInterval(beat)
   clearInterval(alive)

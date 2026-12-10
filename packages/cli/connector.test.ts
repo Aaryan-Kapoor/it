@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { MARK, PROTOCOL_VERSION, TAKES, WAKE_BACK_MS } from '@it/protocol'
+import { LISTENING_MOST, MARK, PROTOCOL_VERSION, T3_CHECKING, TAKES, TURN_ON_MS, WAKE_BACK_MS } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { ADDONS } from './src/addons.generated'
@@ -21,6 +21,11 @@ import * as wake from './src/wake'
 const stand = vi.hoisted(() => ({
   /** What the add-ons were brought to each time the connector had them made to match what is wanted: the apps wanted then. */
   reconciled: [] as string[][],
+  /** The apps whose add-on the connector had turned back on, and what turning one on answers where a test says. */
+  turnedOn: [] as string[],
+  turnOnAnswer: null as null | { ok: false; why: string; code: string },
+  /** Whether Codex has yet to run It's hooks as they are now, as its settings say. */
+  codexPending: true,
   /** What the connector watches the backend for, by the name of the function, and how to tell it something new. */
   watching: new Map<string, (value: any) => void>(),
   /** What it last asked to be told of, for each function it watches. */
@@ -79,9 +84,10 @@ const stand = vi.hoisted(() => ({
     slow: false,
     asked: [] as {
       ids: string[]
-      answer: (thread: string | null | undefined | Error | { status: 'limited' }, progressed?: boolean) => void
-      /** The search it was asked as part of, with how many thread ids the test says it holds. */
-      search: { held?: number }
+      /** Undefined for a search that goes on, which says whether every thread in the conversation's folder has been read (`near`). */
+      answer: (thread: string | null | undefined | Error | { status: 'limited'; near?: boolean }, progressed?: boolean, near?: boolean) => void
+      /** The search it was asked as part of, with how many thread ids the test says it holds, and whether its folder's threads have all been read. */
+      search: { held?: number; near?: boolean }
     }[],
     sent: [] as { thread: string; text: string }[],
     /** What T3 Code says where it will not take a message, and what it refused. */
@@ -113,15 +119,20 @@ vi.mock('./src/t3', async (original) => ({
   t3Refusal: () => stand.t3.refusal ?? undefined,
   t3Search: () => ({}),
   t3Held: (search: { held?: number }) => search.held ?? 0,
-  t3ThreadOf: (_t3: unknown, of: { ids: readonly string[] }, search: { held?: number }) =>
-    new Promise<{ thread: string | null | undefined | Error | { status: 'limited' }; progressed: boolean }>((resolve) => {
-      const answer = (thread: string | null | undefined | Error | { status: 'limited' }, progressed = true) => resolve({ thread, progressed })
+  t3Counted: (search: { held?: number }) => ({ read: search.held ?? 0, listed: 2 * (search.held ?? 0) }),
+  // Whether the search has read every thread in the conversation's folder, as its last answer said
+  t3NearRead: (search: { near?: boolean }) => search.near === true,
+  t3ThreadOf: (_t3: unknown, of: { ids: readonly string[] }, search: { held?: number; near?: boolean }) =>
+    new Promise<{ thread: string | null | undefined | Error | { status: 'limited'; near?: boolean }; progressed: boolean; near: boolean }>((resolve) => {
+      const answer = (thread: string | null | undefined | Error | { status: 'limited'; near?: boolean }, progressed = true, near = false) =>
+        resolve({ thread, progressed, near })
       stand.t3.asked.push({ ids: [...of.ids], answer, search })
       if (!stand.t3.slow) answer(of.ids.map((id) => stand.t3.threads.get(id)).find((thread) => thread !== undefined) ?? null)
-    }).then(({ thread, progressed }) => {
+    }).then(({ thread, progressed, near }) => {
+      search.near = typeof thread === 'object' && thread !== null && !(thread instanceof Error) ? thread.near === true : near
       if (thread instanceof Error) throw thread
-      if (typeof thread === 'object' && thread !== null) return thread
-      return thread === undefined ? { status: 'incomplete', progressed } : thread === null ? { status: 'absent' } : { status: 'found', thread }
+      if (typeof thread === 'object' && thread !== null) return { near: false, ...thread }
+      return thread === undefined ? { status: 'incomplete', progressed, near } : thread === null ? { status: 'absent' } : { status: 'found', thread }
     }),
   // Whether a thread runs a conversation now: the thread T3 Code holds it in, where the test says one does, and
   // otherwise none, or not known where the test says T3 Code could not say
@@ -226,6 +237,13 @@ vi.mock('./src/setup', async (original) => {
     claudeFolders: () => stand.claudeFolders,
     detectAll: async () => stand.found,
     newerProgramSeen: () => false,
+    codexHooksPending: () => stand.codexPending,
+    turnBackOn: async (id: string) => {
+      stand.turnedOn.push(id)
+      if (stand.turnOnAnswer) return stand.turnOnAnswer
+      stand.found = stand.found.map((h) => (h.id === id && h.addon === 'disabled' ? { ...h, addon: 'connected' } : h))
+      return { ok: true }
+    },
     reconcile: async (chosen: readonly string[] | (() => readonly string[])) => {
       stand.reconciled.push([...(typeof chosen === 'function' ? chosen() : chosen)])
       return []
@@ -308,12 +326,16 @@ vi.mock('./src/lib', async (original) => {
       if (name === 'delivery:lost') return []
       if (name === 'delivery:giveBackBatch') return { back: [], done: true }
       if (name === 'delivery:handedOff') return { already: false }
+      // It takes a machine's word that it is at work on turning an add-on back on, as it does where it was asked
+      if (name === 'machines:turningOn') return true
       return null
     },
   }
 })
 
 import {
+  ADDONS_HEARD_MS,
+  CODEX_INTERRUPTED,
   type ConnectorInfo,
   infoFile,
   local,
@@ -332,7 +354,7 @@ import { claimLock } from './src/legacy-lock'
 import * as files from './src/lib'
 import { readJson } from './src/lib'
 import { alone, startOf } from './src/serve/backend'
-import { identity, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED } from './src/wake'
+import { identity, LEFT_ENDED, LEFT_MAY_RUN, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED } from './src/wake'
 
 // The real clock, kept from before any test puts a stand-in in its place
 const really = setTimeout
@@ -386,7 +408,13 @@ const CONNECTED = [
  */
 async function start(
   over: 'socket' | 'port' = 'socket',
-  apps: { wanted?: string[]; found?: typeof stand.found; deferSettings?: boolean } = {},
+  apps: {
+    wanted?: string[]
+    found?: typeof stand.found
+    deferSettings?: boolean
+    /** How long after it starts it reopens nothing: none, unless a test is about that wait. */
+    addonsHeardMs?: number
+  } = {},
   /** What is put into the folder before the connector starts in it. */
   first: (home: string) => void = () => {},
   existing?: string,
@@ -404,7 +432,7 @@ async function start(
   if (over === 'port') process.env.IT_CONNECTOR_PORT = '1'
   else delete process.env.IT_CONNECTOR_PORT
   const had = { SIGTERM: new Set(process.listeners('SIGTERM')), SIGINT: new Set(process.listeners('SIGINT')) }
-  const running = runConnector((line) => said.push(line))
+  const running = runConnector((line) => said.push(line), apps.addonsHeardMs ?? 0)
   // It is up once it answers, watches the backend, and can be told to stop
   const stopper = () => process.listeners('SIGTERM').find((l) => !had.SIGTERM.has(l)) as ((signal: string) => void) | undefined
   await until(() => existsSync(infoFile()) && stand.watching.has('delivery:inboxPage') && stand.watching.has('machines:me') && stopper() !== undefined)
@@ -415,6 +443,20 @@ async function start(
     for (const sig of ['SIGTERM', 'SIGINT'] as const) for (const l of process.listeners(sig)) if (!had[sig].has(l)) process.removeListener(sig, l)
   }
   return readJson<ConnectorInfo>(infoFile())!
+}
+
+/** What Codex's own file of a conversation says of its turns: one line for each word, the last of them written now. */
+const codexKept = (n: number, ...marks: string[]) => {
+  const day = path.join(process.env.CODEX_HOME!, 'sessions', '2026', '11', '10')
+  mkdirSync(day, { recursive: true })
+  const lines = marks.map((type, i) =>
+    JSON.stringify({
+      timestamp: new Date(Date.now() + 5 - (marks.length - 1 - i)).toISOString(),
+      type: 'event_msg',
+      payload: { type, ...(type === 'turn_aborted' ? { reason: 'interrupted' } : {}) },
+    }),
+  )
+  writeFileSync(path.join(day, `rollout-2026-11-10T10-00-00-thread-${n}.jsonl`), `${lines.join('\n')}\n`)
 }
 /** What It tells the connector the person has chosen on this machine. */
 const wants = (wanted: string[]) => stand.watching.get('machines:me')!({ wanted })
@@ -436,6 +478,9 @@ afterEach(async () => {
   stand.calls.length = 0
   stand.recorded.length = 0
   stand.reconciled.length = 0
+  stand.turnedOn.length = 0
+  stand.turnOnAnswer = null
+  stand.codexPending = true
   stand.claudeFolders.length = 0
   stand.claudeScans = 0
   stand.claudeKept = []
@@ -862,6 +907,33 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     expect(readFileSync(path.join(home, 'given'), 'utf8')).toContain('[action click-1]')
     expect(stand.codex).toEqual([])
     expect(conversationProfile({ harness: 'codex', id: 'thread-1' })).toBeUndefined()
+    // Written down as it began and as it ended, by a shortened id, a count and a word, and nothing of where it ran
+    await until(() => said.some((line) => line.includes('ended its reopened run')))
+    const lines = said.filter((line) => /reopened/.test(line))
+    expect(lines.map((line) => line.replace(/\(thread-1\)|\([^)]*\)(?= is| ended)/, '(id)'))).toEqual([
+      'a codex conversation (id) is being reopened for 1 click',
+      'a codex conversation (id) ended its reopened run (done)',
+    ])
+    expect(lines.join('\n')).not.toContain(home)
+  })
+
+  test('Auto-wake writes down a reopening that came to nothing, by the word for how it ended and never the app’s own words.', async () => {
+    stand.profiles = false
+    await start('socket', {}, (home) => {
+      writeFileSync(path.join(home, 'conversations.json'), JSON.stringify({ 'codex:thread-1': { cwd: home, at: Date.now() } }))
+      const bin = path.join(home, 'bin')
+      mkdirSync(bin)
+      writeFileSync(path.join(bin, 'codex'), '#!/bin/sh\ncat > /dev/null\necho "a secret of the person\'s" >&2\nexit 3\n', { mode: 0o755 })
+      process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+    })
+    stand.closed.add('thread-1')
+    stand.watching.get('machines:me')!({ wanted: ['codex'], wakes: [{ harness: 'codex', since: Date.now() - 60_000 }] })
+    offered(click(1))
+    await until(() => said.some((line) => line.includes('ended its reopened run')))
+    expect(said.filter((line) => line.includes('ended its reopened run')).map((line) => line.replace(/\([^)]*\)(?= ended)/, '(id)'))).toEqual([
+      'a codex conversation (id) ended its reopened run (exited)',
+    ])
+    expect(said.join('\n')).not.toContain('a secret of the person')
   })
 
   test.each(['open', 'closed'])('A Codex conversation that is %s and whose recorded profile is gone is neither queued nor reopened.', async (state) => {
@@ -1250,6 +1322,52 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     expect(noted()).toEqual(['pi:conversation-1'])
   })
 
+  test('the note of It’s Claude Code runs is kept small without a run of It’s ever ceasing to be one, and a conversation that may still run is kept whole', async () => {
+    const { trimClaudeRuns } = await import('./src/connector')
+    const runs = new Map<string, [number, number | null][]>([['a', Array.from({ length: 23 }, (_, n) => [n * 10, n * 10 + 5] as [number, number | null])]])
+    trimClaudeRuns(runs, 20, 2)
+    // Twenty left, the oldest kept as one that covers what they covered
+    expect(runs.get('a')).toHaveLength(20)
+    expect(runs.get('a')![0]).toEqual([0, 35])
+    // Past the most conversations, one that has ended leaves its last end for every conversation; one still running stays
+    runs.set('b', [[300, null]])
+    runs.set('c', [[400, 405]])
+    trimClaudeRuns(runs, 20, 2)
+    expect([...runs.keys()].sort()).toEqual(['*', 'b', 'c'])
+    expect(runs.get('*')).toEqual([[0, 225]])
+    runs.set('d', [[500, null]])
+    trimClaudeRuns(runs, 20, 2)
+    expect(runs.has('b') && runs.has('d')).toBe(true)
+    expect(runs.get('*')).toEqual([[0, 405]])
+  })
+
+  test('a Claude Code run the connector before it noted the beginning of, and not the run itself, is taken to have ended once it starts; one that note of runs names is not, until it is made sure of', async () => {
+    const ID = '11111111-2222-4333-8444-555555555555'
+    const HELD = '66666666-7777-4888-8999-000000000000'
+    const noted = () => JSON.parse(readFileSync(path.join(home, 'claude-runs.json'), 'utf8'))
+    await start('socket', {}, (home) => {
+      writeFileSync(
+        path.join(home, 'claude-runs.json'),
+        JSON.stringify({
+          [ID]: [
+            [1000, 2000],
+            [3000, null],
+          ],
+          [HELD]: [[4000, null]],
+        }),
+      )
+      // A run of the other that the system cannot be asked about: it stays held, and so does its open run
+      writeFileSync(
+        path.join(home, 'runs.json'),
+        JSON.stringify({ [`claude-code:${HELD}`]: { pid: 2 ** 22 - 7, since: 'not a start this system gives', unsure: true } }),
+      )
+    })
+    await until(() => noted()[ID][1][1] !== null)
+    expect(noted()[ID][0]).toEqual([1000, 2000])
+    expect(noted()[ID][1][1]).toBeGreaterThan(3000)
+    expect(noted()[HELD]).toEqual([[4000, null]])
+  })
+
   test('with reopening switched on, a closed conversation is reopened with the click itself, and Codex’s queue is never used for it', async () => {
     await start()
     stand.closed.add('thread-1')
@@ -1270,8 +1388,8 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
   })
 
   /** A connector that reopens conversations of `harness`, with what is noted of the conversation `id` written in its folder before it starts. */
-  const reopensFor = async (harness: string, id: string, note: Record<string, unknown> | null, heard = false) => {
-    await start('socket', { wanted: [harness], found: [...CONNECTED, { id: harness, version: '2.1.300', addon: 'connected' }] }, (home) => {
+  const reopensFor = async (harness: string, id: string, note: Record<string, unknown> | null, heard = false, addonsHeardMs = 0) => {
+    await start('socket', { wanted: [harness], found: [...CONNECTED, { id: harness, version: '2.1.300', addon: 'connected' }], addonsHeardMs }, (home) => {
       if (note)
         writeFileSync(
           path.join(home, 'conversations.json'),
@@ -1515,6 +1633,62 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     expect(said.some((line) => line.includes('was not taken by the reopening of its conversation'))).toBe(true)
     await until(() => stand.recorded.some((r) => r.name === 'agent.woken'))
     expect(stand.recorded.find((r) => r.name === 'agent.woken')!.properties).toEqual({ result: 'declined', agent: 'claude-code', why: 'no_folder' })
+  })
+
+  describe('a click that waited while It was stopped, for a conversation that may be open', () => {
+    const ask = (harness: string, id: string) =>
+      local<{ clicks: { id: string }[] }>(`/clicks?harness=${harness}&session=${encodeURIComponent(id)}`, { method: 'POST', body: {} })
+    const reopenings = () => failures().length + stand.calls.filter((c) => c.name === 'machines:runBegan').length
+
+    test.each([
+      ['claude-code', CLAUDE_ID],
+      ['pi', 'conversation-1'],
+      ['opencode', 'conversation-1'],
+      ['hermes', 'conversation-1'],
+    ])(
+      'is given to the open %s conversation whose add-on finds the connector a few seconds after it starts, and that conversation is not reopened beside it',
+      async (harness, id) => {
+        await reopensFor(harness, id, null, false, ADDONS_HEARD_MS)
+        offered({ ...click(1), session: { harness, id } })
+        // An add-on reads the connector's note again every three seconds while no connector answers it, and asks every second
+        await pause(3500)
+        expect(reopenings()).toBe(0)
+        await ask(harness, id)
+        await until(async () => ((await ask(harness, id))?.clicks ?? []).some((c) => c.id === 'click-1'))
+        await pause(500)
+        expect(reopenings()).toBe(0)
+      },
+      20_000,
+    )
+
+    test('is reopened for once the add-ons have had their time, where its conversation is closed, and a click that comes after that is reopened for at once', async () => {
+      await reopensFor('claude-code', CLAUDE_ID, null, false, ADDONS_HEARD_MS)
+      offered({ ...click(1), session: { harness: 'claude-code', id: CLAUDE_ID } })
+      await pause(1000)
+      expect(reopenings()).toBe(0)
+      const real = performance.now.bind(performance)
+      const later = vi.spyOn(performance, 'now').mockImplementation(() => real() + ADDONS_HEARD_MS)
+      try {
+        await until(() => failures().length > 0, 3000)
+        expect(failures()[0]!.args).toEqual({ for: { harness: 'claude-code', id: CLAUDE_ID }, why: GONE })
+        // Long after the connector started, nothing waits for an add-on that is silent: the click is reopened for after the usual moment
+        const asked = real()
+        offered({ ...click(2), session: { harness: 'claude-code', id: '22222222-2222-4333-8444-555555555555' } })
+        await until(() => failures().length > 1, ADDONS_HEARD_MS)
+        // Well within the seven seconds a second wait would take, with room for a slow machine
+        expect(real() - asked).toBeLessThan(ADDONS_HEARD_MS / 2)
+      } finally {
+        later.mockRestore()
+      }
+    })
+
+    test('for Codex is reopened for at once, since Codex says by its own lock whether a conversation is open', async () => {
+      await reopensFor('codex', 'thread-1', null, false, ADDONS_HEARD_MS)
+      stand.closed.add('thread-1')
+      offered(click(1))
+      await until(() => failures().length > 0, 3000)
+      expect(failures()[0]!.args).toEqual({ for: { harness: 'codex', id: 'thread-1' }, why: GONE })
+    })
   })
 
   test('a Pi conversation that published its page without It’s add-on, and has not been heard from since, is never reopened, and its page says to type /reload in it', async () => {
@@ -1867,6 +2041,34 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       await oneTry(1)
       expect(said.some((line) => line.includes('try 2 of 4'))).toBe(true)
       expect(said.filter((line) => line.includes('try 1 of 4'))).toHaveLength(1)
+    },
+  )
+
+  test.skipIf(process.platform === 'win32')(
+    'a reopening that fails because the app is signed out says so on the page in It’s own words, and the app’s words are in no line of the log',
+    async () => {
+      // Codex's own command, signed out: it reads what it was given, and fails as Codex does without its sign-in
+      const bin = mkdtempSync(path.join(os.tmpdir(), 'it-codex-bin-'))
+      const folder = mkdtempSync(path.join(os.tmpdir(), 'it-held-'))
+      made.push(bin, folder)
+      writeFileSync(
+        path.join(bin, 'codex'),
+        `#!/bin/sh\ncat > /dev/null\necho 'ERROR: unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, cf-ray: 9a0b1c2d3e4f5a6b-IAD' >&2\nexit 1\n`,
+        { mode: 0o755 },
+      )
+      process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+      await start('socket', {}, () => noteConversation({ harness: 'codex', id: 'thread-1' }, folder))
+      stand.closed.add('thread-1')
+      stand.watching.get('machines:me')!({ wanted: ['codex'], wakes: [{ harness: 'codex', since: Date.now() - 60_000 }] })
+      offered(click(1))
+      const failures = () => stand.calls.filter((c) => c.name === 'machines:wakeFailed')
+      await until(() => failures().length === 1)
+      await settled()
+      expect(failures()[0]!.args).toEqual({
+        for: { harness: 'codex', id: 'thread-1' },
+        why: 'Codex is signed out on this machine, so it could not run: open Codex and sign in',
+      })
+      expect(said.join('\n')).not.toMatch(/401 Unauthorized|Missing bearer|cf-ray/)
     },
   )
 
@@ -2335,6 +2537,97 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     45_000,
   )
 
+  test.skipIf(process.platform === 'win32')(
+    'a reopened agent that is killed with a command of its still running has that command ended, and the turn that tries its click again is told that nothing the turn before had started is running any more',
+    async () => {
+      const bin = mkdtempSync(path.join(os.tmpdir(), 'it-codex-bin-'))
+      const folder = mkdtempSync(path.join(os.tmpdir(), 'it-held-'))
+      made.push(bin, folder)
+      // The first turn starts a command that outlasts it, and is killed while the command runs
+      writeFileSync(
+        path.join(bin, 'codex'),
+        `#!/bin/sh\nn=$(ls ${bin} | grep -c given)\ncat > ${bin}/given-$n\nif [ "$n" = 0 ]; then\n  sleep 120 &\n  echo $! > ${bin}/pid\n  kill -KILL $$\nfi\nexit 0\n`,
+        { mode: 0o755 },
+      )
+      process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+      try {
+        await start('socket', {}, () => noteConversation({ harness: 'codex', id: 'thread-1' }, folder))
+        stand.closed.add('thread-1')
+        stand.watching.get('machines:me')!({ wanted: ['codex'], wakes: [{ harness: 'codex', since: Date.now() - 60_000 }] })
+        offered(click(1))
+        await until(() => said.some((line) => line.includes('Codex exited with SIGKILL')))
+        // What the killed turn left running was ended before it was answered for
+        const left = Number(readFileSync(path.join(bin, 'pid'), 'utf8'))
+        expect(identity([left]).has(left)).toBe(false)
+        expect(readJson(path.join(home, 'cut-off.json'))).toEqual(['codex:thread-1'])
+        // Tried again a few seconds on, the turn is told both that the one before was cut off and what became of what it had started
+        await until(() => existsSync(path.join(bin, 'given-1')) && readFileSync(path.join(bin, 'given-1'), 'utf8').length > 0, 30_000)
+        const given = readFileSync(path.join(bin, 'given-1'), 'utf8')
+        expect(given).toContain(`${WAS_CUT_OFF} ${LEFT_ENDED}`)
+        expect(given).not.toContain(LEFT_MAY_RUN)
+        await until(() => !existsSync(path.join(home, 'cut-off.json')))
+      } finally {
+        const pid = existsSync(path.join(bin, 'pid')) ? Number(readFileSync(path.join(bin, 'pid'), 'utf8')) : 0
+        if (pid && identity([pid]).has(pid)) process.kill(pid, 'SIGKILL')
+      }
+    },
+    45_000,
+  )
+
+  test('a turn whose run a person let go of, while It could not tell what was left of it, has the turn after it told that what it started may still be running', async () => {
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'it-codex-bin-'))
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-held-'))
+    made.push(bin, folder)
+    writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\ncat > ${bin}/given\nexit 0\n`, { mode: 0o755 })
+    process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+    // Nothing can be told of what the run from before left
+    const ended = vi.spyOn(wake, 'endTree').mockImplementation(async () => 'unknown')
+    try {
+      await start('socket', {}, (home) => {
+        noteConversation({ harness: 'codex', id: 'thread-1' }, folder)
+        writeFileSync(
+          path.join(home, 'runs.json'),
+          JSON.stringify({ 'codex:thread-1': { pid: 2 ** 22 + 7, since: 'tick 1', told: SINCE_TOLD, run: 'the-held-run', unsure: true } }),
+        )
+      })
+      expect((await local<{ held: unknown[] }>('/runs'))!.held).toHaveLength(1)
+      // The person lets it go, and the word of that is written down with the word that the turn was cut off
+      expect(await local('/runs', { method: 'POST', body: { clear: true, of: ['codex:thread-1'] } })).toEqual({ cleared: 1 })
+      expect(readJson(path.join(home, 'cut-off.json'))).toEqual([{ key: 'codex:thread-1', left: 'unknown' }])
+      stand.closed.add('thread-1')
+      stand.watching.get('machines:me')!({ wanted: ['codex'], wakes: [{ harness: 'codex', since: Date.now() - 60_000 }] })
+      offered(click(1))
+      await until(() => existsSync(path.join(bin, 'given')) && readFileSync(path.join(bin, 'given'), 'utf8').length > 0, 40_000)
+      const given = readFileSync(path.join(bin, 'given'), 'utf8')
+      expect(given).toContain(`${WAS_CUT_OFF} ${LEFT_MAY_RUN}`)
+      expect(given).not.toContain(LEFT_ENDED)
+      await until(() => !existsSync(path.join(home, 'cut-off.json')))
+    } finally {
+      ended.mockRestore()
+    }
+  }, 90_000)
+
+  test('what a connector before wrote down of what a cut-off turn may have left running is read by the next one, and said to the conversation', async () => {
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'it-codex-bin-'))
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-held-'))
+    made.push(bin, folder)
+    writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\ncat > ${bin}/given-$IT_SESSION\nexit 0\n`, { mode: 0o755 })
+    process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+    await start('socket', {}, (home) => {
+      noteConversation({ harness: 'codex', id: 'thread-1' }, folder)
+      noteConversation({ harness: 'codex', id: 'thread-2' }, folder)
+      writeFileSync(path.join(home, 'cut-off.json'), JSON.stringify(['codex:thread-1', { key: 'codex:thread-2', left: 'unknown' }]))
+    })
+    stand.closed.add('thread-1')
+    stand.closed.add('thread-2')
+    stand.watching.get('machines:me')!({ wanted: ['codex'], wakes: [{ harness: 'codex', since: Date.now() - 60_000 }] })
+    offered(click(1), click(2))
+    const told = (id: string) => path.join(bin, `given-${id}`)
+    await until(() => ['thread-1', 'thread-2'].every((id) => existsSync(told(id)) && readFileSync(told(id), 'utf8').length > 0), 40_000)
+    expect(readFileSync(told('thread-1'), 'utf8')).toContain(`${WAS_CUT_OFF} ${LEFT_ENDED}`)
+    expect(readFileSync(told('thread-2'), 'utf8')).toContain(`${WAS_CUT_OFF} ${LEFT_MAY_RUN}`)
+  }, 90_000)
+
   test('a held run whose agent may still be there is still said to be running, also where its note told a process’s start another way', async () => {
     await start('socket', {}, (home) => {
       // This very process, as a note from before told processes: whether it is the run's agent cannot be said
@@ -2584,7 +2877,35 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     offered(click(1))
     await until(() => existsSync(path.join(bin, 'given')) && readFileSync(path.join(bin, 'given'), 'utf8').length > 0, 40_000)
     expect(readFileSync(path.join(bin, 'given'), 'utf8')).toContain('was cut off before it ended')
+    // It was not let go of by the person after all, and It found nothing of it left: it is not said that something may still be running
+    expect(readFileSync(path.join(bin, 'given'), 'utf8')).toContain(LEFT_ENDED)
+    expect(readFileSync(path.join(bin, 'given'), 'utf8')).not.toContain(LEFT_MAY_RUN)
     expect((await local<Held>('/runs'))?.held).toEqual([])
+  }, 90_000)
+
+  test('a clear that was cut short after its word was written, and whose run a later look then found nothing of, has the turn told that nothing is still running', async () => {
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'it-codex-bin-'))
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-held-'))
+    made.push(bin, folder)
+    writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\ncat > ${bin}/given\nexit 0\n`, { mode: 0o755 })
+    process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+    // The connector before wrote down that the run was let go of, and stopped before it could let go of the note of the run
+    await start('socket', {}, (home) => {
+      noteConversation({ harness: 'codex', id: 'thread-1' }, folder)
+      writeFileSync(
+        path.join(home, 'runs.json'),
+        JSON.stringify({ 'codex:thread-1': { pid: 2 ** 22 + 7, since: 'tick 1', told: SINCE_TOLD, run: 'the-held-run', unsure: true } }),
+      )
+      writeFileSync(path.join(home, 'cut-off.json'), JSON.stringify([{ key: 'codex:thread-1', left: 'unknown' }]))
+    })
+    stand.closed.add('thread-1')
+    stand.watching.get('machines:me')!({ wanted: ['codex'], wakes: [{ harness: 'codex', since: Date.now() - 60_000 }] })
+    offered(click(1))
+    await until(() => existsSync(path.join(bin, 'given')) && readFileSync(path.join(bin, 'given'), 'utf8').length > 0, 40_000)
+    // Nothing of the run was there to be found, so it is not said that something may still be running
+    const given = readFileSync(path.join(bin, 'given'), 'utf8')
+    expect(given).toContain(`${WAS_CUT_OFF} ${LEFT_ENDED}`)
+    expect(given).not.toContain(LEFT_MAY_RUN)
   }, 90_000)
 
   test('where the note of which conversations were running cannot be read, it is kept aside and no conversation is reopened until a person has taken it away', async () => {
@@ -2931,6 +3252,87 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     expect(stand.codex).toEqual([])
   })
 
+  const holdsBack = () => stand.calls.filter((c) => c.name === 'delivery:holdBack').map((c) => c.args)
+
+  test('a click for an open Codex conversation whose last turn was interrupted is not put in Codex’s queue, and its page says what brings it on', async () => {
+    await start()
+    // No hook was ever heard from the conversation, as where the person has not approved them: Codex's own file says the turn was interrupted
+    codexKept(8, 'task_started', 'turn_aborted')
+    offered(click(8))
+    await until(() => holdsBack().length === 1)
+    expect(holdsBack()).toEqual([{ ids: ['click-8'], why: CODEX_INTERRUPTED }])
+    expect(CODEX_INTERRUPTED).toContain('send it a message there')
+    expect(CODEX_INTERRUPTED.length).toBeLessThanOrEqual(300)
+    await until(() => said.some((line) => line.includes('its last turn was interrupted')))
+    // Looked at again, it is still not Codex's, nor anybody's: nothing says that the agent has it
+    offered({ ...click(8), heldBack: CODEX_INTERRUPTED })
+    await settled()
+    expect(stand.codex).toEqual([])
+    expect(called('delivery:claim')).toEqual([])
+    expect(called('delivery:handedOff')).toEqual([])
+    expect(holdsBack().length).toBe(1)
+    // The person's next message begins a turn, which Codex writes down: its queue takes the click behind that turn, and the page is told it waits no more
+    codexKept(8, 'task_started', 'turn_aborted', 'task_started')
+    offered({ ...click(8), heldBack: CODEX_INTERRUPTED })
+    await until(() => stand.codex.length === 1)
+    expect(holdsBack()[1]).toEqual({ ids: ['click-8'], why: null })
+  })
+
+  test('one made in a Codex turn that a hook said was running, and that was interrupted since, waits for the next turn and is handed to its hook', async () => {
+    await start()
+    await turn(8, true)
+    // The person presses Esc: no hook says so, and Codex's own file does
+    codexKept(8, 'task_started', 'turn_aborted')
+    offered(click(8))
+    await until(() => holdsBack().length === 1)
+    expect(holdsBack()).toEqual([{ ids: ['click-8'], why: CODEX_INTERRUPTED }])
+    await settled()
+    // Not claimed for a hook of the turn that is over, which would keep it a minute and then give it to the queue
+    expect(called('delivery:claim')).toEqual([])
+    expect(stand.codex).toEqual([])
+    // Their next message there begins a turn, as its first hook says before Codex has written of it
+    await new Promise((r) => setTimeout(r, 30))
+    await turn(8, true)
+    offered({ ...click(8), heldBack: CODEX_INTERRUPTED })
+    await until(() => called('delivery:claim').includes('click-8'))
+    expect((await local<{ clicks: { id: string }[] }>('/clicks?harness=codex&session=thread-8'))?.clicks.map((c) => c.id)).toEqual(['click-8'])
+    expect(stand.codex).toEqual([])
+  })
+
+  test('a click that stood in line for Codex’s queue while the person interrupted the turn is not put in it, and its page says what brings it on', async () => {
+    await start()
+    codexKept(8, 'task_started', 'task_complete')
+    // The first click is with Codex's command, and the second stands in line behind it
+    offered(click(8))
+    await until(() => stand.codex.length === 1)
+    const second = { ...click(9), session: { harness: 'codex', id: 'thread-8' } }
+    offered(click(8), second)
+    await settled()
+    expect(stand.codex.length).toBe(1)
+    // The person presses Esc before the second has its turn in line
+    codexKept(8, 'task_started', 'task_complete', 'task_started', 'turn_aborted')
+    stand.codex[0]!.end()
+    await until(() => called('delivery:handedOff').includes('click-8'))
+    offered(second)
+    await until(() => holdsBack().length === 1)
+    expect(holdsBack()).toEqual([{ ids: ['click-9'], why: CODEX_INTERRUPTED }])
+    await settled()
+    expect(stand.codex.length).toBe(1)
+    expect(called('delivery:handedOff')).not.toContain('click-9')
+  })
+
+  test('a Codex turn that ended by itself, or one that is running, still has its click put in Codex’s queue or kept for its hook', async () => {
+    await start()
+    codexKept(8, 'task_started', 'turn_aborted', 'task_started', 'task_complete')
+    offered(click(8))
+    await until(() => stand.codex.length === 1)
+    await turn(6, true)
+    codexKept(6, 'turn_aborted', 'task_started')
+    offered(click(8), click(6))
+    await until(() => called('delivery:claim').includes('click-6'))
+    expect(holdsBack()).toEqual([])
+  })
+
   test('more than one answer can carry is given to a waiter over several askings, each click once and none lost', async () => {
     standIn()
     await start()
@@ -3254,12 +3656,30 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     })
     await turn(7, true)
     offeredEarlier(click(6), click(7))
-    await until(() => (via === 't3' ? stand.t3.sent.length === 1 : stand.codex.length === 1))
-    if (via === 'codex') stand.codex[0]!.end()
-    await until(() => called('delivery:handedOff').includes('click-7'))
-    expect(called('delivery:claim')).toEqual(['click-7'])
-    const kept = readJson<{ waiters: [string, unknown][] }>(path.join(home, 'delivery-recovery.json'))!
-    expect(kept.waiters).toHaveLength(200)
+    // Codex's command is ended as soon as it is started, for each click in its turn
+    let ended = 0
+    const handedOver = (id: string) =>
+      until(() => {
+        while (via === 'codex' && ended < stand.codex.length) stand.codex[ended++]!.end()
+        return called('delivery:handedOff').includes(id)
+      })
+    await handedOver('click-7')
+    // The copy kept for click 7 takes the place of the oldest restored one, which leaves
+    // conversation 6 one short of its limit: its click follows on the connector's next pass,
+    // a moment later. That is waited for, with every save it makes, so that what is looked at
+    // below is how things stand once the connector has nothing more to do.
+    await handedOver('click-6')
+    await settled()
+    // Click 6 is the older and is looked at first in every pass. That it was claimed second
+    // says it was held back while its conversation was at its limit, and that click 7 did
+    // not wait behind it.
+    expect(called('delivery:claim')).toEqual(['click-7', 'click-6'])
+    expect(via === 't3' ? stand.t3.sent.map((m) => m.thread) : stand.codex.map((c) => c.args.find((a) => a.startsWith('--thread=')))).toEqual(
+      via === 't3' ? ['t3-7', 't3-6'] : ['--thread=thread-7', '--thread=thread-6'],
+    )
+    const kept = readJson<{ waiters: [string, unknown][] }>(path.join(home, 'delivery-recovery.json'))!.waiters.map(([id]) => id)
+    expect(kept).toHaveLength(200)
+    expect(kept.filter((id) => !id.startsWith('old-'))).toEqual(['click-7'])
     expect((await waitingFor(7))?.clicks?.map((c) => c.id)).toEqual(['click-7'])
   })
 
@@ -3984,6 +4404,25 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
     await until(() => stand.codex.length === 1)
   })
 
+  test('Codex’s hooks, found waiting for the person’s yes, have the machine looked at again within seconds of being trusted, before any hook of It’s has run', async () => {
+    standIn()
+    await start('socket', { wanted: ['codex'], found: [{ id: 'codex', version: '1.0.0', addon: 'needs_approval' }] })
+    const reportedOfCodex = () =>
+      stand.calls
+        .filter((c) => c.name === 'machines:report')
+        .map((c) => (c.args.harnesses as { id: string; addon: string }[]).find((h) => h.id === 'codex')?.addon)
+    await until(() => reportedOfCodex().length > 0)
+    // Still waiting: nothing is looked at again for it
+    stand.found = [{ id: 'codex', version: '1.0.0', addon: 'connected' }]
+    await pass(4)
+    await settled()
+    expect(new Set(reportedOfCodex())).toEqual(new Set(['needs_approval']))
+    // The person has chosen "Trust all and continue", which Codex notes in its settings, and Codex has run no hook of It’s yet
+    stand.codexPending = false
+    await pass(3)
+    await until(() => reportedOfCodex().at(-1) === 'connected')
+  })
+
   test('an add-on that speaks after its app was found waiting for the person’s yes has the machine looked at again at once, and what is found then is reported', async () => {
     standIn()
     await start('socket', { wanted: ['codex'], found: [{ id: 'codex', version: '1.0.0', addon: 'needs_approval' }] })
@@ -4550,6 +4989,20 @@ describe.skipIf(process.platform === 'win32')('a click for a Codex conversation,
     // And it was put to the thread once, however long the list of what is waiting goes on naming it
     await pause(2500)
     expect(stand.t3.sent.length).toBe(1)
+  })
+
+  test('one whose conversation is held in a thread is put to the thread though its last turn was interrupted, and its page is not told to send a message there', async () => {
+    withT3Code()
+    stand.t3.threads.set('thread-1', 't3-thread-a')
+    await start()
+    // The person pressed Esc in the thread's last turn, and some Codex has the conversation open
+    codexKept(1, 'task_started', 'turn_aborted')
+    offered(click(1))
+    await until(() => called('delivery:handedOff').includes('click-1'))
+    // T3 Code starts a turn for what it is given, so nothing waits for the person's next message
+    expect(stand.t3.sent).toEqual([{ thread: 't3-thread-a', text: '[It] "A page" (page-1): approve, with details [action click-1]' }])
+    expect(stand.calls.filter((c) => c.name === 'delivery:holdBack')).toEqual([])
+    expect(stand.codex).toEqual([])
   })
 
   test('what a person typed above a page stands in the thread as they typed it, with none of It’s words to the agent, and is kept off Codex’s command line', async () => {
@@ -5141,29 +5594,501 @@ describe.skipIf(process.platform === 'win32')('a click for a Codex conversation,
     }
   })
 
-  test('a lone click for a closed Claude Code conversation is reopened once the searches that used their reads end in none, with no second click (#348)', async () => {
-    withT3Code()
-    stand.t3.slow = true
+  /**
+   * A click for a closed Claude Code conversation, with Auto-wake on for Claude Code on this
+   * machine. Its reopening fails for want of the conversation's folder, which this machine was
+   * never told, and that it was tried is what shows the click went that way.
+   */
+  const closedClaude = async (...ns: number[]) => {
     await start('socket', { wanted: ['claude-code'], found: [...CONNECTED, { id: 'claude-code', version: '2.1.300', addon: 'connected' }] })
     stand.watching.get('machines:me')!({ wanted: ['claude-code'], wakes: [{ harness: 'claude-code', since: Date.now() - 60_000 }] })
-    offered({ ...click(9), session: { harness: 'claude-code', id: '11111111-2222-4333-8444-555555555555' } })
-    await until(() => stand.t3.asked.length === 1)
-    // Long past the click's own five seconds, as on a workspace of many hundreds of threads: each search
-    // reads so many threads and stops, and the next begins by itself for as long as the click waits
-    const wall = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+    const clicks = (ns.length ? ns : [9]).map((n) => ({
+      ...click(n),
+      session: { harness: 'claude-code', id: `11111111-2222-4333-8444-${String(n).padStart(12, '0')}` },
+    }))
+    offered(...clicks)
+    return clicks
+  }
+  /** The conversations a reopening was tried for, by their ids. */
+  const reopenedFor = () =>
+    stand.calls
+      .filter((c) => c.name === 'machines:wakeFailed' || c.name === 'machines:runBegan')
+      .map((c) => (c.args.for as { id: string } | undefined)?.id ?? '?')
+  const holdsBack = () => stand.calls.filter((c) => c.name === 'delivery:holdBack').map((c) => c.args)
+  /** The clock, which only the test moves on while it is held. */
+  const heldClock = () => {
+    let now = Date.now()
+    const wall = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    return {
+      on: (ms: number) => {
+        now += ms
+      },
+      restore: () => wall.mockRestore(),
+    }
+  }
+
+  test('a click for a closed Claude Code conversation on a machine whose T3 Code has thousands of threads is reopened fifteen seconds after it first asked, though the searches go on, with no second click (#348)', async () => {
+    withT3Code()
+    stand.t3.slow = true
+    const clock = heldClock()
     try {
-      stand.t3.asked[0]!.answer({ status: 'limited' })
-      await until(() => stand.t3.asked.length === 2)
-      stand.t3.asked[1]!.answer({ status: 'limited' })
-      await until(() => stand.t3.asked.length === 3)
-      expect(stand.calls.some((c) => c.name === 'machines:wakeFailed' || c.name === 'machines:runBegan')).toBe(false)
-      // Every thread read and none holds it: only then is it reopened, which here fails for want of its folder
-      stand.t3.asked[2]!.answer(null)
-      await until(() => stand.calls.some((c) => c.name === 'machines:wakeFailed' || c.name === 'machines:runBegan'))
+      const [claude] = await closedClaude()
+      await until(() => stand.t3.asked.length === 1)
+      // Each search reads so many threads and stops, and the next begins by itself, as on a workspace of thousands
+      let answered = 0
+      const goOn = setInterval(() => {
+        while (answered < stand.t3.asked.length) stand.t3.asked[answered++]!.answer({ status: 'limited' })
+      }, 20)
+      try {
+        await until(() => stand.t3.asked.length >= 3)
+        // For the five seconds a click waits for T3 Code it waits as any click does. Past them, where
+        // it would be reopened, its page says why it waits, and that nothing failed
+        await pause(1100)
+        expect(holdsBack()).toEqual([])
+        clock.on(5_500)
+        await until(() => holdsBack().some((h) => h.why === T3_CHECKING))
+        expect(holdsBack()).toEqual([{ ids: ['click-9'], why: T3_CHECKING }])
+        offered({ ...claude!, heldBack: T3_CHECKING } as ReturnType<typeof click>)
+        clock.on(8_500)
+        await pause(1500)
+        expect(reopenedFor()).toEqual([])
+        expect(said.filter((line) => line.includes('(t3_undecided,'))).toHaveLength(1)
+        // Past fifteen seconds it goes the way it would without T3 Code, and the page no longer says that It is checking
+        clock.on(1_500)
+        await until(() => reopenedFor().length > 0, 5000)
+        expect(reopenedFor()).toEqual([claude!.session.id])
+        await until(() => holdsBack().some((h) => h.why === null))
+        expect(said.filter((line) => line.includes('(t3_wait_over,'))).toHaveLength(1)
+        expect(said.find((line) => line.includes('(t3_wait_over,'))).toMatch(/threads read\)$/)
+        expect(stand.t3.sent).toEqual([])
+      } finally {
+        clearInterval(goOn)
+      }
     } finally {
-      wall.mockRestore()
+      clock.restore()
+    }
+  }, 30_000)
+
+  test.each([
+    ['answers nothing at all', () => {}],
+    ['fails every time it is asked', (asked: (typeof stand.t3.asked)[number]) => asked.answer(undefined, false)],
+    ['fails on every thread', (asked: (typeof stand.t3.asked)[number]) => asked.answer(new Error('refused'))],
+  ] as const)(
+    'a click for a closed Claude Code conversation whose T3 Code %s is reopened fifteen seconds after it first asked, and not before',
+    async (_, answer) => {
+      withT3Code()
+      stand.t3.slow = true
+      const clock = heldClock()
+      let answered = 0
+      const goOn = setInterval(() => {
+        while (answered < stand.t3.asked.length) answer(stand.t3.asked[answered++]!)
+      }, 20)
+      try {
+        const [claude] = await closedClaude()
+        await until(() => stand.t3.asked.length >= 1)
+        // A pass past the five seconds it waits for T3 Code as any click does, and then the rest
+        clock.on(5_500)
+        await pause(1100)
+        clock.on(4_500)
+        await pause(2000)
+        expect(reopenedFor()).toEqual([])
+        clock.on(5_500)
+        await until(() => reopenedFor().length > 0, 5000)
+        expect(reopenedFor()).toEqual([claude!.session.id])
+      } finally {
+        clearInterval(goOn)
+        clock.restore()
+      }
+    },
+    30_000,
+  )
+
+  test('a click whose reopening failed after its wait for T3 Code comes back and is reopened again without a second wait, its page not told again that It is checking', async () => {
+    withT3Code()
+    stand.t3.slow = true
+    const clock = heldClock()
+    try {
+      const [claude] = await closedClaude()
+      await until(() => stand.t3.asked.length >= 1)
+      clock.on(6_000)
+      await until(() => holdsBack().some((h) => h.why === T3_CHECKING))
+      clock.on(10_000)
+      await until(() => reopenedFor().length === 1, 5000)
+      // It was away while its reopening ran, and is offered again once that has failed
+      offered()
+      await pause(1100)
+      offered(claude!)
+      await pause(1100)
+      // Its next try is due ten seconds after the last, and is not held back for T3 Code again
+      clock.on(10_500)
+      await until(() => reopenedFor().length === 2, 8000)
+      expect(said.filter((line) => line.includes('(t3_undecided,'))).toHaveLength(1)
+      expect(holdsBack().filter((h) => h.why === T3_CHECKING)).toHaveLength(1)
+      // Telling the page that It is checking writes no line of anything else in the log
+      expect(said.some((line) => line.includes('without It’s add-on'))).toBe(false)
+    } finally {
+      clock.restore()
+    }
+  }, 30_000)
+
+  test('a click that waited longer than that for another reason, as while Auto-wake was off, is still given ten seconds for T3 Code once it could be reopened', async () => {
+    withT3Code()
+    stand.t3.slow = true
+    const clock = heldClock()
+    try {
+      await start('socket', { wanted: ['claude-code'], found: [...CONNECTED, { id: 'claude-code', version: '2.1.300', addon: 'connected' }] })
+      // Auto-wake is off for Claude Code on this machine
+      stand.watching.get('machines:me')!({ wanted: ['claude-code'], wakes: [] })
+      const claude = { ...click(9), session: { harness: 'claude-code', id: '11111111-2222-4333-8444-000000000009' } }
+      offered(claude)
+      await until(() => stand.t3.asked.length >= 1)
+      for (let i = 0; i < 6; i++) {
+        clock.on(10_000)
+        await pause(1100)
+      }
+      expect(reopenedFor()).toEqual([])
+      // A minute later the person turns it on, and T3 Code has still not said
+      stand.watching.get('machines:me')!({ wanted: ['claude-code'], wakes: [{ harness: 'claude-code', since: Date.now() - 120_000 }] })
+      await until(() => holdsBack().some((h) => h.why === T3_CHECKING), 5000)
+      clock.on(9_000)
+      await pause(1500)
+      expect(reopenedFor()).toEqual([])
+      clock.on(1_500)
+      await until(() => reopenedFor().length === 1, 5000)
+    } finally {
+      clock.restore()
+    }
+  }, 30_000)
+
+  test('a click for a conversation that was open without It’s add-on is given ten seconds for T3 Code once that is no longer so, however long that took', async () => {
+    withT3Code()
+    stand.t3.slow = true
+    const clock = heldClock()
+    try {
+      const [claude] = await closedClaude()
+      // It published its page while It's add-on did not run in it, so it is not reopened. Its
+      // folder is gone, so that its reopening, once that is tried, fails at once and says so
+      const gone = path.join(home, 'gone')
+      await noteConversation(claude!.session, gone, undefined, false)
+      await until(() => stand.t3.asked.length >= 1)
+      for (let i = 0; i < 6; i++) {
+        clock.on(10_000)
+        await pause(1500)
+      }
+      await until(() => holdsBack().length > 0, 20_000)
+      expect(reopenedFor()).toEqual([])
+      expect(holdsBack().some((h) => h.why === T3_CHECKING)).toBe(false)
+      // Then it is: its add-on was heard in it, and T3 Code has still not said
+      await noteConversation(claude!.session, gone, undefined, true)
+      // Each pass also looks for Claude Code conversations open at a keyboard, which takes longer on a busy machine
+      await until(() => holdsBack().some((h) => h.why === T3_CHECKING), 20_000)
+      clock.on(9_000)
+      await pause(3000)
+      expect(reopenedFor()).toEqual([])
+      clock.on(1_500)
+      await until(() => reopenedFor().length === 1, 20_000)
+    } finally {
+      clock.restore()
+    }
+  }, 90_000)
+
+  test('clicks whose searches drop each other again and again, as large searches do where they hold more thread ids than they may together, are reopened within fifteen seconds all the same', async () => {
+    const { T3_HELD_MOST } = await import('./src/t3')
+    withT3Code()
+    stand.t3.slow = true
+    const clock = heldClock()
+    let answered = 0
+    // Each search goes on holding more than half of what all may hold, so each that goes on drops the other
+    const goOn = setInterval(() => {
+      while (answered < stand.t3.asked.length) {
+        const asked = stand.t3.asked[answered++]!
+        asked.search.held = Math.floor(T3_HELD_MOST / 2) + 1
+        asked.answer(undefined)
+      }
+    }, 20)
+    try {
+      const clicks = await closedClaude(9, 10)
+      await until(() => stand.t3.asked.length >= 6)
+      // Begun again from nothing, over and over
+      expect(new Set(stand.t3.asked.map((a) => a.search)).size).toBeGreaterThan(2)
+      expect(reopenedFor()).toEqual([])
+      clock.on(5_500)
+      await pause(1100)
+      clock.on(10_000)
+      await until(() => reopenedFor().length >= 2, 6000)
+      expect(new Set(reopenedFor())).toEqual(new Set(clicks.map((c) => c.session.id)))
+    } finally {
+      clearInterval(goOn)
+      clock.restore()
+    }
+  }, 30_000)
+
+  test('a click for a closed Claude Code conversation is reopened at once where every thread that works in its folder has been read and none holds it, while the search goes on over the rest', async () => {
+    withT3Code()
+    stand.t3.slow = true
+    const clock = heldClock()
+    try {
+      const [claude] = await closedClaude()
+      await until(() => stand.t3.asked.length === 1)
+      stand.t3.asked[0]!.answer(undefined, true, true)
+      // Well within the five seconds a click waits for T3 Code, and the fifteen it is kept from reopening
+      await until(() => reopenedFor().length > 0, 5000)
+      expect(reopenedFor()).toEqual([claude!.session.id])
+      // The search goes on, for the clicks that come after, when its next pass is due
+      clock.on(1000)
+      await until(() => stand.t3.asked.length >= 2)
+      expect(stand.t3.sent).toEqual([])
+    } finally {
+      clock.restore()
+    }
+  }, 30_000)
+
+  test('a reopening that is waiting for its click to be claimed when a thread of T3 Code is found to hold the conversation gives the click back, and the click goes to the thread', async () => {
+    withT3Code()
+    stand.t3.slow = true
+    const clock = heldClock()
+    let claimed: (() => void) | undefined
+    stand.answer = (name) => {
+      // The reopening's claim is answered only once the test says
+      if (name === 'delivery:claim' && !claimed) return new Promise<undefined>((r) => (claimed = () => r(undefined)))
+      return undefined
+    }
+    try {
+      const [claude] = await closedClaude()
+      await until(() => stand.t3.asked.length === 1)
+      // No thread in the conversation's folder holds it, so it is to be reopened, and the search goes on over the rest
+      stand.t3.asked[0]!.answer(undefined, true, true)
+      await until(() => claimed !== undefined)
+      clock.on(1000)
+      await until(() => stand.t3.asked.length === 2)
+      // While the claim is being answered, the search finds the thread that holds it
+      stand.t3.asked[1]!.answer('t3-thread-c')
+      await until(() => existsSync(path.join(home, 't3-threads.json')))
+      claimed!()
+      await until(() => stand.t3.sent.length === 1, 8000)
+      expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
+      expect(reopenedFor()).toEqual([])
+      expect(called('delivery:release')).toContain(claude!.id)
+    } finally {
+      clock.restore()
+    }
+  }, 30_000)
+
+  test('a reopening that is waiting for its click to be claimed when a listing finds a thread of the folder changed gives the click back, and does not run while T3 Code may name that thread', async () => {
+    withT3Code()
+    stand.t3.slow = true
+    const clock = heldClock()
+    let claimed: (() => void) | undefined
+    stand.answer = (name) => {
+      if (name === 'delivery:claim' && !claimed) return new Promise<undefined>((r) => (claimed = () => r(undefined)))
+      return undefined
+    }
+    try {
+      const [claude] = await closedClaude()
+      await until(() => stand.t3.asked.length === 1)
+      stand.t3.asked[0]!.answer(undefined, true, true)
+      await until(() => claimed !== undefined)
+      clock.on(1000)
+      await until(() => stand.t3.asked.length === 2)
+      // The next listing finds one of the folder's threads changed, and its pass has yet to answer
+      stand.t3.asked[1]!.search.near = false
+      claimed!()
+      await until(() => called('delivery:release').includes(claude!.id))
+      await pause(1500)
+      expect(reopenedFor()).toEqual([])
+      stand.t3.asked[1]!.answer('t3-thread-c')
+      await until(() => stand.t3.sent.length === 1, 8000)
+      expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
+      expect(reopenedFor()).toEqual([])
+    } finally {
+      clock.restore()
+    }
+  }, 30_000)
+
+  test('a reopening whose start is being told to It when a thread of T3 Code is found to hold the conversation is not run, and the click goes to the thread', async () => {
+    withT3Code()
+    stand.t3.slow = true
+    const clock = heldClock()
+    let begun: (() => void) | undefined
+    stand.answer = (name) => {
+      // It is told that the run begins, and answers only once the test says
+      if (name === 'machines:runBegan' && !begun) return new Promise<undefined>((r) => (begun = () => r(undefined)))
+      return undefined
+    }
+    try {
+      const [claude] = await closedClaude()
+      // Its folder is known here, so the reopening goes as far as telling It that it begins
+      noteConversation(claude!.session, home)
+      await until(() => stand.t3.asked.length === 1)
+      stand.t3.asked[0]!.answer(undefined, true, true)
+      await until(() => begun !== undefined)
+      clock.on(1000)
+      await until(() => stand.t3.asked.length === 2)
+      stand.t3.asked[1]!.answer('t3-thread-c')
+      await until(() => existsSync(path.join(home, 't3-threads.json')))
+      begun!()
+      await until(() => stand.t3.sent.length === 1, 8000)
+      expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
+      // Nothing was run: the app's own command would have failed here, and said so
+      expect(said.filter((line) => line.includes('was not taken by the reopening'))).toEqual([])
+    } finally {
+      clock.restore()
+    }
+  }, 30_000)
+
+  test('a click claimed for a reopening keeps the wait it began with when it first asked, though it is away from what is offered meanwhile', async () => {
+    withT3Code()
+    stand.t3.slow = true
+    const clock = heldClock()
+    let begun: (() => void) | undefined
+    stand.answer = (name) => {
+      if (name === 'machines:runBegan' && !begun) return new Promise<undefined>((r) => (begun = () => r(undefined)))
+      return undefined
+    }
+    try {
+      const [claude] = await closedClaude()
+      noteConversation(claude!.session, home)
+      await until(() => stand.t3.asked.length === 1)
+      stand.t3.asked[0]!.answer(undefined, true, true)
+      await until(() => begun !== undefined)
+      // Claimed, it is no longer offered here, and a pass goes by
+      offered()
+      await pause(1200)
+      // Long past its fifteen seconds, a listing finds a thread of the folder changed: its wait
+      // is over all the same, and the run goes ahead, which fails here as Claude Code cannot run
+      clock.on(16_000)
+      stand.t3.asked[0]!.search.near = false
+      begun!()
+      await until(() => said.some((line) => line.includes('was not taken by the reopening')), 8000)
+    } finally {
+      clock.restore()
+    }
+  }, 30_000)
+
+  test('a reopening kept from running at the last moment for T3 Code’s word counts nothing against the conversation, so a click no one was at the page for is reopened once T3 Code has said, however often that happened', async () => {
+    withT3Code()
+    stand.t3.slow = true
+    const clock = heldClock()
+    let begun: (() => void) | undefined
+    let begins = 0
+    stand.answer = (name) => {
+      if (name !== 'machines:runBegan') return undefined
+      begins++
+      return new Promise<undefined>((r) => (begun = () => r(undefined)))
+    }
+    try {
+      await start('socket', { wanted: ['claude-code'], found: [...CONNECTED, { id: 'claude-code', version: '2.1.300', addon: 'connected' }] })
+      stand.watching.get('machines:me')!({ wanted: ['claude-code'], wakes: [{ harness: 'claude-code', since: Date.now() - 60_000 }] })
+      // Made by a timer on the page, with nobody there: such a conversation is reopened three times in five minutes at most
+      const claude = { ...click(9), attended: false, session: { harness: 'claude-code', id: '11111111-2222-4333-8444-000000000009' } }
+      noteConversation(claude.session, home)
+      // Held by the person in Claude Code's ordinary mode, which asks: a run of it in Auto, the starting value, is one the page says is raised
+      const record = path.join(process.env.CLAUDE_CONFIG_DIR!, 'projects', home.replace(/[^A-Za-z0-9]/g, '-'))
+      mkdirSync(record, { recursive: true })
+      writeFileSync(
+        path.join(record, `${claude.session.id}.jsonl`),
+        `${JSON.stringify({ type: 'user', permissionMode: 'default', entrypoint: 'cli', timestamp: new Date(Date.now() - 3_600_000).toISOString(), message: { role: 'user', content: 'hello' } })}\n`,
+      )
+      // Quiet for an hour, as a closed conversation is: one written a moment ago is left alone
+      const anHourAgo = new Date(Date.now() - 3_600_000)
+      utimesSync(path.join(record, `${claude.session.id}.jsonl`), anHourAgo, anHourAgo)
+      offered(claude)
+      await until(() => stand.t3.asked.length === 1)
+      stand.t3.asked[0]!.answer(undefined, true, true)
+      const search = stand.t3.asked[0]!.search
+      // Four times over, a listing finds a thread of the folder changed just as the run would begin
+      for (let i = 1; i <= 4; i++) {
+        await until(() => begins === i, 8000)
+        search.near = false
+        begun!()
+        await pause(300)
+        search.near = true
+      }
+      // None of those ran, so nothing was said of a mode it ran in, and no run of It's was noted in the conversation's record
+      expect(stand.calls.filter((c) => c.name === 'machines:runNoted')).toEqual([])
+      expect(existsSync(path.join(home, 'claude-runs.json'))).toBe(false)
+      // And then T3 Code has said, and nothing stands in the way: it is reopened once more
+      await until(() => begins === 5, 8000)
+      begun!()
+    } finally {
+      clock.restore()
     }
   }, 60_000)
+
+  test('a search whose next listing finds a thread of the conversation’s folder changed no longer lets a click past the wait, before that listing’s pass is over', async () => {
+    withT3Code()
+    stand.t3.slow = true
+    const clock = heldClock()
+    try {
+      await closedClaude()
+      await until(() => stand.t3.asked.length === 1)
+      stand.t3.asked[0]!.answer(undefined, true, true)
+      // Reopened at once, which fails here for want of its folder, and is tried again ten seconds later
+      await until(() => reopenedFor().length === 1, 5000)
+      clock.on(1000)
+      await until(() => stand.t3.asked.length === 2)
+      // The next pass is under way, and its listing has found a thread of the folder changed since it was read
+      stand.t3.asked[1]!.search.near = false
+      clock.on(10_500)
+      await pause(2500)
+      // The next try is due, and is kept from reopening while T3 Code may still name that thread, though the pass has not answered
+      expect(reopenedFor()).toHaveLength(1)
+      expect(holdsBack().some((h) => h.why === T3_CHECKING)).toBe(true)
+      stand.t3.asked[1]!.answer('t3-thread-c')
+      await until(() => stand.t3.sent.length === 1, 8000)
+      expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
+      expect(reopenedFor()).toHaveLength(1)
+    } finally {
+      clock.restore()
+    }
+  }, 30_000)
+
+  test('a click for a Claude Code conversation that a thread holds goes to the thread when T3 Code says so late within its wait, and is never reopened beside it', async () => {
+    withT3Code()
+    stand.t3.slow = true
+    stand.answer = () => undefined
+    const clock = heldClock()
+    try {
+      const [claude] = await closedClaude()
+      await until(() => stand.t3.asked.length === 1)
+      clock.on(12_000)
+      await pause(1500)
+      expect(reopenedFor()).toEqual([])
+      stand.t3.asked[0]!.answer('t3-thread-c')
+      await until(() => stand.t3.sent.length === 1)
+      expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
+      // And the next click, long after, goes there too, without waiting
+      offered({ ...claude!, id: 'click-9-later' })
+      clock.on(60_000)
+      await until(() => stand.t3.sent.length === 2)
+      expect(reopenedFor()).toEqual([])
+    } finally {
+      clock.restore()
+    }
+  }, 30_000)
+
+  test('a Claude Code conversation that a thread is noted to hold is never reopened, however long T3 Code goes on not taking its click', async () => {
+    withT3Code()
+    stand.t3.refusing = 'T3 Code refused the message'
+    const clock = heldClock()
+    try {
+      await start('socket', { wanted: ['claude-code'], found: [...CONNECTED, { id: 'claude-code', version: '2.1.300', addon: 'connected' }] }, (home) =>
+        writeFileSync(path.join(home, 't3-threads.json'), JSON.stringify({ 'claude-code:11111111-2222-4333-8444-000000000009': 't3-thread-c' })),
+      )
+      stand.watching.get('machines:me')!({ wanted: ['claude-code'], wakes: [{ harness: 'claude-code', since: Date.now() - 60_000 }] })
+      offered({ ...click(9), session: { harness: 'claude-code', id: '11111111-2222-4333-8444-000000000009' } })
+      await until(() => stand.t3.refused.length === 1)
+      for (let i = 0; i < 4; i++) {
+        clock.on(20_000)
+        await pause(1100)
+      }
+      expect(reopenedFor()).toEqual([])
+      expect(said.some((line) => line.includes('t3_wait_over'))).toBe(false)
+      expect(holdsBack()).toEqual([])
+    } finally {
+      clock.restore()
+    }
+  }, 30_000)
 
   test('a search that used its reads after its click went another way is taken up by the next click, which waits for it, and goes to the thread it finds', async () => {
     withT3Code()
@@ -5708,6 +6633,86 @@ describe.skipIf(process.platform === 'win32')('a conversation held in a thread o
     expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
     noOtherWay()
   }, 30_000)
+
+  /** The person has chosen Claude Code and Codex, and each app has It's add-on turned off. */
+  const OFF = {
+    wanted: ['claude-code', 'codex'],
+    found: [
+      { id: 'claude-code', version: '2.1.322', addon: 'disabled' },
+      { id: 'codex', version: '0.167.0', addon: 'disabled' },
+    ],
+  }
+
+  test('a Claude Code conversation goes to its thread through T3 Code while Claude Code has It’s add-on turned off', async () => {
+    withT3Code()
+    await start('socket', OFF, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(listened()).toEqual([`claude-code:${CLAUDE}`])
+    backend(click(1))
+    await until(() => stand.t3.sent.length === 1)
+    expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
+    await until(() => called('delivery:handedOff').includes('click-1'))
+    noOtherWay()
+  })
+
+  test('a Codex conversation goes to its thread through T3 Code while Codex has It’s add-on turned off, and never into Codex’s queue', async () => {
+    withT3Code()
+    await start('socket', OFF, noted({ 'codex:thread-1': 't3-thread-a' }))
+    expect(listened()).toEqual(['codex:thread-1'])
+    // Codex's queue is the app's own command, which an add-on turned off does not let It use
+    expect(asked().queues).not.toContain('codex')
+    backend(click(1, { harness: 'codex', id: 'thread-1' }))
+    await until(() => stand.t3.sent.length === 1)
+    expect(stand.t3.sent[0]!.thread).toBe('t3-thread-a')
+    noOtherWay()
+  })
+
+  test('a Codex conversation whose last turn was interrupted goes to its thread through T3 Code while Codex has It’s add-on turned off, and its page is not told to send a message there', async () => {
+    withT3Code()
+    await start('socket', OFF, noted({ 'codex:thread-1': 't3-thread-a' }))
+    codexKept(1, 'task_started', 'turn_aborted')
+    backend(click(1, { harness: 'codex', id: 'thread-1' }))
+    await until(() => called('delivery:handedOff').includes('click-1'))
+    expect(stand.t3.sent.map((s) => s.thread)).toEqual(['t3-thread-a'])
+    expect(stand.calls.filter((c) => c.name === 'delivery:holdBack')).toEqual([])
+    noOtherWay()
+  })
+
+  test('a Codex conversation that no thread holds, whose last turn was interrupted while Codex has It’s add-on turned off, is neither put in Codex’s queue nor said to wait for a message there', async () => {
+    withT3Code()
+    await start('socket', OFF)
+    // Some Codex has it open, and the person pressed Esc in its last turn
+    codexKept(1, 'task_started', 'turn_aborted')
+    // Offered all the same, as a backend that sent it would: an add-on turned off gives It no way to it
+    stand.watching.get('delivery:inboxPage')!({ clicks: [click(1, { harness: 'codex', id: 'thread-1' })], after: [] })
+    await pause(2500)
+    expect(stand.t3.sent).toEqual([])
+    expect(called('delivery:claim')).toEqual([])
+    // Codex's queue would keep it until a message, and the page saying so would ask for one: neither is so while the add-on is off
+    expect(stand.calls.filter((c) => c.name === 'delivery:holdBack' && c.args.why === CODEX_INTERRUPTED)).toEqual([])
+    noOtherWay()
+  })
+
+  test('a conversation T3 Code is first found to hold while its app has It’s add-on turned off goes to that thread, and is not reopened outside it', async () => {
+    withT3Code()
+    stand.t3.threads.set(CLAUDE, 't3-thread-c')
+    await start('socket', OFF)
+    // As a click comes once `it create` has found the thread, which is noted then
+    stand.watching.get('machines:me')!({ wanted: OFF.wanted, wakes: [{ harness: 'claude-code', since: Date.now() - 60_000 }] })
+    stand.watching.get('delivery:inboxPage')!({ clicks: [click(1)], after: [] })
+    await until(() => stand.t3.sent.length === 1)
+    expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
+    noOtherWay()
+  })
+
+  test('an app the person has not chosen is not handed a click through T3 Code, whatever its add-on', async () => {
+    withT3Code()
+    await start('socket', { ...OFF, wanted: ['codex'] }, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(listened()).toEqual([])
+    stand.watching.get('delivery:inboxPage')!({ clicks: [click(1)], after: [] })
+    await pause(2500)
+    expect(stand.t3.sent).toEqual([])
+    expect(called('delivery:claim')).toEqual([])
+  })
 
   test('nothing is asked for a conversation of an app the person has not chosen, and its click is left where it is', async () => {
     withT3Code()
@@ -6262,16 +7267,175 @@ describe.skipIf(process.platform === 'win32')('whether a conversation that was h
   const RUNNING = { for: CLAUDE, running: true }
   const ENDED = { for: CLAUDE, running: false }
 
-  test('a connector that starts says that none of this machine’s turns is known any more, and tells nothing of a conversation it handed nothing to', async () => {
+  test('a connector that starts says that none of this machine’s turns is known any more, and tells of every turn a conversation is heard to run, though it was handed nothing', async () => {
     standIn()
     await start('socket', APPS)
     await pass()
     expect(told()).toEqual([{}])
     // Its turns come and go, as Claude Code's add-on says with everything it asks, and Codex's hooks say
-    for (const turn of [false, true, true, false, true, false]) await asks(turn)
-    for (const busy of [true, false, true]) await local('/session', { method: 'POST', body: { harness: 'codex', session: 'thread-1', busy } })
+    for (const turn of [false, true, true, false, true, false]) {
+      await asks(turn)
+      await pass()
+    }
+    const codex = { harness: 'codex', id: 'thread-1' }
+    for (const busy of [true, false, true]) {
+      await local('/session', { method: 'POST', body: { harness: 'codex', session: 'thread-1', busy } })
+      await pass()
+    }
+    await pass(2)
+    expect(told()).toEqual([{}, RUNNING, ENDED, RUNNING, ENDED, { for: codex, running: true }, { for: codex, running: false }, { for: codex, running: true }])
+  })
+
+  test('a conversation heard to run a turn that was handed nothing is told under its own id and the ids it had before it was cleared, and what was told is taken back when its add-on goes quiet', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    try {
+      await start('socket', APPS)
+      await asks(false, 'before-0')
+      await local('/session', { method: 'POST', body: { harness: 'claude-code', session: 'before-1', was: 'before-0' } })
+      await local('/session', { method: 'POST', body: { harness: 'claude-code', session: 'before-2', was: 'before-1' } })
+      await local('/session', { method: 'POST', body: { harness: 'claude-code', session: CLAUDE.id, was: 'before-2' } })
+      await asks(true)
+      await pass(3)
+      const before = (id: string) => ({ harness: 'claude-code', id })
+      // The two latest of its earlier ids, and not the first, which is told of no more
+      expect(told().slice(1)).toEqual([RUNNING, { for: before('before-2'), running: true }, { for: before('before-1'), running: true }])
+      // Claude Code is closed in the middle of the turn: nothing more is said, and once that has gone on for a while It is told that the turn is not known any more
+      vi.setSystemTime(Date.now() + 12_000)
+      await pass(2)
+      expect(told().length).toBe(4)
+      vi.setSystemTime(Date.now() + 10_000)
+      await pass(2)
+      expect(told().slice(4)).toEqual([{ for: CLAUDE }, { for: before('before-2') }, { for: before('before-1') }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('no more conversations are told of than are listened for, so that It has room for every turn said to be running', async () => {
+    standIn()
+    await start('socket', APPS)
+    for (let n = 0; n < LISTENING_MOST + 5; n++) await asks(true, `many-${n}`)
     await pass(3)
-    expect(told()).toEqual([{}])
+    const running = told().filter((said) => said.running === true)
+    expect(running.length).toBe(LISTENING_MOST)
+    // A click handed to one more conversation then has nothing more told: it is delivered all the same
+    offered(click(1, { harness: 'claude-code', id: 'one-more' }))
+    await until(async () => ((await asks(true, 'one-more'))?.clicks ?? []).some((c) => c.id === 'click-1'))
+    expect(await local('/ack', { method: 'POST', body: { ids: ['click-1'], woke: false, turn: true } })).toEqual({ ok: true, acked: 1 })
+    await pass(3)
+    expect(told().filter((said) => said.running === true).length).toBe(LISTENING_MOST)
+    expect(stand.calls.filter((c) => c.name === 'delivery:handedOff').map((c) => c.args.id)).toContain('click-1')
+  })
+
+  test('no more ids are told of in all than It keeps records for, however the conversations came to be watched', async () => {
+    standIn()
+    await start('socket', APPS)
+    // Thirty-nine conversations, each heard under its own id and two it had before it was cleared, and then a fortieth: 120 ids, well within the room
+    for (let n = 0; n < 40; n++) {
+      await asks(false, `a-${n}`)
+      await local('/session', { method: 'POST', body: { harness: 'claude-code', session: `b-${n}`, was: `a-${n}` } })
+      await local('/session', { method: 'POST', body: { harness: 'claude-code', session: `c-${n}`, was: `b-${n}` } })
+      await asks(true, `c-${n}`)
+    }
+    await pass(3)
+    expect(told().filter((said) => said.running === true).length).toBe(120)
+    // Clicks handed to each of them for pages made under ids it had before, two more each: 200 in all, which is all the room there is
+    let n = 0
+    for (let k = 0; k < 40; k++)
+      for (const old of [`old-${k}-1`, `old-${k}-2`]) {
+        await local('/session', { method: 'POST', body: { harness: 'claude-code', session: `c-${k}`, was: old } })
+        offered(click(++n, { harness: 'claude-code', id: old }))
+        await until(async () => ((await asks(true, `c-${k}`))?.clicks ?? []).some((c) => c.id === `click-${n}`))
+        await local('/ack', { method: 'POST', body: { ids: [`click-${n}`], woke: false, turn: true } })
+      }
+    await pass(3)
+    const running = () =>
+      new Set(
+        told()
+          .filter((said) => said.running === true)
+          .map((said) => said.for.id),
+      )
+    expect(running().size).toBe(200)
+    // Two of them come to be one, as a conversation heard under another's id is: thirty-nine watches, with all 200 ids still told
+    await local('/session', { method: 'POST', body: { harness: 'claude-code', session: 'c-1', was: 'c-0' } })
+    await pass(2)
+    // A forty-first conversation begins a turn: there is no room left for it, and nothing it would take is pushed out
+    await asks(true, 'fresh')
+    await pass(3)
+    expect([running().size, running().has('fresh')]).toEqual([200, false])
+  }, 60_000)
+
+  test('a turn It was told of with no answer coming back, which may have been taken, is taken back when it ends though no retry got through', async () => {
+    standIn()
+    await start('socket', APPS)
+    // It takes what it is told and its answer is lost on the way back
+    let lose = true
+    stand.answer = (name, args) => (name === 'turns:say' && args.running === true && lose ? Promise.reject(new Error('the connection dropped')) : undefined)
+    await asks(true)
+    await until(() => told().some((said) => said.running === true))
+    lose = false
+    // The turn ends before the next pass could tell it again
+    await asks(false)
+    await pass(2)
+    expect(
+      told()
+        .filter((said) => said.for?.id === CLAUDE.id)
+        .at(-1),
+    ).toEqual(ENDED)
+  })
+
+  test('a turn that ended is told before turns that began, where It could not be told of either at once', async () => {
+    standIn()
+    await start('socket', APPS)
+    const other = { harness: 'claude-code', id: 'conversation-2' }
+    // It takes nothing of the other conversation for a while, as when a machine has told it of too much at once, and then nothing at all
+    let refusing: 'other' | 'all' | null = 'other'
+    stand.answer = (name, args) =>
+      name === 'turns:say' && (refusing === 'all' || (refusing === 'other' && args.for?.id === other.id))
+        ? Promise.reject(new Error('rate_limited'))
+        : undefined
+    await asks(true, other.id)
+    await pass()
+    await asks(true)
+    await until(() => told().some((said) => said.for?.id === CLAUDE.id && said.running === true))
+    refusing = 'all'
+    await asks(false)
+    await pass()
+    const from = stand.calls.length
+    refusing = null
+    await pass(2)
+    const after = stand.calls
+      .slice(from)
+      .filter((c) => c.name === 'turns:say')
+      .map((c) => c.args)
+    expect(after).toEqual([ENDED, { for: other, running: true }])
+  })
+
+  test('a Codex turn the person interrupted, whose Codex stays open, is told as ended though no hook says so', async () => {
+    standIn()
+    await start('socket', APPS)
+    const codex = { harness: 'codex', id: 'thread-1' }
+    // Some Codex holds the conversation, as its terminal does while it is open, and its hook says a turn began
+    await local('/session', { method: 'POST', body: { harness: 'codex', session: 'thread-1', busy: true, begins: true } })
+    await until(() => told().length === 2)
+    expect(told()[1]).toEqual({ for: codex, running: true })
+    await pass(2)
+    expect(told().length).toBe(2)
+    // The person presses Escape: Codex writes that the turn was aborted, and runs no hook
+    await new Promise((r) => setTimeout(r, 30))
+    codexKept(1, 'task_started', 'turn_aborted')
+    await pass(3)
+    expect(told()[2]).toEqual({ for: codex, running: false })
+    // A hook of the turn that was interrupted runs after all, as one after a command can, a moment after Codex wrote of the interruption: it begins no turn
+    await new Promise((r) => setTimeout(r, 30))
+    await local('/clicks?harness=codex&session=thread-1', { method: 'POST', body: { harness: 'codex', session: 'thread-1', busy: true } })
+    await pass(3)
+    expect(told().length).toBe(3)
+    // The person's next message begins one, before Codex has written of it
+    await new Promise((r) => setTimeout(r, 30))
+    await local('/session', { method: 'POST', body: { harness: 'codex', session: 'thread-1', busy: true, begins: true } })
+    await until(() => told().length === 4)
+    expect(told()[3]).toEqual({ for: codex, running: true })
   })
 
   test('a click that starts a turn has It told that the turn is running, and that it ended only when it has, after which the conversation is watched no more', async () => {
@@ -6295,12 +7459,12 @@ describe.skipIf(process.platform === 'win32')('whether a conversation that was h
     const order = stand.calls.map((c) => (c.name === 'delivery:handedOff' ? 'handed' : c.name === 'turns:say' && c.args.running === false ? 'ended' : ''))
     expect(order.indexOf('handed')).toBeGreaterThan(-1)
     expect(order.indexOf('handed')).toBeLessThan(order.indexOf('ended'))
-    // A turn the person begins themselves afterwards is none of the page's
+    // A turn the person begins themselves afterwards is told as well: the page shows every turn of its conversation
     for (const turn of [true, true, false]) {
       await asks(turn)
       await pass()
     }
-    expect(told()).toEqual([{}, RUNNING, ENDED])
+    expect(told()).toEqual([{}, RUNNING, ENDED, RUNNING, ENDED])
   })
 
   test('a click that joins a running turn has that turn told as running, and one handed over before the turn is seen to begin has it told once it does', async () => {
@@ -6376,10 +7540,10 @@ describe.skipIf(process.platform === 'win32')('whether a conversation that was h
       await until(() => told().length === 3)
       // Neither running nor ended: not known any more
       expect(told()).toEqual([{}, RUNNING, { for: CLAUDE }])
-      // And an add-on that speaks again later is the page's no more
+      // And an add-on that speaks again later, in a turn, has that turn told afresh
       await asks(true)
-      await pause(1500)
-      expect(told().length).toBe(3)
+      await until(() => told().length === 4)
+      expect(told()[3]).toEqual(RUNNING)
     } finally {
       vi.useRealTimers()
     }
@@ -6433,27 +7597,35 @@ describe.skipIf(process.platform === 'win32')('whether a conversation that was h
     const busy = (on: boolean) => local('/session', { method: 'POST', body: { harness: 'codex', session: 'thread-1', busy: on } })
     await busy(true)
     await busy(false)
+    await pass(2)
+    // That turn was told from its beginning to its end, as every turn is
+    expect(told()).toEqual([{}, { for: codex, running: true }, { for: codex, running: false }])
+    const at = told().length
     // Put into Codex's own queue while the conversation is not working, and a turn of the person's own begins before
     // Codex has taken it: the queue holds it until that turn is done
     offered(click(1, codex))
     await until(() => stand.codex.length === 1)
     await busy(true)
     stand.codex[0]!.end()
-    await until(() => told().length === 2)
-    expect(told()).toEqual([{}, { for: codex, running: true }])
+    await until(() => told().length === at + 1)
+    expect(told().slice(at)).toEqual([{ for: codex, running: true }])
     // The turn it stood behind ends, and its own begins at once: nothing says that the agent finished in between
     await busy(false)
     await busy(true)
     await pass(2)
-    expect(told()).toEqual([{}, { for: codex, running: true }])
+    expect(told().slice(at)).toEqual([{ for: codex, running: true }])
     await busy(false)
-    await until(() => told().length === 3)
-    expect(told()[2]).toEqual({ for: codex, running: false })
-    // And once that is told, the conversation is watched no more
+    await until(() => told().length === at + 2)
+    expect(told()[at + 1]).toEqual({ for: codex, running: false })
+    // And a turn after that is told as one of its own
     await busy(true)
+    await pass()
     await busy(false)
     await pass(2)
-    expect(told().length).toBe(3)
+    expect(told().slice(at + 2)).toEqual([
+      { for: codex, running: true },
+      { for: codex, running: false },
+    ])
   })
 
   test('a click that Codex’s queue took behind a turn, whose own turn has not begun a pass after that turn ended, is no longer said to be at work, and is said to be again once it begins', async () => {
@@ -6463,22 +7635,24 @@ describe.skipIf(process.platform === 'win32')('whether a conversation that was h
     const busy = (on: boolean) => local('/session', { method: 'POST', body: { harness: 'codex', session: 'thread-1', busy: on } })
     await busy(true)
     await busy(false)
+    await pass(2)
+    const at = told().length
     offered(click(1, codex))
     await until(() => stand.codex.length === 1)
     await busy(true)
     stand.codex[0]!.end()
-    await until(() => told().length === 2)
+    await until(() => told().length === at + 1)
     // The turn it stood behind ends, and Codex does not begin the next: what It was told is taken back, and nothing says the turn of the click ended
     await busy(false)
     await pass(2)
-    expect(told().length).toBe(3)
-    expect(told()[2]).toEqual({ for: codex })
+    expect(told().length).toBe(at + 2)
+    expect(told()[at + 1]).toEqual({ for: codex })
     // Its own turn begins after all, and is told from its beginning to its end
     await busy(true)
-    await until(() => told().length === 4)
+    await until(() => told().length === at + 3)
     await busy(false)
-    await until(() => told().length === 5)
-    expect(told().slice(3)).toEqual([
+    await until(() => told().length === at + 4)
+    expect(told().slice(at + 2)).toEqual([
       { for: codex, running: true },
       { for: codex, running: false },
     ])
@@ -6517,12 +7691,12 @@ describe.skipIf(process.platform === 'win32')('whether a conversation that was h
     const order = stand.calls.map((c) => (c.name === 'delivery:handedOff' ? 'handed' : c.name === 'turns:say' && c.args.running === false ? 'ended' : ''))
     expect(order.indexOf('handed')).toBeGreaterThan(-1)
     expect(order.indexOf('handed')).toBeLessThan(order.indexOf('ended'))
-    // And the conversation is watched no more
+    // And a later turn is told as one of its own, and nothing of the click's is told again
     for (const turn of [true, false]) {
       await asks(turn)
       await pass()
     }
-    expect(told().length).toBe(2)
+    expect(told().slice(2)).toEqual([RUNNING, ENDED])
   })
 
   test('a newer short turn in the same conversation is reported after an older ending awaiting its reply', async () => {
@@ -6550,11 +7724,13 @@ describe.skipIf(process.platform === 'win32')('whether a conversation that was h
     await settled()
     await pass()
     expect(told()).toEqual([{}, { ...ENDED, untold: true }, { ...ENDED, untold: true }])
-    // A later turn with no click must not be reported: the watch has ended cleanly.
+    // A later turn with no click is told as a turn of its own, from its beginning to its end: the watch had ended cleanly
     await asks(true)
+    await pass()
     await asks(false)
     await pass()
-    expect(endings).toBe(2)
+    expect(endings).toBe(3)
+    expect(told().slice(3)).toEqual([RUNNING, ENDED])
   })
 
   test('a conversation that carries on under another id after /clear is watched under the new one, and its turn’s end is told under the id its page knows', async () => {
@@ -6701,12 +7877,13 @@ describe.skipIf(process.platform === 'win32')('whether a conversation that was h
     await settled()
     await pass()
     expect(told()).toContainEqual({ for: other, running: false, untold: true })
-    const reported = told()
-    // Both watches have been let go: later turns without a click are not reported.
+    const reported = told().length
+    // Both watches have been let go: a later turn without a click is told as a turn of its own, under both ids its pages know it by, and nothing of the endings is told again
     await asks(true)
+    await pass()
     await asks(false)
     await pass()
-    expect(told()).toEqual(reported)
+    expect(told().slice(reported)).toEqual([RUNNING, { for: other, running: true }, ENDED, { for: other, running: false }])
   })
 
   test.each([false, undefined])('an older or unknown backend gets no new reports, capability %s', async (takes) => {
@@ -7256,5 +8433,145 @@ describe('how what is done on a conversation’s pages would reach it, as the co
       writeFileSync(path.join(home, 't3-threads.json'), 'not a note'),
     )
     expect(await way('claude-code', claude)).toMatchObject({ thread: 'unknown' })
+  })
+})
+
+describe('an agent app that has It’s add-on turned off', () => {
+  const OFF = [{ id: 'claude-code', version: '2.1.322', addon: 'disabled' }]
+  const me = (over: Record<string, unknown>) => stand.watching.get('machines:me')!({ wanted: ['claude-code'], ...over })
+  const turning = () => stand.calls.filter((c) => c.name === 'machines:turningOn').map((c) => c.args)
+
+  test('is said in the log by a code, once, and not with every look', async () => {
+    await start('socket', { wanted: ['claude-code'], found: OFF })
+    await until(() => said.some((line) => line.includes('addon_disabled')))
+    // Each change of what is wanted has the machine looked at again
+    me({ wanted: ['claude-code', 'codex'] })
+    me({ wanted: ['claude-code'] })
+    await pause(300)
+    const lines = said.filter((line) => line.includes('addon_disabled'))
+    expect(lines).toEqual([
+      'Claude Code: addon_disabled: the app has It’s add-on turned off, so none of its conversations is handed a click but through T3 Code; It turns it on again only when the person asks, under Machines or with it setup',
+    ])
+  })
+
+  test('is turned back on when the person asks on the site, which is told how it went once the machine has been looked at again', async () => {
+    await start('socket', { wanted: ['claude-code'], found: OFF })
+    me({ turnOn: [{ harness: 'claude-code', at: Date.now(), state: 'asked' }] })
+    await until(() => turning().some((t) => t.state === 'done'))
+    expect(stand.turnedOn).toEqual(['claude-code'])
+    expect(turning()).toEqual([
+      { harness: 'claude-code', state: 'working' },
+      { harness: 'claude-code', state: 'done' },
+    ])
+    // The site had the app as it is now before it was told this was over
+    const reported = stand.calls.findIndex((c) => c.name === 'machines:report' && c.args.harnesses.some((h: { addon: string }) => h.addon === 'connected'))
+    expect(reported).toBeGreaterThan(-1)
+    expect(reported).toBeLessThan(stand.calls.findIndex((c) => c.name === 'machines:turningOn' && c.args.state === 'done'))
+    expect(said).toContain('Claude Code: It’s add-on was turned back on, as asked on the site')
+    // The same asking, heard again while it is at work or after, is not done twice
+    me({ turnOn: [{ harness: 'claude-code', at: Date.now(), state: 'working' }] })
+    await pause(200)
+    expect(stand.turnedOn).toEqual(['claude-code'])
+  })
+
+  test('that a connector which stopped had begun to turn back on is done by the connector that starts next', async () => {
+    await start('socket', { wanted: ['claude-code'], found: OFF })
+    me({ turnOn: [{ harness: 'claude-code', at: Date.now() - 30_000, state: 'working' }] })
+    await until(() => turning().some((t) => t.state === 'done'))
+    expect(stand.turnedOn).toEqual(['claude-code'])
+    // What it says of its own work as it goes is not taken for another's
+    me({ turnOn: [{ harness: 'claude-code', at: Date.now(), state: 'working' }] })
+    await pause(200)
+    expect(stand.turnedOn).toEqual(['claude-code'])
+  })
+
+  test('is not turned on where It does not take the machine’s word that it is at work on the asking', async () => {
+    await start('socket', { wanted: ['claude-code'], found: OFF })
+    for (const answer of [false, null]) {
+      stand.answer = (name) => (name === 'machines:turningOn' ? answer : undefined)
+      me({ turnOn: [{ harness: 'claude-code', at: Date.now(), state: 'asked' }] })
+      await until(() => turning().length > 0)
+      await pause(200)
+      expect(stand.turnedOn).toEqual([])
+      expect(turning()).toEqual([{ harness: 'claude-code', state: 'working' }])
+      stand.calls.length = 0
+    }
+    // Asked again once It answers, it is done
+    stand.answer = null
+    me({ turnOn: [{ harness: 'claude-code', at: Date.now(), state: 'asked' }] })
+    await until(() => turning().some((t) => t.state === 'done'))
+    expect(stand.turnedOn).toEqual(['claude-code'])
+  })
+
+  test('whose first answer from It was lost on the way is asked again a moment later, and the app’s command is run once', async () => {
+    await start('socket', { wanted: ['claude-code'], found: OFF })
+    // It takes the machine's word, and its answer never arrives
+    let lost = 0
+    stand.answer = (name) => {
+      if (name !== 'machines:turningOn' || lost++ > 0) return undefined
+      throw new Error('no connection')
+    }
+    const asked = performance.now()
+    me({ turnOn: [{ harness: 'claude-code', at: Date.now(), state: 'asked' }] })
+    await until(() => turning().some((t) => t.state === 'done'), 10_000)
+    // Not in five minutes, when It would take the asking to have been cut short, but in a moment
+    expect(performance.now() - asked).toBeLessThan(5000)
+    expect(turning()).toEqual([
+      { harness: 'claude-code', state: 'working' },
+      { harness: 'claude-code', state: 'working' },
+      { harness: 'claude-code', state: 'done' },
+    ])
+    // It still has it down as being turned on when its subscription says so, and that is not done again
+    me({ turnOn: [{ harness: 'claude-code', at: Date.now(), state: 'working' }] })
+    await pause(1500)
+    expect(stand.turnedOn).toEqual(['claude-code'])
+  })
+
+  test('whose answers from It are all lost is asked again only while the asking is taken to be at work, and nothing is turned on', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    await start('socket', { wanted: ['claude-code'], found: OFF })
+    stand.answer = (name) => {
+      if (name === 'machines:turningOn') throw new Error('no connection')
+      return undefined
+    }
+    const at = Date.now()
+    me({ turnOn: [{ harness: 'claude-code', at, state: 'asked' }] })
+    await pass(TURN_ON_MS / 1000)
+    const asked = turning().length
+    // A few times, each after a longer wait, and not once a second
+    expect(asked).toBeGreaterThan(3)
+    expect(asked).toBeLessThan(15)
+    // Heard of again with each of It's reports, as asked still or as at work where a claim reached It, it is not begun again
+    for (let report = 0; report < 5; report++) {
+      me({ turnOn: [{ harness: 'claude-code', at, state: 'asked' }] })
+      me({ turnOn: [{ harness: 'claude-code', at: at + 1000, state: 'working' }] })
+      await pass(30)
+    }
+    expect(turning().length).toBe(asked)
+    expect(stand.turnedOn).toEqual([])
+    // Asked afresh by the person, once It answers again, it is done
+    stand.answer = null
+    me({ turnOn: [{ harness: 'claude-code', at: Date.now(), state: 'asked' }] })
+    await pass(2)
+    expect(stand.turnedOn).toEqual(['claude-code'])
+  })
+
+  test('that the machine could not turn back on says why to the site, and only a code in the log', async () => {
+    const why = 'Claude Code refused to turn It’s add-on back on. Run `claude plugin enable it-bridge@it` in a terminal on that machine to see why.'
+    stand.turnOnAnswer = { ok: false, why, code: 'refused' }
+    await start('socket', { wanted: ['claude-code'], found: OFF })
+    me({ turnOn: [{ harness: 'claude-code', at: Date.now(), state: 'asked' }] })
+    await until(() => turning().some((t) => t.state === 'failed'))
+    expect(turning().at(-1)).toEqual({ harness: 'claude-code', state: 'failed', why })
+    expect(said).toContain('Claude Code: turn_on_failed: refused')
+    expect(said.join('\n')).not.toContain('claude plugin enable')
+  })
+
+  test('is not turned on for an app the person has not chosen on this machine', async () => {
+    await start('socket', { wanted: ['codex'], found: OFF })
+    stand.watching.get('machines:me')!({ wanted: ['codex'], turnOn: [{ harness: 'claude-code', at: Date.now(), state: 'asked' }] })
+    await until(() => turning().some((t) => t.state === 'failed'))
+    expect(stand.turnedOn).toEqual([])
+    expect(turning().at(-1)).toMatchObject({ harness: 'claude-code', state: 'failed', why: expect.stringContaining('not connected on this machine') })
   })
 })

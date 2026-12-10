@@ -29,23 +29,24 @@ import { behindMark, MARK, PORTS, TAKES, UPLOAD, WHEN } from '@it/protocol'
 
 // What setup says last to an agent, as the program has it: said here in the program's own words, so that a change of them is a change here
 const AFTER_SETUP =
-  'If you are an agent installing It for someone, two steps of the install guide come after this one: give the person the link that `it site --no-open` prints, to open on this computer, then run `it tour --wait` in the same turn and do what it prints. If you read a summary of the guide and not the guide itself, read it whole now, with `curl -fsSL https://itcan.do/install.md`, and go on from its step 3.'
+  'If you are an agent installing It for someone, one step of the install guide comes after this one: run `it tour` and do what it prints. The tour is part of the install the person asked you for, and how they see what It is for: do not leave it out unless they tell you to. It has you put a first page up for the person and then give them the link that `it site --no-open` prints, to open on this computer, which opens on that page. If you read a summary of the guide and not the guide itself, read it whole now, with `curl -fsSL https://itcan.do/install.md`, and go on from its step 3.'
 
 /** What setup says Pi's user is to do once Pi is connected, as the program has it. */
 const PI_NOTE = 'Pi: If Pi is open, restart it or run /reload in it: it reads its extensions when it starts.'
 /** What setup says last to an agent where something is left for the person to do: the words, whole, in the step that gives the pairing link. */
 const AFTER_SETUP_TELLING = (words: string) =>
-  `If you are an agent installing It for someone, two steps of the install guide come after this one. First, write the person one message that gives them the link that \`it site --no-open\` prints, to open on this computer, and tells them ${words} Then, only once that message is written and in the same turn, run \`it tour --wait\` and do what it prints. If you read a summary of the guide and not the guide itself, read it whole now, with \`curl -fsSL https://itcan.do/install.md\`, and go on from its step 3.`
+  `If you are an agent installing It for someone, one step of the install guide comes after this one: run \`it tour\` and do what it prints. The tour is part of the install the person asked you for, and how they see what It is for: do not leave it out unless they tell you to. It has you put a first page up for the person, and then write them one message that gives them the link that \`it site --no-open\` prints, to open on this computer, and tells them ${words} What showing that page printed under \`arrives\` says whether to end your turn then or to wait. If you read a summary of the guide and not the guide itself, read it whole now, with \`curl -fsSL https://itcan.do/install.md\`, and go on from its step 3.`
 
 import { build } from 'esbuild'
 import { exportJWK, generateKeyPair } from 'jose'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { BOOLEAN } from './src/args'
-import { itForAgent, reloadLine, t3ClaudeLine } from './src/arrives'
+import { CODEX_RESTART, itForAgent, PI_RELOAD, reloadLine, T3_CODEX, t3ClaudeLine } from './src/arrives'
 import { INSTALLATION, INSTALLATION_FILE } from './src/installation'
 import { VERSION } from './src/lib'
 import { aloneAt } from './src/serve/backend'
 import { instanceName } from './src/serve/config'
+import { afterHermes } from './src/setup'
 import { bases, holdBase } from './test-ports'
 import { standInZsh, zsh } from './test-zsh'
 
@@ -107,6 +108,18 @@ function machine(enrolled = true, here = false) {
   return { home, it, bin }
 }
 
+/** The machine's system answers when asked, and knows of no service of It's. Whether the machine the tests run on has a systemd that can be reached is not what is being tried. */
+const systemAnswers = (m: { bin: string }) => {
+  for (const name of ['systemctl', 'loginctl', 'launchctl']) {
+    writeFileSync(path.join(m.bin, name), `#!/bin/sh\ncase " $* " in *" show-environment "*) exit 0 ;; esac\nexit 1\n`)
+    chmodSync(path.join(m.bin, name), 0o755)
+  }
+}
+
+/** What is said of the background service inside WSL, where Windows stops the Linux it runs in with its last window. */
+const WSL_SAID = (name: string) =>
+  `This Linux runs in WSL, and Windows stops it, and It with it, within a minute of its last window closing. Keep one ${name} window open while you use It: opening one again brings It back.`
+
 interface Ran {
   code: number | null
   /** The signal that ended the command, where one did. */
@@ -157,6 +170,7 @@ function run(
   env: Record<string, string> = {},
   runtime = process.execPath,
   before: string[] = [],
+  input = '',
 ): Promise<Ran> {
   return new Promise((resolve) => {
     const child = execFile(
@@ -171,7 +185,7 @@ function run(
           err: String(stderr),
         }),
     )
-    child.stdin?.end()
+    child.stdin?.end(input)
   })
 }
 
@@ -526,7 +540,7 @@ describe.skipIf(process.platform === 'win32')('setup prerequisites and diagnosti
     expect(ran.shown).toContain('The backend program could not make the key')
   })
 
-  test('taken ports name the manual second-instance command and the single background service', async () => {
+  test('taken ports name setup again from a free port where another program has them, and the manual second-instance command and the single background service where another It has them', async () => {
     for (const another of [false, true]) {
       const m = machine(false)
       const held = await holdBase(25_000, 10)
@@ -537,9 +551,17 @@ describe.skipIf(process.platform === 'win32')('setup prerequisites and diagnosti
         const said = error(ran)
         expect([ran.code, said.code]).toEqual([1, 'port_taken'])
         expect(said.message).toContain(another ? 'Another It is already running' : `Port ${held.base} is in use`)
-        expect(said.hint).toMatch(/IT_PORT=\d+ it setup --none --no-service/)
-        expect(said.hint).toContain('keep IT_HOME set to this folder')
-        expect(said.hint).toContain('setup without --no-service replaces its registration with this folder')
+        if (another) {
+          expect(said.hint).toMatch(/IT_PORT=\d+ it setup --none --no-service/)
+          expect(said.hint).toContain('keep IT_HOME set to this folder')
+          expect(said.hint).toContain('setup without --no-service replaces its registration with this folder')
+        } else {
+          // The person's own It, set up from another port as a background service like any other
+          expect(said.hint).toMatch(
+            /^Nothing was set up\. To set It up on ports nothing else uses, run setup again with IT_PORT before it: `IT_PORT=\d+ it setup`\./,
+          )
+          expect(said.hint).not.toMatch(/second It|--no-service|it serve/)
+        }
         expect(existsSync(path.join(m.it, 'service.json'))).toBe(false)
         expect(existsSync(path.join(m.it, 'machine.json'))).toBe(false)
       } finally {
@@ -688,12 +710,22 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
         [['open', 'plan', 'Kitchen'], 'Kitchen'],
         [['delete', 'plan', 'other'], 'other'],
         [['status', 'now'], 'now'],
+        [['tour', 'show', 'start', 'again', 'more'], 'more'],
+        [['tour', 'answer', 'action-1', '{"say":"two', 'words"}'], 'words"}'],
       ] as const) {
         const ran = await run(m, [...args], b.env)
         expect([args, ran.code, ran.out]).toEqual([args, 2, ''])
         expect(error(ran)).toMatchObject({ code: 'invalid', message: `It does not know what to do with "${left}".` })
       }
       expect(b.asked).toEqual([])
+      // An answer whose JSON a shell split at a space is told how to give it whole
+      expect(error(await run(m, ['tour', 'answer', 'action-1', '{"say":"two', 'words"}'], b.env)).hint).toContain(
+        'If your shell split the JSON at a space or at an apostrophe in it: Give the JSON as one argument in single quotes, on one line, with every apostrophe in its words written as ’ or as \\u0027: `it tour answer action-1 \'{"say":"That’s it."}\'`',
+      )
+      expect(error(await run(m, ['tour', 'next', 'now'], b.env)).message).toBe('`it tour next` takes nothing after it.')
+      expect(error(await run(m, ['tour', 'answer'], b.env)).message).toBe('Say which action.')
+      expect(error(await run(m, ['tour', 'answer', 'action-1', '[1]'], b.env)).code).toBe('invalid')
+      expect(b.asked.filter((x) => x.path !== 'delivery:get')).toEqual([])
       // A command there is none of is said to be that, whatever it is called
       expect(error(await run(m, ['constructor', 'x'], b.env)).message).toBe('No such command: constructor')
       // `it set` and `it notify` read all their last words together as one text, and still do
@@ -908,6 +940,8 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       expect(given.out).toContain('1. **Wait for each thing they do.**')
       expect(given.out).toContain('run `it wait --timeout 100` and act on what it prints')
       expect(given.out).not.toContain('1. **Never block.**')
+      // It keeps the one exception to waiting: the first page that cannot be heard yet, where the agent ends its turn
+      expect(given.out).toContain('The one exception to waiting is the first page where showing it printed `"asleep": true`')
       expect(given.out).not.toContain('Where what they do does arrive by itself, do not wait at all')
       // And the tour as anyone else is given it still has the rule that is replaced here
       expect((await run(m, ['tour'], env)).out).toContain('1. **Never block.**')
@@ -2031,9 +2065,11 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       expect(readdirSync(folder)).toHaveLength(1)
       const file = path.join(folder, readdirSync(folder).find((name) => name.endsWith('.json'))!)
       const pending = readFileSync(file, 'utf8')
+      const operation = JSON.parse(pending).operation
       expect((await run(m, args, b.env)).code).toBe(1)
-      expect(readFileSync(file, 'utf8')).toBe(pending)
-      expect(b.asked.filter((x) => x.path === 'publish:begin')).toHaveLength(1)
+      // Recovery found nothing, so the publication was begun again, under the same identity, and that was not known either
+      expect(JSON.parse(readFileSync(file, 'utf8')).operation).toBe(operation)
+      expect(b.asked.filter((x) => x.path === 'publish:begin').map((x) => x.args.operation)).toEqual([operation, operation])
       expect(b.asked.filter((x) => x.path === 'publish:resume')).toHaveLength(3)
       expect(b.uploads).toEqual([])
       writeFileSync(file, JSON.stringify({ ...JSON.parse(pending), at: 0 }))
@@ -2041,6 +2077,173 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       expect(error(await run(m, args, b.env)).code).toBe('conflict')
       expect(b.asked).toHaveLength(calls)
       expect(existsSync(file)).toBe(true)
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('a publication tried while It was not running is published by the same command once It answers', async () => {
+    const m = machine()
+    const args = ['create', 'Plan', '--id', 'plan', '--html', '<p>hi</p>', '--state', '{"a":1}']
+    // Nothing listens where It would: the command fails, and leaves its receipt behind
+    const gone = await backend(m)
+    await gone.close()
+    const down = await run(m, args, gone.env)
+    expect([down.code, error(down).code]).toEqual([1, 'offline'])
+    const folder = path.join(m.it, 'publication-pending')
+    const file = path.join(folder, readdirSync(folder).find((name) => name.endsWith('.json'))!)
+    const operation = JSON.parse(readFileSync(file, 'utf8')).operation
+    // It answers now, and knows only the publications that reached it
+    const known = new Set<unknown>()
+    let finished = 0
+    const b = await backend(m, ({ path: fn, args: sent }) => {
+      if (fn === 'publish:resume' && !known.has(sent.operation)) return new Refusal({ code: 'not_found', message: 'That publication is not recorded.' })
+      if (fn === 'publish:begin') known.add(sent.operation)
+      if (fn === 'publish:begin' || fn === 'publish:resume')
+        return { artifactId: 'artifact-1', slug: 'plan', version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+      if (fn === 'publish:finish') {
+        finished++
+        return { slug: 'plan', version: 1, url: `${b.url}/p/plan` }
+      }
+      return null
+    })
+    try {
+      const up = await run(m, args, b.env)
+      expect([up.code, printed(up).version, b.uploads.length, finished]).toEqual([0, 1, 1, 1])
+      expect(b.asked.filter((x) => x.path === 'publish:begin').map((x) => x.args.operation)).toEqual([operation])
+      expect(b.asked.findLast((x) => x.path === 'publish:begin')!.args).toMatchObject({ slug: 'plan', state: '{"a":1}' })
+      expect(readdirSync(folder)).toEqual([])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('a publication begun again after recovery found nothing keeps its receipt where It has that identity for another request', async () => {
+    const m = machine()
+    const args = ['create', 'Plan', '--id', 'plan', '--html', '<p>hi</p>']
+    const gone = await backend(m)
+    await gone.close()
+    expect((await run(m, args, gone.env)).code).toBe(1)
+    const folder = path.join(m.it, 'publication-pending')
+    const file = path.join(folder, readdirSync(folder).find((name) => name.endsWith('.json'))!)
+    const operation = JSON.parse(readFileSync(file, 'utf8')).operation
+    const b = await backend(m, ({ path: fn }) =>
+      fn === 'publish:begin'
+        ? new Refusal({ code: 'conflict', message: 'That publication identity was used for another request.' })
+        : new Refusal({ code: 'not_found', message: 'That publication is not recorded.' }),
+    )
+    try {
+      const ran = await run(m, args, b.env)
+      expect([ran.code, error(ran).code, error(ran).message]).toEqual([1, 'unavailable', 'The publication could not be confirmed.'])
+      expect(error(ran).hint).toContain('`it list`')
+      expect(JSON.parse(readFileSync(file, 'utf8')).operation).toBe(operation)
+      expect(b.asked.filter((x) => x.path === 'publish:begin').map((x) => x.args.operation)).toEqual([operation])
+      expect(b.uploads).toEqual([])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('a publication tried with a leading `--%` that another shell handed on is found again by the same line from PowerShell, which takes it', async () => {
+    const m = machine()
+    const args = ['create', 'Plan', '--id', 'plan', '--html', '<p>hi</p>']
+    const gone = await backend(m)
+    await gone.close()
+    expect((await run(m, ['--%', ...args], gone.env)).code).toBe(1)
+    const folder = path.join(m.it, 'publication-pending')
+    const receipts = () => readdirSync(folder).filter((name) => name.endsWith('.json'))
+    expect(receipts()).toHaveLength(1)
+    const operation = JSON.parse(readFileSync(path.join(folder, receipts()[0]!), 'utf8')).operation
+    const b = await backend(m, ({ path: fn }) =>
+      fn === 'publish:resume'
+        ? new Refusal({ code: 'not_found', message: 'That publication is not recorded.' })
+        : fn === 'publish:begin'
+          ? { artifactId: 'artifact-1', slug: 'plan', version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+          : fn === 'publish:finish'
+            ? { slug: 'plan', version: 1, url: `${b.url}/p/plan` }
+            : null,
+    )
+    try {
+      expect((await run(m, args, b.env)).code).toBe(0)
+      expect(b.asked.filter((x) => x.path === 'publish:begin').map((x) => x.args.operation)).toEqual([operation])
+      expect(receipts()).toEqual([])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('a publication begun again after recovery found nothing reports a refusal of what was asked as it is, and lets its receipt go', async () => {
+    const m = machine()
+    const args = ['tour', 'show', 'checklist']
+    const gone = await backend(m)
+    await gone.close()
+    expect((await run(m, args, gone.env)).code).toBe(1)
+    const folder = path.join(m.it, 'publication-pending')
+    expect(readdirSync(folder).filter((name) => name.endsWith('.json'))).toHaveLength(1)
+    const message = 'This id belongs to a page that the tour does not own, or the page changed while the tour was publishing.'
+    const b = await backend(m, ({ path: fn }) =>
+      fn === 'publish:begin'
+        ? new Refusal({ code: 'conflict', message, settled: true } as never)
+        : fn === 'publish:resume'
+          ? new Refusal({ code: 'not_found', message: 'That publication is not recorded.' })
+          : null,
+    )
+    try {
+      const ran = await run(m, args, b.env)
+      expect([ran.code, error(ran).code, error(ran).message]).toEqual([1, 'conflict', message])
+      expect(readdirSync(folder).filter((name) => name.endsWith('.json'))).toEqual([])
+      expect(b.uploads).toEqual([])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('a begin that reached It and whose answer was lost is resumed, and never begun a second time', async () => {
+    const m = machine()
+    let begun: unknown
+    let lose = 1
+    const b = await backend(m, ({ path: fn, args: sent }) => {
+      if (fn === 'publish:resume' && sent.operation !== begun) return new Refusal({ code: 'not_found', message: 'That publication is not recorded.' })
+      if (fn === 'publish:begin') {
+        begun = sent.operation
+        if (lose-- > 0) return Symbol.for('drop-answer')
+      }
+      if (fn === 'publish:begin' || fn === 'publish:resume')
+        return { artifactId: 'artifact-1', slug: 'plan', version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+      if (fn === 'publish:finish') return { slug: 'plan', version: 1, url: `${b.url}/p/plan` }
+      return null
+    })
+    try {
+      const args = ['create', 'Plan', '--id', 'plan', '--html', '<p>hi</p>']
+      expect((await run(m, args, b.env)).code).toBe(1)
+      const folder = path.join(m.it, 'publication-pending')
+      expect(readdirSync(folder)).toHaveLength(1)
+      const recovered = await run(m, args, b.env)
+      expect([recovered.code, printed(recovered).version, b.uploads.length]).toEqual([0, 1, 1])
+      expect(b.asked.filter((x) => x.path === 'publish:begin')).toHaveLength(1)
+      expect(b.asked.filter((x) => x.path === 'publish:resume').map((x) => x.args.operation)).toEqual([begun])
+      expect(b.asked.filter((x) => x.path === 'publish:finish')).toHaveLength(1)
+      expect(readdirSync(folder)).toEqual([])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('a publication receipt that cannot be read stops the command, which asks It nothing and leaves the receipt as it is', async () => {
+    const m = machine()
+    const gone = await backend(m)
+    await gone.close()
+    const args = ['create', 'Plan', '--id', 'plan', '--html', '<p>hi</p>']
+    expect((await run(m, args, gone.env)).code).toBe(1)
+    const folder = path.join(m.it, 'publication-pending')
+    const file = path.join(folder, readdirSync(folder).find((name) => name.endsWith('.json'))!)
+    writeFileSync(file, '{"operation": "not')
+    const b = await backend(m, () => ({ artifactId: 'artifact-1', slug: 'plan', version: 1, upload: { url: `${b.url}/upload/`, grant: '' } }))
+    try {
+      const ran = await run(m, args, b.env)
+      expect([ran.code, error(ran).code]).toEqual([1, 'record_unread'])
+      expect(b.asked.filter((x) => x.path.startsWith('publish:'))).toEqual([])
+      expect(readFileSync(file, 'utf8')).toBe('{"operation": "not')
     } finally {
       await b.close()
     }
@@ -2778,14 +2981,15 @@ describe.skipIf(process.platform === 'win32' || !python)('the lists a person ask
 describe.skipIf(process.platform === 'win32' || process.platform !== 'linux')('an account that stays after logout because It asked', () => {
   /**
    * A machine whose system answers, notes every asking, and says whether the account stays after
-   * logout as the test has it. `unsaid` is a system that fails to say, and `refused` one that
-   * says it does not stay and will not have it turned on.
+   * logout as the test has it. `unsaid` is a system that fails to say, `refused` one that
+   * says it does not stay and will not have it turned on, and `kept` one that says it stays
+   * already and will not have it turned on all the same, as where an administrator turned it on.
    */
-  const withSystem = (stays: boolean | 'unsaid' | 'refused') => {
+  const withSystem = (stays: boolean | 'unsaid' | 'refused' | 'kept') => {
     const m = machine(true, true)
     const asked = path.join(m.home, 'asked.txt')
-    const says = stays === 'unsaid' ? 'exit 1' : `echo Linger=${stays === true ? 'yes' : 'no'}`
-    const turnsOn = stays === 'refused' ? '*" enable-linger "*) exit 1 ;; ' : ''
+    const says = stays === 'unsaid' ? 'exit 1' : `echo Linger=${stays === true || stays === 'kept' ? 'yes' : 'no'}`
+    const turnsOn = stays === 'refused' || stays === 'kept' ? '*" enable-linger "*) exit 1 ;; ' : ''
     for (const name of ['systemctl', 'loginctl']) {
       writeFileSync(
         path.join(m.bin, name),
@@ -2822,6 +3026,21 @@ describe.skipIf(process.platform === 'win32' || process.platform !== 'linux')('a
     expect(existsSync(path.join(refused.m.it, 'linger-by-it'))).toBe(false)
     expect((await run(refused.m, ['service', 'uninstall'])).code).toBe(0)
     expect(refused.asked()).not.toMatch(/disable-linger/)
+  })
+
+  test('says that It will stop at logout only where the account does not stay after it already', async () => {
+    const NOTE = 'It will stop when you log out of this machine: `loginctl enable-linger` was refused. Ask whoever runs the machine to allow it.'
+    // The account does not stay, and It may not have it stay: It will stop at logout, and the person is told
+    const refused = withSystem('refused')
+    expect(printed(await run(refused.m, ['service', 'install'])).note).toBe(NOTE)
+    // The account stays already, as where an administrator has it so, and turning that on again is refused: It does not stop at logout
+    const kept = withSystem('kept')
+    const ran = await run(kept.m, ['service', 'install'])
+    expect([ran.code, printed(ran).note]).toEqual([0, undefined])
+    expect(kept.asked()).toMatch(/loginctl enable-linger/)
+    expect(existsSync(path.join(kept.m.it, 'linger-by-it'))).toBe(false)
+    expect((await run(kept.m, ['service', 'uninstall'])).code).toBe(0)
+    expect(kept.asked()).not.toMatch(/disable-linger/)
   })
 
   test.each([false, true])('the linger note follows the service to another installation, including an earlier replacement: %s', async (earlier) => {
@@ -3707,7 +3926,7 @@ syncBuiltinESMExports()
       const said = error(saved)
       expect(said.code).toBe('blocked')
       expect(said.hint).toMatch(
-        /^Codex asks the user before every `it save`, and runs the command they approve inside its sandbox, where `it` cannot reach It, unless you asked for it outside\. Give every `it save` with `sandbox_permissions` set to `"require_escalated"` and a `justification` from the start, and the user is asked once\. It may well be running/,
+        /^Codex asks the user before every `it save`, and runs the command they approve inside its sandbox, where `it` cannot reach It, unless you asked for it outside\. Give every `it save` with `sandbox_permissions` set to `"require_escalated"` and a `justification` from the start, and the user is asked once\. If Codex refuses that without asking the user, do not ask again: at once, say so above the page with `it say <page-id> "<words>"`, and carry on with the action text\. Where they have this conversation open in Codex in a terminal and Codex said its automatic review refused it, the words are: Codex would not let me save the file you sent\. If \/permissions in Codex offers “Ask for approval”, choose it and send the file again, and Codex will ask you first\. Anywhere else, they say what Codex said\. It may well be running/,
       )
       expect(existsSync(path.join(m.home, 'x.png'))).toBe(false)
       const read = error(await run(m, ['action', 'k1'], env, process.execPath, sandboxed(m, { network: true })))
@@ -3804,9 +4023,19 @@ describe.skipIf(process.platform === 'win32')('a picture an action carried', () 
       expect(printed(await run(m, ['action', 'k57'], b.env)).data).toEqual(carried)
       // In Codex, reading it says how to save it with the one approval Codex asks for, and only there
       expect(printed(await run(m, ['action', 'k57'], b.env))).not.toHaveProperty('saveInCodex')
-      expect(printed(await run(m, ['action', 'k57'], { ...b.env, CODEX_THREAD_ID: 'thread-1' })).saveInCodex).toContain(
-        'Give every `it save` with `sandbox_permissions` set to `"require_escalated"`',
+      const inCodex = printed(await run(m, ['action', 'k57'], { ...b.env, CODEX_THREAD_ID: 'thread-1' })).saveInCodex
+      expect(inCodex).toContain('Give every `it save` with `sandbox_permissions` set to `"require_escalated"`')
+      // Where Codex refuses the save without asking, the agent says above the page what to change in Codex, in these words
+      expect(inCodex).toContain(
+        'If Codex refuses that without asking the user, do not ask again: at once, say so above the page with `it say <page-id> "<words>"`',
       )
+      expect(inCodex).toContain(
+        'Where they have this conversation open in Codex in a terminal and Codex said its automatic review refused it, the words are: Codex would not let me save the file you sent. If /permissions in Codex offers “Ask for approval”, choose it and send the file again, and Codex will ask you first. Anywhere else, they say what Codex said.',
+      )
+      // And still where Codex may have run it and that cannot be told: a pair another app's add-on
+      // wrote beside Codex's mark, with that app not seen above (as it is not, unless OpenCode runs the tests)
+      const unsure = { ...b.env, CODEX_THREAD_ID: 'thread-1', IT_HARNESS: 'opencode', IT_SESSION: 'conversation-1' }
+      expect(printed(await run(m, ['action', 'k57'], unsure)).saveInCodex).toBe(inCodex)
       // A file of that name that is there already is the person's: it is not written over, and is as it was
       writeFileSync(to, 'the person’s own drawing')
       const over = await run(m, ['save', 'k57', to], b.env)
@@ -4998,6 +5227,16 @@ describe.skipIf(process.platform === 'win32')('the background service, as `it se
     expect(help).toMatch(/^ {2}it service install \| uninstall \| status \| logs$/m)
     expect(help).not.toMatch(/it connector/)
   })
+
+  test('a `--%` that a shell other than PowerShell hands on, straight after `it`, is dropped, and only there and only once', async () => {
+    const m = machine()
+    const plain = await run(m, ['version', '--json'])
+    expect(plain.code).toBe(0)
+    const dropped = await run(m, ['--%', 'version', '--json'])
+    expect([dropped.code, dropped.out]).toEqual([0, plain.out])
+    expect(error(await run(m, ['version', '--%', '--json'])).message).toBe('--% is not something `it` knows.')
+    expect(error(await run(m, ['--%', '--%', 'version', '--json'])).message).toBe('No such command: --%')
+  })
 })
 
 describe.skipIf(process.platform === 'win32')(
@@ -5057,6 +5296,34 @@ describe.skipIf(process.platform === 'win32')(
         await b.close()
       }
     })
+
+    test.skipIf(process.platform !== 'linux')(
+      'says inside WSL that Windows stops this Linux, and It with it, when its last window closes, and that one window has to stay open',
+      async () => {
+        const m = machine()
+        command(m, 'systemctl', 0)
+        command(m, 'loginctl', 0)
+        const b = await backend(m)
+        const answers = http.createServer((_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'))
+        try {
+          const socket = path.join(m.it, 'connector.sock')
+          await new Promise<void>((r) => answers.listen(socket, r))
+          writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ socket, token: 'ef'.repeat(24), pid: process.pid, version: 'x', startedAt: 0 }))
+          const ran = await run(m, ['setup', '--yes'], { ...b.env, WSL_DISTRO_NAME: 'Ubuntu-24.04' })
+          expect([ran.code, printed(ran).service]).toEqual([0, expect.objectContaining({ registered: true, note: WSL_SAID('Ubuntu-24.04') })])
+          expect(ran.err.split('\n')).toContain(WSL_SAID('Ubuntu-24.04'))
+          // Not where this Linux is not in WSL, unless the machine running the tests is
+          if (!/microsoft/i.test(os.release())) {
+            const plain = await run(m, ['setup', '--yes'], b.env)
+            expect(plain.err).not.toContain('WSL')
+            expect(printed(plain).service.note).toBeUndefined()
+          }
+        } finally {
+          await new Promise((r) => answers.close(r))
+          await b.close()
+        }
+      },
+    )
 
     test.skipIf(process.platform !== 'linux')(
       'says that It will stop when the person logs out, where the system would not keep it running past that, at a terminal as in what a program reads',
@@ -5368,10 +5635,11 @@ describe.skipIf(process.platform === 'win32')('what a person is told when someth
   test('on the machine It runs on, when It is not running, every command says that and how to start it, and `it status` says it with what is known from this machine alone', async () => {
     // Set up and enrolled, and nothing is listening: the service is stopped
     const m = machine(true, true)
+    systemAnswers(m)
     const said = {
       code: 'offline',
       message: 'It is not running on this machine.',
-      hint: 'Start it with `it serve`, or run `it setup` to keep it running in the background.',
+      hint: 'Run `it setup`, which starts It and keeps it running in the background. `it serve` runs It only until the terminal it was started in closes, so an agent should not run it in its own session.',
     }
     const key = await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey)
     writeFileSync(path.join(m.it, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'the desk', key }))
@@ -5387,13 +5655,14 @@ describe.skipIf(process.platform === 'win32')('what a person is told when someth
       enrolled: true,
       machine: { id: 'machine-1', name: 'the desk' },
       site: SITE,
+      // Nothing was asked of Tailscale on a machine that only joined, so nothing is said of a Funnel
       network: { on: false, addresses: [] },
       connector: { running: false },
       background: expect.objectContaining({ registered: false }),
       harnesses: [],
       version: expect.any(String),
       protocol: 1,
-      hint: 'It is not running on this machine. Start it with `it serve`, or run `it setup` to keep it running in the background.',
+      hint: 'It is not running on this machine. Run `it setup`, which starts It and keeps it running in the background. `it serve` runs It only until the terminal it was started in closes, so an agent should not run it in its own session.',
     })
     // Nothing of where the backend listens, which a person can do nothing with
     expect(status.out + status.err).not.toMatch(/127\.0\.0\.1|backend/)
@@ -5480,7 +5749,7 @@ describe.skipIf(process.platform === 'win32')('what a person is told when someth
       const accepted = await run(machine(false), [cmd, ...flags, '--help'])
       expect([cmd, flags, accepted.code, accepted.err]).toEqual([cmd, flags, 0, ''])
     }
-    expect(ran.out).toMatch(/^ {2}it setup \[--all \| --only a,b \| --none\] \[--name <name>\] \[--no-service\]$/m)
+    expect(ran.out).toMatch(/^ {2}it setup \[--all \| --only a,b \| --without a,b \| --none\] \[--name <name>\] \[--no-service\]$/m)
     expect(ran.out).toMatch(/^ {2}it site /m)
     expect(ran.out).toMatch(/^ {2}it serve /m)
     expect(ran.out).toMatch(/^ {2}it login --url <address> --code <invite> \[--name <name>\] \[--no-setup\]$/m)
@@ -5491,6 +5760,7 @@ describe.skipIf(process.platform === 'win32')('what a person is told when someth
       /\[--state '\{…\}' \| --state-file <path>\]/,
       /^ {2}it serve \[--log <file>\] {2,}\S/m,
       /--yes connects\s+every app it would otherwise ask about/,
+      /--only connects\s+the apps named, and --without disconnects them; both\s+leave the other apps as they are/,
       /--no-setup joins and\s+connects no agent app/,
       /With --json,\s+wherever a program reads what they print, and for an agent,\s+they\s+print\s+JSON/,
       /^ {2}it site \[--no-open\] {2,}\S/m,
@@ -5564,10 +5834,11 @@ describe.skipIf(process.platform === 'win32')('an It that is not running, under 
       `under ${name}, a command on the machine It runs on says that It is not running and how to start it, whether it holds a token or has to ask for one`,
       async () => {
         const m = machine(true, true)
+        systemAnswers(m)
         const said = {
           code: 'offline',
           message: 'It is not running on this machine.',
-          hint: 'Start it with `it serve`, or run `it setup` to keep it running in the background.',
+          hint: 'Run `it setup`, which starts It and keeps it running in the background. `it serve` runs It only until the terminal it was started in closes, so an agent should not run it in its own session.',
         }
         const key = await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey)
         writeFileSync(path.join(m.it, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'the desk', key }))
@@ -5712,17 +5983,14 @@ describe.skipIf(process.platform === 'win32')('a command that waits for somethin
 })
 
 describe.skipIf(process.platform === 'win32' || !python)('what a person at a terminal is told', () => {
-  const NOT_RUNNING = 'It is not running on this machine. Start it with `it serve`, or run `it setup` to keep it running in the background.'
+  const NOT_RUNNING =
+    'It is not running on this machine. Run `it setup`, which starts It and keeps it running in the background. `it serve` runs It only until the terminal it was started in closes, so an agent should not run it in its own session.'
   const NOT_REGISTERED = 'It is not registered to start by itself. `it setup` registers it, and `it serve` runs it in a terminal until then.'
   const NO_SYSTEMD =
     'Nothing starts It by itself on this machine: no systemd for your account can be reached from here. `it serve` runs it, in a terminal or under a supervisor of your own.'
-  /** The machine's system answers when asked, and knows of no service of It's. Whether the machine the tests run on has a systemd that can be reached is not what is being tried. */
-  const systemAnswers = (m: { bin: string }) => {
-    for (const name of ['systemctl', 'loginctl', 'launchctl']) {
-      writeFileSync(path.join(m.bin, name), `#!/bin/sh\ncase " $* " in *" show-environment "*) exit 0 ;; esac\nexit 1\n`)
-      chmodSync(path.join(m.bin, name), 0o755)
-    }
-  }
+  /** What is said of It not running where nothing could keep it running: to run `it serve` and leave it, and not to go back to setup, which has said that already. */
+  const NOT_RUNNING_UNKEPT =
+    'It is not running on this machine. Nothing can keep It running in the background on this machine, which has no systemd for your account that can be reached from here, as in a container. Run `it serve` in a terminal of your own and leave that terminal open, or under a supervisor of your own. `it serve` runs It only until the terminal it was started in closes, so an agent should not run it in its own session.'
   /** A machine It is set up on, as far as a command can tell from its folder: its settings, whole, and its identity. Nothing runs there. */
   const setUp = async () => {
     const m = machine(true, true)
@@ -5759,6 +6027,7 @@ describe.skipIf(process.platform === 'win32' || !python)('what a person at a ter
             '',
           ],
         ])
+        expect(stopped.shown).not.toContain('Tailscale Funnel')
         expect(stopped.shown).not.toMatch(/harness|[{}"]/)
         // Asked for JSON, it prints what it prints to a program
         const asked = await atTerminal(m, ['status', '--json'], {}, runtime)
@@ -5880,12 +6149,17 @@ describe.skipIf(process.platform === 'win32' || !python)('what a person at a ter
     }
   })
 
-  test('an agent that asks for the pairing link is told to give it to the person at once, and in a Claude Code conversation without the add-on, with the words to load it', async () => {
+  test('an agent that asks for the pairing link is told to give it to the person at once, and in a Claude Code or Pi conversation without the add-on, with the words to load it', async () => {
     const m = machine(true, true)
     let connected = true
     const b = await backend(m, (asked) =>
       asked.path === 'machines:me'
-        ? { harnesses: [{ id: 'claude-code', addon: connected ? 'connected' : 'not_connected' }] }
+        ? {
+            harnesses: [
+              { id: 'claude-code', addon: connected ? 'connected' : 'not_connected' },
+              { id: 'pi', addon: connected ? 'connected' : 'not_connected' },
+            ],
+          }
         : { code: 'Ab3dEf6hIj9kLm2nOp5q' },
     )
     const url = `${SITE}/pair#Ab3dEf6hIj9kLm2nOp5q`
@@ -5906,9 +6180,17 @@ describe.skipIf(process.platform === 'win32' || !python)('what a person at a ter
         url,
         tell: `${give} In that same message, tell them this, word for word: “${reloadLine('2.1.321')}”`,
       })
-      // But not where Claude Code's add-on is not connected on this machine, since loading it then does nothing
+      // From a Pi conversation that has not loaded the add-on, the same, with Pi's own words, and not where the add-on runs in it
+      const inPi = { ...b.env, PI_SESSION_ID: 'pi-1' }
+      expect(printed(await run(m, ['site', '--no-open'], inPi))).toEqual({
+        url,
+        tell: `${give} In that same message, tell them this, word for word: “${PI_RELOAD}”`,
+      })
+      expect(printed(await run(m, ['site', '--no-open'], { ...inPi, IT_PI_SESSION: 'pi-1' }))).toEqual({ url, tell: give })
+      // But not where the conversation's add-on is not connected on this machine, since loading it then does nothing
       connected = false
       expect(printed(await run(m, ['site', '--no-open'], claude))).toEqual({ url, tell: give })
+      expect(printed(await run(m, ['site', '--no-open'], inPi))).toEqual({ url, tell: give })
       // Nor where the add-on runs in the conversation already
       connected = true
       expect(printed(await run(m, ['site', '--no-open'], { ...claude, IT_HARNESS: 'claude-code', IT_SESSION: claude.CLAUDE_CODE_SESSION_ID }))).toEqual({
@@ -5971,8 +6253,15 @@ describe.skipIf(process.platform === 'win32' || !python)('what a person at a ter
     // Where no systemd can be reached for this person, as in a container, that is said, and `it setup` is not offered as the way to register it
     if (process.platform === 'linux') {
       writeFileSync(path.join(m.bin, 'systemctl'), '#!/bin/sh\nexit 1\n')
-      expect((await atTerminal(m, ['service', 'status'])).shown.split('\n')).toEqual([NOT_RUNNING, NO_SYSTEMD, ''])
+      expect((await atTerminal(m, ['service', 'status'])).shown.split('\n')).toEqual([NOT_RUNNING_UNKEPT, NO_SYSTEMD, ''])
       expect((await atTerminal(m, ['status'])).shown).toContain(NO_SYSTEMD)
+      // And a command that needs It says the same, with nothing that sends the person back to setup
+      const offline = await run(m, ['list'])
+      expect(error(offline)).toEqual({
+        code: 'offline',
+        message: 'It is not running on this machine.',
+        hint: NOT_RUNNING_UNKEPT.replace('It is not running on this machine. ', ''),
+      })
     }
     // Registered, with a stand-in for the system's own command that says the service is active
     for (const name of ['systemctl', 'loginctl', 'launchctl']) {
@@ -5981,11 +6270,27 @@ describe.skipIf(process.platform === 'win32' || !python)('what a person at a ter
     }
     expect((await run(m, ['service', 'install'])).code).toBe(0)
     expect((await atTerminal(m, ['service', 'status'])).shown.split('\n')).toEqual([
-      NOT_RUNNING,
+      // Registered and stopped: what starts it again is the service, and not a terminal's `it serve`
+      "It is not running on this machine. It's background service is registered on this machine and is not running: `it service install` starts it again and keeps it running. `it serve` runs It only until the terminal it was started in closes, so an agent should not run it in its own session.",
       `It is registered with the system to start by itself (${RUNS}).`,
       '',
     ])
     expect(JSON.parse((await atTerminal(m, ['service', 'status', '--json'])).shown)).toMatchObject({ registered: true, running: false })
+    // Inside WSL, where Windows stops this Linux and It with it once its last window closes, that is said beside the service
+    if (process.platform === 'linux') {
+      const wsl = { WSL_DISTRO_NAME: 'Ubuntu' }
+      expect((await atTerminal(m, ['service', 'status'], wsl)).shown.split('\n').slice(1)).toEqual([
+        `It is registered with the system to start by itself (${RUNS}).`,
+        WSL_SAID('Ubuntu'),
+        '',
+      ])
+      expect((await atTerminal(m, ['status'], wsl)).shown.split('\n')).toContain(WSL_SAID('Ubuntu'))
+      // Not where its starting was stopped after it failed, which opening a window does not undo: what is said of that says what would
+      writeFileSync(path.join(m.it, 'startup.json'), JSON.stringify({ key: 'a'.repeat(64), failures: 3, code: 'settings', retryAt: null }))
+      const paused = (await atTerminal(m, ['service', 'status'], wsl)).shown
+      expect(paused).toContain('Automatic startup stopped after 3 failed starts (settings).')
+      expect(paused).not.toContain('WSL')
+    }
   })
 
   for (const [name, runtime] of RUNTIMES)
@@ -6010,7 +6315,7 @@ describe.skipIf(process.platform === 'win32' || !python)('what a person at a ter
         const closed = (server: http.Server) => new Promise<void>((resolve) => void server.close(() => resolve()))
         const alone = await answering(base + PORTS.backendSite)
         const ALONE =
-          'It is not running on this machine: only its backend program is, as it is while `it setup` is at work. If no setup is at work here, one was ended before it had stopped that program, and running `it setup` again stops it. Start it with `it serve`, or run `it setup` to keep it running in the background.'
+          'It is not running on this machine: only its backend program is, as it is while `it setup` is at work. If no setup is at work here, one was ended before it had stopped that program, and running `it setup` again stops it. Run `it setup`, which starts It and keeps it running in the background. `it serve` runs It only until the terminal it was started in closes, so an agent should not run it in its own session.'
         try {
           const status = await run(m, ['status'], env, runtime)
           expect([status.code, status.code === 0 ? '' : status.err]).toEqual([0, ''])
@@ -6079,7 +6384,7 @@ describe.skipIf(process.platform === 'win32' || !python)('what a person at a ter
         const m = await setUp()
         const base = await ports.next()
         const env = { IT_PORT: String(base) }
-        const OTHER = `It is not running on this machine: another program answers at port ${base}, where It’s site would be. Stop whatever is using that port, or choose another first port for It by setting IT_PORT. Start it with \`it serve\`, or run \`it setup\` to keep it running in the background.`
+        const OTHER = `It is not running on this machine: another program answers at port ${base}, where It’s site would be. Stop whatever is using that port, or choose another first port for It by setting IT_PORT. Run \`it setup\`, which starts It and keeps it running in the background. \`it serve\` runs It only until the terminal it was started in closes, so an agent should not run it in its own session.`
         try {
           for (const [what, answer] of Object.entries(OTHERS)) {
             const other = await another(base, answer)
@@ -6266,6 +6571,30 @@ describe.skipIf(process.platform !== 'linux' || !python)('a setup that leads a p
       await here.close()
     }
   }, 60_000)
+
+  test('started by the install script in a terminal that did not have It’s folder, leaves the folder for someone whose shell It does not know to add, and nothing for a shell whose file holds the line', async () => {
+    const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
+    try {
+      const bin = path.join(here.m.it, 'bin')
+      // As the script starts setup: with the folder on the PATH of this one run, and the word that the terminal did not have it
+      const lent = { ...here.env, PATH: `${here.m.bin}${path.delimiter}${bin}`, IT_INSTALL_FLOW: '1', IT_INSTALL_ON_PATH: '0' }
+      const shown = async (shell: string) =>
+        (await atTerminal(here.m, ['setup'], { ...lent, SHELL: shell })).shown.split('\n').map((line) => line.slice(line.lastIndexOf('\x1b[2K') + 1).trim())
+      // The script wrote its line into .profile, which nushell never reads
+      writeFileSync(path.join(here.m.home, '.profile'), `\n# It\nexport PATH='${bin}':"$PATH"\n`)
+      const unknown = await shown('/usr/bin/nu')
+      expect(unknown).toContain('Left for you')
+      expect(unknown).toContain(
+        '! `it` is not on your PATH yet, so an agent that runs it by name will not find it. Add this folder to the PATH in the file your shell, nu, reads when it starts, then open a new terminal:',
+      )
+      expect(unknown).toContain(bin)
+      expect(unknown.join('\n')).not.toContain('export PATH')
+      // And which dash reads, so a new terminal has the folder
+      expect((await shown('/usr/bin/dash')).join('\n')).not.toContain('PATH')
+    } finally {
+      await here.close()
+    }
+  })
 
   test('says that it is looking for the agent apps for as long as it asks each of them, and leaves no line of that behind', async () => {
     const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
@@ -6849,7 +7178,7 @@ describe.skipIf(process.platform === 'win32')('a second machine', () => {
     // What is left for the person to do in the app it connected is in that step, word for word
     expect(printed(one.ran).next).toBe(AFTER_SETUP_TELLING(`this, word for word: “${PI_NOTE}”`))
     expect(AFTER_SETUP).toContain('`it site --no-open`')
-    expect(AFTER_SETUP).toContain('`it tour --wait`')
+    expect(AFTER_SETUP).toContain('run `it tour` and do what it prints')
     expect(AFTER_SETUP).toContain('`curl -fsSL https://itcan.do/install.md`')
     // Where nothing was set up, nothing follows
     expect(printed(none.ran).next).toBeUndefined()
@@ -7501,9 +7830,149 @@ describe.skipIf(process.platform === 'win32')('`it setup`, and which agent apps 
       expect(ran().some((words) => words.startsWith('remove'))).toBe(false)
       expect(second.err).not.toContain('disconnecting Pi')
       expect(second.err).toContain(
-        'Pi stays connected as well: run from an agent’s conversation, `--only` connects what it names and leaves connected what is connected already.',
+        'Pi stays connected, since `--only` and `--without` leave as it is every app they do not name. `it setup --without pi` disconnects it.',
       )
       expect(second.err).not.toContain('no longer connected')
+    } finally {
+      await b.close()
+    }
+  })
+
+  // Whichever app an agent installs It from, what it is told to pass on is that app's own note,
+  // whole, in the step that gives the pairing link and again as the last thing setup prints
+  const passedOn = (setup: Awaited<ReturnType<typeof run>>, note: string) => {
+    expect(setup.code).toBe(0)
+    expect(printed(setup).next).toBe(AFTER_SETUP_TELLING(`this, word for word: “${note}”`))
+    expect(printed(setup).tell).toBe(`Tell the person this in your next message, word for word: “${note}”`)
+    expect(setup.err).toContain('For the agent that ran this: the person sees only what you say, and not what setup printed.')
+    expect(setup.err.trimEnd().endsWith(`Tell them this in your next message, word for word:\n\n${note.replace(/^/gm, '  ')}`)).toBe(true)
+  }
+  const mine = (m: ReturnType<typeof machine>) => backend(m, (asked) => (asked.path === 'machines:me' ? { id: 'machine-1', name: 'test', wanted: [] } : null))
+
+  test('run from a Pi conversation that has not loaded the add-on, it tells the agent to pass on the words that load it there, /reload, and not only where Pi was just connected', async () => {
+    const m = machine()
+    pi(m)
+    const b = await mine(m)
+    try {
+      // Pi sets PI_SESSION_ID for the commands its agent runs, and It's add-on, once it runs there, IT_PI_SESSION
+      const inPi = { ...b.env, PI_SESSION_ID: 'pi-1' }
+      const first = await run(m, ['setup', '--no-service', '--only', 'pi'], inPi)
+      passedOn(first, PI_RELOAD)
+      // It takes the place of Pi's general note in what the agent passes on, as Claude Code's and Codex's do
+      expect(printed(first).next).not.toContain(PI_NOTE)
+      // Asked again in the same conversation, which has still not loaded it, the same is said: Pi is connected already, and that changes nothing here
+      passedOn(await run(m, ['setup', '--no-service', '--only', 'pi'], inPi), PI_RELOAD)
+      // Once the add-on runs in the conversation, nothing is left to say of it
+      const loaded = await run(m, ['setup', '--no-service', '--only', 'pi'], { ...inPi, IT_PI_SESSION: 'pi-1' })
+      expect([loaded.code, printed(loaded).next, printed(loaded).tell]).toEqual([0, AFTER_SETUP, undefined])
+      expect(loaded.err).not.toContain('/reload')
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('run from an OpenCode conversation, it tells the agent to pass on OpenCode’s note, whole: to restart it, and to send a message in a saved conversation', async () => {
+    const m = machine()
+    writeFileSync(path.join(m.bin, 'opencode'), '#!/bin/sh\necho 1.18.32\n', { mode: 0o755 })
+    const b = await mine(m)
+    try {
+      const setup = await run(m, ['setup', '--no-service', '--only', 'opencode'], { ...b.env, OPENCODE_SESSION_ID: 'ses_1' })
+      expect(printed(setup).harnesses).toEqual([{ id: 'opencode', version: '1.18.32', addon: 'connected' }])
+      passedOn(
+        setup,
+        'OpenCode: If OpenCode is open, restart it: it reads its plugins when it starts.\nA saved conversation you open in OpenCode starts listening once you send a message in it.',
+      )
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('run from a Hermes conversation, it tells the agent to pass on Hermes’s note, whole: to restart it, the command that lets clicks in, and to send a message in a resumed conversation', async () => {
+    const m = machine()
+    // A stand-in for Hermes's own command: it lists It's plugin once its files are in Hermes's folder, as enabled once it was told to enable it
+    writeFileSync(
+      path.join(m.bin, 'hermes'),
+      [
+        '#!/bin/sh',
+        'PATH=/bin:/usr/bin',
+        'folder="$HOME/.hermes"',
+        'case "$*" in',
+        '  --version) echo "Hermes Agent v0.23.1" ;;',
+        '  "plugins enable it-bridge") : > "$HOME/hermes-on" ;;',
+        '  "plugins disable it-bridge") rm -f "$HOME/hermes-on" ;;',
+        '  "plugins list --json --no-bundled")',
+        '    if [ ! -f "$folder/plugins/it-bridge/plugin.yaml" ]; then echo "[]"',
+        '    elif [ -f "$HOME/hermes-on" ]; then echo \'[{"name":"it-bridge","status":"enabled"}]\'',
+        '    else echo \'[{"name":"it-bridge","status":"disabled"}]\'; fi ;;',
+        'esac',
+        'exit 0',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    )
+    const b = await mine(m)
+    try {
+      const setup = await run(m, ['setup', '--no-service', '--only', 'hermes'], { ...b.env, HERMES_SESSION_ID: '20261110_120000_abcd' })
+      expect(printed(setup).harnesses).toEqual([{ id: 'hermes', version: '0.23.1', addon: 'connected' }])
+      const note = `Hermes Agent: ${afterHermes('0.23.1')}`
+      passedOn(setup, note)
+      // The three things an agent in Hermes was seen to pass on only the first of
+      expect(note).toContain('If Hermes is open, restart it')
+      expect(note).toContain('\n    hermes config set plugins.entries.it-bridge.allow_gateway_injection true\n')
+      expect(note).toContain('A saved conversation you resume in the terminal starts listening once you send a message in it.')
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('run from a Codex conversation, it tells the agent to pass on Codex’s note: to start Codex again now, and to ask for the tour once it is back', async () => {
+    const m = machine()
+    // A stand-in for Codex's own command: it keeps a marketplace and its one plugin, and lists them as Codex does
+    const kept = path.join(m.home, 'codex-kept.json')
+    writeFileSync(
+      path.join(m.bin, 'codex'),
+      `#!${process.execPath}
+const fs = require('node:fs'), path = require('node:path')
+const kept = ${JSON.stringify(kept)}
+const has = fs.existsSync(kept) ? JSON.parse(fs.readFileSync(kept, 'utf8')) : {}
+const words = process.argv.slice(2), said = words.join(' ')
+const keep = () => fs.writeFileSync(kept, JSON.stringify(has))
+const source = () => path.join(has.from, 'plugins/it-bridge')
+if (said === '--version') console.log('codex-cli 0.167.0')
+else if (said === 'plugin marketplace list --json') console.log(JSON.stringify({ marketplaces: has.from ? [{ name: 'it', root: has.from }] : [] }))
+else if (said === 'plugin list --marketplace it --json') {
+  const entry = { pluginId: 'it-bridge@it', name: 'it-bridge', marketplaceName: 'it', enabled: Boolean(has.on), installed: Boolean(has.on), source: { source: 'local', path: has.from ? source() : '' } }
+  console.log(JSON.stringify({ installed: has.from && has.on ? [entry] : [], available: has.from && !has.on ? [entry] : [] }))
+} else if (said === 'plugin list --marketplace it') {
+  if (!has.from) console.log('No plugins found in marketplace \`it\`.')
+  else console.log('PLUGIN        STATUS              VERSION  SOURCE\\n' + (has.on ? 'it-bridge@it  installed, enabled  0.1.0    ' : 'it-bridge@it  not installed           ') + source())
+} else if (words.length === 4 && said.startsWith('plugin marketplace add ')) { has.from = words[3]; keep() }
+else if (said === 'plugin add it-bridge@it') { has.on = true; keep() }
+else { console.error('the stand-in does not know ' + said); process.exit(2) }
+`,
+      { mode: 0o755 },
+    )
+    const b = await mine(m)
+    try {
+      const setup = await run(m, ['setup', '--no-service', '--only', 'codex'], {
+        ...b.env,
+        CODEX_THREAD_ID: 'thread-1',
+        CODEX_HOME: path.join(m.home, 'codex'),
+      })
+      expect(setup.code).toBe(0)
+      // Codex has yet to run It's hooks, which it does once it is started again and they are trusted
+      const said = printed(setup)
+      expect(said.harnesses).toMatchObject([{ id: 'codex', version: '0.167.0', addon: 'needs_approval' }])
+      // What is to be done in this conversation takes the place of Codex's general note, with what to ask for once Codex is back
+      const note =
+        'Quit Codex and start it again now, then choose “Trust all and continue” when it asks to review hooks. Until then, Codex may ask you to approve every `it` command I run, and It’s hooks don’t run. In a terminal, `codex resume --last` brings this chat back. Once Codex is back, say “Give me the It tour.”'
+      // Starting Codex again ends the agent's turn, so the tour is left until it is back
+      expect(said.next).toContain(
+        `Write the person one message that gives them the link that \`it site --no-open\` prints, to open on this computer, and tells them this, word for word: “${note}” Then end your turn, and do not run \`it tour\` yet`,
+      )
+      expect(said.tell).toBe(`Tell the person this in your next message, word for word: “${note}”`)
+      expect(Object.keys(said).pop()).toBe('tell')
+      expect(setup.err.trimEnd().endsWith(`Tell them this in your next message, word for word:\n\n  ${note}`)).toBe(true)
     } finally {
       await b.close()
     }
@@ -7523,12 +7992,14 @@ describe.skipIf(process.platform === 'win32')('`it setup`, and which agent apps 
       expect(setup.code).toBe(0)
       // It is told that Pi is still chosen, so that the service does not take Pi's add-on out
       expect(chose.map((c) => [...c].sort())).toEqual([['opencode', 'pi']])
+      // And Pi, which was not found, is not said to be connected
+      expect(setup.err).toContain('Pi stays as it was, since `--only` and `--without` leave as it is every app they do not name.')
     } finally {
       await b.close()
     }
   })
 
-  test('an app that could not be looked at after `--only` took it out is not said to be disconnected', async () => {
+  test('an app that could not be looked at after `--without` took it out is not said to be disconnected', async () => {
     const m = machine()
     pi(m)
     writeFileSync(path.join(m.bin, 'opencode'), '#!/bin/sh\necho 1.18.32\n', { mode: 0o755 })
@@ -7551,7 +8022,8 @@ describe.skipIf(process.platform === 'win32')('`it setup`, and which agent apps 
           '',
         ].join('\n'),
       )
-      const narrower = await run(m, ['setup', '--no-service', '--only', 'opencode'], b.env)
+      const narrower = await run(m, ['setup', '--no-service', '--only', 'opencode', '--without', 'pi'], b.env)
+      expect(narrower.err).toContain('disconnecting Pi')
       expect(narrower.err).not.toContain('Pi is no longer connected')
       expect(narrower.out).not.toContain('Pi is no longer connected')
     } finally {
@@ -7559,23 +8031,202 @@ describe.skipIf(process.platform === 'win32')('`it setup`, and which agent apps 
     }
   })
 
-  test('run anywhere else, `--only` takes out an app it does not name, and says what that means for the person and how to have it back', async () => {
+  /** A machine with Pi and OpenCode, and a backend that keeps what it is told was chosen. */
+  const twoApps = async () => {
     const m = machine()
     const ran = pi(m)
     writeFileSync(path.join(m.bin, 'opencode'), '#!/bin/sh\necho 1.18.32\n', { mode: 0o755 })
-    const b = await backend(m, (asked) => (asked.path === 'machines:me' ? { id: 'machine-1', name: 'test', wanted: [] } : null))
+    let wanted: string[] = []
+    const b = await backend(m, (asked) => {
+      if (asked.path === 'machines:choose') wanted = asked.args.harnesses as string[]
+      return asked.path === 'machines:me' ? { id: 'machine-1', name: 'test', wanted } : null
+    })
+    const states = (setup: Awaited<ReturnType<typeof run>>) =>
+      Object.fromEntries(printed(setup).harnesses.map((h: { id: string; addon: string }) => [h.id, h.addon]))
+    return { m, ran, b, states, wanted: () => [...wanted].sort() }
+  }
+
+  test('with one app connected, `--only` the other connects it and leaves the first connected, and says so with how to disconnect it', async () => {
+    const { m, ran, b, states, wanted } = await twoApps()
     try {
       expect((await run(m, ['setup', '--no-service', '--only', 'pi'], b.env)).code).toBe(0)
+      const second = await run(m, ['setup', '--no-service', '--only', 'opencode'], b.env)
+      expect(second.code).toBe(0)
+      expect(states(second)).toEqual({ opencode: 'connected', pi: 'connected' })
+      // It is told of both, so that the service does not take Pi out again by itself, and Pi's add-on was not taken out
+      expect(wanted()).toEqual(['opencode', 'pi'])
+      expect(ran().some((words) => words.startsWith('remove'))).toBe(false)
+      expect(second.err).not.toContain('disconnecting Pi')
+      expect(second.err).toContain(
+        'Pi stays connected, since `--only` and `--without` leave as it is every app they do not name. `it setup --without pi` disconnects it.',
+      )
+      expect(second.err).not.toContain('no longer connected')
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('with both apps connected, `--only` one of them leaves both connected', async () => {
+    const { m, ran, b, states, wanted } = await twoApps()
+    try {
+      expect((await run(m, ['setup', '--no-service', '--only', 'pi,opencode'], b.env)).code).toBe(0)
       const narrower = await run(m, ['setup', '--no-service', '--only', 'opencode'], b.env)
       expect(narrower.code).toBe(0)
-      expect(printed(narrower).harnesses).toContainEqual({ id: 'pi', version: '0.82.0', addon: 'not_connected' })
+      expect(states(narrower)).toEqual({ opencode: 'connected', pi: 'connected' })
+      expect(wanted()).toEqual(['opencode', 'pi'])
+      expect(ran().some((words) => words.startsWith('remove'))).toBe(false)
+      expect(narrower.err).not.toContain('no longer connected')
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('`--only` leaves an app that was not connected as it was', async () => {
+    const { m, ran, b, states, wanted } = await twoApps()
+    try {
+      const setup = await run(m, ['setup', '--no-service', '--only', 'opencode'], b.env)
+      expect(setup.code).toBe(0)
+      expect(states(setup)).toEqual({ opencode: 'connected', pi: 'not_connected' })
+      expect(wanted()).toEqual(['opencode'])
+      expect(ran().some((words) => words.startsWith('install'))).toBe(false)
+      expect(setup.err).not.toContain('stays connected')
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('`--only` another app brings an add-on that it leaves connected up to date, as a plain setup would', async () => {
+    const { m, ran, b, states } = await twoApps()
+    try {
+      expect((await run(m, ['setup', '--no-service', '--only', 'pi'], b.env)).code).toBe(0)
+      // Pi's add-on as an earlier It put it in
+      const stamp = path.join(m.it, 'addons', 'pi.json')
+      const note = JSON.parse(readFileSync(stamp, 'utf8')) as { installs: { version: string; by?: string }[] }
+      writeFileSync(stamp, JSON.stringify({ ...note, installs: note.installs.map((i) => ({ ...i, version: '0.0.1', by: '0.0.1' })) }))
+      const installs = ran().filter((words) => words.startsWith('install')).length
+      const second = await run(m, ['setup', '--no-service', '--only', 'opencode'], b.env)
+      expect(second.code).toBe(0)
+      expect(states(second)).toEqual({ opencode: 'connected', pi: 'connected' })
+      expect(ran().filter((words) => words.startsWith('install')).length).toBe(installs + 1)
+      expect(ran().some((words) => words.startsWith('remove'))).toBe(false)
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('`--without` disconnects the app it names, leaves the others connected, and says what that means for the person and how to have it back', async () => {
+    const { m, ran, b, states, wanted } = await twoApps()
+    try {
+      expect((await run(m, ['setup', '--no-service', '--only', 'pi,opencode'], b.env)).code).toBe(0)
+      const without = await run(m, ['setup', '--no-service', '--without', 'pi'], b.env)
+      expect(without.code).toBe(0)
+      expect(states(without)).toEqual({ opencode: 'connected', pi: 'not_connected' })
+      expect(wanted()).toEqual(['opencode'])
       expect(ran().some((words) => words.startsWith('remove'))).toBe(true)
       const GONE =
-        'Pi is no longer connected, since `--only` did not name it: what you do on a page that one of its conversations made no longer reaches that conversation. `it setup --only opencode,pi` connects it again.'
-      expect(narrower.err).toContain(GONE)
+        'Pi is no longer connected: what you do on a page that one of its conversations made no longer reaches that conversation. `it setup --only pi` connects it again.'
+      expect(without.err).toContain(GONE)
+      expect(without.err).toContain('OpenCode stays connected, since `--only` and `--without` leave as it is every app they do not name.')
       // And whoever ran it is told to pass it on, whole, with the rest of what is left for the person
-      expect(printed(narrower).tell).toContain(GONE)
-      expect(printed(narrower).next).toContain(GONE)
+      expect(printed(without).tell).toContain(GONE)
+      expect(printed(without).next).toContain(GONE)
+      // The command it gives connects Pi again, and leaves OpenCode connected
+      const again = await run(m, ['setup', '--no-service', '--only', 'pi'], b.env)
+      expect(states(again)).toEqual({ opencode: 'connected', pi: 'connected' })
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('`--without` an app that is not connected changes nothing in it', async () => {
+    const { m, ran, b, states, wanted } = await twoApps()
+    try {
+      expect((await run(m, ['setup', '--no-service', '--only', 'opencode'], b.env)).code).toBe(0)
+      const without = await run(m, ['setup', '--no-service', '--without', 'pi'], b.env)
+      expect(without.code).toBe(0)
+      expect(states(without)).toEqual({ opencode: 'connected', pi: 'not_connected' })
+      expect(wanted()).toEqual(['opencode'])
+      expect(ran().some((words) => words.startsWith('install') || words.startsWith('remove'))).toBe(false)
+      expect(without.err).not.toContain('no longer connected')
+      expect(without.err).toContain('Pi was not connected, so `--without` left it as it was.')
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('`--none` disconnects every app', async () => {
+    const { m, b, states, wanted } = await twoApps()
+    try {
+      expect((await run(m, ['setup', '--no-service', '--only', 'pi,opencode'], b.env)).code).toBe(0)
+      const none = await run(m, ['setup', '--no-service', '--none'], b.env)
+      expect(none.code).toBe(0)
+      expect(states(none)).toEqual({ opencode: 'not_connected', pi: 'not_connected' })
+      expect(wanted()).toEqual([])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('`--only` an app that is not on this machine connects nothing, and leaves the connected app connected', async () => {
+    const { m, ran, b, states, wanted } = await twoApps()
+    try {
+      expect((await run(m, ['setup', '--no-service', '--only', 'pi'], b.env)).code).toBe(0)
+      const missing = await run(m, ['setup', '--no-service', '--only', 'codex'], b.env)
+      expect(states(missing)).toEqual({ opencode: 'not_connected', pi: 'connected' })
+      expect(missing.err).toContain('Codex was not found on this machine.')
+      expect(wanted()).toEqual(['codex', 'pi'])
+      expect(ran().some((words) => words.startsWith('remove'))).toBe(false)
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('where It cannot be asked what was chosen, `--only` and `--without` change nothing', async () => {
+    const m = machine()
+    const ran = pi(m)
+    writeFileSync(path.join(m.bin, 'opencode'), '#!/bin/sh\necho 1.18.32\n', { mode: 0o755 })
+    let failing = false
+    const chose: string[][] = []
+    const b = await backend(m, (asked) => {
+      if (asked.path === 'machines:choose') chose.push(asked.args.harnesses as string[])
+      if (asked.path !== 'machines:me') return null
+      return failing ? SERVER_ERROR : { id: 'machine-1', name: 'test', wanted: chose.at(-1) ?? [] }
+    })
+    try {
+      expect((await run(m, ['setup', '--no-service', '--only', 'pi'], b.env)).code).toBe(0)
+      failing = true
+      const choices = chose.length
+      for (const words of [
+        ['--only', 'opencode'],
+        ['--without', 'opencode'],
+      ]) {
+        const refused = await run(m, ['setup', '--no-service', ...words], b.env)
+        expect(refused.code).not.toBe(0)
+      }
+      expect(chose.length).toBe(choices)
+      expect(ran().some((words) => words.startsWith('remove'))).toBe(false)
+      expect(existsSync(path.join(m.home, 'pi-has'))).toBe(true)
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('`--without` is refused, with nothing changed, beside `--all` or `--none`, for an app named by `--only` too, and for an app It does not know', async () => {
+    const { m, ran, b } = await twoApps()
+    try {
+      expect((await run(m, ['setup', '--no-service', '--only', 'pi'], b.env)).code).toBe(0)
+      const before = ran().length
+      for (const [words, said] of [
+        [['--without', 'pi', '--none'], '--without cannot be given with --none.'],
+        [['--without', 'pi', '--all'], '--without cannot be given with --all.'],
+        [['--only', 'pi', '--without', 'pi'], 'pi cannot be named by both --only and --without.'],
+        [['--without', 'nonesuch'], 'Not an agent app It knows: nonesuch'],
+        [['--without', ''], '--without names the agent apps to disconnect.'],
+      ] as const) {
+        const refused = await run(m, ['setup', '--no-service', ...words], b.env)
+        expect([refused.code, refused.err]).toEqual([2, expect.stringContaining(said)])
+      }
+      expect(ran().length).toBe(before)
     } finally {
       await b.close()
     }
@@ -7740,6 +8391,86 @@ describe.skipIf(process.platform === 'win32')('`it setup`, and whether an agent 
       await b.close()
     }
   })
+
+  /** What setup says of the PATH where SHELL names `shell`, given whatever else `env` sets. */
+  async function saidOfPath(m: ReturnType<typeof machine>, b: Awaited<ReturnType<typeof backend>>, shell: string, env: Record<string, string> = {}) {
+    const ran = await run(m, ['setup', '--yes', '--no-service'], { ...b.env, SHELL: shell, ...env })
+    expect(ran.code).toBe(0)
+    return ran.err
+  }
+  /** The install script's line for the machine's folder, written into its `.profile` as the script writes it. */
+  function lineInProfile(m: ReturnType<typeof machine>) {
+    const line = `export PATH='${path.join(m.it, 'bin')}':"$PATH"`
+    writeFileSync(path.join(m.home, '.profile'), `\n# It\n${line}\n`)
+    return line
+  }
+  /** What setup says to someone whose shell It does not know: the folder, and no line. */
+  const FOLDER_TO_ADD = (m: ReturnType<typeof machine>, shell: string) =>
+    `\`it\` is not on your PATH yet, so an agent that runs it by name will not find it. Add this folder to the PATH in the file ${shell} reads when it starts, then open a new terminal:\n\n  ${path.join(m.it, 'bin')}\n`
+
+  test('does not accept the line in .profile as proof where the shell is nushell, elvish, xonsh, csh or tcsh, which never read .profile, and names the folder with no line in another shell’s words', async () => {
+    const m = machine()
+    lineInProfile(m)
+    const b = await backend({ it: m.it })
+    try {
+      for (const shell of ['/usr/bin/nu', '/usr/bin/elvish', '/usr/bin/xonsh', '/bin/csh', '/bin/tcsh']) {
+        const said = await saidOfPath(m, b, shell)
+        expect(said, shell).toContain(FOLDER_TO_ADD(m, `your shell, ${path.basename(shell)},`))
+        expect(said, shell).not.toContain('export PATH')
+      }
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('accepts the line in .profile as proof where the shell is sh, dash, ash or a Korn shell, which read .profile as a login shell, and offers the line where it is not there', async () => {
+    const m = machine()
+    const line = lineInProfile(m)
+    const b = await backend({ it: m.it })
+    try {
+      for (const shell of ['/bin/sh', '/usr/bin/dash', '/bin/ash', '/bin/ksh', '/usr/bin/ksh93', '/bin/mksh', '/usr/local/bin/oksh', '/bin/posh'])
+        expect(await saidOfPath(m, b, shell), shell).not.toContain('PATH')
+      rmSync(path.join(m.home, '.profile'))
+      expect(await saidOfPath(m, b, '/bin/ksh')).toContain(
+        `Add this line to the file your shell reads when it starts, then open a new terminal:\n\n  ${line}\n`,
+      )
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('says to a shell It does not know that `it` is not on the PATH yet and names the folder to add, with no `export` line, and does not repeat a name it cannot print', async () => {
+    const m = machine()
+    lineInProfile(m)
+    const b = await backend({ it: m.it })
+    try {
+      const said = await saidOfPath(m, b, '/opt/shells/some-shell')
+      expect(said).toContain(FOLDER_TO_ADD(m, 'your shell, some-shell,'))
+      expect(said).not.toContain('export')
+      // A name with more in it than a name has is not written out to the terminal
+      const odd = await saidOfPath(m, b, '/opt/shells/odd \u001b[31mshell')
+      expect(odd).toContain(FOLDER_TO_ADD(m, 'your shell'))
+      expect(odd).not.toContain('export')
+      expect(odd).not.toContain('\u001b')
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('where the install script lent its folder to the PATH of the setup it started, in a terminal that did not have it, still says so to a shell It does not know', async () => {
+    const m = machine()
+    lineInProfile(m)
+    const b = await backend({ it: m.it })
+    try {
+      const lent = { PATH: `${m.bin}${path.delimiter}${path.join(m.it, 'bin')}`, IT_INSTALL_ON_PATH: '0' }
+      expect(await saidOfPath(m, b, '/usr/bin/nu', lent)).toContain(FOLDER_TO_ADD(m, 'your shell, nu,'))
+      // A shell whose file holds the line has the folder in every new terminal, and one whose terminal had the folder already has it
+      expect(await saidOfPath(m, b, '/usr/bin/dash', lent)).not.toContain('PATH')
+      expect(await saidOfPath(m, b, '/usr/bin/nu', { ...lent, IT_INSTALL_ON_PATH: '1' })).not.toContain('PATH')
+    } finally {
+      await b.close()
+    }
+  })
 })
 
 describe('whether what the person does arrives by itself, as a page’s command tells its agent', () => {
@@ -7813,6 +8544,197 @@ describe('whether what the person does arrives by itself, as a page’s command 
       expect(notes(m)['pi:pi-open']).not.toHaveProperty('addon')
       await run(m, ['create', 'Other', '--id', 'other', '--html', '<p>hi</p>'], { ...b.env, PI_SESSION_ID: 'pi-loaded', IT_PI_SESSION: 'pi-loaded' })
       expect(notes(m)['pi:pi-loaded']).not.toHaveProperty('addon')
+    } finally {
+      await c.close()
+      await b.close()
+    }
+  })
+
+  test('the tour’s first page, shown from such a conversation, is put up as one that cannot be heard yet, and its agent is told to give the line to type and end its turn, and not to wait', async () => {
+    const m = machine()
+    // The page that was begun last is the one that is finished
+    let begun = 'tour-start'
+    b = await backend(m, ({ path: fn, args }) => {
+      if (fn === 'publish:begin') {
+        begun = String(args.slug)
+        return { artifactId: 'artifact-1', slug: args.slug, version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+      }
+      if (fn === 'publish:finish') return { slug: begun, version: 1, url: `https://site.example/p/${begun}` }
+      if (fn === 'displays:show') return { displays: ['Desk'] }
+      return null
+    })
+    const c = await connectorSaying(m, { connected: true, listening: false, runtime: 'inactive', thread: 'none' })
+    try {
+      const env = { ...b.env, CLAUDE_CODE_SESSION_ID: claude, CLAUDE_CODE_EXECPATH: '/home/someone/.local/share/claude/versions/2.1.321' }
+      const said = printed(await run(m, ['tour', 'show', 'start'], env))
+      expect(said).toMatchObject({ id: 'tour-start', asleep: true, arrives: { byItself: false } })
+      expect(said.arrives.next).toContain(`word for word: “${reloadLine('2.1.321')}”`)
+      expect(said.arrives.next).toContain('end your turn')
+      expect(said.arrives.next).toContain(`do not run \`${itOn(m)} wait\``)
+      // The page itself is told, so that it says so to the person
+      const begun = b.asked.filter((x) => x.path === 'publish:begin').at(-1)!.args
+      expect(begun.slug).toBe('tour-start')
+      // An agent that says which it is to be is taken at its word
+      const awake = printed(await run(m, ['tour', 'show', 'start', '--param', 'asleep=false'], env))
+      expect(awake.asleep).toBeUndefined()
+      expect(awake.arrives.next).toContain(`run \`${itOn(m)} tour next\`, act on what it prints`)
+      expect(awake.arrives.next).not.toContain(`${itOn(m)} wait`)
+      // And any other page of the tour is told what a page is told there: to wait for what is done on it
+      const other = printed(await run(m, ['tour', 'show', 'button'], env))
+      expect(other.asleep).toBeUndefined()
+      expect(other.arrives.next).toContain('--timeout 100`')
+      expect(other.arrives.next).not.toContain('end your turn')
+    } finally {
+      await c.close()
+      await b.close()
+    }
+  })
+
+  test('`it tour answer` sets the answer under the action’s own part and request, acknowledges it, takes its picture away, and tells an agent that things arrive for by themselves to end its turn', async () => {
+    const m = machine()
+    const request = 'ab'.repeat(16)
+    b = await backend(m, ({ path: fn }) => {
+      if (fn === 'delivery:get')
+        return {
+          id: 'action-1',
+          artifact: 'tour-start',
+          title: 'Getting started',
+          name: 'checked',
+          payload: JSON.stringify({ part: 'board', request, sum: '12 × 12 =' }),
+          at: 1,
+          attended: true,
+          session: null,
+        }
+      if (fn === 'state:get') return { json: JSON.stringify({ board: { blind: true, say: 'Earlier.' } }), revision: 3 }
+      if (fn === 'state:patch') return { revision: 4 }
+      if (fn === 'delivery:handedOff') return { already: false, at: 1, harness: 'claude-code' }
+      return null
+    })
+    const c = await connectorSaying(m, { connected: true, listening: true, runtime: 'active', thread: 'none' })
+    // The command runs in the folder the conversation works in
+    const folder = m.home
+    try {
+      // The picture It kept for the action, as its record of the pictures it wrote has it, and a file of the person's beside it
+      const kept = path.join(folder, `.it-tour-${request}.png`)
+      writeFileSync(kept, 'png')
+      writeFileSync(
+        path.join(m.it, 'tour-pictures.json'),
+        JSON.stringify({
+          pictures: [
+            {
+              file: kept,
+              bytes: 3,
+              sha256: createHash('sha256').update('png').digest('hex'),
+              dev: String(lstatSync(kept, { bigint: true }).dev),
+              ino: String(lstatSync(kept, { bigint: true }).ino),
+              at: 1,
+            },
+          ],
+        }),
+      )
+      writeFileSync(path.join(folder, 'sheet.png'), 'theirs')
+      const env = { ...b.env, CLAUDE_CODE_SESSION_ID: claude, IT_HARNESS: 'claude-code', IT_SESSION: claude, CLAUDE_CODE_EXECPATH: '/x/versions/2.1.321' }
+      const ran = await run(m, ['tour', 'answer', 'action-1', '{"read":"144","right":true,"say":"Right.","request":"not-this-one"}'], env)
+      expect(printed(ran)).toEqual({
+        answered: 'board',
+        next: 'End your turn. What the person does next arrives in this conversation by itself, as a message that begins [It].',
+      })
+      expect(b.asked.map((x) => x.path)).toEqual(['delivery:get', 'state:get', 'state:patch', 'delivery:handedOff', 'delivery:settle'])
+      const patched = b.asked[2]!.args
+      expect(patched.slug).toBe('tour-start')
+      // In place of the answer before it, at the revision it was read at
+      expect(JSON.parse(String(patched.patch))).toEqual({ board: { blind: null, read: '144', right: true, say: 'Right.', request } })
+      expect(patched.baseRevision).toBe(3)
+      expect(b.asked[4]!.args).toEqual({ id: 'action-1', outcome: 'succeeded' })
+      expect([existsSync(path.join(folder, `.it-tour-${request}.png`)), readFileSync(path.join(folder, 'sheet.png'), 'utf8')]).toEqual([false, 'theirs'])
+
+      // On standard input, as a pipe gives it, no apostrophe or quote in the agent's words ends anything
+      const words = `That's it: "144", and it's right'`
+      const answers = () =>
+        b.asked
+          .filter((x) => x.path === 'state:patch')
+          .map((x) => Object.fromEntries(Object.entries(JSON.parse(String(x.args.patch)).board).filter(([, v]) => v !== null)))
+      b.asked.length = 0
+      expect(
+        printed(await run(m, ['tour', 'answer', 'action-1', '-'], env, process.execPath, [], `${JSON.stringify({ read: '144', say: words })}\n`)).answered,
+      ).toBe('board')
+      // And where the `-` was left out, what was given there is read all the same, and not taken for no answer
+      expect(printed(await run(m, ['tour', 'answer', 'action-1'], env, process.execPath, [], JSON.stringify({ say: words }))).answered).toBe('board')
+      // With --no-wait the agent is told to do what it has to first, as set the ideas, and then to go on as it would have
+      expect(printed(await run(m, ['tour', 'answer', 'action-1', '--no-wait', '{"say":"There."}'], env))).toEqual({
+        answered: 'board',
+        next: 'Do what you have to do now, and then end your turn. What the person does meanwhile arrives in this conversation by itself, as a message that begins [It].',
+      })
+      // And told both to wait and not to, it sets nothing
+      const both = await run(m, ['tour', 'answer', 'action-1', '--no-wait', '--wait', '{"say":"Both."}'], env)
+      expect(error(both).message).toBe('`it tour answer` either waits for what is done next or does not, and this command was told both.')
+      expect(answers()).toEqual([
+        { read: '144', say: words, request },
+        { say: words, request },
+        { say: 'There.', request },
+      ])
+      // An empty standard input after `-` is refused, and nothing is set
+      b.asked.length = 0
+      expect(error(await run(m, ['tour', 'answer', 'action-1', '-'], env)).message).toBe('Say the answer, on standard input.')
+      // JSON that an apostrophe cut short on the command line is refused, with the way that cannot be cut
+      expect(error(await run(m, ['tour', 'answer', 'action-1', '{"say":"That'], env)).hint).toContain('`it tour answer action-1 \'{"say":"That’s it."}\'`')
+      // And JSON on standard input that is not JSON is said to be that
+      expect(error(await run(m, ['tour', 'answer', 'action-1', '-'], env, process.execPath, [], '{"say":')).message).toBe(
+        'The answer on standard input is not valid JSON.',
+      )
+      expect(answers()).toEqual([])
+    } finally {
+      await c.close()
+      await b.close()
+    }
+  })
+
+  test('`it tour next` waits on the tour’s first page alone, by its id, though the conversation is known, and leaves its other pages’ actions to them', async () => {
+    const m = machine()
+    const action = { id: 'k58', artifact: 'tour-start', title: 'Getting started', name: 'moved', payload: '{"part":"room"}', at: 1, session: null }
+    b = await backend(m, ({ path: fn }) => {
+      if (fn === 'artifacts:get') return { title: 'Getting started' }
+      if (fn === 'delivery:waiting') return [action]
+      if (fn === 'delivery:waitingFor') return [{ ...action, id: 'k59', artifact: 'plan', title: 'Plan' }]
+      if (fn === 'delivery:claim') return ['k58']
+      if (fn === 'delivery:handedOff') return { already: false }
+      return null
+    })
+    try {
+      const ran = await run(m, ['tour', 'next', '--timeout', '1'], { ...b.env, IT_HARNESS: 'claude-code', IT_SESSION: claude })
+      expect(ran.code).toBe(0)
+      expect(printed(ran)).toMatchObject({ id: 'k58', page: 'tour-start', action: 'moved' })
+      expect(b.asked.find((x) => x.path === 'artifacts:get')?.args).toEqual({ slug: 'tour-start' })
+      expect(b.asked.some((x) => x.path === 'delivery:waitingFor')).toBe(false)
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('where the conversation’s add-on is listening, or its Claude Code is too old to load one, the first page is put up awake', async () => {
+    const m = machine()
+    b = await backend(m, ({ path: fn, args }) => {
+      if (fn === 'publish:begin') return { artifactId: 'artifact-1', slug: args.slug, version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+      if (fn === 'publish:finish') return { slug: 'tour-start', version: 1, url: 'https://site.example/p/tour-start' }
+      if (fn === 'displays:show') return { displays: ['Desk'] }
+      return null
+    })
+    const env = { ...b.env, CLAUDE_CODE_SESSION_ID: claude }
+    let c = await connectorSaying(m, { connected: true, listening: true, runtime: 'active', thread: 'none' })
+    try {
+      const said = printed(
+        await run(m, ['tour', 'show', 'start'], { ...env, IT_HARNESS: 'claude-code', IT_SESSION: claude, CLAUDE_CODE_EXECPATH: '/x/versions/2.1.321' }),
+      )
+      expect(said.asleep).toBeUndefined()
+      expect(said.arrives).toMatchObject({ byItself: true, via: 'addon' })
+    } finally {
+      await c.close()
+    }
+    c = await connectorSaying(m, { connected: true, listening: false, runtime: 'inactive', thread: 'none' })
+    try {
+      const old = printed(await run(m, ['tour', 'show', 'start'], { ...env, CLAUDE_CODE_EXECPATH: '/home/someone/.local/share/claude/versions/2.1.280' }))
+      expect(old.asleep).toBeUndefined()
+      expect(old.arrives.next).toContain('Start a new Claude Code chat')
     } finally {
       await c.close()
       await b.close()
@@ -7983,7 +8905,7 @@ else if (said === 'plugin install it-bridge@it --scope user') {
     const line = reloadLine('2.1.321')
     // The words are in the step that comes next, and not in a condition
     expect(said.next).toContain(
-      `write the person one message that gives them the link that \`it site --no-open\` prints, to open on this computer, and tells them this, word for word: “${line}” Then, only once that message is written`,
+      `write them one message that gives them the link that \`it site --no-open\` prints, to open on this computer, and tells them this, word for word: “${line}” What showing that page printed under \`arrives\` says whether to end your turn then or to wait.`,
     )
     expect(said.next).not.toContain('Where setup said')
     // And they are the last thing it prints, addressed to the agent
@@ -8018,6 +8940,101 @@ else if (said === 'plugin install it-bridge@it --scope user') {
     expect(held.tell).toBe(`Tell the person this in your next message, word for word: “${t3ClaudeLine('2.1.321')}”`)
     expect(held.next).toContain(`tells them this, word for word: “${t3ClaudeLine('2.1.321')}”`)
     expect(inThread.err).not.toContain(reloadLine('2.1.321'))
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('what setup says last, from inside the Codex conversation that installed It', () => {
+  /** A stand-in for Codex's own command: it keeps a marketplace and its one plugin, and answers what setup asks of it. */
+  function codexStandIn(m: { home: string; bin: string }) {
+    const kept = path.join(m.home, 'codex-kept.json')
+    writeFileSync(
+      path.join(m.bin, 'codex'),
+      `#!${process.execPath}
+const fs = require('node:fs'), path = require('node:path')
+const kept = ${JSON.stringify(kept)}
+const has = fs.existsSync(kept) ? JSON.parse(fs.readFileSync(kept, 'utf8')) : {}
+const said = process.argv.slice(2).join(' ')
+const keep = () => fs.writeFileSync(kept, JSON.stringify(has))
+const plugin = () => path.join(has.from, 'plugins/it-bridge')
+if (said === '--version') console.log('codex-cli 0.167.0')
+else if (said === 'plugin marketplace list --json') console.log(JSON.stringify({ marketplaces: has.from ? [{ name: 'it', root: has.from }] : [] }))
+else if (said === 'plugin list --marketplace it --json')
+  console.log(JSON.stringify({ installed: has.on ? [{ pluginId: 'it-bridge@it', enabled: true, source: { source: 'local', path: plugin() } }] : [], available: [] }))
+else if (said === 'plugin list --marketplace it') console.log(has.on ? 'it-bridge@it  installed, enabled  0.1.0  ' + plugin() : has.from ? 'it-bridge@it  not installed' : '')
+else if (said.startsWith('plugin marketplace add ')) { has.from = process.argv[5]; keep() }
+else if (said === 'plugin add it-bridge@it') { has.on = true; keep() }
+else { console.error('the stand-in does not know ' + said); process.exit(2) }
+`,
+    )
+    chmodSync(path.join(m.bin, 'codex'), 0o755)
+  }
+
+  test('it tells the person to quit Codex and start it again now, and why, and the agent to end its turn and leave the tour until Codex is back', async () => {
+    // A machine joining an It on another computer, which is set up as a first setup is and needs no backend program of its own
+    const joining = async (env: Record<string, string>, answer = (_url: string) => '{"ok":true}') => {
+      const m = machine(false)
+      codexStandIn(m)
+      const answers = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(answer(req.url ?? '')))
+      const socket = path.join(m.it, 'connector.sock')
+      await new Promise<void>((r) => answers.listen(socket, r))
+      writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ socket, token: 'ef'.repeat(24), pid: process.pid, version: 'x', startedAt: 0 }))
+      const b = await backend(m, (asked) => (asked.path === 'machines:me' ? { id: 'machine-2', name: 'the laptop', wanted: [] } : null))
+      try {
+        const ran = await run(m, ['login', '--url', b.url, '--code', 'Ab3dEf6hIj9kLm2nOp5q', '--name', 'the laptop', '--only', 'codex', '--no-service'], {
+          CODEX_HOME: path.join(m.home, 'codex'),
+          ...env,
+        })
+        return { ran, m }
+      } finally {
+        await new Promise((r) => answers.close(r))
+        await b.close()
+      }
+    }
+    // What setup says of Codex to whoever reads its sentences, as the program has it
+    const note =
+      'Codex: Start Codex again, and choose "Trust all and continue" when it says the hooks need review. Until then a Codex that is already open may ask before every `it` command, runs none of It’s hooks, and gets a click only as a new message once it is idle.'
+
+    // Inside the Codex conversation that ran setup, which read its rules and its hooks before either was there
+    const { ran, m } = await joining({ CODEX_THREAD_ID: 'thread-1' })
+    const said = printed(ran)
+    expect(said.harnesses).toMatchObject([{ id: 'codex', addon: 'needs_approval' }])
+    // The rule that lets `it` out of the sandbox is written, and Codex reads it only as it starts
+    expect(existsSync(path.join(m.home, 'codex', 'rules', 'it.rules'))).toBe(true)
+    const line = `${CODEX_RESTART} Once Codex is back, say “Give me the It tour.”`
+    expect(line).toMatch(/^Quit Codex and start it again now, /)
+    expect(line).toContain('Until then, Codex may ask you to approve every `it` command I run, and It’s hooks don’t run.')
+    expect(line).toContain('`codex resume --last` brings this chat back')
+    // The words are the last thing it prints, addressed to the agent, and in the step that comes next
+    expect(Object.keys(said).pop()).toBe('tell')
+    expect(said.tell).toBe(`Tell the person this in your next message, word for word: “${line}”`)
+    expect(said.next).toContain(`tells them this, word for word: “${line}”`)
+    expect(ran.err.trimEnd().endsWith(`Tell them this in your next message, word for word:\n\n  ${line}`)).toBe(true)
+    // Starting Codex again ends the agent's turn, so the tour is left until it is back, and is not run in this turn
+    expect(said.next).toContain('Then end your turn, and do not run `it tour` yet: Codex has to be started again first, which ends this turn anyway.')
+    expect(said.next).not.toContain('It has you put a first page up')
+    // And what it says in sentences for the person says to start Codex again, and why
+    expect(ran.err).toContain(note)
+
+    // Run by an agent in another app, or by a script, the note is passed on as it stands, and nobody is told to end a turn
+    const outside = await joining({})
+    expect(printed(outside.ran).harnesses).toMatchObject([{ id: 'codex', addon: 'needs_approval' }])
+    expect(printed(outside.ran).next).toBe(AFTER_SETUP_TELLING(`this, word for word: “${note}”`))
+    expect(printed(outside.ran).tell).toBe(`Tell the person this in your next message, word for word: “${note}”`)
+    expect(outside.ran.err).toContain(note)
+    expect(outside.ran.err).not.toContain('Quit Codex')
+
+    // In a thread of T3 Code, which the connector says holds the conversation, Codex never asks: nothing is to be approved or started again
+    const inThread = await joining({ CODEX_THREAD_ID: 'thread-1' }, (url) =>
+      url.startsWith('/route?harness=codex&session=thread-1')
+        ? JSON.stringify({ connected: true, listening: false, runtime: 'inactive', thread: 'held' })
+        : '{"ok":true}',
+    )
+    const held = printed(inThread.ran)
+    expect(held.tell).toBe(`Tell the person this in your next message, word for word: “${T3_CODEX}”`)
+    expect(held.next).toContain(
+      `tells them this, word for word: “${T3_CODEX}” What showing that page printed under \`arrives\` says whether to end your turn then or to wait.`,
+    )
+    expect(held.next).not.toContain('Quit Codex')
   })
 })
 

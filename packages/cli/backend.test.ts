@@ -43,6 +43,8 @@ import {
   asAdmin,
   program as fetched,
   fetchProgram,
+  HEALTH_MS,
+  loaded,
   nothingLeft,
   programsHere,
   type Running,
@@ -231,13 +233,22 @@ function failingOnce(words: string): string {
  * What stands between a command and where it asks, as a network between two machines does:
  * every request that comes to one port is passed on to another and its answer passed back.
  * `lost` is shown each request with its answer, and an answer it says is lost never arrives:
- * the connection is ended with nothing sent on it.
+ * the connection is ended with nothing sent on it. `slow` says how long a request to a path
+ * waits before it is passed on, and one that waits forever is never answered.
  */
-async function between(from: number, to: number, lost: (path: string, body: string, answer: string) => boolean = () => false) {
+async function between(
+  from: number,
+  to: number,
+  lost: (path: string, body: string, answer: string) => boolean = () => false,
+  slow: (path: string) => number = () => 0,
+) {
   const server = http.createServer((req, res) => {
     const pieces: Buffer[] = []
     req.on('data', (piece: Buffer) => pieces.push(piece))
-    req.on('end', () => {
+    req.on('end', async () => {
+      const wait = slow(req.url ?? '')
+      if (wait === Number.POSITIVE_INFINITY) return
+      if (wait > 0) await pause(wait)
       const body = Buffer.concat(pieces)
       const passed = http.request(
         { host: '127.0.0.1', port: to, method: req.method, path: req.url, headers: { ...req.headers, host: `127.0.0.1:${to}`, connection: 'close' } },
@@ -466,6 +477,127 @@ describe.skipIf(!program || windows)('the database of a folder', () => {
     expect(said[0]).toBe(COPIED)
     expect(copies()).toEqual([`before-${RELEASE}-functions-${FUNCTIONS_HASH.slice(0, 12)}`])
   }, 180_000)
+
+  test('a field of what is noted that is there, and is not of the kind It writes there, is not passed over as one that is absent: no program is started on the database, and nothing is written over the note', async () => {
+    await peopled()
+    const config = readConfig()!
+    const whole = note()
+    const malformed: Record<string, unknown>[] = [
+      // Read as it was meant, this names a newer It, which this one is not started after. With one of its functions written as no hash is, it is not known what it names
+      { unsettled: { it: '9.9.9', functions: [123] } },
+      { unsettled: { it: '9.9.9', functions: 'abc' } },
+      { unsettled: { it: '9.9.9' } },
+      { unsettled: { it: 999, functions: ['abc'] } },
+      { unsettled: { functions: ['abc'] } },
+      { unsettled: ['9.9.9', 'abc'] },
+      { unsettled: 'abc' },
+      { unsettled: null },
+      { behind: { functions: 'abc', why: 'refused' } },
+      { behind: { functions: 'abc', why: 'tired', at: 1 } },
+      { behind: { functions: 5, why: 'refused', at: 1 } },
+      { behind: { functions: 'abc', why: 'no_copy', at: '1' } },
+      { behind: ['abc', 'refused', 1] },
+      { behind: true },
+      { made: '1794996084321' },
+      { release: 20260928 },
+      { it: null },
+      { it: ['9.9.9'] },
+      { functions: 0 },
+      { functionsOf: { version: '9.9.9' } },
+      { load: false },
+      { port: '4700' },
+      // Of the kind It writes, and no port that It could have counted from, or no moment a clock gives
+      { port: -1 },
+      { port: 4700.5 },
+      { port: 65536 },
+      { made: -1 },
+      { made: 1794996084321.5 },
+      { behind: { functions: 'abc', why: 'refused', at: 1.5 } },
+      { loading: 7 },
+    ]
+    for (const change of malformed) {
+      writeFileSync(inBackend('data.json'), JSON.stringify({ ...whole, ...change }))
+      const before = everything()
+      said = []
+      const refused = await startBackend(config, say).then(
+        async (backend) => {
+          await backend.stop()
+          return undefined
+        },
+        (err) => err as Problem,
+      )
+      expect([change, refused?.code, refused?.message]).toEqual([
+        change,
+        'record_unread',
+        `What It notes of its database, in ${inBackend('data.json')}, is not as It wrote it.`,
+      ])
+      expect(refused?.hint).toMatch(/^It says there which It and which backend program the database is at, .* Put the file back as it was\./)
+      expect(said).toEqual([])
+      expect(everything()).toEqual(before)
+      expect(copies()).toEqual([])
+      expect(existsSync(inBackend('lock'))).toBe(false)
+      expect(programsOn(folder)).toEqual([])
+      expect(standing()).toBeNull()
+    }
+    // What a newer It notes beside these, under a name this one does not know, is left unread, and the rest is gone by
+    writeFileSync(inBackend('data.json'), JSON.stringify({ ...whole, 'what a newer It notes': { of: ['something', 1] } }))
+    expect(standing()).toEqual({ release: RELEASE, it: VERSION, functions: FUNCTIONS_HASH, functionsOf: VERSION })
+  }, 180_000)
+
+  test('what a release noted of the database is read as that release wrote it: the oldest that noted anything, and 0.1.45', async () => {
+    const { id } = await peopled()
+    const config = readConfig()!
+    // The file as each left it beside a database it had just made and loaded its functions into, byte for byte
+    const asWritten = {
+      '0.1.0': `{
+ "made": 1794996084321,
+ "release": "precompiled-2026-09-28-5c7cb5b",
+ "it": "0.1.0",
+ "functions": "7ad8c9d5836b463ed04c1dca45173f65b94c10b989bb56dc29a8007522f025c9",
+ "functionsOf": "0.1.0",
+ "load": "7c3d021e325ca0a528425c6c832270180d2b9354428cfd7c77c26d0eff5064e0",
+ "port": 5540
+}`,
+      '0.1.45': `{
+ "made": 1794996121257,
+ "release": "precompiled-2026-09-28-5c7cb5b",
+ "it": "0.1.45",
+ "functions": "0d3158748d7368ea4dddfd4e179f3b7abfb884db63aa539234ffe3478ac15156",
+ "functionsOf": "0.1.45",
+ "load": "40b7f581156161d7733ee26529519697877bd0c8661a9f8a4204147946b50938",
+ "port": 5540
+}`,
+    }
+    for (const [it, written] of Object.entries(asWritten)) {
+      const loaded = JSON.parse(written) as { made: number; release: string; it: string; functions: string; functionsOf: string }
+      const { made, release, functions } = loaded
+      const behind = { functions, why: 'refused', at: made + 1 }
+      // What the same release leaves there at other moments: before any function is in, while its
+      // functions are going in, and with a loading whose end it never learned and functions that were refused
+      const begun = { made, release, it }
+      const loading = { ...begun, loading: functions }
+      const unlearned = { ...loaded, loading: functions, unsettled: { it, functions: [functions] }, behind }
+      // Each is read whole: whoever tells a person how the database stands says what the note says
+      const stands = (text: string) => {
+        writeFileSync(inBackend('data.json'), text)
+        return standing()
+      }
+      expect([it, stands(written)]).toEqual([it, { release, it, functions, functionsOf: it }])
+      expect([it, stands(JSON.stringify(begun, null, 1))]).toEqual([it, { release, it }])
+      expect([it, stands(JSON.stringify(loading, null, 1))]).toEqual([it, { release, it }])
+      expect([it, stands(JSON.stringify(unlearned, null, 1))]).toEqual([it, { release, it, functions, functionsOf: it, behind }])
+      // And this It is started on the database by it. The note is gone on from and not begun
+      // again, which when the database was made says: only a note that was read still has it
+      for (const text of [written, JSON.stringify(unlearned, null, 1)]) {
+        writeFileSync(inBackend('data.json'), text)
+        await stillThere(config, id)
+        expect([it, note()]).toEqual([
+          it,
+          { made, release: RELEASE, it: VERSION, functions: FUNCTIONS_HASH, functionsOf: VERSION, load: expect.any(String), port: config.port },
+        ])
+      }
+    }
+  }, 300_000)
 
   test('whose first making was cut short is left where it is with nothing of it moved or removed, a copy of it as it was found is kept, and the person is told what was found and what they can do about it', async () => {
     const config = makeConfig()
@@ -2161,8 +2293,13 @@ describe.skipIf(!program || windows)('enrolling this machine', () => {
         'port_taken',
         `Port ${port + PORTS.backendApi} is in use on this machine, and It would use it: it counts its ports from ${port}.`,
       ])
-      // The first port it names is one It could count from, and none of the four from it is taken
-      const offered = Number(HINT.exec(said.hint ?? '')?.[1])
+      // What it says to do is to set this It up from another port, as a background service like
+      // any other: the first port it names is one It could count from, and none of the four from it is taken
+      const offered = Number(
+        /^Nothing was set up\. To set It up on ports nothing else uses, run setup again with IT_PORT before it: `IT_PORT=(\d+) it setup`\. The port is written into its settings, so it is named this once\.$/.exec(
+          said.hint ?? '',
+        )?.[1],
+      )
       expect(offered).toBeGreaterThan(port)
       expect(offered % 100).toBe(port % 100)
     } finally {
@@ -4051,4 +4188,164 @@ describe('the backend program, as it is started', () => {
     },
     300_000,
   )
+})
+
+// Whether It's functions answer in the backend decides whether they are loaded into it again.
+// A backend just started on a slow or busy machine may be many seconds over its first answer,
+// and is waited for, while one that answers that it has no functions is taken at its word.
+describe('whether the functions answer in the backend', () => {
+  /** A stand-in for the backend's second port, which answers each request to it as `answer` says, and counts them. */
+  const site = async (answer: (asked: number, res: http.ServerResponse) => void) => {
+    let asked = 0
+    const server = http.createServer((_req, res) => answer(++asked, res))
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const at = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`
+    return {
+      at,
+      asked: () => asked,
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve())
+          server.closeAllConnections()
+        }),
+    }
+  }
+  const health = (res: http.ServerResponse) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true,"it":true}')
+
+  test('a backend that is slow over its first answer, slower than a few seconds, is taken to have them', async () => {
+    const slow = await site((_, res) => void setTimeout(() => health(res), 7000))
+    try {
+      expect(await loaded(slow.at)).toBe(true)
+    } finally {
+      await slow.close()
+    }
+  }, 60_000)
+
+  test('a backend that answers with a fault of its own, or will not take the connection, is asked again', async () => {
+    const faulty = await site((asked, res) => (asked < 3 ? res.writeHead(503).end() : health(res)))
+    try {
+      expect(await loaded(faulty.at)).toBe(true)
+      expect(faulty.asked()).toBe(3)
+    } finally {
+      await faulty.close()
+    }
+    // Where nothing listens, nothing answers until the time is over
+    const began = Date.now()
+    expect(await loaded(faulty.at, undefined, 2000)).toBe(false)
+    expect(Date.now() - began).toBeGreaterThanOrEqual(1900)
+  }, 60_000)
+
+  test('a backend that answers that it has none is taken at its word, and asked once', async () => {
+    const none = await site((_, res) => res.writeHead(404).end('This Convex deployment does not have HTTP actions enabled.'))
+    try {
+      // Asked again, it would be asked until the time is over
+      expect(await loaded(none.at)).toBe(false)
+      expect(none.asked()).toBe(1)
+    } finally {
+      await none.close()
+    }
+  })
+
+  test('a backend that never answers is taken to have none once the time is over, and a service asked to stop meanwhile stops', async () => {
+    const silent = await site(() => {})
+    try {
+      const began = Date.now()
+      expect(await loaded(silent.at, undefined, 3000)).toBe(false)
+      expect(Date.now() - began).toBeGreaterThanOrEqual(2900)
+      const asked = new AbortController()
+      setTimeout(() => asked.abort(), 500)
+      expect(await refusal(loaded(silent.at, asked.signal))).toBe('stopped')
+    } finally {
+      await silent.close()
+    }
+  }, 30_000)
+
+  test('a service asked to stop while it waits to ask a faulty backend again stops then, and is not told the time is over', async () => {
+    // The tries come after waits of a quarter, a half and one second, and the wait after the
+    // fourth is one of two seconds. The stop comes a tenth of a second into it, counted from the
+    // fourth answer, and is heard at once and not when the wait is over.
+    const asked = new AbortController()
+    let abortedAt = 0
+    const faulty = await site((n, res) => {
+      res.writeHead(503).end()
+      if (n === 4)
+        setTimeout(() => {
+          abortedAt = Date.now()
+          asked.abort()
+        }, 100)
+    })
+    try {
+      expect(await refusal(loaded(faulty.at, asked.signal))).toBe('stopped')
+      expect([faulty.asked(), Date.now() - abortedAt < 1000]).toEqual([4, true])
+    } finally {
+      await faulty.close()
+    }
+    // Asked to stop in the last wait, the one that ends where the time does, it stops all the
+    // same. Given three seconds, the wait after the fourth try is the last, of a second and a
+    // quarter. A runner that stalls so long that the time is over before the stop comes is
+    // rightly told that the time is over, and shows nothing either way.
+    const last = new AbortController()
+    let leftAtStop = Number.NEGATIVE_INFINITY
+    let until = 0
+    const fourth = await site((n, res) => {
+      res.writeHead(503).end()
+      if (n === 4)
+        setTimeout(() => {
+          leftAtStop = until - Date.now()
+          last.abort()
+        }, 100)
+    })
+    try {
+      until = Date.now() + 3000
+      const outcome = await refusal(loaded(fourth.at, last.signal, 3000))
+      if (leftAtStop > 100) expect(outcome).toBe('stopped')
+      else expect([undefined, 'stopped']).toContain(outcome)
+    } finally {
+      await fourth.close()
+    }
+  }, 30_000)
+
+  // The real program, whose second port is reached through something in between that holds back
+  // the answers of `/health` as the test says. The program listens there at another port.
+  describe.skipIf(!program || windows)('as the backend is started again', () => {
+    const behind = async (slow: number) => {
+      const config = makeConfig()
+      await (await start(config)).stop()
+      const other = await ports.next()
+      process.env.IT_BACKEND_BIN = standIn(
+        `for a do shift; if [ "$prev" = --site-proxy-port ]; then set -- "$@" ${other}; else set -- "$@" "$a"; fi; prev=$a; done`,
+      )
+      const site = new URL(backendAt(config.port).site).port
+      const held = await between(Number(site), other, undefined, (asked) => (asked.startsWith('/health') ? slow : 0))
+      said = []
+      return { config, held }
+    }
+
+    test('loads nothing where the first answer is slower than a few seconds', async () => {
+      const { held } = await behind(7000)
+      try {
+        const began = Date.now()
+        const again = await start(readConfig()!)
+        expect(said).toEqual([expect.stringMatching(/^backend: started/)])
+        expect(Date.now() - began).toBeGreaterThanOrEqual(7000)
+        await again.stop()
+      } finally {
+        await held.close()
+      }
+    }, 180_000)
+
+    test('loads them again, as it always did, where no answer comes', async () => {
+      const { config, held } = await behind(Number.POSITIVE_INFINITY)
+      try {
+        const began = Date.now()
+        const again = await start(readConfig()!)
+        expect(said).toEqual([expect.stringMatching(/^backend: started/), `backend: functions loaded (${FUNCTIONS_HASH.slice(0, 12)})`])
+        expect(Date.now() - began).toBeGreaterThanOrEqual(HEALTH_MS)
+        expect(note()).toMatchObject({ functions: FUNCTIONS_HASH, port: config.port })
+        await again.stop()
+      } finally {
+        await held.close()
+      }
+    }, 180_000)
+  })
 })

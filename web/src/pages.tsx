@@ -1,6 +1,6 @@
 // The person's pages: the grid of all of them, and one of them shown.
 
-import { ALIVE, LIMITS, NOUN, TAKES, WAKE_BACK_MS } from '@it/protocol'
+import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
@@ -21,6 +21,7 @@ import {
 } from './brand'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
+import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { Mount } from './mount'
 import { Bell, say } from './notifications'
@@ -41,7 +42,8 @@ import {
 } from './outbox'
 import { holdPending } from './pending'
 import { Preview } from './preview'
-import { type PageConnection, reportedConnection } from './readiness'
+import { progressFor } from './progress'
+import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
 import { useSession } from './session'
 import { Starters, useTour, Welcome } from './welcome'
@@ -430,14 +432,16 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
   // answered: shown as a line that moves under the bar, which is seen where the few words
   // beside the title are not
   const recent = useQuery(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip')
-  const underWay = page
-    ? inHand(recent, page.answeredAt ?? null, page.run !== null && page.run !== undefined, now, {
-        // Functions from before they said it, kept while this program's would not load, say nothing of a turn
-        turn: (page as { turn?: Turn | null }).turn ?? null,
-        machineSeenAt: page.machineSeenAt,
-        stoppedAt: page.stoppedAt,
-      })
-    : false
+  /** What is known of whether the page's agent is at work. Functions from before they said it, kept while this program's would not load, say nothing of a turn. */
+  const work: Work | undefined = page
+    ? { turn: (page as { turn?: Turn | null }).turn ?? null, machineSeenAt: page.machineSeenAt, stoppedAt: page.stoppedAt }
+    : undefined
+  const underWay = page ? inHand(recent, page.answeredAt ?? null, page.run !== null && page.run !== undefined, now, work) : false
+  // Every page is told what the bar goes by: whether its agent is at work, and where what was done on it has got to. As text, so that it is sent on only when it changes
+  // Not while It cannot be reached: what the page was last told of its agent may be long out of date by then
+  const unreachable = useUnreachable()
+  const progress = page ? progressFor(recent, unreachable ? undefined : work, now, (page as { listening?: Listening }).listening) : null
+  const progressSaid = progress ? JSON.stringify(progress) : null
   useEffect(() => {
     if (page) document.title = `${page.title} · It`
     return () => {
@@ -518,6 +522,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
               artifactId={page.id as Id<'artifacts'>}
               stopping={page.run.stopping}
               expectedRun={page.run.identity}
+              note={wakeNoteText(page.agent ?? '', page.run.note)}
               user={user}
               machine={page.machine}
               machineSeenAt={page.machineSeenAt}
@@ -548,6 +553,11 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
               wakeFailed={page.wakeFailed}
               answeredAt={page.answeredAt ?? null}
               turn={(page as { turn?: Turn | null }).turn ?? null}
+              // The page's own script failed, which the bar says first and asks the person to act on
+              faulted={fault?.of === `${page.id}:${page.version}`}
+              slug={page.slug}
+              // Backends from before they said a page's conversation say none of any page, and are taken to have one
+              conversation={!('session' in page) || page.session !== null}
             />
           )}
         </span>
@@ -610,6 +620,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
           title={page.title}
           user={user}
           madeBy={{ agent: agentName(page.agent), machine: page.machine, owner: ownerOf(page) }}
+          progress={progressSaid}
           // Said of the version that failed, and of no other: a new version is a new page
           onFault={(message, agentTold) => setFault({ of: `${page.id}:${page.version}`, message, agentTold })}
         />
@@ -719,6 +730,44 @@ export function turnFor(
   if (work.stoppedAt != null && last.at <= work.stoppedAt) return null
   return work.machineSeenAt != null && now - work.machineSeenAt < ALIVE.onlineMs ? 'running' : null
 }
+/**
+ * Whether a turn of the page's conversation is running now, as its machine says: one it said had
+ * begun and has not said has ended, from a machine that is there to say so, begun after the last
+ * stop the person asked for. Not where nothing is known of a turn, and not where the machine has
+ * gone quiet, which may have ended the turn without being able to say so.
+ */
+export function atWorkNow(work: Work | undefined, now: number): boolean {
+  const turn = work?.turn
+  if (!turn || turn.endedAt !== null) return false
+  if (work.stoppedAt != null && work.stoppedAt >= turn.since) return false
+  return work.machineSeenAt != null && now - work.machineSeenAt < ALIVE.onlineMs
+}
+/**
+ * What the bar says while a turn of the page's conversation runs, which It did not start and so
+ * cannot stop: the reopened run's look, without its Stop. It names the agent app where the bar has
+ * room, and on a bar as narrow as a phone's says only "Working", which leaves the page's title room.
+ */
+export const workingSaid = (agent: string | null): string => `${agent ?? 'Your agent'} is working`
+/**
+ * How long a turn that began with something done on a page goes on, with nothing new on the page,
+ * before the bar allows that the agent may be waiting for the person: an agent app may hold its
+ * turn on a question in its own window, as Codex does on an approval, and tells It nothing of that.
+ * Said as "is working" alone, it kept a person waiting at the page for something that waited for
+ * them (seen in a rehearsal). The plain words stay for the first half minute, which is longer than
+ * an answer usually takes.
+ */
+export const MAY_WAIT_MS = 30_000
+export const workingOrWaiting = (agent: string | null): string => `${workingSaid(agent)}, or waiting for you in its own window`
+function WorkingNow({ agent, mayWait = false }: { agent: string | null; mayWait?: boolean }) {
+  return (
+    <span className="working">
+      <span className="working-dot" />
+      <span className="working-long">{mayWait ? workingOrWaiting(agent) : workingSaid(agent)}</span>
+      <span className="working-short">Working</span>
+    </span>
+  )
+}
+
 /**
  * Whether the last thing done on a page is still with its agent, or on its way to it: sent and
  * not yet taken, or taken and its agent still at work. Not what a stop dropped, nor what its
@@ -912,6 +961,7 @@ function Working({
   artifactId,
   stopping,
   expectedRun,
+  note,
   user,
   machine,
   machineSeenAt,
@@ -920,6 +970,8 @@ function Working({
   artifactId: Id<'artifacts'>
   stopping: boolean
   expectedRun: string
+  /** How the run was reopened, where that is not as the person chose, in a plain sentence of It's own: said beside it. */
+  note: string | null
   user: string
   machine: string | null
   machineSeenAt: number | null
@@ -945,6 +997,12 @@ function Working({
   const now = useNow(1_000)
   useSyncExternalStore(watchOutbox, outboxChanges)
   // Something done here that this browser would not store is lost with the tab, whatever the agent is doing: said beside the rest
+  // How it was reopened, where that is not as the person chose: said for as long as it runs
+  const reopenedSo = note && (
+    <span className="status" data-tone="wait">
+      {note.replace(/[.\s]+$/, '')}
+    </span>
+  )
   const keepOpen = unsaved(user, artifactId) > 0 && (
     <span className="status" data-tone="wait">
       Not sent yet. This browser could not save it, so keep this tab open
@@ -986,6 +1044,7 @@ function Working({
             : `${machine ?? 'Its machine'} is not answering. Whether ${agent ?? 'your agent'} is still at work there is not known`}
         </span>
         {sendingStop}
+        {reopenedSo}
         {keepOpen}
         {/* It can still be asked to stop: It keeps the asking, and the machine acts on it the moment it is back. Not a second time while one is on its way */}
         {!ending && !sending && (
@@ -1018,6 +1077,7 @@ function Working({
         )}
       </span>
       {sendingStop}
+      {reopenedSo}
       {keepOpen}
     </>
   )
@@ -1046,6 +1106,9 @@ function ActionStatus({
   wakeFailed,
   answeredAt,
   turn,
+  faulted = false,
+  slug,
+  conversation = true,
 }: {
   artifactId: Id<'artifacts'>
   user: string
@@ -1076,6 +1139,16 @@ function ActionStatus({
   answeredAt: number | null
   /** What the page's machine said of the turn of its conversation. Null where it said nothing. */
   turn: Turn | null
+  /** Whether the bar says that the page's own script failed. */
+  faulted?: boolean
+  /** The page's id, by which an agent waits on it. */
+  slug: string
+  /**
+   * Whether a conversation of an agent app It knows was recorded as the page's when it was made.
+   * A page made where none was, as by an agent app It has no add-on for, reaches its agent
+   * only when that agent waits on it with `it wait`.
+   */
+  conversation?: boolean
 }) {
   const convex = useConvex()
   const setWake = useMutation(api.machines.wake)
@@ -1164,7 +1237,14 @@ function ActionStatus({
         Can’t reach It. What you do here is saved on this browser, and sent when It is back
       </span>
     )
-  if (!last) return null
+  // A turn of the conversation is running, as its machine says: said in place of anything that
+  // says the agent has what was done, or that nothing is to be said, and never in place of what
+  // asks something of the person or says that something is waiting or went wrong, which is said
+  // first. Nothing above this line is about the agent, and what is below is, but for those
+  // (What the bar says beside this of a page's fault and of clicks refused asks something of the person too, and the agent is not said to be working beside it)
+  const working =
+    !faulted && refusedClick(user, artifactId) === null && refusedLately(user, artifactId) === null && atWorkNow({ turn, machineSeenAt, stoppedAt }, now)
+  if (!last) return working ? <WorkingNow agent={agent} /> : null
   // Everything among the last things done was dealt with, and something older still waits
   if (last.delivery === 'handed_off' && waiting > 0)
     return (
@@ -1177,12 +1257,14 @@ function ActionStatus({
   // can be done about it: gone from the bar, it looked done when nothing had come of it.
   // (An agent that is still at work on it is neither: its turn is said for as long as it runs)
   const atWork = turnFor(last, { turn, machineSeenAt, stoppedAt }, now)
-  if (now - last.at > 10 * 60_000 && last.delivery === 'handed_off' && atWork !== 'running') return null
+  if (now - last.at > 10 * 60_000 && last.delivery === 'handed_off' && atWork !== 'running') return working ? <WorkingNow agent={agent} /> : null
   // The agent was stopped after the last thing done here: said as that, whatever became of it.
   // What was waiting then went with the stop, and the next thing done reopens the conversation.
   // (Not of something its agent had already said was done, or could not be done: a stop that
   // came after that, on this page or another of the conversation's, changed nothing about it)
   const settled = last.delivery === 'handed_off' && last.route !== 'stopped' && (last.outcome === 'succeeded' || last.outcome === 'failed')
+  // (A turn that is running now began after that stop, or it would not be said to be running)
+  if (stoppedAt !== null && last.at <= stoppedAt && !settled && working) return <WorkingNow agent={agent} />
   if (stoppedAt !== null && last.at <= stoppedAt && !settled) {
     // Everything of that conversation's that was waiting went with the stop, and is said to have.
     // Each is counted by when it was dropped: what an earlier stop of the same conversation
@@ -1195,15 +1277,26 @@ function ActionStatus({
   }
   // Dropped by a stop the page no longer says the time of, having changed conversation or machine
   // since. The person stopped it all the same, and it is never said as something the agent could not do
-  if (last.route === 'stopped') return <span className="status">Stopped</span>
+  if (last.route === 'stopped') return working ? <WorkingNow agent={agent} /> : <span className="status">Stopped</span>
   if (last.delivery === 'handed_off') {
     // The agent has changed the page since: its answer is on the page, and the bar has nothing to add.
     // Left up, "Your agent has it" read as an agent still at work, minutes after it had answered.
     // (Handed over and not yet said to be done is what `running` means: every click an add-on took is that, until its agent says more)
     const changed = answeredAt !== null && answeredAt > last.at
+    // The agent said it could not do it, and has changed the page since it said so: what it put
+    // there is later than the failure, which the bar no longer says. Left up, the red read as out
+    // of date beside the answer the agent had gone on to give (seen with Codex, retrying a photo)
+    const failed = last.outcome === 'failed' && !(last.settledAt != null && answeredAt !== null && answeredAt > last.settledAt)
     // Unless it is still at work, as its machine says: then that is said, since the page looks done and its agent is not
-    if (atWork === 'running' && changed) return <span className="status" data-tone="ok">{`${agent ?? 'Your agent'} is working`}</span>
-    if ((last.outcome === null || last.outcome === 'running') && changed) return null
+    // A turn of its conversation is running: that is said, whatever became of what was done, but
+    // where the agent said it could not do it, which the person may want to do again
+    // A turn that this click began, still running a while after it was handed over, with nothing on the page since
+    // (Begun by it: between the click and a few seconds after it was handed over, and not a turn the person began later by typing)
+    const handed = last.handedAt ?? last.at
+    const begunByIt = turn !== null && turn.since >= last.at && turn.since <= handed + 10_000
+    const mayWait = atWork === 'running' && begunByIt && !changed && (last.outcome === null || last.outcome === 'running') && now - handed > MAY_WAIT_MS
+    if (working && !failed) return <WorkingNow agent={agent} mayWait={mayWait} />
+    if ((last.outcome === null || last.outcome === 'running' || (last.outcome === 'failed' && !failed)) && changed) return null
     // Its turn ended after it was handed over, and the page is as it was: said as that. Left as
     // "Your agent has it", it read as an agent still at work on something it had finished with
     if (atWork === 'ended') return <span className="status">{`${agent ?? 'Your agent'} finished without changing this ${NOUN.one}`}</span>
@@ -1277,17 +1370,19 @@ function ActionStatus({
     const reason =
       readiness.state === 'needs_approval'
         ? readiness.queue
-          ? `${app}'s hooks need approval. Its open conversation can still receive queued clicks. Open the app to review the hooks`
-          : `${app}'s add-on needs approval. Open the app to review it`
-        : readiness.state === 'connecting'
-          ? `${app} is still connecting on ${machine ?? 'its machine'}. Check Machines if it does not finish`
-          : readiness.state === 'too_old'
-            ? `${app} needs an update before It can connect it. Check Machines`
-            : readiness.state === 'unavailable'
-              ? `${app}'s add-on is unavailable on ${machine ?? 'its machine'}. Check Machines`
-              : readiness.state === 'error'
-                ? `${app}'s add-on could not connect on ${machine ?? 'its machine'}. Check Machines`
-                : `It has not confirmed ${app}'s connection on ${machine ?? 'its machine'}. Check Machines`
+          ? `${app}'s hooks need approval. Its open conversation can still receive queued clicks. ${CODEX_TRUST}. ${NOTHING_IN_T3}`
+          : `${app}'s add-on needs approval. ${readiness.harness === 'codex' ? `${CODEX_TRUST}. ${NOTHING_IN_T3}` : 'Open the app to review it'}`
+        : readiness.state === 'disabled'
+          ? `${app}'s It add-on is turned off on ${machine ?? 'its machine'}, so it does not get this by itself. Turn it back on under Machines`
+          : readiness.state === 'connecting'
+            ? `${app} is still connecting on ${machine ?? 'its machine'}. Check Machines if it does not finish`
+            : readiness.state === 'too_old'
+              ? `${app} needs an update before It can connect it. Check Machines`
+              : readiness.state === 'unavailable'
+                ? `${app}'s add-on is unavailable on ${machine ?? 'its machine'}. Check Machines`
+                : readiness.state === 'error'
+                  ? `${app}'s add-on could not connect on ${machine ?? 'its machine'}. Check Machines`
+                  : `It has not confirmed ${app}'s connection on ${machine ?? 'its machine'}. Check Machines`
     return (
       <span className="status" data-tone="wait">
         {prefix + reason}
@@ -1332,13 +1427,18 @@ function ActionStatus({
   // Its machine will not start its conversation for it, and says why, with what to do: as for a
   // Claude Code conversation that is open without It's add-on, which a reopening would run a
   // second copy of. Said for as long as it waits there, since the reason is kept with the click
-  // itself. (Backends from before they kept one say none)
-  if (last.delivery === 'pending' && last.heldBack)
+  // itself. (Backends from before they kept one say none) A Codex conversation whose last turn
+  // the person interrupted is open, and nothing failed: Codex takes it with their next message
+  // there, so it is said to be waiting, and not to be something It could not wake. So is one whose
+  // machine asks T3 Code, for a few seconds, whether a thread of it holds the conversation
+  if (last.delivery === 'pending' && last.heldBack) {
+    const nothingFailed = last.heldBack === CODEX_INTERRUPTED || last.heldBack === T3_CHECKING
     return (
-      <span className="status" data-tone="bad">
-        {`Couldn’t wake ${agent ?? 'your agent'}${waiting > 1 ? ` (${waiting})` : ''}: ${last.heldBack}`}
+      <span className="status" data-tone={nothingFailed ? 'wait' : 'bad'}>
+        {`${nothingFailed ? `Not handed to ${agent ?? 'your agent'} yet` : `Couldn’t wake ${agent ?? 'your agent'}`}${waiting > 1 ? ` (${waiting})` : ''}: ${last.heldBack}`}
       </span>
     )
+  }
   // Set aside by its machine after tries that came to nothing. Nothing tries it again until its
   // conversation is heard from, and it is deleted a month after it was done if that never
   // happens, so both are said: left as "Waiting", it looked as if It were still at it.
@@ -1349,26 +1449,29 @@ function ActionStatus({
     const count = aside.length > 1 ? ` (${aside.length})` : ''
     // The first of them to go is the one said, as the day it goes on, in the person's own way of writing dates
     const goes = Math.min(...aside.map((a) => a.expiresAt ?? Number.POSITIVE_INFINITY))
-    const tried =
-      wakeFailed && wakeFailed.at >= last.at
-        ? `Couldn’t wake ${agent ?? 'your agent'}${count}: ${wakeFailed.why}`
-        : `Couldn’t hand ${them} to ${agent ?? 'your agent'}${count}`
+    const woke = wakeFailed !== null && wakeFailed.at >= last.at
+    const tried = woke
+      ? `Couldn’t wake ${agent ?? 'your agent'}${count}: ${wakeFailed.why.replace(/[.\s]+$/, '')}`
+      : `Couldn’t hand ${them} to ${agent ?? 'your agent'}${count}`
     return (
       <>
         <span className="status" data-tone="bad">
-          {`${tried}. It won’t try again until its conversation next runs${Number.isFinite(goes) ? `, and ${aside.length > 1 ? 'starts deleting them' : 'deletes it'} on ${dayOf(goes)} if that hasn’t happened by then` : ''}`}
+          {`${tried}. It won’t try again until its conversation next runs${Number.isFinite(goes) ? `, and ${aside.length > 1 ? 'starts deleting them' : 'deletes it'} on ${dayOf(goes)} if that hasn’t happened by then` : ''}${woke ? `. ${openItYourself(agent)}` : ''}`}
         </span>
         {retryOffered}
       </>
     )
   }
-  // Tried, and it could not be reopened: said as that, with why where it is asked for. Where an
-  // earlier click of the page's was set aside after such tries, it can be tried again from here
+  // Tried, and it could not be reopened: said as that, with why where it is asked for, and then
+  // what the person can do, which is to open the conversation themselves: what waits is handed to
+  // it there. Said with the app's own last words alone, as "… Please run /login", it named nothing
+  // the person could act on, and they typed that into the page. Where an earlier click of the
+  // page's was set aside after such tries, it can be tried again from here
   if (wakeFailed && wakeFailed.at >= last.at)
     return (
       <>
         <span className="status" data-tone="bad">
-          {`Couldn’t wake ${agent ?? 'your agent'}${waiting > 1 ? ` (${waiting})` : ''}: ${wakeFailed.why}`}
+          {`Couldn’t wake ${agent ?? 'your agent'}${waiting > 1 ? ` (${waiting})` : ''}: ${wakeFailed.why.replace(/[.\s]+$/, '')}. ${openItYourself(agent)}`}
         </span>
         {retryOffered}
       </>
@@ -1378,12 +1481,23 @@ function ActionStatus({
       <span className="status" data-tone="wait">
         {/* Not taken after a while: said as what it is, busy or closed, so that the person knows whether to wait or to do something */}
         {slow && busy
-          ? `Sent. ${agent ?? 'Your agent'} is busy, and gets it when it is free${waiting > 1 ? ` (${waiting})` : ''}`
-          : slow && tooOld
-            ? `Done more than a day ago${waiting > 1 ? ` (${waiting})` : ''}. ${agent ?? 'Your agent'} gets it when its conversation is next open`
-            : slow && !wakes?.on
-              ? `Sent. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines`
-              : `Sent. Waiting for your agent${waiting > 1 ? ` (${waiting})` : ''}`}
+          ? // Held for a conversation that was listening a moment ago. Busy where a turn of it is
+            // known to run; otherwise it may as well have just been closed, which looks the same
+            // here for the few seconds until its machine stops trusting what it last heard
+            working
+            ? `Sent. ${agent ?? 'Your agent'} is busy, and gets it when it is free${waiting > 1 ? ` (${waiting})` : ''}`
+            : `Sent. ${agent ?? 'Your agent'} has not taken it yet${waiting > 1 ? ` (${waiting})` : ''}. It may be busy, or its conversation may have just closed`
+          : // No conversation of an app It knows has the page, so no add-on is there to check: it reaches an agent that waits on it, however long ago it was done
+            slow && !conversation
+            ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Your agent gets this when it next waits on this page: it wait --id ${slug}`
+            : slow && tooOld
+              ? `Done more than a day ago${waiting > 1 ? ` (${waiting})` : ''}. ${agent ?? 'Your agent'} gets it when its conversation is next open`
+              : // The person turned Auto-wake off for this app on that machine: said as that, and not as a fault of the add-on
+                slow && wakes && !wakes.on
+                ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on under Machines' : 'It can be turned on under Machines, in a browser paired as yours'}`
+                : slow && !wakes?.on
+                  ? `Sent. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines`
+                  : `Sent. Waiting for your agent${waiting > 1 ? ` (${waiting})` : ''}`}
       </span>
       {offer && (
         <button
@@ -1401,6 +1515,26 @@ function ActionStatus({
     </>
   )
 }
+
+/** Whether It has not been reachable for longer than a connection takes to come back by itself. */
+function useUnreachable(): boolean {
+  const convex = useConvex()
+  const connected = useSyncExternalStore(
+    useCallback((fn: () => void) => convex.subscribeToConnectionState(fn), [convex]),
+    () => convex.connectionState().isWebSocketConnected,
+  )
+  const [down, setDown] = useState(false)
+  useEffect(() => {
+    if (connected) return setDown(false)
+    const t = setTimeout(() => setDown(true), DOWN_MS)
+    return () => clearTimeout(t)
+  }, [connected])
+  return down
+}
+
+/** What the person can do where a conversation could not be reopened for them: open it themselves, where what waits is handed to it. */
+export const openItYourself = (agent: string | null): string =>
+  `Open its conversation in ${agent ?? 'your agent app'} yourself, and what you did reaches it there`
 
 /** How long a click has gone untaken before the owner is offered the reopening of its conversation. */
 const WAKE_OFFER_MS = 3_000

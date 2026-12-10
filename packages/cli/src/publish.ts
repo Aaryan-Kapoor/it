@@ -6,11 +6,13 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { type FileHandle, open } from 'node:fs/promises'
 import path from 'node:path'
 import { type FileEntry, isSafePath, LIMITS, NOUN, PUBLICATION, sizeSaid, UPLOAD, uploadBudgetMs } from '@it/protocol'
+import { commandLine } from './args'
 import { claimLock } from './legacy-lock'
 import { addonHere, api, call, direct, doorRefusal, inHome, machine, Problem, readJson, sessionAsked, sessionNote, throughDoor, writePrivate } from './lib'
 import { type Profile, profileOf } from './profiles'
 import { aloneAt } from './serve/backend'
 import { makeOnce } from './serve/config'
+import { claimUnclaimed, inUnloadedOpenCode, noteUnclaimed } from './unclaimed'
 import { agentOf, filesBand, record, sizeBand } from './usage'
 
 interface Gathered {
@@ -581,7 +583,8 @@ export async function publish(input: {
       .update(
         JSON.stringify({
           machine: machine().id,
-          command: process.argv.slice(2),
+          // As the command reads it, so that the same line from PowerShell and from another shell finds the same receipt
+          command: commandLine(process.argv.slice(2)),
           slug: input.slug,
           files: request.files,
           session,
@@ -621,25 +624,40 @@ export async function publish(input: {
         throw new Problem(
           'The publication could not be confirmed.',
           'unavailable',
-          `Run the same publishing command again to recover this publication. If recovery keeps failing, wait for other publishing commands to end and check the page before removing ${file}.`,
+          `Run the same command again once It answers, and if it fails this way again, check with \`it list\` whether the page is there before removing ${file} and publishing again.`,
         )
       }
       const begin = async () => {
+        let recovering = resuming
         for (let attempt = 0; ; attempt++) {
           try {
             return await call<{ artifactId: string; slug: string; version: number; upload: { url: string; grant: string } }>(
               'action',
-              resuming ? api.publish.resume : api.publish.begin,
-              resuming ? { operation: pending.operation } : { ...request, operation: pending.operation },
+              recovering ? api.publish.resume : api.publish.begin,
+              recovering ? { operation: pending.operation } : { ...request, operation: pending.operation },
             )
           } catch (err) {
             // Another command can have saved the shared receipt before begin reaches the backend.
-            // A missing record is inconclusive, including after a begin whose answer was lost.
             const missing = err instanceof Problem && err.code === 'not_found'
-            if (resuming && missing && attempt < 2) {
+            if (recovering && missing && attempt < 2) {
               await new Promise((resolve) => setTimeout(resolve, 250))
               continue
             }
+            // It has no record of this publication: its begin never reached It, as when It was not
+            // running, or it did and nothing finished it, which nothing but this receipt can do. It
+            // is begun again under the same identity, which It answers with the publication it
+            // already has of that identity, if it has one by then. The receipt is written again
+            // first, so that its time is that of the begin It records, which its age is told by.
+            if (recovering && missing) {
+              recovering = false
+              pending.at = Date.now()
+              writePrivate(file, pending)
+              continue
+            }
+            // Begun again and refused for a publication It does have of that identity: not known. A
+            // refusal the backend says is settled is of what was asked, where It has no publication
+            // of this identity, and is said as it is, with the receipt let go as for any refusal.
+            if (resuming && !recovering && err instanceof Problem && err.code === 'conflict' && !err.settled) return unresolved()
             if (missing) return unresolved()
             if (!uncertain(err)) clear()
             throw err
@@ -708,6 +726,12 @@ export async function publish(input: {
       // With whether It's add-on runs in it, where this command can tell: a conversation that
       // publishes without it is told so by the connector, should it not be able to be reopened
       if (session) await noteConversation(session, undefined, undefined, addonHere(session.harness))
+      // Made by an OpenCode that has not loaded It's add-on: noted, so that its conversation can be given it later
+      else if (inUnloadedOpenCode(asked)) await noteUnclaimed(done.slug, begun.artifactId)
+      // A page this conversation made before OpenCode had loaded It's add-on named no conversation,
+      // and is this conversation's from the first time it publishes it again. Only now that the
+      // publication has been accepted: one It refuses changes nothing of who has the page.
+      const claimed = await claimUnclaimed(done.slug, session)
       // Counted: which agent app, new or not, how large and of how many files in a few bands, and
       // four things that are each so or not: whether it was given a state to start with, whether it
       // sends anything back, whether it carries a picture, and whether it was brought up at once.
@@ -739,7 +763,9 @@ export async function publish(input: {
         ? `What is done on this ${NOUN.one} goes to another conversation, the one that made it, and not to this one. If the person is to be answered here, publish it again with --take.`
         : done.took
           ? `This ${NOUN.one} was another conversation’s, and is this one’s now: what is done on it comes here.`
-          : undefined
+          : claimed === 'took'
+            ? `This ${NOUN.one} was made before OpenCode had loaded It’s add-on, and is this conversation’s now: what is done on it comes here.`
+            : undefined
       const said = [stays, note].filter(Boolean).join(' ')
       // The page's address is where the owner chose for links, where It can be reached there, and
       // is otherwise the site's as this machine reaches it. A link at another place says so beside it
@@ -751,6 +777,7 @@ export async function publish(input: {
         url: link ?? throughDoor(done.url),
         ...(said ? { note: said } : {}),
         ...(urlNote ? { urlNote } : {}),
+        ...(claimed === 'unanswered' || claimed === 'older' ? { unclaimedLeft: claimed } : {}),
       }
     },
     0,

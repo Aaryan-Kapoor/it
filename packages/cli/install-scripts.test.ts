@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { INSTALL } from '@it/protocol'
 import { expect, test } from 'vitest'
 import { markedInstallation, markInstallation } from './src/installation'
+import { READS_PROFILE, shellKind } from './src/shell-profile'
 import { withInstallationLock } from './src/uninstall-files'
 import { stamp } from './stamp.mjs'
 
@@ -91,6 +92,59 @@ test.each(['installer', 'uninstall'])(
 
 const script = (name: string) => readFileSync(path.join(__dirname, '../../install', name), 'utf8')
 
+// Until It's folder is on a PATH, Windows PowerShell answers a bare `it` with the `It` command of
+// Pester, the test framework that comes with Windows. e2e/install.mjs runs this on Windows; here
+// it is only held that the script still does it, on a machine that cannot run the script
+test('the Windows script puts the folder on the PATH of the PowerShell it runs in, where the account’s PATH has it, and after asking whether it was there already', () => {
+  const ps1 = script('install.ps1')
+  const asked = ps1.indexOf("-contains $dir) { $onPath = '1' }")
+  const put = ps1.indexOf(`if ($accountHas -and $onPath -eq '0') { try { $env:Path = "$dir;$env:Path"; if ($windowKeeps) { $onPath = '1' } } catch {} }`)
+  expect(asked).toBeGreaterThan(-1)
+  expect(put).toBeGreaterThan(asked)
+  // Told to leave the PATH alone, it leaves this one alone too: only what the registry was read for sets it
+  expect(ps1.match(/\$accountHas = \$true/g)).toHaveLength(1)
+  expect(ps1.indexOf('$accountHas = $true')).toBeGreaterThan(ps1.indexOf('if (-not $env:IT_INSTALL_NO_PATH) {'))
+  expect(ps1.indexOf('$accountHas = $true')).toBeLessThan(put)
+})
+
+/** The part of the Windows script that works out whether the window it was run from keeps its PATH, ending with what it found. */
+const windowKeepsBlock = () => {
+  const ps1 = script('install.ps1')
+  const start = ps1.indexOf('  $windowKeeps = $true')
+  const end = ps1.indexOf('  # The release this script belongs to.', start)
+  expect(start).toBeGreaterThan(-1)
+  expect(end).toBeGreaterThan(start)
+  return `${ps1.slice(start, end)}\nWrite-Output "keeps:$windowKeeps"`
+}
+
+test('the Windows script says the window it was run from keeps the PATH only where that window goes on with its PowerShell', () => {
+  const block = windowKeepsBlock()
+  // Whichever way it is started, it reads the command line word by word, and a word that cannot be a path is left alone
+  expect(block).toContain('foreach ($word in @([Environment]::GetCommandLineArgs() | Select-Object -Skip 1))')
+  expect(block).toContain('$windowKeeps = $false\n  }')
+})
+
+test.runIf(windows)(
+  'on Windows itself, a PowerShell started to run only the script, by -Command with a pipe in it, by -EncodedCommand or by -File, is one whose window does not keep its PATH',
+  () => {
+    const block = windowKeepsBlock()
+    const keeps = (args: string[]) =>
+      /keeps:(True|False)/.exec(execFileSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...args], { encoding: 'utf8', timeout: 60_000 }))?.[1]
+    expect(keeps(['-EncodedCommand', Buffer.from(`& { ${block} }`, 'utf16le').toString('base64')])).toBe('False')
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'it-keeps-'))
+    try {
+      const file = path.join(dir, 'install.ps1')
+      writeFileSync(file, `& {\n${block}\n}\n`)
+      expect(keeps(['-File', file])).toBe('False')
+      // Run from a file, so that the script has a path to compare words with, by text given to
+      // -Command that holds a pipe, which is no character a path may have
+      expect(keeps(['-Command', `& '${file.replaceAll("'", "''")}' | Out-Host`])).toBe('False')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  },
+)
+
 test("both install scripts download from It's releases on GitHub, the place the program looks for a newer It, and the lines that run them are fetched from there too", () => {
   expect(INSTALL.releases).toBe('https://github.com/Aaryan-Kapoor/it/releases')
   expect(INSTALL.sh).toBe(`curl -fsSL ${INSTALL.releases}/latest/download/install.sh | sh`)
@@ -102,6 +156,19 @@ test("both install scripts download from It's releases on GitHub, the place the 
     expect(script(name), name).toContain(name === 'install.sh' ? INSTALL.sh : INSTALL.ps)
     expect(script(name), name).not.toMatch(/itcan\.do\/(releases|install\.(sh|ps1))/)
   }
+})
+
+test('install.sh and the program name the same shells as ones that read .profile, and take any shell beyond those and bash, zsh and fish for one they do not know', () => {
+  // The one line of the script that lists them, between the shells with files of their own and every other shell
+  const listed = /\n {2}zsh \| bash \| fish\) : ;;\n {2}([a-z0-9 |]+)\) : ;;\n {2}\*\) unknown=1 ;;\n/.exec(script('install.sh'))?.[1]
+  expect(listed?.split(' | ')).toEqual([...READS_PROFILE])
+  for (const name of READS_PROFILE) expect(shellKind({ SHELL: `/bin/${name}` }), name).toBe('profile')
+  for (const name of ['bash', 'zsh', 'fish'] as const) expect(shellKind({ SHELL: `/usr/local/bin/${name}` })).toBe(name)
+  // Where SHELL names nothing, both take the shell for sh
+  expect([shellKind({}), shellKind({ SHELL: '' })]).toEqual(['profile', 'profile'])
+  // csh and tcsh read .login and .cshrc, yash reads .yash_profile, and the rest read files of their own
+  for (const name of ['csh', 'tcsh', 'yash', 'nu', 'elvish', 'xonsh', 'pwsh', 'rbash', 'tmux', 'ksh2020'])
+    expect(shellKind({ SHELL: `/usr/bin/${name}` }), name).toBe('unknown')
 })
 
 test.skipIf(windows)('install.sh notes another place it downloaded from, and takes the note away when it downloads from GitHub again', () => {

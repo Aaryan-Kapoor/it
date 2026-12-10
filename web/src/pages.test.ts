@@ -1,6 +1,7 @@
 // What a page's bar says of the last thing the person did, in a stand-in browser with a stand-in
 // backend. What it must get right: it speaks of the click just made the moment it is made, and
 // never goes on saying what became of the one before.
+import { CODEX_INTERRUPTED, T3_CHECKING } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { act, createElement } from 'react'
@@ -17,6 +18,7 @@ let recent: {
   outcome?: string | null
   route?: string | null
   handedAt?: number | null
+  settledAt?: number | null
   parked?: boolean
   expiresAt?: number | null
   madeAt?: number
@@ -74,12 +76,29 @@ vi.mock('convex/react', () => ({
   },
 }))
 // The frame a page is shown in has tests of its own
-vi.mock('./mount', () => ({ Mount: () => null }))
+/** What the frame was last given: where what was done on the page has got to, as it is to tell the page, and how to say that the page's script failed. */
+const mounted = vi.hoisted(() => ({
+  progress: undefined as string | null | undefined,
+  onFault: undefined as ((message: string, agentTold: boolean) => void) | undefined,
+}))
+vi.mock('./mount', () => ({
+  Mount: (props: { progress?: string | null; onFault?: (message: string, agentTold: boolean) => void }) => {
+    mounted.progress = props.progress
+    mounted.onFault = props.onFault
+    return null
+  },
+}))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root
 let host: HTMLElement
 const said = () => host.querySelector('.status')?.textContent ?? null
+/** What the bar says of the page's agent being at work, in the look of a run It reopened, where it says so. */
+const working = () => {
+  const said = host.querySelector('.page-nav .working')
+  // Where the bar names the agent app, which it does but on a phone's
+  return said ? (said.querySelector('.working-long')?.textContent ?? said.textContent) : null
+}
 /** Everything the bar says beside whether the agent is working, in the order it says it. */
 const allSaid = () => [...host.querySelectorAll('.status')].map((s) => s.textContent)
 /** The button that stops the page's agent, where it is offered. */
@@ -210,16 +229,40 @@ describe('what the page’s bar says of the last thing the person did', () => {
     expect(said()).toBe('Sent. Pi is not listening. Open its conversation and check the add-on under Machines')
     await act(async () => root.unmount())
     host.remove()
-    // A machine has it in hand and cannot give it to the agent yet: the agent is at work
+    // A machine has it in hand and cannot give it to the agent yet, and a turn of its conversation is known to run: the agent is at work
     recent = [{ at: NOW - 8000, delivery: 'leased', outcome: null }]
+    Object.assign(PAGE, { turn: { since: NOW - 60_000, endedAt: null } })
     await shown()
     expect(said()).toBe('Sent. Pi is busy, and gets it when it is free')
     await act(async () => root.unmount())
     host.remove()
+    // With no turn known to run, the conversation may as well have just closed, which looks the same for a few seconds: said as either
+    Object.assign(PAGE, { turn: { since: NOW - 60_000, endedAt: NOW - 30_000 } })
+    await shown()
+    expect(said()).toBe('Sent. Pi has not taken it yet. It may be busy, or its conversation may have just closed')
+    await act(async () => root.unmount())
+    host.remove()
+    Object.assign(PAGE, { turn: null })
+    await shown()
+    expect(said()).toBe('Sent. Pi has not taken it yet. It may be busy, or its conversation may have just closed')
+    await act(async () => root.unmount())
+    host.remove()
     Object.assign(PAGE, { wakeFailed: { at: NOW - 1000, why: 'the folder its conversation was held in is not known on this machine, or is gone' } })
     await shown()
-    expect(said()).toBe('Couldn’t wake Pi: the folder its conversation was held in is not known on this machine, or is gone')
-    Object.assign(PAGE, { wakeFailed: null })
+    // With what the person can do about it last: the app's own words are no help to act on
+    expect(said()).toBe(
+      'Couldn’t wake Pi: the folder its conversation was held in is not known on this machine, or is gone. Open its conversation in Pi yourself, and what you did reaches it there',
+    )
+    // As a Claude Code that is not signed in said it, which sent a person to type /login on the page
+    Object.assign(PAGE, {
+      agent: 'claude-code',
+      wakeFailed: { at: NOW - 1000, why: 'Claude Code exited with 1, and its last words were: Not logged in · Please run /login.' },
+    })
+    await drawnAgain()
+    expect(said()).toBe(
+      'Couldn’t wake Claude Code: Claude Code exited with 1, and its last words were: Not logged in · Please run /login. Open its conversation in Claude Code yourself, and what you did reaches it there',
+    )
+    Object.assign(PAGE, { agent: 'pi', wakeFailed: null })
   })
 
   test('a click its machine holds back is said to be that, with why, for as long as it waits, whatever the machine’s last failure was', async () => {
@@ -243,10 +286,39 @@ describe('what the page’s bar says of the last thing the person did', () => {
     host.remove()
     // Taken by an agent, it is on its way, and is not said to be held back
     recent = [{ at: NOW - 8000, delivery: 'leased', outcome: null, heldBack: null }]
-    Object.assign(PAGE, { pending: 0 })
+    Object.assign(PAGE, { pending: 0, turn: { since: NOW - 60_000, endedAt: null } })
     await shown()
     expect(said()).toBe('Sent. Claude Code is busy, and gets it when it is free')
+    Object.assign(PAGE, { agent: 'pi', turn: null })
+  })
+
+  test('a click whose machine is asking T3 Code whether a thread holds its conversation is said to wait for that, and not that Claude Code could not be woken', async () => {
+    Object.assign(PAGE, { machineSeenAt: NOW, agent: 'claude-code', wakeFailed: null })
+    recent = [{ at: NOW - 6000, delivery: 'pending', outcome: null, heldBack: T3_CHECKING }]
+    await shown()
+    expect(said()).toBe(`Not handed to Claude Code yet: ${T3_CHECKING}`)
+    expect(host.querySelector('.status')?.getAttribute('data-tone')).toBe('wait')
+    expect(T3_CHECKING.length).toBeLessThanOrEqual(300)
     Object.assign(PAGE, { agent: 'pi' })
+  })
+
+  test('a click held for a Codex conversation whose last turn was interrupted is said to wait for Codex, and not that Codex could not be woken', async () => {
+    Object.assign(PAGE, { machineSeenAt: NOW, agent: 'codex', wakeFailed: null })
+    recent = [{ at: NOW - 2000, delivery: 'pending', outcome: null, heldBack: CODEX_INTERRUPTED }]
+    await shown()
+    expect(said()).toBe(`Not handed to Codex yet: ${CODEX_INTERRUPTED}`)
+    // Nothing failed, so it is not said in the colour of a failure
+    expect(host.querySelector('.status')?.getAttribute('data-tone')).toBe('wait')
+    await act(async () => root.unmount())
+    host.remove()
+    recent = [
+      { at: NOW - 2000, delivery: 'pending', outcome: null, heldBack: CODEX_INTERRUPTED },
+      { at: NOW - 3000, delivery: 'pending', outcome: null, heldBack: CODEX_INTERRUPTED },
+    ]
+    Object.assign(PAGE, { pending: 2 })
+    await shown()
+    expect(said()).toBe(`Not handed to Codex yet (2): ${CODEX_INTERRUPTED}`)
+    Object.assign(PAGE, { pending: 0, agent: 'pi' })
   })
 
   test('a click its machine set aside is said to be that, with when it is deleted, and is said to be waiting again once it is no longer set aside', async () => {
@@ -284,7 +356,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     try {
       await shown()
       expect(said()).toBe(
-        `Couldn’t wake Pi (2): its command ended with an error. It won’t try again until its conversation next runs, and starts deleting them on ${day(NOW - 3 * 86_400_000 + MONTH)} if that hasn’t happened by then`,
+        `Couldn’t wake Pi (2): its command ended with an error. It won’t try again until its conversation next runs, and starts deleting them on ${day(NOW - 3 * 86_400_000 + MONTH)} if that hasn’t happened by then. Open its conversation in Pi yourself, and what you did reaches it there`,
       )
     } finally {
       Object.assign(PAGE, { wakeFailed: null })
@@ -368,12 +440,12 @@ describe('what the page’s bar says of the last thing the person did', () => {
         { at: NOW - 3_600_000, delivery: 'pending', outcome: null, parked: true, expiresAt: NOW - 3_600_000 + MONTH },
       ]
       await shown()
-      expect(said()).toBe('Couldn’t wake Pi (2): its command ended with an error')
+      expect(said()).toBe('Couldn’t wake Pi (2): its command ended with an error. Open its conversation in Pi yourself, and what you did reaches it there')
       expect(buttons('Retry')).toHaveLength(1)
       // With nothing set aside, It is still trying by itself, and there is nothing to try again
       recent = [recent[0]!]
       await drawnAgain()
-      expect(said()).toBe('Couldn’t wake Pi (2): its command ended with an error')
+      expect(said()).toBe('Couldn’t wake Pi (2): its command ended with an error. Open its conversation in Pi yourself, and what you did reaches it there')
       expect(buttons('Retry')).toHaveLength(0)
       // Set aside after it could not be reopened for, it is said so, and can be tried again
       recent = [{ ...recent[0]!, parked: true }]
@@ -597,6 +669,49 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { pending: 0 })
   })
 
+  test('a click on a page that no conversation of an app It knows has is said to reach the agent when it waits on the page, and no add-on is spoken of', async () => {
+    // Made by an agent app It has no add-on for, which hears of what is done on a page with `it wait`
+    const was = { ...PAGE }
+    Object.assign(PAGE, { agent: null, session: null, wake: null, pending: 1 })
+    recent = [{ at: NOW - 2000, delivery: 'pending', outcome: null }]
+    try {
+      await shown()
+      expect(said()).toBe('Sent. Waiting for your agent')
+      await act(async () => root.unmount())
+      host.remove()
+      recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null }]
+      await shown()
+      expect(said()).toBe('Sent. Your agent gets this when it next waits on this page: it wait --id plan')
+      expect(buttons('Wake it')).toEqual([])
+      await act(async () => root.unmount())
+      host.remove()
+      recent = [
+        { at: NOW - 60_000, delivery: 'pending', outcome: null },
+        { at: NOW - 70_000, delivery: 'pending', outcome: null },
+      ]
+      Object.assign(PAGE, { pending: 2 })
+      await shown()
+      expect(said()).toBe('Sent (2). Your agent gets this when it next waits on this page: it wait --id plan')
+      await act(async () => root.unmount())
+      host.remove()
+      // However long ago it was done: there is no conversation to be next open
+      recent = [{ at: NOW - 2 * 24 * 60 * 60_000, delivery: 'pending', outcome: null }]
+      Object.assign(PAGE, { pending: 1 })
+      await shown()
+      expect(said()).toBe('Sent. Your agent gets this when it next waits on this page: it wait --id plan')
+      await act(async () => root.unmount())
+      host.remove()
+      // A page that has a conversation is spoken of as before
+      Object.assign(PAGE, { agent: 'pi', session: { harness: 'pi', id: 'conversation-1' }, pending: 1 })
+      recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null }]
+      await shown()
+      expect(said()).toBe('Sent. Pi is not listening. Open its conversation and check the add-on under Machines')
+    } finally {
+      delete (PAGE as { session?: unknown }).session
+      Object.assign(PAGE, was)
+    }
+  })
+
   test('to wake the agent is offered only for something done in the last day, which is what a conversation is reopened for', async () => {
     Object.assign(PAGE, { wake: { machineId: 'machine-1', harness: 'claude-code', on: false }, pending: 1 })
     recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null }]
@@ -646,10 +761,13 @@ describe('what the page’s bar says of the last thing the person did', () => {
     ])
     await act(async () => root.unmount())
     host.remove()
+    // Off: the person turned it off, which is said as that, and not as a fault of the add-on
     Object.assign(PAGE, { wake: { machineId: 'machine-1', harness: 'claude-code', on: false } })
+    // A screen cannot open Machines, and is told where it can be done
+    const OFF = 'Sent. Auto-wake is off for Claude Code on the laptop, so this waits until its conversation is open.'
     expect(await each()).toEqual([
-      ['Sent. Claude Code is not listening. Open its conversation and check the add-on under Machines', true],
-      ['Sent. Claude Code is not listening. Open its conversation and check the add-on under Machines', false],
+      [`${OFF} You can turn Auto-wake on under Machines`, true],
+      [`${OFF} It can be turned on under Machines, in a browser paired as yours`, false],
     ])
     Object.assign(PAGE, { wake: null, pending: 0 })
   })
@@ -679,7 +797,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
       ]
       Object.assign(PAGE, { wake: { machineId: 'machine-1', harness: 'pi', on: false } })
       await drawnAgain()
-      expect(said()).toBe('Sent. Pi is not listening. Open its conversation and check the add-on under Machines')
+      expect(said()).toBe('Sent. Auto-wake is off for Pi on the laptop, so this waits until its conversation is open. You can turn Auto-wake on under Machines')
       expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Wake it')).toBe(true)
     } finally {
       Object.assign(PAGE, { agent: 'claude-code', wake: null, pending: 0 })
@@ -723,6 +841,11 @@ describe('what the page’s bar says of the last thing the person did', () => {
     try {
       await shown()
       expect(said()).toContain('open conversation can still receive queued clicks')
+      // What to do, as a person who runs Codex in a terminal does it, and with no app to look for
+      expect(said()).toContain('Start Codex again, and choose “Trust all and continue” when it asks to review hooks')
+      expect(said()).not.toContain('Open the app')
+      // And true for a thread of T3 Code too, where Codex never asks
+      expect(said()).toContain('Nothing needs approving in T3 Code')
       expect(said()).not.toContain('not connected')
       expect(said()).not.toContain('looks closed')
       expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Wake it')).toBe(false)
@@ -771,7 +894,8 @@ describe('what the page’s bar says of the last thing the person did', () => {
       await act(async () => root.render(createElement(PageView, { slug: 'plan', user: 'user-1', owner: false })))
       expect(inventoryAsked).not.toHaveBeenCalled()
     } finally {
-      Object.assign(PAGE, { agent: 'claude-code', session: null })
+      Object.assign(PAGE, { agent: 'claude-code' })
+      delete (PAGE as { session?: unknown }).session
     }
   })
 
@@ -790,8 +914,34 @@ describe('what the page’s bar says of the last thing the person did', () => {
       expect(said()).not.toContain('conversation looks closed')
       expect(said()).not.toContain('could not connect')
     } finally {
-      Object.assign(PAGE, { agent: 'claude-code', session: null })
+      Object.assign(PAGE, { agent: 'claude-code' })
+      delete (PAGE as { session?: unknown }).session
     }
+  })
+
+  test('what the agent said it could not do is said no more once it has changed the page after saying so', async () => {
+    // The agent explained on the page and then said it could not do it: the failure is the later news
+    recent = [{ at: NOW - 60_000, delivery: 'handed_off', outcome: 'failed', route: 'addon', handedAt: NOW - 59_000, settledAt: NOW - 40_000 }]
+    Object.assign(PAGE, { answeredAt: NOW - 41_000 })
+    await shown()
+    expect(said()).toBe('Your agent could not do that')
+    await act(async () => root.unmount())
+    host.remove()
+    // It went on and put an answer on the page: that is later than the failure, and is on the page
+    Object.assign(PAGE, { answeredAt: NOW - 5_000 })
+    await shown()
+    expect(said()).toBeNull()
+    await act(async () => root.unmount())
+    host.remove()
+    // A later click that succeeded is said in its place, as the last thing done
+    recent = [
+      { at: NOW - 20_000, delivery: 'handed_off', outcome: 'succeeded', route: 'addon', handedAt: NOW - 19_000, settledAt: NOW - 10_000 },
+      { at: NOW - 60_000, delivery: 'handed_off', outcome: 'failed', route: 'addon', handedAt: NOW - 59_000, settledAt: NOW - 40_000 },
+    ]
+    Object.assign(PAGE, { answeredAt: NOW - 41_000 })
+    await shown()
+    expect(said()).toBe('Done')
+    Object.assign(PAGE, { answeredAt: 0 })
   })
 
   test('what the agent had already done is not said to have been stopped by a stop that came after it', async () => {
@@ -862,8 +1012,30 @@ describe('what the page’s bar says of the last thing the person did', () => {
     // Fitting again, it is said as anything else that waits
     Object.assign(PAGE, { machinePaused: null, pending: 1 })
     await shown()
-    expect(said()).toBe('Sent. Pi is not listening. Open its conversation and check the add-on under Machines')
+    expect(said()).toBe('Sent. Auto-wake is off for Pi on the laptop, so this waits until its conversation is open. You can turn Auto-wake on under Machines')
     Object.assign(PAGE, { wake: null, pending: 0, agent: 'claude-code' })
+  })
+
+  test('a run reopened otherwise than the person chose says so beside Working, in It’s own sentence, for as long as it runs', async () => {
+    Object.assign(PAGE, { run: { stopping: false, note: 'unreviewed:approve-for-me:ask' }, machineSeenAt: NOW, agent: 'codex' })
+    await shown()
+    expect(host.querySelector('.working')?.textContent).toContain('Working')
+    expect(host.querySelector('.page-nav-said')?.textContent).toContain(
+      'Codex was reopened in Ask for approval, not Approve for me, because It could not tell that this Codex has an automatic reviewer',
+    )
+    await act(async () => root.unmount())
+    host.remove()
+    // A note It cannot read says nothing: the bar says only what It itself would say
+    Object.assign(PAGE, { run: { stopping: false, note: 'refused:full-access:Read Only; nothing can change' } })
+    await shown()
+    expect(host.querySelector('.page-nav-said')?.textContent).not.toContain('nothing can change')
+    await act(async () => root.unmount())
+    host.remove()
+    // And nothing where it was reopened as the person chose
+    Object.assign(PAGE, { run: { stopping: false, note: null } })
+    await shown()
+    expect(host.querySelector('.page-nav-said')?.textContent).not.toContain('automatic reviewer')
+    Object.assign(PAGE, { run: null, machineSeenAt: NOW, agent: 'claude-code' })
   })
 
   test('an agent said to be working on a machine that has gone quiet is not said to be working: whether it is, is not known, and a stop is said to wait for the machine', async () => {
@@ -1034,6 +1206,59 @@ describe('the line that moves under a page’s bar', () => {
     expect(inHand([{ ...handed[0]!, outcome: 'failed' }], null, false, NOW, running)).toBe(false)
   })
 
+  test('every page is told whether its agent is at work and where what was done on it has got to, by what the bar goes by', async () => {
+    await shown()
+    const { progressFor } = await import('./progress')
+    const at = NOW - 60_000
+    const running = { turn: { since: at + 2000, endedAt: null }, machineSeenAt: NOW - 20_000 }
+    const recent = [
+      { id: 'c', at: at + 9000, delivery: 'pending', outcome: null, handedAt: null },
+      { id: 'b', at, delivery: 'handed_off', outcome: 'running', handedAt: at + 1000 },
+      { id: 'a', at: at - 9000, delivery: 'handed_off', outcome: 'succeeded', handedAt: at - 8000 },
+    ]
+    // Not yet handed over; handed over with the agent's turn running; and answered, of which no turn is said
+    expect(progressFor(recent, running, NOW)).toEqual({
+      type: 'it:progress',
+      working: true,
+      actions: [
+        { id: 'c', handed: false, turn: null },
+        { id: 'b', handed: true, turn: 'running' },
+        { id: 'a', handed: true, turn: null },
+      ],
+    })
+    // A turn that ended once the click had been handed over is said to have ended, and one whose machine has gone quiet is not said at all
+    const ended = progressFor([recent[1]!], { ...running, turn: { since: at + 2000, endedAt: at + 30_000 } }, NOW)
+    expect([ended?.working, ended?.actions]).toEqual([false, [{ id: 'b', handed: true, turn: 'ended' }]])
+    const quiet = progressFor([recent[1]!], { ...running, machineSeenAt: NOW - 10 * 60_000 }, NOW)
+    expect([quiet?.working, quiet?.actions]).toEqual([false, [{ id: 'b', handed: true, turn: null }]])
+    expect(progressFor([recent[1]!], undefined, NOW)).toEqual({ type: 'it:progress', working: false, actions: [{ id: 'b', handed: true, turn: null }] })
+    // Nor past a stop the person asked for after the turn began
+    expect(progressFor([], { ...running, stoppedAt: at + 3000 }, NOW)?.working).toBe(false)
+    // What a stop dropped was handed to nobody
+    expect(progressFor([{ ...recent[1]!, route: 'stopped' }], running, NOW)?.actions).toEqual([{ id: 'b', handed: false, turn: null }])
+    // Only the newest few, since a part of the page waits on one at a time
+    const many = Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, at: at - i, delivery: 'handed_off', outcome: 'succeeded', handedAt: at }))
+    expect(progressFor(many, running, NOW)?.actions.map((a) => a.id)).toEqual(['n0', 'n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7'])
+    // A page nothing was done on is told that its agent is at work all the same, and nothing is said while what was done is still being asked for
+    expect(progressFor([], running, NOW)).toEqual({ type: 'it:progress', working: true, actions: [] })
+    expect(progressFor(undefined, running, NOW)).toBeNull()
+  })
+
+  test('every page is told whether its conversation has not loaded It’s add-on, by the machine’s word while it stands, as the notice above it goes', async () => {
+    await shown()
+    const { progressFor } = await import('./progress')
+    const work = { turn: null, machineSeenAt: NOW - 20_000 }
+    expect(progressFor([], work, NOW, 'not_loaded')?.notLoaded).toBe(true)
+    // Once the person has typed /reload-plugins, the machine says nothing of it, and the page is told so
+    expect(progressFor([], work, NOW, null)?.notLoaded).toBe(false)
+    // A machine gone quiet is no longer believed of it
+    expect(progressFor([], { ...work, machineSeenAt: NOW - 10 * 60_000 }, NOW, 'not_loaded')?.notLoaded).toBe(false)
+    expect(progressFor([], { ...work, machineSeenAt: null }, NOW, 'not_loaded')?.notLoaded).toBe(false)
+    // Nothing is said of it where It cannot say: functions from before they said it, or It out of reach
+    expect(progressFor([], work, NOW)).not.toHaveProperty('notLoaded')
+    expect(progressFor([], undefined, NOW, 'not_loaded')).not.toHaveProperty('notLoaded')
+  })
+
   test('stops when the turn ends, whether or not the page was changed, and not for a turn that ended before the click was handed over', async () => {
     await shown()
     const { inHand } = await import('./pages')
@@ -1085,12 +1310,12 @@ describe('the line that moves under a page’s bar', () => {
     try {
       await shown()
       expect(host.querySelector('.page-nav .page-progress')).not.toBeNull()
-      expect(allSaid()).toEqual(['Claude Code is working'])
+      expect([allSaid(), working()]).toEqual([[], 'Claude Code is working'])
       expect(stops()).toEqual([])
-      // Before the agent has changed the page, the bar says what it says of anything handed over
+      // Before the agent has changed the page it is working all the same, as its machine says, and a minute on it may be waiting for the person
       Object.assign(PAGE, { answeredAt: 0 })
       await drawnAgain()
-      expect([said(), host.querySelector('.page-progress') !== null]).toEqual(['Your agent has it', true])
+      expect([working(), host.querySelector('.page-progress') !== null]).toEqual(['Claude Code is working, or waiting for you in its own window', true])
       // The turn ends: the line stops, and with the page changed the bar has nothing to add
       Object.assign(PAGE, { answeredAt: NOW - 55_000, turn: { since: NOW - 58_000, endedAt: NOW - 1000 } })
       await drawnAgain()
@@ -1105,11 +1330,11 @@ describe('the line that moves under a page’s bar', () => {
     Object.assign(PAGE, { answeredAt: NOW - 24 * 60_000, turn: { since: NOW - 25 * 60_000, endedAt: null } })
     try {
       await shown()
-      expect([said(), host.querySelector('.page-progress') !== null]).toEqual(['Claude Code is working', true])
+      expect([working(), host.querySelector('.page-progress') !== null]).toEqual(['Claude Code is working', true])
       // Its machine goes quiet: whether it is still at work is not known, and nothing is said of it
       Object.assign(PAGE, { machineSeenAt: NOW - 3 * 60_000 })
       await drawnAgain()
-      expect([said(), host.querySelector('.page-progress')]).toEqual([null, null])
+      expect([said(), working(), host.querySelector('.page-progress')]).toEqual([null, null, null])
     } finally {
       Object.assign(PAGE, { answeredAt: 0, turn: undefined, machineSeenAt: NOW })
     }
@@ -1154,6 +1379,231 @@ describe('the line that moves under a page’s bar', () => {
     } finally {
       Object.assign(PAGE, { answeredAt: 0 })
     }
+  })
+})
+
+describe('the bar while a turn of the page’s conversation runs, which It did not start', () => {
+  const RUNNING = { since: NOW - 30_000, endedAt: null }
+  /** Draws the page with what its machine said of the turn, and puts the page back as it was afterwards. */
+  async function withTurn(more: Record<string, unknown>, look: () => Promise<void>) {
+    const before = { ...PAGE }
+    Object.assign(PAGE, { agent: 'claude-code', machineSeenAt: NOW, run: null, answeredAt: 0, stoppedAt: null, ...more })
+    try {
+      await look()
+    } finally {
+      for (const key of Object.keys(PAGE)) if (!(key in before)) delete (PAGE as Record<string, unknown>)[key]
+      Object.assign(PAGE, before)
+    }
+  }
+
+  test('allows, once a turn a click began has run half a minute with nothing new on the page, that the agent may be waiting for the person in its own window', async () => {
+    // Handed over five seconds ago: working, plainly
+    recent = [{ at: NOW - 6_000, delivery: 'handed_off', outcome: 'running', route: 'queue', handedAt: NOW - 5_000 }]
+    await withTurn({ agent: 'codex', turn: { since: NOW - 5_000, endedAt: null } }, async () => {
+      await shown()
+      expect(working()).toBe('Codex is working')
+    })
+    await act(async () => root.unmount())
+    host.remove()
+    // Forty seconds on and nothing on the page: it may be waiting on an approval in Codex's terminal, which It cannot see
+    recent = [{ at: NOW - 41_000, delivery: 'handed_off', outcome: 'running', route: 'queue', handedAt: NOW - 40_000 }]
+    await withTurn({ agent: 'codex', turn: { since: NOW - 40_000, endedAt: null } }, async () => {
+      await shown()
+      expect(working()).toBe('Codex is working, or waiting for you in its own window')
+      // And in a word on a phone, as ever
+      expect(host.querySelector('.page-nav .working .working-short')?.textContent).toBe('Working')
+    })
+    await act(async () => root.unmount())
+    host.remove()
+    // A turn the person began later, by typing to the agent, is not one the click began, and is said plainly
+    await withTurn({ agent: 'codex', turn: { since: NOW - 15_000, endedAt: null } }, async () => {
+      await shown()
+      expect(working()).toBe('Codex is working')
+    })
+    await act(async () => root.unmount())
+    host.remove()
+    // Where the agent has put something on the page since, it is at work, and plainly said to be
+    await withTurn({ agent: 'codex', turn: { since: NOW - 40_000, endedAt: null }, answeredAt: NOW - 10_000 }, async () => {
+      await shown()
+      expect(working()).toBe('Codex is working')
+    })
+  })
+
+  test('says that the agent is working again after a failure it has since changed the page about, and not before', async () => {
+    recent = [{ at: NOW - 60_000, delivery: 'handed_off', outcome: 'failed', route: 'addon', handedAt: NOW - 59_000, settledAt: NOW - 40_000 }]
+    // Still the failure: the agent has not changed the page since it said so
+    await withTurn({ turn: RUNNING, answeredAt: NOW - 41_000 }, async () => {
+      await shown()
+      expect([working(), allSaid()]).toEqual([null, ['Your agent could not do that']])
+    })
+    await act(async () => root.unmount())
+    host.remove()
+    // It has, and is at work again: that is what is said
+    await withTurn({ turn: RUNNING, answeredAt: NOW - 5_000 }, async () => {
+      await shown()
+      expect([working(), allSaid()]).toEqual(['Claude Code is working', []])
+    })
+  })
+
+  test('says that the agent is working, naming its app, with nothing done on the page lately or at all, and offers no Stop', async () => {
+    await withTurn({ turn: RUNNING }, async () => {
+      recent = []
+      await shown()
+      expect([working(), allSaid(), stops()]).toEqual(['Claude Code is working', [], []])
+      expect(host.querySelector('.page-nav .working .working-dot')).not.toBeNull()
+      // And in a word, for a bar as narrow as a phone's, where the stylesheet shows that in its place
+      expect(host.querySelector('.page-nav .working .working-short')?.textContent).toBe('Working')
+      // Something done an hour ago, long since answered, changes nothing
+      recent = [{ at: NOW - 60 * 60_000, delivery: 'handed_off', outcome: 'succeeded', handedAt: NOW - 60 * 60_000 }]
+      await drawnAgain()
+      expect([working(), allSaid()]).toEqual(['Claude Code is working', []])
+      // A page that names no agent app says it of the person's agent
+      Object.assign(PAGE, { agent: null })
+      await drawnAgain()
+      expect(working()).toBe('Your agent is working')
+    })
+  })
+
+  test('says it in place of what it says of something handed over, done, or stopped before the turn began, and stops saying it when the turn ends', async () => {
+    await withTurn({ turn: RUNNING }, async () => {
+      for (const last of [
+        { at: NOW - 40_000, delivery: 'handed_off', outcome: 'running', handedAt: NOW - 39_000 },
+        { at: NOW - 40_000, delivery: 'handed_off', outcome: 'succeeded', handedAt: NOW - 39_000 },
+        { at: NOW - 40_000, delivery: 'handed_off', outcome: 'unknown', handedAt: NOW - 39_000 },
+        { at: NOW - 40_000, delivery: 'handed_off', outcome: null, route: 'stopped', handedAt: NOW - 39_000 },
+      ]) {
+        recent = [last]
+        Object.assign(PAGE, {
+          stoppedAt: last.route === 'stopped' ? NOW - 35_000 : null,
+          turn: last.route === 'stopped' ? { since: NOW - 20_000, endedAt: null } : RUNNING,
+        })
+        await shown()
+        // A turn the click began, forty seconds on with nothing on the page, may be waiting for the person
+        expect([working(), allSaid()]).toEqual([
+          last.outcome === 'running' ? 'Claude Code is working, or waiting for you in its own window' : 'Claude Code is working',
+          [],
+        ])
+        await act(async () => root.unmount())
+        host.remove()
+      }
+      recent = [{ at: NOW - 40_000, delivery: 'handed_off', outcome: 'running', handedAt: NOW - 39_000 }]
+      Object.assign(PAGE, { stoppedAt: null, turn: { since: NOW - 30_000, endedAt: NOW - 1000 } })
+      await shown()
+      expect([working(), said()]).toEqual([null, 'Claude Code finished without changing this page'])
+    })
+  })
+
+  test('says nothing of a turn its machine may have stopped being able to speak of: one that ended, one on a machine gone quiet or stopping, one a stop came after, and one nothing is known of', async () => {
+    recent = []
+    for (const more of [
+      { turn: { since: NOW - 30_000, endedAt: NOW - 5000 } },
+      // Quiet for longer than a machine that is there ever is: asleep, cut off, or its connector killed
+      { turn: RUNNING, machineSeenAt: NOW - 3 * 60_000 },
+      // Its connector said it was stopping, or the machine was revoked
+      { turn: RUNNING, machineSeenAt: null },
+      // The person stopped the conversation after the turn began
+      { turn: RUNNING, stoppedAt: NOW - 10_000 },
+      { turn: RUNNING, stoppedAt: RUNNING.since },
+      // Nothing was ever said of a turn, as of an agent app that does not say when its turns run, and functions from before they said it
+      { turn: null },
+      { turn: undefined },
+    ])
+      await withTurn(more, async () => {
+        await shown()
+        expect([working(), allSaid()], JSON.stringify(more)).toEqual([null, []])
+        await act(async () => root.unmount())
+        host.remove()
+      })
+    // A stop that came before the turn began stands in the way of nothing
+    await withTurn({ turn: RUNNING, stoppedAt: RUNNING.since - 1 }, async () => {
+      await shown()
+      expect(working()).toBe('Claude Code is working')
+    })
+  })
+
+  test('says nothing of it once It has not been reachable for a few seconds, since what the page was last told may be long out of date', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    recent = []
+    await withTurn({ turn: RUNNING }, async () => {
+      await shown()
+      expect(working()).toBe('Claude Code is working')
+      await connection(false)
+      await pass(5500)
+      expect([working(), said()]).toEqual([null, 'Can’t reach It. What you do here is saved on this browser, and sent when It is back'])
+      await connection(true)
+      expect(working()).toBe('Claude Code is working')
+    })
+  })
+
+  test('gives way to the page saying that its own script failed', async () => {
+    recent = []
+    await withTurn({ turn: RUNNING }, async () => {
+      await shown()
+      expect(working()).toBe('Claude Code is working')
+      await act(async () => mounted.onFault?.('TypeError: x is undefined', false))
+      expect(working()).toBeNull()
+      expect(allSaid()[0]).toContain('This page has an error in it')
+    })
+  })
+
+  test('is told to the page, and is told no more once It has not been reachable for a few seconds', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    recent = []
+    await withTurn({ turn: RUNNING }, async () => {
+      await shown()
+      expect(JSON.parse(mounted.progress ?? 'null')).toEqual({ type: 'it:progress', working: true, actions: [] })
+      await connection(false)
+      await pass(5500)
+      expect(JSON.parse(mounted.progress ?? 'null')).toEqual({ type: 'it:progress', working: false, actions: [] })
+      await connection(true)
+      expect(JSON.parse(mounted.progress ?? 'null')?.working).toBe(true)
+    })
+  })
+
+  test('gives way to whatever asks something of the person or says that something waits or went wrong', async () => {
+    await withTurn({ turn: RUNNING }, async () => {
+      // With nothing of the kind to say, it says that the agent is working
+      recent = [{ at: NOW - 40_000, delivery: 'handed_off', outcome: 'running', handedAt: NOW - 39_000 }]
+      await shown()
+      expect([working(), said()]).toEqual(['Claude Code is working, or waiting for you in its own window', null])
+      await act(async () => root.unmount())
+      host.remove()
+      for (const [last, words] of [
+        [{ at: NOW - 2000, delivery: 'pending', outcome: null, heldBack: CODEX_INTERRUPTED }, `Not handed to Claude Code yet: ${CODEX_INTERRUPTED}`],
+        [{ at: NOW - 60_000, delivery: 'leased', outcome: null }, 'Sent. Claude Code is busy, and gets it when it is free'],
+        [{ at: NOW - 40_000, delivery: 'handed_off', outcome: 'failed', handedAt: NOW - 39_000 }, 'Your agent could not do that'],
+      ] as const) {
+        recent = [last]
+        await shown()
+        expect([working(), said()]).toEqual([null, words])
+        await act(async () => root.unmount())
+        host.remove()
+      }
+      // Something older that still waits is said before it, though the last thing done was handed over
+      recent = [{ at: NOW - 40_000, delivery: 'handed_off', outcome: 'running', handedAt: NOW - 39_000 }]
+      Object.assign(PAGE, { pending: 2 })
+      await shown()
+      expect([working(), said()]).toEqual([null, '2 earlier things done here are still waiting for Claude Code'])
+    })
+  })
+
+  test('leaves a run It reopened as it was, with its own words and its Stop', async () => {
+    recent = []
+    await withTurn({ turn: RUNNING, run: { stopping: false, identity: 'run-1' } }, async () => {
+      // Not reopened by It, the turn is said in the same look, with no Stop
+      Object.assign(PAGE, { run: null })
+      await shown()
+      expect([working(), stops().length]).toEqual(['Claude Code is working', 0])
+      await act(async () => root.unmount())
+      host.remove()
+      Object.assign(PAGE, { run: { stopping: false, identity: 'run-1' } })
+      await shown()
+      expect(working()).toContain('Working')
+      expect(working()).not.toContain('Claude Code is working')
+      expect(stops().length).toBe(1)
+    })
   })
 })
 

@@ -5,10 +5,15 @@ name: It
 # nothing here needs an account anywhere, so a pull request from a fork runs
 # exactly what a branch of this repository runs.
 on:
+  # On every pull request and push to master, by hand, and every night on
+  # master, so that a change from outside the repository (a runner's image, a
+  # browser, a dependency, the newest Claude Code) shows itself without a commit.
   pull_request:
   push:
     branches: [master]
   workflow_dispatch:
+  schedule:
+    - cron: '7 4 * * *'
 
 permissions:
   contents: read
@@ -97,15 +102,27 @@ jobs:
   # out, because their stand-in connector listens at a socket in a folder, which
   # nothing can on Windows, and the tests that run the command or the service
   # as a program skip themselves there. What is left does not all pass on
-  # Windows yet, and the job there does not block.
+  # Windows yet, and the jobs there do not block.
+  #
+  # Each system's unit tests are cut into two halves by vitest's own --shard,
+  # each on a runner of its own, and together the halves run every test file
+  # once. A half is a file's worth at least, and connector.test.ts alone is
+  # most of one: more halves would only wait longer for a runner, on macOS
+  # most of all, where runners are fewest. Whatever runs once beside vitest,
+  # under Bun or in Python, runs in the first half, which is the lighter one.
+  # The job that gates a merge reads all the halves as one result, as it read
+  # one job for each system: it passes only when every half on Linux and on
+  # macOS has passed.
   test:
-    name: Unit tests (${{ matrix.os }})
+    name: Unit tests (${{ matrix.os }}, ${{ matrix.shard }} of 2)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     continue-on-error: ${{ matrix.experimental }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        shard: [1, 2]
         include:
           - os: ubuntu-latest
             experimental: false
@@ -166,28 +183,29 @@ jobs:
         if: ${{ !cancelled() && env.IT_BACKEND_BIN == '' }}
         run: echo "::warning::The first run left no backend program on this system, so the tests that start it are skipped in what follows, and the job fails for the first run all the same"
       - if: ${{ !cancelled() }}
-        run: npm test
+        run: npm test -- --shard=${{ matrix.shard }}/2
       # Separate processes, so that a failure in one suite does not prevent the others from
-      # running, and each reports its own result.
+      # running, and each reports its own result. Each is run once for its system, in the
+      # first half.
       - name: The door, its notifications and what It asks of itself, under Bun
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         run: bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts
       - name: Streamed record downloads, under Bun
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         run: bun test ./packages/cli/export.test.ts
       # On Linux alone: on macOS Bun's own test runner ends with a fault of Bun's in the middle
       # of these, and the standalone program's first run, which is what they stand for, is run
       # there by the job that starts the programs
       - name: The service, under Bun
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && runner.os == 'Linux' }}
         run: bun test ./packages/cli/serve.test.ts
       # Not on Windows: vitest cannot load its own files under Bun there, so the step ran no test
       # and failed. The content service is run under Bun on Windows by the other workflow, in the
       # standalone program that the product's browser suite is run against.
       - name: The content service, under Bun
-        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && runner.os != 'Windows' }}
         run: npm run test:bun -w @it/content
-      - if: ${{ !cancelled() && runner.os == 'Linux' }}
+      - if: ${{ !cancelled() && matrix.shard == 1 && runner.os == 'Linux' }}
         run: npm run test:hermes
 
   # The programs people install: one file per system, built once. Every job
@@ -249,6 +267,11 @@ jobs:
       - name: The install script installs it, from a stand-in for the releases on this machine
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node e2e/install.mjs
+      # The line a person pastes, typed into bash at a real terminal, and the keys they press at
+      # setup's first question, which must be heard
+      - name: The install line, pasted at a terminal, hands the keys to setup
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node e2e/install-line.mjs
       - name: Bun bundles what the third-party notices say it does, and is the build of Bun they describe
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node scripts/notices.mjs --check --bun
@@ -323,12 +346,46 @@ jobs:
           "./$PROGRAM" --version
           "./$PROGRAM" --help > /dev/null
       # install.sh on macOS and install.ps1 on Windows, neither of which the build machine can run
+      # On Windows it also lets the script put the folder on the account's PATH, and checks that
+      # a bare `it` then runs It and not the `It` command of Pester, which Windows comes with
       - name: The install script for this system installs it
         run: node e2e/install.mjs "$RUNNER_TEMP/it-programs"
+      # The line a person pastes, typed into zsh and into bash at a real terminal, and the keys
+      # they press at setup's first question, which must be heard: on macOS the program hears
+      # nothing from /dev/tty itself, and the install hands it the terminal's own device
+      - name: The install line, pasted at a terminal, hands the keys to setup
+        if: runner.os == 'macOS'
+        run: node e2e/install-line.mjs "$RUNNER_TEMP/it-programs"
       - name: The native service recovers and waits for a slow stop
         env:
           PROGRAM: ${{ matrix.program }}
         run: IT_BIN="$RUNNER_TEMP/it-programs/$PROGRAM" node e2e/service.mjs
+      # JSON as an agent writes it, through each shell on Windows to the program itself: Windows
+      # PowerShell 5.1 hands it on without its quotes kept, and It reads it whole from its own
+      # command line. PowerShell 7, cmd and Git Bash are run too, as each hands it on its own way
+      - name: JSON given through each Windows shell reaches It whole
+        if: runner.os == 'Windows'
+        env:
+          PROGRAM: ${{ matrix.program }}
+        run: node e2e/windows-json.mjs "$RUNNER_TEMP/it-programs/$PROGRAM"
+      # How a conversation that Auto-wake reopened went, under the Bun the Windows program runs
+      # on, which hands on only the lowest byte of a child's exit code. Here and not with the unit
+      # tests on Windows, whose job does not block a merge.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: runner.os == 'Windows'
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      # A child waited for after a quiet stretch longer than its limit, under the same Bun. On
+      # Windows that Bun can count the limit from when it last waited for a child, and so end
+      # such a child at once; every timed child It waits for goes through `runSync`, which runs
+      # one cut short once more, unless its caller says a second run is not safe. It needs
+      # nothing installed, and so is run before anything is.
+      - name: A child waited for after a quiet stretch is given its whole limit, under Bun
+        if: runner.os == 'Windows'
+        run: bun test ./packages/cli/child.test.ts
+      - name: A reopened run on Windows says how it went, under Bun
+        if: runner.os == 'Windows'
+        run: npm ci && npm run generate && bun test ./packages/cli/wake-windows.test.ts
 
   # Everything together on the runner, as a person has it: It running as one
   # service, which starts the backend program, opens the door and runs the
@@ -420,6 +477,17 @@ jobs:
       - name: Notifications, as a browser with the site closed gets them
         if: ${{ !cancelled() && matrix.cli == 'node bundle' && steps.stack.outcome == 'success' }}
         run: node e2e/push.mjs
+      # It as it answers its tailnet over https with `it https on`: a stand-in for Tailscale's own
+      # server hands each request to the door over plain http, saying that it came over https,
+      # and the site, the pages' port and the live connection are asked through it; then a
+      # browser is paired at the https address and shown a page there. It is run
+      # for both commands, and it is the standalone program's run that matters most: inside it
+      # the door listens with Bun's server, which hands it each request in another shape than
+      # Node's does, and no test that calls the door's own function sees that listener. Run
+      # whatever became of the suite, where It was started.
+      - name: Over https, as Tailscale hands a request to the door
+        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        run: node e2e/https.mjs
       # Nothing is read while it can still be written to. The stack is asked to stop and waited
       # for, and it asks the service in its turn: the service stops its connector, closes its
       # door, and asks the backend program to stop. The step waits longer than the stack itself

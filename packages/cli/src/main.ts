@@ -4,11 +4,12 @@
 // five that a person runs to look after It (`it setup`, `it status`, `it site`, `it network`
 // and `it service status`) print a few plain sentences where standard output is a terminal, and
 // the same JSON as ever where it is not, or when `--json` is given.
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import {
   appendFileSync,
   chmodSync,
   existsSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   readdirSync,
@@ -41,7 +42,7 @@ import {
   withoutFiles,
 } from '@it/protocol'
 import { MORE, SKILL } from './addons.generated'
-import { type Args, fileText, json, loose, need, nested, OPTIONS, optionsFor, outputArgs, parse, setValue, text } from './args'
+import { type Args, commandLine, fileText, json, loose, need, nested, OPTIONS, optionsFor, outputArgs, parse, setValue, text } from './args'
 import {
   type Arrives,
   afterSetupForAgent,
@@ -49,24 +50,30 @@ import {
   CODEX_RESTART,
   claudeReloadLine,
   claudeRunning,
+  type Facts,
   itForAgent,
+  notLoadedHere,
   onWindows,
   reloadLine,
   setupLine,
   tellWordForWord,
+  tooOldToReload,
 } from './arrives'
+import { runSync } from './child'
 import { CODEX_SAVE_ESCALATE } from './codex-settings'
 import { choices, conversationIds, local, type Route, refusedFor } from './connector'
 import { deletePage, deletionStatus } from './delete'
 import { saveAttached } from './files'
 import * as flow from './flow'
 import { hook } from './hooks'
+import { tailscaleRefused, tailscaleRun, turnHttpsOn } from './https'
 import { checkInstallationFolder, checkInstallationRecord, legacyInstallation, markedInstallation, markInstallation } from './installation'
 import { withInstallerLock } from './installer-lock'
 import {
   addonHere,
   api,
   askConnectorWith,
+  askRegisteredWith,
   askShell,
   backend,
   backendAt,
@@ -74,8 +81,8 @@ import {
   basePort,
   call,
   changeWhole,
-  claudeAddonHere,
   closedToNetwork,
+  codexMayAsk,
   direct,
   doorRefusal,
   elsewhere,
@@ -92,11 +99,11 @@ import {
   left,
   machine,
   machineFile,
-  NOT_RUNNING,
   NOT_SET_UP,
   noteLeft,
   noteWas,
   notKnown,
+  notRunningHint,
   notSetUp,
   PROXIED,
   Problem,
@@ -126,13 +133,13 @@ import { newSession, runner, serveMcp, sessionNamed } from './mcp'
 import { lenientAboutServiceMarks, nodeTooOld, quietAboutItsDatabase } from './node'
 import { failure, foldRepeats, forPerson } from './output'
 import { keepToOwner } from './owner'
-import { gather, noteConversation, publish, unlinkedNote } from './publish'
+import { conversationFolder, gather, noteConversation, publish, unlinkedNote } from './publish'
 import { alone, asAdmin, nothingLeft, standing, startBackend } from './serve/backend'
 import { HTTPS_NAME, noteHttps, noteNetwork, readConfig } from './serve/config'
 import { begin } from './serve/firstrun'
 import { serve } from './serve/index'
 import { onTheInternet, reachable } from './serve/network'
-import { servedAs, tailnetAddresses, tailnetName } from './serve/tailnet'
+import { funnelSaid, funnelWarning, inspectFunnel, servedAs, tailnetAddresses, tailnetName } from './serve/tailnet'
 import * as service from './service'
 import {
   type AddonOutcome,
@@ -161,14 +168,17 @@ import {
   whyHeldBack,
 } from './setup'
 import { printEnv } from './shell-env'
-import { zshDirectory } from './shell-profile'
-import { GUIDE, NAMES, END as TOUR_END, STEPS as TOUR_STEPS, tourPage } from './tour'
+import { shellKind, shellName, zshDirectory } from './shell-profile'
+import { GUIDE, NAMES, END as TOUR_END, TOUR_PREFIX, START as TOUR_START, STEPS as TOUR_STEPS, tourPage } from './tour'
+import { answerAction, dropPicture, dropPictures, keepPicture, pictureLeft, picturesFile, START_SLUG } from './tour-answer'
+import { inUnloadedOpenCode } from './unclaimed'
 import { finishInstallationRemoval, installationFile, removeInstallationFiles, stepOutOf, withInstallationLock } from './uninstall-files'
 import { fetchNewer, keepBase, latest, watch, watched, withCurrentProgram } from './upgrade'
 import { addonsSaid, afterUpgrade, RELOAD_OPEN, restartLine } from './upgraded'
 import * as usage from './usage'
 import { type Listed, printed, wait } from './wait'
 import { listActions, watchActions } from './watch-actions'
+import { recoveredArgs } from './windows-args'
 
 // Everything is written through `written`, which follows each write until it has left the
 // process, and nothing here ends the process before all of it has: see `end` and `left`.
@@ -276,6 +286,7 @@ function appsSaid(found: LoadedStatus[], advise = true, withCodex = true): strin
     const app = KNOWN[h.id].label
     if (inApp(h)) return h.runtime ? `${app}: ${h.runtime.detail}` : `${app}'s add-on is installed. Its loaded code has not been verified.`
     if (h.addon === 'needs_approval') return `${app} is connected, and one thing is left for you to do: ${h.detail}`
+    if (h.addon === 'disabled') return h.detail ?? `${app} has It’s add-on turned off.`
     return `${app} is not connected${h.detail && h.addon !== 'not_connected' ? `: ${h.detail}` : '.'}`
   })
   // Said each time it is asked for as long as it is so: the first thing a Codex user would otherwise learn of it is a page that never appears
@@ -290,7 +301,7 @@ const HELD_SAID =
   'Some conversations are not reopened for now, since a turn of theirs from before may still be running here and could not be checked on or ended. `it runs` says which, and what lets them be reopened: once you have looked that nothing of them is running, `it runs clear` does.'
 /** What a person is told of the background service, and of whether what is done on a page is being handed to the conversations on this machine, which is the connector's doing. */
 function serviceSaid(
-  background: { registered: boolean; state: string; startup?: service.ServiceStatus['startup'] },
+  background: { registered: boolean; state: string; startup?: service.ServiceStatus['startup']; note?: string },
   connector: Record<string, unknown>,
   running: boolean,
 ): string[] {
@@ -307,6 +318,8 @@ function serviceSaid(
       : service.reachable()
         ? 'It is not registered to start by itself. `it setup` registers it, and `it serve` runs it in a terminal until then.'
         : 'Nothing starts It by itself on this machine: no systemd for your account can be reached from here. `it serve` runs it, in a terminal or under a supervisor of your own.',
+    // Something the person should know about how it runs, as inside WSL, where Windows stops it with its last window
+    ...(background.registered && background.note ? [background.note] : []),
     // A machine that joined an It of a version it does not fit hands nothing over, and says which of the two to update
     ...(typeof connector.unfit === 'string' ? [`${connector.unfit} Nothing done on a page is handed to an agent on this machine until then.`] : []),
     ...(connector.unchecked === true
@@ -339,6 +352,50 @@ async function piped(): Promise<string | undefined> {
     throw err
   })
   return all.trim() ? all : undefined
+}
+
+/**
+ * What a here-document or a pipe gave a command that was given no other input, where it was
+ * given one. Nothing where standard input is a terminal or no pipe or file at all, as where a
+ * harness gives a command `/dev/null`. A pipe that has given nothing at all after `grace`
+ * milliseconds is left, and taken for nothing: a harness may leave a command's standard input
+ * open and never write to it, and the command is not to wait on that for ever. A here-document is
+ * whole before the command begins, so it is never taken for nothing.
+ */
+async function pipedIfAny(grace: number): Promise<string | undefined> {
+  let kind: { isFIFO(): boolean; isFile(): boolean; isSocket(): boolean } | undefined
+  try {
+    kind = fstatSync(0)
+  } catch {
+    kind = undefined
+  }
+  if (process.stdin.isTTY) return undefined
+  // Windows does not say of every pipe that it is one, so there whatever is not a terminal is
+  // listened to, and the grace below decides as it does for a pipe anywhere else
+  if (process.platform !== 'win32' && !(kind && (kind.isFIFO() || kind.isFile() || kind.isSocket()))) return undefined
+  if (kind?.isFile()) return piped()
+  let heard = false
+  const first = () => {
+    heard = true
+  }
+  process.stdin.once('data', first)
+  const reading = piped()
+  const quiet = await new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(!heard), grace)
+    const ended = () => {
+      clearTimeout(timer)
+      resolve(false)
+    }
+    reading.then(ended, ended)
+  })
+  if (quiet) {
+    process.stdin.off('data', first)
+    process.stdin.pause()
+    process.stdin.destroy()
+    reading.catch(() => {})
+    return undefined
+  }
+  return reading
 }
 
 // ---------- pages ----------
@@ -462,7 +519,7 @@ function notTaken(
 ): Problem {
   const which = whichDisplay(target)
   const nothing = what === 'sent' ? 'Nothing was sent.' : 'It was shown nowhere.'
-  // The link as \`it create\` gives it, with why it is not at the place chosen for links where it is not
+  // The link as `it create` gives it, with why it is not at the place chosen for links where it is not
   const link = address.url ? ` Or give the user its link: ${address.url}${address.urlNote ? ` ${address.urlNote}` : ''}` : ''
   const instead = `Leave out --on and --on-id to ${what === 'sent' ? 'send it to' : 'show it on'} the display in use.${link}`
   if (code === 'locked')
@@ -680,14 +737,14 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   uninstall: [0, 'uninstall [--yes]'],
   whoami: [0, 'whoami'],
   status: [0, 'status'],
-  setup: [0, 'setup [--all | --only a,b | --none] [--name <name>] [--no-service]'],
+  setup: [0, 'setup [--all | --only a,b | --without a,b | --none] [--name <name>] [--no-service]'],
   site: [0, 'site [--no-open]'],
   network: [1, 'network [on | off | tailscale | internet]'],
   https: [1, 'https [on | off]'],
   serve: [0, 'serve [--log <file>]'],
   service: [1, 'service install | uninstall | status | logs'],
   skill: [0, 'skill'],
-  tour: [2, 'tour [--wait] [show <name> | show next | clear]'],
+  tour: [3, "tour [--wait] [show <name> | show next | answer <action-id> [- | '<json>' | --file <path>] | next | clear]"],
   telemetry: [1, 'telemetry [on | off]'],
   upgrade: [0, 'upgrade [--check]'],
   updates: [1, 'updates [on | off]'],
@@ -726,7 +783,9 @@ function noMore(cmd: string, a: Args): void {
       ? ` If your shell split the JSON at a space, write it to a file and run \`it patch ${a._[0]} --file <path>\`.`
       : cmd === 'create' && text(a, 'state') !== undefined
         ? ' If your shell split the JSON of --state at a space, write it to a file and give it with `--state-file <path>`.'
-        : ''
+        : cmd === 'tour' && a._[0] === 'answer'
+          ? ` If your shell split the JSON at a space or at an apostrophe in it: ${PLAIN_ANSWER(a._[1] ?? '<action-id>')}`
+          : ''
   throw new Problem(`It does not know what to do with "${a._[most]}".`, 'invalid', `Usage: it ${usage}${split}`)
 }
 
@@ -841,11 +900,29 @@ function anothers(slug: string, theirs: Made | null): Problem {
  * where the command cannot tell which conversation it runs in: a person's or a script's, or an
  * agent app's that does not say, which the skill tells to wait.
  */
-async function arrivalHere(slug?: string, tour = false): Promise<Arrives | undefined> {
-  const session = sessionAsked()?.session
+async function arrivalHere(slug?: string, tour = false, unclaimedLeft?: 'unanswered' | 'older'): Promise<Arrives | undefined> {
+  const facts = await factsHere(slug, tour, unclaimedLeft)
+  return facts && arrives(facts)
+}
+/** What It knows of the conversation a command runs in, which `arrives` goes by. Nothing where the command cannot tell which conversation that is. */
+async function factsHere(slug?: string, tour = false, unclaimedLeft?: 'unanswered' | 'older'): Promise<Facts | undefined> {
+  const asked = sessionAsked()
+  const session = asked?.session
+  // A command that OpenCode ran and that names no conversation is told what to do about that. The
+  // connector is asked of OpenCode alone, under a name no conversation has: whether its add-on
+  // is connected here, and whether an OpenCode that has loaded it is heard from.
+  if (!session && inUnloadedOpenCode(asked))
+    return {
+      session: undefined,
+      addonHere: undefined,
+      route: await routeOf({ harness: 'opencode', id: 'unnamed' }),
+      slug,
+      tour,
+      unloadedOpenCode: true,
+    }
   if (!session) return undefined
   const route = await routeOf(session)
-  return arrives({
+  return {
     session,
     addonHere: addonHere(session.harness),
     claude: claudeRunning(),
@@ -854,7 +931,8 @@ async function arrivalHere(slug?: string, tour = false): Promise<Arrives | undef
     tour,
     codexPending: session.harness === 'codex' && codexHooksPending(),
     t3: t3Here(),
-  })
+    unclaimedLeft,
+  }
 }
 
 /** What the connector says of the way to a conversation (`/route`), or null where it could not be asked or gave no answer that is one. */
@@ -879,7 +957,7 @@ async function lineHere(connected: (harness: string) => boolean): Promise<string
   if (!session || !connected(session.harness)) return undefined
   const facts = {
     session,
-    addonHere: session.harness === 'claude-code' ? claudeAddonHere() : undefined,
+    addonHere: addonHere(session.harness),
     claude: claudeRunning(),
     connected: true,
     codexPending: session.harness === 'codex' && codexHooksPending(),
@@ -888,15 +966,31 @@ async function lineHere(connected: (harness: string) => boolean): Promise<string
   if (!setupLine({ ...facts, route: null })) return undefined
   return setupLine({ ...facts, route: await routeOf(session) })
 }
+/**
+ * Whether the conversation is a Claude Code one that has not loaded It's add-on and can load it
+ * with /reload-plugins: the case in which `arrives` has the agent tell the person to type that,
+ * in a Claude Code that is not too old to load an add-on into an open conversation.
+ */
+export const reloadsHere = (f: Facts | undefined): boolean => f !== undefined && notLoadedHere(f) && !tooOldToReload(f.claude)
+/**
+ * What the agent that shows the tour's first page is told to do where its conversation has not
+ * loaded the add-on. The page says so to the person and keeps what they do on it, and the agent
+ * ends its turn: Claude Code loads an add-on that /reload-plugins asks for only once the reply
+ * is over, so an agent that went on waiting would keep it from ever loading.
+ */
+export const asleepNext = (claude: string | undefined, it = itForAgent()): string =>
+  `It’s add-on is not running in this conversation yet, so the page says that it cannot be heard, and It keeps what the person does on it. Write the person one message that gives them the link to the page, and in that same message tell them this, word for word: “${reloadLine(claude)}” Then end your turn, and do not run \`${it} wait\`: Claude Code loads the add-on only once your reply is over. From then on what the person does arrives here by itself, as a message that begins [It], what was kept first.`
 
 async function published(
-  done: { slug: string; version: number; url: string; note?: string; urlNote?: string },
+  done: { slug: string; version: number; url: string; note?: string; urlNote?: string; unclaimedLeft?: 'unanswered' | 'older' },
   a: Args,
   fresh = false,
   tour = false,
   updated = false,
+  /** What is said of how things arrive, where whoever published the page has worked that out already, and what else to say beside it. */
+  worked?: { arrives: Arrives; beside: Record<string, unknown> },
 ): Promise<void> {
-  const arrival = await arrivalHere(done.slug, tour)
+  const arrival = worked?.arrives ?? (await arrivalHere(done.slug, tour, done.unclaimedLeft))
   const result = {
     id: done.slug,
     version: done.version,
@@ -910,6 +1004,7 @@ async function published(
     ...(fresh ? { tell: `Give the user this url in the chat, in one short line that says what is on the ${NOUN.one}.` } : {}),
     // Whether what the person does on it comes back here by itself, and so whether to end the turn or to wait
     ...(arrival ? { arrives: arrival } : {}),
+    ...worked?.beside,
   }
   let said: Record<string, unknown> & { hint?: string }
   if (!a.flags.open)
@@ -955,7 +1050,7 @@ const TOUR_ASK_EVERY_MS = 2500
  * What an agent that waited is told before the tour itself, when the person has asked for it
  * on the site.
  */
-const TOUR_ASKED = `The person pressed "Take the tour" on It's site a moment ago, and is looking at that screen now. Give them the tour below, in this conversation, starting now. The tour's menu is what answers their press, so show it before you say anything.`
+const TOUR_ASKED = `The person pressed "Take the tour" on It's site a moment ago, and is looking at that screen now. Give them the tour below, in this conversation, starting now. The tour's first page is what answers their press, so show it before you say anything.`
 /** The words the tour's first rule begins with, by which it is found. */
 const TOUR_RULE_ONE = '1. **Never block.**'
 /**
@@ -965,7 +1060,7 @@ const TOUR_RULE_ONE = '1. **Never block.**'
  * in the background, which an app without one runs in front and never hears from again: so
  * here the rule is another, in the place of the first, and not a second word against it.
  */
-const TOUR_RULE_ONE_WAITING = `1. **Wait for each thing they do.** This conversation was most likely open before It's add-on was installed, and then what the person does on a page does not arrive here by itself. What each \`it tour show\` prints says so under \`arrives\`. Where \`arrives.byItself\` is \`true\`, as it is in a thread of T3 Code, what they do arrives as a message that begins \`[It]\`: after each page and each answer, end your turn, and do not wait. Otherwise, after every page you show and every answer you give, run \`it wait --timeout 100\` and act on what it prints: an action, or \`{"timedOut": true}\`, which means that nothing has happened yet, and you run it again. Where it is refused because your harness does not tell \`it\` which conversation this is, add \`--id\` and the id of the page that is on the screen. Do not use \`--follow\`, and do not put the command in the background: it has to end for you to be shown what it printed. The person is at the screen and not at this chat, so a command that holds your terminal costs them nothing. During the tour, say nothing else of what \`arrives.next\` says. Where it gives words for the person to type /reload-plugins or to start a new conversation, you told them those words with the pairing link, as setup said to: do not say them again during the tour. If you did not, say them once, word for word, after the ending.`
+const TOUR_RULE_ONE_WAITING = `1. **Wait for each thing they do.** This conversation was most likely open before It's add-on was installed, and then what the person does on a page does not arrive here by itself. What each \`it tour show\` prints says so under \`arrives\`. Where \`arrives.byItself\` is \`true\`, as it is in a thread of T3 Code, what they do arrives as a message that begins \`[It]\`: after each page and each answer, end your turn, and do not wait. Otherwise, after every page you show and every answer you give, run \`it wait --timeout 100\` and act on what it prints: an action, or \`{"timedOut": true}\`, which means that nothing has happened yet, and you run it again. Where it is refused because your harness does not tell \`it\` which conversation this is, add \`--id\` and the id of the page that is on the screen. Do not use \`--follow\`, and do not put the command in the background: it has to end for you to be shown what it printed. The person is at the screen and not at this chat, so a command that holds your terminal costs them nothing. During the tour, say nothing else of what \`arrives.next\` says. Where it gives words for the person to type /reload-plugins, to type /reload in Pi, or to start a new conversation, you told them those words with the pairing link, as setup said to: do not say them again during the tour. If you did not, say them once, word for word, after the ending. On the tour’s first page that waiting is done for you by \`it tour answer\` and \`it tour next\`, as its section says, and you run no \`it wait\` there. The one exception to waiting is the first page where showing it printed \`"asleep": true\`: there you give the person the words that its \`arrives.next\` gives and end your turn, as it says, since the add-on loads only once your reply is over.`
 /** The tour as an agent that waited for the button is given it. */
 function tourForOneThatWaited(guide: string): string {
   const lines = guide.split('\n')
@@ -981,11 +1076,12 @@ function tourForOneThatWaited(guide: string): string {
  * for someone. An agent reads what a command prints whole. The install guide it may not have
  * read at all: an agent app's own tool for fetching a page hands its agent a summary, and in
  * the summaries seen the guide's last step was gone, so the agent installed It, gave the
- * pairing link and stopped, with no tour. So the two steps that follow setup are said here,
- * with how to read the guide itself.
+ * pairing link and stopped, with no tour. So the step that follows setup is said here, with
+ * how to read the guide itself. The tour comes before the link: the agent puts its first page
+ * up, and the browser the person pairs with the link goes to that page.
  */
 export const afterSetup = (it = itForAgent()): string =>
-  `If you are an agent installing It for someone, two steps of the install guide come after this one: give the person the link that \`${it} site --no-open\` prints, to open on this computer, then run \`${it} tour --wait\` in the same turn and do what it prints. If you read a summary of the guide and not the guide itself, read it whole now, with \`curl -fsSL https://itcan.do/install.md\`, and go on from its step 3.${onWindows()}`
+  `If you are an agent installing It for someone, one step of the install guide comes after this one: run \`${it} tour\` and do what it prints. The tour is part of the install the person asked you for, and how they see what It is for: do not leave it out unless they tell you to. It has you put a first page up for the person and then give them the link that \`${it} site --no-open\` prints, to open on this computer, which opens on that page. If you read a summary of the guide and not the guide itself, read it whole now, with \`curl -fsSL https://itcan.do/install.md\`, and go on from its step 3.${onWindows()}`
 
 /**
  * The same, where something is left for the person to do and they have to be told it: in the
@@ -995,14 +1091,14 @@ export const afterSetup = (it = itForAgent()): string =>
  * goes without what the rest would have done. Where Codex is to be started again, which ends the
  * agent's turn, the tour is left until it has been, and the person is told to ask for it then.
  */
-export const afterSetupTelling = (lines: readonly string[], restart = false, it = itForAgent()): string =>
-  `If you are an agent installing It for someone, two steps of the install guide come after this one. First, write the person one message that gives them the link that \`${it} site --no-open\` prints, to open on this computer, and tells them ${
+export const afterSetupTelling = (lines: readonly string[], restart = false, it = itForAgent()): string => {
+  const words =
     lines.length === 1 ? `this, word for word: “${lines[0]}”` : `each of these, word for word:\n\n${lines.map((line) => `“${line}”`).join('\n\n')}\n\n`
-  }${
-    restart
-      ? ` Then end your turn, and do not run \`${it} tour --wait\` yet: Codex has to be started again first, which ends this turn anyway. Once it is back and the person asks for the tour, run \`${it} tour --wait\` and do what it prints.`
-      : ` Then, only once that message is written and in the same turn, run \`${it} tour --wait\` and do what it prints.`
-  } If you read a summary of the guide and not the guide itself, read it whole now, with \`curl -fsSL https://itcan.do/install.md\`, and go on from its step 3.${onWindows()}`
+  const guide = ` If you read a summary of the guide and not the guide itself, read it whole now, with \`curl -fsSL https://itcan.do/install.md\`, and go on from its step 3.${onWindows()}`
+  return restart
+    ? `If you are an agent installing It for someone, one step of the install guide comes after this one, and it waits until Codex has been started again. Write the person one message that gives them the link that \`${it} site --no-open\` prints, to open on this computer, and tells them ${words} Then end your turn, and do not run \`${it} tour\` yet: Codex has to be started again first, which ends this turn anyway. Once it is back and the person asks for the tour, run \`${it} tour\` and do what it prints.${guide}`
+    : `If you are an agent installing It for someone, one step of the install guide comes after this one: run \`${it} tour\` and do what it prints. The tour is part of the install the person asked you for, and how they see what It is for: do not leave it out unless they tell you to. It has you put a first page up for the person, and then write them one message that gives them the link that \`${it} site --no-open\` prints, to open on this computer, and tells them ${words} What showing that page printed under \`arrives\` says whether to end your turn then or to wait.${guide}`
+}
 
 /** What a person in a Codex conversation is told after setup: to start Codex again, and to ask for the tour once it is back. */
 const CODEX_RESTART_SETUP = `${CODEX_RESTART} Once Codex is back, say “Give me the It tour.”`
@@ -1011,8 +1107,8 @@ const CODEX_RESTART_SETUP = `${CODEX_RESTART} Once Codex is back, say “Give me
  * What an agent that asked for a pairing link is told to do with it: give it to the person at
  * once, in a message, before it runs anything else. An agent installing It was seen to print the
  * link and go straight on to waiting for the tour, and the person was told nothing, the link
- * included, until the waiting was over. In a Claude Code conversation that has not loaded the
- * add-on, where Claude Code's add-on is connected on this machine, the same message carries the
+ * included, until the waiting was over. In a Claude Code or Pi conversation that has not loaded
+ * the add-on, where that app's add-on is connected on this machine, the same message carries the
  * words the person is to type to load it.
  */
 async function linkToTell(): Promise<{ tell?: string }> {
@@ -1077,6 +1173,118 @@ async function tourWhenAsked(a: Args) {
   })
 }
 
+/** The folders a picture of the tour's may be in for this conversation, which \`it tour clear\` looks in for any it did not write: the one this command runs in, and the one the conversation was last known to work in. */
+function pictureFolders(): (string | undefined)[] {
+  const me = sessionAsked()?.session
+  return [process.cwd(), me ? conversationFolder(me) : undefined]
+}
+/**
+ * The folder the picture an action carried is written into by the command that waits for it:
+ * the folder of the conversation the tour's page belongs to, as the connector writes it, and
+ * nowhere where the page belongs to no conversation. Where this command runs in another
+ * conversation than the page's, it writes none. Where it runs in the page's own and It has no
+ * note of where that works, it is the folder the command runs in.
+ */
+function pictureFolderFor(c: { session: { harness: string; id: string } | null }): string | undefined {
+  if (!c.session) return undefined
+  const me = sessionAsked()?.session
+  if (me && (me.harness !== c.session.harness || me.id !== c.session.id)) return undefined
+  return conversationFolder(c.session) ?? (me ? process.cwd() : undefined)
+}
+
+/**
+ * `it tour answer <action-id> [- | '<json>']` and `it tour next`: what an agent answers the tour's
+ * first page with, and how it waits for what the person does there. One command answers: the
+ * answer is set under the part of the page the action came from, with the request it waits on,
+ * the action is acknowledged, and the picture kept for it is taken away. Then, where what the
+ * person does next arrives in this conversation by itself, the agent is told to end its turn.
+ * Where it does not, or It cannot tell, the command waits for it as `it wait` does and prints
+ * it, with any picture it carried already written to a file, so that the next answer is again
+ * one command. `it tour next` is that wait by itself.
+ */
+/**
+ * How an answer is given whole, as one plain command: the JSON in single quotes, inside which a
+ * shell takes nothing but the closing quote, with each apostrophe in its words written as ’ or as
+ * \u0027, which JSON reads as one. It used to be a here-document given as `"$(cat <<'EOF' …)"`,
+ * which no apostrophe could end either, but a command so wrapped is not a plain `it …` to Codex,
+ * whose rule lets only that out of its sandbox: every answer then asked the person (seen in the
+ * rehearsals, with Codex in "Ask for approval"). Windows PowerShell 5.1 hands the JSON on without
+ * its quotes kept, which It reads back whole from its command line (`windows-args.ts`), and sends
+ * what it pipes in ASCII, so that × arrived as "?" on the tour's whiteboard (the Windows
+ * rehearsal). In PowerShell the JSON is in the same single quotes, where an apostrophe is two,
+ * and with none of `--%`, ’, “, ” or a long dash, which Codex reads as a command it cannot match to
+ * its rule for `it`, and refuses where nobody can approve it, as in a conversation It reopened.
+ */
+export const PLAIN_ANSWER = (id: string) =>
+  `Give the JSON as one argument in single quotes, on one line, with every apostrophe in its words written as ’ or as \\u0027: \`it tour answer ${id} '{"say":"That’s it."}'\`. In PowerShell, write it the same way, with each apostrophe as two, ’ ‘ “ ” – — ― as \`\\u2019\`, \`\\u2018\`, \`\\u201c\`, \`\\u201d\`, \`\\u2013\`, \`\\u2014\` and \`\\u2015\`, and no \`--%\`: \`it tour answer ${id} '{"say":"That''s it."}'\`. Do not pipe it in there, which turns every letter outside ASCII into a question mark.`
+async function tourAnswer(a: Args, counted: (code?: string) => void) {
+  const USAGE = "tour answer <action-id> [- | '<json>' | --file <path>] [--wait | --no-wait] [--timeout <seconds>]"
+  if (a._[0] === 'answer') {
+    const id = need(a._[1], 'which action', USAGE)
+    if (a.flags.wait === true && a.flags['no-wait'] === true)
+      throw new Problem('`it tour answer` either waits for what is done next or does not, and this command was told both.', 'invalid', `Usage: it ${USAGE}`)
+    const file = text(a, 'file')
+    if (file !== undefined && a._[2] !== undefined)
+      throw new Problem('The answer is given once, on the command line or with --file, and this command was given both.', 'invalid', `Usage: it ${USAGE}`)
+    // The answer is the JSON on the command line, which the guide has the agent write in single
+    // quotes, with its apostrophes written as ’, so that nothing in its words can end it. With `-` it is
+    // read from standard input, as a here-string piped to it in PowerShell is. With neither, a pipe
+    // or a here-document given all the same is read, so that an agent that left out the `-` is not
+    // taken to have given no answer
+    const stdin = a._[2] === '-'
+    if (stdin && file !== undefined)
+      throw new Problem('The answer is given once, on standard input or with --file, and this command was given both.', 'invalid', `Usage: it ${USAGE}`)
+    const given =
+      file !== undefined
+        ? fileText(file, 'the answer')
+        : stdin
+          ? need(await piped(), 'the answer, on standard input', USAGE)
+          : (a._[2] ?? (await pipedIfAny(500)))
+    const from = file !== undefined ? `The answer in ${file}` : stdin || a._[2] === undefined ? 'The answer on standard input' : 'The answer'
+    let read: unknown
+    try {
+      read = given === undefined ? undefined : json(given, from)
+    } catch (err) {
+      // Most often an apostrophe in the agent's words, which ended the quotes round the JSON
+      throw err instanceof Problem && from === 'The answer' ? new Problem(err.message, err.code, PLAIN_ANSWER(id)) : err
+    }
+    const answer = read === undefined ? undefined : object(read, 'An answer')
+    const done = await answerAction(id, answer)
+    // The picture It wrote for the action goes, where it is still what It wrote. Anything else is said, and left
+    const dropped = await dropPicture(done.request)
+    const answered = {
+      answered: done.part ?? null,
+      ...pictureLeft(dropped),
+    }
+    // Told to end its turn only where It knows that the next thing arrives by itself: anywhere else the command waits for it
+    const byItself = a.flags.wait === true ? false : (await arrivalHere(START_SLUG, true))?.byItself === true
+    // With --no-wait the agent has something to do first, as setting the ideas after its first
+    // answer: it is told what to do once it has, and what is done meanwhile is kept for it
+    if (a.flags['no-wait'] === true)
+      return out({
+        ...answered,
+        next: byItself
+          ? 'Do what you have to do now, and then end your turn. What the person does meanwhile arrives in this conversation by itself, as a message that begins [It].'
+          : 'Do what you have to do now, and then run `it tour next`, which prints what the person did meanwhile, or waits for it.',
+      })
+    if (byItself)
+      return out({ ...answered, next: 'End your turn. What the person does next arrives in this conversation by itself, as a message that begins [It].' })
+    written(
+      process.stdout,
+      `${JSON.stringify({ ...answered, next: 'Waiting for what the person does next, which is printed below. Answer it with this command again.' })}\n`,
+    )
+  } else if (a._.length > 1) throw new Problem('`it tour next` takes nothing after it.', 'invalid', 'Usage: it tour next [--timeout <seconds>]')
+  // The wait is on the tour's first page alone, by its id, whether or not the agent app says which
+  // conversation this is: what is done on the conversation's other pages is theirs to answer, and
+  // a first page that no conversation has yet, as one made before OpenCode loaded It's add-on, is
+  // given to this one by being waited on
+  const waiting: Args = { _: [], flags: { timeout: text(a, 'timeout') ?? '100', id: START_SLUG }, many: {} }
+  return wait(waiting, counted, async (c) => {
+    const picture = await keepPicture(c, pictureFolderFor(c))
+    return picture ? { picture } : {}
+  })
+}
+
 /**
  * The tour an agent gives of It. With nothing after it, the guide is printed for the agent to
  * follow. `show` publishes one of the tour's pages and brings it up, starting afresh each time,
@@ -1087,13 +1295,17 @@ async function tourWhenAsked(a: Args) {
  * not been: the agent that gives the tour keeps no count of its own. When all have been seen,
  * what comes next is the ending.
  */
-async function tour(a: Args) {
-  const USAGE = 'tour [--wait] [show <name> | show next | clear]'
+async function tour(a: Args, counted: (code?: string) => void) {
+  const USAGE = "tour [--wait] [show <name> | show next | answer <action-id> [- | '<json>'] | next | clear]"
   const what = a._[0]
   if (a.flags.wait === true && what === undefined) return tourWhenAsked(a)
   if (what === undefined) return written(process.stdout, GUIDE)
+  if (what === 'answer' || what === 'next') return tourAnswer(a, counted)
   if (what === 'clear') {
     const cleared = await call<{ requested: { slug: string; job: string }[]; kept: string[]; seen: number }>('mutation', api.tour.clear, {})
+    // And the pictures the tour wrote for the agent go with its pages, where each is still what
+    // It wrote. Anything else named as the tour names them is the person's, and is left
+    const pictures = await dropPictures(pictureFolders())
     if (cleared.requested.length) usage.record('tour.ended', { seen: String(Math.min(cleared.seen, 5)) as '0' | '1' | '2' | '3' | '4' | '5' })
     const results = await Promise.all(cleared.requested.map(({ slug, job }) => deletionStatus(slug, job)))
     const pending = results.filter((r) => r.state !== 'completed')
@@ -1104,6 +1316,27 @@ async function tour(a: Args) {
         ? {
             kept: cleared.kept,
             hint: 'These pages have tour ids but no tour ownership mark, so they were preserved. Older tour pages are preserved too. Ask the person before deleting any of them with it delete.',
+          }
+        : {}),
+      ...(pictures.removed ? { picturesRemoved: pictures.removed } : {}),
+      ...(pictures.left.length || pictures.unread
+        ? {
+            picturesLeft: pictures.left,
+            picturesHint: pictures.unread
+              ? `It's record of the pictures the tour wrote (${picturesFile()}) could not be read, so no picture was removed. These files are named as the tour names its pictures, and are left where they are. Ask the person before deleting any of them.`
+              : 'These files are named as the tour names its pictures, and It did not write them as they are now, so they are left where they are. Ask the person before deleting any of them.',
+          }
+        : {}),
+      ...(pictures.stuck
+        ? {
+            picturesStuck: pictures.stuck,
+            picturesStuckHint:
+              'These pictures It wrote could not be removed, as on Windows while another program has the file open. They are still noted, and `it tour clear` run again removes them once nothing has them open.',
+          }
+        : {}),
+      ...(pictures.unchanged
+        ? {
+            picturesUnchanged: `It could not change its record of the pictures the tour wrote (${picturesFile()}) just now, so some of them may be left. Run \`it tour clear\` again in a moment to remove them.`,
           }
         : {}),
     })
@@ -1118,10 +1351,16 @@ async function tour(a: Args) {
     if (eq < 1) throw new Problem('--param is written name=value.', 'invalid')
     given[param.slice(0, eq)] = loose(param.slice(eq + 1))
   }
-  // The agent's plate on the page carries the name of the agent app that is giving the tour, where that is known
   aimedAt(a)
   await canAimById(a, TAKES.showById)
   await canAimEverywhere(a, TAKES.showEverywhere)
+  // The first page is shown as one that cannot be heard yet where the conversation showing it
+  // has not loaded It's add-on and can: the page then tells the person the line to type, and
+  // the agent is told to end its turn. Not where the agent said which it is to be
+  const facts = name === TOUR_START && given.asleep === undefined ? await factsHere(`${TOUR_PREFIX}${name}`, true) : undefined
+  const asleep = reloadsHere(facts)
+  if (asleep) given.asleep = true
+  // The page names the agent app that is giving the tour, where that is known
   const by = sessionAsked()?.session.harness
   const made = tourPage(name, given, text(a, 'agent') ?? (by && Object.hasOwn(KNOWN, by) ? KNOWN[by as Harness].label : undefined))
   // The page is this conversation's from now on, whoever showed it last. An agent app that does
@@ -1140,7 +1379,7 @@ async function tour(a: Args) {
   // Counted as a page of the tour that was shown, by its name, which is It's own
   usage.record('tour.shown', { page: name as usage.TourPage, agent: usage.agentOf(by) })
   a.flags.open = true
-  await published(done, a, false, true)
+  await published(done, a, false, true, false, asleep ? { arrives: { byItself: false, next: asleepNext(facts?.claude) }, beside: { asleep: true } } : undefined)
 }
 
 async function update(a: Args) {
@@ -1289,15 +1528,15 @@ async function notRunning(found: Answers): Promise<Problem> {
     return new Problem(
       `It is not running on this machine: another program answers at port ${port}, where It’s site would be.`,
       'offline',
-      `Stop whatever is using that port, or choose another first port for It by setting IT_PORT. ${NOT_RUNNING}`,
+      `Stop whatever is using that port, or choose another first port for It by setting IT_PORT. ${notRunningHint()}`,
     )
   return port !== undefined && (await healthy(backendAt(port).site))
     ? new Problem(
         'It is not running on this machine: only its backend program is, as it is while `it setup` is at work.',
         'offline',
-        `If no setup is at work here, one was ended before it had stopped that program, and running \`it setup\` again stops it. ${NOT_RUNNING}`,
+        `If no setup is at work here, one was ended before it had stopped that program, and running \`it setup\` again stops it. ${notRunningHint()}`,
       )
-    : new Problem('It is not running on this machine.', 'offline', NOT_RUNNING)
+    : new Problem('It is not running on this machine.', 'offline', notRunningHint())
 }
 /** What is said on a machine that joined an It when that It does not answer where the machine asks it. */
 const notAnswering = (found: Answers): string => {
@@ -1333,12 +1572,26 @@ async function pathLine(): Promise<string | undefined> {
   const bin = inHome('bin')
   const same = (dir: string) =>
     process.platform === 'win32' ? path.resolve(dir).toLowerCase() === path.resolve(bin).toLowerCase() : path.resolve(dir) === path.resolve(bin)
-  if ((process.env.PATH ?? '').split(path.delimiter).some((dir) => dir !== '' && same(dir))) return undefined
+  // A shell It does not know: which file it reads when it starts, and how a PATH is written there
+  const unknown = process.platform !== 'win32' && shellKind() === 'unknown'
+  // The install script puts the folder on the PATH of the setup it starts, and says in
+  // IT_INSTALL_ON_PATH whether the terminal it was run in had it. Where that terminal had not,
+  // and the shell is one It does not know, the script could put it on the PATH of no new
+  // terminal either, and the PATH this program was started with says nothing of one.
+  const lent = unknown && process.env.IT_INSTALL_ON_PATH === '0'
+  if (!lent && (process.env.PATH ?? '').split(path.delimiter).some((dir) => dir !== '' && same(dir))) return undefined
   // Put there by the install script for every terminal opened from now on, it is only not on
   // the PATH this program was started with, as when an agent installs It and sets it up in
   // one conversation. Nothing is left for the person to do, and nothing is said.
   if (await onPathLater(bin)) return undefined
   if (process.platform === 'win32') return `Run this in PowerShell, then open a new terminal:\n\n  ${windowsPathCommand(bin)}`
+  // No line is offered for a shell It does not know: the one It has is written as sh reads it,
+  // and csh, nushell, elvish and xonsh each write a PATH in words of their own
+  if (unknown) {
+    const name = shellName()
+    const shell = /^[\w.+-]+$/.test(name) ? `your shell, ${name},` : 'your shell'
+    return `Add this folder to the PATH in the file ${shell} reads when it starts, then open a new terminal:\n\n  ${bin}`
+  }
   return `Add this line to the file your shell reads when it starts, then open a new terminal:\n\n  export PATH='${bin.replace(/'/g, `'\\''`)}':"$PATH"`
 }
 
@@ -1355,11 +1608,14 @@ async function pathLine(): Promise<string | undefined> {
  * after the same ports as the person's own. The same where the backend is named by IT_URL and
  * this machine is not one of its machines.
  *
- * Which apps to connect is the person's to say: with `--all`, with `--only`, or by answering
- * for each at a terminal, which `--yes` answers for them. Where there is no terminal to ask
- * at and none of those was given, nothing is connected that was not already: what the person
- * chose before stays chosen, what is connected stays connected, and the command that connects
- * the rest is said.
+ * Which apps to connect is the person's to say: with `--all`, with `--only` and `--without`,
+ * or by answering for each at a terminal, which `--yes` answers for them. `--only` connects the
+ * apps it names and `--without` disconnects them, and both leave every other app as it stands:
+ * one connected or chosen before stays so, and one that was not stays not. A second agent app
+ * that follows the install guide names itself alone, and would otherwise take It out of the
+ * first. Where there is no terminal to ask at and none of those was given, nothing is connected
+ * that was not already: what the person chose before stays chosen, what is connected stays
+ * connected, and the command that connects the rest is said.
  *
  * `joined` says that this machine joined an It a moment ago, with `it login`, which goes on
  * here. That is a first run on this machine whatever is to be connected: with `--none` too the
@@ -1375,7 +1631,7 @@ async function pathLine(): Promise<string | undefined> {
 /** PowerShell, given one thing to run, exactly as it is written. What it printed, or nothing where it could not be run or ended as a failure. */
 function inPowerShell(script: string): string | undefined {
   try {
-    const ran = spawnSync(
+    const ran = runSync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(`${service.PS_QUIET}\n${script}`, 'utf16le').toString('base64')],
       {
@@ -1582,9 +1838,15 @@ function profileLine(bin: string, fish: boolean): string {
   return fish ? fishLine : posix
 }
 
-/** The files a shell reads when it starts, each with the line the install script writes into it to put a folder on the PATH. */
+/**
+ * The files a shell reads when it starts, each with the line the install script writes into it
+ * to put a folder on the PATH. With `active` they are the files the person's own shell reads,
+ * which is none for a shell It does not know: `.profile` is read by sh and the shells like it,
+ * and a line there says nothing of a terminal whose shell is csh or nushell. Without it they
+ * are every file the script may have written to, whatever the shell is now.
+ */
 async function profileLines(bin: string, active = false, unresolved: () => void = () => {}): Promise<Map<string, string>> {
-  const shell = path.basename(process.env.SHELL || 'sh')
+  const shell = shellKind()
   const zdot = shell === 'zsh' ? await zshDirectory() : undefined
   if (shell === 'zsh' && !zdot) unresolved()
   const home = os.homedir()
@@ -1597,9 +1859,9 @@ async function profileLines(bin: string, active = false, unresolved: () => void 
       ? zshFiles
       : shell === 'bash'
         ? ['.bashrc', login].map((name) => path.join(home, name))
-        : shell === 'fish'
-          ? []
-          : [path.join(home, '.profile')]
+        : shell === 'profile'
+          ? [path.join(home, '.profile')]
+          : []
     : [...zshFiles, ...['.bashrc', '.bash_profile', '.bash_login', '.profile'].map((name) => path.join(home, name))]
   const files = new Map(posixFiles.map((file) => [file, profileLine(bin, false)]))
   if (!active || shell === 'fish')
@@ -1809,12 +2071,11 @@ async function refreshing(a: Args) {
 
 async function setup(a: Args, joined = false) {
   if (a.flags.refresh) {
-    if (a.flags.all || a.flags.none || a.flags.yes || text(a, 'only') !== undefined || text(a, 'name') !== undefined)
+    if (a.flags.all || a.flags.none || a.flags.yes || text(a, 'only') !== undefined || text(a, 'without') !== undefined || text(a, 'name') !== undefined)
       throw new Problem('`it setup --refresh` brings the add-ons up to date and does nothing else, so it takes no other switch.', 'invalid')
     return refreshing(a)
   }
-  const only = text(a, 'only')
-  if (only !== undefined && !a.flags.none) appsNamed(only)
+  appsAsked(a)
   // Take the folder's setup lock first where one is needed, so concurrent setups keep their
   // usual waiting message and allowance. Every path checks the program before its writes.
   const current = <T>(run: () => Promise<T>) =>
@@ -1943,6 +2204,7 @@ const led = (a: Args): boolean => forPerson(a) && flow.live() && !elsewhere() &&
  * command would stay as it was with nobody at it.
  */
 function answerTo(rl: readline.Interface, question: string): Promise<string> {
+  flow.hearing()
   return new Promise((resolve, reject) => {
     let done = false
     const closed = () => {
@@ -2016,7 +2278,8 @@ async function settingUpLed(a: Args, begunAlready = false) {
   const kept: string[] = []
   const quiet = (line: string) => void kept.push(line)
   // The name is said once: by the install script where that ran, by the question of where It is where that was asked, and else here
-  if (!process.env.IT_INSTALL_FLOW && !(begunAlready && !a.flags.all && text(a, 'only') === undefined && !a.flags.yes)) flow.banner('setup')
+  if (!process.env.IT_INSTALL_FLOW && !(begunAlready && !a.flags.all && text(a, 'only') === undefined && text(a, 'without') === undefined && !a.flags.yes))
+    flow.banner('setup')
   const found = await setupApps(a, true)
   await noneAbandoned()
   const inBackground = !a.flags['no-service']
@@ -2062,8 +2325,8 @@ async function settingUpLed(a: Args, begunAlready = false) {
     // ---------- the agent apps
     const usable = found.filter((h) => supported(h.id) && h.addon !== 'too_old')
     let wanted: Harness[]
-    const only = text(a, 'only')
-    if (only !== undefined) wanted = appsNamed(only)
+    const choice = await namedChoice(a, found, quiet)
+    if (choice) wanted = choice.wanted
     else if (a.flags.all || a.flags.yes) wanted = usable.map((h) => h.id)
     // Nothing is asked where there is nothing to choose: no app was found, or none that It can connect
     else if (!usable.length) wanted = []
@@ -2086,7 +2349,9 @@ async function settingUpLed(a: Args, begunAlready = false) {
     // Asked only where an app is chosen: with none, reopening comes on for none
     const wokenBefore = wanted.length ? await wokenNow() : null
     let woken = await chosen(wanted).catch(() => null)
-    const outcomes = await reconcile(wanted, quiet)
+    // A person is leading this setup, so an app they chose that has It's add-on turned off is turned on again: that is them asking.
+    // With `--only` or `--without`, only the apps named are asked for, and one they leave as it is stays turned off
+    const outcomes = await reconcile(wanted, quiet, false, choice?.named ?? wanted)
     woken ??= await chosen(wanted)
     const after = await detectAll()
     await call('mutation', api.machines.inventory, { harnesses: after })
@@ -2101,8 +2366,10 @@ async function settingUpLed(a: Args, begunAlready = false) {
       const why = h.detail ?? said
       left.push(`${KNOWN[h.id].label} could not be connected${why ? `: ${why.replace(/\.$/, '')}.` : '.'}`)
     }
-    // An app that `--only` took out, said as what it means for the person
-    const gone = only !== undefined ? disconnectedSaid(found, after, wanted) : null
+    // What `--only` and `--without` left as it was, and an app that `--without` took out, said as what it means for the person
+    const stayed = choice && kept.find((line) => line.includes('leave as it is every app they do not name'))
+    if (stayed) left.push(stayed)
+    const gone = choice ? disconnectedSaid(found, after, wanted) : null
     if (gone) left.push(gone)
     // What decides whether Codex's first page appears at all is said by itself, and first
     const shut = codexShut(after)
@@ -2223,11 +2490,12 @@ async function settingUpLed(a: Args, begunAlready = false) {
       for (const said of left) for (const [i, row] of said.split('\n').entries()) flow.line(`${i === 0 ? flow.yellow('!') : ' '} ${row}`)
       flow.line()
     }
-    // The terminal the install script ran in has no `it` on its PATH yet, so a command given
-    // there is given with its whole path: typed as `it`, it would not be found
+    // A terminal the install script ran in that has no `it` on its PATH yet is given a command
+    // with its whole path: typed as `it`, it would not be found. One whose PATH the script gave
+    // the folder to, as the Windows script does for the PowerShell it was piped into, finds `it`
     // In PowerShell a program named by its path in quotation marks is run with `&` before it, and a quotation mark inside is written twice
     const byPath = process.platform === 'win32' ? `& '${process.execPath.replace(/'/g, "''")}'` : `'${process.execPath.replace(/'/g, `'\\''`)}'`
-    const it = process.env.IT_INSTALL_FLOW ? byPath : 'it'
+    const it = process.env.IT_INSTALL_FLOW && process.env.IT_INSTALL_ON_PATH !== '1' ? byPath : 'it'
     if (!stays) {
       flow.line(`${flow.bold('It is set up, and it is not running.')} Nothing starts it by itself on this machine, so two things are yours to do:`)
       flow.line()
@@ -2246,8 +2514,9 @@ async function settingUpLed(a: Args, begunAlready = false) {
     } else flow.line(`${flow.bold('It is ready.')} No agent app is connected: \`it skill\` prints what to give any agent, and \`it setup\` connects one later.`)
     flow.line()
     // The terminal the install script ran in was open before `it` was on its PATH, and a person
-    // who types `it` there next is told that there is no such command
-    if (stays && process.env.IT_INSTALL_FLOW && process.env.IT_INSTALL_ON_PATH === '0') {
+    // who types `it` there next is told that there is no such command. One who was told above
+    // that the folder is theirs to add is promised no new terminal that has it.
+    if (stays && process.env.IT_INSTALL_FLOW && process.env.IT_INSTALL_ON_PATH === '0' && !add) {
       flow.line(flow.dim('To type `it` yourself, open a new terminal: this one was open before `it` was on your PATH.'))
       flow.line()
     }
@@ -2267,7 +2536,8 @@ async function settingUpLed(a: Args, begunAlready = false) {
  */
 async function joinedInstead(a: Args): Promise<boolean> {
   // Asked only where nothing is here yet, and of a person who has not already said what they want set up
-  if (existsSync(settingsFile()) || enrolledHere() || a.flags.all || text(a, 'only') !== undefined || a.flags.yes) return false
+  if (existsSync(settingsFile()) || enrolledHere() || a.flags.all || text(a, 'only') !== undefined || text(a, 'without') !== undefined || a.flags.yes)
+    return false
   if (!process.env.IT_INSTALL_FLOW) flow.banner('setup')
   const where = await flow.pick<'here' | 'join'>('Where is your It?', [
     { value: 'here', label: 'On this computer', hint: 'set it up here' },
@@ -2318,39 +2588,77 @@ async function joinedInstead(a: Args): Promise<boolean> {
 const listed = (names: readonly string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
 
 /**
- * The apps that an agent's `--only` leaves connected beside the ones it names: each that is
- * connected here, its hooks waiting on the person or not, and each that the person chose and
- * It has on record, as a setup with nobody to ask keeps them, whether or not it was found just
- * now: an app whose command failed this once, or is not on the agent's PATH, stays chosen, and
- * putting its add-on right is left to the connecting, as it is everywhere else. Where It cannot
- * be asked what was chosen, what is connected here is kept.
+ * The apps that `--only` and `--without` leave as they are, beside the ones they name: each that
+ * has It's add-on here, its hooks waiting on the person, turned off in the app or neither, and
+ * each that the person chose and It has on record, as a setup with nobody to ask keeps them,
+ * whether or not it was found just now: an app whose command failed this once, or is not on the
+ * PATH this runs with, stays chosen, and putting its add-on right, or bringing it up to date, is
+ * left to the connecting, as it is everywhere else: the background service would put it right by
+ * itself. It is asked first, so that nothing is changed where it cannot be: an app that was chosen
+ * and is too old or could not be looked at just now would otherwise be taken out.
  */
 async function keptConnected(found: readonly HarnessStatus[], named: readonly Harness[]): Promise<Harness[]> {
-  const chosen = (await call<{ wanted?: string[] } | null>('query', api.machines.me).catch(() => null))?.wanted ?? []
-  const connected = found.filter((h) => h.addon === 'connected' || h.addon === 'needs_approval').map((h) => h.id)
-  return [...new Set([...connected, ...chosen])].filter((id): id is Harness => (HARNESSES as readonly string[]).includes(id) && !named.includes(id as Harness))
+  const chosen = (await call<{ wanted?: string[] } | null>('query', api.machines.me))?.wanted ?? []
+  const here = found.filter((h) => h.addon === 'connected' || h.addon === 'needs_approval' || h.addon === 'disabled').map((h) => h.id)
+  return [...new Set([...here, ...chosen])].filter((id): id is Harness => (HARNESSES as readonly string[]).includes(id) && !named.includes(id as Harness))
 }
 
 /**
- * What a person is told of the apps that were connected before a setup with `--only` and are
- * seen now not to be, since it did not name them: that what they do on a page one of those apps'
- * conversations made no longer reaches it, and the command that connects them all again. An app
- * that could not be looked at afterwards is not said to be disconnected, since its add-on may
- * still be in it: what went wrong with it was said as it happened. Null where none was.
+ * What `--only` and `--without` choose: the apps `--only` names, every app that is connected or
+ * chosen already, and none that `--without` names. Undefined where neither was given. What it
+ * left as it was is said in a sentence, with how to disconnect it.
+ */
+async function namedChoice(
+  a: Args,
+  found: readonly HarnessStatus[],
+  say: (line: string) => void,
+): Promise<{ wanted: Harness[]; named: Harness[] } | undefined> {
+  const asked = appsAsked(a)
+  if (!asked) return undefined
+  const { named, without } = asked
+  const before = await keptConnected(found, named)
+  const kept = before.filter((id) => !without.includes(id))
+  // An app that `--without` names and that was neither connected nor chosen is said to be left so, and nothing is done to it
+  const absent = without.filter((id) => !before.includes(id))
+  if (absent.length)
+    say(
+      `${listed(absent.map((id) => KNOWN[id].label))} ${absent.length === 1 ? 'was' : 'were'} not connected, so \`--without\` left ${absent.length === 1 ? 'it as it was' : 'them as they were'}.`,
+    )
+  if (kept.length) {
+    // Said as connected only where it is: one turned off in the app, or chosen and not found just now, is said to stay as it was
+    const on = kept.filter((id) => found.some((h) => h.id === id && (h.addon === 'connected' || h.addon === 'needs_approval')))
+    const rest = kept.filter((id) => !on.includes(id))
+    const stays = (ids: readonly Harness[]) => `${listed(ids.map((id) => KNOWN[id].label))} ${ids.length === 1 ? 'stays' : 'stay'}`
+    const what = [
+      on.length ? `${stays(on)} connected` : undefined,
+      rest.length ? `${stays(rest)} as ${rest.length === 1 ? 'it was' : 'they were'}` : undefined,
+    ].filter(Boolean)
+    say(
+      `${what.join(', and ')}, since \`--only\` and \`--without\` leave as it is every app they do not name. \`${itForAgent()} setup --without ${kept.join(',')}\` disconnects ${kept.length === 1 ? 'it' : 'them'}.`,
+    )
+  }
+  return { wanted: [...named, ...kept], named }
+}
+
+/**
+ * What a person is told of the apps that were connected before a setup with `--without` and are
+ * seen now not to be: that what they do on a page one of those apps' conversations made no longer
+ * reaches it, and the command that connects them again. An app that could not be looked at
+ * afterwards is not said to be disconnected, since its add-on may still be in it: what went wrong
+ * with it was said as it happened. Null where none was.
  */
 function disconnectedSaid(found: readonly HarnessStatus[], after: readonly HarnessStatus[], wanted: readonly Harness[]): string | null {
-  const on = (h: HarnessStatus) => h.addon === 'connected' || h.addon === 'needs_approval'
+  const on = (h: HarnessStatus) => h.addon === 'connected' || h.addon === 'needs_approval' || h.addon === 'disabled'
   const gone = found.filter((h) => on(h) && !wanted.includes(h.id) && after.some((now) => now.id === h.id && now.addon === 'not_connected')).map((h) => h.id)
   if (!gone.length) return null
   const one = gone.length === 1
-  return `${listed(gone.map((id) => KNOWN[id].label))} ${one ? 'is' : 'are'} no longer connected, since \`--only\` did not name ${one ? 'it' : 'them'}: what you do on a page that one of ${one ? 'its' : 'their'} conversations made no longer reaches that conversation. \`${itForAgent()} setup --only ${[...wanted, ...gone].join(',')}\` connects ${one ? 'it' : 'them'} again.`
+  return `${listed(gone.map((id) => KNOWN[id].label))} ${one ? 'is' : 'are'} no longer connected: what you do on a page that one of ${one ? 'its' : 'their'} conversations made no longer reaches that conversation. \`${itForAgent()} setup --only ${gone.join(',')}\` connects ${one ? 'it' : 'them'} again.`
 }
 
 /**
  * The agent apps that `--only` names. A name It does not know is refused, and so is an app
  * whose add-on is held back and that nobody has asked for: in words, with nothing changed.
- * Carried on with, such a setup would connect nothing and take out every app that was not
- * named, the one asked for among them.
+ * Carried on with, such a setup would connect nothing of what it was asked to connect.
  */
 function appsNamed(only: string): Harness[] {
   const wanted = only
@@ -2364,13 +2672,42 @@ function appsNamed(only: string): Harness[] {
   return wanted
 }
 
+/**
+ * The agent apps that `--only` and `--without` name, looked at before anything is begun. An app
+ * named by `--without` may be one whose add-on is held back, since one installed before it was
+ * held back can still be taken out, but it must be one It knows. Naming an app in both, or
+ * giving `--without` with `--all` or `--none`, which choose every app or none, is refused.
+ * Undefined where neither was given, or where `--none` is, which chooses for itself.
+ */
+function appsAsked(a: Args): { named: Harness[]; without: Harness[] } | undefined {
+  const only = text(a, 'only')
+  const leave = text(a, 'without')
+  if (leave !== undefined && (a.flags.all || a.flags.none))
+    throw new Problem(
+      `--without cannot be given with --${a.flags.all ? 'all' : 'none'}.`,
+      'invalid',
+      '`it setup --without <app>` disconnects that app and leaves the others as they are.',
+    )
+  if (a.flags.none || (only === undefined && leave === undefined)) return undefined
+  const named = only === undefined ? [] : appsNamed(only)
+  const without = (leave ?? '')
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean) as Harness[]
+  if (leave !== undefined && !without.length) throw new Problem('--without names the agent apps to disconnect.', 'invalid', `It knows: ${HARNESSES.join(', ')}`)
+  const bad = without.filter((id) => !(HARNESSES as readonly string[]).includes(id))
+  if (bad.length) throw new Problem(`Not an agent app It knows: ${bad.join(', ')}`, 'invalid', `It knows: ${HARNESSES.join(', ')}`)
+  const both = named.filter((id) => without.includes(id))
+  if (both.length) throw new Problem(`${both.join(', ')} cannot be named by both --only and --without.`, 'invalid')
+  return { named, without }
+}
+
 /** The whole of a setup, once it is known that something is to be set up here: see `setup`. */
 async function settingUp(a: Args, joined: boolean) {
   // What `--only` names is looked at before anything is begun. A first run fetches the backend
   // program, makes this machine's settings and starts It, and one that was then refused for
   // what it was asked to connect would have done all of that and changed what it said it had not.
-  const only = text(a, 'only')
-  if (only !== undefined && !a.flags.none) appsNamed(only)
+  appsAsked(a)
   // Said already by the question of where It is, where that was asked
   const asked = !joined && led(a) && !existsSync(settingsFile()) && !enrolledHere()
   if (asked && (await joinedInstead(a))) return settingUp(a, true)
@@ -2406,26 +2743,13 @@ async function settingUp(a: Args, joined: boolean) {
       )
 
     let wanted: Harness[]
+    /** What `--only` and `--without` chose, where one was given and `--none` was not. */
+    const choice = await namedChoice(a, found, say)
     /** What is said of the apps that were found and left unconnected because nobody was there to be asked. */
     let unasked: string | undefined
     if (a.flags.none) wanted = []
-    else if (only !== undefined) {
-      wanted = appsNamed(only)
-      // Run by an agent, `--only` names the app the agent runs in, as the install guide has it,
-      // and leaves the apps that are connected already as they are: an agent installing It into
-      // a second app would otherwise take It out of the first, and the person would learn of it
-      // only from a page that no longer answers. Changing which apps are connected otherwise is
-      // the person's to do, in a terminal.
-      if (sessionAsked()) {
-        const kept = await keptConnected(found, wanted)
-        if (kept.length) {
-          wanted = [...wanted, ...kept]
-          say(
-            `${listed(kept.map((id) => KNOWN[id].label))} ${kept.length === 1 ? 'stays' : 'stay'} connected as well: run from an agent’s conversation, \`--only\` connects what it names and leaves connected what is connected already. \`${itForAgent()} setup\`, run in a terminal, changes which apps are connected.`,
-          )
-        }
-      }
-    } else if (a.flags.all || a.flags.yes) wanted = usable.map((h) => h.id)
+    else if (choice) wanted = choice.wanted
+    else if (a.flags.all || a.flags.yes) wanted = usable.map((h) => h.id)
     else if (!process.stdin.isTTY) {
       // Nobody is here to be asked. What the person chose before stays chosen, and what is
       // connected stays connected: It is asked first, so that nothing is changed where it cannot be
@@ -2455,7 +2779,12 @@ async function settingUp(a: Args, joined: boolean) {
     // Asked only where an app is chosen: with none, reopening comes on for none
     const wokenBefore = wanted.length ? await wokenNow() : null
     let woken = await chosen(wanted).catch(() => null)
-    const outcomes = await reconcile(wanted, say)
+    // An app the person chose that has It's add-on turned off is turned on again only where a
+    // person runs this at a terminal: never from an agent's conversation, nor where nobody is
+    // there to have asked, as when an upgrade runs setup by itself
+    const byPerson = sessionAsked() === undefined && process.stdin.isTTY === true
+    // and only the apps it names: one that `--only` or `--without` leaves as it is stays turned off
+    const outcomes = await reconcile(wanted, say, false, byPerson ? (choice?.named ?? wanted) : [])
     woken ??= await chosen(wanted)
     const after = await detectAll()
     // The site is told what was found, and no more than that. Whether this machine can hear a
@@ -2521,8 +2850,8 @@ async function settingUp(a: Args, joined: boolean) {
       if (h.addon === 'needs_approval') note(`${KNOWN[h.id].label}: ${h.detail}`, h.id)
       else if (h.addon === 'connected' && wanted.includes(h.id) && AFTER[h.id] && !before.has(h.id)) note(`${KNOWN[h.id].label}: ${AFTER[h.id]}`, h.id)
     }
-    // An app that `--only` took out, said as what it means for the person, and not only as the progress line that took it out
-    const gone = only !== undefined ? disconnectedSaid(found, after, wanted) : null
+    // An app that `--without` took out, said as what it means for the person, and not only as the progress line that took it out
+    const gone = choice ? disconnectedSaid(found, after, wanted) : null
     if (gone) note(gone)
     // The things left for the person to do, unless everything was just taken out again from
     // an It that was already here
@@ -2547,8 +2876,8 @@ async function settingUp(a: Args, joined: boolean) {
       )
     }
     // What is left to do in the conversation this ran in, where setup connected its app: in
-    // Claude Code that has not loaded the add-on, /reload-plugins; in Codex, starting it again;
-    // in a thread of T3 Code, what is so there. It takes the place of the app's own note, and
+    // Claude Code that has not loaded the add-on, /reload-plugins; in Pi that has not, /reload;
+    // in Codex, starting it again; in a thread of T3 Code, what is so there. It takes the place of the app's own note, and
     // with the other apps' notes is said last of all, to the agent, with the words it is to tell
     // the person, since the agent is the one that reads it and the person sees only what it says
     const here = await lineHere(
@@ -2588,7 +2917,7 @@ async function settingUp(a: Args, joined: boolean) {
 const TAKEN_MS = 20_000
 
 /** Whether the network is on in this machine's settings, and where another device then reaches It. Off, with no address, on a machine that only joined an It. */
-function networkNow(): { on: boolean; addresses: string[]; tailnet?: true; internet?: true; unable?: true } {
+function networkNow(): { on: boolean; addresses: string[]; tailnet?: true; internet?: true; unable?: true; funnel?: 'off' | 'public' | 'unknown' } {
   try {
     const config = elsewhere() ? null : readConfig()
     const on = config?.network ?? false
@@ -2618,14 +2947,23 @@ function networkNow(): { on: boolean; addresses: string[]; tailnet?: true; inter
  * listen on the network and could not answers this machine only, whatever its settings say,
  * and to say that the network is on would send the person to addresses that nothing answers at.
  */
-async function networkAsItStands(running: boolean): Promise<ReturnType<typeof networkNow>> {
+async function networkAsItStands(running: boolean, inspect = true): Promise<ReturnType<typeof networkNow>> {
   const asked = networkNow()
+  try {
+    const local = inspect && !elsewhere() ? readConfig() : null
+    if (local) {
+      const found = await inspectFunnel([local.port, contentPort(local.port)])
+      if (found === undefined || found.length) asked.funnel = found === undefined ? 'unknown' : 'public'
+    }
+  } catch {
+    // Settings that cannot be read leave nothing to inspect, and nothing is said of a Funnel that was not looked for
+  }
   if (!asked.on || !running || elsewhere()) return asked
   try {
     const config = readConfig()
     const stands = config ? await doorStands(config) : undefined
     // The address over https is Tailscale's to take, and stands whether or not the door could listen on the network
-    if (stands?.wanted && !stands.on) return { on: false, addresses: asked.addresses.filter((a) => a.startsWith('https:')), unable: true }
+    if (stands?.wanted && !stands.on) return { funnel: asked.funnel, on: false, addresses: asked.addresses.filter((a) => a.startsWith('https:')), unable: true }
   } catch {}
   return asked
 }
@@ -2791,6 +3129,8 @@ async function network(a: Args) {
     throw notSetUp()
   }
   const config = readConfig()!
+  const inspected = await inspectFunnel([config.port, contentPort(config.port)])
+  const funnel = inspected === undefined ? 'unknown' : inspected.length ? 'public' : 'off'
   const on = to === undefined ? config.network : to !== 'off'
   const tailnet = on && (to === undefined ? config.tailnet === true : to === 'tailscale')
   const internet = on && !tailnet && (to === undefined ? config.internet === true : to === 'internet')
@@ -2814,9 +3154,9 @@ async function network(a: Args) {
       if (stands?.wanted && !stands.on) {
         const could =
           'The network is turned on in It’s settings, and It could not listen on this machine’s network addresses, so it answers this machine only. Another program may have one of the ports It listens on. `it service logs` says what the service met.'
-        if (forPerson(a)) return tell([could])
-        say(could)
-        return out({ network: false, addresses: [] })
+        if (forPerson(a)) return tell([funnelSaid(funnel, could)])
+        say(funnelSaid(funnel, could))
+        return out({ network: false, ...(funnel === 'off' ? {} : { funnel }), addresses: [] })
       }
     }
     // Off, the door answers this machine alone. Kept to the tailnet, an earlier It did as this one does, and says so. On for the
@@ -2860,14 +3200,15 @@ async function network(a: Args) {
   const phone = on && !tailnet && !internet && addresses.length ? PHONE_SAID : undefined
   // To a person the sentence is what is printed, with the addresses under it. Anywhere else it is said beside the JSON
   const stale = earlier ? EARLIER : !internet && !confirmed ? UNCONFIRMED : undefined
-  if (forPerson(a)) return tell([said, ...addresses.map((address) => `  ${address}`), stale, toAll, phone, later])
-  say(addresses.length ? `${said} ${addresses.join(', ')}` : said)
+  if (forPerson(a)) return tell([funnelSaid(funnel, said), ...addresses.map((address) => `  ${address}`), stale, toAll, phone, later])
+  say(funnelSaid(funnel, addresses.length ? `${said} ${addresses.join(', ')}` : said))
   if (stale) say(stale)
   if (toAll) say(toAll)
   if (phone) say(phone)
   if (later) say(later)
   return out({
     network: on,
+    ...(funnel === 'off' ? {} : { funnel }),
     ...(tailnet ? { tailnet: true } : {}),
     ...(internet ? { internet: true } : {}),
     addresses,
@@ -2879,27 +3220,6 @@ async function network(a: Args) {
 
 // ---------- https on the tailnet ----------
 
-/** Tailscale's own command, as it is run here: what it printed, and whether it did what it was asked. */
-type Ran = { ok: boolean; out: string; err: string }
-const tailscaleRun = (args: string[]): Ran => {
-  const ran = spawnSync('tailscale', args, { encoding: 'utf8', timeout: 60_000, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
-  return { ok: ran.status === 0, out: ran.stdout ?? '', err: `${ran.stderr ?? ''}${ran.error ? ` ${ran.error.message}` : ''}`.trim() }
-}
-/** What is said where Tailscale could not be asked or would not do it, with its own words where it said any. */
-function tailscaleRefused(what: string, ran: Ran): Problem {
-  const said = ran.err || ran.out
-  const operator = /access denied|permission|operator/i.test(said)
-  const enable = /not enabled|https?:\/\/login\.tailscale\.com\S*/i.exec(said)
-  return new Problem(
-    `Tailscale on this machine would not ${what}.${said ? ` It said: ${said.split('\n').slice(0, 3).join(' ').trim()}` : ''}`,
-    'tailscale',
-    operator
-      ? 'Let your user run `tailscale serve` with `sudo tailscale set --operator=$USER`, and run this again.'
-      : enable
-        ? 'Turn on MagicDNS and HTTPS certificates for your tailnet in Tailscale’s admin console (DNS), as the address it gave says, and run this again.'
-        : 'Check that Tailscale is running and signed in here, and that your tailnet has MagicDNS and HTTPS certificates turned on.',
-  )
-}
 /** Asks It over https at its name on the tailnet, as another device would, which also has Tailscale fetch that name's certificate the first time. Whether it answered. */
 function answersOverHttps(address: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -2947,28 +3267,11 @@ async function httpsCommand(a: Args) {
         'no_name',
         'Turn on MagicDNS for your tailnet in Tailscale’s admin console, and run this again.',
       )
-    const status = tailscaleRun(['serve', 'status', '--json'])
-    if (!status.ok) throw tailscaleRefused('say what it serves', status)
-    let served: unknown = {}
-    try {
-      served = status.out.trim() ? JSON.parse(status.out) : {}
-    } catch {}
-    const taken = ports.filter(({ port, at }) => servedAs(served, name, at, port) === 'other').map(({ at }) => at)
-    if (taken.length)
-      throw new Problem(
-        `Tailscale on this machine already serves something else on port ${taken.join(' and ')}, which It would answer https at.`,
-        'port_taken',
-        `\`tailscale serve status\` says what. Take it away there, or run It on other ports with IT_PORT, and run this again.`,
-      )
-    for (const { port, at } of ports) {
-      if (servedAs(served, name, at, port) === 'its') continue
-      const ran = tailscaleRun(['serve', '--bg', `--https=${at}`, `http://127.0.0.1:${port}`])
-      if (!ran.ok) throw tailscaleRefused(`serve https on port ${at}`, ran)
-    }
+    await turnHttpsOn(name, ports, tailscaleRun())
     noteHttps(name)
   } else if (to === 'off') {
     const name = config.https ?? tailnetName()
-    const status = tailscaleRun(['serve', 'status', '--json'])
+    const status = tailscaleRun()(['serve', 'status', '--json'])
     let served: unknown = {}
     try {
       served = status.ok && status.out.trim() ? JSON.parse(status.out) : {}
@@ -2976,7 +3279,7 @@ async function httpsCommand(a: Args) {
     // Only what It set up is taken away: whatever else Tailscale serves here is another program's
     for (const { port, at } of ports) {
       if (!name || servedAs(served, name, at, port) !== 'its') continue
-      const ran = tailscaleRun(['serve', `--https=${at}`, 'off'])
+      const ran = tailscaleRun()(['serve', `--https=${at}`, 'off'])
       if (!ran.ok) throw tailscaleRefused(`stop serving https on port ${at}`, ran)
     }
     noteHttps(undefined)
@@ -3089,7 +3392,7 @@ async function status(a: Args) {
     enrolled,
     machine,
     site: siteAddress() ?? null,
-    network: await networkAsItStands(running && !blocked),
+    network: await networkAsItStands(running && !blocked, !blocked),
     ...(database ? { database } : {}),
     connector,
     background: service.status(),
@@ -3128,6 +3431,7 @@ async function status(a: Args) {
         : undefined,
     // Said as it is on this machine, unless It has just said otherwise, which the first line then says
     refused ? undefined : enrolled ? `This machine is enrolled${name ? ` as “${name}”` : ''}.` : running ? undefined : 'This machine is not enrolled.',
+    here ? funnelWarning(network.funnel) : undefined,
     !here
       ? undefined
       : network.unable
@@ -3361,10 +3665,12 @@ What the person did
   it ack <action-id> [--failed]
 
 This machine
-  it setup [--all | --only a,b | --none] [--name <name>] [--no-service]
+  it setup [--all | --only a,b | --without a,b | --none] [--name <name>] [--no-service]
                                  Set It up on this machine, keep it running in the
                                  background, and connect your agent apps. --yes connects
-                                 every app it would otherwise ask about.
+                                 every app it would otherwise ask about. --only connects
+                                 the apps named, and --without disconnects them; both
+                                 leave the other apps as they are.
   it site [--no-open]            Open It's site in a browser on this machine, and pair that browser.
                                  --no-open only prints the address.
   it network [on | off | tailscale | internet]
@@ -3405,6 +3711,14 @@ This machine
   it tour --wait [--timeout <seconds>]
                                  Wait until the person presses "Take the tour" on the site, and
                                  print the tour then. For an agent that has just installed It.
+  it tour answer <action-id> [- | '<json>']
+                                 Answer something done on the tour's first page, for the agent
+                                 that gives the tour: set the answer on the page and acknowledge
+                                 the action. Where what is done next does not arrive by itself,
+                                 wait for it and print it, unless told --no-wait. With -, the
+                                 answer is read from standard input. It may be in a file
+                                 instead, with --file <path>.
+  it tour next                   Wait for the next thing done on the tour's first page.
   it telemetry [on | off]        Say whether It reports usage counts, or turn that on or off.
                                  It reports them until it is turned off.
   it upgrade [--check]           Put the newest It in place of this one, and start it again where
@@ -3425,8 +3739,13 @@ few sentences. With --json, wherever a program reads what they print, and for an
 they print JSON.
 `
 
-async function main(argv: string[]): Promise<void> {
+async function main(given: string[]): Promise<void> {
+  // On Windows, JSON that Windows PowerShell 5.1 spoilt on its way in is read whole from the command line, before anything is done with it
+  const argv = await recoveredArgs(given)
   const [cmd, ...rest] = argv
+  // What is said where It is not running names the background service where this folder registered one,
+  // and `it serve` where nothing on the machine could keep It running
+  askRegisteredWith(() => service.installedHereOr('unknown'), service.reachable)
   // Run as a script, it is held to the Node it needs before anything else is done. The standalone program has its own runtime.
   if (!('Bun' in globalThis)) {
     const old = nodeTooOld(process.versions.node)
@@ -3527,16 +3846,12 @@ async function main(argv: string[]): Promise<void> {
       if (started === 'failed' || failedAddons.length) process.exitCode = 1
       // Counted: from which version to which, and whether It runs as the new one
       usage.record('upgrade.done', { from: usage.three(done.from), to: usage.three(done.to), by: 'command', result: started === 'failed' ? 'failed' : 'ok' })
-      // Where Claude Code has It's add-on here, its conversations that were open have not loaded the new one
+      // Where Claude Code has It's add-on here, what becomes of its conversations that were open is said
       const claude = claudeFolders().length > 0
       // And what whoever reads this is to do: start It again where it was started by hand and runs the old version still
       const byHand =
         started === 'by hand' && after.running ? 'It is still running as the old version: stop `it serve` where it is running, and start it again.' : undefined
-      const reload = claude
-        ? after.addonsLater
-          ? `Once it runs as the new version, ${RELOAD_OPEN.charAt(0).toLowerCase()}${RELOAD_OPEN.slice(1)}`
-          : RELOAD_OPEN
-        : undefined
+      const reload = claude ? RELOAD_OPEN : undefined
       const hint = [byHand, reload].filter(Boolean).join(' ')
       const result = {
         upgraded: true,
@@ -3547,8 +3862,9 @@ async function main(argv: string[]): Promise<void> {
         ...(after.addons ? { addons: after.addons } : {}),
         ...(after.addonsLater ? { addonsLater: true } : {}),
         ...(hint ? { hint } : {}),
-        // An agent that upgraded It from a Claude Code conversation is in one of those: it tells the person, word for word
-        ...(claude && sessionAsked()?.session.harness === 'claude-code' ? { tell: tellWordForWord(reloadLine(claudeRunning())) } : {}),
+        // An agent that upgraded It from a Claude Code conversation that never loaded the add-on tells the person, word for word.
+        // One that loaded it goes on with it, as every open conversation does, and has nothing to tell
+        ...(claude && sessionAsked()?.session.harness === 'claude-code' && claudeReloadLine() ? { tell: tellWordForWord(claudeReloadLine()!) } : {}),
       }
       if (!forPerson(a)) return out(result)
       return tell([
@@ -3580,12 +3896,7 @@ async function main(argv: string[]): Promise<void> {
       const now = await local<Held>('/runs')
       // Only the system's refusing this command the network altogether says that it is shut in: the connector's not answering does not
       if (!now && (await closedToNetwork())) throw shutIn()
-      if (!now)
-        throw new Problem(
-          'It is not running on this machine, so there is nothing to ask about what it reopened.',
-          'offline',
-          'Start it with `it serve` or `it setup`.',
-        )
+      if (!now) throw new Problem('It is not running on this machine, so there is nothing to ask about what it reopened.', 'offline', notRunningHint())
       if (sub === 'clear') {
         if (!now.unread && !now.held.length) return forPerson(a) ? tell(['Nothing is held back: there is nothing to clear.']) : out({ cleared: 0 })
         if (!a.flags.yes && !flow.live())
@@ -3613,7 +3924,9 @@ async function main(argv: string[]): Promise<void> {
             'See that the disk It’s folder is on is not full, then run this again.',
           )
         if (!forPerson(a)) return out({ cleared: done?.cleared ?? 0 })
-        return tell([`It reopens them again. Each is told, the next time, that a turn of its was cut off and to look before it does anything twice.`])
+        return tell([
+          `It reopens them again. Each is told, the next time, that a turn of its was cut off, that what the turn started may still be running, and to look before it does anything twice.`,
+        ])
       }
       if (!forPerson(a)) return out(now)
       return tell([
@@ -3662,7 +3975,7 @@ async function main(argv: string[]): Promise<void> {
       })
     }
     case 'tour':
-      return tour(a)
+      return tour(a, counted)
     case 'login': {
       /** What a folder is that has nothing to join, or has joined already. */
       const refused = () => {
@@ -4082,12 +4395,14 @@ async function main(argv: string[]): Promise<void> {
     }
     case 'action':
     case 'save': {
+      // Not said to another agent app known to have been started from inside a Codex conversation, which carries Codex's mark too
+      const askedInCodex = () => Boolean(process.env.CODEX_THREAD_ID) && codexMayAsk(sessionAsked())
       // One action in full, by the id an agent was given: for data too long to have been shown, or to check a repeat
       const id = need(a._[0], 'which action', 'action <action-id>')
       const c = await call<Listed & { delivery: string; route: string | null; outcome: string | null }>('query', api.delivery.get, { id }).catch((err) => {
         // Codex asks the person before every `it save`, and runs what they approve inside its
         // sandbox unless the agent asked for it outside: told so, the agent asks that way from then on
-        if (cmd === 'save' && process.env.CODEX_THREAD_ID && err instanceof Problem && err.code === 'blocked')
+        if (cmd === 'save' && askedInCodex() && err instanceof Problem && err.code === 'blocked')
           throw new Problem(err.message, err.code, `${CODEX_SAVE_ESCALATE} ${err.hint ?? ''}`.trim())
         throw err
       })
@@ -4108,7 +4423,7 @@ async function main(argv: string[]): Promise<void> {
       const all = { ...printed(c), delivery: c.delivery, route: c.route, outcome: c.outcome, text: describeClick(click, Number.MAX_SAFE_INTEGER) }
       // In Codex, how to save what it carried with one approval, said where there is something to save
       const carries = Boolean(c.files?.length) || firstFile(click.payload) !== undefined
-      if (cmd === 'action') return out(process.env.CODEX_THREAD_ID && carries ? { ...all, saveInCodex: CODEX_SAVE_ESCALATE } : all)
+      if (cmd === 'action') return out(carries && askedInCodex() ? { ...all, saveInCodex: CODEX_SAVE_ESCALATE } : all)
       const to = a._[1]!
       const number = text(a, 'number') === undefined ? 1 : Number(text(a, 'number'))
       if (c.files?.length) return out({ ...all, saved: await saveAttached(id, number, to) })
@@ -4163,6 +4478,7 @@ async function main(argv: string[]): Promise<void> {
 // a pipe, what was written is still on its way for a moment after it was written.
 const whileItRuns = setInterval(() => {}, 1000)
 const began = Date.now()
+const words = commandLine(process.argv.slice(2))
 /**
  * Counts that a command was run: which of It's commands, who ran it (a person at a terminal, an
  * agent app in a conversation, or a script), how it ended and how long it took, in bands. Never
@@ -4171,7 +4487,7 @@ const began = Date.now()
  */
 function counted(code?: string): void {
   try {
-    const cmd = process.argv[2]
+    const cmd = words[0]
     if (cmd === 'hook' || cmd === 'shell-env' || cmd === 'shell-profile' || cmd === 'serve' || takenOff) return
     const harness = sessionAsked()?.session.harness
     const by = harness
@@ -4184,13 +4500,13 @@ function counted(code?: string): void {
     usage.record('command.run', { command: usage.commandOf(cmd), by, result: usage.resultOf(code), took: usage.timeBand(Date.now() - began) })
   } catch {}
 }
-main(process.argv.slice(2)).then(
+main(words).then(
   () => {
     clearInterval(whileItRuns)
     // A command that did a part of what it was asked, said which part it did not, and set how it
     // ends has not ended well: it is counted by how it ends, and not by its having come back
     counted(process.exitCode ? (process.exitCode === 2 ? 'invalid' : 'error') : undefined)
-    if (!['wait', 'serve'].includes(process.argv[2] ?? '')) process.exitCode ??= 0
+    if (!['wait', 'serve'].includes(words[0] ?? '')) process.exitCode ??= 0
     return left()
   },
   (err) => {
@@ -4198,7 +4514,7 @@ main(process.argv.slice(2)).then(
     // A write into It's folder that the system refused is a sandbox's doing, and is said as that, never in the system's own words
     const p = err instanceof Problem ? err : writeRefused(err) ? readOnlyHere() : new Problem(String((err as Error)?.message ?? err))
     counted(p.code)
-    failure(p, outputArgs(process.argv.slice(3)))
+    failure(p, outputArgs(words.slice(1)))
     return end(p.code === 'invalid' ? 2 : 1)
   },
 )

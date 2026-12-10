@@ -3,6 +3,7 @@ import { type Args, text } from './args'
 import { local } from './connector'
 import { api, call, end, handed, live, Problem, sessionAsked, sessionNote, translate, written } from './lib'
 import { failure } from './output'
+import { claimUnclaimed } from './unclaimed'
 import * as usage from './usage'
 
 const say = (line: string): void => written(process.stderr, `${line}\n`)
@@ -76,7 +77,9 @@ const emit = async (value: unknown) => {
  * Blocks until the person acts, then prints what they did. While this runs, the connector on
  * this machine leaves matching clicks alone: an agent that is waiting gets the click here.
  */
-export async function wait(a: Args, counted: (code?: string) => void) {
+export async function wait(a: Args, counted: (code?: string) => void, also?: (c: Listed) => Promise<Record<string, unknown>>) {
+  /** An action as it is printed, with whatever the command that waits says of it beside: the tour says where it kept the action's picture. */
+  const told = async (c: Listed) => ({ ...printed(c), ...(also ? await also(c).catch(() => ({})) : {}) })
   const slug = text(a, 'id')
   const follow = a.flags.follow === true
   const seconds = text(a, 'timeout') === undefined ? 0 : Number(text(a, 'timeout'))
@@ -86,6 +89,9 @@ export async function wait(a: Args, counted: (code?: string) => void) {
   // waiting would include other conversations' clicks, which are theirs to hear.
   const asked = sessionAsked()
   const me = asked?.session
+  // A page this conversation made before OpenCode had loaded It's add-on named no conversation,
+  // and is this conversation's from the first time it waits on it by its id
+  await claimUnclaimed(slug, me)
   if (!slug && !me) throw new Problem('Say which page to wait on.', 'invalid', 'it wait --id <id>')
   // Whose pages are waited on was a choice among the apps that had marked this command. It is said apart from what is printed, which is the person's actions only.
   const unsure = slug ? undefined : sessionNote(asked, 'This waits for actions on the pages of', 'name the page with --id.')
@@ -228,7 +234,7 @@ export async function wait(a: Args, counted: (code?: string) => void) {
         take(c.id)
         continue
       }
-      await emit(printed(c))
+      await emit(await told(c))
       take(c.id)
       printedIds.add(c.id)
       if (printedIds.size > 5000) printedIds.delete(printedIds.values().next().value!)
@@ -271,7 +277,7 @@ export async function wait(a: Args, counted: (code?: string) => void) {
             continue
           }
           // Out of this process first, and only then reported as handed over
-          await emit(printed(c))
+          await emit(await told(c))
           came = 'printed'
           printedIds.add(c.id)
           if (printedIds.size > 5000) printedIds.delete(printedIds.values().next().value!)

@@ -35,11 +35,13 @@ import { keepToOwner, keepToOwnerAsync } from './owner'
 import { keepOriginal, putAbsent, removeOriginal, restoreAbsent } from './preserve'
 import { added, shellEnv } from './shell-env'
 
-export const VERSION = '0.1.39'
+export const VERSION = '0.1.45'
 export const api: any = anyApi
 
 /** A failure the person or agent can act on. `hint` says what to do next. */
 export class Problem extends Error {
+  /** Set by `translate` on a refusal the backend says is of what was asked, with nothing under way or made by it. */
+  settled?: boolean
   constructor(
     message: string,
     readonly code = 'error',
@@ -123,9 +125,15 @@ export function windowsPathCommand(folder: string): string {
  * What takes a folder off the PATH Windows keeps for this account, for PowerShell to run. Every
  * entry that is that folder, as Windows would read the entry, goes, and the rest is written
  * back as it was kept, in its order, with a name such as %USERPROFILE% left as a name and the
- * value left the kind it was. Nothing is written where the folder is not there. It says `off`
- * where it took the folder off and `absent` where it was not on it, and running programs are
- * told as `windowsPathCommand` tells them.
+ * value left the kind it was. Where the folder is not there, and no removal was begun (below),
+ * nothing is written. It says `off` where it took the folder off and `absent` where it was not
+ * on it, and running programs are told as `windowsPathCommand` tells them. So that where this was ended partway, running it
+ * again finishes what it began, a mark is put beside the PATH before it is written, without a
+ * word to anyone, and taken away the same way only once running programs have been told. A
+ * mark still there is taken for a removal that was begun: running programs are told, and that
+ * says `off`. Running programs are told once more after the mark is gone, so that they let go
+ * of it too; where this is ended just before that, the PATH they have is already the new one,
+ * and they keep the mark among their variables until they are next told of a change.
  */
 export function windowsPathRemoval(folder: string): string {
   const dir = psQuote(folder.replace(/[\\/]+$/, ''))
@@ -134,7 +142,8 @@ export function windowsPathRemoval(folder: string): string {
     "if (-not $k) { 'absent'; exit 0 }",
     "$all = @(([string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')) -split ';')",
     `$keep = @($all | Where-Object { -not ($_ -and [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\\') -eq ${dir}) })`,
-    "if ($keep.Count -eq $all.Count) { 'absent' } else { $k.SetValue('Path', ($keep -join ';'), $k.GetValueKind('Path')); [Environment]::SetEnvironmentVariable('IT_PATH_CHANGED', '1', 'User'); [Environment]::SetEnvironmentVariable('IT_PATH_CHANGED', [NullString]::Value, 'User'); 'off' }",
+    "$begun = $null -ne [Environment]::GetEnvironmentVariable('IT_PATH_CHANGED', 'User')",
+    "if ($keep.Count -eq $all.Count -and -not $begun) { 'absent' } else { $k.SetValue('IT_PATH_CHANGED', '1'); if ($keep.Count -ne $all.Count) { $k.SetValue('Path', ($keep -join ';'), $k.GetValueKind('Path')) }; [Environment]::SetEnvironmentVariable('IT_PATH_CHANGED', '1', 'User'); $k.DeleteValue('IT_PATH_CHANGED', $false); [Environment]::SetEnvironmentVariable('IT_PATH_CHANGED', [NullString]::Value, 'User'); 'off' }",
     '$k.Close()',
   ].join('; ')
 }
@@ -553,8 +562,39 @@ export function backend(): Backend {
   if (joined) return { api: joined, site: joined }
   throw notSetUp()
 }
-/** What to do about It not running on the machine it runs on. */
-export const NOT_RUNNING = 'Start it with `it serve`, or run `it setup` to keep it running in the background.'
+/**
+ * Whether `it setup` registered a background service for this folder, as `service` tells it.
+ * That module reads this one, so it is told here by `main` rather than read from here, and is
+ * not known where nothing has told it.
+ */
+let registeredHere: () => boolean | 'unknown' = () => 'unknown'
+/** Whether anything on this machine could keep It running by itself, as `service` tells it, told here in the same way. */
+let keptHere: () => boolean = () => true
+export const askRegisteredWith = (ask: () => boolean | 'unknown', keeps?: () => boolean) => {
+  registeredHere = ask
+  if (keeps) keptHere = keeps
+}
+/** What `it serve` is, said beside every way to start It: an agent told to start It with it ran it in its own session. */
+const SERVE_IS = '`it serve` runs It only until the terminal it was started in closes, so an agent should not run it in its own session.'
+/**
+ * What to do about It not running on the machine it runs on: start again the background service
+ * that `it setup` registered, where it registered one, and run `it setup` where it did not.
+ * Either keeps It running. An agent once told "Start it with `it serve`" ran that in its own
+ * session, which never returns, and It then lived only as long as the session, with the
+ * registered service left stopped.
+ */
+export function notRunningHint(registered: boolean | 'unknown' = registeredHere(), kept: () => boolean = keptHere): string {
+  // Where nothing could keep It running by itself, as in a container, setup has said so already,
+  // and sending the person back to it, or to `it service install`, which refuses there, leads
+  // round in a circle. A service's definition can be on the disk there all the same, as in a
+  // home that a container shares with the machine it runs on
+  if (registered !== 'unknown' && !kept())
+    return `Nothing can keep It running in the background on this machine, which has no systemd for your account that can be reached from here, as in a container. Run \`it serve\` in a terminal of your own and leave that terminal open, or under a supervisor of your own. ${SERVE_IS}`
+  if (registered === true)
+    return `It's background service is registered on this machine and is not running: \`it service install\` starts it again and keeps it running. ${SERVE_IS}`
+  if (registered === false) return `Run \`it setup\`, which starts It and keeps it running in the background. ${SERVE_IS}`
+  return `Where \`it setup\` registered It's background service on this machine, \`it service install\` starts it again; where it did not, run \`it setup\`. Either keeps It running in the background. ${SERVE_IS}`
+}
 /**
  * What is said when nothing answered at all. On the machine It runs on, that is It not running,
  * and the person is told how to start it: where its backend listens is nothing they can act on.
@@ -563,7 +603,7 @@ export const NOT_RUNNING = 'Start it with `it serve`, or run `it setup` to keep 
  */
 export const unreachable = (where: string) =>
   !process.env.IT_URL && basePort() !== undefined
-    ? new Problem('It is not running on this machine.', 'offline', NOT_RUNNING)
+    ? new Problem('It is not running on this machine.', 'offline', notRunningHint())
     : new Problem(
         `It could not reach the It at ${where}.`,
         'offline',
@@ -1584,13 +1624,16 @@ export async function translate(err: unknown): Promise<never> {
       anothers?: boolean
       notSent?: string
       sharedName?: boolean
+      settled?: boolean
     }
     // A display that was named and takes nothing now is refused with why, which is the code: `not_paired`, `agents_off` or `nowhere`
     const why = typeof data.notSent === 'string' && /^[a-z_]{1,20}$/.test(data.notSent) ? data.notSent : undefined
-    throw new Problem(
+    const refused = new Problem(
       data.message ?? 'Refused.',
       data.noSuchDisplay ? 'no_such_display' : data.anothers ? 'anothers' : data.sharedName ? 'shared_name' : (why ?? data.code ?? 'error'),
     )
+    if (data.settled === true) refused.settled = true
+    throw refused
   }
   const text = String((err as Error)?.message ?? err)
   if (clashed(err)) throw new Problem('It is busy just now. Try again in a moment.', 'unavailable')
@@ -1749,8 +1792,36 @@ export function proxiedForClaude(env: NodeJS.ProcessEnv): boolean {
 export function harnessEnv(): NodeJS.ProcessEnv {
   const keep = new Set<string>(PROFILE_VARS)
   const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => keep.has(k) || !/^(CLAUDE|CODEX_|IT_SESSION$|IT_HARNESS$)/.test(k)))
-  // And what the person's shell has that this program was not started with, where it was asked
-  return { ...own, ...fromShell }
+  // And what the person's shell has that this program was not started with, where it was asked.
+  // An app this program starts, as a conversation It reopens, runs `it` by its name alone.
+  return itFirst({ ...own, ...fromShell })
+}
+
+/**
+ * The same environment with It's own folder of programs first on its PATH, once. That folder
+ * holds the installed program, or the launcher that setup writes for the program that set It
+ * up, so the `it` an app started with this environment finds by name is the It that started
+ * it. Nothing else is changed: the PATH keeps the name it is spelled with (Windows spells it
+ * `Path`, and keeps both where both are given), and every other folder stays where it was.
+ * Where this program was started from a shell that was opened before It was installed, as when
+ * an agent installs It and sets it up in one conversation, that shell's PATH does not have the
+ * folder, and neither does anything this program then starts unless it is put there here.
+ */
+export function itFirst(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, bin: string = inHome('bin')): NodeJS.ProcessEnv {
+  const windows = platform === 'win32'
+  const sep = windows ? ';' : ':'
+  // One folder however its PATH spells it: with a separator after it, and on Windows with
+  // either slash and in any capitals
+  const plain = (dir: string) => (windows ? dir.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase() : dir.replace(/\/+$/, ''))
+  const ours = plain(bin)
+  const names = Object.keys(env).filter((k) => (windows ? k.toUpperCase() === 'PATH' : k === 'PATH'))
+  const out = { ...env }
+  for (const name of names.length ? names : ['PATH']) {
+    const now = out[name] ?? ''
+    // An empty PATH gains no empty folder after It's, which a shell reads as wherever it stands
+    out[name] = now === '' ? bin : [bin, ...now.split(sep).filter((dir) => dir === '' || plain(dir) !== ours)].join(sep)
+  }
+  return out
 }
 
 /** What the person's shell adds for the apps this program runs (see `shell-env`). Nothing until it has been asked. */
@@ -1769,7 +1840,7 @@ export function askShell(said?: (line: string) => void): void {
   if (/^(0|off|false|no)$/i.test((process.env.IT_SHELL_ENV ?? '').trim())) return
   shellIsAsked = true
   void shellLearned().then(() => {
-    const n = Object.keys(fromShell).filter((k) => k !== 'PATH').length
+    const n = Object.keys(fromShell).length
     said?.(
       shellAskedAt && n
         ? `agent apps that It reopens are given ${n} setting${n === 1 ? '' : 's'} of your shell that the background service was started without`
@@ -1892,6 +1963,16 @@ export function sessionAsked(
   if (!nearest) return as(pair?.harness ?? marked.keys().next().value!, false)
   if (pair && pair.harness !== 'claude-code' && !apps.includes(pair.harness)) return as(pair.harness, false)
   return as(nearest, true)
+}
+
+/**
+ * Whether Codex may be the agent app that ran this command: the app whose conversation it was
+ * taken to be in, or one whose mark was on it too where which app ran it could not be told.
+ * What is said to an agent in Codex alone is withheld only where another app is known to have
+ * run the command, as one started from inside a Codex conversation, which carries Codex's mark.
+ */
+export function codexMayAsk(asked: Asking | undefined): boolean {
+  return asked !== undefined && (asked.session.harness === 'codex' || asked.unsettled.includes('codex'))
 }
 
 /**

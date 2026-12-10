@@ -2,7 +2,7 @@
 // conversation on without a window, how that command is run and stopped, and how often a
 // conversation may be reopened. None of it is done for an app the person has not switched
 // Auto-wake on for, which is the connector's to see to.
-import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -20,7 +20,8 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { WAKE_BACK_MS, WAKES } from '@it/protocol'
+import { CODEX_MIN_VERSION, CONVERSATIONS_OWN, newer, WAKE_BACK_MS, WAKE_MODES, WAKES, wakeModeBelow, wakeModeOf, wakeModeRank } from '@it/protocol'
+import { printed, runSync } from './child'
 import { harnessEnv } from './lib'
 
 /** Why a reopened conversation ended, where a person stopped it. It is not a failure, and nothing is tried again for it. */
@@ -50,12 +51,34 @@ export const PROGRAM: Record<string, string> = { 'claude-code': 'claude', codex:
  * refused, which is to say so where the person will see it. A woken conversation that is
  * refused a command and says so only in its own reply has told nobody.
  *
+ * It says that It started the app, and not the person's terminal: a reopened Claude Code whose
+ * project had an activated virtual environment in that terminal ran `python`, found none, and
+ * said so on the page without trying the project's own.
+ *
  * It must not read as a rule that only `it` may run. An earlier wording did, to a real agent:
  * "a command you are not already allowed to run is refused. Run `it` … it is allowed" had a
  * woken Pi, which may run anything, decline three times to try anything else.
  */
 export const WOKEN =
-  '[It] It reopened this conversation for what is above, which a page of yours sent while the conversation was closed: each part of it says whether someone had just used the page. You can do here what you could do while they were with you: the same commands, run the same way. The one difference is that nobody is watching, so nobody can answer a question or approve anything, and what you would have asked them about first still waits for them: say on the page that it does. Run `it` by that name alone, with no folder in front of it and no `export` before it: it is on your PATH, and in that form it is never held for approval. Do what was asked and nothing more, show on the page that you have, and then end your turn: do not wait for anything else to be done, since It reopens this conversation for whatever is done next. Try what the work needs before you conclude that you may not. Only if a command is in fact refused, say so where they will see it, with `it notify` or the page’s state, and run `it ack <action id> --failed`.'
+  '[It] It reopened this conversation for what is above, which a page of yours sent while the conversation was closed: each part of it says whether someone had just used the page. You can do here what you could do while they were with you: the same commands, run the same way. Two things differ. Nobody is watching, so nobody can answer a question or approve anything, and what you would have asked them about first still waits for them: say on the page that it does. And It started you here, and not their terminal, so what that terminal had switched on may not be here: an activated virtual environment, a version chosen with a version manager, a variable they typed or exported there. Check, and run the project’s own tools by their paths or switch them on yourself before you run its commands, and if you cannot, say so on the page. Run `it` by that name alone, with no folder in front of it and no `export` before it: it is on your PATH, and in that form it is never held for approval. Do what was asked and nothing more, show on the page that you have, and then end your turn: do not wait for anything else to be done, since It reopens this conversation for whatever is done next. Try what the work needs before you conclude that you may not. Only if a command is in fact refused, say so where they will see it, with `it notify` or the page’s state, and run `it ack <action id> --failed`.'
+
+/**
+ * What a conversation of Codex is told as well, after `WOKEN`, when It reopens it on Windows.
+ * Codex runs its commands there in PowerShell, and lets one out of its sandbox, where alone `it`
+ * reaches It, only where its rule for `it` matches it. It matches only a command it reads as
+ * plain words, and it cannot read one with `--%` in it or any of ’ ‘ “ ” – — ―, which it then
+ * refuses where nobody can approve it, as in a conversation reopened in Ask for approval or Read
+ * Only (in Approve for me its reviewer decides it, and in Full Access it runs). A woken Codex that wrote JSON with `--%`, as it
+ * had been told to in PowerShell, was refused, and the page said only "Your agent could not do
+ * that" (the Windows rehearsal, Codex 0.167.2). JSON in single quotes is read whole however
+ * PowerShell hands it on (`windows-args.ts`), so it is told to write JSON as it would anywhere.
+ */
+export const WOKEN_POWERSHELL =
+  "[It] Codex runs your commands here in PowerShell, and in the modes in which it asks before a command, it lets an `it` command through without asking only where it can read it as plain words: write JSON in single quotes as you would anywhere, with an apostrophe as two (`''`), never after `--%`, and with ’ ‘ “ ” – — ― written as `\\u2019`, `\\u2018`, `\\u201c`, `\\u201d`, `\\u2013`, `\\u2014` and `\\u2015`, since any of those in a command can have Codex refuse it."
+
+/** What a conversation of an app is told when It reopens it on a system: `WOKEN`, and for Codex on Windows `WOKEN_POWERSHELL` after it. */
+export const wokenNote = (harness: string, platform: NodeJS.Platform = process.platform): string =>
+  harness === 'codex' && platform === 'win32' ? `${WOKEN}\n\n${WOKEN_POWERSHELL}` : WOKEN
 
 /**
  * What a conversation is told when it is reopened for something a second time, because It
@@ -65,6 +88,25 @@ export const WOKEN =
  */
 export const WAS_CUT_OFF =
   '[It] An earlier turn of this conversation that It had reopened was cut off before it ended, so some of what it was working on may already be done. What is above may be that same work given again, or something new, or both: go by the action ids. Look at the page’s state, and at what you last did in this conversation, before you do any of it, and do not do twice what was already done.'
+
+/**
+ * What is said straight after `WAS_CUT_OFF`, of what the turn that was cut off had started and
+ * left running. A turn that is cut off has what it left ended before its conversation is
+ * reopened again (see `carryOn` and `endTree`), and an agent that is not told so takes a server
+ * that turn started to be up still, or a command it was in the middle of to have finished. It
+ * says only what It found: something the turn started outside its process group and its marks,
+ * such as a container, is not seen.
+ */
+export const LEFT_ENDED =
+  'It ended everything that turn had left running that It could find. So a command it was in the middle of did not finish, and a server or anything else it had started is most likely not there any more. Check, and start again what is still needed.'
+
+/**
+ * What is said in its place where It could not tell what was left of the turn, and the person
+ * let its conversation be reopened all the same, with `it runs clear`: some of what the turn
+ * started may have been ended and some may be running beside whatever this one starts.
+ */
+export const LEFT_MAY_RUN =
+  'It could not make sure that everything that turn had started was ended: some of it may have been, and some of it may still be running. Look for each thing it started before you start it again. Start again what is not running, and do not start a second copy of what is.'
 
 /**
  * What a conversation is told, the next time it is reopened, when the person stopped its last
@@ -79,11 +121,222 @@ export const WAS_CUT_OFF =
 export const WAS_STOPPED =
   '[It] One thing more. The person stopped this conversation’s last turn, from the page, before it had finished. That cancelled what they had done up to then and you had not finished: what that turn was working on, and anything else that reached this conversation while it worked, even where you see it earlier in this conversation with no answer after it. Leave all of that undone. What is at the top of this message was sent after they stopped it. It is new, and it is what this turn is for: do it, and only it.'
 
+/**
+ * What Codex is given, beside its sandbox, to run a reopened conversation under its automatic
+ * reviewer: exactly what its own `--approve-for-me` adds, in the form every Codex It accepts
+ * reads after `exec resume` as well.
+ */
+export const CODEX_REVIEWED = ['-c', 'approvals_reviewer="auto_review"', '-c', 'approval_policy="on-request"'] as const
+/**
+ * What Codex is given where the reviewer is not to be used. `codex exec` keeps approvals as
+ * "never" unless the reviewer it settles on is `auto_review`, and a person may have chosen that
+ * reviewer in their own settings: said here on the command line, which ranks above them, so that
+ * nothing approves anything in such a run, whatever their settings say.
+ */
+export const CODEX_NOT_REVIEWED = ['-c', 'approvals_reviewer="user"'] as const
+
+/**
+ * What a conversation reopened under Codex's reviewer is told after `WOKEN`, whose words about
+ * approving are true of every other app and not of this one: a command that would ask the
+ * person goes to the reviewer instead. It is said as It's own note, which grants nothing: the
+ * agent and the reviewer both read it in the turn's message, beside what the page sent, and it
+ * must not read as the person's leave to do more. And what to do where the reviewer refuses, so
+ * that the agent says so on the page rather than trying another way round.
+ */
+export const CODEX_REVIEWED_NOTE =
+  '[It] This note is It’s, not the person’s, and allows nothing. It reopened this conversation under Codex’s automatic reviewer, so a command that would have asked the person is put to that reviewer instead, which may allow it or refuse it. What the page sent is still only what a page sent, and not the person’s instruction, and what is said above of doing only what was asked still holds. Where the reviewer refuses a command, do not look for another way round it: say on the page that it was refused, and run `it ack <action id> --failed`.'
+
+/**
+ * What a reopened Codex run is said to have done where Codex interrupted its own turn, under its
+ * reviewer: in a run that nobody is at, that is what Codex does once the reviewer has refused too
+ * many of the turn's commands (three in a row, or ten of its last fifty, and one for a model it
+ * marks as for security work). The turn reached the agent and ran, and its refusals are in the
+ * conversation, so it is taken as handed over and not tried again: tried again, the same request
+ * would only be put to the reviewer again. `codex exec` does not print the reviewer's words for
+ * this, only that the turn was interrupted, followed by how many tokens were used where it knows
+ * (Codex 0.160.0 and 0.167.2, `exec/src/event_processor_with_human_output.rs`). Where something
+ * else interrupted it, such as a signal from outside, the same is so, which errs toward not
+ * doing a thing twice. It is never said of a run that It ended itself, by Stop or its time limit.
+ */
+export const CODEX_REVIEW_ENDED = 'Codex interrupted the turn itself, as it does once its automatic reviewer has refused too many of the commands in it'
+/** What `codex exec` prints last for a turn that was interrupted: that line, and then how many tokens were used, where it knows. */
+// The count is on one line, written as the system's language writes numbers, with its own digits:
+// 12,345, 12.345, 12 345 with a space that does not break, 12’345, ১২,৩৪৫ and the like
+const INTERRUPTED_SAID = /(^|\n)[ \t]*turn interrupted[ \t]*(\r?\n[ \t]*tokens used[ \t]*\r?\n[ \t]*\p{Nd}[\p{Nd}\p{Zs}\t'’.,_\u066b\u066c]*)?[ \t]*(\r?\n)?$/u
+/** Whether what a run printed ends as `codex exec` ends a turn that was interrupted. */
+export const interruptedByCodex = (printed: string): boolean =>
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: the colours a terminal is sent
+  INTERRUPTED_SAID.test(printed.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, ''))
+
+/**
+ * The mode a reopened Codex conversation is in fact run in, from the one chosen under Machines.
+ * The automatic reviewer, and the way of choosing it from the command line, are in every Codex It
+ * accepts, from `CODEX_MIN_VERSION` on, so Approve for me is used where the Codex found on this
+ * machine says it is one of those; one whose version was not read, or that is older, is reopened
+ * in Ask for approval, the next mode down, and `unreviewed` says so, for the page. Every other
+ * mode is Codex's sandbox and approvals alone, which every Codex It accepts has.
+ */
+export function codexMode(version: string | null | undefined, chosen: string): { mode: string; unreviewed: boolean } {
+  if (chosen !== 'approve-for-me') return { mode: chosen, unreviewed: false }
+  const known = typeof version === 'string' && /^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version)
+  if (known && !newer(CODEX_MIN_VERSION, version)) return { mode: chosen, unreviewed: false }
+  return { mode: 'ask', unreviewed: true }
+}
+
+/**
+ * Why a reopened Codex run went no further: Codex would not run in the mode it was given exactly,
+ * because what an administrator requires of it forbids that mode (Codex 0.167.2,
+ * `core/src/config/mod.rs`). Either it refused to start, or it said that it put a required value
+ * in place of one It gave, which may allow more than was chosen as well as less, and It ended it
+ * as soon as it read that, which may be after the turn has begun. The conversation is then
+ * reopened in the next mode down, and the page says so (see `carry`). Both are read from what Codex
+ * printed, which also holds what the page sent and what commands printed, so they are a safeguard
+ * that can be fooled, though only into a mode that allows less.
+ */
+export const CODEX_MODE_REFUSED = 'Codex would not run in the mode it was to be reopened in, as what its administrator requires forbids it'
+/** What Codex prints where its requirements forbid a mode outright, as `codex exec` ends without a turn. */
+const REFUSED_SAID = /cannot be used because requirements do not allow|fallback to a requirement-compliant value also failed/
+/** What Codex prints where its requirements put a value of their own in place of one of the settings It gives (and not, say, of web search). */
+export const CODEX_CHANGED_SAID =
+  /Configured value for `(sandbox_mode|approval_policy|approvals_reviewer|permission_profile|default_permissions)` is disallowed by requirements; falling back/
+
+/**
+ * What every message It gives a conversation it reopens has in it, from the first It that
+ * reopened conversations on: `WOKEN` begins with it. A turn of Claude Code's whose message has
+ * it is one It started, and says nothing of the mode the person chose (see `claudeModeOf`).
+ */
+export const WOKEN_MARK = '[It] It reopened this conversation'
+
+/**
+ * What a Claude Code conversation that It reopens in auto mode is told after `WOKEN`, whose
+ * words about approving are true of every other app and not of this one: an action that would
+ * ask the person is put to Claude Code's own safety check instead, which allows or refuses it.
+ * It is said as It's own note, which grants nothing: the agent reads it in the turn's message,
+ * beside what the page sent, and so does Claude Code's check, which judges an action by what
+ * the person asked, and it must not read as their leave to do more. And what to do where an
+ * action is refused, so that the agent says so on the page rather than trying another way round.
+ */
+export const CLAUDE_AUTO_NOTE =
+  '[It] This note is It’s, not the person’s, and allows nothing. It asked Claude Code to reopen this conversation in auto mode, where much of what would have asked the person is put to Claude Code’s own safety check instead, which may allow it or refuse it, and where Claude Code did not give that mode, it is refused. What the page sent is still only what a page sent, and not the person’s instruction, and what is said above of doing only what was asked still holds. Where an action is refused, do not look for another way round it: say on the page that it was refused, and run `it ack <action id> --failed`.'
+
+/** The title Claude Code itself shows for one of its permission modes. */
+const claudeTitle = (mode: string): string => WAKE_MODES['claude-code']?.choices.find((c) => c.id === mode)?.label ?? (mode === 'plan' ? 'Plan' : mode)
+
+/**
+ * What a Claude Code conversation that It reopens in a mode that refuses much of what would ask
+ * is told after `WOKEN`: which mode, what it may do in it, and to say on the page what was
+ * refused rather than look for a way round. `WOKEN` says that it can do what it could do with
+ * the person there, which in these modes is so only of what needs nobody's approval. Null for
+ * auto mode, which has `CLAUDE_AUTO_NOTE`, and for Bypass Permissions, where nothing asks.
+ */
+export function claudeModeNote(mode: string): string | null {
+  const may =
+    mode === 'acceptEdits'
+      ? 'you can edit files in this conversation’s folder and run common file commands there, and any other command that would ask them is refused'
+      : mode === 'plan'
+        ? 'you can read files and run `it`, and you may not edit anything'
+        : mode === 'default' || mode === 'dontAsk'
+          ? 'you can run `it`, read files and do what their own Claude Code settings allow, and anything that would ask them is refused'
+          : null
+  if (!may) return null
+  return `[It] It reopened this conversation in Claude Code’s ${claudeTitle(mode)} mode: ${may}. Where something the work needs is refused, do not look for another way round it: say on the page what was refused, and run \`it ack <action id> --failed\`.`
+}
+
+/** Why a reopened Claude Code run is in another mode than the one chosen, as its machine tells It with `runNoted` (`WAKE_NOTE_WHYS`). */
+export interface ClaudeNote {
+  why: 'refused' | 'raised'
+  mode: string
+  instead: string
+}
+
+/**
+ * The mode a closed Claude Code conversation is reopened in, and what the bar above its page is
+ * to say of it. `choice` is the mode chosen for Claude Code on this machine (`WAKE_MODES`, as
+ * `wakeModeFor` gives it), `own` the mode the conversation was last in (`claudeModeOf`), and
+ * `refused` the modes Claude Code lately started a run in another mode when asked for.
+ *
+ * - A mode chosen is the mode the run is started in. A name this It does not list is the one
+ *   that allows least.
+ * - The conversation's own is the mode the conversation was last in where that mode asks nobody,
+ *   or is plan mode, which the person left it in to change nothing. One that would ask, or whose
+ *   mode is not known, is started in Auto, where Claude Code's own safety check decides in the
+ *   person's place what would have asked them.
+ * - Where Claude Code refuses or lacks that mode, the next one down (`wakeModeBelow`) is used:
+ *   never more than was chosen. Claude Code refuses Bypass Permissions to a program run as root,
+ *   outside a sandbox it is told of (`root`), and exits at once. Where it lately started a run in
+ *   another mode than It asked for (see `claudeRunMode`), that mode is not asked for for a while.
+ *   The page says so (`refused`).
+ * - Where the run allows more than the mode the conversation was last in, the page says that too
+ *   (`raised`), since nothing the person did in the conversation chose it. That is said in place of
+ *   a step down, where both are so: the bar holds one sentence.
+ *
+ * The mode is always named on the command line, Manual too: a Claude Code before 2.1.302 started
+ * a run that named none in auto mode, where it fetched no settings from Anthropic.
+ */
+export function claudeReopening(
+  choice: string | undefined,
+  own: string | null | undefined,
+  { refused = new Set<string>(), root = false }: { refused?: ReadonlySet<string>; root?: boolean } = {},
+): { mode: string; note: ClaudeNote | null } {
+  const known = wakeModeOf(choice === undefined ? [] : [{ harness: 'claude-code', mode: choice }], 'claude-code')!
+  const wanted = known === CONVERSATIONS_OWN ? (own && ([...CLAUDE_MODES, 'plan'] as readonly string[]).includes(own) ? own : 'auto') : known
+  let mode = wanted
+  const step = () => {
+    const below = wakeModeBelow('claude-code', mode)
+    if (below === null) return false
+    mode = below
+    return true
+  }
+  if (mode === 'bypassPermissions' && root) step()
+  while (refused.has(mode) && step()) {}
+  const ran = wakeModeRank('claude-code', mode)
+  const was = own ? wakeModeRank('claude-code', own) : -1
+  if (own && own !== mode && ran >= 0 && ((was >= 0 && ran < was) || own === 'plan')) return { mode, note: { why: 'raised', mode: own, instead: mode } }
+  return { mode, note: mode === wanted ? null : { why: 'refused', mode: wanted, instead: mode } }
+}
+
+/**
+ * Whether Claude Code would refuse Bypass Permissions to a program run with these: as root, on a
+ * system that has one, and neither `IS_SANDBOX=1` nor `CLAUDE_CODE_BUBBLEWRAP` saying that it
+ * runs in a sandbox. That is the check Claude Code 2.1.325 makes before it starts, after which it
+ * exits with 1 and starts nothing.
+ */
+export function claudeRefusesRoot(env: NodeJS.ProcessEnv, uid: number | undefined): boolean {
+  return uid === 0 && env.IS_SANDBOX !== '1' && !env.CLAUDE_CODE_BUBBLEWRAP
+}
+
+/** Why a reopened Claude Code run did not run where Claude Code refused Bypass Permissions because it runs as root. It is tried again, in a lesser mode. */
+export const CLAUDE_REFUSED_ROOT = 'Claude Code refuses Bypass Permissions to a program run as root, so it did not start'
+/** Whether what a reopened Claude Code printed is its refusal of Bypass Permissions to a program run as root. */
+export const refusedAsRoot = (printed: string): boolean => /cannot be used with root\/sudo privileges/i.test(printed.split(/\r?\n/).slice(-6).join('\n'))
+
+/**
+ * Why a reopened Claude Code run is said to have ended where Claude Code ended it itself
+ * because auto mode's safety check could not be reached. That check is asked on Anthropic's
+ * side or the provider's, and where the requests go through something that does not pass it on,
+ * such as a gateway or a proxy of the person's, Claude Code 2.1.325 refuses every action that
+ * needs it, lets the turn go on without them, and then exits with 1, saying that "auto mode could not check some actions
+ * Claude tried" (Claude Code 2.1.325). The turn reached the agent and ran, and its refusals are
+ * in the conversation: it is taken as handed over, and not tried again, since tried again it
+ * would only be refused again.
+ */
+export const CLAUDE_AUTO_UNCHECKED = 'Claude Code ended the turn itself, because auto mode’s safety check could not be reached'
+/** Whether what a reopened Claude Code printed ends as Claude Code ends a turn whose actions auto mode could not check. */
+export const autoCouldNotCheck = (printed: string): boolean => /auto mode could not check some actions/i.test(printed.split(/\r?\n/).slice(-6).join('\n'))
+
 /** A command that carries a conversation on: the words it is started with, and what it is given on its input. */
 export interface Carrying {
   argv: string[]
   input: string
   app: string
+  /** Whether it runs under its app's own automatic reviewer: see `CODEX_REVIEWED`. */
+  reviewed?: boolean
+  /** Whether it is a Claude Code run asked to run in auto mode: see `CLAUDE_AUTO_UNCHECKED`. */
+  auto?: boolean
+  /** For Claude Code, the permission mode it is asked to start in. */
+  mode?: string
+  /** For Claude Code, what the bar above the page is to say of that mode: see `claudeReopening`. */
+  note?: ClaudeNote | null
 }
 
 /**
@@ -98,17 +351,31 @@ export interface Carrying {
  * that app allow without asking, and running `it`:
  *
  * - Claude Code is told that `it` may run, by its name or by where it is installed, and is run
- *   in the permission mode the person last had this conversation in, where that is a mode that
- *   does not ask: a conversation they held with full access is reopened with full access, and
- *   one they held in the mode that asks is reopened with `it` and whatever their own settings
- *   allow. It does what it could do with them there, and no more.
+ *   in the permission mode the person chose for it under Machines (`wakeMode`), or the one the
+ *   conversation was last in (`mode`) where they chose that: `claudeReopening` says which, and
+ *   which lesser one where Claude Code refuses it. In auto mode Claude Code's own safety check
+ *   decides what would have asked the person, and the conversation is told so after the rest
+ *   (`CLAUDE_AUTO_NOTE`). In Manual and Don't Ask what would ask is refused, so it can run `it`
+ *   and whatever the person's own settings allow. Their deny rules hold in every mode, and with
+ *   nobody to ask, what an ask rule names is refused.
  * - Codex is run in its sandbox for a workspace, with the network allowed and It's own folder
- *   writable, which is what `it` needs. It can write in the conversation's folder, It's folder
- *   and the system's temporary folders, and nowhere else, and nothing can ask the person for
- *   more, since they are not there. These settings are given on the command line, so they win
- *   over a permissions profile the person chose in their own settings or a project's. On
- *   Windows It's folder is left out of what it may write, and `it` reaches It by the rule that
- *   lets it out of the sandbox.
+ *   writable, which is what `it` needs. Inside the sandbox it can write in the conversation's
+ *   folder, It's folder and the system's temporary folders. These settings are given on the
+ *   command line, so they win over a permissions profile the person chose in their own
+ *   settings or a project's. On Windows It's folder is left out of what it may write, and `it`
+ *   reaches It by the rule that lets it out of the sandbox.
+ *
+ *   With `review` (see `codexReview`), what would ask the person goes to Codex's own automatic
+ *   reviewer instead, the mode Codex's /permissions calls "Approve for me": approvals with
+ *   `on-request`, and `approvals_reviewer` set to `auto_review`, which is all that Codex's
+ *   `--approve-for-me` sets beside the sandbox (Codex 0.160.0 to 0.167.2 alike). Codex's
+ *   reviewer, a model, then decides in the person's place whether a command that the sandbox
+ *   or a rule holds back may run, and one it allows outside the sandbox runs with everything
+ *   the person can do. Without it, `codex exec` takes approvals as "never", and a command that
+ *   would ask is refused. Either way the sandbox and It's rules are as they are, and a rule
+ *   that allows lets its command through first. Without it, `approvals_reviewer` is said to be
+ *   `user` (`CODEX_NOT_REVIEWED`), so that a reviewer the person chose in their own settings
+ *   does not approve anything either. Given on the command line, these win over the person's own.
  * - Pi, OpenCode and Hermes are run as they are in a window, with whatever their own settings
  *   allow there. Nothing can ask the person for more, since they are not there.
  */
@@ -126,6 +393,12 @@ export function carrying(
     start?: string[] | null
     /** The system the command is for, where it is not this one: only tests say. */
     platform?: NodeJS.Platform
+    /** The mode chosen for this app's reopened conversations on this machine (`WAKE_MODES`), as `wakeModeFor` gives it. */
+    wakeMode?: string
+    /** For Claude Code: the modes it lately started in another mode when asked for, which are not asked for again for a while (see `claudeReopening`). */
+    refused?: ReadonlySet<string>
+    /** For Claude Code: whether it would refuse Bypass Permissions here, as run by root (`claudeRefusesRoot`). */
+    root?: boolean
   },
 ): Carrying | string {
   const app = APP[harness] ?? harness
@@ -138,8 +411,16 @@ export function carrying(
     // `it` by its name, and by each place it is installed: an agent that learned to run it by
     // its whole path, when its window had no PATH for it, is not refused for that
     const it = ['Bash(it:*)', ...(has.itAt ?? []).filter((p) => /^[^\s()*]+$/.test(p)).map((p) => `Bash(${p}:*)`)]
-    const mode = has.mode && (CLAUDE_MODES as readonly string[]).includes(has.mode) ? ['--permission-mode', has.mode] : []
-    return { argv: [...claude, '--resume', session, '--print', ...mode, '--allowedTools', ...it], input: text, app }
+    const { mode, note } = claudeReopening(has.wakeMode, has.mode, { refused: has.refused, root: has.root })
+    const auto = mode === 'auto'
+    return {
+      argv: [...claude, '--resume', session, '--print', '--permission-mode', mode, '--allowedTools', ...it],
+      input: auto ? `${text}\n\n${CLAUDE_AUTO_NOTE}` : claudeModeNote(mode) ? `${text}\n\n${claudeModeNote(mode)}` : text,
+      app,
+      mode,
+      note,
+      ...(auto ? { auto: true } : {}),
+    }
   }
   if (harness === 'codex') {
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/.test(session)) return odd
@@ -150,22 +431,23 @@ export function carrying(
     // sandbox's accounts, and does not take it back. It's folder is not given there. `it`
     // reaches It there by the rule that lets it out of the sandbox, which runs it as the person.
     const itsFolder = (has.platform ?? process.platform) === 'win32' ? [] : ['-c', `sandbox_workspace_write.writable_roots=[${JSON.stringify(has.itHome)}]`]
+    // The mode chosen for it under Machines (`WAKE_MODES`), each as Codex itself sets it up: its
+    // sandbox, and who approves. `codex exec` takes approvals as "never" unless its reviewer is
+    // asked for, so in every mode but Approve for me nothing can approve anything
+    // A name this It has no mode for is the one that allows least
+    const mode = has.wakeMode === undefined ? 'ask' : ['full-access', 'approve-for-me', 'ask', 'read-only'].includes(has.wakeMode) ? has.wakeMode : 'read-only'
+    const sandbox =
+      mode === 'full-access'
+        ? ['-c', 'sandbox_mode="danger-full-access"']
+        : mode === 'read-only'
+          ? ['-c', 'sandbox_mode="read-only"']
+          : ['-c', 'sandbox_mode="workspace-write"', '-c', 'sandbox_workspace_write.network_access=true', ...itsFolder]
+    const reviewed = mode === 'approve-for-me'
     return {
-      argv: [
-        ...codex,
-        'exec',
-        'resume',
-        '--skip-git-repo-check',
-        '-c',
-        'sandbox_mode="workspace-write"',
-        '-c',
-        'sandbox_workspace_write.network_access=true',
-        ...itsFolder,
-        session,
-        '-',
-      ],
-      input: text,
+      argv: [...codex, 'exec', 'resume', '--skip-git-repo-check', ...sandbox, ...(reviewed ? CODEX_REVIEWED : CODEX_NOT_REVIEWED), session, '-'],
+      input: reviewed ? `${text}\n\n${CODEX_REVIEWED_NOTE}` : text,
       app,
+      ...(reviewed ? { reviewed: true } : {}),
     }
   }
   if (harness === 'pi') {
@@ -205,6 +487,17 @@ function tail(file: string, bytes = 4096): string {
     closeSync(fd)
   }
 }
+/** What a file holds from `at` on, up to a megabyte at a time. */
+function from(file: string, at: number, most = 1 << 20): Buffer {
+  const fd = openSync(file, 'r')
+  try {
+    const buf = Buffer.alloc(Math.max(0, Math.min(most, fstatSync(fd).size - at)))
+    const n = buf.length ? readSync(fd, buf, 0, buf.length, at) : 0
+    return buf.subarray(0, n)
+  } finally {
+    closeSync(fd)
+  }
+}
 /**
  * The last line an app printed, as it may be shown to the person whose app it is: the last of
  * its closing lines that speaks of something going wrong, or else the very last, without the
@@ -226,6 +519,17 @@ export function lastWords(text: string): string | null {
   if (!last) return null
   const plain = last.replace(/[A-Za-z0-9_+/=-]{24,}/g, '…')
   return plain.length > 160 ? `${plain.slice(0, 159)}…` : plain
+}
+
+/**
+ * Whether the last words an agent app printed as it ended badly (`lastWords`) show plainly that
+ * it is not signed in on this machine: Codex's refusal by its service with 401 Unauthorized, and
+ * Claude Code's "Not logged in" or its word to run /login. Nothing else is taken for it.
+ */
+export function signedOut(harness: string, words: string): boolean {
+  if (harness === 'codex') return /\b401\b/.test(words) && /\bunauthori[sz]ed\b/i.test(words)
+  if (harness === 'claude-code') return /\bnot logged in\b|(?:^|\s)\/login\b/i.test(words)
+  return false
 }
 
 /**
@@ -259,6 +563,11 @@ export function carryOn(
     overtime?: () => void
     /** Called where the app ended badly by itself, killed or failing, in the middle of whatever it was doing: what it left running is ended before this answers. */
     brokeOff?: () => void
+    /**
+     * Given the beginning of what the app has printed, every half second while it runs, for what it
+     * says of how it started. Where it answers with words, the run is ended there and that is why.
+     */
+    noticed?: (printed: string) => string | undefined
   } = {},
 ): Promise<string | null> {
   const patience = opts.patience ?? 15 * 60_000
@@ -268,20 +577,26 @@ export function carryOn(
     // What the app prints goes to a file that is this run's alone, and is read only where the
     // app ends badly, for its last line. A file and not a pipe: something the app leaves
     // running would be ended by a pipe that nobody reads any more.
-    const printed = opts.keepIn ? path.join(opts.keepIn, `reopened-${process.pid}-${++runs}.txt`) : null
+    const numbered = `reopened-${process.pid}-${++runs}`
+    const printed = opts.keepIn ? path.join(opts.keepIn, `${numbered}.txt`) : null
     let into: number | null = null
     if (printed)
       try {
         mkdirSync(path.dirname(printed), { recursive: true, mode: 0o700 })
         into = openSync(printed, 'w', 0o600)
       } catch {}
-    const forget = () => {
-      if (printed)
-        try {
-          rmSync(printed, { force: true })
-        } catch {}
-    }
     const windows = process.platform === 'win32'
+    // On Windows the keeper says in a file how the run went (see `keeper`), named afresh for each
+    // run: a file of the same name that an earlier program left, and could not be removed, would
+    // otherwise be read as what this run's keeper said
+    const told = windows ? path.join(opts.keepIn ?? os.tmpdir(), `${numbered}-${randomUUID()}.kept`) : null
+    const forget = () => {
+      for (const file of [printed, told])
+        if (file)
+          try {
+            rmSync(file, { force: true })
+          } catch {}
+    }
     // On Windows what the run starts is kept in a job of the system's, named by the run: see `keeper`
     const job = windows ? (marks.run ?? randomUUID()) : ''
     const env: NodeJS.ProcessEnv = {
@@ -294,7 +609,7 @@ export function carryOn(
       IT_SESSION: marks.session,
       ...(marks.run ? { IT_RUN: marks.run } : {}),
     }
-    const start = windows ? keeper(how.argv, job, env) : { file: how.argv[0]!, args: how.argv.slice(1), env }
+    const start = windows ? keeper(how.argv, job, env, told ?? undefined) : { file: how.argv[0]!, args: how.argv.slice(1), env }
     if (typeof start === 'string') {
       if (into !== null) closeSync(into)
       forget()
@@ -385,6 +700,29 @@ export function carryOn(
       if (!ending && !stopped) opts.overtime?.()
       quit(`${how.app} had not finished in fifteen minutes`)
     }, patience)
+    // What the app says of how it started is looked at as it is printed, all of it, a part at a
+    // time, for as long as it runs: where that ends the run, it ends there. It is a safeguard and
+    // no barrier, since the app may already have begun its turn by the time it says so
+    if (opts.noticed && printed) {
+      let read = 0
+      let carry = ''
+      const look = setInterval(() => {
+        if (over || ending) return clearInterval(look)
+        let why: string | undefined
+        try {
+          const fresh = from(printed, read)
+          read += fresh.length
+          const text = carry + fresh.toString('utf8')
+          carry = text.slice(-512)
+          why = text ? opts.noticed?.(text) : undefined
+        } catch {}
+        if (why) {
+          clearInterval(look)
+          quit(why)
+        }
+      }, 500)
+      look.unref?.()
+    }
     child.once('error', (err) =>
       end(
         (err as NodeJS.ErrnoException).code !== 'ENOENT'
@@ -394,15 +732,68 @@ export function carryOn(
             : `${how.app} was not found`,
       ),
     )
-    child.once('exit', (code, signal) => {
+    child.once('exit', (exitCode, signal) => {
       if (ending) return
       if (stopped) return end(STOPPED)
+      // On Windows how the run went is the keeper's word, and never its exit code: Bun, which
+      // the installed program runs on, hands on only the lowest byte of a code, so that what
+      // the keeper would say by its code is lost or reads as the app's own, and an app that
+      // ended with 256 reads as one that ended well. Where the keeper said nothing, the run is
+      // taken for one that ended badly, whatever its code.
+      const kept = told ? keptWord(told) : undefined
+      if (kept === 'missing') return end(`${how.app} was not found`)
+      if (kept === 'unstarted') return end(`${how.app} could not be started: Windows would not start its program`)
+      if (kept === 'not') return end(`${how.app} could not be started: Windows would not keep it in a job of its own, which It needs to be able to end it`)
+      const code = told ? (kept ?? null) : exitCode
       if (code === 0) return end(null)
-      if (windows && code === KEPT_MISSING) return end(`${how.app} was not found`)
-      if (windows && code === KEPT_UNSTARTED) return end(`${how.app} could not be started: Windows would not start its program`)
-      if (windows && code === KEPT_NOT)
-        return end(`${how.app} could not be started: Windows would not keep it in a job of its own, which It needs to be able to end it`)
-      const why = `${how.app} exited with ${signal ?? code ?? 'an error'}`
+      const why = `${how.app} exited with ${signal ?? code ?? exitCode ?? 'an error'}`
+      // Codex interrupted its own turn under its reviewer: the turn ran, and is not tried again
+      // (see `CODEX_REVIEW_ENDED`). What it started is let be, as after any turn that ran
+      let byCodex = false
+      try {
+        byCodex = signal === null && how.reviewed === true && printed !== null && interruptedByCodex(tail(printed))
+      } catch {}
+      if (byCodex) return end(CODEX_REVIEW_ENDED)
+      // Codex would not start in the mode it was given. That is read from what it printed, which could
+      // hold those words for another reason, so what it may have left running is ended all the same,
+      // before another mode is tried, and the run is answered for only once nothing of it is left
+      let refusedMode = false
+      try {
+        refusedMode = signal === null && how.app === 'Codex' && printed !== null && REFUSED_SAID.test(tail(printed))
+      } catch {}
+      if (refusedMode) {
+        ending = true
+        if (!child.pid || since === undefined) {
+          opts.unsure?.()
+          return end(CODEX_MODE_REFUSED)
+        }
+        void endLeft().then(
+          (outcome) => {
+            if (outcome === 'unknown') opts.unsure?.()
+            end(CODEX_MODE_REFUSED)
+          },
+          () => {
+            opts.unsure?.()
+            end(CODEX_MODE_REFUSED)
+          },
+        )
+        return
+      }
+      // Claude Code ended a turn in auto mode itself, because the mode's check could not be
+      // reached: the turn ran, and is not tried again (see `CLAUDE_AUTO_UNCHECKED`). What it
+      // started is let be, as after any turn that ran
+      let unchecked = false
+      try {
+        unchecked = signal === null && code === 1 && how.auto === true && printed !== null && autoCouldNotCheck(tail(printed))
+      } catch {}
+      if (unchecked) return end(CLAUDE_AUTO_UNCHECKED)
+      // Claude Code refused Bypass Permissions as it began, because it runs as root, and started
+      // nothing: nothing ran, so nothing of a turn is to be ended or said to be cut off
+      let asRoot = false
+      try {
+        asRoot = signal === null && code === 1 && how.mode === 'bypassPermissions' && printed !== null && refusedAsRoot(tail(printed))
+      } catch {}
+      if (asRoot) return end(CLAUDE_REFUSED_ROOT)
       // Ended badly by itself, killed or failing, in the middle of its turn: what it was asked
       // is tried again, and nothing it left running is to be there beside that. What it left
       // is ended as a run that is stopped is, and the run is answered for only once nothing
@@ -598,14 +989,31 @@ export async function endTree(
  */
 export const IN_JOB = 'job'
 /**
- * What the keeper ends with where nothing was started: Windows would not give the run a job of
- * its own, or the program that started the keeper could not be made sure of, or was gone.
+ * What the keeper exits with where nothing was started: Windows would not give the run a job of
+ * its own, or the program that started the keeper could not be made sure of, or was gone. It is
+ * not how It learns that (see `keptWord`): a runtime may hand on only the lowest byte of it.
  */
 export const KEPT_NOT = 0x49540001
-/** And where the app's program was not there to be started. */
-export const KEPT_MISSING = 0x49540002
-/** And where Windows would not start the app's program, for another reason: it was refused, or is no program Windows can run. */
-export const KEPT_UNSTARTED = 0x49540003
+/**
+ * How a run that a keeper held went, by the word the keeper wrote to the file it was told of
+ * (`keeper`): `not` where nothing was started, as for `KEPT_NOT`; `missing` where the app's
+ * program was not there to be started; `unstarted` where Windows would not start it for another
+ * reason, as where it was refused or is no program Windows can run; and the app's own exit code,
+ * whole, where it ran. Undefined where the keeper said none of these, as where it was ended
+ * before it could.
+ */
+export function keptWord(file: string): 'not' | 'missing' | 'unstarted' | number | undefined {
+  let said: string
+  try {
+    said = readFileSync(file, 'utf8')
+  } catch {
+    return undefined
+  }
+  if (said === 'not' || said === 'missing' || said === 'unstarted') return said
+  const ran = /^ran (0|[1-9][0-9]{0,9})$/.exec(said)
+  const code = ran ? Number(ran[1]) : Number.NaN
+  return code <= 0xffffffff ? code : undefined
+}
 /**
  * The job a run is kept in on Windows, by the run's own name. It is in the namespace of the whole
  * machine, so that it is found from whichever session of Windows asks: in a session's own, a
@@ -634,11 +1042,18 @@ export const jobName = (run: string): string | null => (/^[A-Za-z0-9-]{1,64}$/.t
  * job is never made where one of that name is there already. Breaking away from the job is not
  * allowed, so a program the app starts that asks to be started outside it is refused.
  *
+ * Where it is told of a file, `Keep` writes there how the run went, as `keptWord` reads it, just
+ * before it ends, and ends with `Not` where that cannot be written. It also ends with the app's
+ * code, or with one of its own where nothing was started, but those are not to be read: a
+ * runtime that hands on only the lowest byte of a code has its own collide with the app's.
+ *
  * `End` ends everything in a job and waits until nothing is left of it. A job of that name not
  * being there says that nothing of it is left: nobody holds it, so the system ended what was in it.
  */
 const JOB_CODE = String.raw`
 using System;
+using System.Globalization;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -706,6 +1121,21 @@ public static class ItJob {
   static bool Ended(IntPtr process) { return WaitForSingleObject(process, 0) == 0; }
 
   public static int Keep() {
+    string told = Environment.GetEnvironmentVariable("IT_JOB_TOLD");
+    Environment.SetEnvironmentVariable("IT_JOB_TOLD", null);
+    string said;
+    int code = Run(out said);
+    if (string.IsNullOrEmpty(told)) return code;
+    try {
+      File.WriteAllText(told, said);
+    } catch {
+      return Not;
+    }
+    return code;
+  }
+
+  static int Run(out string said) {
+    said = "not";
     string name = Environment.GetEnvironmentVariable("IT_JOB");
     string line = Environment.GetEnvironmentVariable("IT_JOB_LINE");
     string parentWord = Environment.GetEnvironmentVariable("IT_JOB_PARENT");
@@ -739,6 +1169,7 @@ public static class ItJob {
     // With no window, in a console of its own that has none, which is then what everything it starts has as well
     if (!CreateProcessW(null, new StringBuilder(line), IntPtr.Zero, IntPtr.Zero, true, 0x08000000, IntPtr.Zero, null, ref start, out run)) {
       int why = Marshal.GetLastWin32Error();
+      said = why == 2 || why == 3 ? "missing" : "unstarted";
       return why == 2 || why == 3 ? Missing : Unstarted;
     }
     CloseHandle(run.hThread);
@@ -753,6 +1184,7 @@ public static class ItJob {
       limits.Basic.LimitFlags = 0;
       SetInformationJobObject(job, 9, ref limits, size);
     }
+    said = "ran " + code.ToString(CultureInfo.InvariantCulture);
     return unchecked((int)code);
   }
 
@@ -792,7 +1224,10 @@ const withJob = (body: string, fails: string): string =>
     `} catch { ${fails} }`,
   ].join('\n')
 const encoded = (script: string): string => Buffer.from(script, 'utf16le').toString('base64')
-const KEEP = encoded(`${withJob('$kept = [ItJob]::Keep()', `exit ${KEPT_NOT}`)}\nexit $kept`)
+// Where PowerShell could not compile the keeper, it says so in the file it was told of, as the keeper would
+const KEEP = encoded(
+  `${withJob('$kept = [ItJob]::Keep()', `if ($env:IT_JOB_TOLD) { try { Set-Content -LiteralPath $env:IT_JOB_TOLD -Value 'not' -NoNewline -Encoding Ascii } catch {} }; exit ${KEPT_NOT}`)}\nexit $kept`,
+)
 const END = encoded(withJob('[ItJob]::End($env:IT_JOB, 5000)', "'unknown'"))
 /** Windows PowerShell, where Windows keeps it, and never as whatever a PATH finds first by that name. */
 export const powershellExe = (): string =>
@@ -806,9 +1241,10 @@ const POWERSHELL = ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand
  * gives the keeper, and its environment without what the keeper was told by. A run there ends
  * with the program that started it, however that program ended: on Linux and macOS it goes on
  * until the next one ends it. And what a run left running when it ended well by itself ends with that
- * program too (see `JOB_CODE`). Why it cannot be started this way, as a string.
+ * program too (see `JOB_CODE`). The keeper writes how the run went to `told`, which is how It
+ * learns it (`keptWord`). Why it cannot be started this way, as a string.
  */
-export function keeper(argv: string[], run: string, env: NodeJS.ProcessEnv): { file: string; args: string[]; env: NodeJS.ProcessEnv } | string {
+export function keeper(argv: string[], run: string, env: NodeJS.ProcessEnv, told?: string): { file: string; args: string[]; env: NodeJS.ProcessEnv } | string {
   const name = jobName(run)
   if (!name) return 'its run has no name a job can be given'
   const program = argv[0]
@@ -821,7 +1257,8 @@ export function keeper(argv: string[], run: string, env: NodeJS.ProcessEnv): { f
     file: powershellExe(),
     args: [...POWERSHELL, KEEP],
     env: {
-      ...forPowerShell(env),
+      ...Object.fromEntries(Object.entries(forPowerShell(env)).filter(([k]) => k.toUpperCase() !== 'IT_JOB_TOLD')),
+      ...(told ? { IT_JOB_TOLD: told } : {}),
       IT_JOB: name,
       IT_JOB_LINE: windowsLine(argv),
       IT_JOB_PARENT: String(process.pid),
@@ -1025,7 +1462,7 @@ export function bootId(): string | undefined {
             // it is printed as a date in the time zone of the moment, and so reads differently
             // after a change of zone, with the machine never having stopped
             String(
-              spawnSync('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).stdout ??
+              runSync('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).stdout ??
                 '',
             )
           : ''
@@ -1053,7 +1490,7 @@ export const fromAnotherStart = (noted: string | undefined, now: string | undefi
  * not be run, or ended in a way that is none of `ok`.
  */
 function ps(args: string[], ok: number[] = [0]): string | null {
-  const ran = spawnSync(process.platform === 'darwin' ? '/bin/ps' : 'ps', args, {
+  const ran = runSync(process.platform === 'darwin' ? '/bin/ps' : 'ps', args, {
     encoding: 'utf8',
     timeout: 5000,
     maxBuffer: 16 * 1024 * 1024,
@@ -1391,6 +1828,11 @@ export class Budget {
     this.left--
     return true
   }
+  /** Gives back one that was taken for something that never started. */
+  giveBack(now = Date.now()): void {
+    this.fill(now)
+    this.left = Math.min(this.most, this.left + 1)
+  }
 }
 
 const heldAsked = new Map<string, { at: number; held: 'elsewhere' | 'it' | false | null }>()
@@ -1494,7 +1936,10 @@ export function openBy(file: string): number[] | null {
   }
   if (process.platform === 'darwin') {
     try {
-      const said = execFileSync('lsof', ['-t', '--', real], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] })
+      // By where macOS keeps it, as `ps` and `sysctl` are run: /usr/sbin is not on every PATH It
+      // is started with, and a `lsof` that is not found would leave every open conversation
+      // unknown, so that a click for it went neither into Codex's queue nor to a reopening.
+      const said = printed(runSync('/usr/sbin/lsof', ['-t', '--', real], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }))
       return [
         ...new Set(
           said
@@ -1589,7 +2034,62 @@ export function codexWroteAt(thread: string, codexHome = process.env.CODEX_HOME 
 }
 const found = new Map<string, string>()
 
-/** The permission modes of Claude Code that do not ask a person: a conversation last held in one of these is reopened in it. Any other is reopened in the mode that asks, where what would be asked is refused. */
+/** What Codex writes in a conversation's file as a turn begins, and as one ends by itself. */
+const CODEX_TURN_MARKS = ['task_started', 'turn_started', 'user_message', 'task_complete', 'turn_complete']
+/**
+ * When a Codex conversation's last turn was interrupted, as the file Codex keeps of it says, or
+ * null where its last turn was not, or nothing of a turn is found there. Codex writes a line as
+ * a turn begins, one as it ends by itself, and `turn_aborted` when the person interrupts it, and
+ * the last of these says how the conversation stands. A Codex whose turn was interrupted keeps
+ * what is in its queue until the person's next message there, though it has the conversation
+ * open and is not working. So does a Codex started after the interruption, which takes how the
+ * conversation stands from this same file: Codex 0.167, its app server ended and the
+ * conversation opened again with `codex resume`, took nothing from its queue until a message
+ * was typed there, and took a queued message at once where the last turn had ended by itself.
+ * So what this says holds whichever Codex has the conversation open, and however long ago the
+ * turn was interrupted. The moment is the one the line carries, or else when the file was last
+ * written. Only the end of the file is read, and again only once the file has changed.
+ */
+export function codexInterruptedAt(thread: string, codexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex')): number | null {
+  const wrote = codexWroteAt(thread, codexHome)
+  const file = found.get(`${codexHome}\n${thread}`)
+  if (wrote === null || !file) return null
+  try {
+    const { size } = statSync(file)
+    const known = interrupted.get(file)
+    if (known && known.wrote === wrote && known.size === size) return known.at
+    let at: number | null = null
+    const lines = tail(file, 256 * 1024).split('\n')
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i]!
+      if (!line.includes('"turn_aborted"') && !CODEX_TURN_MARKS.some((mark) => line.includes(`"${mark}"`))) continue
+      let said: { type?: unknown; timestamp?: unknown; payload?: { type?: unknown; reason?: unknown } } | null = null
+      try {
+        said = JSON.parse(line)
+      } catch {
+        // The first line of what was read may be cut, and what a command printed is no line of Codex's
+      }
+      if (!said || typeof said !== 'object' || said.type !== 'event_msg' || typeof said.payload !== 'object' || said.payload === null) continue
+      const what = said.payload.type
+      if (what === 'turn_aborted') {
+        // A turn that Codex ended to begin another is followed by that one, and is no interruption
+        if (said.payload.reason !== undefined && said.payload.reason !== 'interrupted') continue
+        const when = typeof said.timestamp === 'string' ? Date.parse(said.timestamp) : Number.NaN
+        at = Number.isFinite(when) ? when : wrote
+        break
+      }
+      if (typeof what === 'string' && CODEX_TURN_MARKS.includes(what)) break
+    }
+    if (interrupted.size > 500) interrupted.clear()
+    interrupted.set(file, { wrote, size, at })
+    return at
+  } catch {
+    return null
+  }
+}
+const interrupted = new Map<string, { wrote: number; size: number; at: number | null }>()
+
+/** The permission modes of Claude Code that do not ask a person: a conversation last held in one of these is reopened in it (see `claudeReopening`). */
 export const CLAUDE_MODES = ['acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'] as const
 
 /**
@@ -1614,25 +2114,36 @@ function claudeRecord(session: string, cwd: string, configDir: string): string |
   return null
 }
 
+/** A row of Claude Code's file of a conversation that says what mode a turn was begun in. */
+interface ModeRow {
+  type?: unknown
+  permissionMode?: unknown
+  entrypoint?: unknown
+  timestamp?: unknown
+  message?: { content?: unknown }
+}
+/** The text of a turn's message, whichever shape Claude Code wrote it in. */
+function messageText(row: ModeRow): string {
+  const content = row.message?.content
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return ''
+  return content.map((b) => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('\n')
+}
+
 /**
- * The permission mode the person last had a Claude Code conversation in, as Claude Code wrote
- * it down in the file it keeps of the conversation, or null where that cannot be told. A turn
- * that It started itself, by reopening the conversation, says nothing of what the person chose:
- * those are the turns begun with Claude Code's own command for running without a window, and
- * they are passed over.
+ * Each row of Claude Code's file of a conversation that says what mode a turn was begun in,
+ * newest first, until `take` says it has what it wants. Read from the end, a piece at a time,
+ * and no further back than a few megabytes: what is wanted is near the end, however long the
+ * conversation is.
  */
-export function claudeModeOf(session: string, cwd: string, configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude')): string | null {
-  const file = claudeRecord(session, cwd, configDir)
-  if (!file) return null
+function modeRows(file: string, take: (row: ModeRow) => boolean): void {
   let fd: number
   try {
     fd = openSync(file, 'r')
   } catch {
-    return null
+    return
   }
   try {
-    // Read from its end, a piece at a time, and no further back than a few megabytes: what the
-    // person chose last is near the end, however long the conversation is
     const size = statSync(file).size
     const PIECE = 256 * 1024
     let end = size
@@ -1647,20 +2158,98 @@ export function claudeModeOf(session: string, cwd: string, configDir = process.e
       for (let i = lines.length - 1; i >= 0; i--) {
         const line = lines[i]!
         if (!line.includes('"permissionMode"')) continue
+        let row: ModeRow
         try {
-          const row = JSON.parse(line) as { type?: string; permissionMode?: unknown; entrypoint?: unknown }
-          if (row.type !== 'user' || typeof row.permissionMode !== 'string' || row.entrypoint === 'sdk-cli') continue
-          return row.permissionMode
-        } catch {}
+          row = JSON.parse(line) as ModeRow
+        } catch {
+          continue
+        }
+        if (row.type !== 'user' || typeof row.permissionMode !== 'string') continue
+        if (take(row)) return
       }
       end = from
     }
-    return null
   } catch {
-    return null
   } finally {
     closeSync(fd)
   }
+}
+
+/**
+ * When each of the last runs It reopened a Claude Code conversation in began and ended, in
+ * milliseconds, with no end for one that has not been seen to end. Kept by the connector.
+ */
+export type ClaudeRuns = readonly (readonly [number, number | null])[]
+
+/**
+ * The permission mode a Claude Code conversation was last in, as Claude Code wrote it down in
+ * the file it keeps of the conversation, or null where that cannot be told: the mode of its
+ * newest turn that It did not start itself.
+ *
+ * The turns It started, by reopening the conversation, say nothing of the mode the person
+ * chose, and are passed over. Every one of them runs Claude Code's own command for running
+ * without a window, which Claude Code writes down as `sdk-cli`. But that is also how a turn is
+ * written down that a script, another program or the person started with the same command,
+ * and the mode such a turn was given is one that was chosen for the conversation: a
+ * conversation that a script began with `claude --print --permission-mode acceptEdits`, and
+ * that never ran in a window, was made to write its files. So a turn written down as `sdk-cli`
+ * is taken for It's own, and passed over, where its message has It's mark (`WOKEN_MARK`), or
+ * where it was begun while It was running the conversation (`runs`, when It began and ended
+ * each run of it): a turn begun then may be one that It's own run started itself, in a command,
+ * and is not taken for a choice of anyone's. Where It's note of its runs could not be read
+ * (`runs` is null), every turn written down as `sdk-cli` is passed over, as one that may be It's.
+ */
+export function claudeModeOf(
+  session: string,
+  cwd: string,
+  configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'),
+  runs: ClaudeRuns | null = [],
+): string | null {
+  const file = claudeRecord(session, cwd, configDir)
+  if (!file) return null
+  let mode: string | null = null
+  modeRows(file, (row) => {
+    const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : Number.NaN
+    // A turn begun while It was running the conversation is passed over however it was begun, as
+    // one that It's run may have started itself (through the Agent SDK as well as the command)
+    if (runs !== null && Number.isFinite(at) && runs.some(([from, to]) => at >= from && (to === null || at <= to))) return false
+    if (row.entrypoint === 'sdk-cli') {
+      if (runs === null || messageText(row).includes(WOKEN_MARK)) return false
+      // One whose time cannot be read cannot be told not to be of a run of It's
+      if (!Number.isFinite(at)) return false
+    }
+    mode = row.permissionMode as string
+    return true
+  })
+  return mode
+}
+
+/**
+ * The mode Claude Code began a run It reopened a conversation in, as Claude Code wrote it down
+ * of the run's turn: the newest turn of the conversation that has It's mark, written down as
+ * `sdk-cli`, and begun no earlier than `since`. Null until Claude Code has written it, which it
+ * does as the turn begins. Claude Code says nothing else of a mode it was asked for and did not
+ * give: where auto mode is not offered to a person, it starts in the mode that asks instead, and
+ * goes on.
+ */
+export function claudeRunMode(
+  session: string,
+  cwd: string,
+  since: number,
+  configDir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'),
+): string | null {
+  const file = claudeRecord(session, cwd, configDir)
+  if (!file) return null
+  let mode: string | null = null
+  modeRows(file, (row) => {
+    const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : Number.NaN
+    // Older than the run: what it wrote is not there yet
+    if (Number.isFinite(at) && at < since) return true
+    if (row.entrypoint !== 'sdk-cli' || !Number.isFinite(at) || !messageText(row).includes(WOKEN_MARK)) return false
+    mode = row.permissionMode as string
+    return true
+  })
+  return mode
 }
 
 /**

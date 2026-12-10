@@ -2,7 +2,7 @@
 // The backend's own tests: who may do what, and that what is stored is what was meant.
 // They run against an in-memory copy of the backend; the service that runs it, with its content
 // service, is stood in for by a stub that records what the backend asked of it.
-import { ALIVE, BackendClock, describeClick, LEASE_MS, LIMITS, PUBLICATION, QUOTA, STORAGE, STORE_KEY } from '@it/protocol'
+import { ALIVE, BackendClock, describeClick, LEASE_MS, LIMITS, PUBLICATION, QUOTA, STORAGE, STORE_KEY, TURN_ON_AGAIN_MS } from '@it/protocol'
 import { type FunctionReturnType, getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { convexTest } from 'convex-test'
@@ -1412,6 +1412,30 @@ describe('publishing', () => {
     expect(await code(theirs.as.mutation(api.artifacts.take, { slug: 'board', session: today }))).toBe('not_found')
   })
 
+  test('a page is given to a conversation only while no conversation has it, where that is asked, with what was waiting on it', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const laptop = await machineOf(t, 'alice', 'laptop')
+    const first = { harness: 'opencode', id: 'ses_first' }
+    const second = { harness: 'opencode', id: 'ses_second' }
+    // Made in no conversation, as by an OpenCode that has not loaded It's add-on
+    const p = await publish(laptop, 'ping')
+    const { actionId } = await alice.browser.mutation(api.actions.submit, {
+      artifactId: p.artifactId,
+      displayKey: displayKey('alice'),
+      envelope: envelope('click-0001'),
+    })
+    const owner = async () => (await alice.browser.query(api.artifacts.get, { slug: 'ping' })).session
+    expect(await owner()).toBeNull()
+    expect(await laptop.as.mutation(api.artifacts.take, { artifactId: p.artifactId, session: first, agent: 'opencode', unowned: true })).toEqual({ took: true })
+    expect(await owner()).toEqual(first)
+    await settle(t)
+    expect((await inbox(laptop, [first])).map((c) => c.id)).toEqual([actionId])
+    // Once a conversation has it, it is given to no other this way, and nothing changes
+    expect(await laptop.as.mutation(api.artifacts.take, { artifactId: p.artifactId, session: second, unowned: true })).toEqual({ took: false })
+    expect(await owner()).toEqual(first)
+  })
+
   test('a conversation that carries on as another hands every page it has on this machine to that one, with what was waiting on them, and none it has elsewhere', async () => {
     const t = backend()
     const alice = await person(t, 'alice')
@@ -1806,10 +1830,10 @@ describe('tour page ownership', () => {
     const m = await machineOf(t, 'tour-clear-all')
     await m.as.mutation(api.tour.wait, { waitId: 'waiting-command', first: true })
     const waiting = await m.as.query(api.tour.get, {})
-    for (const name of ['menu', 'whiteboard', 'chess', 'checklist', 'drums', 'button', 'done']) await make(m, name)
+    for (const name of ['start', 'menu', 'whiteboard', 'chess', 'checklist', 'drums', 'button', 'done']) await make(m, name)
     await publish(m, 'tour-of-my-project')
     expect(await m.as.mutation(api.tour.clear, {})).toEqual({
-      requested: ['tour-menu', 'tour-whiteboard', 'tour-chess', 'tour-checklist', 'tour-drums', 'tour-button', 'tour-done'].map((slug) => ({
+      requested: ['tour-start', 'tour-menu', 'tour-whiteboard', 'tour-chess', 'tour-checklist', 'tour-drums', 'tour-button', 'tour-done'].map((slug) => ({
         slug,
         job: expect.any(String),
       })),
@@ -1857,6 +1881,20 @@ describe('tour page ownership', () => {
     await expect(start(m, 'chess')).rejects.toThrow('tour does not own')
   })
 
+  test('a tour page that no conversation has stays the tour’s when it is given to its first conversation', async () => {
+    const t = backend()
+    const m = await machineOf(t, 'tour-unowned')
+    const mine = { harness: 'opencode', id: 'ses_after_restart' }
+    // Made by an OpenCode that had not loaded It's add-on, so in no conversation
+    const made = await publish(m, 'tour-chess', { tour: 'chess', state: '{"reply":"","note":""}' })
+    expect(await m.as.mutation(api.artifacts.take, { artifactId: made.artifactId, session: mine, unowned: true })).toEqual({ took: true })
+    expect((await t.run((ctx) => ctx.db.get(made.artifactId)))!.tour).not.toBeNull()
+    // The tour carries on with it in that conversation
+    const pending = await start(m, 'chess')
+    await finish(m, pending)
+    expect((await m.as.query(api.artifacts.get, { slug: 'tour-chess' })).session).toEqual(mine)
+  })
+
   test('reusing an id after deletion never gives the replacement an old tour mark', async () => {
     const t = backend()
     const m = await machineOf(t, 'tour-reused')
@@ -1867,6 +1905,62 @@ describe('tour page ownership', () => {
     await expect(finish(m, pending)).rejects.toThrow('No such page')
     expect((await m.as.mutation(api.tour.clear, {})).kept).toEqual(['tour-chess'])
     expect(await m.as.query(api.artifacts.get, { slug: 'tour-chess' })).toEqual(before)
+  })
+
+  test('a picture is written for an action only where it was done on the tour’s first page as the machine that asks published it', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    const other = await machineOf(t, 'alice', 'desk')
+    let clicks = 0
+    const click = async (artifactId: any, contentVersion: number) =>
+      (
+        await alice.browser.mutation(api.actions.submit, {
+          artifactId,
+          displayKey: displayKey('alice'),
+          envelope: envelope(`click-${String(++clicks).padStart(4, '0')}`, { contentVersion }),
+        })
+      ).actionId as string
+    const may = (who: Awaited<ReturnType<typeof machineOf>>, id: string) => who.as.query(api.tour.picture, { id })
+    // It's own first page of the tour, as this machine published it with `it tour show start`
+    const own = await publish(m, 'tour-start', { tour: 'start', state: '{}' })
+    const onOwn = await click(own.artifactId, own.version)
+    expect(await may(m, onOwn)).toBe(true)
+    // Another of the person's machines did not publish it
+    expect(await may(other, onOwn)).toBe(false)
+    // Another machine publishes over it as the tour's: the page stays the tour's and this machine's, and what is done on that version is not this machine's to write
+    const over = await publish(other, 'tour-start', { tour: 'start', state: '{}' })
+    const onOver = await click(own.artifactId, over.version)
+    expect(await may(m, onOver)).toBe(false)
+    expect(await may(other, onOver)).toBe(true)
+    // An agent's own page under the tour's id, published as any page is
+    const agents = await publish(m, 'tour-start')
+    const onAgents = await click(own.artifactId, agents.version)
+    expect(await may(m, onAgents)).toBe(false)
+    expect(await may(other, onAgents)).toBe(false)
+    // What was done on It's own version before then still is
+    expect(await may(m, onOwn)).toBe(true)
+    // A version that the screen says it showed and that is no version of the page
+    expect(await may(m, await click(own.artifactId, 99))).toBe(false)
+    // Another page of the tour, published as the tour's, is not its first page
+    const chess = await publish(m, 'tour-chess', { tour: 'chess', state: '{"reply":"","note":""}' })
+    expect(await may(m, await click(chess.artifactId, chess.version))).toBe(false)
+    // An action of nobody's, and one of another person's
+    expect(await may(m, 'not an id')).toBe(false)
+    const bob = await person(t, 'bob')
+    const bobs = await machineOf(t, 'bob')
+    const theirs = await publish(bobs, 'tour-start', { tour: 'start', state: '{}' })
+    const onTheirs = (
+      await bob.browser.mutation(api.actions.submit, {
+        artifactId: theirs.artifactId,
+        displayKey: displayKey('bob'),
+        envelope: envelope('click-bob1', { contentVersion: theirs.version }),
+      })
+    ).actionId as string
+    expect(await may(bobs, onTheirs)).toBe(true)
+    expect(await may(m, onTheirs)).toBe(false)
+    // And only a machine asks
+    expect(await code(alice.browser.query(api.tour.picture, { id: onOwn }))).toBe('forbidden')
   })
 
   test('tour ownership rejects unknown names and callers without machine authority', async () => {
@@ -2410,6 +2504,9 @@ describe('clicks and their delivery', () => {
     await m.as.mutation(api.delivery.settle, { id: actionId, outcome: 'succeeded' })
     const [seen] = await alice.browser.query(api.actions.forArtifact, { artifactId: p.artifactId })
     expect(seen).toMatchObject({ delivery: 'handed_off', route: 'addon', outcome: 'succeeded' })
+    // With when the agent said so, which the page's bar weighs an answer on the page against
+    expect(Date.now() - seen.settledAt!).toBeLessThan(60_000)
+    expect(seen.settledAt!).toBeGreaterThanOrEqual(first.at)
     expect(seen).not.toHaveProperty('payload')
     expect((await m.as.query(api.actions.forArtifact, { slug: 'plan' }))[0]).toHaveProperty('payload')
     // An agent told only the action's id can read it, whatever has become of it
@@ -2794,6 +2891,104 @@ describe('clicks and their delivery', () => {
     expect((await inbox(m, [], ['codex'])).map((c) => c.id)).toEqual(queued.slice(0, 2))
   })
 
+  test('the backend keeps the mode the owner chose for Codex on a machine, Approve for me where none was, tells a run that begins which it is, and takes a choice only from the owner’s own browser', async () => {
+    const { t, alice, m } = await setup()
+    const thread = { harness: 'codex', id: 'thr-reviewed' }
+    await publish(m, 'reviewed', { session: thread })
+    await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'codex', on: true })
+    const listed = async () =>
+      (await alice.browser.query(api.machines.list, {})).find((x: { id: string }) => x.id === m.id) as { wakeModes: { harness: string; mode: string }[] }
+    const begin = (more = {}) => m.as.mutation(api.machines.runBegan, { for: thread, ids: [], modes: ['codex', 'claude-code'], ...more })
+    // Nothing chosen: a run begins in the app's default, as on every machine before there was a choice
+    expect((await listed()).wakeModes).toEqual([])
+    expect(await begin()).toEqual({ stopped: false, mode: 'approve-for-me' })
+    // Chosen by the owner, a run that begins after is in it, whatever its machine had heard
+    for (const mode of ['full-access', 'read-only', 'ask', 'approve-for-me']) {
+      await alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'codex', mode })
+      expect((await listed()).wakeModes).toEqual([{ harness: 'codex', mode }])
+      expect((await m.as.query(api.machines.me, {})).wakeModes).toEqual([{ harness: 'codex', mode }])
+      expect(await begin()).toEqual({ stopped: false, mode })
+    }
+    // Nobody but the owner's own browser chooses: not the machine itself, not another of the owner's machines, not a screen paired to the owner, not another person
+    await alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'codex', mode: 'ask' })
+    const screen = await browserOf(t, 'alice', 'screen')
+    const bob = await person(t, 'bob')
+    const other = await machineOf(t, 'alice', 'desktop')
+    for (const caller of [m.as, other.as, screen.browser, bob.browser]) {
+      expect(await code(caller.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'codex', mode: 'full-access' }))).not.toBe('ok')
+      expect(await code(caller.mutation(api.machines.wakeMode, { machineId: other.id, harness: 'codex', mode: 'full-access' }))).not.toBe('ok')
+    }
+    expect((await listed()).wakeModes).toEqual([{ harness: 'codex', mode: 'ask' }])
+    // Nor a mode the app does not offer, or an app that has no choice
+    expect(await code(alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'codex', mode: 'yolo' }))).toBe('invalid')
+    expect(await code(alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'pi', mode: 'ask' }))).toBe('invalid')
+    // A name this It does not know, as a newer one may have written, reads as the mode that allows least
+    await t.run((ctx) => ctx.db.patch(m.id as never, { wakeModes: [{ harness: 'codex', mode: 'something-newer' }] }))
+    expect(await begin()).toEqual({ stopped: false, mode: 'read-only' })
+    // How the run was in fact reopened, where it is not as chosen, is said on the page in It's own words, from a code the machine running it gives of its own run
+    await alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'codex', mode: 'full-access' })
+    await begin({ run: 'run-1' })
+    const note = { for: thread, run: 'run-1', why: 'refused', mode: 'full-access', instead: 'approve-for-me' }
+    expect(await other.as.mutation(api.machines.runNoted, note)).toEqual({ noted: false })
+    expect(await m.as.mutation(api.machines.runNoted, { ...note, run: 'run-0' })).toEqual({ noted: false })
+    expect(await code(m.as.mutation(api.machines.runNoted, { ...note, why: 'Read Only; nothing can change' }))).toBe('invalid')
+    expect(await code(m.as.mutation(api.machines.runNoted, { ...note, instead: 'anything at all' }))).toBe('invalid')
+    // Nor a note that would say something untrue: that a mode which allows more allows less, or an unreviewed mode other than Approve for me
+    expect(await code(m.as.mutation(api.machines.runNoted, { ...note, mode: 'read-only', instead: 'full-access' }))).toBe('invalid')
+    expect(await code(m.as.mutation(api.machines.runNoted, { ...note, why: 'unreviewed', mode: 'full-access', instead: 'ask' }))).toBe('invalid')
+    expect(await code(screen.browser.mutation(api.machines.runNoted, note))).not.toBe('ok')
+    expect(await m.as.mutation(api.machines.runNoted, note)).toEqual({ noted: true })
+    expect((await alice.browser.query(api.artifacts.get, { slug: 'reviewed' })).run).toMatchObject({ note: 'refused:full-access:approve-for-me' })
+    // Another app, which has no choice, is told nothing of one
+    expect(await m.as.mutation(api.machines.runBegan, { for: { harness: 'pi', id: 'pi-1' }, modes: ['codex', 'claude-code'] })).toEqual({ stopped: false })
+  })
+
+  test('the backend does not let a machine whose It is from before the choice of mode run Codex where it may run more than the owner chose, and the page says where it runs less', async () => {
+    const { t, alice, m } = await setup()
+    const thread = { harness: 'codex', id: 'thr-older' }
+    await publish(m, 'older', { session: thread })
+    await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'codex', on: true })
+    // An older connector does not say that it knows modes; it gives Codex the workspace sandbox and leaves who approves to the person's own settings: at most Approve for me
+    const olderBegins = () => m.as.mutation(api.machines.runBegan, { for: thread, ids: [], run: 'old-run' })
+    const fails = async () => ((await t.run((ctx) => ctx.db.get(m.id as never))) as { fails?: { why: string }[] }).fails ?? []
+    // Nothing chosen, in a record from before there was a choice: it runs as that It always ran it, with nothing said
+    expect(await olderBegins()).toEqual({ stopped: false, mode: 'approve-for-me' })
+    expect(await fails()).toEqual([])
+    expect((await alice.browser.query(api.artifacts.get, { slug: 'older' })).run).toMatchObject({ note: null })
+    await m.as.mutation(api.machines.runEnded, { for: thread, ok: true, run: 'old-run' })
+    // Read Only and Ask for approval allow less than that: no run is started, and the page says why
+    for (const mode of ['read-only', 'ask']) {
+      await alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'codex', mode })
+      expect(await olderBegins()).toEqual({ stopped: false, off: true })
+      expect((await fails()).at(-1)?.why).toMatch(/It from before the choice of mode/)
+    }
+    // And it stays said, though that It then says its run went well, as it does of one it did not start
+    await m.as.mutation(api.machines.runEnded, { for: thread, ok: true, run: 'old-run' })
+    expect((await fails()).at(-1)?.why).toMatch(/It from before the choice of mode/)
+    // Approve for me is the most it may run: it goes ahead, with nothing to say, and what was said of it is over
+    await alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'codex', mode: 'approve-for-me' })
+    expect(await olderBegins()).toEqual({ stopped: false, mode: 'approve-for-me' })
+    expect(await fails()).toEqual([])
+    expect((await alice.browser.query(api.artifacts.get, { slug: 'older' })).run).toMatchObject({ note: null })
+    // Full Access allows more: it runs, in what it runs, and the page says so
+    await alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'codex', mode: 'full-access' })
+    expect(await olderBegins()).toEqual({ stopped: false, mode: 'full-access' })
+    expect((await alice.browser.query(api.artifacts.get, { slug: 'older' })).run).toMatchObject({ note: 'older:full-access:approve-for-me' })
+  })
+
+  test('a computer that takes the place of another takes the mode chosen there for its reopened conversations, as it stands when the place is given up', async () => {
+    const { t, alice, m } = await setup()
+    const rows = async () => t.run((ctx) => ctx.db.query('machines').collect())
+    // A second identity of the same computer asks for its place while the first is still live
+    const heir = await machineOf(t, 'alice', 'the laptop again')
+    await t.run((ctx) => ctx.db.patch(heir.id as never, { replaces: m.id as never }))
+    // The owner chooses on the first after that, and then gives its place up
+    await alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'codex', mode: 'read-only' })
+    await alice.browser.mutation(api.machines.revoke, { machineId: m.id })
+    await settle(t)
+    expect((await rows()).find((x) => x._id === heir.id)?.wakeModes).toEqual([{ harness: 'codex', mode: 'read-only' }])
+  })
+
   test('a click that another machine handed over is lost to a machine that was at work on it, and one that its own agent said was done is not', async () => {
     const { t, m, click } = await setup()
     const other = await machineOf(t, 'alice', 'desktop')
@@ -2816,12 +3011,112 @@ describe('clicks and their delivery', () => {
     expect(await other.as.query(api.delivery.lost, { ids: [second] })).toEqual([])
   })
 
+  test('a reopened Claude Code conversation runs in the mode the owner chose for Claude Code, Auto where none was, and the page says where it ran in less than chosen or more than the conversation was last in', async () => {
+    const { t, alice, m } = await setup()
+    await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
+    const begin = (more = {}) => m.as.mutation(api.machines.runBegan, { for: SESSION, ids: [], modes: ['codex', 'claude-code'], ...more })
+    const page = async () => (await alice.browser.query(api.artifacts.get, { slug: 'plan' })).run as { note: string | null } | null
+    // Nothing chosen: Auto
+    expect(await begin()).toEqual({ stopped: false, mode: 'auto' })
+    // Each mode Claude Code offers, and the conversation's own, takes effect from the next run, with nothing restarted
+    for (const mode of ['bypassPermissions', 'acceptEdits', 'default', 'dontAsk', 'conversation', 'auto']) {
+      await alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'claude-code', mode })
+      expect(await begin()).toEqual({ stopped: false, mode })
+    }
+    // Not plan mode, which is not offered, nor another app's mode
+    expect(await code(alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'claude-code', mode: 'plan' }))).toBe('invalid')
+    expect(await code(alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'claude-code', mode: 'full-access' }))).toBe('invalid')
+    // A name a newer It may have written reads as the mode that allows least
+    await t.run((ctx) => ctx.db.patch(m.id as never, { wakeModes: [{ harness: 'claude-code', mode: 'everything' }] }))
+    expect(await begin()).toEqual({ stopped: false, mode: 'dontAsk' })
+    // What the machine says of its run is said on the page in It's words: a step down, and a raise above the conversation's own mode
+    await alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'claude-code', mode: 'auto' })
+    await begin({ run: 'run-1' })
+    expect(await m.as.mutation(api.machines.runNoted, { for: SESSION, run: 'run-1', why: 'refused', mode: 'auto', instead: 'acceptEdits' })).toEqual({
+      noted: true,
+    })
+    expect(await page()).toMatchObject({ note: 'refused:auto:acceptEdits' })
+    expect(await m.as.mutation(api.machines.runNoted, { for: SESSION, run: 'run-1', why: 'raised', mode: 'default', instead: 'auto' })).toEqual({ noted: true })
+    expect(await page()).toMatchObject({ note: 'raised:default:auto' })
+    expect(await m.as.mutation(api.machines.runNoted, { for: SESSION, run: 'run-1', why: 'raised', mode: 'plan', instead: 'acceptEdits' })).toEqual({
+      noted: true,
+    })
+    // Never one that would be untrue: a raise to less, or a step down to more
+    expect(await code(m.as.mutation(api.machines.runNoted, { for: SESSION, run: 'run-1', why: 'raised', mode: 'auto', instead: 'default' }))).toBe('invalid')
+    expect(await code(m.as.mutation(api.machines.runNoted, { for: SESSION, run: 'run-1', why: 'refused', mode: 'acceptEdits', instead: 'auto' }))).toBe(
+      'invalid',
+    )
+    await m.as.mutation(api.machines.runEnded, { for: SESSION, run: 'run-1', ok: true })
+    expect(await page()).toBeNull()
+  })
+
+  test('a machine says which apps it reopens in the mode chosen: an app it does not name is run as by an It from before the choice, and its old word that it knows modes is taken for Codex alone', async () => {
+    const { alice, m } = await setup()
+    await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
+    await alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'claude-code', mode: 'default' })
+    const begin = (modes: boolean | string[]) => m.as.mutation(api.machines.runBegan, { for: SESSION, ids: [], modes })
+    // It names Claude Code: Manual chosen holds
+    expect(await begin(['codex', 'claude-code'])).toEqual({ stopped: false, mode: 'default' })
+    // It names Codex alone, or says only that it knows modes, as an It did that knew Codex's alone: Claude Code is run as an older It runs it, so Manual chosen is not let run
+    expect(await begin(['codex'])).toEqual({ stopped: false, off: true })
+    expect(await begin(true)).toEqual({ stopped: false, off: true })
+    // And what it says in its reports is kept, for the Machines page, with the old word read the same way
+    await m.as.mutation(api.machines.report, { connectorVersion: '9.9.9', harnesses: [], modes: true })
+    expect(((await alice.browser.query(api.machines.list, {})) as { id: string; modes: readonly string[] }[]).find((x) => x.id === m.id)?.modes).toEqual([
+      'codex',
+    ])
+    await m.as.mutation(api.machines.report, { connectorVersion: '9.9.9', harnesses: [], modes: ['codex', 'claude-code'] })
+    expect(((await alice.browser.query(api.machines.list, {})) as { id: string; modes: readonly string[] }[]).find((x) => x.id === m.id)?.modes).toEqual([
+      'codex',
+      'claude-code',
+    ])
+  })
+
+  test('a machine whose It is from before the choice reopens Claude Code as it always did where the owner chose nothing, and where they chose a mode it may run more than, it is not let, and the page says which machine to update', async () => {
+    const { t, alice, m } = await setup()
+    await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
+    // An older connector does not say that it knows modes; it reopens a conversation in the mode it was last in, which can be Bypass Permissions
+    const olderBegins = (run = 'old-run') => m.as.mutation(api.machines.runBegan, { for: SESSION, ids: [], run })
+    const fails = async () => ((await t.run((ctx) => ctx.db.get(m.id as never))) as { fails?: { why: string }[] }).fails ?? []
+    const page = async () => (await alice.browser.query(api.artifacts.get, { slug: 'plan' })).run as { note: string | null } | null
+    // A record from before there was a choice, and one where the choice was never made: Auto is the starting value only, and
+    // the older It runs it as it always did, with nothing said. An update of the It it joined does not take Auto-wake away from it
+    for (const record of [undefined, [{ harness: 'codex', mode: 'ask' }]]) {
+      await t.run((ctx) => ctx.db.patch(m.id as never, { wakeModes: record }))
+      expect(await olderBegins()).toEqual({ stopped: false, mode: 'auto' })
+      expect(await fails()).toEqual([])
+      expect(await page()).toMatchObject({ note: null })
+      await m.as.mutation(api.machines.runEnded, { for: SESSION, ok: true, run: 'old-run' })
+    }
+    // Auto chosen is not the starting value: the older It may run more than it, so it is not let run, and the page says
+    // which machine to update for the choice to hold
+    for (const mode of ['auto', 'acceptEdits', 'default', 'dontAsk']) {
+      await alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'claude-code', mode })
+      expect(await olderBegins()).toEqual({ stopped: false, off: true })
+      expect((await fails()).at(-1)?.why).toBe(
+        'laptop runs an It from before the choice of mode, which cannot reopen this conversation in the mode chosen for it. Run `it upgrade` on laptop for the choice to hold there, or choose another mode under Machines',
+      )
+    }
+    // Bypass Permissions, the most it may run, and the conversation's own, which is what it does, go ahead with nothing said
+    for (const mode of ['bypassPermissions', 'conversation']) {
+      await alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'claude-code', mode })
+      expect(await olderBegins()).toEqual({ stopped: false, mode })
+      expect(await fails()).toEqual([])
+    }
+    // And a connector that knows modes is let run whatever is chosen
+    await alice.browser.mutation(api.machines.wakeMode, { machineId: m.id, harness: 'claude-code', mode: 'default' })
+    expect(await m.as.mutation(api.machines.runBegan, { for: SESSION, ids: [], run: 'new-run', modes: ['codex', 'claude-code'] })).toEqual({
+      stopped: false,
+      mode: 'default',
+    })
+  })
+
   test('a stop drops what waits for the conversation on the machine it was stopped on, and nothing of a conversation of the same name on another machine', async () => {
     const { t, alice, m, p, click } = await setup()
     const other = await machineOf(t, 'alice', 'desktop')
     const theirs = await publish(other, 'elsewhere', { session: SESSION })
     await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     const here = (await click('click-0001')).actionId
     const there = (
       await alice.browser.mutation(api.actions.submit, { artifactId: theirs.artifactId, displayKey: displayKey('alice'), envelope: envelope('click-0002') })
@@ -2842,7 +3137,7 @@ describe('clicks and their delivery', () => {
     const { t, alice, m, p, click } = await setup()
     const second = await publish(m, 'second', { session: SESSION })
     await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     const here = (await click('click-0001')).actionId
     const there = (
       await alice.browser.mutation(api.actions.submit, { artifactId: second.artifactId, displayKey: displayKey('alice'), envelope: envelope('click-0002') })
@@ -2921,7 +3216,7 @@ describe('clicks and their delivery', () => {
   test('a stop drops everything that was waiting for the conversation by then, however much that is, and nothing done on the page after it', async () => {
     const { t, alice, m, p } = await setup()
     await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     // More waiting than one step drops: some that nobody has yet, and some a machine has in hand
     const made = Date.now()
     await t.run(async (ctx) => {
@@ -2990,7 +3285,7 @@ describe('clicks and their delivery', () => {
     const oldest = await publish(m, 'oldest', { session: SESSION })
     const older = await publish(m, 'older', { session: SESSION })
     await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     const made = Date.now()
     // Each carries as much as an action may
     const payload = JSON.stringify({ text: 'x'.repeat(LIMITS.actionPayloadBytes - 11) })
@@ -3038,7 +3333,7 @@ describe('clicks and their delivery', () => {
     const another = { harness: 'claude-code', id: 'sess-2' }
     const other = await publish(m, 'other', { session: another })
     await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     const made = Date.now()
     await t.run(async (ctx) => {
       const put = async (artifactId: string, of: { harness: string; id: string }, n: number) => {
@@ -3248,11 +3543,11 @@ describe('clicks and their delivery', () => {
     const first = (await click('click-run-0001')).actionId
     await m.as.mutation(api.delivery.claim, { ids: [first as never], for: SESSION })
     const began = Date.now()
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     expect(await onPage()).toMatchObject({ since: began, stopping: false })
     expect((await m.as.query(api.machines.me, {})).runs).toEqual([{ harness: 'claude-code', sessionId: 'sess-1', since: began }])
     // Said twice, it is one run
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     expect((await m.as.query(api.machines.me, {})).runs.length).toBe(1)
     await vi.advanceTimersByTimeAsync(5000)
     const waiting = (await click('click-run-0002')).actionId
@@ -3295,7 +3590,7 @@ describe('clicks and their delivery', () => {
     const next = (await click('click-run-0003')).actionId
     expect(await offered()).toEqual([next])
     // A machine with nothing named says that nothing it reopened is running
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     await m.as.mutation(api.machines.runEnded, {})
     expect((await m.as.query(api.machines.me, {})).runs).toEqual([])
     // Why a conversation could not be reopened is said on its page, and taken back once it has run
@@ -3314,7 +3609,7 @@ describe('clicks and their delivery', () => {
     expect(await code(alice.browser.mutation(api.machines.wakeFailed, { for: SESSION, why: 'x' }))).toBe('forbidden')
     // Another person can stop nothing of it, and a machine cannot stop for a person
     const bob = await person(t, 'bob')
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     expect(await code(bob.browser.mutation(api.artifacts.stop, { artifactId: p.artifactId }))).toBe('not_found')
     expect(await code(m.as.mutation(api.artifacts.stop, { artifactId: p.artifactId }))).toBe('forbidden')
     expect(await onPage()).toMatchObject({ stopping: false })
@@ -3322,22 +3617,22 @@ describe('clicks and their delivery', () => {
 
   test('a machine that says a stopped run is over is told it was stopped, however often it says so, and of that run alone', async () => {
     const { alice, m, p } = await setup()
-    await m.as.mutation(api.machines.runBegan, { for: SESSION, run: 'stopped-run' })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION, run: 'stopped-run' })
     expect(await alice.browser.mutation(api.artifacts.stop, { artifactId: p.artifactId })).toEqual({ stopping: true })
     expect(await m.as.mutation(api.machines.runEnded, { for: SESSION, run: 'stopped-run' })).toEqual({ stopped: true })
     // Said again, as by a machine that did not hear the answer: the run is gone, and the stop is still told
     expect(await m.as.mutation(api.machines.runEnded, { for: SESSION, run: 'stopped-run' })).toEqual({ stopped: true })
     // Another run of the same conversation was not stopped
-    await m.as.mutation(api.machines.runBegan, { for: SESSION, run: 'next-run' })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION, run: 'next-run' })
     expect(await m.as.mutation(api.machines.runEnded, { for: SESSION, run: 'next-run' })).toEqual({ stopped: false })
   })
 
   test('the ending of an earlier run of a conversation, told late, does not take away the run that has begun since, and an ending that names none is never that of a named run', async () => {
     const { m } = await setup()
     const runs = async () => (await m.as.query(api.machines.me, {})).runs.map((r) => (r as { run?: string }).run ?? null)
-    await m.as.mutation(api.machines.runBegan, { for: SESSION, run: 'first' })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION, run: 'first' })
     // The same conversation is reopened again before the first run's ending has been heard
-    await m.as.mutation(api.machines.runBegan, { for: SESSION, run: 'second' })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION, run: 'second' })
     expect(await runs()).toEqual(['second'])
     await m.as.mutation(api.machines.runEnded, { for: SESSION, run: 'first' })
     await m.as.mutation(api.machines.runEnded, { for: SESSION })
@@ -3345,7 +3640,7 @@ describe('clicks and their delivery', () => {
     await m.as.mutation(api.machines.runEnded, { for: SESSION, run: 'second', ok: true })
     expect(await runs()).toEqual([])
     // A run begun with no name, as an earlier It begins them, is ended by an ending with none and by no other
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     await m.as.mutation(api.machines.runEnded, { for: SESSION, run: 'second' })
     expect(await runs()).toEqual([null])
     await m.as.mutation(api.machines.runEnded, { for: SESSION })
@@ -3357,7 +3652,7 @@ describe('clicks and their delivery', () => {
     await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
     const listed = async () => (await m.as.query(api.machines.me, {})).runs.map((r) => [(r as { run?: string }).run ?? null, r.stop ?? false])
     // The run before is over on its machine, and It still has it down as running: its ending has not been heard
-    await m.as.mutation(api.machines.runBegan, { for: SESSION, run: 'before' })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION, run: 'before' })
     // The next thing done on the page is taken by the machine, which gets a new run ready for it
     const waiting = (await click('click-0001')).actionId
     await m.as.mutation(api.delivery.claim, { ids: [waiting as never], for: SESSION })
@@ -3365,18 +3660,30 @@ describe('clicks and their delivery', () => {
     // The person presses Stop, beside the run that is still listed
     expect(await alice.browser.mutation(api.artifacts.stop, { artifactId: p.artifactId })).toEqual({ stopping: true })
     // Told now that the new run begins for that click, It says the click was stopped, and lists no new run
-    expect(await m.as.mutation(api.machines.runBegan, { for: SESSION, run: 'next', ids: [waiting] })).toEqual({ stopped: true })
+    expect(await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION, run: 'next', ids: [waiting] })).toEqual({
+      stopped: true,
+    })
     expect(await listed()).toEqual([['before', true]])
     // What is done after the stop is reopened for as before, and a run told of with nothing named begins as it always did
     await vi.advanceTimersByTimeAsync(1000)
     const after = (await click('click-0002')).actionId
-    expect(await m.as.mutation(api.machines.runBegan, { for: SESSION, run: 'next', ids: [after] })).toEqual({ stopped: false })
+    expect(await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION, run: 'next', ids: [after] })).toEqual({
+      stopped: false,
+      mode: 'auto',
+    })
     expect(await listed()).toEqual([['next', false]])
-    expect(await m.as.mutation(api.machines.runBegan, { for: SESSION, run: 'another' })).toEqual({ stopped: false })
+    expect(await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION, run: 'another' })).toEqual({
+      stopped: false,
+      mode: 'auto',
+    })
     // A click that is no longer there is not there to be reopened for: its page was deleted meanwhile, and what the stop said of it went with it
-    expect(await m.as.mutation(api.machines.runBegan, { for: SESSION, run: 'another', ids: ['not an id'] })).toEqual({ stopped: true })
+    expect(await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION, run: 'another', ids: ['not an id'] })).toEqual({
+      stopped: true,
+    })
     await alice.browser.mutation(api.artifacts.remove, { artifactId: p.artifactId })
-    expect(await m.as.mutation(api.machines.runBegan, { for: SESSION, run: 'another', ids: [after] })).toEqual({ stopped: true })
+    expect(await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION, run: 'another', ids: [after] })).toEqual({
+      stopped: true,
+    })
     expect(await listed()).toEqual([['another', false]])
   })
 
@@ -3387,10 +3694,16 @@ describe('clicks and their delivery', () => {
     await m.as.mutation(api.delivery.claim, { ids: [waiting as never], for: SESSION })
     // The person switches it off, and the machine, which has not heard yet, says the run begins
     await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: false })
-    expect(await m.as.mutation(api.machines.runBegan, { for: SESSION, run: 'next', ids: [waiting] })).toEqual({ stopped: false, off: true })
+    expect(await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION, run: 'next', ids: [waiting] })).toEqual({
+      stopped: false,
+      off: true,
+    })
     expect((await m.as.query(api.machines.me, {})).runs).toEqual([])
     await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
-    expect(await m.as.mutation(api.machines.runBegan, { for: SESSION, run: 'next', ids: [waiting] })).toEqual({ stopped: false })
+    expect(await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION, run: 'next', ids: [waiting] })).toEqual({
+      stopped: false,
+      mode: 'auto',
+    })
   })
 
   test('clicks that were set aside, or are another machine’s, never hide one a listening machine may take', async () => {
@@ -4202,6 +4515,7 @@ describe('displays and machines', () => {
         'delivery.holdBack',
         'displays.lock',
         'artifacts.notLoaded',
+        'artifacts.take.unowned',
         'turns.say',
         'machines.notLoaded',
       ],
@@ -4624,6 +4938,9 @@ describe('displays and machines', () => {
     ['codex', true, 'unavailable', '0.160.0', 'unavailable', false],
     ['codex', true, 'future-state', '0.160.0', 'unknown', false],
     ['claude-code', true, 'connected', '2.1.287', 'connected', false],
+    // Turned off in the app on that machine: said as that, and not as connecting
+    ['claude-code', true, 'disabled', '2.1.287', 'disabled', false],
+    ['codex', true, 'disabled', '0.160.0', 'disabled', false],
     ['openclaw', true, 'connected', '2026.9.6', 'connected', false],
     ['openclaw', false, 'connected', '2026.9.6', 'disconnected', false],
   ] as const)(
@@ -4853,6 +5170,69 @@ describe('displays and machines', () => {
     expect(await code(ask(host.id))).toBe('conflict')
   })
 
+  test('only the owner’s own browser can have a machine turn an app’s add-on back on, only where the machine says the app has it turned off, and the machine says how it went', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const desk = await machineOf(t, 'alice', 'the desk')
+    const onSite = async () => (await alice.browser.query(api.machines.list, {})).find((m) => m.id === desk.id)!
+    const ask = (harness: string, as = alice.browser, machineId = desk.id) => as.mutation(api.machines.turnOn, { machineId: machineId as never, harness })
+    const report = (addon: string) =>
+      desk.as.mutation(api.machines.report, {
+        connectorVersion: '0.1.0',
+        harnesses: [
+          { id: 'claude-code', version: '2.1.287', addon },
+          { id: 'pi', version: '0.82.0', addon: 'disabled' },
+        ],
+      })
+    await desk.as.mutation(api.machines.choose, { harnesses: ['claude-code', 'pi'] })
+    // On, nothing is turned on
+    await report('connected')
+    expect(await code(ask('claude-code'))).toBe('conflict')
+    await report('disabled')
+    expect(await onSite()).toMatchObject({ turnOn: [] })
+    // Not for an app It knows no command of to turn it on with, nor for one It does not know at all
+    expect(await code(ask('pi'))).toBe('invalid')
+    expect(await code(ask('made-up'))).toBe('invalid')
+    // Nor by a machine, which is to say by an agent, nor by a screen, nor of another person's machine
+    expect(await code(ask('claude-code', desk.as as never))).toBe('forbidden')
+    const screen = await browserOf(t, 'alice', 'screen')
+    expect(await code(ask('claude-code', screen.browser))).toBe('forbidden')
+    const bob = await person(t, 'bob')
+    expect(await code(ask('claude-code', bob.browser))).not.toBe('ok')
+    // Asked for by the owner, it is asked of the machine, with nothing but the app's name
+    expect(await code(ask('claude-code'))).toBe('ok')
+    expect((await onSite()).turnOn).toMatchObject([{ harness: 'claude-code', state: 'asked' }])
+    expect((await desk.as.query(api.machines.me, {})).turnOn).toEqual([{ harness: 'claude-code', at: expect.any(Number), state: 'asked' }])
+    expect(await desk.as.mutation(api.machines.turningOn, { harness: 'claude-code', state: 'working' })).toBe(true)
+    // Asked again while it is at work, it is the same asking
+    expect(await code(ask('claude-code'))).toBe('ok')
+    expect((await onSite()).turnOn).toMatchObject([{ harness: 'claude-code', state: 'working' }])
+    // It could not: why is kept for the site, cut to a length, and it can be asked for again
+    await desk.as.mutation(api.machines.turningOn, { harness: 'claude-code', state: 'failed', why: 'y'.repeat(1000) })
+    expect((await onSite()).turnOn).toMatchObject([{ harness: 'claude-code', state: 'failed', why: 'y'.repeat(300) }])
+    await report('disabled')
+    expect((await onSite()).turnOn).toMatchObject([{ state: 'failed' }])
+    // Not again at once, so that nobody keeps the machine running the app's command over and over
+    expect(await code(ask('claude-code'))).toBe('rate_limited')
+    // Nor can the machine take up again what failed as if it were asked
+    expect(await desk.as.mutation(api.machines.turningOn, { harness: 'claude-code', state: 'working' })).toBe(false)
+    await vi.advanceTimersByTimeAsync(TURN_ON_AGAIN_MS)
+    expect(await code(ask('claude-code'))).toBe('ok')
+    expect((await onSite()).turnOn).toMatchObject([{ harness: 'claude-code', state: 'asked' }])
+    // A machine speaks only of what it was asked
+    expect(await desk.as.mutation(api.machines.turningOn, { harness: 'codex', state: 'done' })).toBe(false)
+    expect((await onSite()).turnOn).toHaveLength(1)
+    // Done, and the machine reports the app with It's add-on on: there is nothing left to say of it
+    await desk.as.mutation(api.machines.turningOn, { harness: 'claude-code', state: 'done' })
+    expect((await onSite()).turnOn).toMatchObject([{ state: 'done' }])
+    await report('connected')
+    expect((await onSite()).turnOn).toEqual([])
+    // An app that is not connected on the machine is not asked of it
+    await desk.as.mutation(api.machines.choose, { harnesses: [] })
+    await report('disabled')
+    expect(await code(ask('claude-code'))).toBe('invalid')
+  })
+
   test('a machine is heard from each half minute its connector says so, and is off from the moment its connector says it is stopping, until the next one reports', async () => {
     const t = backend()
     const alice = await person(t, 'alice')
@@ -4979,6 +5359,23 @@ describe('whether a turn of a page’s conversation is running, as its machine s
     expect(await turn()).toEqual({ since: first + 10_000, endedAt: first + 14_000 })
   })
 
+  test('forgetting a machine’s turns a step at a time never takes away what the machine said after it asked for that', async () => {
+    const t = backend()
+    await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    const of = (n: number) => ({ harness: 'claude-code', id: `sess-${n}` })
+    for (let n = 0; n < 3; n++) {
+      vi.advanceTimersByTime(1_000)
+      await m.as.mutation(api.turns.say, { for: of(n), running: true })
+    }
+    const asked = Date.now()
+    vi.advanceTimersByTime(1_000)
+    await m.as.mutation(api.turns.say, { for: of(9), running: true })
+    // A later step of what was asked then, which runs after the machine has said this
+    await t.mutation(internal.turns.forget, { machineId: m.id as never, before: asked })
+    expect((await turns(t)).map((row) => row.sessionId)).toEqual(['sess-9'])
+  })
+
   test('a machine has room for so many records and no more: one past that takes the place of the turn that ended longest ago, and of the one running longest where none has ended', async () => {
     const t = backend()
     await person(t, 'alice')
@@ -5101,9 +5498,9 @@ describe('whether a turn of a page’s conversation is running, as its machine s
     const m = await machineOf(t, 'alice')
     await publish(m, 'plan', { session: SESSION })
     const said: string[] = []
-    for (let n = 0; n < 121; n++) said.push(await code(m.as.mutation(api.turns.say, { for: SESSION, running: n % 2 === 0 })))
+    for (let n = 0; n < 241; n++) said.push(await code(m.as.mutation(api.turns.say, { for: SESSION, running: n % 2 === 0 })))
     dropWhatAFailedCallScheduled()
-    expect([said.slice(0, 120).every((c) => c === 'ok'), said[120]]).toEqual([true, 'rate_limited'])
+    expect([said.slice(0, 240).every((c) => c === 'ok'), said[240]]).toEqual([true, 'rate_limited'])
     // The download has the machine by its name and its dates, and its pages and what was done on them
     const start = await alice.browser.mutation(api.account.exportStart, {})
     const held = [
@@ -5890,7 +6287,7 @@ describe('when a click was made', () => {
   test('a click made before Stop and sent after it goes with the stop, however many there are, and one made after Stop is delivered', async () => {
     const { t, alice, m, p, click, row, offered, paged } = await setup()
     await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     // Ten clicks and a message are made while It cannot be reached, and saved in the browser
     const before = Date.now()
     await vi.advanceTimersByTimeAsync(5 * MINUTE)
@@ -5925,7 +6322,7 @@ describe('when a click was made', () => {
   test('a click made just after Stop is never taken for one made before it, whatever the browser’s idea of the time', async () => {
     const { alice, m, p, click, offered } = await setup()
     await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     // The browser's own clock, an hour ahead of the backend's, and its clock that only goes forward, as the site tells the backend's time by them
     let mono = 1000
     let wall = Date.now() + HOUR
@@ -5980,7 +6377,7 @@ describe('when a click was made', () => {
   test('a heartbeat the machine slept through is never taken for a short one, so a click made just after Stop is delivered', async () => {
     const { alice, m, p, click, offered } = await setup()
     await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     // The browser's clocks, of which the one that only goes forward stands still while the machine sleeps, as it does in some browsers
     let mono = 1000
     let wall = Date.now()
@@ -6051,7 +6448,7 @@ describe('when a click was made', () => {
   test('a click is dropped by a Stop only where it was certainly made before it, and one that may have been made after is delivered', async () => {
     const { alice, m, p, click, row } = await setup()
     await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     // Made a second before Stop, and arriving a second after it: it goes with the stop
     const made = Date.now()
     await vi.advanceTimersByTimeAsync(1000)
@@ -6153,7 +6550,7 @@ describe('when a click was made', () => {
     expect((await row(first.actionId)).madeAt).toBe(made)
     // Made before a stop and sent after it, and then sent again: one click, stopped
     await alice.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     const before = Date.now()
     await vi.advanceTimersByTimeAsync(MINUTE)
     await alice.browser.mutation(api.artifacts.stop, { artifactId: p.artifactId })
@@ -6168,7 +6565,7 @@ describe('when a click was made', () => {
     const { t, m, p, row } = await setup()
     const screen = await paired(t, 'alice', 'owner', displayKey('kitchen'))
     await screen.browser.mutation(api.machines.wake, { machineId: m.id, harness: 'claude-code', on: true })
-    await m.as.mutation(api.machines.runBegan, { for: SESSION })
+    await m.as.mutation(api.machines.runBegan, { modes: ['codex', 'claude-code'], for: SESSION })
     const note = await m.as.mutation(api.notifications.send, { text: 'Deploy?', slug: 'plan', buttons: [{ label: 'Yes', action: 'yes' }] })
     const pressed = Date.now()
     await vi.advanceTimersByTimeAsync(MINUTE)
@@ -8548,6 +8945,41 @@ describe('publication transactions', () => {
     expect(await m.as.action(api.publish.finish, { artifactId: begun.artifactId, version: 1 })).toEqual(original)
     expect(await t.run((ctx) => ctx.db.get(begun.artifactId))).toEqual(live)
     expect(await code(m.as.action(api.publish.begin, { ...request, title: 'Different request' }))).toBe('conflict')
+  })
+
+  test('a begin refused for what it asked is said to be settled, and one refused for its identity is not', async () => {
+    const t = backend()
+    await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    // What an action passes on of a mutation's refusal arrives here as JSON in JSON
+    const refusal = (begun: Promise<unknown>) =>
+      begun.then(
+        () => null,
+        (e: ConvexError<string>) => {
+          let data: unknown = e.data
+          while (typeof data === 'string') data = JSON.parse(data)
+          return data as { code: string; message: string; settled?: boolean }
+        },
+      )
+    await publish(m, 'tour-checklist', { title: 'My checklist', state: '{"added":[],"note":""}' })
+    const tour = { slug: 'tour-checklist', title: 'A checklist', state: '{"added":[],"note":""}', files: page, tour: 'checklist' }
+    expect(await refusal(m.as.action(api.publish.begin, { ...tour, operation: 'tour-conflict-identity' }))).toMatchObject({
+      code: 'conflict',
+      settled: true,
+      message: expect.stringContaining('tour does not own'),
+    })
+    const owner = { machineId: m.id, session: { harness: 'claude', id: 'someone-else' } }
+    const taking = { slug: 'tour-checklist', title: 'Mine', files: page, session: SESSION, take: true, expectedOwner: owner }
+    expect(await refusal(m.as.action(api.publish.begin, { ...taking, operation: 'changed-owner-identity' }))).toMatchObject({
+      code: 'conflict',
+      settled: true,
+      message: expect.stringContaining('changed owner'),
+    })
+    // Nothing was recorded under either identity: the same one can be used again
+    await m.as.action(api.publish.begin, { slug: 'other', title: 'Other', files: page, operation: 'tour-conflict-identity' })
+    const used = await refusal(m.as.action(api.publish.begin, { slug: 'other', title: 'Changed', files: page, operation: 'tour-conflict-identity' }))
+    expect(used).toMatchObject({ code: 'conflict', message: 'That publication identity was used for another request.' })
+    expect(used?.settled).toBeUndefined()
   })
 
   test('a failed preparation keeps a named publication available to recover', async () => {

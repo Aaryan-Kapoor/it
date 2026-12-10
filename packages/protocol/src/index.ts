@@ -73,6 +73,13 @@ export const TAKES = {
   displayLock: 'displays.lock',
   /** Conversations needing the reload notice: the site subscribes only where this query is named. */
   reloadReport: 'artifacts.notLoaded',
+  /**
+   * A page given to a conversation only while no conversation has it (`unowned` on
+   * `artifacts.take`), as a page made before OpenCode had loaded It's add-on is. An older It
+   * refuses the argument, and keeps to itself why, so a command that is refused asks whether
+   * It names this, and says that the It this machine joined needs updating where it does not.
+   */
+  takeUnowned: 'artifacts.take.unowned',
   /** Machine reports of conversation turns, sent only when advertised by the backend. */
   turnReports: 'turns.say',
   /** Machine reports of open conversations missing the add-on. */
@@ -122,9 +129,13 @@ export function comparePlaces(a: ActionPlace | null, b: ActionPlace | null): num
 /** The word the interface uses for a thing shown on a display. It is said in one place so that it can be changed in one. */
 export const NOUN = { one: 'page', many: 'pages', One: 'Page', Many: 'Pages' } as const
 
-/** The built-in tour's fixed page ids and the order in which its examples are shown. */
-export const TOUR = { prefix: 'tour-', menu: 'menu', end: 'done', steps: ['whiteboard', 'chess', 'checklist', 'drums', 'button'] } as const
-export const TOUR_NAMES: readonly string[] = [TOUR.menu, ...TOUR.steps, TOUR.end]
+/**
+ * The built-in tour's fixed page ids: the page it begins on, which holds a first run of It on
+ * its own, and then the menu, the examples in the order in which they are shown, and the ending,
+ * for a person who asks to see more.
+ */
+export const TOUR = { prefix: 'tour-', start: 'start', menu: 'menu', end: 'done', steps: ['whiteboard', 'chess', 'checklist', 'drums', 'button'] } as const
+export const TOUR_NAMES: readonly string[] = [TOUR.start, TOUR.menu, ...TOUR.steps, TOUR.end]
 
 /** Token audiences. A token made for one is refused everywhere else. */
 export const AUDIENCE = {
@@ -399,6 +410,217 @@ export const CODEX_MIN_VERSION = '0.160.0'
  * on a machine where the person has switched that on for it.
  */
 export const WAKES: readonly Harness[] = ['claude-code', 'codex', 'pi', 'opencode', 'hermes']
+/** One permission mode a conversation that It reopens can be run in: its name as kept, its name in the app's own words, and what it lets a reopened conversation do. */
+export interface WakeModeChoice {
+  id: string
+  label: string
+  /** One plain line, of about ninety characters at most, of what a reopened conversation may do in this mode with nobody there: the Machines page shows it under the choice. The rest of what is true of it is in the documents. */
+  says: string
+  /** The mode It works best in, which the Machines page marks so. */
+  recommended?: true
+}
+/** The modes an agent app's reopened conversations can be run in, from the one that allows most to the one that allows least, and which is the default. */
+export interface WakeModeList {
+  default: string
+  choices: readonly WakeModeChoice[]
+}
+/**
+ * The choice that is no mode of the app's own: a conversation is reopened in the mode it was last
+ * in. Listed only for an app that can tell which that was. It has no place in the order from most
+ * to least, so it is never stepped down to.
+ */
+export const CONVERSATIONS_OWN = 'conversation'
+/**
+ * The permission mode a conversation that It reopens is run in, for each agent app, chosen on each
+ * machine beside the app's Auto-wake switch under Machines. Each app's choices are the modes the
+ * app itself offers for a run with nobody at the keyboard, by the app's own names, listed from the
+ * one that allows most to the one that allows least. Adding an app, or a mode, is adding to this,
+ * and to the command It starts it with (`carrying`): what is kept is the mode's name, so nothing
+ * kept changes. An app that is not here is offered no choice.
+ *
+ * Each app here needs its ceiling in `WAKE_MODE_LEGACY` as well: what an It that does not know the
+ * app's modes runs it in at most, by which `runBegan` holds such an It to the person's choice. One
+ * with none is taken to be one that may run its most permissive mode.
+ *
+ * `default` is the mode where none was chosen, as on every machine before the choice existed: one
+ * line per app, for the owner to change. It only ever steps down this list by itself: a name it
+ * does not know, which a newer It may have written, reads as the last choice, and where the app
+ * refuses a mode, it is reopened in the next one down (`wakeModeBelow`), never in one above.
+ */
+export const WAKE_MODES: Partial<Record<Harness, WakeModeList>> = {
+  // Claude Code's permission modes for a run with nobody at the keyboard, by the ids its
+  // `--permission-mode` takes and the titles Claude Code itself shows. Plan mode is not offered:
+  // a run in it may not edit anything, so it can do nothing a page asks beyond `it`, which Manual
+  // already lets it do. A conversation that was last in plan mode keeps it under the conversation's own
+  'claude-code': {
+    default: 'auto',
+    choices: [
+      {
+        id: 'bypassPermissions',
+        label: 'Bypass Permissions',
+        recommended: true,
+        says: 'Runs anything without asking. Works best with It.',
+      },
+      {
+        id: 'auto',
+        label: 'Auto',
+        says: 'Claude Code’s safety check decides most actions that would otherwise ask you.',
+      },
+      {
+        id: 'acceptEdits',
+        label: 'Accept edits',
+        says: 'Edits files in its folder; any other command that would ask you is refused.',
+      },
+      {
+        id: 'default',
+        label: 'Manual',
+        says: 'Runs It’s commands, reads files and what your settings allow; the rest is refused.',
+      },
+      {
+        id: 'dontAsk',
+        label: 'Don’t Ask',
+        says: 'As Manual: It’s commands, reads and what your settings allow; the rest is refused.',
+      },
+      {
+        id: 'conversation',
+        label: 'The conversation’s own',
+        says: 'The mode the conversation was last in, where It can tell; Auto for Manual or unknown.',
+      },
+    ],
+  },
+  codex: {
+    default: 'approve-for-me',
+    choices: [
+      {
+        id: 'full-access',
+        label: 'Full Access',
+        recommended: true,
+        says: 'Runs anything without asking. Works best with It.',
+      },
+      {
+        id: 'approve-for-me',
+        label: 'Approve for me',
+        says: 'Codex’s own reviewer decides each command that would have asked you.',
+      },
+      {
+        id: 'ask',
+        label: 'Ask for approval',
+        says: 'Works in Codex’s sandbox; anything that would ask you is refused, since nobody is there.',
+      },
+      {
+        id: 'read-only',
+        label: 'Read Only',
+        says: 'Reads and answers on the page; only commands you have allowed can change anything.',
+      },
+    ],
+  },
+}
+/**
+ * The most an It from before there was a choice may run each app's reopened conversations in.
+ * Such an It, on a machine that joined this one, ignores the choice. For Codex it gives the
+ * workspace sandbox and nothing about who approves, so a reviewer the person chose in their own
+ * Codex settings may approve there: at most Approve for me. Where what is chosen allows less than
+ * this, the backend does not let it start a run, and where it allows more, the page says that the
+ * machine runs less (see `runBegan`).
+ */
+export const WAKE_MODE_LEGACY: Partial<Record<Harness, string>> = {
+  codex: 'approve-for-me',
+  // A Claude Code conversation is reopened by such an It in the mode it was last in where that
+  // asks nobody, which can be Bypass Permissions, and with no mode otherwise
+  'claude-code': 'bypassPermissions',
+}
+/** Where a mode stands in its app's order, from 0 for the one that allows most; -1 for none. */
+export function wakeModeRank(harness: string, mode: string): number {
+  const list = WAKE_MODES[harness as Harness]
+  return list ? list.choices.filter((c) => c.id !== CONVERSATIONS_OWN).findIndex((c) => c.id === mode) : -1
+}
+/** The next mode down from `mode` in its app's order, which allows less, or null where there is none. */
+export function wakeModeBelow(harness: string, mode: string): string | null {
+  const list = WAKE_MODES[harness as Harness]
+  if (!list) return null
+  const ordered = list.choices.filter((c) => c.id !== CONVERSATIONS_OWN)
+  const at = ordered.findIndex((c) => c.id === mode)
+  return at >= 0 && at + 1 < ordered.length ? ordered[at + 1]!.id : null
+}
+/**
+ * The mode an app's conversations are reopened in on a machine, from what that machine keeps
+ * (`wakeModes`): the one chosen, the app's default where none was, and the last, which allows
+ * least, for a name it does not list. Null for an app that has no choice.
+ */
+export function wakeModeOf(kept: readonly { harness: string; mode: string }[] | null | undefined, harness: string): string | null {
+  const list = WAKE_MODES[harness as Harness]
+  if (!list) return null
+  const mode = kept?.find((m) => m.harness === harness)?.mode
+  if (mode === undefined) return list.default
+  if (list.choices.some((c) => c.id === mode)) return mode
+  const ordered = list.choices.filter((c) => c.id !== CONVERSATIONS_OWN)
+  return ordered[ordered.length - 1]?.id ?? list.default
+}
+/**
+ * Why a reopened run is not in the mode chosen, as its machine says it with `runNoted` and the
+ * backend keeps it: a code and the modes' names, never words of the machine's own, so that the
+ * page says only what It itself would say (`wakeNoteText`).
+ * - `refused`: the app would not run in `mode` here (for Codex, as what an administrator requires
+ *   of it forbids it), and It reopened it in `instead`, which allows less.
+ * - `unreviewed`: Codex was to run in Approve for me, and It could not tell that it has the
+ *   reviewer, so it runs in `instead`.
+ * - `older`: the machine runs an It from before the choice, which runs at most `instead` whatever is chosen.
+ * - `raised`: the conversation was last in `mode`, and It reopened it in `instead`, which lets it
+ *   do more without asking, as the mode chosen, or the default where none was, has it.
+ */
+export const WAKE_NOTE_WHYS = ['refused', 'unreviewed', 'older', 'raised'] as const
+export type WakeNoteWhy = (typeof WAKE_NOTE_WHYS)[number]
+const APP_NAMES: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', pi: 'Pi', opencode: 'OpenCode', hermes: 'Hermes' }
+/**
+ * The agent apps whose modes a machine's It knows, and so reopens in the mode chosen, from what it
+ * says (`modes`): the apps it names, and Codex alone where it says only that it knows modes, as an
+ * It did that knew Codex's alone. An app it does not name it runs as an It from before the choice.
+ */
+export function modesKnown(said: boolean | readonly string[] | null | undefined): readonly string[] {
+  return said === true ? ['codex'] : Array.isArray(said) ? said : []
+}
+/** Modes a conversation can have been in that are not offered as a choice, by the app's own names for them. */
+const OTHER_MODES: Record<string, string> = { plan: 'Plan' }
+const modeName = (harness: string, mode: string): string =>
+  WAKE_MODES[harness as Harness]?.choices.find((c) => c.id === mode)?.label ?? (harness === 'claude-code' ? OTHER_MODES[mode] : undefined) ?? mode
+/**
+ * Whether a note says something It would say: `instead` allows less than `mode`, and Codex's
+ * `unreviewed` is only ever Approve for me become Ask for approval.
+ */
+export function wakeNoteFits(harness: string, why: string, mode: string, instead: string): boolean {
+  if (!(WAKE_NOTE_WHYS as readonly string[]).includes(why)) return false
+  // Raised: the mode it ran in allows more than the one the conversation was last in, which may be plan mode, below every other
+  if (why === 'raised') {
+    const ran = wakeModeRank(harness, instead)
+    const was = wakeModeRank(harness, mode)
+    return harness === 'claude-code' && ran >= 0 && ((was >= 0 && ran < was) || mode === 'plan')
+  }
+  const from = wakeModeRank(harness, mode)
+  const to = wakeModeRank(harness, instead)
+  if (from < 0 || to <= from) return false
+  return why !== 'unreviewed' || (harness === 'codex' && mode === 'approve-for-me' && instead === 'ask')
+}
+/** The sentence the bar above a page says beside a run, from its note as kept (`why:mode:instead`), or null for none or one this It would not say. */
+export function wakeNoteText(harness: string, note: string | null | undefined): string | null {
+  if (!note) return null
+  const [why, mode, instead] = note.split(':')
+  if (!why || !mode || !instead || !wakeNoteFits(harness, why, mode, instead)) return null
+  const app = APP_NAMES[harness] ?? harness
+  if (why === 'refused')
+    return `${app} would not run in ${modeName(harness, mode)} here, so It reopened it in ${modeName(harness, instead)}, which allows less.`
+  if (why === 'raised') {
+    // How to keep a conversation in the mode it was in: that mode chosen, where it is a choice, or the conversation's own,
+    // which keeps every mode but one that asks, which it reopens in Auto
+    const keep = [
+      ...(WAKE_MODES[harness as Harness]?.choices.some((c) => c.id === mode) ? [modeName(harness, mode)] : []),
+      ...(mode !== 'default' ? [modeName(harness, CONVERSATIONS_OWN)] : []),
+    ].join(' or ')
+    return `This conversation was last in ${modeName(harness, mode)}, and It reopened it in ${modeName(harness, instead)}. To keep it in ${modeName(harness, mode)}, choose ${keep} beside ${app}’s Auto-wake under Machines.`
+  }
+  if (why === 'unreviewed')
+    return `${app} was reopened in ${modeName(harness, instead)}, not ${modeName(harness, mode)}, because It could not tell that this ${app} has an automatic reviewer. So whatever would need approval is refused.`
+  return `This machine runs an It from before the choice of mode, which does not reopen ${app} in ${modeName(harness, mode)}, and at most in ${modeName(harness, instead)}. Update It on that machine.`
+}
 /**
  * Whether It reopens a closed conversation on a machine of this system, as the machine names
  * its system (`process.platform`), and as the machine says of itself (`reopens`). On Linux and
@@ -418,6 +640,35 @@ export const wakesOn = (system: string | null | undefined, reopens?: boolean | n
  * start It again failed without a word), and may be asked for again.
  */
 export const UPGRADE_MS = 15 * 60_000
+/**
+ * The agent apps that can turn It's add-on back on with a command of their own, once they have
+ * it turned off: Turn back on on the site has a machine run that command. Pi turns a package's
+ * extension on and off with `pi config`, in a terminal, and has no such command. OpenCode loads
+ * every plugin in its folder, and has nothing turned off to turn on.
+ */
+export const TURNS_ON: readonly Harness[] = ['claude-code', 'codex', 'openclaw', 'hermes']
+/** How long turning an add-on back on that a person asked for on the site is taken to be at work. One that has said nothing by then was cut short, and may be asked for again. */
+export const TURN_ON_MS = 5 * 60_000
+/** How long after turning an add-on back on failed it may be asked for again, so that a machine is never kept running an app's command over and over. */
+export const TURN_ON_AGAIN_MS = 15_000
+/**
+ * Why a machine holds back a click for a Codex conversation that is open and whose last turn the
+ * person interrupted, kept with the click (`delivery.holdBack`) and said on its page. Codex keeps
+ * what is put in its queue from then until their next message there, so the click is not put in
+ * it and said to be with the agent: it waits, and is handed to the turn that message begins. The
+ * site says it after "Not handed to Codex yet:", since nothing has failed and Codex is open, and
+ * it is well within the 300 characters the backend keeps.
+ */
+export const CODEX_INTERRUPTED =
+  'its last turn in that conversation was interrupted, and Codex starts nothing by itself after that: send it a message there, and what you did reaches it'
+/**
+ * Why a machine holds back, for a few seconds, the reopening of a closed Claude Code or Codex
+ * conversation where T3 Code runs on it: a thread of T3 Code may hold the conversation, and a
+ * reopening would run it a second time beside that thread, so It first asks T3 Code. Kept with
+ * the click (`delivery.holdBack`) and said on its page after "Not handed to Claude Code yet:",
+ * since nothing has failed, for no longer than the machine waits for T3 Code.
+ */
+export const T3_CHECKING = 'It is checking whether a thread of T3 Code holds this conversation, so as not to start it a second time beside that thread'
 /** What a person is told where they would switch reopening on for a machine It does not reopen conversations on. */
 export const noWakeHere = (system: string | null | undefined): string =>
   system === 'win32'
@@ -597,34 +848,19 @@ export const SHRINK = {
 
 /**
  * What a page may ask to use of the screen it is shown on: the microphone, the camera, or both.
- * A page asks by calling for them (`It.record`, `It.photo`), and nothing else asks: the site
- * records for it only once the person at that screen has said yes to that page, in It's own bar,
- * and that bar says that it is recording all the while.
+ * A page asks by calling for them (`It.microphone`, `It.camera`, `It.photo`), and nothing else
+ * asks: the site opens one for it only once the person at that screen has said yes to that page,
+ * in It's own bar, and that bar says that it is live all the while.
  *
  * A page itself is never given the device. A sandboxed document has no origin of its own, and no
  * browser gives the microphone or the camera to one, so the site, whose origin the browser asks
- * the person about, records, and hands the page what it recorded as a file.
+ * the person about, opens it, and passes the page what it gives: the microphone's sound and the
+ * camera's pictures as they come, and a photo as a file.
  */
 export const MEDIA_KINDS = ['mic', 'camera'] as const
 export type MediaKind = (typeof MEDIA_KINDS)[number]
 /** Whether something is one of the kinds, as the backend and the command check what they are given. */
 export const isMediaKind = (kind: unknown): kind is MediaKind => (MEDIA_KINDS as readonly unknown[]).includes(kind)
-/** The kinds a recording asks for, by what it asks the browser for: sound is the microphone's, and pictures the camera's. */
-export const mediaFor = (asked: { audio: boolean; video: boolean }): MediaKind[] => [
-  ...(asked.audio ? ['mic' as const] : []),
-  ...(asked.video ? ['camera' as const] : []),
-]
-/** The bounds the site holds a recording to, whatever the page asks for. */
-export const RECORDING = {
-  /** Bits a second of sound, the least and the most a page may ask for, and what it is given when it asks for none. */
-  audioBits: { least: 16_000, most: 512_000, given: 128_000 },
-  /** Bits a second of pictures, likewise. */
-  videoBits: { least: 100_000, most: 8_000_000, given: 1_500_000 },
-  /** How long one recording may run, in milliseconds. It is stopped then, and given to the page. */
-  longestMs: 60 * 60_000,
-  /** How large one recording may grow, in bytes: the most a file an action carries may be. It is stopped before then, and given to the page. */
-  mostBytes: LIMITS.actionFileBytes,
-} as const
 
 /** What a person allows a page on a screen lasts until they take it back, or until it goes this long without being used: each use begins the time again. */
 export const MEDIA_GRANT = { unusedMs: 30 * 24 * 60 * 60_000 } as const
@@ -1117,28 +1353,33 @@ export type PageToSite =
    * while it is still handling the message.
    */
   | { type: 'it:open'; url: string }
-  /**
-   * Begin recording. This call is the page's asking: the person is asked in It's bar where the
-   * page is not allowed what it wants on this screen yet. What the browser is to be asked for is
-   * the page's to say, and the site takes no more of it than plain sizes and switches. Answered
-   * once recording has begun, with its id.
-   */
-  | { type: 'it:record'; requestId: string; audio: unknown; video: unknown; audioBitsPerSecond?: unknown; videoBitsPerSecond?: unknown; mimeType?: unknown }
-  /** End a recording. With `keep` the page is answered with what was recorded, as a file, and without it that is thrown away. */
-  | { type: 'it:record-stop'; requestId: string; recording: string; keep: boolean }
   /** A photo, which the person takes in It's own view of the camera. Answered with the photo as a file. */
   | { type: 'it:photo'; requestId: string; facing?: unknown }
   /**
-   * Open the camera live. This call is the page's asking, as `it:record` is. The site opens it
-   * and sends the page each picture it gives, as `it:camera-frame`, under the id the page names
-   * it by here. The site takes no more of `video` than plain sizes and which way the camera
-   * faces. Answered once the camera is open.
+   * Open the camera live. This call is the page's asking: the person is asked in It's bar where
+   * the page is not allowed what it wants on this screen yet. The site opens it and sends the
+   * page each picture it gives, as `it:camera-frame`, under the id the page names it by here. The
+   * site takes no more of `video` than plain sizes and which way the camera faces. With `audio`
+   * the microphone is opened with it, and its sound is sent as `it:microphone-sound` under the
+   * same id; the site takes no more of `audio` than plain switches. Answered once the camera is
+   * open, with the rate of its sound where it has any.
    */
-  | { type: 'it:camera'; requestId: string; camera: string; video: unknown }
+  | { type: 'it:camera'; requestId: string; camera: string; video: unknown; audio?: unknown }
   /** Close the live camera. */
   | { type: 'it:camera-stop'; requestId: string; camera: string }
   /** The page has drawn this picture of the live camera, and the site may send another in its place. */
   | { type: 'it:camera-drawn'; camera: string; frame: number }
+  /**
+   * Open the microphone live. This call is the page's asking, as `it:camera` is. The site opens
+   * it and sends the page its sound as it comes, as `it:microphone-sound`, under the id the page
+   * names it by here. The site takes no more of `audio` than plain switches. Answered once the
+   * microphone is open, with the rate of its sound.
+   */
+  | { type: 'it:microphone'; requestId: string; microphone: string; audio: unknown }
+  /** Close the live microphone. */
+  | { type: 'it:microphone-stop'; requestId: string; microphone: string }
+  /** The page has taken every piece of sound up to this one, of a live microphone or of a camera opened with sound, and the site may send more in their place. */
+  | { type: 'it:microphone-heard'; microphone: string; chunk: number }
   /**
    * The page asks It to go fullscreen, or to leave it, and is answered with an `it:result` on its
    * channel. It is posted on the window and not on the channel: Safari carries the click that
@@ -1176,9 +1417,35 @@ export interface CameraPicture {
   close(): void
 }
 
+/**
+ * Where something done on a page has got to, as the site tells every page, which may show it to
+ * the person: the action, by the id it was answered with when It took it; whether it was handed to
+ * the agent's conversation; and what is known of the agent's turn for it, which is `running`,
+ * `ended`, or null where nothing is known. It is what the bar above the page goes by.
+ */
+export interface ActionProgress {
+  id: string
+  handed: boolean
+  turn: 'running' | 'ended' | null
+}
+
+/** A piece of the live microphone's sound, as a page is given it: a `Float32Array` of one channel's samples. */
+export interface Sound {
+  readonly length: number
+  readonly [sample: number]: number
+}
+
 export type SiteToPage =
   /** The page's whole state. */
   | { type: 'it:state'; state: unknown; revision: number }
+  /**
+   * Whether a turn of the page's conversation is running, as its machine says, and where the last
+   * few things done on the page have got to, newest first. Sent to every page, each time it changes.
+   * `notLoaded` is whether the page's conversation is open and has not loaded It's add-on, as its
+   * machine says and as the site's own notice above the page goes by: true while that is known,
+   * and false where it is not. Left out where the site cannot say, as while It is out of reach.
+   */
+  | { type: 'it:progress'; working: boolean; actions: ActionProgress[]; notLoaded?: boolean }
   /** What changed of the page's state since what was last sent: the agent's part, whole, where it changed, and each value the page keeps that changed, with `null` for one taken away. */
   | { type: 'it:changed'; revision: number; state?: unknown; kept: [string, unknown][] }
   /** Accepted. Of values the page keeps, `revision` is the state's revision that has them. */
@@ -1188,27 +1455,13 @@ export type SiteToPage =
       ok: true
       actionId?: string
       revision?: number
-      /** A recording that has begun: its id, and the kind of file it will be. */
-      recording?: { id: string; mimeType: string }
-      /** What was recorded, or the photo that was taken. */
+      /** The photo that was taken. */
       file?: Blob
+      /** Of a microphone that has opened, or a camera opened with sound: how many samples of its sound there are in a second. */
+      sound?: { sampleRate: number }
     }
   /** Refused, with why. `retryAfterMs` where it was refused for coming too fast, and is taken when it is sent again that much later. */
   | { type: 'it:result'; requestId: string; ok: false; error: string; retryAfterMs?: number }
-  /**
-   * A recording was paused, went on, or ended without the page asking: paused while the screen
-   * does not show It, and ended when the person stopped it in It's bar or took back what they
-   * had allowed, when another conversation took the page over, when the page is no longer shown,
-   * when the device went away, or when it ran as long or grew as large as one may. Where it ended
-   * and what was recorded is the page's to have, it comes with it.
-   */
-  | {
-      type: 'it:recording'
-      recording: string
-      state: 'recording' | 'paused' | 'ended'
-      why?: 'person' | 'taken_back' | 'not_shown' | 'device' | 'too_long' | 'taken_over' | 'too_large'
-      file?: Blob
-    }
   /**
    * One picture of the live camera, numbered in the order the camera gave it. The site sends a
    * few at a time and no more: the next goes once the page says it has drawn one
@@ -1218,10 +1471,31 @@ export type SiteToPage =
   /**
    * The live camera paused, went on, or ended without the page asking: paused while the screen
    * does not show It, and ended when the person stopped it in It's bar or took back what they had
-   * allowed, when another conversation took the page over, when the page is no longer shown, and
-   * when the camera went away.
+   * allowed, when another conversation took the page over, when the page is no longer shown, when
+   * the document that opened it is no longer the one in the frame (`replaced`), and when the
+   * camera went away.
    */
-  | { type: 'it:camera-state'; camera: string; state: 'live' | 'paused' | 'ended'; why?: 'person' | 'taken_back' | 'not_shown' | 'device' | 'taken_over' }
+  | {
+      type: 'it:camera-state'
+      camera: string
+      state: 'live' | 'paused' | 'ended'
+      why?: 'person' | 'taken_back' | 'not_shown' | 'replaced' | 'device' | 'taken_over'
+    }
+  /**
+   * One piece of the live microphone's sound, numbered in the order it was heard: its samples, of
+   * one channel, each from -1 to 1, as a `Float32Array`, and how many there are in a second. Of a
+   * camera opened with sound it comes under the camera's id. The site sends a few pieces at a
+   * time and no more: more go once the page says it has taken them (`it:microphone-heard`), and
+   * what the microphone gives in between is passed over.
+   */
+  | { type: 'it:microphone-sound'; microphone: string; chunk: number; sampleRate: number; samples: Sound }
+  /** The live microphone paused, went on, or ended without the page asking, as `it:camera-state` says of the camera. */
+  | {
+      type: 'it:microphone-state'
+      microphone: string
+      state: 'live' | 'paused' | 'ended'
+      why?: 'person' | 'taken_back' | 'not_shown' | 'replaced' | 'device' | 'taken_over'
+    }
   /**
    * Whether It is fullscreen, and whether this browser can make it so: sent once the channel is
    * made, and again whenever either changes. A site that sends it takes `it:fullscreen` from

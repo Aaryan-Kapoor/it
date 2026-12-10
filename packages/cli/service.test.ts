@@ -6,6 +6,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import os from 'node:os'
 import path from 'node:path'
 import { describe, expect, test, vi } from 'vitest'
+import { inHome } from './src/lib'
 import { alone, nothingLeft, startBackend } from './src/serve/backend'
 import {
   againWith,
@@ -29,15 +30,65 @@ import {
   windowsRemoval,
   windowsScript,
 } from './src/service'
+import { t3Server } from './src/t3'
 
 vi.mock('node:child_process', async (original) => ({ ...(await original<typeof import('node:child_process')>()) }))
 
+/** The PATH a service is given: It's own folder of programs first, then the shell's. */
+const withIt = (given: string, itHome?: string) => [itHome ? path.join(itHome, 'bin') : inHome('bin'), given].join(path.delimiter)
+
 describe('what a service is given of the shell that registered it', () => {
+  test('It’s own folder of programs is first on its PATH on every system, though the shell that registered it did not have it', () => {
+    // As when an agent installs It and runs setup from a shell that was opened before the install
+    const itHome = path.resolve('person', '.it')
+    const shell = [path.resolve('usr', 'bin'), path.resolve('bin')].join(path.delimiter)
+    const env = environment({ PATH: shell, IT_HOME: itHome })
+    expect(env.PATH).toBe(withIt(shell, itHome))
+    const cmd = [path.join(itHome, 'bin', 'it'), 'serve']
+    expect(systemdUnit(cmd, env)).toContain(`\nEnvironment="PATH=${withIt(shell, itHome).replace(/\\/g, '\\\\')}"\n`)
+    expect(launchdPlist(cmd, env)).toContain(`<key>PATH</key><string>${withIt(shell, itHome)}</string>`)
+    expect(windowsLauncher(cmd, env)).toContain(`\r\nset PATH=${withIt(shell, itHome)}\r\n`)
+    // Once, where that shell had it already, and first, where it had it after another folder
+    expect(environment({ PATH: withIt(shell, itHome), IT_HOME: itHome }).PATH).toBe(withIt(shell, itHome))
+    expect(environment({ PATH: [shell, path.join(itHome, 'bin')].join(path.delimiter), IT_HOME: itHome }).PATH).toBe(withIt(shell, itHome))
+    // Where It's folder is the one this program found by itself, it is that folder's
+    expect(environment({ PATH: shell }).PATH).toBe(withIt(shell))
+    // A shell that gave no PATH at all
+    expect(environment({ IT_HOME: itHome }).PATH).toBe(path.join(itHome, 'bin'))
+  })
+  test('on Windows, a PATH the launcher could hold only without It’s folder is written as the shell gave it, and not left out', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'win32' })
+    try {
+      const itHome = path.resolve('person', '.it')
+      // Long enough that `set PATH=` with it fits in the 8000 characters a line of the launcher may have, and with It's folder in front does not
+      const long = Array.from({ length: 800 }, (_, n) => `C:\\Tools\\t${n}`)
+        .join(';')
+        .slice(0, 7990 - 'set PATH='.length)
+      const env = environment({ Path: long, IT_HOME: itHome })
+      expect(env.PATH).toBe(long)
+      expect(windowsLauncher(['C:\\Users\\a\\.it\\bin\\it.exe', 'serve'], env)).toContain(`\r\nset PATH=${long}\r\n`)
+      // One that fits either way has It's folder first, and one too long either way is left out, as it was
+      expect(environment({ Path: 'C:\\Windows', IT_HOME: itHome }).PATH).toBe(`${path.join(itHome, 'bin')};C:\\Windows`)
+      const longer = `${long};${long}`
+      expect(windowsLauncher(['it.exe', 'serve'], environment({ Path: longer, IT_HOME: itHome }))).not.toContain('set PATH=')
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+    }
+  })
+  test.runIf(process.platform === 'win32')('on Windows, from the PATH as Windows spells it, into the launcher the scheduled task runs', () => {
+    const itHome = 'C:\\Users\\a\\.it'
+    const env = environment({ Path: 'C:\\Windows\\system32;C:\\Windows', IT_HOME: itHome })
+    expect(env.PATH).toBe('C:\\Users\\a\\.it\\bin;C:\\Windows\\system32;C:\\Windows')
+    expect(windowsLauncher(['C:\\Users\\a\\.it\\bin\\it.exe', 'serve'], env)).toContain(
+      '\r\nset PATH=C:\\Users\\a\\.it\\bin;C:\\Windows\\system32;C:\\Windows\r\n',
+    )
+  })
   test('that the person’s shell is not to be asked is said to the service, which is what would ask it', () => {
-    expect(environment({ PATH: '/bin', IT_SHELL_ENV: 'off' })).toEqual({ PATH: '/bin', IT_SHELL_ENV: 'off' })
+    expect(environment({ PATH: '/bin', IT_SHELL_ENV: 'off' })).toEqual({ PATH: withIt('/bin'), IT_SHELL_ENV: 'off' })
   })
   test('that It is not to look for a newer version is not, since `it updates on` could then never turn it back on', () => {
-    expect(environment({ PATH: '/bin', IT_UPDATE_CHECK: 'false' })).toEqual({ PATH: '/bin' })
+    expect(environment({ PATH: '/bin', IT_UPDATE_CHECK: 'false' })).toEqual({ PATH: withIt('/bin') })
   })
   test('marks the command that the supervisor launches without passing the marker to child commands', () => {
     expect(command()).toContain('--supervised')
@@ -53,6 +104,103 @@ describe('what a service is given of the shell that registered it', () => {
       process.argv = argv
     }
   })
+})
+
+describe('where T3 Code keeps its things, as the shell that registered the service named it', () => {
+  const cmd = [path.resolve('person', '.it', 'bin', 'it'), 'serve']
+  /** Each system's definition, with the system its settings are read back as. */
+  const definitions = [
+    ['linux', systemdUnit],
+    ['darwin', launchdPlist],
+    ['win32', windowsLauncher],
+  ] as const
+
+  test('is given to the service on every system, so that the service finds T3 Code’s server in a folder only the shell named', () => {
+    const user = mkdtempSync(path.join(os.tmpdir(), 'it-t3-home-'))
+    // The usual place, `~/.t3`, is an empty folder of the test's own
+    const homedir = vi.spyOn(os, 'homedir').mockReturnValue(path.join(user, 'home'))
+    const was = process.env.T3CODE_HOME
+    try {
+      const elsewhere = path.join(user, 'kept elsewhere', 't3')
+      mkdirSync(path.join(elsewhere, 'userdata'), { recursive: true })
+      writeFileSync(path.join(elsewhere, 'userdata', 'server-runtime.json'), JSON.stringify({ pid: process.pid, origin: 'http://127.0.0.1:3773' }))
+      for (const [platform, write] of definitions) {
+        // The service is started with what its definition gives it, and with nothing of the shell
+        const saved = given(write(cmd, environment({ PATH: '/bin', T3CODE_HOME: elsewhere })), platform)
+        expect(saved.T3CODE_HOME).toBe(elsewhere)
+        delete process.env.T3CODE_HOME
+        expect(t3Server()).toBeUndefined()
+        process.env.T3CODE_HOME = saved.T3CODE_HOME
+        expect(t3Server()).toMatchObject({ origin: 'http://127.0.0.1:3773', home: elsewhere })
+      }
+    } finally {
+      homedir.mockRestore()
+      if (was === undefined) delete process.env.T3CODE_HOME
+      else process.env.T3CODE_HOME = was
+      rmSync(user, { recursive: true, force: true })
+    }
+  })
+  test('is written as the whole folder where the shell named it from where it stood, since the service stands somewhere else', () => {
+    const named = path.join('kept', 't3')
+    for (const [platform, write] of definitions)
+      expect(given(write(cmd, environment({ PATH: '/bin', T3CODE_HOME: named })), platform).T3CODE_HOME).toBe(path.resolve(named))
+  })
+  test('is not in the definition of a shell that names none: the service then looks in the usual place', () => {
+    expect(environment({ PATH: '/bin' })).not.toHaveProperty('T3CODE_HOME')
+    expect(environment({ PATH: '/bin', T3CODE_HOME: '' })).not.toHaveProperty('T3CODE_HOME')
+    for (const [, write] of definitions) expect(write(cmd, environment({ PATH: '/bin' }))).not.toContain('T3CODE_HOME')
+  })
+  test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'is put right by registering the service again: the folder named now takes the place of the one named before, and none is left where none is named',
+    () => {
+      const user = mkdtempSync(path.join(os.tmpdir(), 'it-t3-again-'))
+      const before = {
+        home: process.env.IT_HOME,
+        t3: process.env.T3CODE_HOME,
+        PATH: process.env.PATH,
+        platform: Object.getOwnPropertyDescriptor(process, 'platform')!,
+      }
+      const homedir = vi.spyOn(os, 'homedir').mockReturnValue(user)
+      try {
+        // What stands in for launchd's own command takes whatever it is given, and says of the agent that it is not loaded
+        const commands = path.join(user, 'commands')
+        mkdirSync(commands)
+        writeFileSync(path.join(commands, 'launchctl'), '#!/bin/sh\n[ "$1" != print ] || exit 113\n', { mode: 0o755 })
+        process.env.IT_HOME = path.join(user, '.it')
+        process.env.PATH = `${commands}:/usr/bin:/bin`
+        Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+        const definition = path.join(user, 'Library', 'LaunchAgents', 'dev.it.plist')
+        const registered = () => given(readFileSync(definition, 'utf8'), 'darwin').T3CODE_HOME
+        const [first, second] = [path.join(user, 'first', 't3'), path.join(user, 'second', 't3')]
+        process.env.T3CODE_HOME = first
+        install()
+        expect(registered()).toBe(first)
+        // An upgrade registers the service again from a terminal that may name none, and keeps the folder; one that names another says which
+        expect(againWith({ PATH: '/now/bin' }).T3CODE_HOME).toBe(first)
+        expect(againWith({ PATH: '/now/bin', T3CODE_HOME: second }).T3CODE_HOME).toBe(second)
+        // T3 Code's folder is moved, and setup is run again from a shell that names where it is now
+        process.env.T3CODE_HOME = second
+        install()
+        expect(registered()).toBe(second)
+        // And moved back to the usual place: the shell names none, and neither does the definition
+        delete process.env.T3CODE_HOME
+        install()
+        expect(registered()).toBeUndefined()
+        expect(kept()).not.toHaveProperty('T3CODE_HOME')
+      } finally {
+        homedir.mockRestore()
+        Object.defineProperty(process, 'platform', before.platform)
+        process.env.PATH = before.PATH
+        for (const [name, was] of [
+          ['IT_HOME', before.home],
+          ['T3CODE_HOME', before.t3],
+        ] as const)
+          if (was === undefined) delete process.env[name]
+          else process.env[name] = was
+        rmSync(user, { recursive: true, force: true })
+      }
+    },
+  )
 })
 
 describe('what a registered service was given, read back from its definition', () => {

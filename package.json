@@ -1,7 +1,7 @@
 {
   "name": "it-monorepo",
   "private": true,
-  "license": "SEE LICENSE IN LICENSE.md",
+  "license": "SUL-1.0",
   "type": "module",
   "workspaces": [
     "packages/*",

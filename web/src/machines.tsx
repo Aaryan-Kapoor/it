@@ -1,7 +1,21 @@
 // The machines where the person's agents run, and which agent apps (harnesses, in the code) on
 // each are connected. The site only records the choice; the connector on the machine does the
 // installing.
-import { ALIVE, HARNESSES, INSTALL, newer, noWakeHere, UPGRADE_MS, WAKES, wakesOn } from '@it/protocol'
+import {
+  ALIVE,
+  type Harness as AppName,
+  HARNESSES,
+  INSTALL,
+  newer,
+  noWakeHere,
+  TURN_ON_MS,
+  TURNS_ON,
+  UPGRADE_MS,
+  WAKE_MODES,
+  WAKES,
+  wakeModeOf,
+  wakesOn,
+} from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Copyable, Dialog } from './dialog'
@@ -44,9 +58,14 @@ interface Machine {
   latest?: string | null
   /** An upgrade of this machine that was asked for here, and how far it has got. */
   upgrade?: { at: number; state: 'asked' | 'working' | 'restarting' | 'failed' | 'installed' | 'done'; why?: string; version?: string } | null
+  /** Turning It's add-on back on in an app that has it turned off, asked for here, and how far each has got. Missing from functions that do not say. */
+  turnOn?: { harness: string; at: number; state: 'asked' | 'working' | 'failed' | 'done'; why?: string }[]
   harnesses: Harness[]
   wanted: string[]
   wakes: { harness: string; since: number }[]
+  wakeModes?: { harness: string; mode: string }[]
+  /** The apps its It reopens in the mode chosen for them: an app it does not name, it runs as an It from before the choice. */
+  modes?: string[]
 }
 
 /**
@@ -54,13 +73,24 @@ interface Machine {
  * person has to act on. That its add-on is installed is not the same as a click reaching a
  * conversation, which takes the machine being online as well, so no more is said than is known.
  */
-function standing(h: Harness, wanted: boolean, online: boolean): { word: string; tone?: 'ok' | 'wait' | 'bad'; detail?: string } {
+function standing(h: Harness, wanted: boolean, online: boolean): { word: string; tone?: 'ok' | 'wait' | 'bad'; detail?: string; title?: string } {
   if (h.addon === 'unavailable') return { word: 'Not available yet', detail: h.detail }
   // A fault only for an app the person chose. One they do not use, found on the machine, is said plainly
   if (h.addon === 'too_old') return { word: 'Version too old', ...(wanted ? { tone: 'bad' as const } : {}), detail: h.detail }
   if (h.addon === 'error') return { word: 'Could not connect', tone: 'bad', detail: h.detail }
   if (h.addon === 'needs_approval')
     return { word: 'Needs your approval', tone: 'wait', detail: h.detail ?? 'It is waiting for your approval inside the agent app.' }
+  // In the app, and turned off there, perhaps on purpose: not connecting, and never turned on again but by the person
+  if (wanted && h.addon === 'disabled')
+    return {
+      word: `Turned off in ${LABEL[h.id] ?? 'the app'}`,
+      tone: 'wait',
+      detail: (TURNS_ON as readonly string[]).includes(h.id)
+        ? `It’s add-on is turned off inside ${LABEL[h.id] ?? 'the app'} on this machine, so nothing you do on a page reaches it by itself, unless the conversation is in a T3 Code thread. It stays off until you turn it back on.`
+        : h.id === 'pi'
+          ? 'It’s extension is turned off in Pi’s settings on this machine, so nothing you do on a page reaches Pi by itself. Run pi config in a terminal there and turn It’s extension back on.'
+          : `It’s add-on is turned off inside ${LABEL[h.id] ?? 'the app'} on this machine. Turn it back on there.`,
+    }
   if (wanted && h.addon !== 'connected') return { word: online ? 'Connecting…' : 'Connects when online', tone: 'wait' }
   if (!wanted && h.addon === 'connected') return { word: online ? 'Disconnecting…' : 'Disconnects when online', tone: 'wait' }
   if (h.addon !== 'connected') return { word: 'Off' }
@@ -70,6 +100,12 @@ function standing(h: Harness, wanted: boolean, online: boolean): { word: string;
   if (h.runtime?.state === 'active' && h.runtime.outdated) return { word: 'Restart to update the add-on', tone: 'wait', detail: h.runtime.detail }
   if (h.runtime?.state === 'active' && h.runtime.idle === false) return { word: 'Open a conversation', tone: 'wait', detail: h.runtime.detail }
   if (h.runtime?.state === 'active') return { word: 'Add-on loaded', tone: 'ok', detail: h.runtime.detail }
+  // Installed, and no conversation of the app has spoken in the last half minute: how an app
+  // with none running rests, and Codex's between its turns, since its hooks speak only in one.
+  // Nothing is wrong and nothing is asked of the person, so it is said plainly, with why kept to
+  // a pointer: said in amber with a paragraph under it, it read as a fault while the app worked,
+  // and the line flipping to and from "Add-on loaded" moved the switch below it under the pointer
+  if (h.runtime?.state === 'inactive') return { word: 'Installed', title: h.runtime.detail }
   return {
     word: 'Installed, not verified',
     tone: 'wait',
@@ -190,6 +226,10 @@ function AddMachine({ onClose }: { onClose: () => void }) {
   )
 }
 
+/** What becomes of a Claude Code chat that was open across an update: nothing needs doing in it but where its page says so. */
+const CLAUDE_OPEN =
+  'A Claude Code chat that was already open there goes on with the add-on it loaded, which still takes clicks. Type /reload-plugins only in one whose page says it cannot hear it.'
+
 /**
  * A newer It is out, as this machine has learned: said under its name, with the button that has
  * the machine put it in place. The machine fetches what the place releases are kept says is
@@ -203,9 +243,10 @@ function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; o
   const now = useNow(15_000)
   const out = newer(m.latest, m.connectorVersion) ? (m.latest as string) : null
   const state = m.upgrade?.state
-  // Claude Code has It's add-on there: its conversations that were open have not loaded the new one
+  // Claude Code has It's add-on there: its conversations that were open go on with the add-on they loaded, which still takes
+  // clicks, and only one that never loaded it needs /reload-plugins, which its page says (see RELOAD_OPEN in the program)
   const claude = m.harnesses.some((h) => h.id === 'claude-code' && (h.addon === 'connected' || h.addon === 'needs_approval'))
-  const reload = claude ? ' Type /reload-plugins in any Claude Code chat that was already open there, so that it loads It’s new add-on.' : ''
+  const reload = claude ? ` ${CLAUDE_OPEN}` : ''
   if (state === 'installed')
     return (
       <p className="panel-note newer" data-tone="wait">
@@ -215,7 +256,7 @@ function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; o
         <code>it serve</code>, stop it and start it again. Otherwise run <code>it setup</code> in a terminal on that machine, which starts It again and lets the
         next update start it again by itself. As it starts it brings the add-ons in the agent apps there up to date.
         {claude
-          ? ' Then type /reload-plugins in any Claude Code chat that was already open there, so that it loads It’s new add-on.'
+          ? ` ${CLAUDE_OPEN}`
           : ' An app that is already running goes on with the add-on it loaded until it is restarted, and its line on this page then says so.'}
       </p>
     )
@@ -223,7 +264,7 @@ function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; o
   // An update the site asked for is over: said for a few hours, with what is left to do there, unless something newer waits already
   if (state === 'done' && now - (m.upgrade?.at ?? 0) < DONE_SAID_MS && !out && !behind)
     return (
-      <p className="panel-note newer" data-tone={claude ? 'wait' : undefined}>
+      <p className="panel-note newer">
         It {m.upgrade?.version ?? m.connectorVersion} is running on {m.name}.{reload}
       </p>
     )
@@ -279,6 +320,68 @@ function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; o
   )
 }
 
+/** A sentence from a machine, with what it puts in backticks, a command to run there, shown as code. */
+const withCode = (said: string) => {
+  const parts = said.split('`')
+  // Where the backticks do not pair up, the sentence is shown as it is
+  if (parts.length % 2 === 0) return said
+  // Every other part is between backticks, and each is known by where it begins in the sentence
+  let at = 0
+  let inside = true
+  return parts.map((part) => {
+    const from = at
+    at += part.length + 1
+    inside = !inside
+    return inside ? <code key={from}>{part}</code> : part
+  })
+}
+
+/**
+ * Turn back on, beside an app that has It's add-on turned off on a machine: the machine turns it
+ * on with the app's own command, and says here whether that worked and, where it did not, why.
+ * It is never turned on by itself, since the person may have turned it off on purpose.
+ */
+function TurnBackOn({ m, h, online, act }: { m: Machine; h: Harness; online: boolean; act: (p: Promise<unknown>) => Promise<void> }) {
+  const turnOn = useMutation(api.machines.turnOn)
+  // By the backend's clock, which is the one the asking was timed by
+  const now = useNow(15_000)
+  const asked = m.turnOn?.find((t) => t.harness === h.id)
+  const label = LABEL[h.id] ?? 'the app'
+  const atWork = (asked?.state === 'asked' || asked?.state === 'working') && now - asked.at < TURN_ON_MS
+  if (atWork)
+    return (
+      <span className="row-detail row-sub" role="status">
+        Turning It’s add-on back on in {label}…
+      </span>
+    )
+  const cutShort = asked?.state === 'asked' || asked?.state === 'working'
+  const failed = asked?.state === 'failed'
+  // Done, and the machine has not yet said that the app has it on: it says so with its next report
+  if (asked?.state === 'done')
+    return (
+      <span className="row-detail row-sub" role="status">
+        Turned back on. Waiting for {m.name} to report it.
+      </span>
+    )
+  return (
+    <span className="row-detail turn-on" data-tone={failed || cutShort ? 'bad' : undefined}>
+      {failed && (
+        <span className="turn-on-why">{withCode(`It could not be turned back on: ${(asked?.why ?? 'it is not known why').replace(/\.$/, '')}.`)}</span>
+      )}
+      {cutShort && <span className="turn-on-why">{m.name} did not say whether it turned It’s add-on back on.</span>}
+      <button
+        type="button"
+        className="link"
+        disabled={!online}
+        title={online ? undefined : 'This machine is off'}
+        onClick={() => void act(turnOn({ machineId: m.id as Id<'machines'>, harness: h.id }))}
+      >
+        {failed || cutShort ? 'Try again' : 'Turn back on'}
+      </button>
+    </span>
+  )
+}
+
 /**
  * Why a machine that is there hands nothing done on a page to an agent for now, as its
  * connector told It: the two do not fit, or it has not yet been able to ask whether they do.
@@ -291,6 +394,7 @@ export const pausedFor = (why: string, machine: string): string =>
 function MachineCard({ m, now, host }: { m: Machine; now: number; host: string | null }) {
   const toggle = useMutation(api.machines.toggle)
   const wake = useMutation(api.machines.wake)
+  const chooseMode = useMutation(api.machines.wakeMode)
   const rename = useMutation(api.machines.rename)
   const [error, setError] = useState('')
   const [name, setName] = useState<string | null>(null)
@@ -365,6 +469,13 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
             // And only on a machine of a system It reopens conversations on
             const wakeable = couldWake && wakesOn(m.system, m.reopens)
             const wakes = m.wakes.some((w) => w.harness === h.id)
+            // Whether a conversation It reopens runs under the app's own automatic reviewer: only for an app that has one, and only said where Auto-wake is on
+            // The mode its reopened conversations run in: only for an app that offers a choice, and only said where Auto-wake is on
+            const modes = wakeable && wakes ? WAKE_MODES[h.id as AppName] : undefined
+            const mode = wakeModeOf(m.wakeModes, h.id)
+            // Whether the person has chosen a mode for it here, or the app's default is in force only because nothing was chosen.
+            // Showing the choice never chooses: only a click does
+            const chosenHere = (m.wakeModes ?? []).some((w) => w.harness === h.id)
             return (
               <li key={h.id} className="row">
                 <label className="row-main switch-row">
@@ -382,11 +493,12 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                     {h.version && <span className="mono row-version">{h.version}</span>}
                   </span>
                 </label>
-                <span className="status check-note" data-tone={is.tone}>
+                <span className="status check-note" data-tone={is.tone} title={is.title}>
                   {is.word}
                 </span>
                 {/* Why, and what to do about it, in words that can be read without a pointer */}
                 {is.tone !== 'ok' && is.detail && <span className="row-detail">{is.detail}</span>}
+                {wanted && h.addon === 'disabled' && (TURNS_ON as readonly string[]).includes(h.id) && <TurnBackOn m={m} h={h} online={online} act={act} />}
                 {wakeable && (
                   <label
                     className="row-detail switch-row wake-row"
@@ -414,6 +526,46 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                             : 'Off. A click waits until you open its conversation again'}
                     </span>
                   </label>
+                )}
+                {modes && (
+                  <div className="row-detail wake-modes">
+                    <label className="wake-name wake-modes-name" htmlFor={`wake-mode-${machineId}-${h.id}`}>
+                      How {LABEL[h.id] ?? h.id} is reopened
+                    </label>
+                    {modes.choices.length === 1 ? (
+                      // One mode is no choice: its name, as plain text
+                      <span id={`wake-mode-${machineId}-${h.id}`} className="wake-mode-one">
+                        {modes.choices[0]!.label}
+                      </span>
+                    ) : (
+                      <select
+                        id={`wake-mode-${machineId}-${h.id}`}
+                        className="grid-sort wake-mode-pick"
+                        // Nothing chosen shows the starting value as that, and choosing the same mode makes it a choice of the person's own
+                        value={chosenHere ? (mode ?? '') : ''}
+                        onChange={(e) => {
+                          if (e.target.value) act(chooseMode({ machineId, harness: h.id, mode: e.target.value }))
+                        }}
+                      >
+                        {!chosenHere && (
+                          <option value="">{`Starting value: ${modes.choices.find((c) => c.id === modes.default)?.label ?? modes.default}`}</option>
+                        )}
+                        {modes.choices.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.recommended ? `${c.label} (recommended)` : c.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {/* One line, for the mode in force now: on a machine whose It is from before the choice, what that It does instead */}
+                    <span className="row-sub wake-mode-say">
+                      {!(m.modes ?? []).includes(h.id)
+                        ? chosenHere
+                          ? 'This machine runs an older It, which holds to this choice only once it is updated.'
+                          : `This machine runs an older It, which reopens ${LABEL[h.id] ?? h.id} as it always did until it is updated.`
+                        : (modes.choices.find((c) => c.id === mode)?.says ?? modes.choices[0]!.says)}
+                    </span>
+                  </div>
                 )}
                 {couldWake && !wakeable && <span className="row-detail row-sub">{noWakeHere(m.system)}</span>}
               </li>

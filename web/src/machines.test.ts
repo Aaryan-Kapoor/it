@@ -1,0 +1,296 @@
+// What the Machines page says of an agent app that has It's add-on turned off, in a stand-in
+// browser with a stand-in backend. What it must get right: such an app is said to be turned off
+// and never to be connecting, Turn back on asks the machine with nothing but the app's name, and
+// what the machine answers is said beside it.
+import { WAKE_MODES } from '@it/protocol'
+import { getFunctionName } from 'convex/server'
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+
+const NOW = Date.UTC(2026, 10, 11, 12)
+type Turn = { harness: string; at: number; state: 'asked' | 'working' | 'failed' | 'done'; why?: string }
+let machines: Record<string, unknown>[]
+const asked: { name: string; args: unknown }[] = []
+vi.mock('convex/react', () => ({
+  useConvex: () => ({}),
+  useMutation: (fn: unknown) => async (args: unknown) => void asked.push({ name: getFunctionName(fn as never), args }),
+  useQuery: (fn: unknown) => (getFunctionName(fn as never) === 'machines:list' ? machines : undefined),
+}))
+// Revoking a machine, and the addresses of the network, have tests of their own
+vi.mock('./paired', () => ({ RevokeMachine: () => null }))
+vi.mock('./network', () => ({ useWhere: () => ({}), NoAddress: () => null, OtherAddresses: () => null }))
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let root: Root
+let host: HTMLElement
+const machine = (over: Record<string, unknown> = {}) => ({
+  id: 'machine-1',
+  name: 'the laptop',
+  lastSeenAt: NOW,
+  connectorVersion: '0.1.38',
+  system: 'win32',
+  reopens: true,
+  paused: null,
+  off: false,
+  runsIt: true,
+  latest: null,
+  upgrade: null,
+  turnOn: [] as Turn[],
+  wanted: ['claude-code', 'codex', 'pi'],
+  wakes: [],
+  harnesses: [
+    { id: 'claude-code', version: '2.1.322', addon: 'disabled', detail: 'what the machine says' },
+    { id: 'codex', version: '0.167.0', addon: 'not_connected' },
+    { id: 'pi', version: '0.82.0', addon: 'disabled', detail: 'what the machine says' },
+  ],
+  descendants: { browsers: 0, mine: false, machines: 0 },
+  ...over,
+})
+/** The row of one agent app, by its name. */
+const row = (name: string) => [...host.querySelectorAll('li.row')].find((li) => li.querySelector('.row-name')?.textContent?.startsWith(name)) as HTMLElement
+const buttons = (within: HTMLElement, words: string) => [...within.querySelectorAll('button')].filter((b) => b.textContent === words)
+async function shown() {
+  const { Machines } = await import('./machines')
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+  await act(async () => root.render(createElement(Machines)))
+}
+
+beforeEach(() => {
+  vi.spyOn(Date, 'now').mockReturnValue(NOW)
+  asked.length = 0
+  machines = [machine()]
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  vi.restoreAllMocks()
+})
+
+describe('an agent app that has It’s add-on turned off', () => {
+  test('is said to be turned off in that app, and not to be connecting', async () => {
+    await shown()
+    const claude = row('Claude Code')
+    expect(claude.querySelector('.check-note')?.textContent).toBe('Turned off in Claude Code')
+    expect(claude.textContent).toContain('It stays off until you turn it back on.')
+    expect(claude.textContent).not.toContain('Connecting')
+    // An app that is still being put in is connecting, as before
+    expect(row('Codex').querySelector('.check-note')?.textContent).toBe('Connecting…')
+  })
+
+  test('has Turn back on, which asks the machine with nothing but the app’s name', async () => {
+    await shown()
+    const [button] = buttons(row('Claude Code'), 'Turn back on')
+    expect(button).toBeDefined()
+    expect(button!.disabled).toBe(false)
+    await act(async () => button!.click())
+    expect(asked).toEqual([{ name: 'machines:turnOn', args: { machineId: 'machine-1', harness: 'claude-code' } }])
+  })
+
+  test('in Pi says how to turn it back on there, since Pi has no command It could run for it', async () => {
+    await shown()
+    const pi = row('Pi')
+    expect(pi.querySelector('.check-note')?.textContent).toBe('Turned off in Pi')
+    expect(pi.textContent).toContain('Run pi config in a terminal there')
+    expect(buttons(pi, 'Turn back on')).toEqual([])
+  })
+
+  test('says that it is being turned back on while the machine is at it, and offers nothing to press', async () => {
+    machines = [machine({ turnOn: [{ harness: 'claude-code', at: NOW - 10_000, state: 'working' }] })]
+    await shown()
+    const claude = row('Claude Code')
+    expect(claude.textContent).toContain('Turning It’s add-on back on in Claude Code…')
+    expect(claude.querySelectorAll('button')).toHaveLength(0)
+  })
+
+  test('says why the machine could not turn it back on, and offers to try again', async () => {
+    machines = [
+      machine({
+        turnOn: [
+          {
+            harness: 'claude-code',
+            at: NOW - 10_000,
+            state: 'failed',
+            why: 'Claude Code refused to turn It’s add-on back on. Run `claude plugin enable it-bridge@it` in a terminal on that machine to see why.',
+          },
+        ],
+      }),
+    ]
+    await shown()
+    const claude = row('Claude Code')
+    expect(claude.querySelector('.turn-on-why')?.textContent).toBe(
+      'It could not be turned back on: Claude Code refused to turn It’s add-on back on. Run claude plugin enable it-bridge@it in a terminal on that machine to see why.',
+    )
+    // The command to run there is shown as code
+    expect(claude.querySelector('.turn-on-why code')?.textContent).toBe('claude plugin enable it-bridge@it')
+    expect(claude.querySelector('.turn-on')?.getAttribute('data-tone')).toBe('bad')
+    expect(buttons(claude, 'Try again')).toHaveLength(1)
+  })
+
+  test('says that the machine never answered where it has been asked for longer than turning on takes', async () => {
+    machines = [machine({ turnOn: [{ harness: 'claude-code', at: NOW - 10 * 60_000, state: 'asked' }] })]
+    await shown()
+    const claude = row('Claude Code')
+    expect(claude.textContent).toContain('the laptop did not say whether it turned It’s add-on back on.')
+    expect(buttons(claude, 'Try again')).toHaveLength(1)
+  })
+
+  test('cannot be turned back on while the machine is off', async () => {
+    machines = [machine({ lastSeenAt: NOW - 60 * 60_000 })]
+    await shown()
+    expect(buttons(row('Claude Code'), 'Turn back on')[0]?.disabled).toBe(true)
+  })
+
+  test('that the person has not chosen on the machine is only off, with nothing to turn on', async () => {
+    machines = [machine({ wanted: [] })]
+    await shown()
+    const claude = row('Claude Code')
+    expect(claude.querySelector('.check-note')?.textContent).toBe('Off')
+    expect(buttons(claude, 'Turn back on')).toEqual([])
+  })
+})
+
+describe('how a reopened conversation runs, chosen beside an app’s Auto-wake', () => {
+  const connected = (over: Record<string, unknown> = {}) =>
+    machine({
+      harnesses: [
+        { id: 'claude-code', version: '2.1.322', addon: 'connected' },
+        { id: 'codex', version: '0.167.2', addon: 'connected' },
+        { id: 'pi', version: '0.82.0', addon: 'connected' },
+      ],
+      wakes: [
+        { harness: 'claude-code', since: NOW },
+        { harness: 'codex', since: NOW },
+        { harness: 'pi', since: NOW },
+      ],
+      modes: ['codex', 'claude-code'],
+      ...over,
+    })
+  const pick = (name: string) => row(name).querySelector<HTMLSelectElement>('.wake-modes select')
+  const options = (name: string) => [...(pick(name)?.options ?? [])].map((o) => [o.value, o.textContent])
+  const line = (name: string) => row(name).querySelector('.wake-mode-say')?.textContent
+  const choose = async (name: string, value: string) => {
+    const select = pick(name)!
+    await act(async () => {
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  }
+
+  test('offers each mode Codex itself offers in a drop-down, by Codex’s own names, Full Access marked as recommended, Approve for me as the starting value, and one line for the mode in force', async () => {
+    machines = [connected()]
+    await shown()
+    expect(options('Codex')).toEqual([
+      ['', 'Starting value: Approve for me'],
+      ['full-access', 'Full Access (recommended)'],
+      ['approve-for-me', 'Approve for me'],
+      ['ask', 'Ask for approval'],
+      ['read-only', 'Read Only'],
+    ])
+    expect(pick('Codex')!.value).toBe('')
+    // A label names the app and is tied to the drop-down, as for any plain select
+    const label = row('Codex').querySelector('.wake-modes label')!
+    expect(label.textContent).toBe('How Codex is reopened')
+    expect(label.getAttribute('for')).toBe(pick('Codex')!.id)
+    // One line, for the mode in force, and nothing more
+    expect(row('Codex').querySelectorAll('.wake-mode-say')).toHaveLength(1)
+    expect(line('Codex')).toBe('Codex’s own reviewer decides each command that would have asked you.')
+    // Shown, nothing is chosen
+    expect(asked.filter((a) => a.name === 'machines:wakeMode')).toEqual([])
+    // Choosing asks It with the machine, the app and the mode's name, and nothing else
+    await choose('Codex', 'full-access')
+    expect(asked).toEqual([{ name: 'machines:wakeMode', args: { machineId: 'machine-1', harness: 'codex', mode: 'full-access' } }])
+  })
+
+  test('shows what was chosen, with its line, no longer as the starting value, and reads a name it does not know as the mode that allows least', async () => {
+    machines = [connected({ wakeModes: [{ harness: 'codex', mode: 'read-only' }] })]
+    await shown()
+    expect(pick('Codex')!.value).toBe('read-only')
+    expect(options('Codex').map(([v]) => v)).not.toContain('')
+    expect(line('Codex')).toBe('Reads and answers on the page; only commands you have allowed can change anything.')
+    act(() => root.unmount())
+    host.remove()
+    machines = [connected({ wakeModes: [{ harness: 'codex', mode: 'something-newer' }] })]
+    await shown()
+    expect(pick('Codex')!.value).toBe('read-only')
+  })
+
+  test('offers each mode Claude Code itself offers for a run with nobody there, and the conversation’s own, Bypass Permissions recommended and Auto the starting value, which becomes a choice once picked', async () => {
+    machines = [connected()]
+    await shown()
+    expect(options('Claude Code')).toEqual([
+      ['', 'Starting value: Auto'],
+      ['bypassPermissions', 'Bypass Permissions (recommended)'],
+      ['auto', 'Auto'],
+      ['acceptEdits', 'Accept edits'],
+      ['default', 'Manual'],
+      ['dontAsk', 'Don’t Ask'],
+      ['conversation', 'The conversation’s own'],
+    ])
+    expect(line('Claude Code')).toBe('Claude Code’s safety check decides most actions that would otherwise ask you.')
+    expect(asked.filter((a) => a.name === 'machines:wakeMode')).toEqual([])
+    // Auto picked is a choice of the person's own, which a machine on an older It then holds to
+    await choose('Claude Code', 'auto')
+    expect(asked).toEqual([{ name: 'machines:wakeMode', args: { machineId: 'machine-1', harness: 'claude-code', mode: 'auto' } }])
+    act(() => root.unmount())
+    host.remove()
+    // Once chosen, its line follows what is chosen
+    machines = [connected({ wakeModes: [{ harness: 'claude-code', mode: 'bypassPermissions' }] })]
+    await shown()
+    expect(pick('Claude Code')!.value).toBe('bypassPermissions')
+    expect(line('Claude Code')).toBe('Runs anything without asking. Works best with It.')
+    act(() => root.unmount())
+    host.remove()
+    // A name this It does not know reads as the one that allows least, which the conversation's own is not
+    machines = [connected({ wakeModes: [{ harness: 'claude-code', mode: 'something-newer' }] })]
+    await shown()
+    expect(pick('Claude Code')!.value).toBe('dontAsk')
+  })
+
+  test('is drawn for any app with an entry, with no code of its own: one mode is shown as its name and its line, not as a drop-down', async () => {
+    // What is there is put back afterwards, so that an entry of Pi's own is left as it was for the tests after
+    const before = WAKE_MODES.pi
+    WAKE_MODES.pi = { default: 'only', choices: [{ id: 'only', label: 'As it runs', says: 'Runs as it does in a window.' }] }
+    try {
+      machines = [connected({ modes: ['codex', 'claude-code', 'pi'] })]
+      await shown()
+      expect(pick('Pi')).toBeNull()
+      expect(row('Pi').querySelector('.wake-mode-one')?.textContent).toBe('As it runs')
+      expect(line('Pi')).toBe('Runs as it does in a window.')
+      expect(row('Pi').querySelector('.wake-modes label')?.textContent).toBe('How Pi is reopened')
+    } finally {
+      if (before) WAKE_MODES.pi = before
+      else delete WAKE_MODES.pi
+    }
+  })
+
+  test('on a machine whose It is from before the choice, says what that It does in place of the mode’s line', async () => {
+    machines = [connected({ modes: ['codex'] })]
+    await shown()
+    expect(line('Claude Code')).toBe('This machine runs an older It, which reopens Claude Code as it always did until it is updated.')
+    act(() => root.unmount())
+    host.remove()
+    machines = [connected({ modes: ['codex'], wakeModes: [{ harness: 'claude-code', mode: 'default' }] })]
+    await shown()
+    expect(line('Claude Code')).toBe('This machine runs an older It, which holds to this choice only once it is updated.')
+  })
+
+  test('is shown for no app without an entry, and not where Auto-wake is off', async () => {
+    const before = WAKE_MODES.pi
+    delete WAKE_MODES.pi
+    try {
+      machines = [connected()]
+      await shown()
+      expect(row('Pi').querySelector('.wake-modes')).toBeNull()
+    } finally {
+      if (before) WAKE_MODES.pi = before
+    }
+    act(() => root.unmount())
+    host.remove()
+    machines = [connected({ wakes: [] })]
+    await shown()
+    expect(pick('Codex')).toBeNull()
+    expect(pick('Claude Code')).toBeNull()
+  })
+})

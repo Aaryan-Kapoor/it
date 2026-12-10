@@ -13,9 +13,11 @@
 # shell reads when it starts, so that the program's folder is on your PATH. For zsh that is
 # the .zshrc that a new zsh reads, which the installed program asks zsh for. For bash it is
 # .bashrc and whichever of .bash_profile, .bash_login and .profile a login shell reads. For fish it is
-# $XDG_CONFIG_HOME/fish/conf.d/it.fish, or ~/.config/fish/conf.d/it.fish. For another shell
-# it is .profile. Each of those is given a blank line, a comment and one line, once, and is made if
-# it is not there.
+# $XDG_CONFIG_HOME/fish/conf.d/it.fish, or ~/.config/fish/conf.d/it.fish. For sh, dash, ash,
+# ksh, ksh93, mksh, oksh and posh it is .profile. Each of those is given a blank line, a comment
+# and one line, once, and is made if it is not there. For any other shell the line goes in
+# .profile too, which that shell may not read, and the script says that the folder is then
+# yours to add to the PATH in the file your shell does read.
 #
 # To join an It that runs on another computer, give it the command that It's site shows under
 # Machines, Add a machine:
@@ -616,6 +618,20 @@ if [ "$(basename -- "${SHELL:-sh}")" = zsh ] && [ -z "${IT_INSTALL_NO_PATH:-}" ]
     zsh_dir=""
   fi
 fi
+# sh and what stands for it, the Almquist shells and the Korn shells read .profile when they
+# start as a login shell, as the manual of each says. Any other shell but bash, zsh and fish is
+# one this script does not know: csh and tcsh read .login and .cshrc, yash reads .yash_profile,
+# and nushell, elvish and xonsh read files of their own, in words of their own. For such a shell
+# the line still goes in .profile, which the session of a desktop may read at login whatever the
+# shell is, and the person is told that their shell may not read it, with the folder to add
+# and no line: the line is written as sh reads it. The installed program has the same list.
+shell_name="$(basename -- "${SHELL:-sh}")"
+unknown=0
+case "${shell_name}" in
+  zsh | bash | fish) : ;;
+  sh | dash | ash | ksh | ksh93 | mksh | oksh | posh) : ;;
+  *) unknown=1 ;;
+esac
 # Calls $1 with each file this person's shell reads when it starts, and with what the file is
 # called when saying what was done
 each_profile() {
@@ -670,9 +686,21 @@ if [ -z "${IT_INSTALL_NO_PATH:-}" ] && { [ "${on_path}" = 0 ] || [ "${named}" = 
       *) line="export PATH=$(quoted "${DIR}"):\"\$PATH\"" ;;
     esac
     each_profile add_line
+    if [ "${unknown}" = 1 ]; then
+      # No new terminal is promised the folder, and no line is offered that the shell may not read
+      case "${shell_name}" in
+        *[!A-Za-z0-9._+-]*) maybe="Your shell" ;;
+        *) maybe="Your shell, ${shell_name}," ;;
+      esac
+      maybe="${maybe} is not one It knows, and it may not read that file. If a new terminal does not find \`it\`, add ${DIR} to the PATH in the file your shell reads when it starts."
+      if [ -n "${refused}" ]; then maybe="Your PATH could not be changed. Add ${DIR} to it yourself, in the file your shell reads when it starts."
+      elif [ -n "${changed}" ]; then maybe="~/.profile was given the line that puts ${DIR} on the PATH. ${maybe}"
+      else maybe="~/.profile has the line that puts ${DIR} on the PATH. ${maybe}"
+      fi
+      if [ "${led}" = 1 ]; then mind "${maybe}"; else say "${maybe}"; fi
     # Where one file was changed and another could not be, a new terminal has the folder on
     # its PATH only if it reads the one that was changed, and so none is promised
-    if [ "${led}" = 1 ]; then
+    elif [ "${led}" = 1 ]; then
       if [ -n "${changed}" ] && [ -n "${refused}" ]; then mind "On your PATH in${changed}, but${refused} could not be changed. Add this line there:  ${line}"
       elif [ -n "${changed}" ]; then did "On your PATH from the next terminal (${changed# })"
       elif [ -n "${refused}" ]; then mind "Your PATH could not be changed. Add ${DIR} to it yourself:  ${line}"
@@ -686,6 +714,21 @@ if [ -z "${IT_INSTALL_NO_PATH:-}" ] && { [ "${on_path}" = 0 ] || [ "${named}" = 
   fi
 fi
 
+# The terminal that what the person types is read from. On macOS it is the terminal's own
+# device, such as /dev/ttys003, which ps names as this shell's terminal, and not /dev/tty: the
+# program is built with Bun, which on macOS hears nothing from a descriptor opened on /dev/tty,
+# not a key and not Control+C, so setup would wait at its first question for good. Elsewhere,
+# and on a Mac where that device is not named as one or cannot be read, it is /dev/tty, which
+# is the same terminal by another name.
+keys=/dev/tty
+if [ "${os}" = darwin ]; then
+  own="$(/bin/ps -o tty= -p "$$" 2>/dev/null | tr -d ' ')" || own=""
+  case "${own#ttys}" in
+    "${own}"|''|*[!0-9]*) ;;
+    *) if [ -c "/dev/${own}" ] && ( : < "/dev/${own}" ) 2>/dev/null; then keys="/dev/${own}"; fi ;;
+  esac
+fi
+
 # Nothing is said here of the usage counts It reports. The program says that itself, once, at
 # the first command a person runs at a terminal, which the setup is, and records nothing before
 # it has. So this leaves no note that it was said.
@@ -696,13 +739,13 @@ fi
 # joining, as it will be in every terminal opened from now on, and what was downloaded into is
 # cleared first: the joining may be at work for as long as the person takes.
 if [ "${join}" = 1 ]; then
-  if [ "${led}" = 1 ]; then quietly "Source-available under the It License, which is in ${HOME_DIR}/LICENSE.md."
-  else say "It is source-available software under the It License, which is in ${HOME_DIR}/LICENSE.md."
+  if [ "${led}" = 1 ]; then quietly "Source-available under the Sustainable Use License, which is in ${HOME_DIR}/LICENSE.md."
+  else say "It is source-available software under the Sustainable Use License, which is in ${HOME_DIR}/LICENSE.md."
   fi
   if [ -n "${stage}" ]; then rm -rf -- "${stage}" || true; stage=""; fi
   if [ "${led}" = 1 ] && ( : < /dev/tty ) 2>/dev/null; then
     printf '\n'
-    IT_INSTALL_ON_PATH="${on_path}" PATH="${DIR}:${PATH:-}" "${DIR}/it" "$@" < /dev/tty || exit $?
+    IT_INSTALL_ON_PATH="${on_path}" PATH="${DIR}:${PATH:-}" "${DIR}/it" "$@" < "${keys}" || exit $?
   else
     IT_INSTALL_ON_PATH="${on_path}" PATH="${DIR}:${PATH:-}" "${DIR}/it" "$@" < /dev/null || exit $?
   fi
@@ -710,7 +753,7 @@ if [ "${join}" = 1 ]; then
 fi
 OLD_LIBC="It cannot run on this system: the backend program it runs needs version 2.35 of the system's C library (glibc), which Ubuntu 22.04, Debian 12 and Fedora 36 have, and this system has ${old_libc}. The \`it\` command itself works here, and \`it login\` joins an It that runs on another machine."
 if [ "${led}" = 0 ]; then
-  say "It is source-available software under the It License, which is in ${HOME_DIR}/LICENSE.md."
+  say "It is source-available software under the Sustainable Use License, which is in ${HOME_DIR}/LICENSE.md."
   # Set apart from what came before it, so that how it ended and what to do next are the last things read
   say ""
   if [ -n "${old_libc}" ]; then
@@ -731,7 +774,7 @@ if [ "${led}" = 0 ]; then
   say "What to ask the person first is in https://itcan.do/install.md"
   exit 0
 fi
-quietly "Source-available under the It License, which is in ${HOME_DIR}/LICENSE.md."
+quietly "Source-available under the Sustainable Use License, which is in ${HOME_DIR}/LICENSE.md."
 # Where It cannot run, no setup follows: it would only come to the same end, a few steps on
 if [ -n "${old_libc}" ]; then
   mind "${OLD_LIBC}"
@@ -744,7 +787,7 @@ fi
 if ( : < /dev/tty ) 2>/dev/null; then
   if [ -n "${stage}" ]; then rm -rf -- "${stage}" || true; stage=""; fi
   printf '\n'
-  IT_INSTALL_FLOW=1 IT_INSTALL_ON_PATH="${on_path}" PATH="${DIR}:${PATH:-}" "${DIR}/it" setup < /dev/tty || exit $?
+  IT_INSTALL_FLOW=1 IT_INSTALL_ON_PATH="${on_path}" PATH="${DIR}:${PATH:-}" "${DIR}/it" setup < "${keys}" || exit $?
 else
   printf '\n  Next:  %s setup\n\n' "${it_quoted}"
 fi

@@ -4,7 +4,7 @@
 // stopped by being asked to and waited for. On Windows, where it cannot be counted on to hear,
 // it is ended once nothing more is asked of it. One program at a time has a folder's data, and
 // the service never moves, replaces or removes a database.
-import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, type SpawnOptions, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync,
@@ -32,6 +32,7 @@ import path from 'node:path'
 import { STORAGE } from '@it/protocol'
 import { ConvexHttpClient } from 'convex/browser'
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
+import { runSync } from '../child'
 import { FUNCTIONS_HASH, functions } from '../functions.generated'
 import { ask, backendAt, direct, inHome, Problem, psQuote, readJson, VERSION } from '../lib'
 import {
@@ -399,7 +400,7 @@ export function startOf(pid: number): string | null | undefined {
     // a lock that was left behind is told to be so at once
     if (!alive(pid)) return null
     const script = `$p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; if ($p) { $p.StartTime.ToFileTimeUtc() } else { 'none' }`
-    const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    const ran = runSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 30_000,
@@ -410,7 +411,7 @@ export function startOf(pid: number): string | null | undefined {
   } else {
     for (const ps of ['/bin/ps', 'ps']) {
       // Asked for in one language and one time zone, so that it is told in the same words whenever it is asked
-      const ran = spawnSync(ps, ['-o', 'stat=', '-o', 'lstart=', '-p', String(pid)], {
+      const ran = runSync(ps, ['-o', 'stat=', '-o', 'lstart=', '-p', String(pid)], {
         encoding: 'utf8',
         env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
         timeout: 30_000,
@@ -984,7 +985,7 @@ export function programsHere(name: string, platform: NodeJS.Platform = process.p
         '}',
         "'end'",
       ].join('\n')
-      const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+      const ran = runSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
         encoding: 'utf8',
         windowsHide: true,
         timeout: 60_000,
@@ -1008,7 +1009,7 @@ export function programsHere(name: string, platform: NodeJS.Platform = process.p
       }
     } else {
       for (const ps of ['/bin/ps', 'ps']) {
-        const ran = spawnSync(ps, ['-axww', '-o', 'pid=', '-o', 'uid=', '-o', 'stat=', '-o', 'command='], {
+        const ran = runSync(ps, ['-axww', '-o', 'pid=', '-o', 'uid=', '-o', 'stat=', '-o', 'command='], {
           encoding: 'utf8',
           env: { ...process.env, LC_ALL: LISTED_IN },
           timeout: 30_000,
@@ -1092,7 +1093,7 @@ function runsProgram(pid: number): boolean {
   if (process.platform === 'win32') {
     const coded = (what: string) => `[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]${what}))`
     const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}"; if ($p) { 'is {0} {1}' -f ${coded('$p.Name')}, ${coded('$p.ExecutablePath')} } else { 'none' }`
-    const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    const ran = runSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 30_000,
@@ -1102,7 +1103,7 @@ function runsProgram(pid: number): boolean {
     return told(plain(file)) || (!file && told(plain(name)))
   }
   for (const ps of ['/bin/ps', 'ps']) {
-    const ran = spawnSync(ps, ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', env: { ...process.env, LC_ALL: LISTED_IN }, timeout: 30_000 })
+    const ran = runSync(ps, ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', env: { ...process.env, LC_ALL: LISTED_IN }, timeout: 30_000 })
     if (ran.error) continue
     return ran.status === 0 && told(ran.stdout.trim())
   }
@@ -1308,35 +1309,56 @@ const databaseFile = () => path.join(backendFolder(), 'db.sqlite3')
  * and is not a note as It writes one is not taken for a note that says nothing: the note is
  * what says which It and which backend program the database is at, so whatever was about to
  * go by it stops, and the person is told.
+ *
+ * That holds of each thing the note says as it holds of the whole. A field that is not there
+ * is one the It that wrote the note had nothing to say in. One that is there and is not of the
+ * kind It writes there is not passed over as if it were absent: what it said is not known, and
+ * it may have been that a newer It began on the database. What a newer It notes beside these,
+ * under a name this one does not know, is left unread.
  */
 function readNote(): Note {
   if (!existsSync(noteFile())) return {}
-  const read = readJson<Record<string, unknown>>(noteFile())
-  if (!read || typeof read !== 'object' || Array.isArray(read))
-    throw unread(
+  const read = readJson<unknown>(noteFile())
+  const wrong = () =>
+    unread(
       `What It notes of its database, in ${noteFile()}, is not as It wrote it.`,
       'It says there which It and which backend program the database is at, and It does not start on the database without knowing. Put the file back as it was. If that cannot be done, move it away: It then takes the database for one it knows nothing of, and keeps a copy of it before it goes on.',
     )
-  const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
-  const behind = read.behind as Partial<Behind> | undefined
-  const unsettled = read.unsettled as Partial<NonNullable<Note['unsettled']>> | undefined
+  /** Something with names in it, as the note is, and as what it says is unsettled or behind is. */
+  const named = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+  const text = (value: unknown): value is string => typeof value === 'string'
+  /** A moment as a clock gives it, which is how It notes when: a whole number of milliseconds. */
+  const moment = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0
+  /** A number that a port can have. */
+  const port = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 65535
+  if (!named(read)) throw wrong()
+  /** What the note has under a name, where it has anything there, and only as the kind It writes there. */
+  const field = <T>(name: keyof Note, is: (value: unknown) => value is T): T | undefined => {
+    if (!Object.hasOwn(read, name)) return undefined
+    const value = read[name]
+    if (!is(value)) throw wrong()
+    return value
+  }
+  // Each It that has noted either of these wrote every part of it
+  const unsettled = field(
+    'unsettled',
+    (value): value is NonNullable<Note['unsettled']> => named(value) && text(value.it) && Array.isArray(value.functions) && value.functions.every(text),
+  )
+  const behind = field(
+    'behind',
+    (value): value is Behind => named(value) && text(value.functions) && (value.why === 'refused' || value.why === 'no_copy') && moment(value.at),
+  )
   const note: Note = {
-    made: typeof read.made === 'number' ? read.made : undefined,
-    release: text(read.release),
-    it: text(read.it),
-    functions: text(read.functions),
-    load: text(read.load),
-    functionsOf: text(read.functionsOf),
-    port: typeof read.port === 'number' ? read.port : undefined,
-    loading: text(read.loading),
-    unsettled:
-      unsettled && typeof unsettled.it === 'string' && Array.isArray(unsettled.functions) && unsettled.functions.every((hash) => typeof hash === 'string')
-        ? { it: unsettled.it, functions: unsettled.functions }
-        : undefined,
-    behind:
-      behind && typeof behind.functions === 'string' && (behind.why === 'refused' || behind.why === 'no_copy') && typeof behind.at === 'number'
-        ? { functions: behind.functions, why: behind.why, at: behind.at }
-        : undefined,
+    made: field('made', moment),
+    release: field('release', text),
+    it: field('it', text),
+    functions: field('functions', text),
+    load: field('load', text),
+    functionsOf: field('functionsOf', text),
+    port: field('port', port),
+    loading: field('loading', text),
+    unsettled: unsettled && { it: unsettled.it, functions: unsettled.functions },
+    behind: behind && { functions: behind.functions, why: behind.why, at: behind.at },
   }
   return Object.fromEntries(Object.entries(note).filter(([, value]) => value !== undefined))
 }
@@ -1857,10 +1879,17 @@ function interrupt(pid: number): 'no_process' | 'no_console' | 'no_event' | 'no_
     'Start-Sleep -Milliseconds 500',
     'exit 0',
   ].join('\n')
-  const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-    windowsHide: true,
-    timeout: 30_000,
-  })
+  // A helper whose limit ended it before its time is not run again. It may have raised the
+  // event already, and the program may have stopped on it since and its number gone to another
+  // program, whose console a second helper would then reach; and nothing it printed can be
+  // counted on to say how far it got, since what a child printed is not always all read once it
+  // is ended. So it is taken for a helper that failed, and the program is ended (see `halt`).
+  const ran = runSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
+    { windowsHide: true, timeout: 30_000 },
+    () => false,
+  )
   return ran.status === 0 ? undefined : ran.status === 3 ? 'no_console' : ran.status === 4 ? 'no_event' : 'no_helper'
 }
 
@@ -2271,12 +2300,39 @@ async function load(config: ServiceConfig, say: (line: string) => void, signal?:
   await ask('update_environment_variables', { changes: settings(config) }, { authorization: `Convex ${config.adminKey}` })
 }
 
-/** Whether It's functions answer in the backend, as they do once they have been loaded. */
-async function loaded(site: string): Promise<boolean> {
-  try {
-    return (await direct(`${site}/health`, { signal: AbortSignal.timeout(5000) })).ok
-  } catch {
-    return false
+/**
+ * How long the backend is given to say whether It's functions answer in it. A backend that has
+ * just been started on a slow or busy machine may take many seconds over its first answer
+ * there, and one taken for silent has the functions loaded into it all over again.
+ */
+export const HEALTH_MS = 30_000
+
+/**
+ * Whether It's functions answer in the backend, as they do once they have been loaded. A good
+ * answer says they do, and any other answer that the backend gives says they do not: one with
+ * no functions answers at once that it has none. A backend that is silent, that will not take
+ * the connection or that answers with a fault of its own is asked again a little later, and is
+ * waited for until `forMs` is over, when it is taken to have none either.
+ */
+export async function loaded(site: string, signal?: AbortSignal, forMs = HEALTH_MS): Promise<boolean> {
+  const until = Date.now() + forMs
+  for (let wait = 250; ; wait = Math.min(wait * 2, 2000)) {
+    if (signal?.aborted) throw stopped()
+    const left = until - Date.now()
+    if (left <= 0) return false
+    const answer = await direct(`${site}/health`, { signal: within(left, signal) }).catch(() => null)
+    if (signal?.aborted) throw stopped()
+    if (answer && answer.status < 500) return answer.ok
+    // The wait before the next try ends early where the service is asked to stop
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', done)
+        resolve()
+      }
+      const timer = setTimeout(done, Math.min(wait, Math.max(0, until - Date.now())))
+      signal?.addEventListener('abort', done, { once: true })
+    })
   }
 }
 
@@ -2399,14 +2455,14 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
       say(line)
     }
     if (!copied) {
-      if (!(await loaded(at.site)))
+      if (!(await loaded(at.site, signal)))
         throw new Problem(
           `It could not keep a copy of its database in ${backendFolder()} before loading other functions into it, so they were not loaded.`,
           'copy_failed',
           toCopy(),
         )
       goOn('no_copy', 'backend: for want of a copy, other functions were not loaded, and the ones already loaded go on serving (copy_failed)')
-    } else if (note.load !== wanted || note.unsettled !== undefined || !(await loaded(at.site))) {
+    } else if (note.load !== wanted || note.unsettled !== undefined || !(await loaded(at.site, signal))) {
       // Noted before the first function is in: from here on the database may come to hold
       // what a person made. Where an earlier loading never came to an end that was learned,
       // what is in the database is not known, whatever was last noted as loaded: these go in.
@@ -2422,7 +2478,7 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
       } catch (err) {
         // Refused, the functions the database already had are the ones it still has. Where
         // those answer, the person keeps everything they had, on them.
-        if (!(err instanceof Problem && err.code === 'functions_refused') || !(await loaded(at.site))) throw err
+        if (!(err instanceof Problem && err.code === 'functions_refused') || !(await loaded(at.site, signal))) throw err
         goOn('refused', 'backend: the functions of this version were refused, and the ones already loaded go on serving (functions_kept)')
       }
     } else if (note.behind || note.functionsOf !== VERSION) {

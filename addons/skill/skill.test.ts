@@ -237,8 +237,9 @@ const sharedPage = (agent: Record<string, unknown>, stored: Record<string, unkno
 describe('the agent skill', () => {
   test('is short, and names each part it leaves out where an agent would want it, by the command that prints it', () => {
     // It is read whole every time, by every agent that uses It: what it once held was 27 KB. It
-    // grew by half a kilobyte when it came to say that a page keeps all it shows, and its controls, in its state
-    expect(Buffer.byteLength(short)).toBeLessThan(13_000)
+    // grew by half a kilobyte when it came to say that a page keeps all it shows, and its controls, in its state,
+    // and by a line when a page came to be told whether its agent has what was done on it and is at work
+    expect(Buffer.byteLength(short)).toBeLessThan(13_150)
     expect(readdirSync(new URL('./more', import.meta.url)).sort()).toEqual(PARTS.map((part) => `${part}.md`))
     // A part nothing in the skill points to is never opened
     for (const part of PARTS) expect(short, part).toContain(`\`it help ${part}\``)
@@ -266,11 +267,13 @@ describe('the agent skill', () => {
     expect(more.page).toContain('in cmd write it in quotes with backslashes')
   })
 
-  test('tells an agent on Windows to give JSON in a file, which Windows PowerShell 5.1 cannot change, and not to pipe it there', () => {
+  test('tells an agent on Windows to give JSON as anywhere, never after `--%`, with what Codex refuses written as escapes, and not to pipe it there', () => {
     expect(more.page).toContain('## On Windows')
+    expect(more.page).toContain(`JSON is given on Windows as everywhere, as in \`it.exe patch board '{"order":["c1"]}'\``)
+    expect(more.page).toContain('keep `--%` out of it')
+    expect(more.page).toContain('`\\u2014`')
     expect(more.page).toContain('`it.exe patch board --file ')
     expect(more.page).toContain('`--state-file "<path>"` on `it.exe create`')
-    expect(more.page).toContain('in double quotes and with forward slashes')
     expect(more.page).toContain('Do not pipe JSON into It from Windows PowerShell 5.1')
     // The program names the same form in what it says when it refuses such JSON
     expect(main).toContain('it patch $' + '{slug} --file <path>')
