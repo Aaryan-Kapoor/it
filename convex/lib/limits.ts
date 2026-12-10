@@ -1,6 +1,7 @@
 // Rate limits and quotas. A limit is a token bucket kept in a table, taken inside the same
 // transaction as the work it guards, so two requests cannot both spend the last token.
 import { LIMITS } from '@it/protocol'
+import { ConvexError } from 'convex/values'
 import { internal } from '../_generated/api'
 import type { MutationCtx } from '../_generated/server'
 import { fail } from './errors'
@@ -51,6 +52,7 @@ const RULES = {
   /** In kilobytes of the values a page's write changes, which are all that is stored and sent of it. Kept apart, so that a page can use up only its own. */
   storeKilobytesPage: { perMinute: 2048, burst: 8192 },
   storeKilobytes: { perMinute: 4096, burst: 16384 },
+  /** Notifications an agent sends the person, with `it notify` or by calling for them with `it attention`, by person: one allowance for all of their pages and agents. */
   notify: { perMinute: 30, burst: 15 },
   show: { perMinute: 60, burst: 30 },
   registerDisplay: { perMinute: 10, burst: 10 },
@@ -141,6 +143,20 @@ export async function rateLimit(ctx: MutationCtx, rule: Rule, who: string, cost 
   // The line is asked for by the count's own record, which says whose it is: the backend
   // program keeps what a job was started with for days after it has run, and nobody is named there
   if (say) await ctx.scheduler.runAfter(0, internal.logs.limitReached, { limit })
+}
+
+/**
+ * Takes from a limit as `rateLimit` does, and says whether there was enough, for what is passed
+ * over rather than refused where there is not: nothing is then taken, and nothing else is undone.
+ */
+export async function within(ctx: MutationCtx, rule: Rule, who: string, cost = 1): Promise<boolean> {
+  try {
+    await rateLimit(ctx, rule, who, cost)
+    return true
+  } catch (err) {
+    if (err instanceof ConvexError && (err.data as { code?: unknown } | null)?.code === 'rate_limited') return false
+    throw err
+  }
 }
 
 /**

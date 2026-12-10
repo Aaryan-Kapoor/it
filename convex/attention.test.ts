@@ -625,6 +625,40 @@ describe('what a call tells the person', () => {
     expect(await f.owner.query(api.notifications.list, { key: DISPLAY })).toEqual([])
     vi.clearAllTimers()
   })
+
+  test('calls on many pages, and `it notify`, are told the person from one allowance of notifications, and a call past it is open all the same, untold', async () => {
+    const f = await fixture()
+    const pages = 40
+    await f.t.run(async (ctx) => {
+      for (let n = 0; n < pages; n++) {
+        const now = Date.now()
+        await ctx.db.insert('artifacts', {
+          userId: f.ids.user,
+          slug: `p${n}`,
+          title: `Page ${n}`,
+          currentVersion: 1,
+          lastVersion: 1,
+          bytes: 1,
+          createdAt: now,
+          updatedAt: now,
+          machineId: f.ids.laptop,
+          session: { harness: 'codex', id: 'thread-9' },
+        })
+      }
+    })
+    // Each page's own allowance of calls is far from used: what tells the person is the one allowance they have
+    for (let n = 0; n < pages; n++) await f.laptop.action(api.attention.call, { slug: `p${n}`, sentence: `Look at p${n}` })
+    const told = await f.t.run((ctx) => ctx.db.query('notifications').collect())
+    expect(told.length).toBeLessThan(pages)
+    expect(told.length).toBeGreaterThan(0)
+    expect(await f.owner.query(api.attention.open, {})).toHaveLength(pages)
+    // And what is left of it after the calls is what `it notify` has
+    expect(await code(f.laptop.mutation(api.notifications.send, { text: 'Done' }))).toBe('rate_limited')
+    // Pushes are asked for only for what was told
+    const pushes = await f.t.run(async (ctx) => (await ctx.db.system.query('_scheduled_functions').collect()).filter((j) => j.name.includes('push')))
+    expect(pushes.length).toBe(2 * told.length)
+    vi.clearAllTimers()
+  })
 })
 
 describe('what is kept of a call', () => {

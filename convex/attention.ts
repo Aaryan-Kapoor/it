@@ -40,7 +40,7 @@ import { callPrefix, callSaid, endCall, MOST_OPEN, openCall } from './lib/calls'
 import { overClashes } from './lib/clash'
 import { counted } from './lib/counted'
 import { fail } from './lib/errors'
-import { rateLimit } from './lib/limits'
+import { rateLimit, within } from './lib/limits'
 import { kind, log } from './lib/log'
 import { mint } from './lib/signing'
 import { keyOfPage, workspaceOf } from './lib/workspace'
@@ -102,7 +102,10 @@ async function byKey(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<D
  * Tells the person of a call that has just opened, as a notification that says its sentence: on
  * the display they are most likely using, as one sent with no display named is, and as a push
  * where that display has the site closed. It leads to the call's page, or to the page its
- * workspace shows. Where no display can take one, nothing is sent. Answers the notification.
+ * workspace shows. Where no display can take one, nothing is sent. A call's notification is taken
+ * from the same allowance as every notification an agent sends the person (`notify`), whatever
+ * page it is for: where that is used up, the call is open and counted all the same, and nothing is
+ * sent or pushed for it. Answers the notification.
  */
 async function tell(ctx: MutationCtx, c: Doc<'calls'>, page: Doc<'artifacts'>): Promise<Id<'notifications'> | undefined> {
   let about: Doc<'artifacts'> | null = page
@@ -112,7 +115,7 @@ async function tell(ctx: MutationCtx, c: Doc<'calls'>, page: Doc<'artifacts'>): 
   }
   const aimed = await aim(ctx, c.userId, { none: true }, { pushed: true })
   const to = aimed.to[0]
-  if (!to) return undefined
+  if (!to || !(await within(ctx, 'notify', c.userId))) return undefined
   const id = await ctx.db.insert('notifications', {
     userId: c.userId,
     text: c.sentence,
