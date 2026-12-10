@@ -568,8 +568,9 @@ function tagEnd(s: string, from: number): number {
  * any of those three anywhere, nothing read here as words may hold a `<` at all: without one,
  * it is the same words whichever way it is read. A file is also refused where anything read as
  * words holds what could begin a script, where a script holds what could begin a comment, where
- * one of these elements is written as closing itself, and where the file has something read in
- * a way of its own. Line ends are read as a browser reads them.
+ * one of these elements is written as closing itself, where it writes a shadow root of its own
+ * (`<template shadowrootmode>`), and where the file has something read in a way of its own.
+ * Line ends are read as a browser reads them.
  *
  * What is refused is shown afresh, which is always right. So this errs that way wherever it is
  * not certain, and a page with a drawing in it and a script written into its file is one it is
@@ -609,6 +610,8 @@ export function apartFromStyles(html: string): { rest: string; styles: string[] 
       const end = tagEnd(s, at)
       if (end < 0) return null
       i = end
+      // A shadow root written into the file, whose styles a page's script cannot always reach, to tell them from a copy made of them
+      if (name === 'template' && !ending && /[\t\n\f /]shadowroot/i.test(s.slice(at, end))) return null
       if (ending || !READ_AS_WORDS.has(name)) continue
       // Written as closing itself, it holds nothing where it stands in a drawing, and what follows it is the page's words
       if (s[end - 2] === '/') return null
@@ -633,10 +636,18 @@ export function apartFromStyles(html: string): { rest: string; styles: string[] 
 
 /**
  * The `<style>` elements that differ between two versions of one of a page's documents, each as
- * it was and as it is, where nothing else in the document differs. Otherwise null: something
- * else differs, or one of the two is missing, is larger than is compared, or is not UTF-8.
+ * it was and as it is, where nothing else in the document differs. Otherwise why not:
+ * `more_than_styles` where something else differs, or one of the two is missing, is larger than
+ * is compared, or is not UTF-8.
+ *
+ * Or `styles_alike`, where a `<style>` that differs had the same words as another `<style>` of
+ * the file. The page's script finds each `<style>` by the words it had, and a browser does not
+ * put every `<style>` of a file in the document: one in a `<template>` or a shadow root is
+ * elsewhere, one a browser does not take where it stands is not made at all, and a script
+ * written into the page can turn one into words. So where two are alike, the one the page's
+ * script would find may be the other, and it would change a style that did not.
  */
-async function restyled(it: Service, from: string, to: string, file: string): Promise<[string, string][] | null> {
+async function restyled(it: Service, from: string, to: string, file: string): Promise<[string, string][] | 'more_than_styles' | 'styles_alike'> {
   const read = async (prefix: string): Promise<{ rest: string; styles: string[] } | null> => {
     const stored = await it.files.open(prefix, file)
     if (!stored) return null
@@ -651,8 +662,10 @@ async function restyled(it: Service, from: string, to: string, file: string): Pr
     }
   }
   const [was, now] = [await read(from), await read(to)]
-  if (!was || !now || was.rest !== now.rest || was.styles.length !== now.styles.length) return null
-  return was.styles.flatMap((words, i): [string, string][] => (words === now.styles[i] ? [] : [[words, now.styles[i] as string]]))
+  if (!was || !now || was.rest !== now.rest || was.styles.length !== now.styles.length) return 'more_than_styles'
+  const differ = was.styles.flatMap((words, i): [string, string][] => (words === now.styles[i] ? [] : [[words, now.styles[i] as string]]))
+  if (differ.some(([words]) => was.styles.indexOf(words) !== was.styles.lastIndexOf(words))) return 'styles_alike'
+  return differ
 }
 
 /** The most that is answered of the styles that differ between two versions. A page with more than that is shown afresh. */
@@ -705,7 +718,7 @@ async function advance(
   if (s.person !== userId || s.display !== displayId || s.epoch !== epoch || s.epoch < it.records.signedOut(s.person, s.display)) return not('not_that_showing')
   if (s.prefix !== from) return not('of_another_version')
   const styles = h === undefined ? [] : await restyled(it, from, to, h)
-  if (!styles) return not('more_than_styles')
+  if (typeof styles === 'string') return not(styles)
   if (styles.reduce((n, [was, is]) => n + Buffer.byteLength(was) + Buffer.byteLength(is), 0) > STYLES_MOST) return not('styles_too_long')
   // The showing may have been moved on, or its page deleted, while the files were read
   const still = it.records.together(() => (it.records.wasDeleted(to) ? 'deleted' : s.prefix !== from ? 'of_another_version' : 'ok'))

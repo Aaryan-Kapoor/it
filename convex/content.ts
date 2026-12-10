@@ -68,6 +68,11 @@ export const stage = internalAction({
     return null
   },
 })
+/** What is said of a showing the content service did not move on, by its reason, where there is more to say than that it could not be. */
+const WHY: Record<string, string> = {
+  more_than_styles: 'more than the page’s styles changed',
+  styles_alike: 'a style that changed had the same words as another',
+}
 /** How long the content service is given to move a showing on. It reads two documents of at most a few megabytes. */
 const ADVANCE_MS = 8_000
 /**
@@ -97,8 +102,7 @@ export const advance = internalAction({
       const r = await control(ctx, 'advance', JSON.stringify(args), ADVANCE_MS)
       if (!r.ok) return not('the showing could not be moved on', String(r.status))
       const said = (await r.json()) as { moved?: unknown; styles?: unknown; why?: unknown }
-      if (said.moved !== true)
-        return { moved: false, why: said.why === 'more_than_styles' ? 'more than the page’s styles changed' : 'the showing could not be moved on' }
+      if (said.moved !== true) return { moved: false, why: WHY[String(said.why)] ?? 'the showing could not be moved on' }
       const styles = said.styles
       if (!Array.isArray(styles) || !styles.every((s) => Array.isArray(s) && s.length === 2 && typeof s[0] === 'string' && typeof s[1] === 'string'))
         return not('the showing could not be moved on', 'malformed')

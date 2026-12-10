@@ -109,6 +109,37 @@ describe('a newer version’s styles, given to the open document', () => {
     refused(more, [['h1 { color: red }', 'h1 { color: green }']])
   })
 
+  test('nor one whose words are also in a template the page stamps from, or in a shadow root: the one found may be a copy, or not the one that changed', () => {
+    const red = 'p { color: red }'
+    // Stamped once by the page's script: the copy in the document is the one with the words, and the template would go on stamping the old
+    const stamped = open(page('<template id="t"><style>p { color: red }</style><p>row</p></template><div id="o"></div>'))
+    $(stamped, '#o').append($<HTMLTemplateElement>(stamped, '#t').content.cloneNode(true))
+    expect(refused(stamped, [[red, 'p { color: blue }']])).toMatch(/elsewhere/)
+    // In a template inside a template
+    const deep = open(page(`<template><div><template><style>${red}</style></template></div></template><style>${red}</style>`))
+    expect(refused(deep, [[red, 'p { color: blue }']])).toMatch(/elsewhere/)
+    // In a shadow root, however it was made
+    const shadowed = open(page(`<div id="h"></div><style>${red}</style>`))
+    const root = $(shadowed, '#h').attachShadow({ mode: 'open' })
+    root.innerHTML = `<div><template><style>${red}</style></template></div>`
+    expect(refused(shadowed, [[red, 'p { color: blue }']])).toMatch(/elsewhere/)
+    const inRoot = open(page(`<div id="h"></div><style>${red}</style>`))
+    $(inRoot, '#h').attachShadow({ mode: 'open' }).innerHTML = `<style>${red}</style>`
+    refused(inRoot, [[red, 'p { color: blue }']])
+    // Other words there are nothing to do with it
+    const other = open(page(`<template><style>b { }</style></template><style>${red}</style>`))
+    expect(restyle(other, [[red, 'p { color: blue }']], [], how)).toBeNull()
+    expect(other.querySelector('body > style')?.textContent).toBe('p { color: blue }')
+  })
+
+  test('none is changed while the page holds one of its own documents in a frame, which would go on showing the old styles', () => {
+    for (const held of ['<iframe src="index.html"></iframe>', '<iframe src="/s/tok/v/1/more.html"></iframe>', '<object data="index.html"></object>'])
+      expect(refused(open(page(held, '<style>a { }</style>')), [['a { }', 'b { }']])).toMatch(/another of its documents/)
+    // One written into the page, or from somewhere else, is not the page's file
+    for (const held of ['<iframe srcdoc="<p>x</p>"></iframe>', '<iframe src="https://player.example/v/1"></iframe>'])
+      expect(restyle(open(page(held, '<style>a { }</style>')), [['a { }', 'b { }']], [], how)).toBeNull()
+  })
+
   test('what is no list of styles as they were and are is refused', () => {
     const doc = open(page('', '<style>a { }</style>'))
     for (const styles of [null, 'x', [['a { }']], [['a { }', 1]], [['a { }', 'b { }', 'c { }']], { length: 1 }]) refused(doc, styles)

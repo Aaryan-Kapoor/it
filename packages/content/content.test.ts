@@ -785,6 +785,17 @@ describe('a showing moved on to a newer version', () => {
     expect(await versionOf(s)).toBe('1')
   })
 
+  test('a `<style>` that had the same words as another of the file is not changed where the page stands', async () => {
+    // The page's script finds a style by its words: the other may be where the browser did not put it, or not made at all
+    const twins = (look: string) =>
+      `<template><style>${look}</style><p>row</p></template><select><option><style>a</style>one</select><style>p { color: red }</style><style>a</style>`
+    expect((await restyle(twins('p { color: blue }'), 'index.html', twins('p { color: red }'))).said).toEqual({ moved: false, why: 'styles_alike' })
+    expect(wrote((e) => e.event === 'advance.refused' && e.reason === 'styles_alike')).toBeTruthy()
+    // Twins that stay as they were are nothing to it, and a style that becomes the twin of another is found by the words it had
+    const one = (look: string) => `<style>a</style><style>a</style><style>${look}</style>`
+    expect((await restyle(one('a'), 'index.html', one('b'))).said).toEqual({ moved: true, styles: [['b', 'a']] })
+  })
+
   test('a document too long to be compared, or with more styles than are answered, is shown afresh', async () => {
     const long = (look: string) => `${styled(look)}<!--${'x'.repeat(4 * 1024 * 1024)}-->`
     const { s, said } = await restyle(long('h1 { color: green }'), 'index.html', long('h1 { color: red }'))
@@ -848,6 +859,8 @@ describe('a showing moved on to a newer version', () => {
       '<p a=b>',
     ])
       expect([before, apart(`${before}${looksLike}`)?.styles]).toEqual([before, ['X']])
+    // A template that is no shadow root is read as any other element, and so is a script that speaks of one
+    expect(apart('<template data-x="shadowrootmode"><p>x</p></template><script>el.shadowRoot</script><style>a{}</style>')?.styles).toEqual(['a{}'])
     // An attribute with no quotes ends at a space or at the tag's end, and a quote in it is only a letter
     expect(apart(`<p a=b"c>${looksLike}`)?.styles).toEqual(['X'])
     expect(apart(`<p a="b>${looksLike}`)).toBeNull()
@@ -868,6 +881,10 @@ describe('a showing moved on to a newer version', () => {
       // Written as closing itself, it holds nothing in a drawing, and what follows is the page's own
       '<svg><style/><a onclick="x()">OLD</a></style></svg>',
       '<svg><script/><style>a{}</style></svg>',
+      // A shadow root written into the file, open or closed, and as older browsers wrote it
+      '<div><template shadowrootmode="closed"><style>a{}</style></template></div>',
+      '<div><TEMPLATE id=x\nShadowRootMode=open><style>a{}</style></template></div>',
+      '<div><template shadowroot="open"><style>a{}</style></template></div>',
     ])
       expect([unsure, apart(unsure)]).toEqual([unsure, null])
   })

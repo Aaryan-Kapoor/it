@@ -51,6 +51,21 @@ function rulesHeld(sheet: CSSStyleSheet | null): number | null {
   }
 }
 
+/** The `<style>` elements of a document that are not in it: in the content of a `<template>`, and in a shadow root that is open, however deep. */
+function stylesElsewhere(live: Document): Element[] {
+  const found: Element[] = []
+  const roots: ParentNode[] = [live]
+  for (let i = 0; i < roots.length && i < 10_000; i++) {
+    const root = roots[i] as ParentNode
+    if (i > 0) found.push(...Array.from(root.querySelectorAll('style')))
+    for (const el of Array.from(root.querySelectorAll('*'))) {
+      if (el.localName === 'template' && (el as HTMLTemplateElement).content) roots.push((el as HTMLTemplateElement).content)
+      if (el.shadowRoot) roots.push(el.shadowRoot)
+    }
+  }
+  return found
+}
+
 /**
  * Makes the styles of an open document those of a newer version of its page: `styles` are the
  * `<style>` elements of its file whose words differ, each as it was and as it is now, and
@@ -83,10 +98,13 @@ export function restyle(
   if (!Array.isArray(styles) || !styles.every((s) => Array.isArray(s) && s.length === 2 && typeof s[0] === 'string' && typeof s[1] === 'string'))
     return 'the new styles could not be read'
   const all = Array.from(live.querySelectorAll('style'))
+  const elsewhere = stylesElsewhere(live)
   const plan: [Element, string][] = []
   for (const [was, now] of styles as [string, string][]) {
     const found = all.filter((el) => el.textContent === was)
     if (found.length !== 1 || plan.some(([el]) => el === found[0])) return MOVED_ON
+    // The same words in a template the page stamps its elements from, or in a shadow root: the one found may be a copy, or not the one that changed
+    if (elsewhere.some((el) => el.textContent === was)) return 'the page holds a style like it elsewhere'
     const el = found[0] as HTMLStyleElement
     // A rule the page's script put in is in the sheet and not in the words: writing the words again would lose it
     const [written, held] = [rulesIn(live, was), rulesHeld(el.sheet)]
@@ -108,14 +126,16 @@ export function restyle(
     if (!sheets.every((path) => linked.has(path))) return 'a stylesheet changed that the page does not link'
     // Brought in by the words of a `<style>`, it is not asked for again by anything done here
     if (all.some((el) => /@import/i.test(el.textContent ?? ''))) return 'a stylesheet changed that the page’s styles may bring in'
-    for (const el of Array.from(live.querySelectorAll('iframe,frame,object,embed'))) {
-      const address = el.getAttribute(el.localName === 'object' ? 'data' : 'src')
-      let theirs = el.hasAttribute('srcdoc')
-      try {
-        if (address) theirs ||= new URL(address, live.baseURI).origin === new URL(live.URL).origin
-      } catch {}
-      if (theirs) return 'a stylesheet changed, and the page holds another of its documents'
-    }
+  }
+  // A document of the page's own in a frame, which may be this one again, would go on showing the old styles. One written into
+  // the page (`srcdoc`) is the page's words, which have not changed, but it may link a stylesheet that has
+  for (const el of Array.from(live.querySelectorAll('iframe,frame,object,embed'))) {
+    const address = el.getAttribute(el.localName === 'object' ? 'data' : 'src')
+    let theirs = sheets.length > 0 && el.hasAttribute('srcdoc')
+    try {
+      if (address) theirs ||= new URL(address, live.baseURI).origin === new URL(live.URL).origin
+    } catch {}
+    if (theirs) return 'the page holds another of its documents'
   }
   if (only === 'ask') return null
   let [waiting, every] = [own.length, true]
