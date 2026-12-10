@@ -2,6 +2,7 @@
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { type ByteStore, kept as bytesKept, inMemory, keepBytesIn } from './kept'
 import { api, forgetAll, keepFor, letGoElsewhere } from './lib'
 import {
   drain,
@@ -1624,6 +1625,15 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
   }
   const settle = () => new Promise((r) => setTimeout(r, 10))
   const kept = (id: string) => JSON.parse(localStorage.getItem(`it.outbox.alice.page1.${id}`) ?? 'null') as { replayUntil?: number; envelope: Sent } | null
+  /** The deadlines a stand-in for the backend has given, in the order it gave them. */
+  const granted = (client: never) => {
+    const { mock } = (client as { mutation: ReturnType<typeof vi.fn> }).mutation
+    return Promise.all(
+      mock.calls.flatMap(([fn], i) =>
+        getFunctionName(fn as never) === 'actions:replayGrant' ? [(mock.results[i]!.value as Promise<{ until: number }>).then((g) => g.until)] : [],
+      ),
+    )
+  }
 
   beforeEach(() => {
     outboxBelongsTo('alice', 'session-1')
@@ -1647,8 +1657,10 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
     const one = judged(b.client, 'click-closing-01')
     await settle()
     expect(b.calls).toEqual([])
-    const deadline = kept('click-closing-01')?.replayUntil
+    // Its deadline has come back, and is kept in this tab alone until the click is sent under it
+    const [deadline] = await granted(b.client)
     expect(deadline).toBeGreaterThan(Date.now())
+    expect(kept('click-closing-01')?.replayUntil).toBeUndefined()
     closing()
     expect(lastWords()).toEqual([
       {
@@ -1846,5 +1858,115 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
     closing()
     expect(sent).toEqual([])
     outboxBelongsTo('alice', 'session-1')
+  })
+  /**
+   * The site opened again in this browser, so many days on, in a fresh tab: what it sends of the
+   * clicks this browser kept, to a backend that gives a fresh deadline when asked and refuses one
+   * that has run out, as It does.
+   */
+  async function reopened(days: number) {
+    vi.setSystemTime(Date.now() + days * 86400_000)
+    for (const key of stored()) localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), held: Date.now() - 45_000 }))
+    const bytes = bytesKept()
+    vi.resetModules()
+    ;(await import('./kept')).keepBytesIn(bytes)
+    const later = await import('./outbox')
+    later.outboxBelongsTo('alice', 'session-1')
+    const given: number[] = []
+    const calls: { envelope: Sent; replayUntil?: number }[] = []
+    const late = (args: { replayUntil?: number }) => args.replayUntil === undefined || args.replayUntil <= Date.now()
+    const client = {
+      mutation: vi.fn((fn: unknown, args: { envelope: Sent; replayUntil?: number }) => {
+        if (getFunctionName(fn as never) === 'actions:replayGrant') {
+          given.push(Date.now() + 6 * 86400_000)
+          return Promise.resolve({ until: given.at(-1) })
+        }
+        calls.push(args)
+        return late(args) ? Promise.reject(refuse('conflict')) : Promise.resolve({ actionId: `a-${calls.length}` })
+      }),
+      action: vi.fn((_fn: unknown, args: { replayUntil?: number }) =>
+        late(args) ? Promise.reject(refuse('conflict')) : Promise.resolve({ stored: true, id: 'files-1' }),
+      ),
+      connectionState: () => ({ isWebSocketConnected: true }),
+    } as never
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await later.drain(client, 'alice')
+    const givenUp = later.givenUpFor('alice')
+    later.outboxBelongsTo(null)
+    vi.restoreAllMocks()
+    return { given, calls, givenUp }
+  }
+
+  test('a click that cannot go as the tab closes keeps no deadline until it is sent, so the site opened again days later sends it under a fresh one, though the one asked for as it was judged has run out', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    // The browser keeps the click's files, as one with IndexedDB does
+    const before: ByteStore = bytesKept()
+    keepBytesIn(inMemory())
+    try {
+      const b = backend(['never', 'never'])
+      judged(b.client, 'click-files-0002', { payload: '{"photo":{"file":1}}' }, [new Blob(['a photo'], { type: 'image/jpeg' })])
+      judged(b.client, 'click-large-0002', { payload: '"'.repeat(31 * 1024) })
+      await settle()
+      // Both are kept, and their deadlines came back while they were judged, and neither went as the tab closed
+      expect(stored().sort()).toEqual(['it.outbox.alice.page1.click-files-0002', 'it.outbox.alice.page1.click-large-0002'])
+      expect(await granted(b.client)).toHaveLength(2)
+      closing()
+      expect(sent).toEqual([])
+      expect(kept('click-files-0002')?.replayUntil).toBeUndefined()
+      expect(kept('click-large-0002')?.replayUntil).toBeUndefined()
+      // Opened again after the deadlines given then have run out, and within the week a click is kept for
+      const { given, calls, givenUp } = await reopened(6.5)
+      expect(calls.map((c) => [c.envelope.clientActionId, c.replayUntil]).sort()).toEqual([
+        ['click-files-0002', expect.any(Number)],
+        ['click-large-0002', expect.any(Number)],
+      ])
+      for (const c of calls) expect(given).toContain(c.replayUntil)
+      expect(givenUp).toBeNull()
+      expect(stored()).toEqual([])
+    } finally {
+      keepBytesIn(before)
+      vi.useRealTimers()
+    }
+  })
+
+  test('a click sent as the tab closes keeps the deadline it went under, for the tab still there and for the site opened again, and not one given after', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      // This tab was given a deadline before, under the same session
+      const first = backend([{ actionId: 'a1' }])
+      expect(await submit(first.client, 'alice', 'page1', envelope('click-earlier-03'))).toEqual({ actionId: 'a1' })
+      const [earlier] = await granted(first.client)
+      // The click's own deadline comes back only after the tab was hidden, and It's answer to what went then is lost
+      let give: (g: { until: number }) => void = () => {}
+      const calls: { replayUntil?: number }[] = []
+      const slow = {
+        mutation: vi.fn((fn: unknown, args: { replayUntil?: number }) => {
+          if (getFunctionName(fn as never) === 'actions:replayGrant') return new Promise((r) => (give = r))
+          calls.push(args)
+          return new Promise(() => {})
+        }),
+        connectionState: () => ({ isWebSocketConnected: true }),
+      } as never
+      const one = judged(slow, 'click-dispatched')
+      await settle()
+      hidden()
+      expect(lastWords().map((w) => w.body.args.replayUntil)).toEqual([earlier])
+      expect(kept('click-dispatched')?.replayUntil).toBe(earlier)
+      give({ until: earlier! + 3600_000 })
+      await settle()
+      expect(kept('click-dispatched')?.replayUntil).toBe(earlier)
+      // The tab, still there, sends it again itself under that one, and the tab is then closed with no answer heard
+      one.decide(true)
+      await settle()
+      expect(calls.map((c) => c.replayUntil)).toEqual([earlier])
+      expect(kept('click-dispatched')?.replayUntil).toBe(earlier)
+      // And the site opened again a day later sends it under that one too, and asks for none
+      const again = await reopened(1)
+      expect(again.calls.map((c) => [c.envelope.clientActionId, c.replayUntil])).toEqual([['click-dispatched', earlier]])
+      expect(again.given).toEqual([])
+      expect(stored()).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

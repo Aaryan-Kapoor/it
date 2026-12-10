@@ -336,11 +336,11 @@ async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: (
   // A legacy entry is never given a fresh deadline. The backend can confirm its old receipt,
   // but cannot safely treat an unknown old identity as a new click.
   if (e.format === 2 && e.replayUntil === undefined) {
-    // Asked for already while its page was judging it, or asked for now
-    const asking = granting.get(e)
-    if (asking) await asking.catch(() => {})
+    // Asked for already while its page was judging it and held in this tab since, or asked for now
+    const asked = early.get(e)
+    if (asked) await asked.asking
     if (e.replayUntil === undefined) {
-      const grant = grantFor(convex, key)
+      const grant = asked?.until === undefined ? grantFor(convex, key) : { until: asked.until }
       keepGrant(e, key, ('then' in grant ? await grant : grant).until, mine)
     }
   }
@@ -395,18 +395,23 @@ function grantFor(convex: ConvexReactClient, key: string): { until: number } | P
   return saved?.session === session ? saved : convex.mutation(api.actions.replayGrant, {})
 }
 /**
- * Keeps a click's deadline with it before the click is first sent under it, so that every sending
- * of it, from this tab or another, as the tab closes or when the site is next opened, goes under
- * that one deadline. Saved before it is used: if storage refuses the update, the click is left as
- * it was, with no deadline, and nothing has been sent under one yet. A request that could not be
- * saved at all keeps its grant only in this tab. A click given its deadline meanwhile keeps that one.
+ * Keeps a click's deadline with it immediately before the click is first sent under it, and never
+ * sooner, so that every sending of it, from this tab or another, as the tab closes or when the site
+ * is next opened, goes under that one deadline, and a click that was never sent carries none and is
+ * given a fresh one wherever it is sent from. Saved before it is used: if storage refuses the update,
+ * the click is left as it was, with no deadline, and nothing has been sent under one yet. A request
+ * that could not be saved at all keeps its grant only in this tab. A click given its deadline
+ * meanwhile keeps that one, since it may already have been sent under it.
  */
 function keepGrant(e: Entry, key: string, until: number, mine: () => boolean): void {
   if (!mine()) throw new Error('This browser’s pairing has ended.')
-  if (session === e.session && (lastGrant?.session !== session || lastGrant.until < until)) lastGrant = { session, until }
+  noteGrant(e, until)
   if (e.replayUntil !== undefined) return
-  if (localStorage.getItem(key) === null) memoryGrants.set(key, { session, until })
-  else {
+  if (localStorage.getItem(key) === null) {
+    if (!memoryGrants.has(key) && memoryGrants.size >= MAX)
+      throw new Error('Too many requests could not be saved. Keep this tab open and retry them before sending more.')
+    memoryGrants.set(key, { session, until })
+  } else {
     try {
       localStorage.setItem(key, JSON.stringify({ ...e, replayUntil: until }))
     } catch {
@@ -422,19 +427,28 @@ function keepGrant(e: Entry, key: string, until: number, mine: () => boolean): v
  * deadline lasts.
  */
 let lastGrant: { session: string | null; until: number } | null = null
-/** The asking for a click's deadline begun while its page judges it, so that the sending after waits for that one and asks no other. */
-const granting = new WeakMap<Entry, Promise<void>>()
+/** Notes a deadline this tab was given for a click made under the session it has now, as the latest where it is. */
+function noteGrant(e: Entry, until: number): void {
+  if (session === e.session && (lastGrant?.session !== session || lastGrant.until < until)) lastGrant = { session, until }
+}
+/**
+ * The deadline asked for while a click's page judges it: the asking, which the sending after waits
+ * for so as to ask no other, and the deadline once it has come back. It is held in this tab alone,
+ * and goes with the click only as the click is first sent under it (`keepGrant`).
+ */
+const early = new WeakMap<Entry, { asking: Promise<void>; until?: number }>()
 /** Asks for a click's deadline while its page judges it, so that it has one to be sent under if the tab closes before the judging is done. */
 function grantEarly(convex: ConvexReactClient, e: Entry, key: string, mine: () => boolean): void {
-  if (e.format !== 2 || e.replayUntil !== undefined || granting.has(e)) return
-  const asking = (async () => {
-    keepGrant(e, key, (await grantFor(convex, key)).until, mine)
-  })()
-  granting.set(e, asking)
-  const done = () => {
-    if (granting.get(e) === asking) granting.delete(e)
-  }
-  asking.then(done, done)
+  if (e.format !== 2 || e.replayUntil !== undefined || early.has(e)) return
+  const asked: { asking: Promise<void>; until?: number } = { asking: Promise.resolve() }
+  asked.asking = (async () => {
+    const grant = grantFor(convex, key)
+    const { until } = 'then' in grant ? await grant : grant
+    if (!mine()) return
+    noteGrant(e, until)
+    asked.until = until
+  })().catch(() => {})
+  early.set(e, asked)
 }
 
 /**
@@ -460,19 +474,21 @@ type Accepted = { actionId: string }
  * the page sent by itself. So each such click is sent now, in a request the browser keeps going
  * after the tab has gone, to the backend's address for calling a function, with the token this
  * browser holds now, as the click it would have been sent as had the judging not ended: under its
- * own id and session, the deadline it was given, and when it was made, and as one the page sent
- * by itself. Its judging ends with that, and the tab, if it is still there, waits for the answer to
- * that request before it sends the click itself: where It accepted it, that is what became of it,
- * and otherwise the tab sends it as the same click, so that the page is never told it failed while
- * that request may yet be taken. It takes a click sent again under the same id as the click it already has, and keeps what
- * it was first told, so the click arrives once, however many times it is sent, and is never
- * said to be the person's for having been sent twice. Nothing is said of it here: the click is
+ * own id and session, the deadline it was given, which is kept with it just before it goes, and
+ * when it was made, and as one the page sent by itself. Its judging ends with that, and the tab,
+ * if it is still there, waits for the answer to that request before it sends the click itself:
+ * where It accepted it, that is what became of it, and otherwise the tab sends it as the same
+ * click, so that the page is never told it failed while that request may yet be taken. It takes a
+ * click sent again under the same id as the click it already has, and keeps what it was first
+ * told, so the click arrives once, however many times it is sent, and is never said to be the
+ * person's for having been sent twice. Nothing is said of it here: the click is
  * kept until an answer is heard, by this tab or by the next to open the site, which sends it again
  * and hears that It has it.
  *
  * A click that has no deadline yet, carries files, waits its turn behind clicks It said came too
- * fast, or was made under another pairing than the one this tab has now is left as it was, and
- * goes as it would have gone before; so is one for which there is no room left in the request.
+ * fast, or was made under another pairing than the one this tab has now is left as it was, with no
+ * deadline kept with it, and goes as it would have gone before; so is one for which there is no
+ * room left in the request.
  */
 function sendAsItCloses(): void {
   if (!judging.size) return
@@ -482,21 +498,31 @@ function sendAsItCloses(): void {
   for (const [key, one] of [...judging].sort(([, a], [, b]) => a.entry.at - b.entry.at)) {
     const e = one.entry
     if (!one.ours() || e.format !== 2 || e.session !== session || e.files?.length || lanes.has(laneOf(e.user, e.artifactId))) continue
-    // Its own deadline has not come back yet: it is given the latest this tab has under this
-    // session, kept with it before it goes, while that has a while yet to run
-    if (e.replayUntil === undefined && lastGrant?.session === session && lastGrant.until > Date.now() + GRANT_LEFT_MS) {
-      try {
-        keepGrant(e, key, lastGrant.until, one.ours)
-      } catch {}
-    }
-    if (e.replayUntil === undefined) continue
+    // The deadline it was sent under before, or else the one asked for as it was judged, or else,
+    // where that has not come back yet, the latest this tab has under this session, while that
+    // has a while yet to run
+    const until =
+      e.replayUntil ?? early.get(e)?.until ?? (lastGrant?.session === session && lastGrant.until > Date.now() + GRANT_LEFT_MS ? lastGrant.until : undefined)
+    if (until === undefined) continue
     const body = JSON.stringify({
       path: 'actions:submit',
-      args: { artifactId: e.artifactId, displayKey: displayKey(), envelope: { ...one.envelope, attended: false }, ...replayOf(e), ...madeOf(e) },
+      args: {
+        artifactId: e.artifactId,
+        displayKey: displayKey(),
+        envelope: { ...one.envelope, attended: false },
+        ...replayOf({ ...e, replayUntil: until }),
+        ...madeOf(e),
+      },
       format: 'json',
     })
     const bytes = new TextEncoder().encode(body).length
     if (bytes > room) continue
+    // Kept with it now that it goes, and only then: one left behind keeps none, and is given a fresh one when it is sent
+    try {
+      keepGrant(e, key, until, one.ours)
+    } catch {
+      continue
+    }
     room -= bytes
     judging.delete(key)
     let went: Promise<Accepted | null>
@@ -1323,7 +1349,8 @@ async function sendNow(
     if (judge) {
       // Judged while the tab is there. A tab that is hidden or closed meanwhile sends it as it
       // goes, as one the page sent by itself, and ends the judging so that this sends it as the
-      // same (`sendAsItCloses`): its deadline is asked for now, so that it has one to go under then
+      // same (`sendAsItCloses`): its deadline is asked for now and held in this tab, so that it has
+      // one to go under then
       let unjudged: (went: Promise<Accepted | null>) => void = () => {}
       const cut = new Promise<{ went: Promise<Accepted | null> }>((resolve) => {
         unjudged = (went) => resolve({ went })
