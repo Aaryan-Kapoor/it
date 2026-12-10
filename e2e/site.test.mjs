@@ -247,6 +247,48 @@ describe('what a run foresees of its browsers', () => {
       expect(await over.backAgain(async () => looks.shift() ?? false, { ms: 20, every: 1, steady: 1 })).toBe(1)
     })
 
+    // The run reads the backend's record all the while, and on a slow machine the record of a
+    // timeout can come in after the tab that wrote of it was looked at. Which tabs are watched is
+    // chosen by what the browser said alone, and the record is held to only when the run is done
+    test('are excused where the backend’s record of them was read only after the tab was seen back', async () => {
+      const { during, heldToAccount } = site.expectations()
+      const one = browser()
+      const failed = []
+      const over = during(one, [busy(5, failed)])
+      one.problems.push(written(timedOut))
+      const looked = []
+      const seen = async (tab) => {
+        looked.push(tab)
+        return true
+      }
+      expect(await over.backAgain(seen, { every: 1, steady: 0 })).toBe(0)
+      expect(looked).toContain(TAB)
+      failed.push(ranOutOfTime)
+      over()
+      expect(heldToAccount([one]).own).toEqual([])
+      expect(over.times()).toEqual([{ because: 'the backend was busy', said: 1 }])
+    })
+
+    test('are watched for in a tab that says them while other tabs are being watched', async () => {
+      const { during, heldToAccount } = site.expectations()
+      const one = browser()
+      const over = during(one, [busy(5)])
+      one.problems.push(written(timedOut))
+      const TWO = { tab: 2 }
+      const looked = []
+      const seen = async (tab) => {
+        // The second tab writes the same while the first is being looked at
+        if (tab === TAB && looked.length === 0) one.problems.push(written(timedOut, { tab: TWO }))
+        looked.push(tab)
+        return true
+      }
+      expect(await over.backAgain(seen, { every: 1, steady: 0 })).toBe(0)
+      expect(looked).toContain(TWO)
+      over()
+      expect(heldToAccount([one]).own).toEqual([])
+      expect(over.times()).toEqual([{ because: 'the backend was busy', said: 2 }])
+    })
+
     test('are excused still at the last millisecond the stretch is foreseen for', async () => {
       const { during, heldToAccount } = site.expectations()
       const one = browser()

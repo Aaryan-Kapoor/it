@@ -487,13 +487,11 @@ export function expectations({ linger = 3000 } = {}) {
     over.foreseen = one
     return over
   }
-  /** Whether what a browser said is what was foreseen of it: by the same speaker, in those words, about that address and that showing, and shown to be so where that is asked. */
-  const fits = (f, problem) =>
-    f.byScript === !problem.own &&
-    f.says.test(problem.says) &&
-    (!f.of || f.of.test(problem.of)) &&
-    (f.showing === undefined || f.showing === problem.showing) &&
-    (!f.proven || f.proven(problem) === true)
+  /** Whether what a browser said reads as what was foreseen of it: by the same speaker, in those words, about that address and that showing. */
+  const reads = (f, problem) =>
+    f.byScript === !problem.own && f.says.test(problem.says) && (!f.of || f.of.test(problem.of)) && (f.showing === undefined || f.showing === problem.showing)
+  /** Whether what a browser said is what was foreseen of it: it reads so, and is shown to be so where that is asked. */
+  const fits = (f, problem) => reads(f, problem) && (!f.proven || f.proven(problem) === true)
   /** Whether the tab that said a thing was seen to have come back from it afterwards, where that is asked of what was foreseen. */
   const cameBack = (f, problem) => !f.comesBack || (problem.tab !== undefined && (f.back.get(problem.tab) ?? Number.NEGATIVE_INFINITY) >= problem.at)
   /**
@@ -507,10 +505,14 @@ export function expectations({ linger = 3000 } = {}) {
    *
    * And `backAgain(isBack)` looks at each tab that has said something foreseen here that a tab
    * comes back from, until `isBack` answers that it has, twice and `steady` milliseconds
-   * apart, and notes when: that is the moment the tab is held to. Where the doing is over it
-   * waits first until what was foreseen is no more, so that whatever a tab says a moment late is
-   * looked at too. It looks for `ms` at most, and gives how many tabs were not seen back. A tab
-   * that says such a thing after it was seen back, or was never looked at, is not excused.
+   * apart, and notes when: that is the moment the tab is held to. Which tabs are looked at is
+   * chosen by what the browser said alone, and not by whether something outside it shows it to
+   * be what was foreseen: the run may read that only later, and is held to it when it is done.
+   * A tab that says such a thing while others are looked at is looked at too, once they have
+   * been. Where the doing is over it waits first until what was foreseen is no more, so that
+   * whatever a tab says a moment late is looked at too. It looks at each tab for `ms` at most,
+   * and gives how many tabs were not seen back. A tab that says such a thing after it was seen
+   * back, or was never looked at, is not excused.
    */
   function during(who, reports) {
     const over = reports.map((report) => foresee(who, report))
@@ -522,28 +524,43 @@ export function expectations({ linger = 3000 } = {}) {
       const pause = (wait) => new Promise((resolve) => setTimeout(resolve, Math.max(0, wait)))
       const ending = Math.max(...over.map((one) => one.foreseen.until))
       if (Number.isFinite(ending)) await pause(ending - Date.now() + 50)
-      const tabs = new Set()
-      for (const problem of who.problems)
-        for (const { foreseen: f } of over)
-          if (f.comesBack && problem.tab !== undefined && problem.at >= f.from && problem.at <= f.until && fits(f, problem)) tabs.add(problem.tab)
-      const looked = await Promise.all(
-        [...tabs].map(async (tab) => {
-          // Looks are counted rather than timed, so that a clock held still in a test cannot hold this for ever
-          for (let look = 0; look * every <= ms; look++) {
-            if ((await isBack(tab).catch(() => false)) === true) {
-              await pause(steady)
-              if ((await isBack(tab).catch(() => false)) === true) {
-                const at = Date.now()
-                for (const { foreseen: f } of over) if (f.comesBack) f.back.set(tab, at)
-                return true
-              }
-            }
-            await pause(every)
+      const comesBack = over.map((one) => one.foreseen).filter((f) => f.comesBack)
+      const notBack = new Set()
+      /** What a tab said that it has been looked at for since. */
+      const lookedFor = new Set()
+      /** The tabs, other than those not seen back, that have said such a thing they have not been looked at for. */
+      const waiting = () => {
+        const tabs = new Set()
+        for (const problem of who.problems)
+          if (
+            problem.tab !== undefined &&
+            !lookedFor.has(problem) &&
+            comesBack.some((f) => problem.at >= f.from && problem.at <= f.until && reads(f, problem))
+          ) {
+            lookedFor.add(problem)
+            if (!notBack.has(problem.tab)) tabs.add(problem.tab)
           }
-          return false
-        }),
-      )
-      return looked.filter((seen) => !seen).length
+        return [...tabs]
+      }
+      for (let tabs = waiting(); tabs.length > 0; tabs = waiting())
+        await Promise.all(
+          tabs.map(async (tab) => {
+            // Looks are counted rather than timed, so that a clock held still in a test cannot hold this for ever
+            for (let look = 0; look * every <= ms; look++) {
+              if ((await isBack(tab).catch(() => false)) === true) {
+                await pause(steady)
+                if ((await isBack(tab).catch(() => false)) === true) {
+                  const at = Date.now()
+                  for (const f of comesBack) f.back.set(tab, at)
+                  return
+                }
+              }
+              await pause(every)
+            }
+            notBack.add(tab)
+          }),
+        )
+      return notBack.size
     }
     done.said = async (ms = 10_000) => {
       for (const end = Date.now() + ms; ; await new Promise((resolve) => setTimeout(resolve, 25))) {
