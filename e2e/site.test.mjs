@@ -4,7 +4,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'it-site-test-'))
 // Each of these is put together here, so that this file does not itself hold what the checks look for
@@ -139,6 +139,14 @@ describe('what a run foresees of its browsers', () => {
       may: true,
       because: 'the backend was busy',
     })
+    // The clock stands still here, so that a moment is before or after another by what the
+    // test gives it alone, and never by how long the machine took between two statements
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] })
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+    })
 
     test('are excused where they are foreseen as a script’s, no oftener than was foreseen, and how often is told', () => {
       const { during, heldToAccount } = site.expectations()
@@ -157,7 +165,7 @@ describe('what a run foresees of its browsers', () => {
       ['other words of a script’s', () => written(timedOut.replace('notifications:list', 'pages:list')), 'had a script write or throw'],
       ['the same words about another address', () => written(timedOut, { of: 'http://localhost:20001/app.js' }), 'had a script write or throw'],
       ['the same words before they were foreseen', () => written(timedOut, { at: Date.now() - 60_000 }), 'had a script write or throw'],
-      ['the same words long after the stretch was over', () => written(timedOut, { at: Date.now() + 3001 }), 'had a script write or throw'],
+      ['the same words a millisecond after they stopped being foreseen', () => written(timedOut, { at: Date.now() + 3001 }), 'had a script write or throw'],
       ['the same words in another browser', () => written(timedOut), 'had a script write or throw', 2],
     ])('do not excuse %s', (_what, problem, how, inBrowser = 1) => {
       const { during, heldToAccount } = site.expectations()
@@ -168,6 +176,16 @@ describe('what a run foresees of its browsers', () => {
       ;[one, two][inBrowser - 1].problems.push(other)
       over()
       expect(heldToAccount([one, two]).own).toEqual([`browser ${inBrowser} ${how}: ${other.says} (asked of ${other.of})`])
+      expect(over.times()).toEqual([{ because: 'the backend was busy', said: 1 }])
+    })
+
+    test('are excused still at the last millisecond the stretch is foreseen for', () => {
+      const { during, heldToAccount } = site.expectations()
+      const one = browser()
+      const over = during(one, [busy(5)])
+      one.problems.push(written(timedOut, { at: Date.now() + 3000 }))
+      over()
+      expect(heldToAccount([one]).own).toEqual([])
       expect(over.times()).toEqual([{ because: 'the backend was busy', said: 1 }])
     })
   })
