@@ -172,7 +172,7 @@ import { printEnv } from './shell-env'
 import { shellKind, shellName, zshDirectory } from './shell-profile'
 import { GUIDE, NAMES, END as TOUR_END, TOUR_PREFIX, START as TOUR_START, STEPS as TOUR_STEPS, tourPage } from './tour'
 import { answerAction, dropPicture, dropPictures, keepPicture, pictureLeft, picturesFile, START_SLUG } from './tour-answer'
-import { FOR_A_PERSON, guideFor, type Installation } from './triage'
+import { FOR_A_PERSON, guideFor, type Installation, START_FAILED, START_FAILED_TO_AGENT, startFailedLast } from './triage'
 import { inUnloadedOpenCode } from './unclaimed'
 import { finishInstallationRemoval, installationFile, removeInstallationFiles, stepOutOf, withInstallationLock } from './uninstall-files'
 import { fetchNewer, keepBase, latest, watch, watched, withCurrentProgram } from './upgrade'
@@ -311,8 +311,8 @@ function serviceSaid(
     ...(background.startup
       ? [
           background.startup.paused
-            ? `Automatic startup stopped after ${background.startup.failures} failed starts (${background.startup.code}). ${background.startup.hint}`
-            : `Startup is waiting to retry after ${background.startup.code}. ${background.startup.hint}`,
+            ? `Automatic startup stopped after ${background.startup.failures} failed starts (${background.startup.code}). ${background.startup.hint} ${START_FAILED}`
+            : `Startup is waiting to retry after ${background.startup.code}. ${background.startup.hint} ${START_FAILED}`,
         ]
       : []),
     background.registered
@@ -3477,11 +3477,13 @@ async function status(a: Args) {
     ...(reload && !blocked ? { reload } : {}),
     ...(typeof connector.heldRuns === 'number' && connector.heldRuns > 0 && !blocked ? { held: HELD_SAID } : {}),
   }
+  // A start that failed is where triage begins: an agent that reads this is told where to look
+  const failedStart = stands.background.startup ? { triage: START_FAILED_TO_AGENT } : {}
   if (!forPerson(a)) {
     // Asked from a conversation: whether what is done on its pages arrives there by itself, which
     // the add-ons' state above cannot say of it, since a thread of T3 Code takes it as well
     const arrival = running && !blocked ? await arrivalHere() : undefined
-    return out(arrival ? { ...stands, arrives: arrival } : stands)
+    return out({ ...stands, ...failedStart, ...(arrival ? { arrives: arrival } : {}) })
   }
   // To a person: what is wrong and what to do about it first, then whether It is running and
   // where its site is, whether this machine is enrolled, the network, the agent apps, and
@@ -3738,7 +3740,11 @@ async function serviceCommand(a: Args) {
   }
   if (sub === 'logs') {
     const file = service.logFile()
-    written(process.stdout, existsSync(file) ? readFileSync(file, 'utf8').split('\n').slice(-200).join('\n') : '')
+    const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n').slice(-200) : []
+    written(process.stdout, lines.join('\n'))
+    // Where the service's last start failed, as it is noted or as the log ends, where to go from
+    // here is said apart from the log, so that what is printed of the log stays the log
+    if (startupStatus() || startFailedLast(lines)) say(START_FAILED)
     return
   }
   throw new Problem(`No such service command: ${sub}`, 'invalid', 'it service install | uninstall | status | logs')
@@ -4646,7 +4652,8 @@ main(words).then(
     // A write into It's folder that the system refused is a sandbox's doing, and is said as that, never in the system's own words
     const p = err instanceof Problem ? err : writeRefused(err) ? readOnlyHere() : new Problem(String((err as Error)?.message ?? err))
     counted(p.code)
-    failure(p, outputArgs(words.slice(1)))
+    // A problem It did not foresee names triage, except in what an agent app or the system runs, which no one reads, and in triage itself
+    failure(p, outputArgs(words.slice(1)), p.code === 'error' && !['hook', 'shell-env', 'shell-profile', 'triage'].includes(words[0] ?? ''))
     return end(p.code === 'invalid' ? 2 : 1)
   },
 )
