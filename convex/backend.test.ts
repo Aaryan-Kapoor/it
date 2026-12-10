@@ -8600,7 +8600,7 @@ describe('a publish that is finished on a machine with little to spare, where ev
     }
   }
 
-  test('nothing is published once the command is about to stop waiting: the check is given what is left when it is asked, and the command, answered in time, asks again', async () => {
+  test('a check is waited for only what is left of the eighty seconds when it can be asked, one cut short publishes nothing, and the command, answered in time, asks again', async () => {
     const p = await slowPublish()
     // The first step is let through after most of a minute. Starting the check and reading the
     // key take twelve seconds more, and the check itself would take twenty: it would end, and
@@ -8618,9 +8618,9 @@ describe('a publish that is finished on a machine with little to spare, where ev
     ])
   })
 
-  test('nor where the last step is let through late, or no time is left for the check when it can be asked, and an outcome that is recorded is given however late', async () => {
+  test('a last step whose transaction begins after the eighty seconds publishes nothing, nor does a check for which no time is left when it can be asked, and an outcome that is recorded is given however late', async () => {
     const p = await slowPublish()
-    // The check ends a second before the command is about to stop waiting, and the step that publishes is let through two seconds later
+    // The check ends a second before the eighty seconds are up, and the transaction of the step that publishes begins two seconds later
     Object.assign(p.takes, { gate: 59_000, check: 20_000, publishing: 2_000 })
     expect(await p.finish()).toEqual(['unavailable', 81_000])
     expect([p.checks, await p.stands()]).toEqual([[21_000], [['staging'], 0]])

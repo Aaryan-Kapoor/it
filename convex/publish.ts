@@ -544,8 +544,9 @@ export const _finish = internalMutation({
     const { user } = await requireMachine(ctx)
     const result = await recorded(ctx, user._id, artifactId, version)
     if (result) return result
-    // Let through so late that the command may have stopped waiting before it could be told:
-    // nothing is published that nobody would hear of, and the command asks again
+    // Begun so late that the command may stop waiting before it can be told, the step publishes
+    // nothing, and the command asks again. `Date.now()` here is when this step's transaction
+    // began, so one that began in time can still publish after `by` (see `FINISH_MS`)
     if (Date.now() >= by) {
       log('publish.unavailable', { step: 'finish', artifactId, version }, 'error')
       fail('unavailable', 'The page could not be published just now. Try again in a moment.')
@@ -713,13 +714,17 @@ async function linked(ctx: ActionCtx, slug: string): Promise<Linked> {
  * For how long `finish` goes on with a publish, from when it began: as long as a check of the
  * files may take at the most, which is ten seconds less than the command waits for its answer.
  * It takes the time as it begins, and gives it to the check and to the step that publishes.
- * The check is given up on then, however much of the time went before it could be asked, and
- * the step that publishes does nothing where it is let through later, so no publish goes
- * through later than that. The command is told that it could not be done just now, and asks
- * again. The ten seconds that are left of its wait are for the asking to reach the backend and
- * be started, and for what was published to be written down and the answer sent back. Where
- * those take longer, the command hears nothing of a publish that went through, asks again, and
- * is given the outcome that was recorded, which is given whenever it is asked for.
+ * The check is given up on then, however much of the time went before it could be asked. The
+ * step that publishes does nothing where its transaction begins after that time, and the
+ * command is told that it could not be done just now, and asks again. The backend fixes the
+ * time a mutation reads as its transaction begins, before the step waits its turn to run and
+ * before what it wrote is committed, so a step whose transaction began in time can still run
+ * and publish after the eighty seconds, and be seen later still, even once the command has
+ * stopped waiting. The ten seconds that are left of the command's wait are for that, for the
+ * asking to reach the backend and be started, and for the answer to be sent back. Where those
+ * take longer, the command hears nothing of a publish that went through, asks again, and is
+ * given the outcome that was recorded, which is given whenever it is asked for, so nothing is
+ * lost.
  */
 export const FINISH_MS = CHECK_MS
 
