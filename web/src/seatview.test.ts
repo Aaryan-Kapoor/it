@@ -170,7 +170,7 @@ describe('a seat that is settling', () => {
     expect(stopped).toEqual([1])
   })
 
-  test('swallows every key, and the keyboard stays where it was', async () => {
+  test('swallows every key but what is typed into its own text box that has the keyboard, and the keyboard stays where it was', async () => {
     const sent: string[] = []
     send = async (t) => {
       sent.push(t)
@@ -178,12 +178,19 @@ describe('a seat that is settling', () => {
     }
     await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
     await type('Use the June file')
-    box().focus()
+    const other = [...document.querySelectorAll<HTMLButtonElement>('.ws-seat button')].find((b) => b !== document.activeElement)!
+    other.focus()
     await seat({ open: true, settling: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
+    // A key on anything else of the seat's, which may have moved under it, reaches nothing
+    const elsewhere = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+    await act(async () => other.dispatchEvent(elsewhere))
+    expect(elsewhere.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(other)
+    // What is typed into the seat's own box, which has the keyboard, is the person's typing, and goes on
+    box().focus()
     const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
     await act(async () => box().dispatchEvent(enter))
-    expect(enter.defaultPrevented).toBe(true)
-    expect(sent).toEqual([])
+    expect(sent).toEqual(['Use the June file'])
     expect(document.activeElement).toBe(box())
   })
 })
