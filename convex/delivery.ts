@@ -356,9 +356,10 @@ export const inboxPage = query({
      * Asked by a connector that starts workspaces, where the backend names `TAKES.workspaces`:
      * the starts this machine is to make, and what the person typed to a workspace begun here,
      * answered in it, or did on one of its pages, whether or not its conversation is open and
-     * whether or not Auto-wake is on, since the person is working in it in It. What a page of it
-     * sent with no sign of anyone at it is not among these (`offeredUnder`). `after` is the id of the last workspace the previous asking
-     * came to, or empty to begin at the first, and the answer says where this one ended.
+     * whether or not Auto-wake is on, since the person is working in it in It. What a page of it,
+     * or the small page of one of its calls, sent with no sign of anyone at it is not among these
+     * (`offeredUnder`). `after` is the id of the last workspace the previous asking came to, or
+     * empty to begin at the first, and the answer says where this one ended.
      */
     workspaces: v.optional(v.object({ after: v.string() })),
   },

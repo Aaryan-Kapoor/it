@@ -406,8 +406,9 @@ export const show = mutation({
  * The small page of a call sent an action (`It.action`): the site sends it here for the page, as
  * the browser it is paired as. It is recorded as an action of the call's page, marked with the
  * call it answers, and reaches the agent as that page's actions do: by reopening its
- * conversation where the call is a workspace's or its page's conversation is one's, and otherwise
- * as a page's action arrives. The first one ends the call, so one sent after it is refused
+ * conversation where the call is a workspace's or its page's conversation is one's and the site
+ * saw someone at the small page (`offeredUnder`), and otherwise as a page's action arrives, for
+ * Auto-wake. The first one ends the call, so one sent after it is refused
  * (`conflict`, with `closed`). A page's call is answered from any paired browser, as the page is
  * acted on. A workspace's own call is answered only from the owner's own browsers.
  */
