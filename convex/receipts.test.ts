@@ -424,7 +424,7 @@ describe('setting aside and giving back, when a conversation comes back while a 
   })
 
   test('another machine’s hold and a stop are left as they are by a setting aside that comes late', async () => {
-    const { t, laptop, desktop, browser, page, click, row, expire } = await setup()
+    const { laptop, desktop, browser, page, click, row, expire, legacyClick, settle } = await setup()
     const [theirs, stopped] = [await click(), await click()]
     expect(await laptop.as.mutation(api.delivery.claim, { ids: [theirs, stopped], for: SESSION, receipt: R1 })).toEqual([theirs, stopped])
     await expire()
@@ -432,25 +432,26 @@ describe('setting aside and giving back, when a conversation comes back while a 
     expect(await desktop.as.mutation(api.delivery.claim, { ids: [theirs], receipt: R2 })).toEqual([theirs])
     expect(await laptop.as.mutation(api.delivery.park, { id: theirs, receipt: R1, for: SESSION, all: true })).toBe(false)
     expect(await row(theirs)).toMatchObject({ delivery: 'leased', leaseMachineId: desktop.id, claim: { receipt: R2 } })
-    // The second was stopped with its conversation while its delivery was ending: it is stopped, and not set aside
+    // The second is held for a delivery that is ending, and a third has been set aside, when the
+    // person stops the conversation. More is waiting than the stop's own step drops, so its steps
+    // have come to neither yet
     expect(await laptop.as.mutation(api.delivery.claim, { ids: [stopped], for: SESSION, receipt: R3 })).toEqual([stopped])
+    const aside = await click()
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [aside], for: SESSION, receipt: R1 })).toEqual([aside])
+    expect(await laptop.as.mutation(api.delivery.park, { id: aside, receipt: R1, for: SESSION })).toBe(true)
+    expect(await row(aside)).toMatchObject({ delivery: 'pending', parkedBy: laptop.id })
     await browser.mutation(api.machines.wake, { machineId: laptop.id, harness: 'claude-code', on: true })
     await laptop.as.mutation(api.machines.runBegan, { modes: ['claude-code'], for: SESSION })
-    await t.run(async (ctx) => {
-      const machine = (await ctx.db.get(laptop.id))!
-      await ctx.db.patch(laptop.id, { stops: [...(machine.stops ?? []), { harness: SESSION.harness, sessionId: SESSION.id, at: Date.now() }] })
-      await ctx.db.patch(page, { stoppedThrough: Date.now() })
-    })
+    for (let i = 0; i < 120; i++) await legacyClick()
+    expect(await browser.mutation(api.artifacts.stop, { artifactId: page })).toEqual({ stopping: true })
+    expect([(await row(stopped)).delivery, (await row(aside)).delivery]).toEqual(['leased', 'pending'])
+    // The one whose delivery was ending is stopped, and not set aside
     expect(await laptop.as.mutation(api.delivery.park, { id: stopped, receipt: R3, for: SESSION })).toBe(true)
     expect(await row(stopped)).toMatchObject({ delivery: 'handed_off', route: 'stopped' })
     // Nor is what a stop took given back when the conversation is heard from again
-    const aside = await click()
-    await vi.advanceTimersByTimeAsync(10)
-    expect(await laptop.as.mutation(api.delivery.claim, { ids: [aside], for: SESSION, receipt: R1 })).toEqual([aside])
-    expect(await laptop.as.mutation(api.delivery.park, { id: aside, receipt: R1, for: SESSION })).toBe(true)
-    await t.run((ctx) => ctx.db.patch(page, { stoppedThrough: Date.now() }))
     await laptop.as.mutation(api.delivery.unpark, { for: SESSION })
     expect(await row(aside)).toMatchObject({ delivery: 'handed_off', route: 'stopped' })
+    await settle()
   })
 
   test('a machine from before receipts has its click set aside as it asks and is answered as it can read, and the next time the conversation is heard from gives the click back', async () => {
