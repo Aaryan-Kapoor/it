@@ -6,15 +6,15 @@ An agent drives It with the `it` command, and that is how every agent app with a
 it mcp --session desk
 ```
 
-The server speaks MCP on its standard input and output, so the agent app starts it and nothing listens on the network. It opens no port, needs no account, and reaches nothing but the It that already runs on this machine.
+The server speaks MCP on its standard input and output, so the agent app starts it and nothing listens on the network. It opens no port, needs no account, and reaches nothing but the It this machine already uses.
 
 ## What an agent gets
 
-Each tool is one `it` command, and does what the command does.
+Each tool is one `it` command.
 
 | Tool | Command |
 |---|---|
-| `it_guide` | `it skill`, and `it help <topic>`: how to write a page and read what comes back |
+| `it_guide` | `it skill`, and `it help <topic>`: how to write a page and read what comes back, with what is different for an agent that has tools said first |
 | `it_status` | `it status` |
 | `it_create` · `it_update` | `it create` and `it update`, with the page given as one HTML document |
 | `it_state` · `it_patch` | `it state` and `it patch`, with `ifRevision` to change the state only where it is still at a revision |
@@ -25,25 +25,33 @@ Each tool is one `it` command, and does what the command does.
 | `it_wait` | `it wait`, for 50 seconds at most in one call |
 | `it_actions` · `it_action` · `it_ack` | `it actions`, `it action` and `it ack` |
 
-The server runs the `it` program for each tool and hands back what it printed, so a tool is refused exactly where the command is refused: a page under an id that belongs to another conversation answers `conflict`, and a stale revision does too.
+The server runs the `it` program for each tool and hands back what it printed, so It decides what a tool may do where it decides it for the command: a page under an id that belongs to another conversation answers `conflict`, and a stale revision does too.
 
-A tool takes a page as text only. It takes no file and no folder from the agent, and saves no file an action carried.
+Three things are not as the command has them.
+
+- **A tool takes a page as text only.** It takes no file and no folder from the agent, and saves no file an action carried. A page's starting state is held to 24,000 characters, and a larger one is given with `it_patch` once the page is published.
+- **`it_open` shows a page and leaves it whose it was.** The command makes a page the conversation's that shows it. The tool does that only where the agent gives `take`, so an agent asked to put another agent's page on a screen does not take what you do on it away from the agent that made it.
+- **There is no tool for `it notify`, `it save`, `it delete`, `it site` or the tour.**
 
 ## Which conversation the pages belong to
 
-A page belongs to the conversation that made it. `--session <name>` names the server's conversation, so the pages it made are its own the next time the agent app starts it. Give each agent a name of its own. Without `--session`, the server is a new conversation each time it is started, and the pages of the last one are another conversation's to it.
+A page belongs to the conversation that made it. `--session <name>` names the server's conversation. Without it, the conversation is named after the agent app, by the name the app gives for itself as it connects, so the pages it made are its own the next time the app starts the server. Where the app gives no name, each start is a new conversation.
+
+One server is one conversation, however many chats the agent app has open. Two chats of the same app share its pages, and `it_wait` without a page's id takes the next thing you do on any of them, so an agent gives the id of the page it is waiting on.
 
 ## Hearing what you do on a page
 
-The agent calls `it_wait` after it publishes, and calls it again when the time is up. That works in every MCP client.
+The agent calls `it_wait` after it publishes, and calls it again when the time is up. Nothing you do on a page arrives by itself.
 
-A client that follows resources can subscribe to `it://page/<id>/actions` instead. The server then sends `notifications/resources/updated` for that address when you act on the page, and the agent reads the address, or calls `it_actions`, for what you did. The notification carries the page's address and nothing of the action. Watching in this way claims nothing, so `it_wait` and `it_ack` work as before. Few agent apps act on such a notification by themselves today, which is why `it_wait` is the way that always works.
+An action is handed over once. If the agent app gives a call up just as you act, the server keeps the action and hands it to the next `it_wait`, so it is not lost with the call. `it_actions` lists what waits and takes nothing.
 
 ## Connecting an agent
 
 Any app that starts an MCP server from a command can use It. It is given the command `it` and the words `mcp --session <name>`, with a name of its own for each app.
 
 Where the app does not find `it` on its PATH, give the whole path, `~/.it/bin/it` written out in full (on Windows, `%USERPROFILE%\.it\bin\it.exe`). An app started from the desktop rather than from a terminal often has a shorter PATH than your shell has, so the whole path is the safer one there.
+
+`it mcp` has been run with the protocol's own TypeScript client, which published a page, heard a click on it, answered on the page and marked the click as handled. Claude Code 2.1.341 started it and listed it as connected. No agent in an app has called one of its tools yet. What follows is each app's configuration as its own documentation describes it, and none of it has been tried.
 
 Most apps read a JSON file with the servers under `mcpServers`:
 
@@ -98,28 +106,9 @@ extensions:
     enabled: true
 ```
 
-Three apps that It has an add-on for can be given the server too, each with a command of its own:
+An agent app with an add-on (Claude Code, Codex, OpenCode, Pi, Hermes) is served by the add-on, which brings what you do on a page into the conversation by itself, and is not given the server as well. [Agents](agents.md) says how to connect one.
 
-```sh
-claude mcp add --scope user it -- it mcp --session claude-code
-codex mcp add it -- it mcp --session codex
-```
-
-OpenCode reads `mcp` in `opencode.json`, with the command and its words as one list:
-
-```json
-{
-  "mcp": {
-    "it": { "type": "local", "command": ["it", "mcp", "--session", "opencode"], "enabled": true }
-  }
-}
-```
-
-An app with an add-on (Claude Code, Codex, OpenCode, Pi, Hermes) is better served by the add-on alone, which brings what you do on a page into the conversation by itself. [Agents](agents.md) says how to connect one. The server's conversation is not the add-on's: a page made through the tools belongs to the name given with `--session`, and what you do on it waits for `it_wait`.
-
-### What has been tried
-
-`it mcp` has been run with the protocol's own TypeScript client, against the 2025-06-18 revision: it published a page, heard a click on it, answered on the page and marked the click as handled. Claude Code 2.1.341 started it from the command above and listed it as connected. Codex 0.174.0 took the command above into its configuration. No agent in any app has yet called one of its tools, and every other app here is given as its own documentation describes it, not as something tried. The server speaks the protocol's 2025-06-18, 2025-03-26 and 2024-11-05 revisions, and answers a client that asks for a newer one with 2025-06-18.
+The server answers a client that begins with a handshake, in the protocol's 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05 revisions, and one that has none and says its revision in each request, in 2026-07-28.
 
 ## Agents that run on someone else's computers
 
@@ -127,4 +116,4 @@ ChatGPT and Grok run on their makers' computers, and neither can start a command
 
 Grok's connectors reach an MCP server only at a public HTTPS address. `it mcp` serves no such address: It answers this machine alone until you turn the network on, and nothing of It is on the internet. Grok cannot use It through `it mcp` as it is.
 
-ChatGPT reaches an MCP server at a public HTTPS address, or through OpenAI's Secure MCP Tunnel, whose client runs on your machine and starts a command there. `it mcp` has not been run behind that tunnel. Behind it, each page an agent publishes and each thing you do on a page that the agent reads would pass through OpenAI's service on its way to ChatGPT. ChatGPT is told of an event by a call to an address of its own rather than by `notifications/resources/updated`, and `it mcp` makes no such call, so behind the tunnel an agent would hear what you do only by asking.
+ChatGPT reaches an MCP server at a public HTTPS address, or through OpenAI's Secure MCP Tunnel, whose client runs on your machine and starts a command there. `it mcp` has not been run behind that tunnel. Behind it, each page an agent publishes and each thing you do on a page that the agent reads would pass through OpenAI's service on its way to ChatGPT. ChatGPT is told of an event by a call to an address of its own, and `it mcp` makes no such call, so behind the tunnel an agent would hear what you do only by asking.
