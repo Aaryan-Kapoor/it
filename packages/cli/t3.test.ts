@@ -146,7 +146,7 @@ describe('a note of its server that T3 Code left behind when it ended', () => {
     // Longer here than the other tests give it, so that what is looked at below is well clear of when the note is rightly given up
     const lookFor = () => t3Server(folder, 5000)
     expect(lookFor()).toBeDefined()
-    // The first refusal is heard, on Windows too, where one is two seconds in coming
+    // The first refusal is heard, even where one is two seconds in coming, as where the system tries again before it gives one
     await pause(2500)
     expect(lookFor()).toBeDefined()
     // The program is held up, as one is whose loop is stalled: for longer than an address has to refuse here, and nothing is asked meanwhile
@@ -188,7 +188,7 @@ describe('a note of its server that T3 Code left behind when it ended', () => {
     // Nor is it for the refusals after: ten seconds are counted from the late one
     expect(refusedFor(refusedAt([at(0)], [at(60_000)], [at(62_000)], [at(64_000)], [at(66_000)], [at(68_000)]))).toBe(8000)
     expect(refusedFor(refusedAt([at(0)], [at(60_000)], [at(62_000)], [at(64_000)], [at(66_000)], [at(68_000)], [at(70_000)]))).toBe(10_000)
-    // Six seconds from one asking to the next refusal are one run, and a moment more by either clock are two, where the clock that counts a sleep says two seconds less, as much as it can fall short
+    // Six seconds from one asking to the next refusal are one run, and a moment more by either clock are two, where the clock that counts a sleep reads two seconds less, as it can on macOS, where it is read to the second
     expect(refusedFor(refusedAt([at(0)], [at(6000, 6000, 4000)]))).toBe(6000)
     expect(refusedFor(refusedAt([at(0)], [at(6001, 6001, 4000)]))).toBe(0)
     expect(refusedFor(refusedAt([at(0)], [at(6000, 6001, 4000)]))).toBe(0)
@@ -337,7 +337,7 @@ describe('a note of its server that T3 Code left behind when it ended', () => {
     try {
       const folder = notedAt(slow.port)
       expect(look(folder)).toBeDefined()
-      // Longer than an address that refuses is given here, on Windows too, where each refusal is two seconds in coming
+      // Longer than an address that refuses is given here, even where each refusal is two seconds in coming, as where the system tries again before it gives one
       await pause(FOR_MS + 5000)
       expect(look(folder)).toMatchObject({ origin: `http://127.0.0.1:${slow.port}` })
       expect(saidOf(folder)).toEqual([])

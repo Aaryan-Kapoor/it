@@ -179,11 +179,12 @@ const REFUSED_FOR_MS = 10_000
  * inside a run. Where nothing runs late a refusal is heard two seconds after the asking before it
  * began, on Windows as well: from Windows 10's version 1709, Node and Bun have the system give up
  * at once on an address of this machine that refuses, where it would otherwise try again for two
- * seconds. This leaves the rest for a timer or a program that is late, and for the clock that
- * counts a sleep, which some systems give only to the second (`UP_GRAIN_MS`). Past it this
- * program was held up, the machine slept or a timer ran late, and the address may have taken
- * connections all the while: the refusals before say nothing of that time, and the run begins
- * again with this one. A shorter stall, sleep or late asking does not end the run.
+ * seconds. The clock that counts a sleep is taken to say two seconds more than it reads
+ * (`UP_GRAIN_MS`), so by it a refusal has to be heard within four seconds, which leaves two for a
+ * timer or a program that is late, and by the other two within six. Past it this program was
+ * held up, the machine slept or a timer ran late, and the address may have taken connections all
+ * the while: the refusals before say nothing of that time, and the run begins again with this
+ * one. A shorter stall, sleep or late asking does not end the run.
  */
 const REFUSED_APART_MS = 6_000
 /** How long an address is given to take a connection. One that has not by then has not refused one. */
@@ -364,10 +365,11 @@ export function knock(
  *
  * Only an address that has refused every connection for `forMs` says that T3 Code is gone, and
  * only refusals that were heard one soon after another add up to that (`refusalsAfter`,
- * `refusedFor`): a refusal heard more than six seconds after the asking before it began, by
- * whichever clock says longer, begins the count again, whether this program was held up, the
- * machine slept or an asking came late. A shorter while of any of those does not, and refusals
- * heard at once six seconds apart count all the time between them. A server that takes a
+ * `refusedFor`): a refusal heard too long after the asking before it began (`passed`, more than
+ * six seconds by the clock that only goes forward or the calendar's, or four by the one that
+ * counts a sleep) begins the count again, whether this program was held up, the machine slept or
+ * an asking came late. A shorter while of any of those does not, and counts toward the ten
+ * seconds as if the address had been asked all the while. A server that takes a
  * connection, or is too busy to take or refuse one in time, is running, however slowly it
  * answers, and so is one that has not been asked yet, or has refused for a shorter while: taken
  * for gone, a conversation one of its threads holds could be reopened beside the thread. A
