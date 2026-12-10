@@ -153,7 +153,7 @@ export function startRefusal(
   if (said.code === 'unavailable' && said.off) return `${machine} is off. Start It there, or choose another machine.`
   if (said.code === 'conflict' && said.filesGone) return 'The files sent with this start are not kept any more. Attach them again, and start it again.'
   if (said.code === 'unavailable')
-    return 'It could not be reached for long enough to finish the start. Press Start again, and it goes on from where it stopped.'
+    return 'It could not be reached for long enough to finish the start. Start it again, and it goes on from where it stopped.'
   if (said.code === 'rate_limited') return 'Starts came too fast. Try again in a moment.'
   if (said.code === 'forbidden') return 'Only a browser paired as yours can start an agent.'
   if (said.code === 'not_found') return `${machine} is not one of your machines any more. Choose another.`

@@ -88,7 +88,7 @@ describe('the words', () => {
       'The files sent with this start are not kept any more. Attach them again, and start it again.',
     )
     expect(startRefusal({ code: 'unavailable' }, 'Codex', 'tower')).toBe(
-      'It could not be reached for long enough to finish the start. Press Start again, and it goes on from where it stopped.',
+      'It could not be reached for long enough to finish the start. Start it again, and it goes on from where it stopped.',
     )
   })
 
