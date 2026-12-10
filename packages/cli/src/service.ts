@@ -580,13 +580,16 @@ const unitPath = () => {
 }
 const plistPath = () => path.join(os.homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`)
 const launchdDomain = () => `gui/${process.getuid?.() ?? 501}`
+/** The domain launchd has for the person themselves, which is there with no login at the screen: it is asked what a label is switched off for, which holds across logins. */
+const launchdOwnDomain = () => `user/${process.getuid?.() ?? 501}`
 const launchdTarget = () => `${launchdDomain()}/${LABEL}`
 
 // What launchd is asked, and how what it answers is read. `launchctl` says of its newer
 // subcommands that what they print may change from one release to the next, so each answer is
-// read for the least that tells it from another, and one that is not known is taken for no
-// answer at all: what is said and done then is what the definition's file alone gives. The
-// forms below are the ones macOS 15.7 and macOS 26.7 print.
+// read for the least that tells it from another. What launchd plainly says is believed, and an
+// answer that is not known is no answer: the service is then taken for registered or not by
+// the definition's file alone, as it is where launchd cannot be asked at all. The forms below
+// are the ones macOS 15.7 and macOS 26.7 print.
 
 /**
  * Whether launchd said that the person has no domain to hold an agent in. The domain is made
@@ -598,10 +601,15 @@ const noDomain = (asked: Ran): boolean =>
   !asked.ok && (asked.status === 112 || asked.status === 125 || /Could not find domain|Domain does not support specified action/.test(asked.out))
 
 /**
- * Whether what `launchctl print-disabled` printed has a label switched off, or nothing where it
- * cannot be read. Under `disabled services = {`, each label that was ever switched on or off
+ * Whether what `launchctl print-disabled` printed has a label switched off, or nothing where
+ * that is not known. Under `disabled services = {`, each label that was ever switched on or off
  * has a line, `"dev.it" => disabled` or `"dev.it" => enabled`, which earlier releases wrote as
  * `=> true` and `=> false`. A label with no line was never switched off.
+ *
+ * Not known are a list with no such heading or no end, a word that is none of those four, lines
+ * for the label that disagree, and a line that names the label and is not written as an entry
+ * is: skipped, that line would read as the label having none. A line written another way that
+ * names another label says nothing of this one.
  */
 export function launchdDisabled(printed: string, label: string = LABEL): boolean | undefined {
   const lines = printed.split(/\r?\n/)
@@ -609,43 +617,71 @@ export function launchdDisabled(printed: string, label: string = LABEL): boolean
   // The list ends at its own closing brace: what follows it is of something else
   const to = from < 0 ? -1 : lines.findIndex((line, at) => at > from && /^\s*\}\s*$/.test(line))
   if (from < 0 || to < 0) return undefined
+  // The label as one whole name, and not as the beginning or the end of a longer one
+  const named = new RegExp(`(?<![\\w.-])${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`)
   // A label can have more than one line, as some have in the system's own list: they are believed where they agree
   const said = new Set<boolean | undefined>()
   for (const line of lines.slice(from + 1, to)) {
     const entry = /^\s*"((?:[^"\\]|\\.)*)"\s*=>\s*([A-Za-z]+);?\s*$/.exec(line)
-    if (entry?.[1] !== label) continue
+    if (!entry) {
+      if (named.test(line)) said.add(undefined)
+      continue
+    }
+    if (entry[1] !== label) continue
     said.add(entry[2] === 'disabled' || entry[2] === 'true' ? true : entry[2] === 'enabled' || entry[2] === 'false' ? false : undefined)
   }
   return said.size === 0 ? false : said.size === 1 ? [...said][0] : undefined
 }
 
 /**
+ * Whether launchd has It's label switched off, asked of one of the person's domains, or nothing
+ * where that is not known: the question failed or was not answered in time, or what was
+ * printed is not known.
+ */
+function launchdOff(domain: string = launchdDomain()): boolean | undefined {
+  const asked = run('launchctl', ['print-disabled', domain], ASKED_MS)
+  return asked.ok ? launchdDisabled(asked.out) : undefined
+}
+
+/**
  * How launchd stands to It's agent, as far as it says:
- *   `loaded`      it holds the agent, running or not, and `state` is what it says of it
- *   `no login`    the person has no login at the Mac's own screen, so nothing could be loaded:
- *                 launchd reads the definition's file when they next log in there
+ *   `loaded`      it holds the agent, running or not, and `state` is what it says of it. Where
+ *                 nothing is known of the label, the agent it holds is what there is to go by
+ *   `no login`    the person has no login at the Mac's own screen, so nothing could be loaded,
+ *                 and the label is not said to be switched off: launchd reads the definition's
+ *                 file when they next log in there
  *   `disabled`    the label is switched off, so that launchd will not load the agent at the
- *                 next login, whether or not it holds it now: `launchctl disable` leaves a
- *                 loaded agent running until it is taken out or the person logs out
- *   `not loaded`  it has the person's domain and does not hold the agent: it refused the
- *                 definition, or someone took the agent out by hand
- *   `unknown`     it could not be asked, or what it answered is not known
+ *                 next login, whether or not it holds it now, and whether or not there is a
+ *                 login now: `launchctl disable` leaves a loaded agent running until it is
+ *                 taken out or the person logs out, and what it switched off stays so
+ *   `not loaded`  it has the person's domain, does not hold the agent, and says that the label
+ *                 is not switched off: it refused the definition, or someone took the agent
+ *                 out by hand
+ *   `unknown`     it could not be asked, or what it answered is not known: of the agent, or,
+ *                 where it holds none, of the label
  * A question that failed is not an answer: only launchd saying that it has no such service,
- * which it ends with 113 for, is taken for the agent not being there.
+ * which it ends with 113 for, is taken for the agent not being there, and only a list of the
+ * switched-off labels that is read whole says whether the label is among them.
+ *
+ * With no login at the screen there is no `gui/<uid>` to ask anything of, so the label is
+ * asked after in `user/<uid>`, the domain launchd has for the person whether or not they are
+ * logged in. That it answers there as `gui/<uid>` does was not seen on a Mac: where it does
+ * not, the answer is one that is not known, and the definition waits for the next login.
  */
 export function launchdHas(): { has: 'loaded' | 'no login' | 'disabled' | 'not loaded' | 'unknown'; state?: string } {
   const seen = run('launchctl', ['print', launchdTarget()], ASKED_MS)
-  if (noDomain(seen)) return { has: 'no login' }
+  if (noDomain(seen)) return { has: launchdOff(launchdOwnDomain()) === true ? 'disabled' : 'no login' }
   if (!seen.ok && seen.status !== 113) return { has: 'unknown' }
-  const off = run('launchctl', ['print-disabled', launchdDomain()], ASKED_MS)
-  if (off.ok && launchdDisabled(off.out) === true) return { has: 'disabled' }
-  return seen.ok ? { has: 'loaded', state: /state = (\w+)/.exec(seen.out)?.[1] ?? 'loaded' } : { has: 'not loaded' }
+  const off = launchdOff()
+  if (off === true) return { has: 'disabled' }
+  if (seen.ok) return { has: 'loaded', state: /state = (\w+)/.exec(seen.out)?.[1] ?? 'loaded' }
+  return { has: off === false ? 'not loaded' : 'unknown' }
 }
 
 /**
  * Whether launchd starts the agent by itself: it holds it, or it will read the definition at
  * the person's next login at the screen, where there is none now. Where launchd could not be
- * asked, the definition's file is what there is to go by.
+ * asked, or what it answered is not known, the definition's file is what there is to go by.
  */
 const launchdStarts = (has: ReturnType<typeof launchdHas>['has'] = launchdHas().has): boolean => has === 'loaded' || has === 'no login' || has === 'unknown'
 
@@ -672,8 +708,8 @@ function launchdRefusal(loading: Ran): Error {
   const printed = `loading the agent failed: ${loading.out || loading.why}`
   // No login at the screen is no refusal: nothing could be loaded, and the definition waits for one
   if (noDomain(loading)) return new Error(printed)
-  const off = run('launchctl', ['print-disabled', launchdDomain()], ASKED_MS)
-  if (off.ok && launchdDisabled(off.out) === true)
+  // Only a label that launchd plainly says is switched off is said to be: anything else it answers goes on to the file, and then to what `launchctl` printed
+  if (launchdOff() === true)
     return new LaunchdRefused(
       `macOS has It’s background service switched off for your account, so launchd would not load it. Turn it on again in System Settings, under General and then Login Items, or with \`launchctl enable ${launchdTarget()}\`, and run \`it setup\` again. If another tool manages what starts on this Mac, It has to be allowed there.`,
       'disabled',
@@ -731,7 +767,9 @@ export function waitForLaunchdUnload(forMs = STOP_MS): void {
 // switched off is not loaded at the next login, though an agent loaded before may run on until
 // then: neither is a registration. One that launchd has had no chance
 // to load, because the person has no login at the Mac's own screen, as over SSH, is read at
-// their next login there, and is one.
+// their next login there, and is one, unless launchd says that its label is switched off,
+// which it stays across logins. Whatever launchd answers that is not known leaves the
+// definition to say, as it does where launchd cannot be asked.
 export function installedHere(): boolean {
   return definedHere() && (process.platform !== 'darwin' || launchdStarts())
 }
@@ -1168,7 +1206,10 @@ export function uninstall(patience = STOP_MS): void {
  * asked to take it. On macOS it is registered when launchd holds the agent, or has had no login
  * of the person's at the screen to load it in and reads the definition at the next one: a
  * definition that launchd refused is none, and nor is one whose label is switched off, even
- * where launchd holds it still and it runs: `state` then says `disabled`, which is why.
+ * where launchd holds it still and it runs, or where there is no login for it to be loaded in:
+ * `state` then says `disabled`, which is why. Where what launchd answered is not known, the
+ * definition's file is the registration, and `state` says `not loaded` unless launchd holds
+ * the agent.
  */
 export function status(): ServiceStatus {
   const system = systemStatus()

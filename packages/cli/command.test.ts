@@ -5535,9 +5535,12 @@ describe.skipIf(process.platform === 'win32')('`it setup` on a Mac where launchd
    * give: it holds no agent to begin with, and each word of `standing` is how it stands
    * otherwise. `disabled`: the label is switched off. `refuses`: it refuses every definition
    * and nothing says why. `invalid`: the definition is no property list. `no-login`: the person
-   * has no login at the Mac's own screen, as over SSH.
+   * has no login at the Mac's own screen, as over SSH. Two answers were not seen on a Mac. With
+   * no login, the domain launchd has for the person themselves, `user/<uid>`, is taken to list
+   * the switched-off labels as `gui/<uid>` does with one. And `list-unknown` is a list under a
+   * heading It does not know.
    */
-  const launchd = (m: { home: string; bin: string }, ...standing: ('disabled' | 'refuses' | 'invalid' | 'no-login')[]) => {
+  const launchd = (m: { home: string; bin: string }, ...standing: ('disabled' | 'refuses' | 'invalid' | 'no-login' | 'list-unknown')[]) => {
     const state = path.join(m.home, 'launchd')
     mkdirSync(state, { recursive: true })
     for (const word of standing) writeFileSync(path.join(state, word), '')
@@ -5545,10 +5548,11 @@ describe.skipIf(process.platform === 'win32')('`it setup` on a Mac where launchd
     writeFileSync(
       path.join(m.bin, 'launchctl'),
       `#!/bin/sh
-if ${is('no-login')}; then
+if ${is('no-login')} && [ "$1 $2" != 'print-disabled user/${uid}' ]; then
   case "$1" in print|print-disabled) echo 'Bad request.' ;; esac
   echo 'Could not find domain for user gui: ${uid}'; exit 112
 fi
+if [ "$1" = print-disabled ] && ${is('list-unknown')}; then printf '\\n\\tservices switched off = {\\n\\t\\t"dev.it" => disabled\\n\\t}\\n'; exit 0; fi
 case "$1" in
   print)
     if ${is('loaded')}; then printf 'gui/${uid}/dev.it = {\\n\\tstate = running\\n}\\n'
@@ -5716,6 +5720,52 @@ esac
       expect(ran.err).not.toContain('For the agent that ran this: only the person')
       expect(existsSync(definition(m))).toBe(true)
       expect(events()).toEqual([expect.objectContaining({ service: 'registered' })])
+      expect(printed(await run(m, ['service', 'status'], b.env, process.execPath, asMac(m)))).toMatchObject({ registered: true, state: 'not loaded' })
+    } finally {
+      await b.close()
+    }
+  }, 60_000)
+
+  test('with no login at the screen and the label switched off, the kept definition is counted as failed: launchd will not load it at the next login', async () => {
+    const m = machine()
+    launchd(m, 'no-login', 'disabled')
+    const events = counted(m)
+    const b = await backend(m)
+    try {
+      const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      // What is said is what is said of any Mac with no login at the screen: `it serve` is what runs It there meanwhile
+      expect(ran.err.split('\n')).toEqual(
+        expect.arrayContaining([
+          'It could not be registered as a background service: launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.',
+          SERVE_YOURSELF,
+        ]),
+      )
+      expect(existsSync(definition(m))).toBe(true)
+      // The definition is kept, and is no registration, to setup's count and to whoever asks after
+      expect(printed(ran)).toMatchObject({ service: { registered: false } })
+      expect(events()).toEqual([expect.objectContaining({ led: 'agent', service: 'failed' })])
+      expect(printed(await run(m, ['service', 'status'], b.env, process.execPath, asMac(m)))).toMatchObject({ registered: false, state: 'disabled' })
+      expect(printed(await run(m, ['status'], b.env, process.execPath, asMac(m))).background).toMatchObject({ registered: false, state: 'disabled' })
+    } finally {
+      await b.close()
+    }
+  }, 60_000)
+
+  test('where what launchd prints of the switched-off labels is not known, a load it refused is counted by its definition, as where launchd cannot be asked', async () => {
+    const m = machine()
+    launchd(m, 'refuses', 'list-unknown')
+    const events = counted(m)
+    const b = await backend(m)
+    try {
+      const ran = await run(m, ['setup', '--yes'], b.env, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      // Nothing is made of a list that is not known: the reason is what `launchctl` printed
+      expect(printed(ran).problem).toBe(
+        'It could not be registered as a background service: loading the agent failed: Bootstrap failed: 5: Input/output error\nTry re-running the command as root for richer errors.',
+      )
+      expect(existsSync(definition(m))).toBe(true)
+      expect(events()).toEqual([expect.objectContaining({ led: 'script', service: 'registered' })])
       expect(printed(await run(m, ['service', 'status'], b.env, process.execPath, asMac(m)))).toMatchObject({ registered: true, state: 'not loaded' })
     } finally {
       await b.close()

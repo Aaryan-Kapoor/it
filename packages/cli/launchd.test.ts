@@ -3,7 +3,9 @@
 // the label is switched off. Nothing here asks a real launchd anything. What stands in for
 // `launchctl` and `plutil` answers in the words and with the codes that macOS 15.7 and macOS
 // 26.7 were seen to give on GitHub's runners, and is put first on the PATH, so that on a Mac
-// too the real ones are never reached.
+// too the real ones are never reached. Two of its answers were not seen on a Mac and say so
+// where they are given: the list of switched-off labels asked of `user/<uid>` for an account
+// with no login at the screen, and every answer about that list that It does not know.
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -65,6 +67,24 @@ describe('which labels launchd has switched off, read from what `launchctl print
     ])
       expect([printed, launchdDisabled(printed)]).toEqual([printed, undefined])
   })
+
+  test('a line that names the label and is not written as an entry is written is not known, and is never read as the label having no line', () => {
+    for (const line of [
+      '"dev.it" = disabled',
+      'dev.it => disabled',
+      '"dev.it" => "disabled"',
+      '"dev.it" => disabled (by the person)',
+      '"dev.it"',
+      '<dev.it> => enabled',
+    ])
+      expect([line, launchdDisabled(DISABLED_LIST(`\t\t${line}\n`))]).toEqual([line, undefined])
+    // Nor where another line for it is written as an entry is: the two are not known to agree
+    expect(launchdDisabled(DISABLED_LIST('\t\t"dev.it" => enabled\n\t\tdev.it => disabled\n'))).toBeUndefined()
+    expect(launchdDisabled(DISABLED_LIST('\t\t"dev.it" => disabled\n\t\t"dev.it" = disabled\n'))).toBeUndefined()
+    // A line written another way that names another label says nothing of this one, though its name begins or ends as this one's does
+    expect(launchdDisabled(DISABLED_LIST('\t\t"dev.it.probe" = disabled\n\t\tcom.dev.it => disabled\n\t\tdev.it-probe: off\n'))).toBe(false)
+    expect(launchdDisabled(DISABLED_LIST('\t\tcom.dev.it => enabled\n\t\t"dev.it" => disabled\n'))).toBe(true)
+  })
 })
 
 /** A Mac of this test's own: a person's folder, It's folder in it, and what stands in for launchd. */
@@ -76,7 +96,12 @@ interface Mac {
   has(word: Standing): boolean
   /** Every subcommand `launchctl` was given, in order. */
   asked(): string[]
+  /** The same, each with what it was asked of. */
+  askedOf(): string[]
+  /** What `launchctl print-disabled` prints in place of the list, or the list again where nothing is given. */
+  lists(printed?: string): void
   target: string
+  uid: number
 }
 type Standing =
   /** launchd holds the agent. */
@@ -97,6 +122,10 @@ type Standing =
   | 'unreadable'
   /** `launchctl` ends with a code that says nothing, whatever it is asked. */
   | 'answers-nothing'
+  /** `launchctl print-disabled` ends with a code that says nothing, and answers every other question. */
+  | 'list-fails'
+  /** `launchctl print-disabled` does not answer for as long as it is given. */
+  | 'list-hangs'
 
 const REFUSED = 'Bootstrap failed: 5: Input/output error\nTry re-running the command as root for richer errors.'
 
@@ -105,6 +134,7 @@ function onAMac(run: (mac: Mac) => void): void {
   const before = { home: process.env.IT_HOME, PATH: process.env.PATH, platform: Object.getOwnPropertyDescriptor(process, 'platform')! }
   const homedir = vi.spyOn(os, 'homedir').mockReturnValue(user)
   const [commands, standing, asked] = [path.join(user, 'commands'), path.join(user, 'launchd'), path.join(user, 'launchctl-was-asked')]
+  const [askedOf, listed] = [path.join(user, 'launchctl-was-asked-of'), path.join(user, 'launchctl-lists')]
   const definition = path.join(user, 'Library', 'LaunchAgents', 'dev.it.plist')
   const uid = process.getuid?.() ?? 501
   try {
@@ -115,13 +145,22 @@ function onAMac(run: (mac: Mac) => void): void {
       path.join(commands, 'launchctl'),
       `#!/bin/sh
 echo "$1" >> '${asked}'
+echo "$1 $2" >> '${askedOf}'
 if ${is('answers-nothing')}; then exit 1; fi
-if ${is('no-login')}; then
+# The domain launchd has for the person themselves, user/<uid>, is taken to be there without a login at the screen,
+# and to answer for the switched-off labels as gui/<uid> does with one: not seen on a Mac
+if ${is('no-login')} && [ "$1 $2" != 'print-disabled user/${uid}' ]; then
   case "$1" in
     print|print-disabled) echo 'Bad request.'; echo 'Could not find domain for user gui: ${uid}'; exit 112 ;;
     enable|disable) echo "Could not $1 service: 125: Domain does not support specified action"; exit 125 ;;
     *) echo 'Could not find domain for user gui: ${uid}'; exit 112 ;;
   esac
+fi
+if [ "$1" = print-disabled ]; then
+  # None of these three was seen on a Mac: they are answers It does not know
+  if ${is('list-fails')}; then exit 1; fi
+  if ${is('list-hangs')}; then exec sleep 60; fi
+  if [ -f '${listed}' ]; then cat '${listed}'; exit 0; fi
 fi
 case "$1" in
   print)
@@ -167,7 +206,10 @@ exit 1
       set: (word, on = true) => (on ? writeFileSync(path.join(standing, word), '') : rmSync(path.join(standing, word), { force: true })),
       has: (word) => existsSync(path.join(standing, word)),
       asked: () => (existsSync(asked) ? readFileSync(asked, 'utf8').trim().split('\n') : []),
+      askedOf: () => (existsSync(askedOf) ? readFileSync(askedOf, 'utf8').trim().split('\n') : []),
+      lists: (printed) => (printed === undefined ? rmSync(listed, { force: true }) : writeFileSync(listed, printed)),
       target: `gui/${uid}/dev.it`,
+      uid,
     })
   } finally {
     try {
@@ -323,6 +365,92 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('the b
       expect(stands()).toEqual({ installed: true, registered: true, state: 'not loaded', defined: 'this folder' })
       expect(startsByItself()).toBe(true)
     }))
+
+  test('with no login at the screen and the label switched off, the kept definition is no registration: launchd will not load it at the next login', () =>
+    onAMac((mac) => {
+      mac.set('no-login')
+      mac.set('disabled')
+      expect(refusal()!.message).toBe('launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.')
+      expect(existsSync(mac.definition)).toBe(true)
+      // The label is switched off for the person, with or without a login, so launchd is asked through the domain it has for them without one
+      expect(launchdHas()).toEqual({ has: 'disabled' })
+      expect(mac.askedOf().slice(-2)).toEqual([`print ${mac.target}`, `print-disabled user/${mac.uid}`])
+      expect(stands()).toEqual({ installed: false, registered: false, state: 'disabled', defined: 'this folder' })
+      expect(startsByItself()).toBe(false)
+      // It is this folder's all the same, to take away and to read the settings from
+      expect(kept()).toMatchObject({ IT_HOME: path.join(mac.user, '.it') })
+      // Switched on again, the definition waits for the next login, and is a registration
+      mac.set('disabled', false)
+      writeFileSync(mac.definition, `${readFileSync(mac.definition, 'utf8')}\n`)
+      expect(launchdHas()).toEqual({ has: 'no login' })
+      expect([stands(), startsByItself()]).toEqual([{ installed: true, registered: true, state: 'not loaded', defined: 'this folder' }, true])
+    }))
+
+  test('with no login at the screen, a list of switched-off labels that cannot be had or is not known leaves the definition a registration', () =>
+    onAMac((mac) => {
+      mac.set('no-login')
+      mac.set('disabled')
+      refusal()
+      for (const unknown of [() => mac.set('list-fails'), () => mac.lists(''), () => mac.lists(DISABLED_LIST('\t\t"dev.it" => sometimes\n'))]) {
+        mac.set('list-fails', false)
+        mac.lists()
+        expect(launchdHas()).toEqual({ has: 'disabled' })
+        unknown()
+        expect(launchdHas()).toEqual({ has: 'no login' })
+        expect(stands()).toEqual({ installed: true, registered: true, state: 'not loaded', defined: 'this folder' })
+      }
+    }))
+
+  // Each is something `launchctl print-disabled` might answer that It does not know. None was seen on a Mac
+  const UNKNOWN: [string, (mac: Mac) => void][] = [
+    ['the question fails', (mac) => mac.set('list-fails')],
+    ['nothing is printed', (mac) => mac.lists('')],
+    ['the list has a heading that is not known', (mac) => mac.lists('\n\tservices switched off = {\n\t\t"dev.it" => disabled\n\t}\n')],
+    ['the list does not end', (mac) => mac.lists('\n\tdisabled services = {\n\t\t"com.apple.Siri.agent" => disabled\n')],
+    ['the label has two lines that disagree', (mac) => mac.lists(DISABLED_LIST('\t\t"dev.it" => disabled\n\t\t"dev.it" => enabled\n'))],
+    ['the label’s line has a word that is not known', (mac) => mac.lists(DISABLED_LIST('\t\t"dev.it" => sometimes\n'))],
+    ['the label’s line is not written as an entry is', (mac) => mac.lists(DISABLED_LIST('\t\t"dev.it" = disabled\n'))],
+  ]
+  test.each(UNKNOWN)('where launchd holds no agent and %s, nothing is known of the label, and the definition is gone by', (_what, unknown) =>
+    onAMac((mac) => {
+      install()
+      mac.set('loaded', false)
+      // Known, the list says that the label is not switched off, and launchd holds no agent: no registration
+      expect(launchdHas()).toEqual({ has: 'not loaded' })
+      expect(stands()).toEqual({ installed: false, registered: false, state: 'not loaded', defined: 'this folder' })
+      unknown(mac)
+      expect(launchdHas()).toEqual({ has: 'unknown' })
+      expect(stands()).toEqual({ installed: true, registered: true, state: 'not loaded', defined: 'this folder' })
+      writeFileSync(mac.definition, `${readFileSync(mac.definition, 'utf8')}\n`)
+      expect(startsByItself()).toBe(true)
+      // And a load refused then is said as `launchctl` printed it, with nothing made of the list
+      mac.set('refuses')
+      const err = refusal()
+      expect([(err as LaunchdRefused).why, err!.message]).toEqual(['unknown', `loading the agent failed: ${REFUSED}`])
+    }),
+  )
+
+  test.each(UNKNOWN)('where launchd holds the agent and %s, the agent it holds is a registration', (_what, unknown) =>
+    onAMac((mac) => {
+      install()
+      unknown(mac)
+      expect(launchdHas()).toEqual({ has: 'loaded', state: 'running' })
+      expect(stands()).toEqual({ installed: true, registered: true, state: 'running', defined: 'this folder' })
+      expect(mac.has('loaded')).toBe(true)
+    }),
+  )
+
+  test(
+    'where launchd holds no agent and does not answer for the switched-off labels in the time it is given, nothing is known of the label',
+    () =>
+      onAMac((mac) => {
+        install()
+        mac.set('loaded', false)
+        mac.set('list-hangs')
+        expect(launchdHas()).toEqual({ has: 'unknown' })
+      }),
+    60_000,
+  )
 
   test('an agent whose label is switched off while launchd still holds it is not registered: launchd will not load it at the next login', () =>
     onAMac((mac) => {
