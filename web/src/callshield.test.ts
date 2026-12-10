@@ -85,10 +85,10 @@ export const ConvexProvider = ({ children }) => children
 
 /** The site's code that draws a call, with what each test draws by it. */
 const ENTRY = `
-import { createElement as h } from 'react'
+import { createElement as h, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { CallWindow } from './calls'
-import { CallCard } from './call'
+import { CallCard, useStill } from './call'
 import { attendance } from './attended'
 import { CHANNEL_VERSION, contentPort, SANDBOX } from '@it/protocol'
 import { Toasts } from './notifications'
@@ -155,11 +155,18 @@ else if (what === 'seat') {
     createdAt: now, updatedAt: now, archivedAt: null,
   }
   const allowed = allowedFor('owner')
+  const open = new URLSearchParams(location.search).has('open')
+  // Shielded while it settles after any change of its size, as a workspace has it (workspace.tsx)
+  function Held(props) {
+    const box = useRef(null)
+    const still = useStill(box, null)
+    return h(Seat, { ...props, box, settling: !still })
+  }
   root.render(
     h('main', { className: 'ws', style: { position: 'relative', width: '1000px', height: '800px' } },
-      h(Seat, {
-        w, tone: 'needs', line: { kind: 'call', text: 'May I move the files?' }, clock: null, working: false, allowed, conversation: [], doings: [],
-        open: false, onOpen: () => {}, onSend: async () => true, onStop: () => {}, stopAsked: false, onRetry: null, retrying: false, seenCall: null,
+      h(Held, {
+        w: open ? { ...w, call: null, waitsOn: null, asking: false } : w, tone: 'needs', line: { kind: 'call', text: 'May I move the files?' }, clock: null, working: false, allowed, conversation: [], doings: [],
+        open, onOpen: () => {}, onSend: async () => true, onStop: () => {}, stopAsked: false, onRetry: null, retrying: false, seenCall: null,
         onPutAway: () => {}, menu: { w, allowed, open: false, onOpen: () => {}, onRename: () => {}, onRenameAsked: () => {}, onArchive: () => {},
         onUnarchive: () => {}, onPin: () => {}, faceId: null, display: null, system: null, conversation: null },
         notices: null, alert: null, pageId: null, pageTitle: 'Q4 numbers', user: 'user-1', placement: { placed: false, style: {} },
@@ -529,6 +536,37 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
         const seen = await coverSeen(page)
         expect(seen.length).toBeGreaterThan(0)
         expect(seen.filter(([, , on]) => !on)).toEqual([])
+      } finally {
+        await page.close()
+      }
+    },
+    60_000,
+  )
+
+  test.skipIf(!installed(type))(
+    'what is typed into the open seat’s own text box is all kept while the seat grows with it and settles under its cover',
+    async () => {
+      const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
+      try {
+        await page.goto(`${origin}/?draw=seat&open`)
+        const box = page.locator('.ws-seat textarea')
+        await box.waitFor()
+        await page.waitForTimeout(CALL_STILL_MS + 200)
+        await box.click()
+        await page.waitForTimeout(CALL_STILL_MS + 200)
+        // Enough to wrap more than once, so that the box, and the seat with it, grows as it is typed
+        const words = 'The numbers for the fourth quarter are in the folder, and the totals are on the second sheet of each.'
+        await page.keyboard.type(words, { delay: 15 })
+        expect(await box.inputValue()).toBe(words)
+        // The seat did grow, and settled while the words went in
+        expect(await page.evaluate(() => (document.querySelector('.ws-seat textarea') as HTMLElement).offsetHeight)).toBeGreaterThan(30)
+        // A press while it settles is still taken by the cover
+        await page.keyboard.press('Shift+Enter')
+        await page.keyboard.type('More', { delay: 15 })
+        const settling = await page.evaluate(() => document.querySelector('.ws-seat[data-settling]') !== null)
+        expect(settling).toBe(true)
+        expect(await page.locator('.ws-seat .ws-shield').count()).toBe(1)
+        expect(await box.inputValue()).toBe(`${words}\nMore`)
       } finally {
         await page.close()
       }

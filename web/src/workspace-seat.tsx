@@ -245,15 +245,25 @@ export interface SeatProps {
   now: number
 }
 
-/** What a settling seat swallows, before anything of its own or the page's hears it: every press and key. */
+/** What a settling seat swallows, before anything of its own or the page's hears it: every press, and every key that is not typing. */
 const swallow = (e: { preventDefault(): void; stopPropagation(): void }) => {
   e.preventDefault()
   e.stopPropagation()
 }
 /**
- * What a seat's section is given to be shielded while it settles: every press and key on it, and
- * on what hangs from it such as its menu, is swallowed before it reaches a control, and the
- * keyboard stays where it was.
+ * A key, or what it puts in, on a text box of the seat's own that has the keyboard: the person is
+ * typing there, and nothing that moved is under it. A seat grows as what is typed wraps, and
+ * settles then, and what is typed is never dropped for that.
+ */
+const swallowKey = (e: { target: EventTarget | null; preventDefault(): void; stopPropagation(): void }) => {
+  const t = e.target
+  if (t instanceof HTMLElement && t === document.activeElement && t.matches('textarea, input, [contenteditable=""], [contenteditable="true"]')) return
+  swallow(e)
+}
+/**
+ * What a seat's section is given to be shielded while it settles: every press on it, and on what
+ * hangs from it such as its menu, is swallowed before it reaches a control, and so is every key
+ * but those typed into a text box of its own that has the keyboard. The keyboard stays where it was.
  */
 function shielded(settling: boolean) {
   if (!settling) return { 'data-settling': undefined }
@@ -264,10 +274,10 @@ function shielded(settling: boolean) {
     onClickCapture: swallow,
     onDoubleClickCapture: swallow,
     onContextMenuCapture: swallow,
-    onKeyDownCapture: swallow,
-    onKeyUpCapture: swallow,
-    onBeforeInputCapture: swallow,
-    onPasteCapture: swallow,
+    onKeyDownCapture: swallowKey,
+    onKeyUpCapture: swallowKey,
+    onBeforeInputCapture: swallowKey,
+    onPasteCapture: swallowKey,
     onDropCapture: swallow,
   }
 }
