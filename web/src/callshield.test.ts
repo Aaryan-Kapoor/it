@@ -450,6 +450,25 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
     60_000,
   )
 
+  for (const place of ['card', 'page'] as const)
+    test.skipIf(!installed(type))(
+      `a small page ${PLACE[place]} that is pressed and then replaced by another document does not lend that press to the next`,
+      async () => {
+        const page = await drawn(place)
+        try {
+          // The document goes seven seconds from now, past the browser's own five seconds after the
+          // press and well within the site's half minute, and the next answers six seconds after it is there
+          await tell(page, FRAME[place], 'reload:7000')
+          await page.frameLocator(FRAME[place]).locator('#yes').click()
+          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 1, null, { timeout: 20_000 })
+          expect(await marked(page)).toEqual([true, false])
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
   for (const place of ['window', 'card', 'seat', 'page'] as const)
     test.skipIf(!installed(type))(
       `a press on a small page ${PLACE[place]} a moment after a press on the site's own is the person's answer where the browser says whose the press was`,

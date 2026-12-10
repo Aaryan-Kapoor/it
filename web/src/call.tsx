@@ -233,6 +233,8 @@ export function CallFrame({
       // What the browser says of the person acting in the small page, on a message from its own window
       if (said?.type === 'it:touch') return presence.told(e)
       if (said?.type !== 'it:hello' || typeof said.doc !== 'string' || !said.doc || said.doc === doc) return
+      // Another document in the frame: nothing known of the person at the one before is its
+      if (doc) presence.forget()
       doc = said.doc
       channel?.port1.close()
       channel = new MessageChannel()

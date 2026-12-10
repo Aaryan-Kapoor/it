@@ -992,6 +992,8 @@ export function Mount({
      */
     const documentGone = () => {
       const was = port.current
+      // Nothing known of the person at it is the next document's
+      presence.forget()
       // What it opened with the microphone and the camera ends first, while the channel is still
       // open to say why to whatever holds it, and closes now, and not at a picture or a piece of
       // sound that a page which stopped taking them would never be sent.

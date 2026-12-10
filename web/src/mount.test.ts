@@ -486,7 +486,7 @@ describe('the frame around a page', () => {
     expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0011', attended: true })
   })
 
-  test('where the browser speaks of one frame, only a word from the frame’s own window counts', async () => {
+  test('where the browser speaks of one frame, only a word from the frame’s own window counts, and not for the document after it', async () => {
     // The browser's word, as Chromium adds it to a message: here every message says the person acted
     const proto = MessageEvent.prototype as { userActivation?: unknown }
     Object.defineProperty(proto, 'userActivation', { configurable: true, get: () => ({ isActive: true, hasBeenActive: true }) })
@@ -505,6 +505,12 @@ describe('the frame around a page', () => {
       await page.fromFrame({ type: 'it:touch' })
       await page.send(port, action('click-0032'))
       expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0032', attended: true })
+      // Another document in the frame starts with nothing
+      await page.fromFrame({ type: 'it:hello', doc: 'doc-2' })
+      const next = page.ports().at(-1)!
+      expect(next).not.toBe(port)
+      await page.send(next, action('click-0033'), 400)
+      expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0033', attended: false })
     } finally {
       delete proto.userActivation
     }
