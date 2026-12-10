@@ -21,6 +21,7 @@ import {
   STORE_KEY,
 } from '@it/protocol'
 import { embeds } from './embeds'
+import { carried, change, putBack } from './live'
 
 interface Config {
   app: string
@@ -370,6 +371,90 @@ function receive(message: SiteToPage): void {
   else if (message.type === 'it:microphone-sound' || message.type === 'it:microphone-state') heard(message)
   else if (message.type === 'it:fullscreen') fullscreenSaid(message.on === true, message.enabled === true)
   else if (message.type === 'it:progress') progressed(message.working, message.actions, message.notLoaded)
+  else if (message.type === 'it:version') {
+    // One at a time, each from where the last one left the document
+    const requestId = message.requestId
+    advancing = advancing
+      .then(() => advance(message))
+      .then(
+        (why) => send({ type: 'it:advanced', requestId, ok: why === null, ...(why === null ? {} : { why }) }),
+        () => send({ type: 'it:advanced', requestId, ok: false, why: 'the new version could not be read' }),
+      )
+  } else if (message.type === 'it:leaving') {
+    let carry: unknown = null
+    try {
+      carry = carried(document)
+    } catch {}
+    send({ type: 'it:carry', requestId: message.requestId, carry })
+  } else if (message.type === 'it:arrive') arrive(message.requestId, message.carry)
+}
+
+// ---------- a newer version of the page (live.ts) ----------
+
+/** The version this document shows: the one it was loaded as, or the one it has become since. */
+let versionNow = config.version
+/** The file this document shows, as it was published, once it has been read: what the next version is compared with. */
+let source: string | null = null
+let advancing: Promise<unknown> = Promise.resolve()
+/** Where a document of a page is shown from: its showing and the version it was loaded as, and then its own path. */
+const SHOWN_FROM = /^(\/s\/[^/]+\/v\/[0-9]+\/)(.+)$/
+
+/**
+ * Becomes the version the site names, where this document stands. Answers null when it has, and
+ * otherwise why not, in which case the site shows the new version in a document of its own.
+ */
+async function advance(to: Extract<SiteToPage, { type: 'it:version' }>): Promise<string | null> {
+  if (document.readyState === 'loading') return 'the page is still loading'
+  const from = SHOWN_FROM.exec(window.location.pathname)
+  if (!from) return 'the page is not shown from its own address'
+  // The file as it was published: asked for as a file and not as a document, it comes without It in it
+  const own = window.location.origin + window.location.pathname
+  const read = async () => {
+    const answer = await fetch(own, { cache: 'no-store' })
+    if (answer.status !== 200) throw new Error('unread')
+    return answer.text()
+  }
+  const before = source ?? (await read())
+  const moved = await fetch(keepAt.replace(/keep$/, `advance/${encodeURIComponent(to.ticket)}`), { cache: 'no-store' })
+  if (moved.status !== 204) return 'the showing could not be moved on'
+  const after = await read()
+  const names = (x: unknown) => (Array.isArray(x) ? x.filter((p): p is string => typeof p === 'string') : [])
+  const why = change(document, before, after, {
+    at: decodeURIComponent(from[2]!),
+    base: from[1]!,
+    version: to.version,
+    changed: names(to.changed),
+    removed: names(to.removed),
+  })
+  if (why !== null) return why
+  source = after
+  versionNow = to.version
+  // What the new markup binds to the state is filled, and the page draws itself over it
+  if (arrived) emit()
+  return null
+}
+
+/** Puts back what the document before this one was carrying, once this one has drawn itself, and says when it is to be seen. */
+function arrive(requestId: string, carry: unknown): void {
+  let waited = 0
+  const settle = () => {
+    // The page draws itself from its state, which comes a moment after its channel
+    if (!arrived && waited++ < 20) return void setTimeout(settle, 25)
+    try {
+      putBack(document, carry)
+    } catch {}
+    let told = false
+    const tell = () => {
+      if (told) return
+      told = true
+      send({ type: 'it:settled', requestId })
+    }
+    // Said once the browser has drawn it, or a moment later where it is not drawing
+    requestAnimationFrame(() => requestAnimationFrame(tell))
+    setTimeout(tell, 250)
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(settle, 0), { once: true })
+  else settle()
 }
 
 // Whether the page's agent is at work, and where the things done on the page have got to, as the
@@ -1433,7 +1518,7 @@ let preparing = 0
 function action(name: string, data?: unknown, sending?: Sending): Promise<unknown> {
   if (!name) return Promise.reject(new Error('action(name): a name is required'))
   // What the person was looking at is as it was when they acted, not when the action leaves
-  const at = { clientActionId: id(), contentVersion: config.version, baseStateRevision: revision }
+  const at = { clientActionId: id(), contentVersion: versionNow, baseStateRevision: revision }
   const carried = data ?? {}
   const post = (payload: unknown) => {
     const envelope: ActionEnvelope = { v: 1, ...at, name, payload }
@@ -2374,7 +2459,9 @@ function exitFullscreen(): Promise<void> {
 
 const api = {
   id: config.id,
-  version: config.version,
+  get version() {
+    return versionNow
+  },
   get state() {
     return state
   },

@@ -120,6 +120,78 @@ export const _take = internalMutation({
   },
 })
 
+/**
+ * Moves a showing that is open on to the page's newest version, so that the document a person
+ * is in the middle of using can be changed where it stands and need not be loaded again. The
+ * mount stays the one it was, held to the same person, display and sign-out number as when its
+ * ticket was given: what is checked of it is what `_take` checks, of a showing whose ticket has
+ * been given already. It says which of the page's files differ between the two versions, by the
+ * checksums each version was published with, so that the document touches those and no others.
+ */
+export const _advance = internalMutation({
+  args: { mountId: v.string() },
+  handler: async (ctx, { mountId }) => {
+    const c = await requireBrowser(ctx)
+    const { user } = c
+    await rateLimit(ctx, 'mount', user._id)
+    const m = await ctx.db
+      .query('mounts')
+      .withIndex('by_mount', (q) => q.eq('mountId', mountId))
+      .unique()
+    if (!m || m.userId !== user._id || !m.ticketGiven || m.picture === true) fail('conflict', 'That showing cannot be moved on.')
+    const display = await ctx.db.get(m.displayId)
+    if (!display || !speaksFor(c, display) || m.epoch !== display.epoch) fail('conflict', 'That showing cannot be moved on.')
+    if (display.lockedTo && display.lockedTo.artifactId !== m.artifactId) fail('conflict', 'That showing cannot be moved on.')
+    const artifact = await ctx.db.get(m.artifactId)
+    if (!artifact || artifact.currentVersion === undefined) fail('conflict', 'That page is gone.')
+    const to = artifact.currentVersion
+    if (to === m.version) fail('conflict', 'That showing is of the newest version already.')
+    const filesOf = async (n: number) =>
+      (
+        await ctx.db
+          .query('versions')
+          .withIndex('by_artifact_n', (q) => q.eq('artifactId', m.artifactId).eq('n', n))
+          .unique()
+      )?.files
+    const [before, after] = [await filesOf(m.version), await filesOf(to)]
+    // A version whose files are no longer listed cannot be compared with, and the page is shown afresh instead
+    if (!before || !after) fail('conflict', 'That showing cannot be moved on.')
+    const was = new Map(before.map((f) => [f.path, f.sha256]))
+    const now = new Set(after.map((f) => f.path))
+    const changed = after.filter((f) => was.get(f.path) !== f.sha256).map((f) => f.path)
+    const removed = before.filter((f) => !now.has(f.path)).map((f) => f.path)
+    const from = m.version
+    await ctx.db.patch(m._id, { version: to })
+    log('mount.advanced', { userId: user._id, displayId: display._id, from, to, changed: changed.length, removed: removed.length })
+    return {
+      version: to,
+      changed,
+      removed,
+      claims: {
+        m: mountId,
+        a: m.artifactId as string,
+        s: artifact.slug,
+        v: String(to),
+        // The version the showing is moved on from, which the content service holds it to
+        w: String(from),
+        u: user._id as string,
+        d: display._id as string,
+        e: display.epoch,
+        p: prefixOf(user._id, m.artifactId, to),
+      },
+    }
+  },
+})
+
+/** The ticket that moves an open showing on to the newest version, and what differs between the two. */
+export const advance = action({
+  args: { mountId: v.string() },
+  handler: async (ctx, { mountId }): Promise<{ ticket: string; version: number; changed: string[]; removed: string[] }> => {
+    const { claims, ...moved } = await overClashes(() => ctx.runMutation(internal.mounts._advance, { mountId }))
+    return { ...moved, ticket: await mint(ctx, AUDIENCE.advance, mountId, claims, 60) }
+  },
+})
+
 /** The one ticket for a mount. The site puts it in the address of the frame it shows the page in. */
 export const ticket = action({
   args: { mountId: v.string() },

@@ -82,6 +82,12 @@ interface Showing {
   /** Where this version's bytes are kept. */
   prefix: string
   version: string
+  /**
+   * The versions this showing was of before it was moved on (`advance`). The document it was
+   * opened with is still the one in the frame, and names its files under the version it was
+   * loaded as: each of those addresses gives the file of that path in the version it is of now.
+   */
+  was?: Set<string>
   made: number
   used: number
 }
@@ -387,8 +393,9 @@ async function serveBytes(
   rawPath: string,
 ): Promise<Response> {
   const s = at.showing
-  // A showing is of one version: the one its ticket named
-  if (version !== s.version) return at.bare(404)
+  // A showing is of one version at a time: the one its ticket named, or the one it was moved on
+  // to since. An address under a version it was of before gives what that path holds now
+  if (version !== s.version && !s.was?.has(version)) return at.bare(404)
   let file: string
   try {
     file = decodeURIComponent(rawPath)
@@ -513,6 +520,53 @@ async function open(it: Service, ticket: string, bare: Bare): Promise<Response> 
   return bare(303, { location: `/s/${token}/v/${t.v}/index.html` })
 }
 
+/**
+ * Moves an open showing on to the page's newest version. The ticket is the backend's, made for
+ * this very mount, and is checked as the one that opened it was: signed, unexpired, unspent,
+ * and for the same person, display and sign-out number. It can only name a later version of the
+ * page the showing is of already, so whoever holds the showing's token gains nothing by it but
+ * that page's own newer files, which opening it afresh would give them too.
+ */
+async function advance(it: Service, s: Showing, ticket: string, bare: Bare): Promise<Response> {
+  let reason = 'shape'
+  const t =
+    ticket.length > 4000
+      ? null
+      : await fromBackend(it, ticket, AUDIENCE.advance, (code) => {
+          reason = code
+        })
+  const ok =
+    t &&
+    t.m === s.mount &&
+    t.sub === t.m &&
+    t.u === s.person &&
+    t.d === s.display &&
+    t.e === s.epoch &&
+    (t.exp as number) - (t.iat as number) <= TICKET_S &&
+    typeof t.v === 'string' &&
+    /^[0-9]+$/.test(t.v) &&
+    t.w === s.version &&
+    Number(t.v) > Number(s.version) &&
+    typeof t.p === 'string' &&
+    VERSION_PREFIX.test(t.p) &&
+    // The same person's, and the same page's: only the version differs
+    t.p.split('/').slice(0, 3).join('/') === s.prefix.split('/').slice(0, 3).join('/')
+  if (!ok) {
+    it.log.seldom('advance.refused', reason, { reason })
+    return bare(401)
+  }
+  const traded = it.records.together(() => (it.records.wasDeleted(t.p as string) ? 'deleted' : it.records.spend(t.jti as string, t.exp as number)))
+  if (traded !== 'ok') {
+    it.log.seldom('advance.refused', `${s.person}:${s.display}:${traded}`, { mount: s.mount, reason: traded })
+    return bare(401)
+  }
+  s.was = new Set([...(s.was ?? []), s.version])
+  it.log.log('showing.advanced', { u: s.person, d: s.display, mount: s.mount, from: s.version, to: t.v as string })
+  s.version = t.v as string
+  s.prefix = t.p as string
+  return bare(204)
+}
+
 async function showing(it: Service, request: Request, asked: Asked, bare: Bare, says: Record<string, string>, site: string | null): Promise<Response> {
   // A page is told where the site is, from the name the request was sent to. What is no host
   // name is written nowhere, so a request without one is answered with nothing.
@@ -548,6 +602,10 @@ async function showing(it: Service, request: Request, asked: Asked, bare: Bare, 
   // sits still keeps its showing. A refusal tells it the showing is over, and the site shows the
   // page again.
   if (rest === '__it/keep') return bare(204)
+
+  // The script in the page asks this when the site tells it of a newer version, with the ticket the site was given for it
+  const moved = method === 'GET' ? rest.match(/^__it\/advance\/([^/]+)$/)?.[1] : undefined
+  if (moved) return advance(it, s, moved, bare)
 
   const file = rest.match(/^v\/([0-9]+)\/(.+)$/)
   if (file) return serveBytes(it, request, { site, token, showing: s, says, bare }, file[1]!, file[2]!)

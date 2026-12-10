@@ -141,6 +141,8 @@ export const TOUR_NAMES: readonly string[] = [TOUR.start, TOUR.menu, ...TOUR.ste
 export const AUDIENCE = {
   machine: 'it-machine',
   ticket: 'it-content',
+  /** Moves a showing that is already open on to the page's newest version, in place. It opens nothing by itself. */
+  advance: 'it-content-advance',
   /** Lets a browser sign one display out even when it cannot prove who it is. */
   signOut: 'it-signout',
   upload: 'it-upload',
@@ -1416,6 +1418,16 @@ export type PageToSite =
   | { type: 'it:embed-post'; id: string; data: unknown }
   /** The embed is to go. */
   | { type: 'it:embed-end'; id: string }
+  /**
+   * The answer to `it:version`: whether this document now shows that version, changed in place.
+   * Where it does not, `why` says in a few words of the script's own what stood in the way, and
+   * the site shows the new version in a document of its own instead.
+   */
+  | { type: 'it:advanced'; requestId: string; ok: boolean; why?: string }
+  /** The answer to `it:leaving`: what the person had done to this document that is in none of its state. */
+  | { type: 'it:carry'; requestId: string; carry: unknown }
+  /** The answer to `it:arrive`: what was carried over has been put back, and the document is as it is to be seen. */
+  | { type: 'it:settled'; requestId: string }
 
 /** A picture of the live camera, as a page is given it: an `ImageBitmap`, which is the page's to draw and close. */
 export interface CameraPicture {
@@ -1515,6 +1527,18 @@ export type SiteToPage =
   | { type: 'it:embed-message'; id: string; data: unknown }
   /** The site will not host this embed, with why. */
   | { type: 'it:embed-refused'; id: string; error: string }
+  /**
+   * The page has a newer version. The document is asked to become it where it stands, without
+   * loading again: `ticket` moves its showing on to that version at the pages' port, after which
+   * the addresses it was loaded from give the new version's files. `changed` are the files that
+   * differ from the version it shows or are new, and `removed` the ones that are gone. Answered
+   * with `it:advanced`.
+   */
+  | { type: 'it:version'; requestId: string; version: number; ticket: string; changed: string[]; removed: string[] }
+  /** Another document of the page is about to take this one's place. Answered with `it:carry`. */
+  | { type: 'it:leaving'; requestId: string }
+  /** What the document this one takes the place of was carrying, to be put back here. Answered with `it:settled`. */
+  | { type: 'it:arrive'; requestId: string; carry: unknown }
 
 /** The key in a page's state that belongs to the page itself (It.store). */
 export const STORE_KEY = '_page'
