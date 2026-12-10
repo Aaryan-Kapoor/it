@@ -8515,20 +8515,131 @@ describe('a step of publishing that the backend gave up on because another touch
     expect([asked, pauses]).toEqual([1, []])
   })
 
-  test('the check of a version’s files that follows such a step is waited for no longer than the command still waits, and as long as ever where no time was spent', async () => {
+  test('a check of a version’s files is waited for as long as their size asks for, and never as long as the command waits', async () => {
     const { checkMs, CHECK_MS } = await import('./content')
-    const small = [{ size: 2_000_000 }]
-    const largest = [{ size: 3_000_000_000 }, { size: 2_000_000_000 }]
-    // With all of its time left, a check is given what its files' size asks for, and never more than ten seconds less than the command waits
-    expect([checkMs(small), checkMs(largest), CHECK_MS]).toEqual([25_040, 80_000, 80_000])
-    expect([checkMs(small, CHECK_MS), checkMs(largest, CHECK_MS - 3)]).toEqual([25_040, 79_997])
-    // A step before it that was asked for again for most of a minute leaves the check what is
-    // left of the command's wait, whatever its files' size would ask for
-    expect([checkMs(small, 20_000), checkMs(largest, 20_000)]).toEqual([20_000, 20_000])
-    // One that leaves more than the files need changes nothing
-    expect(checkMs(small, 60_000)).toBe(25_040)
-    // And with nothing left, or less, the check is still asked for, for a second
-    expect([checkMs(small, 0), checkMs(largest, -30_000)]).toEqual([1000, 1000])
+    const { FINISH_MS } = await import('./publish')
+    expect([checkMs([{ size: 2_000_000 }]), checkMs([{ size: 3_000_000_000 }, { size: 2_000_000_000 }])]).toEqual([25_040, 80_000])
+    // Ten seconds less than the minute and a half the command waits, which is also how long a publish is gone on with
+    expect([CHECK_MS, FINISH_MS]).toEqual([80_000, 80_000])
+  })
+})
+
+describe('a publish that is finished on a machine with little to spare, where every step is let through late', () => {
+  const put: (() => void)[] = []
+  afterEach(() => {
+    for (const back of put.splice(0)) back()
+  })
+  /**
+   * A publish begun, with `finish` still to be asked for, on a backend where time passes as
+   * `takes` says: before the first step, before the check is started, before the key is read
+   * that what the check asks is signed with, while the content service checks the files, and
+   * before the last step, as it does for each of them that waits to be let through. How long
+   * the backend waits for the content service is counted on the same clock, and `checks` has
+   * how long that was each time the content service was asked.
+   */
+  async function slowPublish() {
+    const t = backend()
+    await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    const begun = await m.as.action(api.publish.begin, { slug: 'plan', title: 'Plan', files: page })
+    const takes = { gate: 0, starting: 0, signing: 0, check: 0, publishing: 0 }
+    const late = (fn: unknown, ms: () => number) => {
+      const held = fn as { _handler: (...all: unknown[]) => unknown }
+      const real = held._handler
+      held._handler = (...all) => {
+        vi.setSystemTime(Date.now() + ms())
+        return real(...all)
+      }
+      put.push(() => {
+        held._handler = real
+      })
+    }
+    const publishing = await import('./publish')
+    late(publishing._gate, () => takes.gate)
+    late((await import('./content')).verify, () => takes.starting)
+    late((await import('./keys')).current, () => takes.signing)
+    late(publishing._finish, () => takes.publishing)
+    const waited: number[] = []
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      waited.push(ms)
+      const ending = new AbortController()
+      setTimeout(() => ending.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms)
+      return ending.signal
+    })
+    put.push(() => timeout.mockRestore())
+    const checks: number[] = []
+    const answers = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (...asked) => {
+      if (String(asked[0]).endsWith('/control/verify')) {
+        checks.push(waited.at(-1)!)
+        // A second at a time, and for no longer than the backend waits for the answer
+        for (let passed = 0; passed < takes.check; passed += 1000) {
+          await vi.advanceTimersByTimeAsync(1000)
+          asked[1]?.signal?.throwIfAborted()
+        }
+      }
+      return answers(...asked)
+    })
+    return {
+      takes,
+      checks,
+      as: m.as,
+      version: { artifactId: begun.artifactId, version: begun.version },
+      /** Asks for the publish to be finished, as the command does: how it was answered, and how long after it was asked. */
+      finish: async () => {
+        const asked = Date.now()
+        const answer = await code(m.as.action(api.publish.finish, { artifactId: begun.artifactId, version: begun.version }))
+        return [answer, Date.now() - asked]
+      },
+      /** Whether the version is the page yet, and whether an outcome is recorded for it. */
+      stands: () =>
+        t.run(async (ctx) => [
+          (await ctx.db.query('versions').collect()).map((v) => v.status),
+          (await ctx.db.query('publications').collect()).filter((p) => p.result !== undefined).length,
+        ]),
+    }
+  }
+
+  test('nothing is published once the command is about to stop waiting: the check is given what is left when it is asked, and the command, answered in time, asks again', async () => {
+    const p = await slowPublish()
+    // The first step is let through after most of a minute. Starting the check and reading the
+    // key take twelve seconds more, and the check itself would take twenty: it would end, and
+    // the page be published, a second after the command had stopped waiting.
+    Object.assign(p.takes, { gate: 59_000, starting: 7_000, signing: 5_000, check: 20_000 })
+    // The check is waited for the nine seconds that are left of eighty, and the command is told to ask again
+    expect(await p.finish()).toEqual(['unavailable', 80_000])
+    expect([p.checks, await p.stands()]).toEqual([[9_000], [['staging'], 0]])
+    // Asked again once the machine has time to spare, the check is given what its files' size asks for, and the page is published
+    Object.assign(p.takes, { gate: 0, starting: 0, signing: 0, check: 3_000 })
+    expect(await p.finish()).toEqual(['ok', 3_000])
+    expect([p.checks, await p.stands()]).toEqual([
+      [9_000, 25_001],
+      [['live'], 1],
+    ])
+  })
+
+  test('nor where the last step is let through late, or no time is left for the check when it can be asked, and an outcome that is recorded is given however late', async () => {
+    const p = await slowPublish()
+    // The check ends a second before the command is about to stop waiting, and the step that publishes is let through two seconds later
+    Object.assign(p.takes, { gate: 59_000, check: 20_000, publishing: 2_000 })
+    expect(await p.finish()).toEqual(['unavailable', 81_000])
+    expect([p.checks, await p.stands()]).toEqual([[21_000], [['staging'], 0]])
+    // The time is gone while what the check asks is signed: the content service is asked nothing
+    Object.assign(p.takes, { gate: 70_000, starting: 6_000, signing: 6_000, check: 0, publishing: 0 })
+    expect(await p.finish()).toEqual(['unavailable', 82_000])
+    // And where the first step alone was let through after all of it
+    Object.assign(p.takes, { gate: 81_000, starting: 0, signing: 0 })
+    expect(await p.finish()).toEqual(['unavailable', 81_000])
+    expect([p.checks, await p.stands()]).toEqual([[21_000], [['staging'], 0]])
+    // Published in time, with a second to spare at the last step
+    Object.assign(p.takes, { gate: 59_000, check: 20_000 })
+    expect(await p.finish()).toEqual(['ok', 79_000])
+    expect(await p.stands()).toEqual([['live'], 1])
+    // What was recorded is given to a command that asks again, and to an asking of before that reaches its last step late: neither publishes anything
+    Object.assign(p.takes, { gate: 85_000, check: 0 })
+    expect(await p.finish()).toEqual(['ok', 85_000])
+    expect(await p.as.mutation(internal.publish._finish, { ...p.version, by: Date.now() - 1 })).toMatchObject({ slug: 'plan', version: 1 })
+    expect(p.checks).toEqual([21_000, 21_000])
   })
 })
 

@@ -534,11 +534,22 @@ export const _gate = internalMutation({
 })
 
 export const _finish = internalMutation({
-  args: { artifactId: v.id('artifacts'), version: v.number() },
-  handler: async (ctx, { artifactId, version }) => {
+  args: {
+    artifactId: v.id('artifacts'),
+    version: v.number(),
+    /** When the action that asks stops going on with the publish (see `FINISH_MS`): a time, as `Date.now()` gives one. */
+    by: v.number(),
+  },
+  handler: async (ctx, { artifactId, version, by }) => {
     const { user } = await requireMachine(ctx)
     const result = await recorded(ctx, user._id, artifactId, version)
     if (result) return result
+    // Let through so late that the command may have stopped waiting before it could be told:
+    // nothing is published that nobody would hear of, and the command asks again
+    if (Date.now() >= by) {
+      log('publish.unavailable', { step: 'finish', artifactId, version }, 'error')
+      fail('unavailable', 'The page could not be published just now. Try again in a moment.')
+    }
     const { a, ver } = await staged(ctx, user._id, artifactId, version)
     if (Date.now() >= ver.createdAt + PUBLICATION.budgetMs) fail('conflict', 'That publication has expired.')
     const remember = async (done: {
@@ -698,12 +709,26 @@ async function linked(ctx: ActionCtx, slug: string): Promise<Linked> {
   return 'at' in at ? { link: `${at.at}/p/${slug}` } : { unlinked: at.unlinked }
 }
 
+/**
+ * For how long `finish` goes on with a publish, from when it began: as long as a check of the
+ * files may take at the most, which is ten seconds less than the command waits for its answer.
+ * It takes the time as it begins, and gives it to the check and to the step that publishes.
+ * The check is given up on then, however much of the time went before it could be asked, and
+ * the step that publishes does nothing where it is let through later, so no publish goes
+ * through later than that. The command is told that it could not be done just now, and asks
+ * again. The ten seconds that are left of its wait are for the asking to reach the backend and
+ * be started, and for what was published to be written down and the answer sent back. Where
+ * those take longer, the command hears nothing of a publish that went through, asks again, and
+ * is given the outcome that was recorded, which is given whenever it is asked for.
+ */
+export const FINISH_MS = CHECK_MS
+
 /** Step two, after the uploads: check them, then switch the page to the new version. */
 export const finish = action({
   args: { artifactId: v.id('artifacts'), version: v.number() },
   handler: async (ctx, args): Promise<{ slug: string; version: number; url: string; elsewhere?: boolean; took?: boolean } & Linked> => {
-    const began = Date.now()
     const until = askingUntil()
+    const by = Date.now() + FINISH_MS
     const gate = await overClashes(() => ctx.runMutation(internal.publish._gate, args), { until })
     if (gate.result) {
       const done = outcome(gate.result)
@@ -712,11 +737,7 @@ export const finish = action({
     const waiting = gate.waiting!
     let checked: { ok: boolean; missing: string[] }
     try {
-      // What asking again for the step before it took comes out of the time the check may
-      // take: the command waits a minute and a half for all of this, and a check given its whole
-      // time after a step that was asked for most of a minute would answer once the command had
-      // stopped waiting. A check that is cut short for that is asked for again by the command.
-      checked = await ctx.runAction(internal.content.verify, { ...waiting, left: began + CHECK_MS - Date.now() })
+      checked = await ctx.runAction(internal.content.verify, { ...waiting, by })
     } catch (err) {
       log('publish.unavailable', { step: 'verify', artifactId: args.artifactId, version: args.version, kind: kind(err) }, 'error')
       throw new ConvexError({ code: 'unavailable', message: 'The upload could not be checked just now. Try again in a moment.' })
@@ -725,7 +746,7 @@ export const finish = action({
       log('publish.refused', { reason: 'not_intact', artifactId: args.artifactId, version: args.version, files: checked.missing.length }, 'warn')
       fail('invalid', `${checked.missing.length === 1 ? 'One file' : `${checked.missing.length} files`} did not arrive intact. Publish again.`)
     }
-    const done = outcome(await overClashes(() => ctx.runMutation(internal.publish._finish, args), { until }))
+    const done = outcome(await overClashes(() => ctx.runMutation(internal.publish._finish, { ...args, by }), { until }))
     return { ...done, ...(await linked(ctx, done.slug)) }
   },
 })
