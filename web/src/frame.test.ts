@@ -42,13 +42,11 @@ async function framed(at: '/' | '/pages' | '/machines' | '/displays' | '/setting
   }
   await act(async () =>
     root.render(
-      createElement(Frame, {
-        at,
-        query,
-        onQuery: (q: string) => void queries.push(q),
-        notices: createElement('p', { className: 'notice' }, 'A notice'),
-        children: createElement('main', { id: 'the-view' }, 'The view'),
-      }),
+      createElement(
+        Frame,
+        { at, query, onQuery: (q: string) => void queries.push(q), notices: createElement('p', { className: 'notice' }, 'A notice') } as never,
+        createElement('main', { id: 'the-view' }, 'The view'),
+      ),
     ),
   )
 }
