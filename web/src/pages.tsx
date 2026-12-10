@@ -22,7 +22,7 @@ import {
 import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
-import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
+import { agentName, ageSaid, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { Mount } from './mount'
@@ -261,7 +261,7 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                   {p.pinned && <span className="card-pin" role="img" aria-label="Pinned" />}
                   {p.title}
                 </a>
-                <span className="card-meta card-sub">{[agentName(p.agent), p.machine, ago(p.updatedAt, now)].filter(Boolean).join(' · ')}</span>
+                <span className="card-meta card-sub">{[agentName(p.agent), p.machine, ageSaid(p.updatedAt, now)].filter(Boolean).join(' · ')}</span>
               </div>
               {/* A screen that cannot hover is shown this in place of the tray, which it opens. Opened from the keyboard, it takes the focus to the first action */}
               {owner && (
@@ -500,7 +500,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
         <div className="page-nav-titlewrap">
           <h1 className="page-title page-nav-title">{page.title}</h1>
           <div className="page-meta page-nav-meta">
-            {[agentName(page.agent), page.machine, ago(page.updatedAt, now)].filter(Boolean).map((part, i) => (
+            {[agentName(page.agent), page.machine, ageSaid(page.updatedAt, now)].filter(Boolean).map((part, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: a fixed few, in a fixed order
               <span key={i} className="page-nav-meta-part">
                 {i > 0 && <span className="page-nav-meta-dot" />}

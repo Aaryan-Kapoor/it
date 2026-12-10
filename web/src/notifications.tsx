@@ -5,7 +5,7 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { IconBell } from './brand'
 import { useStill } from './call'
-import { ago, api, displayKey, type Id, navigate, refusal, useNow } from './lib'
+import { ageSaid, api, displayKey, type Id, navigate, refusal, useNow } from './lib'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
 import { NOT_SECURE, notSecure } from './push'
@@ -252,7 +252,7 @@ function TrayItem({ n, place, now, onOpen, onDismiss }: { n: Note; place: string
       <Settling on={settling} />
       <Body n={n} kind="notif-item" />
       <div className="note-foot">
-        <span className="notif-item-meta">{ago(n.at, now)}</span>
+        <span className="notif-item-meta">{ageSaid(n.at, now)}</span>
         {n.slug && (
           <button type="button" className="link notif-clear" onClick={onOpen}>
             Open

@@ -150,6 +150,17 @@ describe('what each kind of session is offered', () => {
     expect([...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')][1]!.textContent).toContain('RenameForget')
   })
 
+  test('another display says when it was last open as a time does everywhere, with no “ago”', async () => {
+    watched['displays:list'] = [
+      { ...DISPLAYS[0]!, paired: true },
+      { ...DISPLAYS[1]!, paired: true, lastSeenAt: Date.now() - 6 * 60_000 },
+    ]
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    const said = [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')].map((li) => li.querySelector('.row-sub')!.textContent)
+    expect(said).toEqual(['Open now', 'Last open 6 min'])
+  })
+
   test('before a display is forgotten, the owner is told what goes with the pairing of the browser it is', async () => {
     const asked: string[] = []
     vi.stubGlobal('confirm', (text: string) => {

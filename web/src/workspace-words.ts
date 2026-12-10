@@ -16,6 +16,7 @@ import {
   workspaceStatus,
 } from '@it/protocol'
 import { appName } from './appmark'
+import { ageSaid } from './lib'
 
 /** A call the agent made for the person with `it attention`, for the workspace or for the page it shows. */
 export type Call = AttentionCall
@@ -250,7 +251,7 @@ export function failureOf(
   })
 }
 
-/** How long ago something was, in a few words. */
+/** How long ago something was, in a few words, in a sentence that goes on after it. A time that stands by itself is said by `ageSaid`. */
 export function agoSaid(at: number, now: number): string {
   const s = Math.max(0, Math.round((now - at) / 1000))
   if (s < 60) return 'just now'
@@ -640,7 +641,7 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number): Se
   }
   if (w.waitsOn === 'page' && w.face) return { kind: 'needs', text: 'Waiting for you on the page', ...(w.said ? { after: w.said.text } : {}) }
   if (status === 'stopped') return { kind: 'stopped', text: 'Stopped', ...(w.said ? { after: w.said.text } : {}) }
-  if (w.said) return { kind: 'idle', text: w.said.text, after: agoSaid(w.said.at, now) }
+  if (w.said) return { kind: 'idle', text: w.said.text, after: ageSaid(w.said.at, now) }
   return { kind: 'idle', text: `${app} has finished its turn` }
 }
 

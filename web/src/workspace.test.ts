@@ -249,7 +249,7 @@ describe('the seat', () => {
       text: 'Waiting for you on the page',
       after: 'Pick one on the page',
     })
-    expect(seatLine(ws({ said: { text: 'Done', at: NOW - 240_000 } }), 'idle', NOW)).toEqual({ kind: 'idle', text: 'Done', after: '4 min ago' })
+    expect(seatLine(ws({ said: { text: 'Done', at: NOW - 240_000 } }), 'idle', NOW)).toEqual({ kind: 'idle', text: 'Done', after: '4 min' })
   })
 
   test('only the owner’s own browsers type to it, stop it, answer, rename, pin, archive or send it to a screen', () => {

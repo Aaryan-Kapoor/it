@@ -19,7 +19,7 @@ import {
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Copyable, Dialog } from './dialog'
-import { ago, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
+import { ageSaid, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
 import { NoAddress, OtherAddresses, useWhere } from './network'
 import { RevokeMachine } from './paired'
 
@@ -438,7 +438,13 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
           </form>
         )}
         <span className="status" data-tone={online && !m.paused ? 'ok' : 'wait'}>
-          {online ? (m.paused ? 'Online, paused' : 'Online') : m.connectorVersion === null ? 'Connector not running' : `Last seen ${ago(m.lastSeenAt, now)}`}
+          {online
+            ? m.paused
+              ? 'Online, paused'
+              : 'Online'
+            : m.connectorVersion === null
+              ? 'Connector not running'
+              : `Last seen ${ageSaid(m.lastSeenAt, now)}`}
         </span>
         {/* Which of several machines It is on: revoking that one ends every paired browser, and two machines may go by one name */}
         {m.runsIt && <span className="status">It runs on this machine</span>}

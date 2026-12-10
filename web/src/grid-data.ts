@@ -290,23 +290,6 @@ export function arranged(cards: readonly GridCard[], held: readonly string[] | n
   return { cards: [...fresh, ...known], order: fresh.length ? [...fresh.map((c) => c.key), ...held] : [...held] }
 }
 
-// ---------- what a card says of its age ----------
-
-/** How long ago a card last changed, as few words as say it and none of them "ago": now, 6 min, 3 h, yesterday, 2 days, last week, 3 weeks, and then the day. */
-export function cardAge(at: number, now: number): string {
-  const s = Math.max(0, (now - at) / 1000)
-  if (s < 60) return 'now'
-  if (s < 3600) return `${Math.floor(s / 60)} min`
-  const day = (t: number) => new Date(t).setHours(0, 0, 0, 0)
-  const days = Math.round((day(now) - day(at)) / 86_400_000)
-  if (days <= 0 || s < 86_400 / 2) return `${Math.floor(s / 3600)} h`
-  if (days === 1) return 'yesterday'
-  if (days < 7) return `${days} days`
-  if (days < 14) return 'last week'
-  if (days < 56) return `${Math.floor(days / 7)} weeks`
-  return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
-}
-
 // ---------- what the person chose for the grid ----------
 
 /** Where the order chosen last is kept, and whether cards at work and cards that need the person come first. */

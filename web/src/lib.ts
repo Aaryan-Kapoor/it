@@ -524,6 +524,26 @@ export const NOT_YET_REVOKED = 'Locked. A page this display had open elsewhere s
 
 // ---------- time ----------
 
+/**
+ * How long ago something was, as few words as say it and none of them "ago": now, 6 min, 3 h,
+ * yesterday, 2 days, last week, 3 weeks, and then the day. It is what a time that stands by itself
+ * says, after a card's name or after what a machine or a screen last did.
+ */
+export function ageSaid(at: number, now: number): string {
+  const s = Math.max(0, (now - at) / 1000)
+  if (s < 60) return 'now'
+  if (s < 3600) return `${Math.floor(s / 60)} min`
+  const day = (t: number) => new Date(t).setHours(0, 0, 0, 0)
+  const days = Math.round((day(now) - day(at)) / 86_400_000)
+  if (days <= 0 || s < 86_400 / 2) return `${Math.floor(s / 3600)} h`
+  if (days === 1) return 'yesterday'
+  if (days < 7) return `${days} days`
+  if (days < 14) return 'last week'
+  if (days < 56) return `${Math.floor(days / 7)} weeks`
+  return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
+}
+
+/** How long ago something was, in a sentence that goes on after it, such as the one that says when a grant ends. */
 export function ago(at: number, now = serverNow()): string {
   const s = Math.max(0, Math.round((now - at) / 1000))
   if (s < 45) return 'just now'

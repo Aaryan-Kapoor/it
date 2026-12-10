@@ -305,14 +305,14 @@ describe('what is said of an agent app on a machine', () => {
     // Quiet for longer than three of the times it says it is alive
     watched['machines:list'] = [machine(Date.now() - 101_000, connected, ['claude-code'])]
     await show(createElement(Machines))
-    expect(said()).toEqual(['Last seen 2 min ago'])
+    expect(said()).toEqual(['Last seen 1 min'])
     expect(notes()).toEqual(['Installed, offline'])
     await act(async () => root.unmount())
     host.remove()
     // Heard from a moment ago, and then its connector said it was stopping
     watched['machines:list'] = [{ ...machine(Date.now() - 5000, connected, ['claude-code']), off: true }]
     await show(createElement(Machines))
-    expect(said()).toEqual(['Last seen just now'])
+    expect(said()).toEqual(['Last seen now'])
     expect(notes()).toEqual(['Installed, offline'])
   })
 

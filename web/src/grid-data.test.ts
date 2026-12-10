@@ -1,13 +1,12 @@
 // What the grid of pages works out from what the backend gives: one card for each workspace and
 // each page that is no workspace's face, how each card stands and what it says of that, what came
-// of a card since the person last opened it, the filters, the order and how it is held, a card's
-// age, and where the arrows lead among the cards.
+// of a card since the person last opened it, the filters, the order and how it is held, and where
+// the arrows lead among the cards.
 import { ALIVE, type WorkspaceFacts } from '@it/protocol'
 import { describe, expect, test } from 'vitest'
 import {
   arranged,
   type Box,
-  cardAge,
   cardsOf,
   found,
   type GridCard,
@@ -345,25 +344,6 @@ describe('the order', () => {
   test('what this browser kept of the order and of the switch is read as it was kept, and anything else is the default', () => {
     expect([sortKept('oldest'), sortKept('name'), sortKept(null), sortKept('sideways')]).toEqual(['oldest', 'name', 'newest', 'newest'])
     expect([liveFirstKept(null), liveFirstKept('on'), liveFirstKept('off')]).toEqual([true, true, false])
-  })
-})
-
-describe('a card’s age', () => {
-  test('is as few words as say it, and none of them “ago”', () => {
-    const age = (ms: number) => cardAge(NOW - ms, NOW)
-    expect(age(30_000)).toBe('now')
-    expect(age(6 * MIN)).toBe('6 min')
-    expect(age(3 * HOUR)).toBe('3 h')
-    expect(age(DAY)).toBe('yesterday')
-    expect(age(2 * DAY)).toBe('2 days')
-    expect(age(8 * DAY)).toBe('last week')
-    expect(age(21 * DAY)).toBe('3 weeks')
-    expect(age(90 * DAY)).not.toMatch(/ago|week|day/)
-  })
-
-  test('a few hours past midnight are still hours, and not yesterday', () => {
-    const justPast = new Date(2026, 11, 6, 1, 30).getTime()
-    expect(cardAge(justPast - 3 * HOUR, justPast)).toBe('3 h')
   })
 })
 

@@ -1,7 +1,7 @@
 // Finding a page by its name, from anywhere on the site, with the keyboard.
 import { NOUN } from '@it/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ago, navigate, useNow } from './lib'
+import { ageSaid, navigate, useNow } from './lib'
 import { useDialogKeys } from './overlay'
 import { agentName, type Card } from './pages'
 
@@ -93,7 +93,7 @@ export function Finder({ pages, onClose }: { pages: Card[]; onClose: () => void 
               onClick={() => open(p)}
             >
               <div className="finder-result-title">{p.title}</div>
-              <div className="finder-result-sub">{[agentName(p.agent), ago(p.updatedAt, now)].filter(Boolean).join(' · ')}</div>
+              <div className="finder-result-sub">{[agentName(p.agent), ageSaid(p.updatedAt, now)].filter(Boolean).join(' · ')}</div>
             </div>
           ))}
         </div>

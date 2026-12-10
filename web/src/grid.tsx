@@ -15,7 +15,6 @@ import { Glyph } from './glyphs'
 import {
   arranged,
   type Box,
-  cardAge,
   cardOfWorkspace,
   cardsOf,
   FILTERS,
@@ -34,7 +33,7 @@ import {
   stepFrom,
   type WorkspaceCardRow,
 } from './grid-data'
-import { api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
+import { ageSaid, api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow } from './menu'
 import { say } from './notifications'
 import { DeletionStatus } from './pages'
@@ -508,7 +507,7 @@ function Card({
           <span className="gr-who">
             <AppMark harness={c.harness} via={c.via} size={14} />
             <span className="gr-who-t">
-              {[c.machine, c.via === 't3' ? 'T3' : null, c.state === 'working' ? 'now' : cardAge(c.at, now)].filter(Boolean).join(' · ')}
+              {[c.machine, c.via === 't3' ? 'T3' : null, c.state === 'working' ? 'now' : ageSaid(c.at, now)].filter(Boolean).join(' · ')}
             </span>
             {c.pinned && (
               <span className="gr-pinned" role="img" aria-label="Pinned">

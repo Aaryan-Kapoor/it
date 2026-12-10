@@ -13,14 +13,13 @@ import { type Call, CallCard, SeenCall } from './call'
 import { OthersNeed } from './calls'
 import { FIND_KEY } from './frame'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
-import { api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
+import { ageSaid, api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
 import { Bell, say } from './notifications'
 import { Preview } from './preview'
 import { MediaAllowed, MediaBar } from './recording'
 import { planFor, previewChoice, type Slots, slots } from './slots'
 import {
   type Allowed,
-  agoSaid,
   clockOf,
   deliverySaid,
   foldedSteps,
@@ -507,7 +506,7 @@ function StateStrip(p: SeatProps & { app: string }) {
       <div className="ws-p-state">
         <span className="ws-sdot" data-s="needs" />
         <span className="ws-p-state-t">{line.kind === 'call' ? 'Needs you' : 'Waiting for you on the page'}</span>
-        <span className="ws-clock">{agoSaid(since, p.now).replace(' ago', '')}</span>
+        <span className="ws-clock">{ageSaid(since, p.now)}</span>
         {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
         {p.working && p.allowed.stop && (
           <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title="Stop (⌘.)">
@@ -530,7 +529,7 @@ function StateStrip(p: SeatProps & { app: string }) {
     <div className="ws-p-state">
       <span className="ws-sdot" data-s={p.tone} />
       <span className="ws-p-state-t">{line.kind === 'stopped' ? 'Stopped' : `${p.app} has finished its turn`}</span>
-      {p.w.said && <span className="ws-clock">{agoSaid(p.w.said.at, p.now)}</span>}
+      {p.w.said && <span className="ws-clock">{ageSaid(p.w.said.at, p.now)}</span>}
     </div>
   )
 }
