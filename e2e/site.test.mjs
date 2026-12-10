@@ -128,17 +128,18 @@ describe('what a run foresees of its browsers', () => {
 
   describe('words a script of the site writes', () => {
     const SITE = 'http://localhost:20000/assets/index.js'
-    const timedOut = 'Error: [CONVEX Q(notifications:list)] [Request ID: 0f603d262c1f6614] Server Error Called by client'
-    /** The words as a script wrote them, and the excuse a run makes for them while the backend is busy. */
-    const written = (words, more = {}) => ({ ...says(words, { of: SITE, ...more }), own: false })
-    const busy = (times) => ({
-      says: /^Error: \[CONVEX Q\(notifications:list\)\] \[Request ID: [0-9a-f]+\] Server Error\b/,
-      of: site.under('http://localhost:20000/assets/'),
-      byScript: true,
-      times,
-      may: true,
-      because: 'the backend was busy',
-    })
+    const ID = '0f603d262c1f6614'
+    const timedOut = `Error: [CONVEX Q(notifications:list)] [Request ID: ${ID}] Server Error Called by client`
+    /** What the backend's own record says of the run of that query under that request id. */
+    const ranOutOfTime = { ran: 'notifications:list', requestId: ID, error: 'Function execution timed out (maximum duration: 1s)' }
+    /** A tab of the browser, by which it is told apart from its other tabs. */
+    const TAB = { tab: 1 }
+    /** The words as a script in that tab wrote them, and the excuse a run makes for them while the backend is busy. */
+    const written = (words, more = {}) => ({ ...says(words, { of: SITE, ...more }), own: false, tab: TAB, ...more })
+    const busy = (times, failed = [ranOutOfTime]) =>
+      site.notificationsRanOutOfTime('http://localhost:20000', { times, because: 'the backend was busy', failed })
+    /** Every tab that said what was foreseen is seen back at once, and at the first look. */
+    const back = (over) => over.backAgain(async () => true, { every: 1, steady: 0 })
     // The clock stands still here, so that a moment is before or after another by what the
     // test gives it alone, and never by how long the machine took between two statements
     beforeEach(() => {
@@ -148,18 +149,19 @@ describe('what a run foresees of its browsers', () => {
       vi.useRealTimers()
     })
 
-    test('are excused where they are foreseen as a script’s, no oftener than was foreseen, and how often is told', () => {
+    test('are excused where they are foreseen as a script’s, the backend ran out of time on that very call, and the tab came back, no oftener than was foreseen, and how often is told', async () => {
       const { during, heldToAccount } = site.expectations()
       const one = browser()
       const over = during(one, [busy(2)])
       one.problems.push(written(timedOut), written(timedOut), written(timedOut))
+      expect(await back(over)).toBe(0)
       over()
       expect(heldToAccount([one]).own).toEqual([`browser 1 had a script write or throw: ${timedOut} (asked of ${SITE})`])
       expect(over.times()).toEqual([{ because: 'the backend was busy', said: 2 }])
     })
 
-    // Each of these is said while most of what was foreseen is still unsaid, so that it is
-    // not for want of allowance that it is an error of the browser's own
+    // Each of these is said while most of what was foreseen is still unsaid, and in a tab that
+    // came back, so that it is not for want of allowance or of coming back that it is an error of the browser's own
     test.each([
       ['the browser saying the same words by itself', () => says(timedOut, { of: SITE }), 'said'],
       ['other words of a script’s', () => written(timedOut.replace('notifications:list', 'pages:list')), 'had a script write or throw'],
@@ -167,24 +169,93 @@ describe('what a run foresees of its browsers', () => {
       ['the same words before they were foreseen', () => written(timedOut, { at: Date.now() - 60_000 }), 'had a script write or throw'],
       ['the same words a millisecond after they stopped being foreseen', () => written(timedOut, { at: Date.now() + 3001 }), 'had a script write or throw'],
       ['the same words in another browser', () => written(timedOut), 'had a script write or throw', 2],
-    ])('do not excuse %s', (_what, problem, how, inBrowser = 1) => {
+    ])('do not excuse %s', async (_what, problem, how, inBrowser = 1) => {
       const { during, heldToAccount } = site.expectations()
       const [one, two] = [browser(), browser()]
       const over = during(one, [busy(5)])
       one.problems.push(written(timedOut))
       const other = problem()
       ;[one, two][inBrowser - 1].problems.push(other)
+      await back(over)
       over()
       expect(heldToAccount([one, two]).own).toEqual([`browser ${inBrowser} ${how}: ${other.says} (asked of ${other.of})`])
       expect(over.times()).toEqual([{ because: 'the backend was busy', said: 1 }])
     })
 
-    test('are excused still at the last millisecond the stretch is foreseen for', () => {
+    // The client's words say only that the server failed. What makes it the chance this excuse
+    // is for is the backend's own record that it ran out of time on that very call
+    test.each([
+      ['the backend’s record holds nothing', []],
+      ['the backend failed another call for want of time', [{ ...ranOutOfTime, requestId: 'aaaaaaaaaaaaaaaa' }]],
+      ['the backend failed that call for another reason', [{ ...ranOutOfTime, error: 'Uncaught Error: something broke' }]],
+      ['the backend ran out of time on another function under that id', [{ ...ranOutOfTime, ran: 'pages:list' }]],
+    ])('are not excused where %s', async (_what, failed) => {
+      const { during, heldToAccount } = site.expectations()
+      const one = browser()
+      const over = during(one, [busy(5, failed)])
+      one.problems.push(written(timedOut))
+      await back(over)
+      over()
+      expect(heldToAccount([one]).own).toEqual([`browser 1 had a script write or throw: ${timedOut} (asked of ${SITE})`])
+      expect(over.times()).toEqual([{ because: 'the backend was busy', said: 0 }])
+    })
+
+    test('are not excused where they name no request, whatever the backend ran out of time on', async () => {
+      const { during, heldToAccount } = site.expectations()
+      const one = browser()
+      const over = during(one, [busy(5)])
+      const unnamed = timedOut.replace(` [Request ID: ${ID}]`, '')
+      one.problems.push(written(`${unnamed} ${ID}`))
+      await back(over)
+      over()
+      expect(heldToAccount([one]).own).toHaveLength(1)
+    })
+
+    test('are not excused in a tab that is not seen to come back from them, and the run is told how many tabs did not', async () => {
+      const { during, heldToAccount } = site.expectations()
+      const one = browser()
+      const over = during(one, [busy(5)])
+      one.problems.push(written(timedOut))
+      expect(await over.backAgain(async () => false, { ms: 20, every: 1, steady: 0 })).toBe(1)
+      over()
+      expect(heldToAccount([one]).own).toEqual([
+        `browser 1 had a script write or throw: ${timedOut} (asked of ${SITE}), and the tab was not seen to come back from it`,
+      ])
+    })
+
+    test('are not excused in a tab that was never looked at, or that says them again after it was seen back', async () => {
+      const { during, heldToAccount } = site.expectations()
+      const one = browser()
+      const over = during(one, [busy(5)])
+      one.problems.push(written(timedOut))
+      await back(over)
+      one.problems.push(written(timedOut, { at: Date.now() + 1 }), written(timedOut, { tab: { tab: 2 } }))
+      over()
+      expect(heldToAccount([one]).own).toEqual([
+        `browser 1 had a script write or throw: ${timedOut} (asked of ${SITE}), and the tab was not seen to come back from it, 2 times`,
+      ])
+      expect(over.times()).toEqual([{ because: 'the backend was busy', said: 1 }])
+    })
+
+    test('a tab is seen back only where it looks so twice, the second time after a while', async () => {
+      const { during } = site.expectations()
+      const one = browser()
+      const over = during(one, [busy(5)])
+      one.problems.push(written(timedOut))
+      // Back at one look and gone at the next, as a tab is between the error and the screen that says so
+      const looks = [true, false, false, false]
+      expect(await over.backAgain(async () => looks.shift() ?? false, { ms: 20, every: 1, steady: 1 })).toBe(1)
+    })
+
+    test('are excused still at the last millisecond the stretch is foreseen for', async () => {
       const { during, heldToAccount } = site.expectations()
       const one = browser()
       const over = during(one, [busy(5)])
       one.problems.push(written(timedOut, { at: Date.now() + 3000 }))
       over()
+      // The tab is looked at once the stretch is over, a moment late as a browser may speak, which the clock standing still gives here
+      vi.setSystemTime(Date.now() + 3000)
+      await back(over)
       expect(heldToAccount([one]).own).toEqual([])
       expect(over.times()).toEqual([{ because: 'the backend was busy', said: 1 }])
     })

@@ -115,7 +115,8 @@ export function consoleLine({ type, text, own }) {
  * could not be made and of what its own rules forbid, or a script of the site's or a page's,
  * by writing an error or throwing one. Of a request the browser says which address was asked,
  * and that is kept without what follows a question mark (`of`), with the showing it is in, by
- * an id that is no secret (`showing`), where it is in one.
+ * an id that is no secret (`showing`), where it is in one. And it is kept with the tab it was
+ * said in (`tab`), where the browser says which.
  */
 export async function launch({ kind = BROWSER, context: contextOptions = {} } = {}) {
   if (!BROWSERS[kind]) throw new Error(`no such browser: ${kind}. One of ${Object.keys(BROWSERS).join(', ')}`)
@@ -198,7 +199,7 @@ export async function launch({ kind = BROWSER, context: contextOptions = {} } = 
   context.on('weberror', (e) => {
     const line = consoleLine({ type: 'pageerror', text: e.error().message, own: false })
     leaked.push(...line.leaked)
-    problems.push({ at: Date.now(), says: line.kept, own: false, of: '', showing: undefined })
+    problems.push({ at: Date.now(), says: line.kept, own: false, of: '', showing: undefined, tab: e.page() ?? undefined })
   })
   context.on('console', (m) => {
     const line = consoleLine({ type: m.type(), text: m.text(), own: m.args().length === 0 })
@@ -212,7 +213,14 @@ export async function launch({ kind = BROWSER, context: contextOptions = {} } = 
       const at = new URL(m.location().url)
       of = `${at.origin}${withoutShowings(at.pathname).slice(0, 80)}`
     } catch {}
-    problems.push({ at: Date.now(), says: line.kept.slice(`${m.type()}: `.length, 300), own: m.args().length === 0, of, showing: showingOf(m.location().url) })
+    problems.push({
+      at: Date.now(),
+      says: line.kept.slice(`${m.type()}: `.length, 300),
+      own: m.args().length === 0,
+      of,
+      showing: showingOf(m.location().url),
+      tab: m.page() ?? undefined,
+    })
   })
   const page = await context.newPage()
   return { browser, context, page, problems, said, leaked, unanswered, exchanges }
@@ -393,6 +401,34 @@ export const showingOf = (url) => {
   return path ? createHash('sha256').update(path).digest('hex').slice(0, 8) : undefined
 }
 
+/** The id of the request that the words of a call to the backend that failed name, where they name one. */
+export const requestIdIn = (words) => /\[Request ID: ([0-9a-f]+)\]/.exec(String(words))?.[1]
+
+/**
+ * What a site may say where the backend ran out of the second it gives a function, on the query
+ * of the site's notifications. The words are written by a script of the site's, so they are
+ * foreseen as a script's. They say only that the server failed, and name the request: each
+ * time, the backend's own record has to show that it ran out of time on that very request.
+ * `failed` is what the run has read of that record, each run of a function that failed with
+ * its name (`ran`), its request's id (`requestId`) and what it failed with (`error`); where the
+ * run could not read the record, it holds nothing, and nothing is excused. And the site says
+ * that something went wrong and puts itself right, so the tab it was said in has to be seen
+ * to have come back afterwards.
+ */
+export const notificationsRanOutOfTime = (site, { times, because, failed }) => ({
+  says: /^Error: \[CONVEX Q\(notifications:list\)\] \[Request ID: [0-9a-f]+\] Server Error\b/,
+  of: under(`${site}/assets/`),
+  byScript: true,
+  proven: (problem) => {
+    const id = requestIdIn(problem.says)
+    return Boolean(id) && failed.some((run) => run.ran === 'notifications:list' && run.requestId === id && /^Function execution timed out\b/.test(run.error))
+  },
+  comesBack: true,
+  times,
+  may: true,
+  because,
+})
+
 /**
  * What one run foresees of its browsers, and the holding of what they reported against it.
  * `linger` is how long a thing stays foreseen after what provokes it is over, since a browser
@@ -413,10 +449,32 @@ export function expectations({ linger = 3000 } = {}) {
    * for whoever reads that it was never said. `byScript` marks words that a script of the site
    * writes rather than the browser by itself: nothing else a script writes or throws is ever
    * foreseen, so each such excuse is named for what it is and held to its own words.
+   *
+   * `proven` is for words that do not by themselves say what happened: given what was said, it
+   * answers whether something outside the browser shows that it is what was foreseen, and what
+   * it does not show is not excused. `comesBack` marks what a tab says only on its way to
+   * putting itself right: each time it is said, the tab it was said in has to be seen to have
+   * come back from it afterwards (`backAgain`), or it is not excused either.
    */
-  function foresee(who, { says, of, showing, times = 1, may = false, byScript = false, because }) {
+  function foresee(who, { says, of, showing, times = 1, may = false, byScript = false, proven, comesBack = false, because }) {
     if (!who?.problems) throw new Error('what is foreseen is foreseen of one browser, and none was named')
-    const one = { who, says, of, showing, times, may, byScript, because, from: Date.now(), until: Number.POSITIVE_INFINITY, said: 0 }
+    const one = {
+      who,
+      says,
+      of,
+      showing,
+      times,
+      may,
+      byScript,
+      proven,
+      comesBack,
+      because,
+      from: Date.now(),
+      until: Number.POSITIVE_INFINITY,
+      said: 0,
+      // When each tab that said it was last seen to have come back from it
+      back: new Map(),
+    }
     foreseen.push(one)
     const over = () => {
       one.until = Math.min(one.until, Date.now() + linger)
@@ -426,11 +484,18 @@ export function expectations({ linger = 3000 } = {}) {
     over.sure = !may
     // How often it was said within what was foreseen, as the last holding to account found
     over.times = () => one.said
+    over.foreseen = one
     return over
   }
-  /** Whether what a browser said is what was foreseen of it: by the same speaker, in those words, about that address and that showing. */
+  /** Whether what a browser said is what was foreseen of it: by the same speaker, in those words, about that address and that showing, and shown to be so where that is asked. */
   const fits = (f, problem) =>
-    f.byScript === !problem.own && f.says.test(problem.says) && (!f.of || f.of.test(problem.of)) && (f.showing === undefined || f.showing === problem.showing)
+    f.byScript === !problem.own &&
+    f.says.test(problem.says) &&
+    (!f.of || f.of.test(problem.of)) &&
+    (f.showing === undefined || f.showing === problem.showing) &&
+    (!f.proven || f.proven(problem) === true)
+  /** Whether the tab that said a thing was seen to have come back from it afterwards, where that is asked of what was foreseen. */
+  const cameBack = (f, problem) => !f.comesBack || (problem.tab !== undefined && (f.back.get(problem.tab) ?? Number.NEGATIVE_INFINITY) >= problem.at)
   /**
    * Foresees each of several things of a browser for what is done in the statements that
    * follow, and gives the way to say that the doing is over. What is given has a way of its
@@ -439,6 +504,13 @@ export function expectations({ linger = 3000 } = {}) {
    * of the doing looks once it has spoken. It waits ten seconds at most, and says whether the
    * browser has spoken. Another, `times`, gives each thing foreseen by what was to provoke it
    * with how often it was said, once the browsers have been held to account.
+   *
+   * And `backAgain(isBack)` looks at each tab that has said something foreseen here that a tab
+   * comes back from, until `isBack` answers that it has, twice and `steady` milliseconds
+   * apart, and notes when: that is the moment the tab is held to. Where the doing is over it
+   * waits first until what was foreseen is no more, so that whatever a tab says a moment late is
+   * looked at too. It looks for `ms` at most, and gives how many tabs were not seen back. A tab
+   * that says such a thing after it was seen back, or was never looked at, is not excused.
    */
   function during(who, reports) {
     const over = reports.map((report) => foresee(who, report))
@@ -446,6 +518,33 @@ export function expectations({ linger = 3000 } = {}) {
       for (const one of over) one()
     }
     done.times = () => reports.map((report, n) => ({ because: report.because, said: over[n].times() }))
+    done.backAgain = async (isBack, { ms = 90_000, every = 500, steady = 1000 } = {}) => {
+      const pause = (wait) => new Promise((resolve) => setTimeout(resolve, Math.max(0, wait)))
+      const ending = Math.max(...over.map((one) => one.foreseen.until))
+      if (Number.isFinite(ending)) await pause(ending - Date.now() + 50)
+      const tabs = new Set()
+      for (const problem of who.problems)
+        for (const { foreseen: f } of over)
+          if (f.comesBack && problem.tab !== undefined && problem.at >= f.from && problem.at <= f.until && fits(f, problem)) tabs.add(problem.tab)
+      const looked = await Promise.all(
+        [...tabs].map(async (tab) => {
+          // Looks are counted rather than timed, so that a clock held still in a test cannot hold this for ever
+          for (let look = 0; look * every <= ms; look++) {
+            if ((await isBack(tab).catch(() => false)) === true) {
+              await pause(steady)
+              if ((await isBack(tab).catch(() => false)) === true) {
+                const at = Date.now()
+                for (const { foreseen: f } of over) if (f.comesBack) f.back.set(tab, at)
+                return true
+              }
+            }
+            await pause(every)
+          }
+          return false
+        }),
+      )
+      return looked.filter((seen) => !seen).length
+    }
     done.said = async (ms = 10_000) => {
       for (const end = Date.now() + ms; ; await new Promise((resolve) => setTimeout(resolve, 25))) {
         if (over.every((one) => !one.sure || one.said())) return true
@@ -469,7 +568,8 @@ export function expectations({ linger = 3000 } = {}) {
    * foreseen. Gives every error that is a browser's own (`own`), each as a sentence, once,
    * with how often it was said: what a browser said by itself that nothing foresaw or that was
    * said more often than foreseen, and everything a script wrote or threw that was not foreseen
-   * in its words as a script's. And gives what was foreseen for sure and never said (`neverSaid`), each by what
+   * in its words as a script's, with what was foreseen to be shown or come back from that was
+   * not. And gives what was foreseen for sure and never said (`neverSaid`), each by what
    * was to provoke it.
    */
   function heldToAccount(browsers) {
@@ -481,12 +581,13 @@ export function expectations({ linger = 3000 } = {}) {
         // Where more than one thing foreseen fits, the browser is taken to speak of the one
         // that was foreseen last and has not been said yet: what was provoked latest is what
         // it is speaking of, and nothing goes unsaid because another took its words
-        const meant = foreseen.filter((f) => f.who === b && problem.at >= f.from && problem.at <= f.until && fits(f, problem) && f.said < most(f))
+        const fitting = foreseen.filter((f) => f.who === b && problem.at >= f.from && problem.at <= f.until && fits(f, problem) && f.said < most(f))
+        const meant = fitting.filter((f) => cameBack(f, problem))
         const expected = meant.findLast((f) => f.said === 0) ?? meant.at(-1)
         if (expected) expected.said += 1
         else
           own.push(
-            `browser ${i + 1} ${problem.own ? 'said' : 'had a script write or throw'}: ${problem.says.replace(/\s+/g, ' ').slice(0, 180)}${problem.of ? ` (asked of ${problem.of})` : ''}`,
+            `browser ${i + 1} ${problem.own ? 'said' : 'had a script write or throw'}: ${problem.says.replace(/\s+/g, ' ').slice(0, 180)}${problem.of ? ` (asked of ${problem.of})` : ''}${fitting.length ? ', and the tab was not seen to come back from it' : ''}`,
           )
       }
     })

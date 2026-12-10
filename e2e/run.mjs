@@ -82,6 +82,7 @@ import {
   namingsHeld,
   noConnectionTo,
   notAsked,
+  notificationsRanOutOfTime,
   notLetRead,
   notMade,
   open,
@@ -331,19 +332,17 @@ const closedUnder = (site, itsPages, because) => [
 ]
 
 /**
- * What a site may say where the backend ran out of the second it gives a function on the query
- * of the site's notifications. The words are written by a script of the site's, so they are
- * foreseen as a script's. The site says that something went wrong and loads itself again,
- * which it does once in ten minutes.
+ * Whether a tab shows the site again: loaded, with something drawn, and no screen that says
+ * that something went wrong, the site's whole or a view's. That is what a tab whose query of its
+ * notifications the backend ran out of time on has to come back to by itself.
  */
-const notificationsRanOutOfTime = (site, times, because) => ({
-  says: /^Error: \[CONVEX Q\(notifications:list\)\] \[Request ID: [0-9a-f]+\] Server Error\b/,
-  of: under(`${site}/assets/`),
-  byScript: true,
-  times,
-  may: true,
-  because,
-})
+const siteBack = (tab) =>
+  tab
+    .evaluate(
+      () =>
+        document.readyState === 'complete' && (document.getElementById('root')?.childElementCount ?? 0) > 0 && !document.querySelector('main[role="alert"]'),
+    )
+    .catch(() => false)
 
 // How much the stack's log held when this run began. The stack may have served runs before
 // this one, and what one of those left in it is not to stand in for what this one must have caused.
@@ -388,6 +387,12 @@ const backendLog = path.join(KEPT, 'backend.log')
 const backendSaid = []
 /** Every function the backend has run since the run began, by its name, with when: its own record says each, a question that only read something among them. */
 const backendRan = []
+/**
+ * Every function the backend ran that failed, by its name, the id of the request it ran for and
+ * what it failed with, as its own record says. That is what shows that a query the site wrote
+ * of as a failure was one the backend ran out of time on, and not something else.
+ */
+const backendFailed = []
 let backendFrom = Date.now()
 let backendKept = true
 let readingBackend = false
@@ -405,7 +410,10 @@ async function readBackend() {
     for (const e of entries ?? []) {
       if (typeof e.timestamp === 'number') backendRan.push({ ran: String(e.identifier ?? e.udfPath ?? ''), at: e.timestamp * 1000 })
       for (const line of e.logLines ?? []) text += `${e.identifier ?? e.udfPath ?? ''}: ${typeof line === 'string' ? line : JSON.stringify(line)}\n`
-      if (e.error) text += `${e.identifier ?? e.udfPath ?? ''}: failed: ${String(e.error).replace(/\n/g, ' ')}\n`
+      if (e.error) {
+        text += `${e.identifier ?? e.udfPath ?? ''}: failed: ${String(e.error).replace(/\n/g, ' ')}\n`
+        backendFailed.push({ ran: String(e.identifier ?? e.udfPath ?? ''), requestId: String(e.requestId ?? ''), error: String(e.error) })
+      }
     }
     if (text) {
       try {
@@ -2003,12 +2011,14 @@ try {
   // door says 502 or the backend 500 for a token, and the backend's limit of a second on a
   // function fails a tab's query of its notifications. The site asks again for a token by
   // itself, and a tab whose query failed loads itself again, so these are excused here, in
-  // these tabs. The failed query is excused in one more place, where a machine asks too fast.
+  // these tabs: the failed query only where the backend's own record has it running out of
+  // time on that request, and only in a tab that is seen to come back from it. The failed query
+  // is excused in one more place, where a machine asks too fast.
   const toldToWait = during(one, [
     { says: refusedWith(429), of: exactly(`${APP}/session/token`), times: () => tokensAsked, may: true, because: 'forty tabs asked for tokens in batches' },
     { says: refusedWith(502), of: exactly(`${APP}/session/token`), times: () => tokensAsked, may: true, because: 'the door found the backend busy' },
     { says: refusedWith(500), of: exactly(`${APP}/session/token`), times: () => tokensAsked, may: true, because: 'the backend was too busy to make a token' },
-    notificationsRanOutOfTime(APP, () => tokensAsked, 'the backend ran out of time on the notifications'),
+    notificationsRanOutOfTime(APP, { times: () => tokensAsked, because: 'the backend ran out of time on the notifications', failed: backendFailed }),
   ])
   for (let batch = 0; batch < 4; batch++) {
     const more = await Promise.all(Array.from({ length: 10 }, () => one.context.newPage()))
@@ -2043,6 +2053,10 @@ try {
       (await inShown(() => fetch('app.js').then((r) => r.status))) === 200,
     `${new Set(manyShown.filter(Boolean)).size} addresses; ${manyAlive.filter((status) => status === 200).length} answering`,
   )
+  // Before any of them is closed, each tab whose notifications the backend ran out of time on
+  // has to have come back by itself, as the site says it will
+  const manyNotBack = await toldToWait.backAgain(siteBack)
+  check('every tab whose notifications ran out of time while forty were opened came back by itself', manyNotBack === 0, `${manyNotBack} did not`)
   await Promise.all(many.map((tab) => tab.close()))
   toldToWait()
   one.context.off('request', tokenAsked)
@@ -6191,12 +6205,18 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // backend is busy with the rest of what the machine asked. On a slow runner it can run out of
   // its second on one of those queries, as it can refuse the machine itself as unavailable. So
   // that is excused in every browser that is open, while the machine asks and no oftener than
-  // it asked, as it is while forty tabs are opened.
+  // it asked, as it is while forty tabs are opened: each time where the backend's own record has
+  // it running out of time on that request, and in a tab that comes back from it by itself.
   const askedTooFast = opened
     .filter((b) => b.browser.isConnected())
-    .map((b) => during(b, [notificationsRanOutOfTime(APP, ASKED_AT_ONCE, 'the backend ran out of time on the notifications')]))
+    .map((b) =>
+      during(b, [notificationsRanOutOfTime(APP, { times: ASKED_AT_ONCE, because: 'the backend ran out of time on the notifications', failed: backendFailed })]),
+    )
   const flood = await Promise.all(Array.from({ length: ASKED_AT_ONCE }, () => refused(it(B, ['notify', `again and again ${PRIVATE_MARK}note`]))))
   for (const over of askedTooFast) over()
+  // Before any tab is taken elsewhere, which would start it afresh, each that said so has come back
+  const floodNotBack = (await Promise.all(askedTooFast.map((over) => over.backAgain(siteBack)))).reduce((all, n) => all + n, 0)
+  check('every tab whose notifications ran out of time while a machine asked too fast came back by itself', floodNotBack === 0, `${floodNotBack} did not`)
   check(
     'a machine that asks too fast is told to slow down, by name, and what it asked within the limit is done',
     flood.includes('rate_limited') && flood.includes('ok') && flood.every((x) => x === 'ok' || x === 'rate_limited' || x === 'unavailable'),
@@ -7627,6 +7647,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   )
   console.log(
     `  note  excused while a machine asked too fast: ${askedTooFast.reduce((all, over) => all + over.times()[0].said, 0)} times the backend ran out of time on the notifications`,
+  )
+  // Each of those was matched to a run the backend's own record says ran out of time on that very request
+  console.log(
+    `  note  the backend's own record has it running out of time on the notifications ${backendFailed.filter((run) => run.ran === 'notifications:list' && /^Function execution timed out\b/.test(run.error)).length} times in the whole run`,
   )
   check('no browser reported an error of its own', opened.length >= 4 && own.length === 0, own.join(' | '))
   // And nothing is foreseen that does not happen: an excuse for what no browser said is one the
