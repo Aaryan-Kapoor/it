@@ -7363,8 +7363,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       const [chooser] = await Promise.all([atHome.waitForEvent('filechooser', { timeout: 10_000 }), button.click()])
       await chooser.setFiles(file)
     }
-    /** Starts an agent from the pill at the foot of the pages as a person does, opens the card that comes up for it, and answers the workspace by its id. */
-    const startFromSite = async (prompt, file) => {
+    /**
+     * Starts an agent from the pill at the foot of the pages as a person does, opens the card that comes up for it, and answers the
+     * workspace by its id. With `opens` false the card is left closed, and the person stays on the pages.
+     */
+    const startFromSite = async (prompt, file, opens = true) => {
       await atHome.goto(`${APP}/`)
       const pill = atHome.locator('.pl-words')
       await awaited('the pages did not show the pill', () => pill.isVisible(), 20_000)
@@ -7405,6 +7408,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         200,
       )
       if (!came) return undefined
+      if (!opens) return /\/w\/(w[a-z0-9]+)$/.exec((await first.getAttribute('href').catch(() => null)) ?? '')?.[1]
       await atHome.keyboard.press('Enter')
       await until(() => /\/w\/w[a-z0-9]+$/.test(atHome.url()), 20_000, 200)
       return /\/w\/(w[a-z0-9]+)$/.exec(atHome.url())?.[1]
@@ -7562,6 +7566,92 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       'and so is one whose agent called for the person and works on while the call is open',
       askingRun.working && askingRun.offered && askingRun.stopped,
       JSON.stringify(askingRun),
+    )
+    // The call of an agent whose page the person did not open: the pill counts it, at its end, and the
+    // count opens the window that shows the call's small page, where the person answers it
+    const pillKey = await startFromSite(marked('Plan a week in Lisbon'), undefined, false)
+    const pillTitle = pillKey ? (await workspaceOf(pillKey))?.title : undefined
+    const count = atHome.locator('.pl-need')
+    const calledFor = async () =>
+      pillKey ? (await ask('query', 'attention:open', {}, await ownerToken())).value?.find((c) => c.workspace === pillKey) : undefined
+    const called = pillKey ? await until(calledFor, 60_000, 500) : undefined
+    const counted = called ? await until(async () => /^\d+ needs? you$/.test(await count.innerText().catch(() => '')), 20_000, 250) : undefined
+    const stayedOnPages = new URL(atHome.url()).pathname === '/'
+    if (counted) await count.click()
+    const callWindow = atHome.locator('.cw')
+    // Its call is found among the ones that are open, with the arrow that goes to the next
+    const inWindow = counted
+      ? await until(
+          async () => {
+            if (
+              (await callWindow
+                .locator('.cw-name')
+                .innerText()
+                .catch(() => '')) === pillTitle
+            )
+              return true
+            await atHome.keyboard.press('ArrowRight')
+            return false
+          },
+          20_000,
+          500,
+        )
+      : undefined
+    const inMay = atHome.frameLocator('.cw-page[data-in] iframe').getByRole('button', { name: 'In May' })
+    const offeredInPill = inWindow ? await until(() => inMay.isVisible(), 30_000, 250) : undefined
+    // Nothing behind the window is dimmed, and a call that has only just come takes no press: the press is made once it does
+    const dimmed = await atHome.locator('.pl-veil').count()
+    if (offeredInPill) await until(async () => (await callWindow.getAttribute('data-fresh')) === null, 5000, 100)
+    if (offeredInPill) await inMay.click()
+    const saidSent = offeredInPill
+      ? await until(
+          async () =>
+            (await callWindow
+              .locator('.cw-sent')
+              .innerText()
+              .catch(() => '')) === 'Sent',
+          5000,
+          50,
+        )
+      : undefined
+    const pillReopened = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${pillKey}.txt`)
+    const answeredInPill = offeredInPill
+      ? await until(
+          () =>
+            existsSync(pillReopened) &&
+            readFileSync(pillReopened, 'utf8').includes(
+              'The small page of your call in It, in the workspace this conversation is, sent this just after someone used it: may {"label":"In May"}',
+            ),
+          60_000,
+          500,
+        )
+      : undefined
+    // The window then shows the next call, or closes into the pill, and the call is counted no more
+    const wentOn = offeredInPill
+      ? await until(
+          async () =>
+            (await callWindow.count()) === 0 ||
+            (await callWindow
+              .locator('.cw-name')
+              .innerText()
+              .catch(() => pillTitle)) !== pillTitle,
+          10_000,
+          200,
+        )
+      : undefined
+    check(
+      'the call of an agent started from the pill is counted at the pill’s end while the person stays on the pages, the count opens the window with its small page as written and nothing behind it dimmed, and the button pressed there reaches the agent as the call’s answer, with Sent said and the call counted no more',
+      Boolean(called) &&
+        Boolean(counted) &&
+        stayedOnPages &&
+        Boolean(inWindow) &&
+        Boolean(offeredInPill) &&
+        dimmed === 0 &&
+        Boolean(saidSent) &&
+        Boolean(answeredInPill) &&
+        Boolean(wentOn) &&
+        (await calledFor()) === undefined,
+      `${JSON.stringify({ called: Boolean(called), counted: Boolean(counted), stayedOnPages, inWindow: Boolean(inWindow), offered: Boolean(offeredInPill), dimmed, saidSent: Boolean(saidSent), answered: Boolean(answeredInPill), wentOn: Boolean(wentOn) })} ${atHome.url().replace(/#.*/, '')}`,
     )
     await stopped(connectorW)
     await it(W, ['logout']).catch(() => {})
