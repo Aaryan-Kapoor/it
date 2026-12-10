@@ -11,6 +11,16 @@ This is the one to check first, and it takes a minute. What you did is kept mean
 3. **Run `it status` on the computer the agent runs on.** It says whether It is running there and whether that agent app is connected, and what to do where either is not so.
 4. **Ask the agent to take it.** Say "check It for what I did" in its conversation. The agent reads what is waiting for it with `it actions`, and that works in every agent app, connected or not.
 
+## Asking your agent to find out why
+
+When something does not work and the reason is not plain, your own agent can look into it with you. Say to it: “Run `it triage` and follow what it prints.” `it triage` prints a guide for the agent with the facts of this installation filled in: the version of It and how it was installed, the system and chip, whether It is set up on this machine or the machine joined an It on another computer, whether the background service is registered and running, whether It and its backend program answer, the network setting, each agent app and how its add-on stands, and the code of a start that failed and how many times it failed. The guide says where to look, and names the files in It's folder that the agent must never read, because they hold your keys and your pages. Nothing from the log or from any file is copied into what it prints: the agent reads the log where it is.
+
+The agent finds out how things stand without changing anything, tells you what it found in plain words, and proposes a fix. Anything that changes your machine, such as starting the background service again, `it upgrade`, connecting an add-on again or changing a setting, it does only once you have said yes. Where It itself has to change, it first looks for an issue on It's repository that already says so. Otherwise it drafts one, with the path of your home folder, your names and anything that looks like a credential taken out, shows you the whole text, and files it only once you say yes: with `gh`, where that is signed in, or else as a link that opens the issue filled in, for you to file yourself. The agent files nothing without your yes, and `it triage` itself sends nothing anywhere.
+
+Run at a terminal, `it triage` says this in a few sentences, with the words to say to your agent. `it triage --print` prints the guide there as well, to paste into any agent, and `it triage --json` prints the facts alone. It works where It is not running and where it is not set up, since that is when it is needed.
+
+A command that ends with a problem It did not foresee, one whose code is `error`, names `it triage` after what it says, and so do `it status` and `it service logs` where a start of the background service failed.
+
 ## Where the log is
 
 The background service writes down what happens in `~/.it/logs/it.log`, which only your user can read, and `it service logs` prints the end of it. The file is kept to its newest few megabytes. A line there names what happened and carries ids, counts and fixed codes. It never carries what was on a page, a name you typed, or a file's path.
