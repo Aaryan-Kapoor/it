@@ -203,14 +203,16 @@ const UP_GRAIN_MS = 2_000
 /**
  * A moment by three of the machine's clocks: the one that only goes forward, the calendar's, and
  * the one that counts from when the machine started, its sleeps among it. The first tells how
- * long something lasted, which the calendar's cannot, since it is set back and forward. On Linux
- * it stands still while the machine sleeps, and the calendar's then shows the sleep only where
- * it was not set back by as much meanwhile. The third counts a sleep however the calendar is set,
- * and is the one that sees such a sleep: Linux reads it from the clock its kernel keeps for that
- * (`/proc/uptime` under Node, `sysinfo` under Bun), Windows from the count of milliseconds since it
- * started, sleeps included (`GetTickCount64`), and macOS as the calendar less the moment it
- * started, which it moves with the calendar whenever the calendar is set. Where it cannot be
- * read, it is not a number.
+ * long something lasted, which the calendar's cannot, since it is set back and forward. Under
+ * Node on Linux, and under Bun on macOS, it stands still while the machine sleeps, and the
+ * calendar's then shows the sleep only where it was not set back by as much meanwhile. The third
+ * counts a sleep however the calendar is set, and is the one that sees such a sleep: Linux reads
+ * it from the clock its kernel keeps for that (`/proc/uptime` under Node, `sysinfo` under Bun),
+ * Windows from the count of milliseconds since it started, sleeps included (`GetTickCount64`),
+ * and macOS as the calendar less the moment it started, which it moves with the calendar whenever
+ * the calendar is set. macOS reads those two one after the other, though, so a reading taken
+ * just as the calendar is set can be off by as much as the calendar was moved, and `agree` is
+ * what notices that. Where the third cannot be read, it is not a number.
  */
 export interface Moment {
   ran: number
@@ -228,17 +230,23 @@ const upNow = (): number => {
 }
 const moment = (): Moment => ({ ran: performance.now(), day: Date.now(), up: upNow() })
 /**
+ * Whether two moments, the second taken after the first, can both have been read as they were.
+ * The clock that only goes forward cannot read less at the second, and the clock that counts a
+ * sleep counts all the time that one counts and the sleeps besides, so what it says passed cannot
+ * fall short of what that one says by more than its grain of two seconds. Where the other reads
+ * the same at both, it cannot go back by more than two seconds. The calendar can be set
+ * to anything at any time, so no reading of it contradicts another. Where the clock that counts
+ * a sleep cannot be read at either moment, the two are never taken to agree.
+ */
+const agree = (from: Moment, to: Moment): boolean => to.ran >= from.ran && to.up - from.up >= to.ran - from.ran - UP_GRAIN_MS
+/**
  * How long passed between two moments at the most: the longest of what the three clocks say,
  * the one that counts a sleep given what its grain may have hidden, so that a sleep any of them
- * saw is counted. Without that clock at both moments, or where it went back, a sleep could be
- * hidden by a calendar set back as far, and no time at all is said to be short enough: no two
- * refusals are then one run, and a note is never given up.
+ * saw is counted. Where the two moments do not `agree`, one of them was misread, and a sleep
+ * could be hidden behind it, so no time at all is said to be short enough.
  */
-const passed = (from: Moment, to: Moment): number => {
-  const up = to.up - from.up
-  if (!(up >= -UP_GRAIN_MS)) return Number.POSITIVE_INFINITY
-  return Math.max(to.ran - from.ran, to.day - from.day, up + UP_GRAIN_MS)
-}
+const passed = (from: Moment, to: Moment): number =>
+  agree(from, to) ? Math.max(to.ran - from.ran, to.day - from.day, to.up - from.up + UP_GRAIN_MS) : Number.POSITIVE_INFINITY
 
 /** A run of refusals: when its first was heard, and when the asking that its latest answered began. */
 export interface Refusals {
@@ -250,13 +258,16 @@ type Knocked = 'taken' | 'refused' | 'unsure'
 
 /**
  * The run of refusals after one more answer, which was asked for at one moment and heard at
- * another. Anything but a refusal ends the run: a connection taken, one neither taken nor refused
- * in time, or any other error. A refusal goes on with the run only where it was heard no more
- * than `REFUSED_APART_MS` after the asking before it began, by whichever clock says longer
- * (`passed`), and begins a run of its own otherwise.
+ * another. The whole rule is this. Anything but a refusal ends the run: a connection taken, one
+ * neither taken nor refused in time, or any other error. So does a refusal whose own asking and
+ * hearing do not `agree`, since one of the two was misread, and it is not counted either: the
+ * asking is not kept to be compared with the next hearing, and the count begins again with the
+ * next refusal. Any other refusal goes on with the run where its hearing agrees with the asking
+ * before it began and was no more than `REFUSED_APART_MS` after it, by whichever clock says
+ * longer (`passed`), and otherwise begins a run of its own.
  */
 export function refusalsAfter(run: Refusals | undefined, how: Knocked, asked: Moment, heard: Moment): Refusals | undefined {
-  if (how !== 'refused') return undefined
+  if (how !== 'refused' || !agree(asked, heard)) return undefined
   return run && passed(run.asked, heard) <= REFUSED_APART_MS ? { since: run.since, asked } : { since: heard, asked }
 }
 
@@ -369,7 +380,9 @@ export function knock(
  * six seconds by the clock that only goes forward or the calendar's, or four by the one that
  * counts a sleep) begins the count again, whether this program was held up, the machine slept or
  * an asking came late. A shorter while of any of those does not, and counts toward the ten
- * seconds as if the address had been asked all the while. A server that takes a
+ * seconds as if the address had been asked all the while. Two readings of the clocks that cannot
+ * both be true (`agree`) begin the count again as well, since a sleep could hide behind the one
+ * that is wrong. A server that takes a
  * connection, or is too busy to take or refuse one in time, is running, however slowly it
  * answers, and so is one that has not been asked yet, or has refused for a shorter while: taken
  * for gone, a conversation one of its threads holds could be reopened beside the thread. A

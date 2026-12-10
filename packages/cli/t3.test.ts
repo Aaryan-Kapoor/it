@@ -192,8 +192,8 @@ describe('a note of its server that T3 Code left behind when it ended', () => {
     expect(refusedFor(refusedAt([at(0)], [at(6000, 6000, 4000)]))).toBe(6000)
     expect(refusedFor(refusedAt([at(0)], [at(6001, 6001, 4000)]))).toBe(0)
     expect(refusedFor(refusedAt([at(0)], [at(6000, 6001, 4000)]))).toBe(0)
-    expect(refusedFor(refusedAt([at(0)], [at(4000), at(6000, 6000, 4000)]))).toBe(4000)
-    expect(refusedFor(refusedAt([at(0)], [at(4000), at(6001, 6001, 4000)]))).toBeLessThan(0)
+    expect(refusedFor(refusedAt([at(0)], [at(4000, 4000, 2000), at(6000, 6000, 4000)]))).toBe(4000)
+    expect(refusedFor(refusedAt([at(0)], [at(4000, 4000, 2000), at(6001, 6001, 4000)]))).toBeLessThan(0)
     // By that clock four seconds are one run and a moment more are two, since it may say up to two seconds less than passed
     expect(refusedFor(refusedAt([at(0)], [at(4000)]))).toBe(4000)
     expect(refusedFor(refusedAt([at(0)], [at(4000, 4000, 4001)]))).toBe(0)
@@ -228,15 +228,52 @@ describe('a note of its server that T3 Code left behind when it ended', () => {
     expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(4000, 4000, 7000)]))).toBe(0)
   })
 
-  test('gives no note up where the clock that counts a sleep cannot be read, or goes back, since a sleep could then be hidden', () => {
+  test('gives no note up where the clock that counts a sleep cannot be read, or falls behind the clock that only goes forward, since a sleep could then be hidden', () => {
     const never = (...ups: number[]) => refusedAt(...ups.map((up, n): [ReturnType<typeof at>] => [at(n * 2000, n * 2000, up)]))
     // Not read at all, as where Node cannot and Bun says nought: every refusal is the first of a run, and ten seconds are never up
     expect(refusedFor(never(...Array.from({ length: 10 }, () => Number.NaN)))).toBe(0)
     // Read at some askings and not at the one after
     expect(refusedFor(never(0, 2000, 4000, Number.NaN, 8000, 10_000))).toBe(2000)
-    // Gone back by more than its grain can say
+    // Gone back, or forward by more than two seconds less than the clock that only goes forward, which is more than its grain can say
     expect(refusedFor(never(0, 2000, 4000, 1999))).toBe(0)
-    expect(refusedFor(never(0, 2000, 4000, 2000))).toBe(6000)
+    expect(refusedFor(never(0, 2000, 4000, 3999))).toBe(0)
+    expect(refusedFor(never(0, 2000, 4000, 4000))).toBe(6000)
+  })
+
+  test('begins the count again where two readings cannot both be true, as where one was taken while the calendar was set', () => {
+    // On macOS the clock that counts a sleep is the calendar less the moment the machine started, read one after the other, so a calendar set forward a minute between the two reads makes one reading a minute too high. Here that is the first asking's, and its refusal is heard with a reading that is right, a minute lower
+    const firstAsked = { ran: 0, day: 1_800_000_000_000, up: 160_000 }
+    const firstHeard = { ran: 1, day: 1_800_000_000_001, up: 100_001 }
+    // Then the machine sleeps a minute, which the clock that only goes forward does not count there, and the calendar is set back two minutes before the next asking. The refusals after it come two seconds apart
+    const after = (ran: number) => ({ ran, day: 1_800_000_000_000 + ran - 60_000, up: 100_000 + 60_000 + ran })
+    const sequence: [ReturnType<typeof at>, ReturnType<typeof at>][] = [[firstAsked, firstHeard]]
+    for (let ran = 2000; ran <= 12_000; ran += 2000) sequence.push([after(ran), after(ran + 1)])
+    // The first two refusals were heard a minute and two seconds apart, and no clock may hide that: the count begins with the second, and the note is still believed where it would have been given up
+    expect(refusedAt(...sequence.slice(0, 2))).toEqual({ since: after(2001), asked: after(2000) })
+    expect(refusedFor(refusedAt(...sequence.slice(0, 2)))).toBeLessThanOrEqual(0)
+    expect(refusedFor(refusedAt(...sequence))).toBe(10_000 - 1)
+    expect(refusedAt(...sequence)?.since).toEqual(after(2001))
+    // The refusal whose asking and hearing cannot both be true is not counted at all, and leaves no run behind it
+    expect(refusedAt([firstAsked, firstHeard])).toBeUndefined()
+    // The clock that only goes forward cannot read less after than before
+    const run = refusedAt([at(0)], [at(2000)], [at(4000)], [at(6000)], [at(8000)])
+    expect(refusalsAfter(run, 'refused', at(10_000), at(9999))).toBeUndefined()
+    // Nor can the clock that counts a sleep say less passed than that one does, by more than its grain: not where it goes back
+    expect(refusalsAfter(run, 'refused', at(10_000), at(10_000, 10_000, 7999))).toBeUndefined()
+    expect(refusedFor(refusalsAfter(run, 'refused', at(10_000), at(10_000, 10_000, 8000)))).toBe(10_000)
+    // and not where it goes forward by less
+    expect(refusalsAfter(run, 'refused', at(10_000), at(12_001, 12_001, 10_000))).toBeUndefined()
+    expect(refusedFor(refusalsAfter(run, 'refused', at(10_000), at(12_000, 12_000, 10_000)))).toBe(10_000)
+    // Between the asking before and this hearing the same holds, and there the count begins again with this refusal
+    expect(refusalsAfter(run, 'refused', at(10_000, 10_000, 5999), at(10_000, 10_000, 5999))).toEqual({
+      since: at(10_000, 10_000, 5999),
+      asked: at(10_000, 10_000, 5999),
+    })
+    // The calendar can be set to anything, so no reading of it contradicts another: set back an hour while a refusal was in coming, it ends nothing
+    expect(refusedFor(refusalsAfter(run, 'refused', at(10_000), at(10_000, 10_000 - 3_600_000)))).toBe(10_000)
+    // And the refusal after a contradiction is the first of a run, though it follows closely
+    const then = refusalsAfter(run, 'refused', at(10_000), at(9999))
+    expect(refusedFor(refusalsAfter(then, 'refused', at(12_000), at(12_000)))).toBe(0)
   })
 
   test('begins the count again after a connection that was taken, one neither taken nor refused in time, and any other error', () => {
