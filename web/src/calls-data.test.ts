@@ -155,10 +155,34 @@ describe('the small pages the window frames at once', () => {
     expect(framedOf([...queue, call('d', 4)], 'a', before)).toEqual(['a', 'b', 'c', 'd'])
   })
 
-  test('a call beyond the first is framed when it comes into view, and one that ended is framed no more', () => {
+  test('a call beyond the first is framed when it comes into view, in place of the one framed longest ago, and one that ended is framed no more', () => {
     const before = framedOf(many, 'c0', [])
-    expect(framedOf(many, 'c10', before)).toEqual([...before, 'c10'])
+    expect(framedOf(many, 'c10', before)).toEqual([...before.slice(1), 'c10'])
     expect(framedOf(many.slice(1), 'c1', before)).toEqual([...before.slice(1), 'c8'])
+  })
+
+  test('going through calls one after another frames no more than so many at any time, the one in view among them, and moves none of the rest', () => {
+    const queue = Array.from({ length: 200 }, (_, i) => call(`c${i}`, i))
+    let framed: string[] = []
+    for (const at of [...ids(queue), ...ids(queue).reverse()]) {
+      const next = framedOf(queue, at, framed)
+      expect(next.length).toBeLessThanOrEqual(FRAMED_AT_ONCE)
+      expect(next).toContain(at)
+      // Those kept are in the order they were framed in, so that none of their frames is moved and loaded again
+      const kept = next.filter((id) => framed.includes(id))
+      expect(kept).toEqual(framed.filter((id) => kept.includes(id)))
+      framed = next
+    }
+  })
+
+  test('the call that was just answered is kept in its frame while Sent is said, beside the one in view', () => {
+    const queue = Array.from({ length: 20 }, (_, i) => call(`c${i}`, i))
+    const before = framedOf(queue, 'c0', [])
+    // c0 was answered and is no longer open, and c12 comes into view
+    const next = framedOf(queue.slice(1), 'c12', before, 'c0')
+    expect(next).toHaveLength(FRAMED_AT_ONCE)
+    expect(next).toContain('c0')
+    expect(next).toContain('c12')
   })
 
   test('the one that was answered stays framed while the head says Sent, though it is open no more', () => {

@@ -92,9 +92,12 @@ export const roomFor = (tallest: number, viewHeight: number): number => Math.max
 export const FRAMED_AT_ONCE = 8
 
 /**
- * The calls whose small pages the window frames: the one in view, the ones framed already, for as
- * long as they are open, and then the first of the queue, up to `FRAMED_AT_ONCE` in all. In the
- * order they were first framed, since a frame that is moved in the document is loaded again.
+ * The calls whose small pages the window frames, `FRAMED_AT_ONCE` at most: the one in view, the
+ * one just answered (`keep`) while Sent is said, the ones framed already for as long as they are
+ * open, and then the first of the queue. Where the one in view is new and there is no room, the
+ * one framed longest ago that is out of sight goes first, since a small page out of sight answers
+ * nothing and its height is already known. In the order they were first framed, since a frame
+ * that is moved in the document is loaded again.
  */
 export function framedOf(queue: readonly OpenCall[], at: string | null, before: readonly string[], keep: string | null = null): string[] {
   const open = new Map(queue.map((c) => [c.id, c]))
@@ -103,6 +106,11 @@ export function framedOf(queue: readonly OpenCall[], at: string | null, before: 
     if (open.get(id)?.framed && !framed.includes(id)) framed.push(id)
   }
   if (at) add(at)
+  while (framed.length > FRAMED_AT_ONCE) {
+    const out = framed.findIndex((id) => id !== at && id !== keep)
+    if (out < 0) break
+    framed.splice(out, 1)
+  }
   for (const c of queue) {
     if (framed.length >= FRAMED_AT_ONCE) break
     add(c.id)
