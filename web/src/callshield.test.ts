@@ -8,7 +8,9 @@
 // that was already aimed at something else. So for as long as the window or the call has not
 // stayed where and as large as it is for a moment, a press there lands nowhere: neither on It's
 // own Later nor on the small page, which would take it for an answer. Once it has stayed so, a
-// press lands where it is aimed.
+// press lands where it is aimed. The same holds for a notification an agent sends with buttons,
+// whose press reaches the agent as the person's own: as it comes, and as another coming above it
+// moves it, its buttons take no press.
 import { existsSync, readFileSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -44,7 +46,19 @@ for (const [name, type] of BROWSERS) {
 
 /** What stands in for the backend: a showing and its ticket for every call, and each answer written down where the test can read it. */
 const CONVEX = `
+import { useSyncExternalStore } from 'react'
 export const asked = (window.asked = [])
+// The notifications the backend says this display has, which the test changes as the backend would
+window.notes = []
+const hearing = new Set()
+window.setNotes = (notes) => {
+  window.notes = notes
+  for (const fn of hearing) fn()
+}
+const listen = (fn) => {
+  hearing.add(fn)
+  return () => hearing.delete(fn)
+}
 const client = {
   connectionState: () => ({ isWebSocketConnected: true }),
   query: async () => undefined,
@@ -57,7 +71,10 @@ const client = {
   action: async (fn, args) => ({ ticket: 'ticket-' + args.mountId }),
 }
 export const useConvex = () => client
-export const useQuery = () => undefined
+export const useQuery = (fn) => {
+  const name = String(fn && fn[Symbol.for('functionName')])
+  return useSyncExternalStore(listen, () => (name === 'notifications:list' ? window.notes : undefined))
+}
 export const useMutation = (fn) => (args) => client.mutation(fn, args)
 export const useAction = (fn) => (args) => client.action(fn, args)
 export class ConvexReactClient {}
@@ -70,6 +87,7 @@ import { createElement as h } from 'react'
 import { createRoot } from 'react-dom/client'
 import { CallWindow } from './calls'
 import { CallCard } from './call'
+import { Toasts } from './notifications'
 const call = (id) => ({ id, at: Date.now() - 5000, sentence: 'May I move the files?', framed: true, name: 'The plan', page: { slug: 'plan', title: 'The plan' }, workspace: null })
 const what = new URLSearchParams(location.search).get('draw')
 const root = createRoot(document.getElementById('root'))
@@ -79,6 +97,7 @@ if (what === 'window')
       h('div', { className: 'pl', 'data-shape': 'window' },
         h(CallWindow, { queue: [call('c1'), call('c2')], later: [], onLater: () => {}, onClose: () => {} }))),
   )
+else if (what === 'toasts') root.render(h(Toasts))
 else
   root.render(
     h('div', { style: { width: '640px' } },
@@ -86,6 +105,18 @@ else
       h('button', { id: 'page', style: { display: 'block', width: '100%', height: '400px' }, onClick: () => (window.pagePressed = true) }, 'The page')),
   )
 `
+
+/** A notification as the backend lists it for a display, from the agent, with buttons where it asks something. */
+const note = (id: string, at: number, buttons: { label: string; action: string }[] = []) => ({
+  id,
+  text: `The words of ${id}`,
+  slug: 'plan',
+  sticky: true,
+  buttons,
+  at,
+  seen: false,
+  answer: null,
+})
 
 /** The small page of a call, which speaks to the site at `SITE`: one button that fills it, which answers the call when pressed, at the height the test gives it. */
 const SMALL = `<!doctype html><html><head><script>window.__IT__ = { app: 'SITE', id: 'plan', version: 1, keep: '/keep' }</script>
@@ -112,7 +143,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, ty
           name: 'stand-in-backend',
           setup(b) {
             b.onResolve({ filter: /^convex\/react$/ }, () => ({ path: 'convex-react', namespace: 'stand-in' }))
-            b.onLoad({ filter: /.*/, namespace: 'stand-in' }, () => ({ contents: CONVEX, loader: 'js' }))
+            b.onLoad({ filter: /.*/, namespace: 'stand-in' }, () => ({ contents: CONVEX, loader: 'js', resolveDir: here }))
           },
         },
       ],
@@ -233,6 +264,51 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, ty
         await page.waitForTimeout(CALL_STILL_MS + 200)
         await page.mouse.click(at.x, at.y)
         await page.waitForFunction(() => (window as unknown as { asked: string[] }).asked.includes('attention:answer'))
+      } finally {
+        await page.close()
+      }
+    },
+    60_000,
+  )
+
+  test.skipIf(!installed(type))(
+    'a notification’s button takes no press as the notification comes, nor as another coming above it moves it, and does once it is still',
+    async () => {
+      const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
+      const YES = [{ label: 'Yes', action: 'yes' }]
+      /** Whether the press reached the button of the notification: it says what became of it, which with no pairing here is a refusal. */
+      const pressed = (id: string) =>
+        page.locator('.toast', { hasText: `The words of ${id}` }).evaluate((t) => t.querySelector('[role="alert"], .note-answered') !== null)
+      const pressYes = async (id: string) => {
+        // As a person's press does, it comes after the browser has drawn what came: not within the very frame that drew it
+        await page.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))))
+        const at = (await page
+          .locator('.toast', { hasText: `The words of ${id}` })
+          .getByRole('button', { name: 'Yes' })
+          .boundingBox())!
+        await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
+      }
+      try {
+        await page.goto(`${origin}/?draw=toasts`)
+        await page.waitForFunction(() => typeof (window as unknown as { setNotes?: unknown }).setNotes === 'function')
+        await page.evaluate(() => (window as unknown as { setNotes: (n: unknown[]) => void }).setNotes([]))
+        // It comes, and a press on its button the moment it is there lands nowhere
+        await page.evaluate((n) => (window as unknown as { setNotes: (n: unknown[]) => void }).setNotes([n]), note('n1', 1000, YES))
+        await page.locator('.toast').first().waitFor()
+        await pressYes('n1')
+        await page.waitForTimeout(200)
+        expect(await pressed('n1')).toBe(false)
+        // Another comes above it and moves it down: a press on its button where it now is lands nowhere either
+        await page.waitForTimeout(CALL_STILL_MS + 200)
+        await page.evaluate(([a, b]) => (window as unknown as { setNotes: (n: unknown[]) => void }).setNotes([a, b]), [note('n2', 2000), note('n1', 1000, YES)])
+        await page.locator('.toast', { hasText: 'The words of n2' }).waitFor()
+        await pressYes('n1')
+        await page.waitForTimeout(200)
+        expect(await pressed('n1')).toBe(false)
+        // Still for a moment, its button is pressed
+        await page.waitForTimeout(CALL_STILL_MS + 200)
+        await pressYes('n1')
+        await page.waitForFunction(() => document.querySelector('.toast [role="alert"], .toast .note-answered') !== null)
       } finally {
         await page.close()
       }

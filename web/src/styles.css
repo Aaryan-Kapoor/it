@@ -1674,6 +1674,7 @@ iframe.page-frame.is-loaded {
 }
 
 .notif-item {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -3307,6 +3308,15 @@ span.card-fallback {
 }
 .toast[data-link="true"] {
   cursor: pointer;
+}
+/* The site's own cover over a notification that has only just come or moved, which takes a press until it has stayed where it is for a moment */
+.note-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  background: transparent;
+  cursor: default;
 }
 .toast--own {
   padding: 10px 15px;

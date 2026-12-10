@@ -4,6 +4,7 @@
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { IconBell } from './brand'
+import { useStill } from './call'
 import { ago, api, displayKey, type Id, navigate, refusal, useNow } from './lib'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
@@ -174,32 +175,84 @@ export function Toasts() {
         </div>
       ))}
       {fresh.map((n) => (
-        // biome-ignore lint/a11y/useKeyWithClickEvents: the same notification is reachable from the tray
-        // biome-ignore lint/a11y/noStaticElementInteractions: see above
-        <div
-          key={n.id}
-          className="toast"
-          data-link={Boolean(n.slug)}
-          onClick={() => {
-            if (n.slug) navigate(`/p/${n.slug}`)
-            hide(n.id)
-          }}
-        >
-          <Body n={n} kind="toast" onDone={() => hide(n.id)} />
-          <button
-            type="button"
-            className="icon x toast-close"
-            aria-label="Dismiss"
-            onClick={(e) => {
-              e.stopPropagation()
-              hide(n.id)
-            }}
-          >
-            ×
-          </button>
-        </div>
+        <Toast key={n.id} n={n} onHide={() => hide(n.id)} />
       ))}
     </div>
+  )
+}
+
+/**
+ * The site's own cover over a notification that has only just come, or has just moved, as one
+ * does when another comes above it: a press aimed at what was there a moment before lands
+ * nowhere, and never on one of its buttons, which an agent wrote and whose press reaches the
+ * agent as the person's own. It goes once the notification has stayed where it is for a moment.
+ */
+function Settling({ on }: { on: boolean }) {
+  if (!on) return null
+  return (
+    <div
+      className="note-shield"
+      aria-hidden="true"
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
+    />
+  )
+}
+
+/** A new notification, over whatever is on screen: pressed, it opens its page where it has one. */
+function Toast({ n, onHide }: { n: Note; onHide: () => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  const settling = !useStill(box, n.id)
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: the same notification is reachable from the tray
+    // biome-ignore lint/a11y/noStaticElementInteractions: see above
+    <div
+      ref={box}
+      className="toast"
+      data-link={Boolean(n.slug)}
+      onClick={() => {
+        if (n.slug) navigate(`/p/${n.slug}`)
+        onHide()
+      }}
+    >
+      <Settling on={settling} />
+      <Body n={n} kind="toast" onDone={onHide} />
+      <button
+        type="button"
+        className="icon x toast-close"
+        aria-label="Dismiss"
+        onClick={(e) => {
+          e.stopPropagation()
+          onHide()
+        }}
+      >
+        ×
+      </button>
+    </div>
+  )
+}
+
+/** One notification in the tray, with its buttons, when it came, and the ways to its page and to dismiss it. */
+function TrayItem({ n, now, onOpen, onDismiss }: { n: Note; now: number; onOpen: () => void; onDismiss: () => void }) {
+  const box = useRef<HTMLLIElement>(null)
+  const settling = !useStill(box, n.id)
+  return (
+    <li ref={box} className={`note notif-item${n.answer !== null ? ' notif-item--done' : ''}`}>
+      <Settling on={settling} />
+      <Body n={n} kind="notif-item" />
+      <div className="note-foot">
+        <span className="notif-item-meta">{ago(n.at, now)}</span>
+        {n.slug && (
+          <button type="button" className="link notif-clear" onClick={onOpen}>
+            Open
+          </button>
+        )}
+        <button type="button" className="link notif-clear" onClick={onDismiss}>
+          Dismiss
+        </button>
+      </div>
+    </li>
   )
 }
 
@@ -274,27 +327,16 @@ export function Bell({ compact = false }: { compact?: boolean }) {
           {notSecure() && <p className="tray-note notif-note">{NOT_SECURE}</p>}
           <ul>
             {(notes ?? []).map((n) => (
-              <li key={n.id} className={`note notif-item${n.answer !== null ? ' notif-item--done' : ''}`}>
-                <Body n={n} kind="notif-item" />
-                <div className="note-foot">
-                  <span className="notif-item-meta">{ago(n.at, now)}</span>
-                  {n.slug && (
-                    <button
-                      type="button"
-                      className="link notif-clear"
-                      onClick={() => {
-                        setOpen(false)
-                        navigate(`/p/${n.slug}`)
-                      }}
-                    >
-                      Open
-                    </button>
-                  )}
-                  <button type="button" className="link notif-clear" onClick={() => void dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })}>
-                    Dismiss
-                  </button>
-                </div>
-              </li>
+              <TrayItem
+                key={n.id}
+                n={n}
+                now={now}
+                onOpen={() => {
+                  setOpen(false)
+                  navigate(`/p/${n.slug}`)
+                }}
+                onDismiss={() => void dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })}
+              />
             ))}
           </ul>
         </div>
