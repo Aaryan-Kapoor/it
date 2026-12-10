@@ -9,12 +9,12 @@
 // nothing. Files dropped anywhere on Pages are attached, and open the composer.
 import { TAKES } from '@it/protocol'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useAttach, useDraft } from './attach'
+import { changeDraft, useAttach, useDraft } from './attach'
 import { Composer } from './composer'
 import { useChoices } from './composer-choices'
 import type { MenuName } from './composer-menus'
 import type { MachineRow, ScreenRow } from './home-data'
-import { useBackendTakes } from './lib'
+import { useBackendTakes, whenLetGo } from './lib'
 import { pressClosedMenu, usePhone } from './pop'
 import { onStartFill, type StartFill, takeStartFiles, takeStartFill } from './startfill'
 import './pill.css'
@@ -45,6 +45,12 @@ export function openPill(what: Asked = {}): void {
 /** The screen something new is to be shown on, kept until the next start. Nothing is this screen. */
 let showKept: string | null = null
 
+// What was written and not sent is the person's own: it goes when this browser lets go of what it keeps for them
+whenLetGo(() => {
+  showKept = null
+  changeDraft(DRAFT, () => ({ text: '', files: [], failed: null }))
+})
+
 /** Which menu a failed start's choice to change opens. */
 const PICKS: Record<NonNullable<StartFill['pick']>, MenuName> = { app: 'model', mode: 'asks', machine: 'machine', folder: 'folder' }
 
@@ -68,16 +74,16 @@ export function Pill({
   const [holds, setHolds] = useState<PillHolds>('rest')
   const [big, setBig] = useState(false)
   const [opened, setOpened] = useState<{ pick?: MenuName; note?: string } | null>(null)
-  const [draft, changeDraft] = useDraft(DRAFT)
+  const [draft, change] = useDraft(DRAFT)
   const [refusedFiles, setRefusedFiles] = useState<string | null>(null)
-  const att = useAttach(setRefusedFiles, [draft.files, (change) => changeDraft((d) => ({ ...d, files: change(d.files) }))])
+  const att = useAttach(setRefusedFiles, [draft.files, (files) => change((d) => ({ ...d, files: files(d.files) }))])
   const c = useChoices(machines, now)
   const [show, setShown] = useState<string | null>(showKept)
   const [dropping, setDropping] = useState(false)
   const shell = useRef<HTMLDivElement>(null)
   const words = useRef<HTMLButtonElement>(null)
 
-  const setText = useCallback((text: string) => changeDraft((d) => ({ ...d, text })), [changeDraft])
+  const setText = useCallback((text: string) => change((d) => ({ ...d, text })), [change])
   const setShow = (id: string | null) => {
     showKept = id
     setShown(id)
@@ -104,8 +110,8 @@ export function Pill({
       if (!asked) return
       const { typed, words: more } = asked
       asked = null
-      if (typed) changeDraft((d) => ({ ...d, text: d.text + typed }))
-      if (more) changeDraft((d) => ({ ...d, text: d.text.trim() ? `${d.text.replace(/\s*$/, '\n')}${more}` : more }))
+      if (typed) change((d) => ({ ...d, text: d.text + typed }))
+      if (more) change((d) => ({ ...d, text: d.text.trim() ? `${d.text.replace(/\s*$/, '\n')}${more}` : more }))
       setHolds('composer')
     }
     take()
@@ -113,7 +119,7 @@ export function Pill({
     return () => {
       hearers.delete(take)
     }
-  }, [changeDraft])
+  }, [change])
 
   // Opened filled in from a start that failed: what was asked, its files, and the choices it was asked with, ready to change
   const fill = (f: StartFill) => {

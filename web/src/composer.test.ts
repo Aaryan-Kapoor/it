@@ -248,6 +248,16 @@ describe('the pill at rest', () => {
     expect(rest()!.textContent).toBe('Lay out three looks for the home page')
   })
 
+  test('lets go of the draft when this browser lets go of what it keeps for the person', async () => {
+    const { forgetAll } = await import('./lib')
+    await shown()
+    await open()
+    await type('Something of my own')
+    await key(area(), 'Escape')
+    await act(async () => forgetAll('user-1'))
+    expect(rest()!.textContent).toBe('Make something new')
+  })
+
   test('asked from elsewhere on Pages, it opens with the letter that was typed, or with words added to the draft on a line of their own', async () => {
     const { openPill } = await import('./pill')
     await shown()
