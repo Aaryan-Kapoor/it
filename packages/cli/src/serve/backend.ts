@@ -33,6 +33,7 @@ import { STORAGE } from '@it/protocol'
 import { ConvexHttpClient } from 'convex/browser'
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
 import { runSync } from '../child'
+import { backendEnded, step } from '../failing'
 import { FUNCTIONS_HASH, functions } from '../functions.generated'
 import { ask, backendAt, direct, inHome, Problem, psQuote, readJson, VERSION } from '../lib'
 import {
@@ -2318,6 +2319,7 @@ async function up(file: string, config: ServiceConfig, lock: Held, neverLoaded: 
       'IT_PORT names another port for It to count from.',
     )
   say(`backend: the program ended as soon as it was started (${endOf(end)})`)
+  backendEnded(end)
   if (end.code === 1 && last !== undefined && UNFINISHED.test(last))
     throw neverLoaded
       ? new Problem(
@@ -2462,6 +2464,7 @@ export async function loaded(site: string, signal?: AbortSignal, forMs = HEALTH_
  * version of It those came with, which may be run on it again.
  */
 export async function startBackend(config: ServiceConfig, say: (line: string) => void, signal?: AbortSignal): Promise<Running> {
+  step('lock')
   const lock = await takeLock(lockFile(), {
     taken: (by) => new Problem(`It is already running for this folder${by ? ` (pid ${by.pid})` : ''}.`, 'already_running'),
     left: (left) => noneLeft(config, say, signal, left),
@@ -2476,6 +2479,7 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
     // Uninstall removes the settings before the lock's folder. A start that had read them
     // earlier must not recreate a backend once removal has reached that lock.
     if (!readConfig()) throw new Problem('It’s settings were removed before the service could start.', 'settings')
+    step('program')
     const file = await program(say, signal)
     await noneLeft(config, say, signal)
     // A copy that holds what was erased goes first where its time is over, and whether a copy
@@ -2487,6 +2491,7 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
     // Where there is no database, whatever was noted was noted of one that is gone
     let note = database ? withUnsettled(readNote()) : {}
     notOlder(note)
+    step('database')
     const wanted = loadOf(config)
     const programChanges = database && note.release !== RELEASE
     const functionsChange = database && note.functions !== FUNCTIONS_HASH
@@ -2524,8 +2529,10 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
     }
     // What the person is told of a database that will not open: whether this program began it and never loaded a function into it
     const neverLoaded = !database || (note.made !== undefined && note.functions === undefined && note.unsettled === undefined)
+    step('backend')
     child = await up(file, config, lock, neverLoaded, say, signal)
     say(`backend: started (pid ${child.pid})`)
+    step('functions')
     // It runs on the data: a program kept for another release is of no more use now. One that
     // cannot be removed now, as one that is still running on Windows cannot, is left for the next time.
     try {

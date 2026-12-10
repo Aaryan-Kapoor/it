@@ -1342,7 +1342,7 @@ describe('what an event may hold', () => {
     })
     let interleaved = false
     let marked = false
-    let other: Promise<void> | undefined
+    let other: Promise<boolean> | undefined
     try {
       await withFiles(
         {
@@ -1530,7 +1530,7 @@ await sendNow('installation.removed', { age: 'under 1 day' })
     told()
     process.env.IT_TELEMETRY_URL = 'http://127.0.0.1:9/usage'
     const began = Date.now()
-    await expect(usage.sendNow('installation.removed', { age: 'under 1 day' })).resolves.toBeUndefined()
+    await expect(usage.sendNow('installation.removed', { age: 'under 1 day' })).resolves.toBe(false)
     expect(Date.now() - began).toBeLessThan(6000)
   })
   test('the page that tells people what is sent names every event, property and value', () => {

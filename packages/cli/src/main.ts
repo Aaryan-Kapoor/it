@@ -63,6 +63,7 @@ import { runSync } from './child'
 import { CODEX_SAVE_ESCALATE } from './codex-settings'
 import { choices, conversationIds, local, type Route, refusedFor, T3_THREAD_CLAIM } from './connector'
 import { deletePage, deletionStatus } from './delete'
+import * as failing from './failing'
 import { saveAttached } from './files'
 import * as flow from './flow'
 import { hook } from './hooks'
@@ -3575,8 +3576,18 @@ async function keepRunning(a: Args, named: string, command: string, run: (line: 
     line(
       `stopped: ${what}: ${plainWord(e?.name) ? e.name : 'error'}${plainWord(e?.code) ? ` ${e.code}` : ''}${where ? ` at ${path.basename(where[1] ?? where[2] ?? '')}` : ''}`,
     )
-    void end(1)
+    // Counted once, with its kind and where in It's own source it was thrown, before the program ends: nothing else will be there to count it
+    if (ending) return
+    ending = true
+    void failing
+      .serviceCrashed(err)
+      .catch(() => {})
+      .then(() => {
+        failing.endRun()
+        return end(1)
+      })
   }
+  let ending = false
   process.on('uncaughtException', fatal('an error nothing caught'))
   process.on('unhandledRejection', fatal('an error nothing caught'))
   try {
@@ -4551,6 +4562,19 @@ function counted(code?: string): void {
     usage.record('command.run', { command: usage.commandOf(cmd), by, result: usage.resultOf(code), took: usage.timeBand(Date.now() - began) })
   } catch {}
 }
+/**
+ * Counts where a command was ended by an error that is no problem of It's own, or by a problem
+ * It has no word for: the kind of error and the place in It's own source, and never its words.
+ * The service counts its own, and what `counted` leaves out is left out here.
+ */
+function crashed(err: unknown): void {
+  try {
+    const cmd = words[0]
+    if (cmd === 'hook' || cmd === 'shell-env' || cmd === 'shell-profile' || cmd === 'serve' || takenOff) return
+    if (err instanceof Problem ? err.code !== 'error' : writeRefused(err)) return
+    failing.commandCrashed(cmd, err)
+  } catch {}
+}
 main(words).then(
   () => {
     clearInterval(whileItRuns)
@@ -4565,6 +4589,7 @@ main(words).then(
     // A write into It's folder that the system refused is a sandbox's doing, and is said as that, never in the system's own words
     const p = err instanceof Problem ? err : writeRefused(err) ? readOnlyHere() : new Problem(String((err as Error)?.message ?? err))
     counted(p.code)
+    crashed(err)
     failure(p, outputArgs(words.slice(1)))
     return end(p.code === 'invalid' ? 2 : 1)
   },

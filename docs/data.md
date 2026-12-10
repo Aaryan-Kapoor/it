@@ -25,6 +25,7 @@ Your pages and It's own records are in one folder, `~/.it`, which only your user
 | `logs/it.log` | What the background service wrote down. `it service logs` prints the end of it |
 | `logs/reopened-*.txt` | What an agent app printed while It had reopened a conversation of its (Auto-wake): there while the run lasts, for the last line of it to be shown on the page if the app ends with an error, and removed when the run ends |
 | `telemetry.json`, `telemetry-off`, `usage.jsonl` | Usage reporting: the installation's random id, whether reporting is off, and counts waiting to be sent |
+| `running.json` | A note the background service keeps while it runs and removes as it ends: its process number, its version, the step it is at and when it started. A service that finds one left behind knows the run before ended without saying how |
 | `bin/` | The program, which is what goes on your PATH |
 | `LICENSE.md`, `THIRD_PARTY_NOTICES.md` | The terms It comes under, and the notices of what it includes |
 
