@@ -6,6 +6,7 @@ folder (or on a port, as on Windows), and Hermes is a class that keeps the few p
 add-on relies on.
 """
 
+import contextlib
 import hashlib
 import hmac
 import http.server
@@ -78,20 +79,72 @@ class Record:
         pass
 
 
+class LaterRecord:
+    """What is left of SessionDB from Hermes 0.23.4 on: the methods Hermes's plugin guide lists,
+    and none that says which id a compressed conversation went on under (hermes_state.py, _SessionDB)."""
+
+    def __init__(self, db_path=None, read_only=False):
+        assert read_only, "the add-on only ever reads Hermes's record"
+
+    def get_session(self, session_id):
+        return {"id": session_id} if session_id in kept_by_hermes else None
+
+    def close(self):
+        pass
+
+    def __getattr__(self, name):
+        raise AttributeError("hermes_state.SessionDB has no attribute %r: it carries only the methods the plugin guide lists" % name)
+
+
+# The folder of the Hermes profile whose hook is running, which is the one whose record is read
+PROFILE = pathlib.Path("/home/someone/.hermes")
+
+
+def storage_interface():
+    """Stands in for persistence_assembly.py, which is how a plugin reads Hermes's record from 0.23.4 on.
+
+    Hermes's plugin guide gives `with open_persistence_reader(profile_scope().profile_dir) as store:`
+    for a look that changes nothing, and `store.lineage.tip(id)` is the id a compressed conversation
+    goes on under now (persistence/conversation/lineage.py), or the id itself where nothing followed it.
+    """
+    module = types.ModuleType("persistence_assembly")
+
+    @contextlib.contextmanager
+    def open_persistence_reader(target, **more):
+        assert target == PROFILE, "the record that is read is the one of the profile whose hook is running"
+        yield types.SimpleNamespace(
+            lineage=types.SimpleNamespace(tip=Record(read_only=True).get_compression_tip),
+            sessions=types.SimpleNamespace(get=Record(read_only=True).get_session),
+        )
+
+    module.open_persistence_reader = open_persistence_reader
+    module.profile_scope = lambda profile=None, *, home=None: types.SimpleNamespace(profile_dir=PROFILE)
+    return module
+
+
+def keeps_its_record_as(release):
+    """Sets how Hermes keeps its record of conversations: as 0.23.1 does, as 1.0.0 does, or, with
+    None, in some way the add-on cannot read which id a conversation goes on under."""
+    sys.modules["hermes_state"].SessionDB = Record if release == "0.23.1" else LaterRecord
+    sys.modules.pop("persistence_assembly", None)
+    if release == "1.0.0":
+        sys.modules["persistence_assembly"] = storage_interface()
+
+
 def setUpModule():
     hermes_side = types.ModuleType("gateway.session_context")
     hermes_side.get_session_env = lambda name, default="": bound.get(name, default)
     sys.modules["gateway"] = types.ModuleType("gateway")
     sys.modules["gateway.session_context"] = hermes_side
-    record = types.ModuleType("hermes_state")
-    record.SessionDB = Record
-    sys.modules["hermes_state"] = record
+    sys.modules["hermes_state"] = types.ModuleType("hermes_state")
+    keeps_its_record_as("0.23.1")
 
 
 def tearDownModule():
     sys.modules.pop("gateway.session_context", None)
     sys.modules.pop("gateway", None)
     sys.modules.pop("hermes_state", None)
+    sys.modules.pop("persistence_assembly", None)
     for folder in (HERE, HERE / "it-bridge"):
         shutil.rmtree(folder / "__pycache__", ignore_errors=True)
 
@@ -338,9 +391,15 @@ class Hermes:
             self._shown().session_id = new
 
     def turn(self, session, running=True):
-        self.fire("pre_llm_call", session_id=session, task_id="t", turn_id="turn-1", user_message="hi", conversation_history=[], is_first_turn=False, model="m", platform="cli", parent_session_id="", sender_id="")
+        self.begins(session)
         if not running:
-            self.fire("on_session_end", session_id=session, task_id="t", turn_id="turn-1", completed=True, failed=False, interrupted=False, turn_exit_reason="done", model="m", platform="cli")
+            self.ends(session)
+
+    def begins(self, session):
+        self.fire("pre_llm_call", session_id=session, task_id="t", turn_id="turn-1", user_message="hi", conversation_history=[], is_first_turn=False, model="m", platform="cli", parent_session_id="", sender_id="")
+
+    def ends(self, session):
+        self.fire("on_session_end", session_id=session, task_id="t", turn_id="turn-1", completed=True, failed=False, interrupted=False, turn_exit_reason="done", model="m", platform="cli")
 
 
 class Tui(Hermes):
@@ -380,12 +439,15 @@ class Gateway(Hermes):
     """Stands in for the gateway of a Hermes from 0.23.1 on, which holds every conversation of the
     plain terminal, the TUI and the desktop app, and is where the add-on is loaded.
 
-    Each time one of those programs opens a conversation, new or saved, the gateway fires
-    `on_session_open` with the conversation's id, on a thread of its own with the conversation's
-    lasting name bound (gateway/session_open.py). When the program lets go of it, the gateway
-    fires `on_session_finalize` with no name bound (gateway/session_viewer_close.py). A turn's
-    hooks run with the same name bound. A message by a name reaches the conversation of that
-    name while a program has it open.
+    The gateway knows a conversation by the id it was first kept under, which its lasting name
+    carries, and a program opens it by that id. Each time one does, for a new conversation or a
+    saved one, the gateway fires `on_session_open` with that id, on a thread of its own with the
+    conversation's lasting name bound (gateway/session_open.py, _Open._deliver). A turn's hooks
+    run with the same name bound, and carry the id the conversation's commands are marked with
+    (agent/turn_context.py), which is another one once Hermes has compressed the conversation.
+    When the program lets go of it, the gateway fires `on_session_finalize` with that later id
+    too, and with no name bound (gateway/session_viewer_close.py, _run_close_lifecycle). A
+    message by a name reaches the conversation of that name while a program has it open.
     """
 
     def __init__(self, **more):
@@ -395,6 +457,11 @@ class Gateway(Hermes):
     @staticmethod
     def name_of(session):
         return "agent:main:local:dm:" + session
+
+    @staticmethod
+    def now(session):
+        """The id a conversation goes on under now, as Hermes's own record has it."""
+        return Record(read_only=True).get_compression_tip(session)
 
     def open(self, session, reason="resume", platform="tui"):
         self.open_now.add(session)
@@ -407,13 +474,19 @@ class Gateway(Hermes):
 
     def close(self, session):
         self.open_now.discard(session)
-        self.fire("on_session_finalize", session_id=session, platform="local", reason="tui_shutdown")
+        self.fire("on_session_finalize", session_id=self.now(session), platform="local", reason="tui_shutdown")
 
-    def turn(self, session, running=True):
+    def turn(self, session, running=True, compresses=None):
+        """A turn of the conversation a program opened by this id. With `compresses`, Hermes
+        compresses the conversation in the middle of the turn, which goes on under that id."""
         before = bound["HERMES_SESSION_KEY"]
         bound["HERMES_SESSION_KEY"] = self.name_of(session)
         try:
-            super().turn(session, running)
+            self.begins(self.now(session))
+            if compresses:
+                self.compress(self.now(session), compresses)
+            if not running:
+                self.ends(self.now(session))
         finally:
             bound["HERMES_SESSION_KEY"] = before
 
@@ -442,7 +515,11 @@ class LaterHermes(Hermes):
 
 
 class Case(unittest.TestCase):
+    RECORD = "0.23.1"  # the Hermes whose way of keeping its record of conversations the tests of a class run against
+
     def setUp(self):
+        keeps_its_record_as(self.RECORD)
+        self.addCleanup(keeps_its_record_as, "0.23.1")
         self.home = tempfile.mkdtemp(prefix="it-")
         self.kept = {name: os.environ.get(name) for name in ("IT_HOME", "HERMES_SINGLE_QUERY_SESSION")}
         os.environ["IT_HOME"] = self.home
@@ -1287,6 +1364,179 @@ class OpenedInAGatewayBeforeTheFirstMessage(Case):
         self.connector.offer(B, click("k1"))
         self.a_while()
         self.assertEqual(self.connector.asked(), [])
+
+
+class CompressedAndOpenedAgainInAGateway(Case):
+    """A conversation that Hermes compressed, in a Hermes from 0.23.1 on whose gateway holds it.
+
+    Hermes opens it by the id it was first kept under, and its turns, its commands and the pages
+    they make carry the id it goes on under. Hermes's record says which became which.
+    """
+
+    def gateway(self, **more):
+        return self.load(Gateway(**more))
+
+    def test_opened_again_it_is_listened_for_under_the_id_its_pages_were_made_under(self):
+        # What a person does: a long turn makes Hermes compress the conversation, a later page is made, the TUI is closed, and the conversation is opened again and left idle
+        hermes = self.gateway()
+        hermes.open(A, reason="create")
+        hermes.turn(A, running=False, compresses=B)
+        self.assertTrue(until(lambda: ("hermes", B) in self.connector.asked()))
+        self.assertIn(("session", "hermes", B, A), self.connector.log, "the connector is told that the pages made before follow the conversation")
+        hermes.close(A)
+        self.a_while()
+        del self.connector.log[:]
+        self.connector.offer(B, click("k1"))
+        hermes.open(A)
+        self.assertTrue(until(lambda: self.connector.acks() == [("k1",)]), "a click on a page made since the compression starts a turn with nothing typed")
+        self.assertEqual(hermes.messages, [(TEXT, "user", Gateway.name_of(A))])
+        self.a_while()
+        self.assertEqual(set(self.connector.asked()), {("hermes", B)}, "it is never asked about under the id it was opened by")
+        self.assertEqual([e for e in self.connector.log if e[0] == "session"], [], "and the connector, which was told once, is not told again")
+
+    def test_a_second_program_opening_it_leaves_it_listened_for_under_the_same_id(self):
+        hermes = self.gateway()
+        hermes.open(A, reason="create")
+        hermes.turn(A, running=False, compresses=B)
+        self.assertTrue(until(lambda: ("hermes", B) in self.connector.asked()))
+        del self.connector.log[:]
+        hermes.open(A, platform="desktop")
+        self.connector.offer(B, click("k1"))
+        self.assertTrue(until(lambda: self.connector.acks() == [("k1",)]))
+        self.a_while()
+        self.assertEqual(set(self.connector.asked()), {("hermes", B)})
+
+    def test_closed_after_it_was_opened_again_it_is_not_asked_about(self):
+        hermes = self.gateway()
+        hermes.open(A, reason="create")
+        hermes.turn(A, running=False, compresses=B)
+        hermes.close(A)
+        hermes.open(A)
+        self.assertTrue(until(lambda: ("hermes", B) in self.connector.asked()))
+        hermes.close(A)  # Hermes finalizes the id the conversation goes on under
+        self.a_while()
+        del self.connector.log[:]
+        self.connector.offer(A, click("k1"))
+        self.connector.offer(B, click("k2"))
+        self.a_while()
+        self.assertEqual(self.connector.asked(), [], "a closed conversation is not asked about under either id, so its clicks wait for it")
+        self.assertEqual(hermes.tried, 0)
+
+    def test_one_first_heard_of_when_it_is_opened_is_listened_for_under_the_id_hermes_record_gives(self):
+        compressed[A] = B  # compressed while an earlier gateway held it, which this one never heard
+        hermes = self.gateway()
+        hermes.open(A)
+        self.assertTrue(until(lambda: ("hermes", B) in self.connector.asked()))
+        log = self.connector.log
+        self.assertLess(log.index(("session", "hermes", B, A)), log.index(("clicks", "hermes", B)), "the connector is told first that the pages made before the compression follow the conversation")
+        self.connector.offer(B, click("k1"))
+        self.assertTrue(until(lambda: self.connector.acks() == [("k1",)]))
+        self.assertEqual(hermes.messages, [(TEXT, "user", Gateway.name_of(A))])
+        # Its first turn, and another program opening it, go on with the same conversation
+        hermes.turn(A, running=False)
+        hermes.open(A, platform="desktop")
+        self.a_while()
+        self.assertNotIn(("clicks", "hermes", A), self.connector.log)
+        self.assertEqual([e for e in self.connector.log if e[0] == "session"], [("session", "hermes", B, A)], "told once")
+
+    def test_one_first_heard_of_in_a_turn_has_the_id_it_was_opened_by_told_when_it_is_opened_again(self):
+        compressed[A] = B
+        hermes = self.gateway()
+        hermes.turn(A, running=False)  # the turn's hooks carry only the later id
+        self.assertTrue(until(lambda: ("hermes", B) in self.connector.asked()))
+        self.assertEqual([e for e in self.connector.log if e[0] == "session"], [])
+        hermes.close(A)
+        hermes.open(A)
+        self.assertTrue(until(lambda: ("session", "hermes", B, A) in self.connector.log), "the pages made under the id it was opened by follow it from now on")
+        self.a_while()
+        self.assertEqual(set(self.connector.asked()), {("hermes", B)})
+
+    def test_one_compressed_since_it_was_last_heard_from_is_still_put_away_when_it_is_closed(self):
+        hermes = self.gateway()
+        hermes.open(A)
+        self.assertTrue(until(lambda: ("hermes", A) in self.connector.asked()))
+        hermes.compress(A, B)  # no hook says so
+        hermes.close(A)  # and Hermes finalizes the later id
+        self.a_while()
+        del self.connector.log[:]
+        self.connector.offer(A, click("k1"))
+        self.a_while()
+        self.assertEqual(self.connector.asked(), [], "it is the same conversation that Hermes put away")
+        self.assertEqual(hermes.tried, 0)
+
+    def test_another_conversation_being_closed_does_not_put_this_one_away(self):
+        hermes = self.gateway()
+        hermes.open(A)
+        self.assertTrue(until(lambda: ("hermes", A) in self.connector.asked()))
+        hermes.fire("on_session_finalize", session_id=B, platform="local", reason="tui_shutdown")
+        self.connector.offer(A, click("k1"))
+        self.assertTrue(until(lambda: self.connector.acks() == [("k1",)]))
+
+
+class CompressedAndOpenedAgainInAGatewayOfHermes1(CompressedAndOpenedAgainInAGateway):
+    """The same, where Hermes keeps its record as 1.0.0 does: read through its storage interface,
+    with nothing of compression left in the class an earlier Hermes read it by."""
+
+    RECORD = "1.0.0"
+
+
+class WhereHermesRecordCannotBeRead(Case):
+    """A Hermes from 0.23.1 on whose record does not say, in any way the add-on knows, which id a
+    conversation goes on under. An opened conversation is named by the id it was first kept under,
+    which may not be the one its pages were made under, and the add-on does not guess."""
+
+    RECORD = None
+
+    def gateway(self, **more):
+        return self.load(Gateway(**more))
+
+    def test_a_conversation_not_heard_from_before_listens_from_its_first_turn(self):
+        hermes = self.gateway()
+        hermes.open(A)
+        self.connector.offer(A, click("k1"))
+        self.a_while()
+        self.assertEqual(self.connector.asked(), [], "it is not asked about under an id that may not be the one its pages are under")
+        hermes.turn(A, running=False)
+        self.assertTrue(until(lambda: self.connector.acks() == [("k1",)]))
+        self.assertEqual(hermes.messages, [(TEXT, "user", Gateway.name_of(A))])
+
+    def test_one_heard_from_under_the_id_it_is_opened_by_listens_again_as_soon_as_it_is_opened(self):
+        hermes = self.gateway()
+        hermes.turn(A, running=False)
+        self.assertTrue(until(lambda: ("hermes", A) in self.connector.asked()))
+        hermes.close(A)
+        self.a_while()
+        del self.connector.log[:]
+        self.connector.offer(A, click("k1"))
+        hermes.open(A)
+        self.assertTrue(until(lambda: self.connector.acks() == [("k1",)]))
+        self.assertEqual(hermes.messages, [(TEXT, "user", Gateway.name_of(A))])
+
+    def test_one_heard_from_under_another_id_keeps_the_id_its_turns_carried(self):
+        hermes = self.gateway()
+        hermes.turn(A, running=False, compresses=B)
+        self.assertTrue(until(lambda: ("hermes", B) in self.connector.asked()))
+        del self.connector.log[:]
+        hermes.open(A, platform="desktop")
+        self.connector.offer(B, click("k1"))
+        self.assertTrue(until(lambda: self.connector.acks() == [("k1",)]))
+        self.a_while()
+        self.assertEqual(set(self.connector.asked()), {("hermes", B)}, "what a turn said is kept, and the id it was opened by takes nothing from it")
+
+    def test_one_closed_under_another_id_waits_for_its_next_turn(self):
+        hermes = self.gateway()
+        hermes.turn(A, running=False, compresses=B)
+        self.assertTrue(until(lambda: ("hermes", B) in self.connector.asked()))
+        hermes.close(A)
+        self.a_while()
+        del self.connector.log[:]
+        self.connector.offer(B, click("k1"))
+        hermes.open(A)
+        self.a_while()
+        self.assertEqual(self.connector.asked(), [], "nothing says that the conversation Hermes put away is the one opened")
+        hermes.turn(A, running=False)
+        self.assertTrue(until(lambda: self.connector.acks() == [("k1",)]))
+        self.assertEqual(hermes.messages, [(TEXT, "user", Gateway.name_of(A))])
 
 
 class AHermesWithoutTheHook(Case):
