@@ -648,6 +648,8 @@ const asClick = (c: Offered): Click => ({
   ...(c.files?.length ? { files: c.files } : {}),
   // Done in It and not on a page, which the agent is told in the words for that
   ...(c.workspace ? { workspace: c.workspace } : {}),
+  // Sent by the small page of a call the agent made, which the agent is told in the words for that
+  ...(c.call ? { call: { sentence: c.call.sentence } } : {}),
 })
 const asDelivered = (c: Offered): Delivered => ({ ...asClick(c), text: describeClick(asClick(c)), brief: briefClick(asClick(c)) })
 

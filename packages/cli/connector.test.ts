@@ -9181,21 +9181,24 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(app.read('args', 1)).toContain('thread-5')
     expect(app.read('given', 1)).toContain('typed this to you in It')
     expect(app.read('given', 1)).toContain('Make it cheaper')
-    // And so does the person's answer to a question its agent asked, in the words for that
+    // And so does what the small page of a call its agent made sent, in the words for that
     offer({
       id: 'answer-5',
       artifact: `.${KEY}`,
       title: '',
-      name: 'it:answer',
-      payload: JSON.stringify({ ask: 'ask-1', question: 'Which week?', value: 'may', label: 'In May' }),
+      name: 'may',
+      payload: JSON.stringify({ week: 19 }),
       at: Date.now() - 1000,
       attended: true,
       session: { harness: 'codex', id: 'thread-5' },
       workspace: KEY,
+      call: { sentence: 'Which week suits you?' },
     })
     await until(() => app.read('given', 2).length > 0, 20_000)
-    expect(app.read('given', 2)).toContain('The user answered the question you asked in It')
-    expect(app.read('given', 2)).toContain('"In May" (value "may")')
+    expect(app.read('given', 2)).toContain(
+      'The small page of your call in It, in the workspace this conversation is, sent this just after someone used it: may {"week":19}',
+    )
+    expect(app.read('given', 2)).toContain('The call was "Which week suits you?", and it is closed now.')
   }, 40_000)
 
   test('as a thread of T3 Code is launched there, bound to the conversation T3 Code begins in it, and that conversation’s clicks go to the thread', async () => {

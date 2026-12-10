@@ -25,8 +25,8 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline/promises'
 import {
-  type AskRequest,
-  askFault,
+  ATTENTION,
+  attentionFault,
   contentPort,
   describeClick,
   firstFile,
@@ -34,6 +34,7 @@ import {
   type Harness,
   httpsPort,
   isSlug,
+  LIMITS,
   NOUN,
   newer,
   PROTOCOL_VERSION,
@@ -135,7 +136,7 @@ import { joinedBefore, login, runsItsOwn } from './login'
 import { lenientAboutServiceMarks, nodeTooOld, quietAboutItsDatabase } from './node'
 import { failure, foldRepeats, forPerson } from './output'
 import { keepToOwner } from './owner'
-import { conversationFolder, gather, noteConversation, publish, unlinkedNote } from './publish'
+import { conversationFolder, gather, noteConversation, publish, sendSmallPage, unlinkedNote } from './publish'
 import { alone, asAdmin, nothingLeft, standing, startBackend } from './serve/backend'
 import { HTTPS_NAME, noteHttps, noteNetwork, readConfig } from './serve/config'
 import { begin } from './serve/firstrun'
@@ -3634,11 +3635,18 @@ Workspaces (a conversation the person started from It's site)
   it doing "<text>"              A few words of what you are doing now, shown in your workspace
                                  while you work. With no text, it is taken away.
   it title "<text>"              A name for your workspace, where the person has given it none.
-  it ask "<question>" --answer <value>="<label>" […]
-                                 Ask what has no place on your ${NOUN.one}, with one to four answers
-                                 as buttons. A choice your ${NOUN.one} carries is asked there, never
-                                 here. \`it ask --help\` says how. \`it unask\` takes it back.
                                  Each answers not_found in a conversation that is no workspace.
+
+Calling for the person
+  it attention "<what it is, in one sentence>" [--id <id>] [--html "<…>" | --file f]
+                                 Call for the person, for one of your ${NOUN.many}, or with no --id
+                                 for the workspace this conversation is. It shows them the sentence
+                                 and notifies them with it. --html or --file gives the call a small
+                                 ${NOUN.one} of your own, at most ${LIMITS.attentionBytes / 1024} KB, shown as you wrote it: the first
+                                 It.action it sends reaches you as an action of that ${NOUN.one}, and
+                                 ends the call. A choice your ${NOUN.one} carries is made there, never
+                                 here as well. \`it attention --help\` says how.
+  it attention --off [--id <id>] Take back the call that is open for that ${NOUN.one}, or for your workspace.
 
 Displays
   it open <id> [--on "<display>" | --on-id <display-id> | --everywhere]
@@ -3736,7 +3744,8 @@ This machine
                                  or turn that on or off. It looks until it is turned off.
   it version | it help
   it help <part>                 Print one part of what an agent may need that the agent skill
-                                 leaves for then: showing, page, waiting, actions or workspace.
+                                 leaves for then: showing, page, waiting, actions, workspace or
+                                 attention.
 
 Run at a terminal, it setup, it site, it network, it status, it service status, it list,
 it displays, it whoami, it upgrade, it updates and it uninstall say how things stand in a
@@ -3758,8 +3767,7 @@ const BINDS = new Set([
   'say',
   'doing',
   'title',
-  'ask',
-  'unask',
+  'attention',
   'open',
   'notify',
   'displays',
@@ -3789,73 +3797,97 @@ async function bindHere(): Promise<void> {
   ])
 }
 
-const ASK_USAGE = 'ask "<question>" --answer <value>="<label>" [--answer …] [--primary <value>] [--detail "<text>"] [--code "<text>"]'
-/** What `it ask --help` prints: how to ask, and what is never asked this way. */
-const ASK_HELP = `it ${ASK_USAGE}
+const ATTENTION_USAGE = 'attention "<what it is, in one sentence>" [--id <id>] [--html "<…>" | --file <path>]'
+/** Who this command calls for: the page it names, or with none named the workspace this conversation is. */
+function whomCalled(a: Args): { args: Record<string, unknown>; none: () => Problem } {
+  const binding = workspaceAsked()
+  const conversation = binding?.conversation ?? sessionAsked()?.session
+  const none = () =>
+    new Problem(
+      'This conversation is not one that It started from a workspace, so there is no workspace to call for.',
+      'not_found',
+      `Call for one of your ${NOUN.many}: \`it attention "<what it is>" --id <id>\`.`,
+    )
+  const id = text(a, 'id')
+  if (id !== undefined) return { args: { slug: id, ...(conversation ? { conversation } : {}) }, none }
+  if (!conversation) throw none()
+  return { args: { ...(binding ? { key: binding.workspace } : {}), conversation }, none }
+}
 
-Ask the person something in your workspace, in the box It shows with your words, where they
-answer with one of the buttons you give. Use it only for what has no place on your ${NOUN.one}: a
-choice the ${NOUN.one} carries is asked on the ${NOUN.one}, and never here as well. One answer has one
-place.
-
-  --answer <value>="<label>"     One answer, one to four of them: the value you are told back,
-                                 in letters, digits, dots, colons, dashes and underscores, and the
-                                 words on its button, on one line.
-  --primary <value>              The answer to press first, where there is one.
-  --detail "<text>"              A sentence of what the question is about, beside it.
-  --code "<text>"                What it concerns, shown as code: a command, or a file and what
-                                 changes in it.
-
-One question is open at a time: asking another takes the open one's place. It prints the
-question's id. The person's answer reaches this conversation as a message that begins [It],
-as what they type to you does, and what they type instead closes the question. End your turn
-after asking, and do not wait for the answer.
-
-it unask [<id>]                  Take back the question that is open, or the one with that id.
-`
-
-/** What `it ask` sends: the question, its answers and what it says beside it, checked as It checks them before anything is sent. */
-async function ask(a: Args): Promise<Record<string, unknown>> {
-  const question = need(a._.join(' ') || undefined, 'the question', ASK_USAGE)
-  const options = (a.many.answer ?? []).map((given) => {
-    const at = given.indexOf('=')
-    if (at < 1) throw new Problem('An answer is given as <value>="<label>".', 'invalid', `Usage: it ${ASK_USAGE}`)
-    return { value: given.slice(0, at), label: given.slice(at + 1) }
-  })
-  const primary = text(a, 'primary')
-  if (primary !== undefined && !options.some((o) => o.value === primary))
-    throw new Problem('--primary names the value of one of the answers.', 'invalid', `Usage: it ${ASK_USAGE}`)
-  const request: AskRequest = {
-    question,
-    options: options.map((o) => (o.value === primary ? { ...o, primary: true } : o)),
-    ...(text(a, 'detail') !== undefined ? { detail: text(a, 'detail')! } : {}),
-    ...(text(a, 'code') !== undefined ? { code: text(a, 'code')! } : {}),
-  }
-  const fault = askFault(request)
-  if (fault) throw new Problem(fault, 'invalid', `Usage: it ${ASK_USAGE}`)
-  // An It that does not take questions is told so in a sentence, where it says so at its door
-  if ((await backendTakes(TAKES.asks)) === false)
+/**
+ * `it attention`: calls for the person, or with `--off` takes the open call back. The sentence
+ * and the small page are checked as It checks them before anything is sent. A small page is
+ * declared with the call, uploaded under the grant It answers with, and the call is open once It
+ * has said that the page arrived whole.
+ */
+async function attention(a: Args): Promise<Record<string, unknown>> {
+  const usage = `Usage: it ${ATTENTION_USAGE}`
+  const html = text(a, 'html')
+  const file = text(a, 'file')
+  if (a.flags.off) {
+    if (a._.length || html !== undefined || file !== undefined)
+      throw new Problem('`it attention --off` takes back the open call, and takes nothing but --id.', 'invalid', usage)
+  } else if (html !== undefined && file !== undefined)
+    throw new Problem('The small page of a call is given once, with --html or with --file, and this command was given both.', 'invalid', usage)
+  // An It that does not take calls is told so in a sentence, where it says so at its door
+  if ((await backendTakes(TAKES.attention)) === false)
     throw new Problem(
-      'The It this machine asks is of an earlier version than this command, and takes no questions.',
+      'The It this machine asks is of an earlier version than this command, and takes no calls.',
       'invalid',
       `Ask on your ${NOUN.one} instead, or update that It with \`it upgrade\` on the machine it runs on.`,
     )
-  const said = await workspaceSpeaks('ask', request as unknown as Record<string, unknown>)
+  const whom = whomCalled(a)
+  /** In a conversation that is no workspace, a call with no page named has nowhere to go: said as that, and not as It says it. */
+  const asked = async <T>(work: () => Promise<T>): Promise<T> => {
+    try {
+      return await work()
+    } catch (err) {
+      const unknown = (err instanceof Problem && err.code === 'not_found') || /could not find/i.test(String((err as Error)?.message ?? err))
+      if (unknown && !('slug' in whom.args)) throw whom.none()
+      throw err
+    }
+  }
+  if (a.flags.off) return asked(() => call<Record<string, unknown>>('mutation', api.attention.off, whom.args))
+  const sentence = need(a._.join(' ') || undefined, 'what the call is, in one sentence', ATTENTION_USAGE)
+  // A file is looked at before it is read: one too large to be a call's small page is never read
+  if (file !== undefined) {
+    const stat = existsSync(file) ? statSync(file) : null
+    if (!stat?.isFile()) throw new Problem(`No such file: ${file}`, 'invalid')
+    const fault = attentionFault(sentence, stat.size)
+    if (fault) throw new Problem(fault, stat.size > LIMITS.attentionBytes ? 'limit' : 'invalid', usage)
+  }
+  const small = html !== undefined ? gather({ html })[0] : file !== undefined ? gather({ file })[0] : undefined
+  const fault = attentionFault(sentence, small?.entry.size)
+  if (fault) throw new Problem(fault, small && small.entry.size > LIMITS.attentionBytes ? 'limit' : 'invalid', usage)
+  type Begun = { call: string; open: boolean; replaced: boolean; id?: string; workspace?: string; upload?: { url: string; grant: string } }
+  const begun = await asked(() =>
+    call<Begun>('action', api.attention.call, { ...whom.args, sentence, ...(small ? { html: { size: small.entry.size, sha256: small.entry.sha256 } } : {}) }),
+  )
+  let { replaced } = begun
+  if (small && begun.upload) {
+    await sendSmallPage(begun.upload.url, begun.upload.grant, { ...small, entry: { ...small.entry, path: ATTENTION.file } })
+    replaced = (await call<{ replaced: boolean }>('action', api.attention.finish, { call: begun.call })).replaced
+  }
   return {
-    ...said,
-    next: 'The person’s answer reaches this conversation as a message that begins [It]. End your turn, and do not wait for it.',
+    call: begun.call,
+    ...(begun.id !== undefined ? { id: begun.id } : {}),
+    ...(begun.workspace !== undefined ? { workspace: begun.workspace } : {}),
+    replaced,
+    next: small
+      ? 'What they choose on its small page reaches this conversation as a message that begins [It], and ends the call. End your turn, and do not wait for it.'
+      : `The call is its sentence, and ends when they open the ${NOUN.one}. End your turn, and do not wait for it.`,
   }
 }
 
 /** What a workspace's agent may say of it: its words to the person, its line of what it is doing now, and the name it gives the workspace. */
-type Spoken = 'say' | 'doing' | 'title' | 'ask' | 'unask'
+type Spoken = 'say' | 'doing' | 'title'
 /**
  * Says something for the workspace this command's conversation is bound to, or was started for:
  * the agent's words (`it say "<text>"`), its line of what it is doing (`it doing`, which empty
  * takes away) or a name for the workspace (`it title`). In a conversation that is no workspace
  * It started, `not_found`, with a sentence that says so and what to do instead.
  */
-async function workspaceSpeaks(kind: Spoken, words: string | Record<string, unknown>): Promise<Record<string, unknown>> {
+async function workspaceSpeaks(kind: Spoken, words: string): Promise<Record<string, unknown>> {
   const binding = workspaceAsked()
   const conversation = binding?.conversation ?? sessionAsked()?.session
   const none = () =>
@@ -3864,30 +3896,23 @@ async function workspaceSpeaks(kind: Spoken, words: string | Record<string, unkn
         ? 'This conversation is not one that It started from a workspace, so there is no workspace to say that in.'
         : kind === 'doing'
           ? 'This conversation is not one that It started from a workspace, so there is no workspace to say what you are doing in.'
-          : kind === 'title'
-            ? 'This conversation is not one that It started from a workspace, so there is no workspace to name.'
-            : 'This conversation is not one that It started from a workspace, so there is no workspace to ask in.',
+          : 'This conversation is not one that It started from a workspace, so there is no workspace to name.',
       'not_found',
-      kind === 'say'
-        ? `To say something above a ${NOUN.one}, name it: \`it say <id> "<text>"\`.`
-        : kind === 'ask'
-          ? `Ask on a ${NOUN.one} instead.`
-          : undefined,
+      kind === 'say' ? `To say something above a ${NOUN.one}, name it: \`it say <id> "<text>"\`.` : undefined,
     )
   if (!conversation) throw none()
   const args = {
     ...(binding ? { key: binding.workspace } : {}),
     conversation,
-    ...(typeof words !== 'string' ? words : kind === 'title' ? { title: words } : { text: words }),
+    ...(kind === 'title' ? { title: words } : { text: words }),
   }
-  const fn = { say: api.workspaces.say, doing: api.workspaces.doing, title: api.workspaces.title, ask: api.workspaces.ask, unask: api.workspaces.unask }[kind]
+  const fn = { say: api.workspaces.say, doing: api.workspaces.doing, title: api.workspaces.title }[kind]
   try {
     const said = await call<Record<string, unknown>>('mutation', fn, args)
     return { ...(binding ? { workspace: binding.workspace } : {}), ...said }
   } catch (err) {
     // An It too old to know workspaces has no such function, and knows of none
-    // (A question that is not open is no such thing to take back, which is said as It says it)
-    if (err instanceof Problem && err.code === 'not_found' && kind !== 'unask') throw none()
+    if (err instanceof Problem && err.code === 'not_found') throw none()
     if (/could not find/i.test(String((err as Error)?.message ?? err))) throw none()
     throw err
   }
@@ -3935,9 +3960,9 @@ async function main(given: string[]): Promise<void> {
     // `it help <word>` prints one of the parts the agent skill leaves for when it is needed.
     // Any other word after it, a command's name among them, prints the whole help as before
     const more = cmd === 'help' && a._[0] !== undefined && Object.hasOwn(MORE, a._[0]) ? MORE[a._[0]] : undefined
-    // How to ask, for `it ask --help`, which the note a started agent is given points to, and `it help ask`
-    const asking = (cmd === 'ask' || (cmd === 'help' && a._[0] === 'ask' && !more)) && ASK_HELP
-    written(process.stdout, more ?? (asking || HELP))
+    // How to call for the person, for `it attention --help`, which the note a started agent is given points to: the part `it help attention` prints
+    const calling = cmd === 'attention' ? MORE.attention : undefined
+    written(process.stdout, more ?? calling ?? HELP)
     return
   }
   // A word that names no command is refused before anything is written, the files that count usage among them
@@ -4406,10 +4431,8 @@ async function main(given: string[]): Promise<void> {
       return out(await workspaceSpeaks('doing', a._.join(' ')))
     case 'title':
       return out(await workspaceSpeaks('title', need(a._.join(' ') || undefined, 'the name to give your workspace', 'title "<text>"')))
-    case 'ask':
-      return out(await ask(a))
-    case 'unask':
-      return out(await workspaceSpeaks('unask', a._[0] ? { ask: a._[0] } : {}))
+    case 'attention':
+      return out(await attention(a))
     case 'state': {
       const slug = need(a._[0], `which ${NOUN.one}`, 'state <id>')
       const s = await call<{ json: string; revision: number }>('query', api.state.get, { slug })
@@ -4579,6 +4602,7 @@ async function main(given: string[]): Promise<void> {
         ...(c.nowStateRevision === undefined ? {} : { nowStateRevision: c.nowStateRevision }),
         ...(c.files?.length ? { files: c.files } : {}),
         ...(c.workspace ? { workspace: c.workspace } : {}),
+        ...(c.call ? { call: { sentence: c.call.sentence } } : {}),
       }
       const all = { ...printed(c), delivery: c.delivery, route: c.route, outcome: c.outcome, text: describeClick(click, Number.MAX_SAFE_INTEGER) }
       // In Codex, how to save what it carried with one approval, said where there is something to save

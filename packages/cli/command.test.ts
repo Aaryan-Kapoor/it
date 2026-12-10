@@ -25,7 +25,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { behindMark, MARK, PORTS, TAKES, UPLOAD, WHEN } from '@it/protocol'
+import { behindMark, LIMITS, MARK, PORTS, TAKES, UPLOAD, WHEN } from '@it/protocol'
 
 // What setup says last to an agent, as the program has it: said here in the program's own words, so that a change of them is a change here
 const AFTER_SETUP =
@@ -9037,87 +9037,144 @@ describe('a conversation It started from a workspace', () => {
     }
   })
 
-  test('asks what has no place on its page, checked before anything is sent, and takes it back', async () => {
+  test('calls for the person with a sentence, for its workspace or a page it names, checked before anything is sent, and takes the call back', async () => {
     const m = machine()
-    const b = await backend(m, ({ path: fn }) =>
-      fn === 'workspaces:ask' ? { ask: 'ask-1', replaced: false } : fn === 'workspaces:unask' ? { withdrawn: true } : fn === 'workspaces:bind' ? {} : null,
+    const b = await backend(m, ({ path: fn, args }) =>
+      fn === 'attention:call'
+        ? {
+            call: 'call-1',
+            open: !args.html,
+            replaced: false,
+            ...(args.slug ? { id: args.slug } : { workspace: WORKSPACE }),
+            ...(args.html ? { upload: { url: `${b.url}/upload/`, grant: 'a-grant' } } : {}),
+          }
+        : fn === 'attention:finish'
+          ? { call: 'call-1', open: true, replaced: true }
+          : fn === 'attention:off'
+            ? { withdrawn: true }
+            : fn === 'workspaces:bind'
+              ? {}
+              : null,
     )
-    // It says at its door that it takes questions
+    // It says at its door that it takes calls
     b.config.answer = () => ({ protocol: 1, issuer: 'http://127.0.0.1:23001', takes: Object.values(TAKES) })
     try {
-      const asked = await run(
-        m,
-        ['ask', 'Run', 'the', 'migration?', '--answer', 'yes=Run it', '--answer', 'no=Not now', '--primary', 'yes', '--code', 'npm run migrate'],
-        { ...b.env, ...started },
-      )
-      expect([asked.code, asked.err]).toEqual([0, ''])
-      expect(printed(asked)).toMatchObject({ workspace: WORKSPACE, ask: 'ask-1', replaced: false, next: expect.stringContaining('End your turn') })
-      expect(b.asked.find((x) => x.path === 'workspaces:ask')!.args).toEqual({
-        key: WORKSPACE,
-        conversation,
-        question: 'Run the migration?',
-        options: [
-          { value: 'yes', label: 'Run it', primary: true },
-          { value: 'no', label: 'Not now' },
-        ],
-        code: 'npm run migrate',
+      // Its sentence alone, for the workspace this conversation is
+      const called = await run(m, ['attention', 'The', 'plan', 'is', 'ready'], { ...b.env, ...started })
+      expect([called.code, called.err]).toEqual([0, ''])
+      expect(printed(called)).toMatchObject({
+        call: 'call-1',
+        workspace: WORKSPACE,
+        replaced: false,
+        next: expect.stringContaining('ends when they open the page'),
       })
+      expect(b.asked.find((x) => x.path === 'attention:call')!.args).toEqual({ key: WORKSPACE, conversation, sentence: 'The plan is ready' })
+      expect(b.uploads).toEqual([])
+      // With a small page, for a page it names: declared by its size and checksum, uploaded under the grant, and then finished
+      b.asked.length = 0
+      const small = '<button onclick="It.action(\'run\')">Run it</button>'
+      const framed = await run(m, ['attention', 'Run the migration?', '--id', 'plan', '--html', small], { ...b.env, ...started })
+      expect([framed.code, framed.err]).toEqual([0, ''])
+      expect(printed(framed)).toMatchObject({ call: 'call-1', id: 'plan', replaced: true, next: expect.stringContaining('End your turn') })
+      expect(b.asked.find((x) => x.path === 'attention:call')!.args).toEqual({
+        slug: 'plan',
+        conversation,
+        sentence: 'Run the migration?',
+        html: { size: Buffer.byteLength(small), sha256: createHash('sha256').update(small).digest('hex') },
+      })
+      expect(b.uploads).toEqual([{ path: '/upload/index.html', bytes: Buffer.byteLength(small) }])
+      expect(b.asked.map((x) => x.path).filter((fn) => fn.startsWith('attention:'))).toEqual(['attention:call', 'attention:finish'])
+      expect(b.asked.find((x) => x.path === 'attention:finish')!.args).toEqual({ call: 'call-1' })
+      // From a file, which is read only where it is small enough to be one
+      const file = path.join(m.home, 'small.html')
+      writeFileSync(file, small)
+      b.asked.length = 0
+      expect((await run(m, ['attention', 'Run it?', '--file', file], { ...b.env, ...started })).code).toBe(0)
+      expect((b.asked.find((x) => x.path === 'attention:call')!.args.html as { size: number }).size).toBe(Buffer.byteLength(small))
       // What It would refuse is refused here, in its words, and nothing is sent
       b.asked.length = 0
-      for (const words of [
-        ['ask', 'Which?'],
-        ['ask', 'Which?', '--answer', 'a b=A'],
-        ['ask', 'Which?', '--answer', 'a=A', '--answer', 'a=Again'],
-        ['ask', 'Which?', '--answer', 'a=A', '--primary', 'b'],
-        ['ask', 'Which?', '--answer', 'noequals'],
-      ]) {
-        const refused = await run(m, words, { ...b.env, ...started })
-        expect([words, refused.code, error(refused).code]).toEqual([words, 2, 'invalid'])
+      const large = path.join(m.home, 'large.html')
+      writeFileSync(large, 'x'.repeat(LIMITS.attentionBytes + 1))
+      for (const [words, code] of [
+        [['attention'], 'invalid'],
+        [['attention', 'x'.repeat(LIMITS.attentionSentence + 1)], 'invalid'],
+        [['attention', 'Which?', '--html', small, '--file', file], 'invalid'],
+        [['attention', 'Which?', '--html', ''], 'invalid'],
+        [['attention', 'Which?', '--file', large], 'limit'],
+        [['attention', 'Which?', '--file', path.join(m.home, 'not-there.html')], 'invalid'],
+        [['attention', 'Which?', '--off'], 'invalid'],
+      ] as const) {
+        const refused = await run(m, [...words], { ...b.env, ...started })
+        expect([words[1]?.slice(0, 20), refused.code !== 0, error(refused).code]).toEqual([words[1]?.slice(0, 20), true, code])
       }
-      expect(b.asked.filter((x) => x.path === 'workspaces:ask')).toEqual([])
-      expect(printed(await run(m, ['unask', 'ask-1'], { ...b.env, ...started }))).toEqual({ workspace: WORKSPACE, withdrawn: true })
-      expect(b.asked.find((x) => x.path === 'workspaces:unask')!.args).toEqual({ key: WORKSPACE, conversation, ask: 'ask-1' })
-      // How to ask, which says that a choice the page carries is asked there
-      const help = await run(m, ['ask', '--help'], b.env)
-      expect(help.out.replace(/\s+/g, ' ')).toContain('a choice the page carries is asked on the page, and never here')
-      // An It that says it takes no questions is not asked one
+      expect(b.asked.filter((x) => x.path.startsWith('attention:'))).toEqual([])
+      // Taken back, for the workspace or for a page
+      expect(printed(await run(m, ['attention', '--off'], { ...b.env, ...started }))).toEqual({ withdrawn: true })
+      expect(b.asked.find((x) => x.path === 'attention:off')!.args).toEqual({ key: WORKSPACE, conversation })
+      b.asked.length = 0
+      expect(printed(await run(m, ['attention', '--off', '--id', 'plan'], { ...b.env, ...started }))).toEqual({ withdrawn: true })
+      expect(b.asked.find((x) => x.path === 'attention:off')!.args).toEqual({ slug: 'plan', conversation })
+      // In a conversation that is no workspace, a call names a page, and one that names none is told so before It is asked
+      b.asked.length = 0
+      const nowhere = await run(m, ['attention', 'Look'], b.env)
+      expect([nowhere.code, error(nowhere).code, error(nowhere).hint]).toEqual([1, 'not_found', expect.stringContaining('--id <id>')])
+      expect(b.asked.filter((x) => x.path.startsWith('attention:'))).toEqual([])
+      expect((await run(m, ['attention', 'Look', '--id', 'plan'], b.env)).code).toBe(0)
+      expect(b.asked.find((x) => x.path === 'attention:call')!.args).toEqual({ slug: 'plan', sentence: 'Look' })
+      // How to call, which is the agent skill's part on it: that a choice the page carries is made there, with an example of a small page
+      for (const words of [
+        ['attention', '--help'],
+        ['help', 'attention'],
+      ]) {
+        const help = (await run(m, words, b.env)).out
+        expect(help.replace(/\s+/g, ' ')).toContain('A choice your page carries is made on the page.')
+        expect(help).toContain('<button data-do="delete">Delete them</button>')
+        expect(help).toContain(`at most ${LIMITS.attentionBytes / 1024} KB`)
+      }
+      // An It that says it takes no calls is not asked for one
       b.config.answer = () => ({ protocol: 1, issuer: 'http://127.0.0.1:23001', takes: [] })
       b.asked.length = 0
-      const older = await run(m, ['ask', 'Which?', '--answer', 'a=A'], { ...b.env, ...started })
-      expect([older.code, error(older).message]).toEqual([2, expect.stringContaining('takes no questions')])
-      expect(b.asked.filter((x) => x.path === 'workspaces:ask')).toEqual([])
+      const older = await run(m, ['attention', 'Which?'], { ...b.env, ...started })
+      expect([older.code, error(older).message]).toEqual([2, expect.stringContaining('takes no calls')])
+      expect(b.asked.filter((x) => x.path.startsWith('attention:'))).toEqual([])
+      // And the commands it had for a question are no commands
+      for (const gone of ['ask', 'unask']) expect(error(await run(m, [gone, 'Which?'], { ...b.env, ...started })).message).toBe(`No such command: ${gone}`)
     } finally {
       await b.close()
     }
   })
 
-  test('is given the person’s answer, and what they typed in place of answering, in words an agent reads', async () => {
+  test('is given what the small page of its call sent, for its workspace and for a page, in words an agent reads', async () => {
     const m = machine()
     const answer = {
       id: 'answer-1',
       artifact: `.${WORKSPACE}`,
       title: '',
-      name: 'it:answer',
-      payload: JSON.stringify({ ask: 'ask-1', question: 'Which week?', value: 'may', label: 'In May' }),
+      name: 'run',
+      payload: JSON.stringify({ now: true }),
       at: 1,
       attended: true,
       session: conversation,
       workspace: WORKSPACE,
+      call: { sentence: 'Run the migration?' },
       delivery: 'pending',
       route: null,
       outcome: null,
     }
-    const typed = { ...answer, id: 'typed-1', name: 'it:message', payload: JSON.stringify({ text: 'June, please', asked: 'Which week?' }) }
+    const onPage = { ...answer, id: 'answer-2', artifact: 'plan', title: 'The plan', workspace: undefined }
     const b = await backend(m, ({ path: fn, args }) =>
-      fn === 'delivery:get' ? (args.id === 'answer-1' ? answer : typed) : fn === 'workspaces:bind' ? {} : null,
+      fn === 'delivery:get' ? (args.id === 'answer-1' ? answer : onPage) : fn === 'workspaces:bind' ? {} : null,
     )
     try {
       const read = printed(await run(m, ['action', 'answer-1'], { ...b.env, ...started }))
-      expect(read).toMatchObject({ workspace: WORKSPACE, answeredByTheUser: true, question: 'Which week?', value: 'may', label: 'In May' })
-      expect(read.text).toContain('The user answered the question you asked in It')
-      const instead = printed(await run(m, ['action', 'typed-1'], { ...b.env, ...started }))
-      expect(instead).toMatchObject({ typedByTheUser: true, typedInPlaceOf: 'Which week?' })
-      expect(instead.text).toContain('in place of choosing one of its answers')
+      expect(read).toMatchObject({ workspace: WORKSPACE, action: 'run', data: { now: true }, answersYourCall: true, call: 'Run the migration?' })
+      expect(read.text).toContain(
+        '[It] The small page of your call in It, in the workspace this conversation is, sent this just after someone used it: run {"now":true}',
+      )
+      expect(read.text).toContain('The call was "Run the migration?", and it is closed now.')
+      const page = printed(await run(m, ['action', 'answer-2'], { ...b.env, ...started }))
+      expect(page).toMatchObject({ page: 'plan', answersYourCall: true, call: 'Run the migration?', answer: expect.stringContaining('answer on the page') })
+      expect(page.text).toContain('[It] The small page of your call for the page "The plan" (plan) sent this')
     } finally {
       await b.close()
     }

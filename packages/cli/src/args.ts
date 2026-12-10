@@ -26,6 +26,7 @@ export const BOOLEAN = new Set([
   'supervised',
   'refresh',
   'everywhere',
+  'off',
 ])
 /** The switches that take a value: every other name a command line gives is refused, so that a misspelt one is never taken for nothing and the word after it never lost. */
 export const VALUED = new Set([
@@ -53,9 +54,6 @@ export const VALUED = new Set([
   'number',
   'after',
   'state-file',
-  'answer',
-  'primary',
-  'detail',
 ])
 export interface Args {
   _: string[]
@@ -76,8 +74,7 @@ export const OPTIONS: Record<string, readonly string[]> = {
   say: [],
   doing: [],
   title: [],
-  ask: ['answer', 'primary', 'detail', 'code'],
-  unask: [],
+  attention: ['id', 'html', 'file', 'off'],
   open: ['on', 'on-id', 'everywhere'],
   notify: ['id', 'on', 'on-id', 'everywhere', 'sticky', 'button'],
   displays: [],
