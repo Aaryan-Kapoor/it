@@ -222,6 +222,8 @@ Every taking of a click to hand it over has a receipt of its own, so that a word
 
 `it ack` needs no receipt, and is taken at its word. Update It on every machine that joined, and start agent apps again after an update.
 
+A machine that gets no answer when it asks to take a click asks again under the same receipt, and its first asking may still arrive, much later. It keeps with each click the receipts its earlier takings were made under, the last thirty-two of them, and never takes the click again under one of those. So an asking that arrives after later takings have come and gone takes nothing, and what the earlier taking goes on to say is said of no taking that holds the click. A click keeps no more than thirty-two of them: an asking under an older receipt than those, arriving that late, would be taken for a new taking. That many takings come between only where a click could not be handed over again and again.
+
 ### It is not made for the public internet
 
 Do not forward a port to It, give it a public address, open it to the internet with Tailscale Funnel, or put it where strangers can reach it. It has no encryption, it answers only to the machine's own names, and its limits on how fast a caller may try things are sized for one household. `it network on` does not reach the internet, and `it network internet`, which does, is there for a person who has weighed all of this and means to be reached from anywhere, not as a way to reach It from outside your home: Tailscale is that way.
