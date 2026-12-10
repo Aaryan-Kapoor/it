@@ -4133,9 +4133,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     tabs: await tabsOf(two.page),
     pinOrDelete: await two.page.locator('.card .tray').count(),
   }
-  // A screen's home is its pages, with nothing to start
+  // The front of the site, for a screen, is its pages, with nothing to start
   await two.page.goto(APP)
-  offered.home =
+  offered.front =
     (await until(() => two.page.locator('main.grid-view').isVisible())) && (await two.page.locator('.fr-bar, .pl').count()) === 0
       ? 'the pages'
       : 'something else'
@@ -4152,7 +4152,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   check(
     'the site offers a screen its pages and its own settings, and nothing that manages: no machines, no other displays, no pinning or deleting, no export and no erasing',
     offered.tabs === 'Pages' &&
-      offered.home === 'the pages' &&
+      offered.front === 'the pages' &&
       offered.pinOrDelete === 0 &&
       offered.machines === 'the pages' &&
       offered.displays === 'the pages' &&
@@ -7141,7 +7141,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // conversation all the same.
   {
     const W = home('w')
-    const joined = await join(W, marked('e2e start box'))
+    const joined = await join(W, marked('e2e composer'))
     noteHome(W, noteWhenSeen)
     // A Codex of this machine's own, with nothing under It's name that another It folder put there
     const codexHome = path.join(W, 'codex-home')
@@ -7356,11 +7356,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     // The same, from a person's hands: the pill at the foot of the pages, the composer it opens, the
     // new card that comes up first, the workspace it opens, the change into the page its agent
     // makes, the seat over that page, an answer and a message given there, and Stop
-    const atHome = box.page
-    const machineName = marked('e2e start box')
+    const onPages = box.page
+    const machineName = marked('e2e composer')
     /** Chooses a file in the chooser a button opens, as a person does. */
     const attach = async (button, file) => {
-      const [chooser] = await Promise.all([atHome.waitForEvent('filechooser', { timeout: 10_000 }), button.click()])
+      const [chooser] = await Promise.all([onPages.waitForEvent('filechooser', { timeout: 10_000 }), button.click()])
       await chooser.setFiles(file)
     }
     /**
@@ -7368,18 +7368,18 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
      * workspace by its id. With `opens` false the card is left closed, and the person stays on the pages.
      */
     const startFromSite = async (prompt, file, opens = true) => {
-      await atHome.goto(`${APP}/`)
-      const pill = atHome.locator('.pl-words')
+      await onPages.goto(`${APP}/`)
+      const pill = onPages.locator('.pl-words')
       await awaited('the pages did not show the pill', () => pill.isVisible(), 20_000)
       // Pressed, the pill is the composer, with the keyboard in its words
       await pill.click()
-      await atHome.locator('.cp-words').fill(prompt)
+      await onPages.locator('.cp-words').fill(prompt)
       // Each choice is made in a menu, which a control of the composer opens over it
-      const menu = (name) => atHome.locator(`.cp [data-menu="${name}"]`)
+      const menu = (name) => onPages.locator(`.cp [data-menu="${name}"]`)
       const row = (text) =>
-        atHome
+        onPages
           .locator('.pop [data-row]')
-          .filter({ has: atHome.locator('.pop-name', { hasText: text }) })
+          .filter({ has: onPages.locator('.pop-name', { hasText: text }) })
           .first()
       // With a file, chosen from the plus
       if (file) {
@@ -7391,17 +7391,17 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       await menu('machine').click()
       await row(machineName).click()
       await menu('model').click()
-      await atHome.locator('.pop-side-b[aria-label="Codex"]').click()
+      await onPages.locator('.pop-side-b[aria-label="Codex"]').click()
       await row(/^Codex’s default$/).click()
       await menu('folder').click()
-      await atHome.locator('.pop').getByLabel('Path').fill(folder)
-      await atHome.locator('.pop').getByLabel('Path').press('Enter')
-      await atHome.getByRole('button', { name: 'Start', exact: true }).click()
+      await onPages.locator('.pop').getByLabel('Path').fill(folder)
+      await onPages.locator('.pop').getByLabel('Path').press('Enter')
+      await onPages.getByRole('button', { name: 'Start', exact: true }).click()
       // The person stays on the pages, where the new card comes up first with the keys on it, and from there it is opened
-      const first = atHome.locator('.gr-card').first()
+      const first = onPages.locator('.gr-card').first()
       const came = await until(
         async () =>
-          (await atHome.locator('.cp').count()) === 0 &&
+          (await onPages.locator('.cp').count()) === 0 &&
           /^\/w\/w[a-z0-9]+$/.test((await first.getAttribute('href').catch(() => null)) ?? '') &&
           (await first.evaluate((el) => el === document.activeElement).catch(() => false)),
         20_000,
@@ -7409,9 +7409,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       )
       if (!came) return undefined
       if (!opens) return /\/w\/(w[a-z0-9]+)$/.exec((await first.getAttribute('href').catch(() => null)) ?? '')?.[1]
-      await atHome.keyboard.press('Enter')
-      await until(() => /\/w\/w[a-z0-9]+$/.test(atHome.url()), 20_000, 200)
-      return /\/w\/(w[a-z0-9]+)$/.exec(atHome.url())?.[1]
+      await onPages.keyboard.press('Enter')
+      await until(() => /\/w\/w[a-z0-9]+$/.test(onPages.url()), 20_000, 200)
+      return /\/w\/(w[a-z0-9]+)$/.exec(onPages.url())?.[1]
     }
     const fromTheBox = path.join(W, 'itinerary.txt')
     writeFileSync(fromTheBox, `Friday to Sunday ${PRIVATE_MARK}`)
@@ -7419,7 +7419,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     const intoPage = siteKey
       ? await until(
           async () =>
-            (await atHome
+            (await onPages
               .frameLocator('.ws-face iframe')
               .locator('h1')
               .innerText({ timeout: 1000 })
@@ -7428,11 +7428,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
           500,
         )
       : undefined
-    const seated = intoPage ? await until(() => atHome.locator('.ws-seat').first().isVisible(), 20_000, 250) : undefined
+    const seated = intoPage ? await until(() => onPages.locator('.ws-seat').first().isVisible(), 20_000, 250) : undefined
     check(
       'started from the pill at the foot of the pages, the agent’s card comes up first with the keys on it, and opened, its workspace changes into the page its agent made, with the seat over it',
       Boolean(siteKey) && Boolean(intoPage) && Boolean(seated) && (await workspaceOf(siteKey))?.face?.slug === `plan-${siteKey.slice(1, 13)}`,
-      `${atHome.url().replace(/#.*/, '')} ${JSON.stringify((await workspaceOf(siteKey ?? ''))?.status)} says: ${(await atHome.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)}`,
+      `${onPages.url().replace(/#.*/, '')} ${JSON.stringify((await workspaceOf(siteKey ?? ''))?.status)} says: ${(await onPages.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)}`,
     )
     const siteSaved = path.join(folder, `sent-with-the-start-${siteKey}.txt`)
     check(
@@ -7442,7 +7442,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
     // The call its agent made is shown in the seat, with its small page in a frame of its own, and is answered by the small page's own button
     const siteReopened = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${siteKey}.txt`)
-    const inSeat = atHome.locator('.ws-seat .call')
+    const inSeat = onPages.locator('.ws-seat .call')
     const sentenceShown = await until(
       async () =>
         (await inSeat
@@ -7453,10 +7453,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       30_000,
       250,
     )
-    const answerButton = atHome.frameLocator('.ws-seat .call iframe').getByRole('button', { name: 'In May' })
+    const answerButton = onPages.frameLocator('.ws-seat .call iframe').getByRole('button', { name: 'In May' })
     const offeredAnswer = await until(() => answerButton.isVisible(), 30_000, 250)
     // The frame is as tall as the small page says it is, and no taller than the site lets a call be
-    const frameBox = offeredAnswer ? await atHome.locator('.ws-seat .call iframe').boundingBox() : null
+    const frameBox = offeredAnswer ? await onPages.locator('.ws-seat .call iframe').boundingBox() : null
     // A call that has only just come takes no press: the press is made once it does
     if (offeredAnswer) await until(async () => (await inSeat.first().getAttribute('data-fresh')) === null, 5000, 100)
     if (offeredAnswer) await answerButton.click()
@@ -7481,8 +7481,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         frameBox !== null &&
         frameBox.height >= 40 &&
         frameBox.height <= 640,
-      `${JSON.stringify({ sentenceShown: Boolean(sentenceShown), offeredAnswer: Boolean(offeredAnswer), frame: frameBox })} ${atHome.url().replace(/#.*/, '')} says: ${(
-        await atHome
+      `${JSON.stringify({ sentenceShown: Boolean(sentenceShown), offeredAnswer: Boolean(offeredAnswer), frame: frameBox })} ${onPages.url().replace(/#.*/, '')} says: ${(
+        await onPages
           .locator('.ws-seat')
           .first()
           .innerText()
@@ -7492,19 +7492,19 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         .slice(0, 300)}`,
     )
     // And what is typed in the seat reaches it too: the seat is opened, where its box to type in is
-    await atHome
+    await onPages
       .locator('.ws-seat')
       .getByRole('button', { name: 'Open the conversation' })
       .first()
       .click()
       .catch(() => {})
-    const typeHere = atHome.locator('.ws-seat').getByLabel('Tell Codex something').first()
+    const typeHere = onPages.locator('.ws-seat').getByLabel('Tell Codex something').first()
     const canType = await until(() => typeHere.isVisible(), 20_000, 250)
     const fromTheSeat = path.join(W, 'notes.txt')
     writeFileSync(fromTheSeat, `no museums ${PRIVATE_MARK}`)
     if (canType) {
       // With a file, attached in the seat's own box
-      await attach(atHome.locator('.ws-seat .ws-tool[aria-label="Attach files or pictures"]').first(), fromTheSeat).catch(() => {})
+      await attach(onPages.locator('.ws-seat .ws-tool[aria-label="Attach files or pictures"]').first(), fromTheSeat).catch(() => {})
       await typeHere.fill(marked('Make it shorter'))
       await typeHere.press('Enter')
     }
@@ -7514,7 +7514,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     check(
       'what the person types in the seat reaches the agent, by reopening its conversation',
       Boolean(canType) && Boolean(typedHere) && readFileSync(siteReopened, 'utf8').includes('typed this to you in It'),
-      `${atHome.url().replace(/#.*/, '')} connector said: ${connectorW.log.slice(-400)}`,
+      `${onPages.url().replace(/#.*/, '')} connector said: ${connectorW.log.slice(-400)}`,
     )
     /** The files a reopened agent wrote out from a message, but the one sent through the backend's own function above. */
     const seatSaved = () => readdirSync(folder).filter((name) => name.startsWith('sent-with-a-message-') && name !== path.basename(savedFromMessage))
@@ -7525,8 +7525,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       `saved: ${seatSaved().length}`,
     )
     // And what the person does on the workspace's page reopens it as well, though Auto-wake is off for Codex there
-    const tapped = await until(() => atHome.frameLocator('.ws-face iframe').locator('#pick').isVisible(), 20_000, 250)
-    if (tapped) await atHome.frameLocator('.ws-face iframe').locator('#pick').click()
+    const tapped = await until(() => onPages.frameLocator('.ws-face iframe').locator('#pick').isVisible(), 20_000, 250)
+    if (tapped) await onPages.frameLocator('.ws-face iframe').locator('#pick').click()
     const tapReached = tapped
       ? await until(() => existsSync(siteReopened) && readFileSync(siteReopened, 'utf8').includes('pick {"week":"may"}'), 60_000, 500)
       : undefined
@@ -7540,14 +7540,14 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       const key = await startFromSite(prompt)
       const working = key ? await until(async () => (await workspaceOf(key))?.status === 'working', 60_000, 500) : undefined
       // Its page is up by the time it works on: the seat is opened, where Stop is with the rest of the conversation
-      await until(() => atHome.locator('.ws-seat').first().isVisible(), 20_000, 250)
-      await atHome
+      await until(() => onPages.locator('.ws-seat').first().isVisible(), 20_000, 250)
+      await onPages
         .locator('.ws-seat')
         .getByRole('button', { name: 'Open the conversation' })
         .first()
         .click()
         .catch(() => {})
-      const stopButton = atHome.locator('button.ws-stopb, button.ws-stopx').first()
+      const stopButton = onPages.locator('button.ws-stopb, button.ws-stopx').first()
       const offered = working ? await until(() => stopButton.isVisible(), 20_000, 250) : undefined
       if (offered) await stopButton.click()
       // Stopped from the backend where the site offered no way, so that nothing is left running
@@ -7571,14 +7571,14 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     // count opens the window that shows the call's small page, where the person answers it
     const pillKey = await startFromSite(marked('Plan a week in Lisbon'), undefined, false)
     const pillTitle = pillKey ? (await workspaceOf(pillKey))?.title : undefined
-    const count = atHome.locator('.pl-need')
+    const count = onPages.locator('.pl-need')
     const calledFor = async () =>
       pillKey ? (await ask('query', 'attention:open', {}, await ownerToken())).value?.find((c) => c.workspace === pillKey) : undefined
     const called = pillKey ? await until(calledFor, 60_000, 500) : undefined
     const counted = called ? await until(async () => /^\d+ needs? you$/.test(await count.innerText().catch(() => '')), 20_000, 250) : undefined
-    const stayedOnPages = new URL(atHome.url()).pathname === '/'
+    const stayedOnPages = new URL(onPages.url()).pathname === '/'
     if (counted) await count.click()
-    const callWindow = atHome.locator('.cw')
+    const callWindow = onPages.locator('.cw')
     // Its call is found among the ones that are open, with the arrow that goes to the next
     const inWindow = counted
       ? await until(
@@ -7590,17 +7590,17 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
                 .catch(() => '')) === pillTitle
             )
               return true
-            await atHome.keyboard.press('ArrowRight')
+            await onPages.keyboard.press('ArrowRight')
             return false
           },
           20_000,
           500,
         )
       : undefined
-    const inMay = atHome.frameLocator('.cw-page[data-in] iframe').getByRole('button', { name: 'In May' })
+    const inMay = onPages.frameLocator('.cw-page[data-in] iframe').getByRole('button', { name: 'In May' })
     const offeredInPill = inWindow ? await until(() => inMay.isVisible(), 30_000, 250) : undefined
     // Nothing behind the window is dimmed, and a call that has only just come takes no press: the press is made once it does
-    const dimmed = await atHome.locator('.pl-veil').count()
+    const dimmed = await onPages.locator('.pl-veil').count()
     if (offeredInPill) await until(async () => (await callWindow.getAttribute('data-fresh')) === null, 5000, 100)
     if (offeredInPill) await inMay.click()
     const saidSent = offeredInPill
@@ -7651,7 +7651,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         Boolean(answeredInPill) &&
         Boolean(wentOn) &&
         (await calledFor()) === undefined,
-      `${JSON.stringify({ called: Boolean(called), counted: Boolean(counted), stayedOnPages, inWindow: Boolean(inWindow), offered: Boolean(offeredInPill), dimmed, saidSent: Boolean(saidSent), answered: Boolean(answeredInPill), wentOn: Boolean(wentOn) })} ${atHome.url().replace(/#.*/, '')}`,
+      `${JSON.stringify({ called: Boolean(called), counted: Boolean(counted), stayedOnPages, inWindow: Boolean(inWindow), offered: Boolean(offeredInPill), dimmed, saidSent: Boolean(saidSent), answered: Boolean(answeredInPill), wentOn: Boolean(wentOn) })} ${onPages.url().replace(/#.*/, '')}`,
     )
     await stopped(connectorW)
     await it(W, ['logout']).catch(() => {})

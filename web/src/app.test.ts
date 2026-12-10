@@ -894,9 +894,8 @@ describe('the owner, where It has workspaces', () => {
     await start('/')
     const bar = host.querySelector('.fr-bar')
     expect(bar).not.toBeNull()
-    // The bar the site had is the screen's, and the owner is given no sidebar
+    // The bar a screen has is not drawn for the owner, whose views are all under this one
     expect(host.querySelector('header.bar')).toBeNull()
-    expect(host.querySelector('.hm-side')).toBeNull()
     expect([...host.querySelectorAll('.fr-tabs a')].map((a) => a.textContent)).toEqual(['Pages', 'Machines', 'Screens', 'Settings'])
     expect(lit()).toEqual(['Pages'])
     // The front screen is the grid, with the pill that starts an agent over its foot
