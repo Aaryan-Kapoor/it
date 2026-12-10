@@ -115,45 +115,105 @@ def _it_home():
     return os.environ.get("IT_HOME") or (isinstance(IT_HOME_AT_SETUP, str) and IT_HOME_AT_SETUP) or os.path.join(os.path.expanduser("~"), ".it")
 
 
-def _goes_on_under(sessions):
-    """The id each of these conversations goes on under now, as Hermes's own record has it. One it cannot be read for is left out.
+def _from_record(later, earlier):
+    """What `later` reads from Hermes's own record of conversations through its storage interface, or else what `earlier` reads from it through SessionDB. Raises where neither can.
 
-    Hermes gives a conversation a new id when it compresses a long one, and writes down which
-    id became which. An id that nothing followed is its own answer. From Hermes 0.23.4 the
-    record is read through Hermes's storage interface, as its plugin guide says to
-    (persistence_assembly.py, open_persistence_reader), and what is left of the earlier class says
-    nothing of compression. An earlier Hermes has it in that class, read the way its own tools
-    read it (tools/process_registry_results.py, _owns_result). Both are looks that change nothing.
+    From Hermes 0.23.4 the record is read through the storage interface, as Hermes's plugin
+    guide says to (persistence_assembly.py, open_persistence_reader), and what is left of
+    SessionDB says nothing of compression. An earlier Hermes has it in SessionDB, read the way
+    its own tools read it (tools/process_registry_results.py, _owns_result). Both are looks that
+    change nothing.
     """
-
-    def read(goes_on_under):
-        found = {}
-        for session in sessions:
-            try:
-                now = goes_on_under(session)
-            except Exception:
-                continue  # one id that Hermes will not answer for says nothing of the others
-            if isinstance(now, str) and now:
-                found[session] = str(now)
-        return found
-
     try:
         from persistence_assembly import open_persistence_reader, profile_scope
 
         with open_persistence_reader(profile_scope().profile_dir) as record:
-            return read(record.lineage.tip)
+            return later(record)
     except Exception:
         pass
-    try:
-        from hermes_state import SessionDB
+    from hermes_state import SessionDB
 
-        record = SessionDB(read_only=True)
+    record = SessionDB(read_only=True)
+    try:
+        return earlier(record)
+    finally:
+        record.close()
+
+
+def _each(sessions, read):
+    """Hermes's answer for each id, where it is an id. One it will not answer for says nothing of the others."""
+    found = {}
+    for session in sessions:
         try:
-            return read(record.get_compression_tip)
-        finally:
-            record.close()
+            now = read(session)
+        except Exception:
+            continue
+        if isinstance(now, str) and now:
+            found[session] = str(now)
+    return found
+
+
+def _goes_on_under(sessions):
+    """The id each of these conversations goes on under after compression, as Hermes's own record has it. One it cannot be read for is left out.
+
+    Hermes gives a conversation a new id when it compresses a long one, and writes down which
+    id became which. An id that nothing followed is its own answer. A reset in place is not
+    followed here: the transcript it starts is another, which the pages made before do not belong to.
+    """
+    try:
+        return _from_record(lambda record: _each(sessions, record.lineage.tip), lambda record: _each(sessions, record.get_compression_tip))
     except Exception:
         return {}
+
+
+def _transcripts(sessions):
+    """The transcript each of these conversations is in now, as Hermes's own record has it. One it cannot be read for is left out.
+
+    That is the transcript Hermes puts a conversation away by. Through the storage interface it
+    is the one the conversation's receipt names, which compression and a reset in place (/new)
+    both move on (persistence/conversation/lineage.py, current_segments), else the compression
+    tip. SessionDB in an earlier Hermes keeps the receipt where a plugin is not given it, so there
+    it is the compression tip, which a reset does not move.
+    """
+
+    def later(record):
+        found = record.lineage.current_segments(list(sessions))
+        return {session: str(now) for session, now in found.items() if session in sessions and isinstance(now, str) and now}
+
+    try:
+        return _from_record(later, lambda record: _each(sessions, record.get_compression_tip))
+    except Exception:
+        return {}
+
+
+def _opened_in(session):
+    """Where a conversation that a program opened by this id goes on now, as far as Hermes's own record says.
+
+    (id, True) where the record names the transcript the conversation is in, which is the one its
+    receipt names, as Hermes's storage interface gives it. (id, False) where it gives only the
+    compression tip, as SessionDB does in an earlier Hermes. (id, None) where that tip is a
+    transcript that a reset in place ended, so that the conversation went on in one this Hermes
+    does not say. None where the record cannot be read.
+    """
+
+    def later(record):
+        now = record.lineage.current_segments([session]).get(session)
+        return (str(now), True) if isinstance(now, str) and now else None
+
+    def earlier(record):
+        now = record.get_compression_tip(session)
+        if not isinstance(now, str) or not now:
+            return None
+        row = record.get_session(now)
+        # hermes_state_mutation_reset.py ends the transcript a reset leaves with this reason
+        if isinstance(row, dict) and row.get("end_reason") == "session_reset":
+            return (str(now), None)
+        return (str(now), False)
+
+    try:
+        return _from_record(later, earlier)
+    except Exception:
+        return None
 
 
 def _continues(old, new):
@@ -432,10 +492,18 @@ class _Bridge:
         has sent anything in it.
 
         The hook names the conversation by the id Hermes first kept it under. Its turns, its
-        commands and the pages they make carry the id it goes on under, which is another once
-        Hermes has compressed it, and which Hermes puts it away by. That is the id it is asked
-        about under, and Hermes's record says which it is. Where the record cannot be read, the
-        add-on does not guess: a conversation whose hooks gave this very id is asked about again,
+        commands and the pages they make carry the id of the transcript it is in now, which
+        Hermes puts it away by, and which is another once Hermes has compressed it or the person
+        has started it afresh in place with /new. That is the id it is asked about under, and
+        Hermes's record says which it is. Only after a compression do the pages made under the
+        id it was opened by belong to it still.
+
+        What a turn said is never replaced by a guess. A conversation already asked about under
+        another id is moved to the one the record gives only where the record names the
+        transcript the conversation is in, or where the compression tip it gives continues the id
+        already asked about. A conversation whose compression tip a reset ended, in a Hermes that
+        does not let a plugin read where it went on, is asked about from its next turn. Where the
+        record cannot be read, a conversation whose hooks gave this very id is asked about again,
         one that a turn gave another id keeps it, and any other is asked about from its next turn.
 
         Only a conversation with a name is taken, since a message by that name reaches that
@@ -445,18 +513,37 @@ class _Bridge:
         key = _session_key()
         if not key or not isinstance(session_id, str) or not session_id:
             return
-        now = _goes_on_under([session_id]).get(session_id)
         with self._lock:
             if session_id in self._helpers:
                 return
-            if now is None:
-                here = self._talks.get(key)
-                if here is None or here.id != session_id:
-                    return
-        talk = self._note(now or session_id)
+            here = self._talks.get(key)
+            heard = here.id if here is not None else None
+        # Read outside the lock, since it reads a file of Hermes's
+        found = _opened_in(session_id)
+        if found is None:
+            if heard != session_id:
+                return
+            now, sure = session_id, False
+        else:
+            now, sure = found
+        if sure is None:
+            # Started afresh in place, in a transcript this Hermes does not say. The one the reset
+            # ended is never asked about again, so that a click on a page made in it cannot start
+            # a turn in the fresh one, and the fresh one is asked about from its next turn.
+            with self._lock:
+                if here is not None and self._talks.get(key) is here and here.id == now:
+                    here.closed = True
+            return
+        if heard is not None and heard != now and not sure and not _continues(heard, now):
+            return  # nothing says that the id a turn gave goes on under this one, so what the turn said stands
+        follows = now != session_id and (not sure or _continues(session_id, now))
+        with self._lock:
+            if self._talks.get(key) is not here or (here is not None and here.id != heard):
+                return  # a turn spoke for the conversation meanwhile, and what it said stands
+        talk = self._note(now)
         if talk:
             with self._lock:
-                if talk.id == now and now != session_id and session_id not in talk.told:
+                if follows and talk.id == now and session_id not in talk.told:
                     # The pages made before Hermes compressed it are under the id it was opened
                     # by. The connector is told that they are this conversation's, once.
                     talk.told.add(session_id)
@@ -475,10 +562,11 @@ class _Bridge:
         talk.wait_until = 0.0
 
     def conversation_closed(self, session_id="", **_):
-        """Hermes has put a conversation away, which it names by the id the conversation goes on under.
+        """Hermes has put a conversation away, which it names by the transcript the conversation is in now.
 
-        A conversation that Hermes compressed since a hook last spoke for it is still here under
-        the id it had before, and Hermes's record says that the one put away is it.
+        A conversation that Hermes compressed, or that was started afresh in place, since a hook
+        last spoke for it is still here under the id it had before. It is put away too where
+        Hermes's record says that the transcript put away is the one that id's conversation is in now.
         """
         if not isinstance(session_id, str) or not session_id:
             return
@@ -491,7 +579,7 @@ class _Bridge:
         if not others:
             return
         # Asked outside the lock, since it reads a file of Hermes's, and once for them all
-        became = _goes_on_under(others)
+        became = _transcripts(others)
         with self._lock:
             for talk in self._talks.values():
                 if not talk.closed and became.get(talk.id) == session_id:
