@@ -28,6 +28,7 @@ export const BOOLEAN = new Set([
   'everywhere',
   'off',
   'guide',
+  'print',
 ])
 /** The switches that take a value: every other name a command line gives is refused, so that a misspelt one is never taken for nothing and the word after it never lost. */
 export const VALUED = new Set([
@@ -103,6 +104,7 @@ export const OPTIONS: Record<string, readonly string[]> = {
   'tour clear': [],
   'tour answer': ['file', 'wait', 'no-wait', 'timeout'],
   'tour next': ['timeout'],
+  triage: ['print'],
   telemetry: [],
   upgrade: ['check'],
   runs: [],

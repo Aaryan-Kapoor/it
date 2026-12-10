@@ -57,7 +57,7 @@ try {
   console.error(e.message)
   process.exit(1)
 }
-// What each program carries inside it is written first: the add-ons, the tour, the site, and
+// What each program carries inside it is written first: the add-ons, the tour, the guide to triage, the site, and
 // the backend functions. The site and the script every page is given are built here, from the
 // source as it is now: a site built before the last change to it would be packed as it was.
 const top = path.join(here, '../..')
@@ -74,6 +74,7 @@ if (!codexPluginKept) {
   process.exit(1)
 }
 await import('./tour.mjs')
+await import('./triage.mjs')
 await import('./site.mjs')
 const { FUNCTIONS_HASH } = await import('../../scripts/functions.mjs')
 const out = path.join(here, 'dist/bin')
