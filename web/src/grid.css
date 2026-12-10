@@ -167,26 +167,26 @@
   inset: 0;
   display: block;
 }
+/* The words begin under the corner's mark, and the oldest of them go out of sight there first */
 .gr-words {
   position: absolute;
-  inset: 0;
+  inset: 38px 0 0;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
   gap: 5px;
-  padding: 40px 15px 34px;
+  padding: 2px 15px 34px;
   overflow: hidden;
   color: var(--fr-fg-2);
   font-size: 12px;
   line-height: 1.45;
 }
+/* Each of its lines is two rows at most. Cut by its height and not by a clamp, which would put the caret on a row of its own */
 .gr-words > span {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
+  display: block;
   flex: none;
+  max-height: 2.9em;
+  overflow: hidden;
 }
 .gr-words > span:last-child {
   color: var(--fg);
@@ -534,7 +534,7 @@
     line-height: 16.5px;
   }
   .gr-words {
-    padding: 34px 12px 12px;
+    padding: 2px 12px 12px;
   }
   .gr-pin {
     display: none;

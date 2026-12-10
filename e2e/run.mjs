@@ -112,13 +112,15 @@ function check(name, ok, detail = '') {
 const section = (title) => console.log(`\n${title}`)
 /** The sections the bar over the site offers, by their names alone: a count beside one, as Pages has, is no part of its name. */
 const tabsOf = (p) => p.locator('header.bar nav a').evaluateAll((links) => links.map((a) => a.firstChild?.textContent ?? '').join())
-/** The ways the owner's sidebar leads, at its top, by their names alone: the count beside Pages is no part of its name. */
-const homeLinksOf = (p) => p.locator('.hm-ways .hm-way-t').evaluateAll((names) => names.map((n) => n.textContent ?? '').join())
-/** Opens the menu at the foot of the owner's sidebar, which holds what is this browser's: its name, notifications, the tour and signing out. */
-const footMenu = async (p) => {
-  await p.locator('.hm-you').click()
-  await p.locator('.hm-menu').waitFor()
+/** The tabs of the bar over the owner's views, by their names. */
+const ownerTabsOf = (p) => p.locator('.fr-tabs a').evaluateAll((tabs) => tabs.map((a) => a.textContent ?? '').join())
+/** Goes to one of the owner's views by its tab, as a person goes, with no load of the page. */
+const toTab = async (p, name) => {
+  await p.locator('.fr-tabs a', { hasText: name }).click()
+  await p.locator(`.fr-tabs a[aria-current="page"]`, { hasText: name }).waitFor()
 }
+/** The row of Settings that is this browser's own display, which says its name and renames it. Signing out is in the row under it. */
+const thisScreen = (p) => p.locator('.row', { hasText: 'This screen' })
 async function until(fn, ms = 10_000, every = 200) {
   const end = Date.now() + ms
   for (;;) {
@@ -1316,8 +1318,8 @@ try {
     'the address `it site` prints pairs the browser as the owner’s, and the code is gone from its address bar',
     (await until(() => paired(page), 20_000)) &&
       page.url() === `${APP}/` &&
-      // The home, whose sidebar leads to the pages and to what only the owner's browser has
-      (await until(async () => (await homeLinksOf(page)) === 'New workspace,Go to,Pages,Machines,Displays,Settings')) &&
+      // The owner's front screen is the pages, under the bar whose tabs lead to what only the owner's browser has
+      (await until(async () => (await ownerTabsOf(page)) === 'Pages,Machines,Screens,Settings')) &&
       (await sessionOf(page)).role === 'owner',
     (await page.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 200),
   )
@@ -1354,7 +1356,7 @@ try {
 
   // ------------------------------------------------------------------
   section('Showing')
-  // The pages are listed under Pages: the site's own address is the home
+  // The pages are the owner's front screen, and the address they had before still leads to them
   await page.goto(`${APP}/pages`)
   check('the site lists the page', await until(() => page.locator(`a.cover[href="/p/${slug}"]`).isVisible()))
   // Everything the first tab is answered from where pages are shown is noted, with the policy each answer carried
@@ -3668,16 +3670,15 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     displays.length >= 1 && displays.some((d) => /^(Chrome|Firefox) on /.test(d.name) && !d.named),
     JSON.stringify(displays),
   )
-  // The owner names the display from the foot of the sidebar, which every view of theirs has
-  await page.goto(`${APP}/pages`)
-  await footMenu(page)
-  await page.getByRole('menuitem', { name: 'Name this display' }).click()
-  await page.locator('.hm-name input').fill(WALL)
-  await page.locator('.hm-name button[type=submit]').click()
+  // The owner names the display under Settings, where what is this browser's is
+  await page.goto(`${APP}/settings`)
+  await thisScreen(page).getByRole('button', { name: 'Rename' }).click()
+  await page.getByLabel('Display name').fill(WALL)
+  await page.getByRole('button', { name: 'Save' }).click()
   check(
-    'the person names the display from the foot of the sidebar',
+    'the person names the display under Settings',
     (await until(async () => (await it(A, ['displays'])).some((d) => d.name === WALL && d.named))) &&
-      (await until(() => page.locator('.hm-you-name', { hasText: WALL }).isVisible())),
+      (await until(() => thisScreen(page).locator('.row-name', { hasText: WALL }).isVisible())),
   )
   const shownOnWall = await it(A, ['open', slug, '--on', WALL.toLowerCase()])
   check('an agent brings a page up on a display by name', shownOnWall.shownOn.includes(WALL) && (await until(() => page.url().endsWith(`/p/${slug}`))))
@@ -4133,7 +4134,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // A screen's home is its pages, with nothing to start
   await two.page.goto(APP)
   offered.home =
-    (await until(() => two.page.locator('main.grid-view').isVisible())) && (await two.page.locator('.hm').count()) === 0 ? 'the pages' : 'something else'
+    (await until(() => two.page.locator('main.grid-view').isVisible())) && (await two.page.locator('.fr-bar, .gr-start').count()) === 0
+      ? 'the pages'
+      : 'something else'
   for (const managing of ['machines', 'displays']) {
     await two.page.goto(`${APP}/${managing}`)
     offered[managing] = (await until(() => two.page.locator('main.grid-view').isVisible()))
@@ -4153,7 +4156,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       offered.displays === 'the pages' &&
       // What this screen allowed pages to record is its own to see and take back
       offered.settings === 'This browser,Microphone and camera' &&
-      !/Download|Erase|Forget|Revoke|Add a display/.test(offered.buttons),
+      !/Download|Erase|Forget|Revoke|Add a screen/.test(offered.buttons),
     JSON.stringify(offered),
   )
   // And what the backend itself answers a screen's session that asks for those things all the same
@@ -5027,7 +5030,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       // The owner's browser, on the machine itself, now shows what another screen opens
       const forThere = await screenCode(one)
       check(
-        'once the network is on, “Add a display” shows the address another screen opens, at this machine’s address on the network, with a picture of it for a camera',
+        'once the network is on, “Add a screen” shows the address another screen opens, at this machine’s address on the network, with a picture of it for a camera',
         forThere.address === `${near}/pair#${forThere.code}` && forThere.pictured,
         `${String(forThere.address).replace(/#.*/, '#…')}; pictured: ${forThere.pictured}`,
       )
@@ -5847,8 +5850,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     'This browser could not be signed out, because It could not be reached to end its pairing. It is still paired with It: try again when the connection is back, or stay paired.'
   const saysItCouldNot = () => until(() => staying.page.getByRole('alert').filter({ hasText: COULD_NOT }).isVisible(), 30_000)
   const asksToSignOut = async () => {
-    await footMenu(staying.page)
-    await staying.page.getByRole('menuitem', { name: 'Sign out' }).click()
+    await toTab(staying.page, 'Settings')
+    await staying.page.getByRole('button', { name: 'Sign out' }).click()
   }
   await staying.context.route(`${APP}/session/end`, (route) => route.abort('connectionfailed'))
   // From here until it is signed out it names the session it holds, to end it
@@ -5902,12 +5905,12 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const theOwners = await displayOf(page)
   const toldOfTheOwners = toldItIsOver(theOwners)
   const second = await one.context.newPage()
-  await second.goto(`${APP}/`)
-  await footMenu(second)
+  await second.goto(`${APP}/settings`)
+  await second.getByRole('button', { name: 'Sign out' }).waitFor()
   // Its other tab learns that the browser has signed out, and names the session it held
   nowNotPaired(one, 'the owner’s browser signed out in one of its tabs', { asks: 8 })
   const signedOutFrom = Date.now()
-  await second.getByRole('menuitem', { name: 'Sign out' }).click()
+  await second.getByRole('button', { name: 'Sign out' }).click()
   check('signing out in a tab shows there how to pair the browser', await until(() => second.locator('.door').isVisible(), 15_000))
   check('signing out in one tab takes the page off the screen in the other', await until(() => page.locator('.door').isVisible(), 15_000))
   const after = await onceToldItIsOver(theOwners, toldOfTheOwners, mine.url)
@@ -5947,14 +5950,14 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const pairedAgainFrom = Date.now()
   await pairAsOwner(page)
   nowPairedOrClosed(one)
-  // The foot of the sidebar names the display this browser is. The pages are gone to as a person
-  // goes, by the sidebar's link and with no load of the page, since a load would name the old session again
-  await page.locator('.hm-ways a', { hasText: 'Pages' }).click()
+  // Settings names the display this browser is. It is gone to as a person goes, by its tab and
+  // with no load of the page, since a load would name the old session again, and so are the pages after it
+  await toTab(page, 'Settings')
+  const isTheWall = await until(() => thisScreen(page).locator('.row-name', { hasText: WALL }).isVisible())
+  await toTab(page, 'Pages')
   check(
     'a browser that signed out is paired again with a new address from `it site`, and is the display it was',
-    (await sessionOf(page)).role === 'owner' &&
-      (await until(() => page.locator('.hm-you-name', { hasText: WALL }).isVisible())) &&
-      (await it(A, ['displays'])).filter((d) => d.name === WALL).length === 1,
+    (await sessionOf(page)).role === 'owner' && Boolean(isTheWall) && (await it(A, ['displays'])).filter((d) => d.name === WALL).length === 1,
     JSON.stringify(await it(A, ['displays'])),
   )
   // The tab that finds the browser paired names the session it signed out of once more, which
@@ -6116,16 +6119,15 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const hasToken = await until(() => page.evaluate(() => localStorage.getItem('it.signout') !== null), 20_000)
   // In another tab, as before, so that the page stays open to be tried afterwards
   const leavingTab = await one.context.newPage()
-  await leavingTab.goto(`${APP}/pages`)
+  await leavingTab.goto(`${APP}/settings`)
   // The tab signs out with what it knows of its own display, which it has once it shows the
   // display's name. Until then it has nothing to leave behind for the backend, and says it cannot sign out
-  await awaited('the tab did not come to know its own display', () => leavingTab.locator('.hm-you-name', { hasText: WALL }).isVisible(), 20_000)
+  await awaited('the tab did not come to know its own display', () => thisScreen(leavingTab).locator('.row-name', { hasText: WALL }).isVisible(), 20_000)
   const itsDisplayThen = await displayOf(page)
   const toldOfItThen = toldItIsOver(itsDisplayThen)
   goSilent()
-  await footMenu(leavingTab)
   nowNotPaired(one, 'the owner’s browser signed out in one of its tabs with the backend out of reach', { asks: 8 })
-  await leavingTab.getByRole('menuitem', { name: 'Sign out' }).click()
+  await leavingTab.getByRole('button', { name: 'Sign out' }).click()
   check(
     'with the backend out of reach, signing out still signs out, and says a page may take a while to stop',
     hasToken && (await until(() => leavingTab.locator('.door', { hasText: 'close its tab to be sure' }).isVisible(), 40_000)),
@@ -6164,7 +6166,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   page.once('dialog', (d) => d.accept())
   await page.goto(`${APP}/displays`)
   const forgetsItself = nowNotPaired(one, 'the owner’s browser forgot the display it is', { asks: 4 })
-  await page.locator('.row', { hasText: 'This display' }).getByRole('button', { name: 'Forget' }).click()
+  await page.locator('.row', { hasText: 'This screen' }).getByRole('button', { name: 'Forget' }).click()
   check('a display that is forgotten is signed out', await until(() => page.locator('.door').isVisible(), 20_000))
   // The browser has found out that it is not paired, and has done what it does about that:
   // had it been going to make itself a display again, it would have by now
@@ -6618,15 +6620,15 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   )
   check('and the screen says that the tour is on its way', await until(() => three.page.locator('.hello-coming').isVisible(), 10_000, 300))
   // The tour's menu comes up by itself, and when the tour's pages are taken away at its end the
-  // screen goes back to the home, which now offers things to ask for and not the way in again
+  // screen goes back to the pages, which now offer things to ask for and not the way in again
   await it(A, ['tour', 'show', 'menu'], touring)
   const onTourMenu = await until(() => new URL(three.page.url()).pathname === '/p/tour-menu', 20_000, 300)
   await it(A, ['tour', 'clear'], touring)
   check(
-    'when the tour’s pages are taken away at its end, the screen goes back to the home, and with nothing begun it offers things to ask for',
+    'when the tour’s pages are taken away at its end, the screen goes back to the pages, and with nothing begun it offers things to ask for',
     onTourMenu === true &&
       (await until(
-        // The home, which with nothing begun offers a few things to ask, each of which a press puts in the start box
+        // The pages, which with nothing begun offer under what starts an agent a few things to ask, each of which a press puts in the start box
         async () => new URL(three.page.url()).pathname === '/' && (await three.page.locator('.hm-first button.hm-try').count()) === 3,
         30_000,
         500,
@@ -7346,12 +7348,12 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       Boolean(working) && stopping.ok && stopping.value?.stopping === true && Boolean(stoppedNow),
       `${JSON.stringify({ working: Boolean(working), stopping, now: (await workspaceOf(longKey))?.status })} connector said: ${connectorW.log.slice(-600)}`,
     )
-    // The same, from a person's hands: the home's own start box, the workspace it opens, the change
+    // The same, from a person's hands: the start box at the foot of the pages, the workspace it opens, the change
     // into the page its agent makes, the seat over that page, an answer and a message given there,
     // and Stop
     const atHome = box.page
     const machineName = marked('e2e start box')
-    /** Starts an agent from the home's start box as a person does, and answers the workspace it opens, by its id. */
+    /** Starts an agent from the start box at the foot of the pages as a person does, and answers the workspace it opens, by its id. */
     /** Chooses a file in the box a button opens a chooser for, as a person does. */
     const attach = async (button, file) => {
       const [chooser] = await Promise.all([atHome.waitForEvent('filechooser', { timeout: 10_000 }), button.click()])
@@ -7360,7 +7362,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     const startFromSite = async (prompt, file) => {
       await atHome.goto(`${APP}/`)
       const asking = atHome.getByLabel('What should the agent do?')
-      await awaited('the home did not show its start box', () => asking.isVisible(), 20_000)
+      await awaited('the pages did not show the start box', () => asking.isVisible(), 20_000)
       await asking.fill(prompt)
       // With a file, attached in the start box itself
       if (file) await attach(atHome.locator('.hm-composer [aria-label="Attach files or pictures"]').first(), file)
@@ -7404,7 +7406,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       : undefined
     const seated = intoPage ? await until(() => atHome.locator('.ws-seat').first().isVisible(), 20_000, 250) : undefined
     check(
-      'started from the home’s start box, the agent opens the workspace at its own address, which changes into the page its agent made, with the seat over it',
+      'started from the start box at the foot of the pages, the agent opens the workspace at its own address, which changes into the page its agent made, with the seat over it',
       Boolean(siteKey) && Boolean(intoPage) && Boolean(seated) && (await workspaceOf(siteKey))?.face?.slug === `plan-${siteKey.slice(1, 13)}`,
       `${atHome.url().replace(/#.*/, '')} ${JSON.stringify((await workspaceOf(siteKey ?? ''))?.status)} says: ${(await atHome.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)}`,
     )

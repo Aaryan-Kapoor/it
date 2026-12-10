@@ -282,7 +282,7 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
                 ))}
               </ul>
             )}
-            {(archivedCount > 0 || showing === 'archived') && (
+            {(archivedCount > 0 || showing === 'archived') && !typed && (
               <p className="gr-foot">
                 <button
                   type="button"
@@ -375,7 +375,8 @@ function Card({
   return (
     <li className="gr-item" data-state={c.state}>
       <a
-        className="gr-card"
+        // `cover` is the name every card's link has had, which scripts find a page's card by
+        className="gr-card cover"
         href={c.href}
         data-key={c.key}
         aria-label={[c.title, said, c.sentence, c.unseen ? 'Finished' : null].filter(Boolean).join(', ')}
