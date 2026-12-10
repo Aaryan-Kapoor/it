@@ -991,6 +991,80 @@ describe('a start', () => {
     expect(chips()).toEqual(['november.csv'])
   })
 
+  /** A backend whose answer to a start waits until it is let through, or refused. */
+  const slow = () => {
+    const held: { make: () => void; refuse: (err: unknown) => void } = { make: () => {}, refuse: () => {} }
+    answer = async (name) =>
+      name === 'workspaces:start'
+        ? new Promise((ok, no) => {
+            held.make = () => ok({ key: 'wabcdefghijklmnop' })
+            held.refuse = no
+          })
+        : undefined
+    return held
+  }
+
+  test('closed and opened again before it is answered, it is still the one start: Enter sends no second, and its answer clears the words and closes the composer', async () => {
+    const held = slow()
+    await shown()
+    await open()
+    await type('Show the Q4 numbers')
+    await key(area(), 'Enter')
+    await key(area(), 'Escape')
+    expect(rest()!.textContent).toBe('Show the Q4 numbers')
+    // The composer drawn afresh knows the start is on its way, and sends the kept words no second time
+    await open()
+    expect(composer()!.hasAttribute('data-busy')).toBe(true)
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()).toHaveLength(1)
+    await act(async () => held.make())
+    await settle()
+    expect(starts()).toHaveLength(1)
+    expect(started).toEqual([['wabcdefghijklmnop', false]])
+    expect(composer()).toBeNull()
+    expect(rest()!.textContent).toBe('Make something new')
+  })
+
+  test('answered after the composer was closed and something else written, it leaves those words and the composer as they are, and what is sent next is another start', async () => {
+    const held = slow()
+    await shown()
+    await open()
+    await type('Show the Q4 numbers')
+    await key(area(), 'Enter')
+    await key(area(), 'Escape')
+    await open()
+    await type('And then the November detail')
+    await act(async () => held.make())
+    await settle()
+    expect(started).toEqual([['wabcdefghijklmnop', false]])
+    expect(composer()).not.toBeNull()
+    expect(area().value).toBe('And then the November detail')
+    await key(area(), 'Enter')
+    await settle(0)
+    expect(starts()).toHaveLength(2)
+    expect(starts()[1]!.args.prompt).toBe('And then the November detail')
+    expect(starts()[1]!.args.clientId).not.toBe(starts()[0]!.args.clientId)
+    await act(async () => held.make())
+  })
+
+  test('refused after the composer was closed, it says why beside the words it was refused for when the composer is opened again', async () => {
+    const { ConvexError } = await import('convex/values')
+    const held = slow()
+    await shown()
+    await open()
+    await type('Show the Q4 numbers')
+    await key(area(), 'Enter')
+    await key(area(), 'Escape')
+    await act(async () => held.refuse(new ConvexError({ code: 'unavailable', message: 'That machine is off.', off: true })))
+    await settle()
+    expect(started).toEqual([])
+    expect(rest()!.textContent).toBe('Show the Q4 numbers')
+    await open()
+    expect(composer()!.hasAttribute('data-busy')).toBe(false)
+    expect(host.querySelector('.cp [role="alert"]')!.textContent).toBe('studio is off. Start It there, or choose another machine.')
+  })
+
   test('opened filled in from a failed start, it holds what was asked and opens the choice to change, and starts nothing by itself', async () => {
     const { fillComposer } = await import('./startfill')
     await shown([machine, laptop])

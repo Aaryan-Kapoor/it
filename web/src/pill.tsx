@@ -9,12 +9,13 @@
 //
 // The draft, what is attached to it and the screen it is to be shown on are kept in this tab for
 // as long as it is open, so that closing the composer, or leaving Pages and coming back, loses
-// nothing. Files dropped anywhere on Pages are attached, and open the composer.
+// nothing. A start that is answered after its composer was closed lets go of what it sent, and of
+// nothing written since. Files dropped anywhere on Pages are attached, and open the composer.
 import { TAKES } from '@it/protocol'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { changeDraft, useAttach, useDraft } from './attach'
+import { changeDraft, draftOf, useAttach, useDraft } from './attach'
 import { CallCount, CallWindow, useQueue } from './calls'
-import { Composer } from './composer'
+import { Composer, type Sent } from './composer'
 import { useChoices } from './composer-choices'
 import type { MenuName } from './composer-menus'
 import { useBackendTakes, whenLetGo } from './lib'
@@ -112,6 +113,32 @@ export function Pill({
     keysBack.current = false
     to?.focus({ preventScroll: true })
   }, [holds])
+
+  /**
+   * A start was made. What it sent is let go of, from the draft as it stands now: words written
+   * since, and files added since, stay. The composer closes where it is the one that sent the
+   * start, or where nothing else has been written; one opened since, with other words in it, is
+   * left as it is. The start may be answered long after the composer that sent it was drawn, so
+   * everything here is read as it is now.
+   */
+  const startedNow = useRef(onStarted)
+  startedNow.current = onStarted
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+    }
+  }, [])
+  const made = (key: string, open: boolean, sent: Sent) => {
+    const untouched = draftOf(DRAFT).text === sent.text
+    change((d) => ({ ...d, text: d.text === sent.text ? '' : d.text, files: d.files.filter((p) => !sent.files.includes(p.id)) }))
+    // The screen it is shown on is chosen for one start, and goes back to this one
+    setShow(null)
+    if (!here.current) return
+    if (sent.here || untouched) close(false)
+    startedNow.current(key, open)
+  }
 
   // Asked for from elsewhere on Pages: a letter typed there lands in the words, and words handed over are added to the draft
   useEffect(() => {
@@ -254,10 +281,7 @@ export function Pill({
               opened={opened}
               shell={shell}
               onClose={close}
-              onStarted={(key, open) => {
-                close(false)
-                onStarted(key, open)
-              }}
+              onStarted={made}
             />
           )}
         </div>

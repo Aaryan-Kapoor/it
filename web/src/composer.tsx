@@ -4,16 +4,28 @@
 // asks, and send. Under the box is a thin row: the machine, the folder, and the screen it is shown
 // on. What is attached sits as chips over the words. Enter starts, Shift and Enter is a new line,
 // and Ctrl or ⌘ and Enter starts and opens the new page. A start that is refused says why here,
-// and the composer stays open with the words.
+// and the composer stays open with the words. The start that is on its way is kept apart from
+// the composer that sent it, which is drawn afresh each time it opens: closed and opened again
+// before the answer, it is the same start still on its way, and never a second one.
 import { TAKES } from '@it/protocol'
 import { useConvex } from 'convex/react'
-import { type ClipboardEvent, type KeyboardEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type ClipboardEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { type Picked, Thumb, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
 import { folderShort, PASTE_AS_FILE, screenChoices } from './composer-data'
 import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, PlusMenu, ShowMenu } from './composer-menus'
 import { Glyph } from './glyphs'
-import { displayKey, type Id, refusal, useBackendTakes } from './lib'
+import { displayKey, type Id, refusal, useBackendTakes, whenLetGo } from './lib'
 import { usePhone } from './pop'
 import { newClientId, type ScreenRow, startRefusal } from './start-data'
 import { type StartGoing, startWith } from './startfiles'
@@ -26,6 +38,40 @@ export function pastedFile(text: string): File {
   const file = new File([text], `Pasted text${++pastes > 1 ? ` ${pastes}` : ''}.txt`, { type: 'text/plain' })
   pasted.add(file)
   return file
+}
+
+/**
+ * The start that is on its way, and what became of the last one, kept in this tab apart from any
+ * composer: one may be closed, and another opened, before a start is answered. `id` is one id for
+ * one start, kept until it is answered, so that a start sent twice after a lost answer is the same
+ * start. It is kept to what was asked with it: changed afterwards, what is sent is another start,
+ * which the backend must not take for the first. `said` is why a start was refused, and the words
+ * it was refused for, which it is said beside and beside no others.
+ */
+interface Sending {
+  id: { asked: string; clientId: string } | null
+  busy: boolean
+  going: StartGoing | null
+  said: { of: string; text: string } | null
+}
+let sending: Sending = { id: null, busy: false, going: null, said: null }
+const sendingHearers = new Set<() => void>()
+const hearSending = (fn: () => void) => {
+  sendingHearers.add(fn)
+  return () => void sendingHearers.delete(fn)
+}
+const send = (change: Partial<Sending>) => {
+  sending = { ...sending, ...change }
+  for (const fn of sendingHearers) fn()
+}
+// What a start was asked with and refused for is the person's own: it goes when this browser lets go of what it keeps for them
+whenLetGo(() => send({ id: null, going: null, said: null }))
+
+/** What a start that was made had sent, and whether the composer that sent it is still the one open. */
+export interface Sent {
+  text: string
+  files: string[]
+  here: boolean
 }
 
 /** How tall the words grow before they scroll: about eight lines. */
@@ -52,8 +98,8 @@ export interface ComposerProps {
   /** The pill, which the menus sit above. */
   shell: RefObject<HTMLElement | null>
   onClose: () => void
-  /** Told once a start is made: the page it made, and whether the person asked for it to be opened. */
-  onStarted: (key: string, open: boolean) => void
+  /** Told once a start is made: the page it made, whether the person asked for it to be opened, and what it had sent, which is then let go of. */
+  onStarted: (key: string, open: boolean, sent: Sent) => void
 }
 
 export function Composer({
@@ -79,27 +125,20 @@ export function Composer({
   const takesFiles = useBackendTakes(TAKES.workspaceFiles)
   const takesShow = useBackendTakes(TAKES.startShowOn)
   const [menu, setMenu] = useState<MenuName | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [said, setSaid] = useState<string | null>(null)
-  const [going, setGoing] = useState<StartGoing | null>(null)
+  const { busy, going, said: refused } = useSyncExternalStore(hearSending, () => sending)
   const [filled, setFilled] = useState<string | null>(opened?.note ?? null)
   const field = useRef<HTMLTextAreaElement>(null)
   const anchors = useRef<Partial<Record<MenuName, HTMLElement | null>>>({})
-  /**
-   * One id for one start, kept until it is answered, so that a start sent twice after a lost
-   * answer is the same start. It is kept to what was asked with it: changed afterwards, what is
-   * sent is another start, which the backend must not take for the first.
-   */
-  const clientId = useRef<string | null>(null)
-  const askedWith = useRef('')
-  const pressed = useRef(false)
+  /** Whether this composer is the one that is open, which one that sent a start may no longer be when the start is answered. */
   const alive = useRef(true)
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    alive.current = true
+    return () => {
       alive.current = false
-    },
-    [],
-  )
+    }
+  }, [])
+  /** Why the words as they stand were refused, where they were. */
+  const said = refused?.of === text ? refused.text : null
 
   /** The words as they stand now, for a start that is answered after more was typed. */
   const textNow = useRef(text)
@@ -137,14 +176,13 @@ export function Composer({
 
   // ---------- starting ----------
   const go = async (open: boolean) => {
-    if (pressed.current || busy || !typed) return
+    // One start at a time, whichever composer sent the one that is on its way
+    if (sending.busy || !typed) return
     // What is in the way is shown where it is chosen
     if (!c.machine || !c.online) return setMenu('machine')
     if (!c.app) return setMenu('model')
     if (!c.folder) return setMenu('folder')
-    pressed.current = true
-    setBusy(true)
-    setSaid(null)
+    send({ busy: true, said: null })
     setMenu(null)
     c.quiet()
     const files = takesFiles ? att.files.map((p) => p.file) : []
@@ -164,39 +202,30 @@ export function Composer({
       ...(takesShow && showId ? { showOn: showId as Id<'displays'> } : {}),
     }
     const asked = JSON.stringify([ask, att.files.map((p) => p.id)])
-    if (askedWith.current !== asked) clientId.current = null
-    clientId.current ??= newClientId()
-    askedWith.current = asked
-    if (files.length) setGoing({ sent: 0, waiting: false })
+    const id = sending.id?.asked === asked ? sending.id : { asked, clientId: newClientId() }
+    send({ id, going: files.length ? { sent: 0, waiting: false } : null })
     const app = c.app.name
     const machine = c.machine.name
     try {
-      const { key } = await startWith(
-        convex,
-        { ...ask, clientId: clientId.current },
-        files,
-        (gone) => alive.current && setGoing(gone),
-        () => alive.current,
-      )
-      clientId.current = null
-      setGoing(null)
+      // It goes on its way whether or not this composer stays open, and is answered to whichever is
+      const { key } = await startWith(convex, { ...ask, clientId: id.clientId }, files, (gone) => send({ going: gone }))
+      send({ id: null, going: null })
       setFilled(null)
-      onText(textNow.current === sentText ? '' : textNow.current)
-      att.drop(sentFiles)
-      // The screen it is shown on is chosen for one start, and goes back to this one
-      onShow(null)
-      onStarted(key, open)
+      onStarted(key, open, { text: sentText, files: sentFiles, here: alive.current })
     } catch (err) {
       const r = refusal(err) as ReturnType<typeof refusal> & Record<string, unknown>
-      setGoing(null)
       // Refused for good: what is sent next is another start. Left unanswered, the same start is sent again
-      if (r.code !== 'error' && r.code !== 'unavailable') clientId.current = null
-      if (r.code === 'unavailable' && (r.off || r.paused)) clientId.current = null
-      if (alive.current)
-        setSaid(r.code === 'unavailable' && r.notPaired ? r.message : r.code === 'conflict' && r.locked ? r.message : startRefusal(r, app, machine))
+      const forGood = (r.code !== 'error' && r.code !== 'unavailable') || (r.code === 'unavailable' && Boolean(r.off || r.paused))
+      send({
+        going: null,
+        ...(forGood ? { id: null } : {}),
+        said: {
+          of: sentText,
+          text: r.code === 'unavailable' && r.notPaired ? r.message : r.code === 'conflict' && r.locked ? r.message : startRefusal(r, app, machine),
+        },
+      })
     } finally {
-      pressed.current = false
-      if (alive.current) setBusy(false)
+      send({ busy: false })
     }
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -315,7 +344,7 @@ export function Composer({
         enterKeyHint="send"
         onChange={(e) => {
           onText(e.target.value)
-          setSaid(null)
+          send({ said: null })
         }}
         onKeyDown={onKey}
         onPaste={onPaste}
