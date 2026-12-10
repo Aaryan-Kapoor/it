@@ -5304,6 +5304,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await page.goto(`${APP}/p/${cslug}`)
   const cframe = page.frameLocator('.mount iframe')
   await pageIn(page, { id: cslug })
+  // A person presses in a page a moment after it is shown, and not within a quarter of a second of
+  // its showing beginning: the browser can still be saying then that someone acted, of the click
+  // that brought the page up, and the site does not count a press in the page that it cannot tell
+  // from that one (SITE_TOUCH_MS in web/src/attended.ts). So the run waits as long as a person would
+  await page.waitForTimeout(500)
   await cframe.locator('#approve').click()
   await awaited('the click on the page did not come to wait for an agent', async () => (await waitingOn(cslug)).length === 1, 15_000)
   const NOT_CONNECTED = 'a claude-code conversation asked for its clicks, and that app is not connected here; it is given none'
