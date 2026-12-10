@@ -96,7 +96,7 @@ export function useQueue(on = true): { queue: OpenCall[]; later: string[]; putOf
 /** The count at the pill's end: how many pages need the person, which opens the window. */
 export function CallCount({ n, onOpen, ref }: { n: number; onOpen: () => void; ref?: React.Ref<HTMLButtonElement> }) {
   return (
-    <button ref={ref} type="button" className="pl-need" aria-haspopup="dialog" aria-expanded={false} onClick={onOpen}>
+    <button ref={ref} type="button" className="pl-need" aria-expanded={false} onClick={onOpen}>
       <i aria-hidden="true" />
       <b>{needSaid(n)}</b>
       <Glyph name="right" size={13} />
