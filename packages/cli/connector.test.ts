@@ -5174,6 +5174,46 @@ describe.skipIf(process.platform === 'win32')('receipts, by which what this mach
     for (const c of given) expect(written()).not.toContain(c.receipt)
   })
 
+  test('a waiter from before receipts that says late that it printed a click has nothing told for it once the click was taken again for another conversation', async () => {
+    await start()
+    await doorAnswered()
+    await listening()
+    offered(click(1))
+    await until(async () => (await held()) === 1)
+    const first = (await asks())!.clicks[0]!.receipt!
+    // An `it wait` still running from before an update, waiting for its conversation's clicks, is given the click its add-on was given
+    const old = await local<{ clicks?: { id: string }[] }>('/waiting', { method: 'POST', body: { id: 'old-waiter', slug: null, session: pi } })
+    expect(old?.clicks?.map((c) => c.id)).toEqual(['click-1'])
+    expect(await held()).toBe(0)
+    // Before it says that it printed the click, the page is taken over by another conversation
+    // on this machine, and the click is taken anew for that one, under another receipt
+    const other = { harness: 'pi', id: 'conversation-2' }
+    await local('/session', { method: 'POST', body: { harness: 'pi', session: other.id } })
+    offered({ ...click(1), session: other })
+    await until(async () => (await held()) === 1)
+    const takings = told('delivery:claim')
+    expect(takings.map((c) => [c.ids, c.for])).toEqual([
+      [['click-1'], pi],
+      [['click-1'], other],
+    ])
+    expect(takings[1]!.receipt).toMatch(RECEIPT)
+    expect(takings[1]!.receipt).not.toBe(first)
+    // Now the waiter says so. It was given the click under the first taking, and the later one
+    // has handed nothing over: It is told nothing for the waiter, and the click stays held
+    await local('/waiting', { method: 'POST', body: { id: 'old-waiter', slug: null, session: pi, got: ['click-1'] } })
+    await settled()
+    expect(told('delivery:handedOff')).toEqual([])
+    expect(await held()).toBe(1)
+    // The conversation the click is held for is given it under the later receipt, and its word is what It is told
+    const given = (await local<{ clicks: { id: string; receipt?: string }[] }>(`/clicks?harness=pi&session=${other.id}&receipts=1`))!.clicks
+    expect(given.map((c) => [c.id, c.receipt])).toEqual([['click-1', takings[1]!.receipt]])
+    expect(await ack(['click-1'], [given[0]!.receipt!])).toBe(1)
+    await until(() => told('delivery:handedOff').length === 1)
+    expect(told('delivery:handedOff')).toEqual([{ id: 'click-1', route: 'addon', receipt: takings[1]!.receipt }])
+    expect(written()).not.toContain(first)
+    expect(written()).not.toContain(takings[1]!.receipt)
+  })
+
   test('a connector that starts again tells It by the kept receipt what the one before handed over, and by none where the record is from before receipts', async () => {
     standIn()
     await start()

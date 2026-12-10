@@ -892,10 +892,13 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    */
   /**
    * The clicks this machine holds under a receipt and gave to a waiter from before receipts,
-   * each with that waiter: once the waiter says it has printed one, this machine tells It of
-   * the hand-over by the receipt, since It refuses what such a waiter tells it with none.
+   * each with that waiter and the taking it was given the click under: once the waiter says it
+   * has printed one, this machine tells It of the hand-over by that taking's receipt, since It
+   * refuses what such a waiter tells it with none. Only while that taking is still the one this
+   * machine holds the click by: a waiter that says so after the click was taken again says
+   * nothing of the later taking, which may be for another conversation and has handed nothing over.
    */
-  const toldFor = new Map<string, string>()
+  const toldFor = new Map<string, { who: string; taking: Taking }>()
   /** Given up on, and It still to be told: each with the taking that gave up on it, where it is held by one of this connector's. */
   const toPark = new Map<string, { for: { harness: string; id: string } | null; tag: string; retry: number; attempt?: Taking }>()
   /** Set aside, and It has confirmed it. Should one come back on offer, it is left alone, unless the person has asked since for it to be tried again. */
@@ -4989,10 +4992,13 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         if (sent?.given?.who === who) sent.printed = true
         // A waiter from before receipts has printed a click this machine holds under one: what
         // it tells It of that itself, with no receipt, It refuses, so this machine tells It for
-        // it, by the receipt it holds the click by
-        if (toldFor.get(id) === who) {
+        // it, by the receipt it holds the click by. Not where the click was taken again since the
+        // waiter was given it, as it is once its hold has run out: the waiter's word is of the
+        // earlier taking, and the click is handed over again under the later one, with the same id
+        const told = toldFor.get(id)
+        if (told?.who === who) {
           toldFor.delete(id)
-          if (!toConfirm.has(id) && !confirmed.has(id)) {
+          if (claimAttempts.get(id) === told.taking && !toConfirm.has(id) && !confirmed.has(id)) {
             toConfirm.set(id, 'waiter')
             journal('acked', id)
             void confirmAll()
@@ -5001,7 +5007,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       }
       if (body.done) {
         // What it was given and never said it printed is told to nobody: its hold runs out, and it is offered again
-        for (const [id, waiter] of [...toldFor]) if (waiter === who) toldFor.delete(id)
+        for (const [id, told] of [...toldFor]) if (told.who === who) toldFor.delete(id)
         // Kept, as one that has ended: see `waiters`
         const ended = waiters.get(who)
         if (ended) ended.endedAt = Date.now()
@@ -5031,7 +5037,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           const taking = claimAttempts.get(click.id)
           if (taking?.told && !waiterReceipts) {
             toldFor.delete(click.id)
-            toldFor.set(click.id, who)
+            toldFor.set(click.id, { who, taking })
             if (toldFor.size > 500) toldFor.delete(toldFor.keys().next().value!)
           }
           return waiterReceipts && taking?.told ? { ...click, receipt: taking.receipt } : click
