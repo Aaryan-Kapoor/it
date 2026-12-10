@@ -2,7 +2,7 @@
 
 This is for you, the agent. The person you work with has had something go wrong with It, the program that puts the pages agents make on their screens and brings back what they do there. Your job is to find out why, to put right with them what can be put right on this machine, and, where It itself has to change, to draft an issue for It's public repository that is filed only once they have read all of it and said yes.
 
-It sends nothing to anyone, and neither does this guide. Everything below is done by you, with your own tools, on this machine, and only as far as the person agrees.
+`it triage` sends nothing to anyone. Everything below is done by you, with your own tools, on this machine, and only as far as the person agrees.
 
 ## This installation
 
