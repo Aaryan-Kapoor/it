@@ -212,8 +212,18 @@ const CARRIED = {
       source: 'https://github.com/auth0/jwt-decode',
       file: 'src/vendor/jwt-decode/LICENSE',
     },
-    // The client Convex gives programs that are not browsers has these three bundled into it
-    { name: 'ws', when: /\/dist\/esm\/browser\/simple_client-node\.js$/, license: 'MIT', source: 'https://github.com/websockets/ws', installed: 'ws' },
+    // The client Convex gives programs that are not browsers has these three bundled into it.
+    // Its ws is the version Convex bundled, which need not be the ws installed beside it: the
+    // root package.json overrides the installed one, which only Convex's command line loads, so
+    // that one's license would not be the bundled version's. Its words are kept here, as the
+    // other two are.
+    {
+      name: 'ws',
+      when: /\/dist\/esm\/browser\/simple_client-node\.js$/,
+      license: 'MIT',
+      source: 'https://github.com/websockets/ws',
+      kept: true,
+    },
     {
       name: 'bufferutil',
       when: /\/dist\/esm\/browser\/simple_client-node\.js$/,
@@ -276,14 +286,7 @@ function carriedIn(pkg, files) {
         text = `${text}\n\n${readFileSync(path.join(root, 'scripts/notices', rule.terms.kept), 'utf8').trim()}`
       }
     } else if (rule.file) text = readFileSync(path.join(pkg.dir, rule.file), 'utf8')
-    else if (rule.installed) {
-      const dir = path.join(root, 'node_modules', rule.installed)
-      const has = JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')).version
-      if (has !== version) throw new Error(`${pkg.name} carries ${rule.name} ${version}, and the one installed, whose license would be used, is ${has}`)
-      text = texts(dir)
-        .map(([, t]) => t)
-        .join('\n\n')
-    } else if (rule.kept) {
+    else if (rule.kept) {
       const kept = path.join(root, 'scripts/notices', `${rule.name}-${version}.txt`)
       if (!existsSync(kept))
         throw new Error(
