@@ -1,0 +1,342 @@
+// The calls in the pill. An agent that needs the person calls for them with `it attention`, for
+// its page. The pill counts the calls that are open, at its end, and pressing the count grows the
+// pill into a window that goes through them one after another: a thin head of the site's own
+// with the page's name, which opens the page, the place in the queue, and Later, and under it
+// the call's small page in its frame, exactly as its agent wrote it and on its own ground.
+//
+// The window keeps one height while it is open, that of its tallest call, so that its head never
+// moves under the pointer. To know the tallest it frames the first few calls of the queue at
+// once, each in the one frame the person then sees it in: a call is shown once, and one that is
+// not in view takes no press and answers nothing. The window only ever grows.
+//
+// An answer says Sent for most of a second and brings the next call. Later puts a call at the
+// back of the queue, in this browser alone. Nothing behind the window is dimmed, and Escape
+// closes it with every call still counted.
+import { TAKES } from '@it/protocol'
+import { useQuery } from 'convex/react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { CALL_STILL_MS, CallFrame } from './call'
+import {
+  framedOf,
+  hrefOf,
+  keepLater,
+  LATER_KEPT,
+  laterKept,
+  needSaid,
+  nextUp,
+  type OpenCall,
+  othersNeed,
+  putOff,
+  queued,
+  roomFor,
+  SENTENCE_ROOM,
+  stepped,
+  tallestOf,
+} from './calls-data'
+import { Glyph } from './glyphs'
+import { api, navigate, useBackendTakes, whenLetGo } from './lib'
+import { useSession } from './session'
+
+/** How long the head says Sent before the next call takes the place of the one that was answered. */
+export const SENT_MS = 800
+
+/** The calls that are open, the one that has waited longest first, for the owner's own browser. Nothing until they are known, or where they are not this browser's to know. */
+export function useOpenCalls(on = true): OpenCall[] | undefined {
+  const takes = useBackendTakes(TAKES.attention)
+  return useQuery(api.attention.open, on && takes ? {} : 'skip') as OpenCall[] | undefined
+}
+
+// ── What was put off with Later, which is this browser's alone ──────────────────────────────────
+
+let later: string[] | null = null
+const laterHearers = new Set<() => void>()
+const laterNow = (): string[] => {
+  later ??= laterKept()
+  return later
+}
+function setLater(next: string[]): void {
+  later = next
+  keepLater(next)
+  for (const fn of laterHearers) fn()
+}
+// What was put off is the person's own: it goes when this browser lets go of what it keeps for them
+whenLetGo(() => setLater([]))
+const hearLater = (fn: () => void) => {
+  // Another tab of this browser put one off
+  const stored = (e: StorageEvent) => {
+    if (e.key !== null && e.key !== LATER_KEPT) return
+    later = null
+    fn()
+  }
+  laterHearers.add(fn)
+  window.addEventListener('storage', stored)
+  return () => {
+    laterHearers.delete(fn)
+    window.removeEventListener('storage', stored)
+  }
+}
+/** The calls put off in this browser, and what puts one more off. */
+export function useLater(): [string[], (id: string, open: readonly OpenCall[]) => void] {
+  const kept = useSyncExternalStore(hearLater, laterNow)
+  const put = useCallback((id: string, open: readonly OpenCall[]) => setLater(putOff(laterNow(), id, open)), [])
+  return [kept, put]
+}
+
+/** The queue of the calls that are open: the one that has waited longest first, and the ones put off last. */
+export function useQueue(on = true): { queue: OpenCall[]; later: string[]; putOff: (id: string) => void } {
+  const open = useOpenCalls(on)
+  const [kept, put] = useLater()
+  const queue = useMemo(() => queued(open ?? [], kept), [open, kept])
+  const off = useCallback((id: string) => put(id, open ?? []), [put, open])
+  return { queue, later: kept, putOff: off }
+}
+
+// ── The count ───────────────────────────────────────────────────────────────────────────────────
+
+/** The count at the pill's end: how many pages need the person, which opens the window. */
+export function CallCount({ n, onOpen, ref }: { n: number; onOpen: () => void; ref?: React.Ref<HTMLButtonElement> }) {
+  return (
+    <button ref={ref} type="button" className="pl-need" aria-haspopup="dialog" aria-expanded={false} onClick={onOpen}>
+      <i aria-hidden="true" />
+      <b>{needSaid(n)}</b>
+      <Glyph name="right" size={13} />
+    </button>
+  )
+}
+
+// ── The window ──────────────────────────────────────────────────────────────────────────────────
+
+/** The height of the browser's window, kept as it changes. */
+function useViewHeight(): number {
+  return useSyncExternalStore(
+    (fn) => {
+      window.addEventListener('resize', fn)
+      return () => window.removeEventListener('resize', fn)
+    },
+    () => window.innerHeight,
+  )
+}
+
+const typingIn = (el: Element | null): boolean => el?.closest('input, textarea, select, [contenteditable="true"]') != null
+
+/**
+ * The window the pill grows into: the calls of `queue`, one after another. `onLater` puts a call
+ * off, and `onClose` closes the window, saying whether the keys are to go back to the pill.
+ */
+export function CallWindow({
+  queue,
+  later,
+  onLater,
+  onClose,
+}: {
+  queue: OpenCall[]
+  later: string[]
+  onLater: (id: string) => void
+  onClose: (keys: boolean) => void
+}) {
+  const [at, setAt] = useState<string>(() => queue[0]?.id ?? '')
+  /** The call that was answered here, kept in view while the head says Sent, though it is open no more. */
+  const [sent, setSent] = useState<OpenCall | null>(null)
+  /** Whether the call in view has only just come, while which its small page takes no press. */
+  const [fresh, setFresh] = useState(true)
+  const [heights, setHeights] = useState<Record<string, number>>({})
+  const viewHeight = useViewHeight()
+  const box = useRef<HTMLElement>(null)
+  const sentence = useRef<HTMLDivElement>(null)
+
+  const inQueue = queue.find((c) => c.id === at) ?? null
+  const view = sent?.id === at ? sent : inQueue
+  // What was in view last is drawn until the next has taken its place, so that nothing is empty in between
+  const last = useRef<OpenCall | null>(null)
+  if (view) last.current = view
+  const shown = view ?? last.current
+
+  const now = useRef({ queue, later, onClose, onLater })
+  now.current = { queue, later, onClose, onLater }
+  const close = useCallback((keys?: boolean) => now.current.onClose(keys ?? box.current?.contains(document.activeElement) ?? false), [])
+
+  // The keys go into the window as it opens
+  useLayoutEffect(() => box.current?.focus({ preventScroll: true }), [])
+
+  // A call that has only just come takes no press: one aimed at what was there a moment before lands nowhere
+  // biome-ignore lint/correctness/useExhaustiveDependencies: begun again for each call that comes into view
+  useEffect(() => {
+    setFresh(true)
+    const still = setTimeout(() => setFresh(false), CALL_STILL_MS)
+    return () => clearTimeout(still)
+  }, [at])
+
+  // The call in view ended from elsewhere, its agent having taken it back or another browser having
+  // answered it: the next takes its place, at the same height, or the window closes
+  useEffect(() => {
+    if (sent || inQueue) return
+    const next = nextUp(queue, later)
+    if (next) setAt(next.id)
+    else close()
+  }, [sent, inQueue, queue, later, close])
+
+  // Answered: the head says so for most of a second, and then the next call takes its place
+  useEffect(() => {
+    if (!sent) return
+    const then = setTimeout(() => {
+      const next = nextUp(now.current.queue, now.current.later, sent.id)
+      setSent(null)
+      if (next) setAt(next.id)
+      else close()
+    }, SENT_MS)
+    return () => clearTimeout(then)
+  }, [sent, close])
+
+  const step = useCallback(
+    (by: 1 | -1) => {
+      const to = stepped(now.current.queue, at, by)
+      if (to) setAt(to.id)
+    },
+    [at],
+  )
+  const putOffNow = () => {
+    if (!inQueue || sent) return
+    const next = nextUp(queue, putOff(later, at, queue))
+    onLater(at)
+    if (next) setAt(next.id)
+    else close()
+  }
+
+  // Escape closes the window, from wherever the keys are but a field or a menu of something else.
+  // The arrows go from one call to the next while the keys are in the window, or nowhere
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      const el = document.activeElement
+      const inside = box.current?.contains(el) ?? false
+      if (e.key === 'Escape') {
+        if (document.querySelector('[role="dialog"], [role="menu"]') || (!inside && typingIn(el))) return
+        e.preventDefault()
+        close(true)
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        if (!inside && el !== document.body && el !== null) return
+        e.preventDefault()
+        step(e.key === 'ArrowRight' ? 1 : -1)
+      }
+    }
+    // Before anything under the bar hears the key, so that Escape closes the window and nothing else
+    document.addEventListener('keydown', key, true)
+    return () => document.removeEventListener('keydown', key, true)
+  }, [close, step])
+
+  // The small pages that are framed: the one in view and the first of the queue, each once, in the order they were first framed
+  const framedBefore = useRef<string[]>([])
+  const framed = useMemo(() => framedOf(queue, at, framedBefore.current, sent?.id ?? null), [queue, at, sent])
+  framedBefore.current = framed
+
+  // A call that is its sentence alone is as tall as its words
+  const plain = shown && !shown.framed ? shown.id : null
+  useLayoutEffect(() => {
+    if (!plain) return
+    const tall = sentence.current?.offsetHeight || SENTENCE_ROOM
+    setHeights((was) => (was[plain] === tall ? was : { ...was, [plain]: tall }))
+  }, [plain])
+
+  const held = useRef(0)
+  held.current = tallestOf(Object.values(heights), held.current)
+  const room = roomFor(held.current, viewHeight)
+
+  if (!shown) return null
+  const place = queue.findIndex((c) => c.id === shown.id)
+  const answered = sent !== null
+  const open = (c: OpenCall) => navigate(hrefOf(c))
+  return (
+    <section ref={box} className="cw" tabIndex={-1} aria-label="Needs you" data-sent={answered || undefined} data-fresh={fresh || undefined}>
+      <header className="cw-head">
+        <button type="button" className="cw-name" title={shown.name} onClick={() => open(shown)}>
+          <span>{shown.name}</span>
+        </button>
+        {answered && (
+          <span className="cw-sent">
+            <Glyph name="check" size={13} />
+            Sent
+          </span>
+        )}
+        <span className="cw-gap" />
+        {!answered && queue.length > 1 && place >= 0 && (
+          <span className="cw-pager">
+            <button type="button" aria-label="The one before" aria-disabled={place === 0} onClick={() => step(-1)}>
+              <Glyph name="before" size={18} />
+            </button>
+            <span className="cw-place">
+              {place + 1} of {queue.length}
+            </span>
+            <button type="button" aria-label="The next" aria-disabled={place === queue.length - 1} onClick={() => step(1)}>
+              <Glyph name="right" size={18} />
+            </button>
+          </span>
+        )}
+        {!answered && (
+          <button type="button" className="cw-later" onClick={putOffNow}>
+            Later
+          </button>
+        )}
+      </header>
+      <div className="cw-body" style={{ height: room }}>
+        {framed.map((id) => {
+          const c = sent?.id === id ? sent : queue.find((x) => x.id === id)
+          if (!c) return null
+          const inView = id === shown.id
+          return (
+            <div key={id} className="cw-page" data-in={inView || undefined} aria-hidden={!inView} inert={!inView}>
+              <CallFrame
+                call={c}
+                title={c.sentence}
+                room={room}
+                quiet={!inView}
+                onAnswered={() => setSent(c)}
+                onHeight={(tall) => setHeights((was) => (was[id] === tall ? was : { ...was, [id]: tall }))}
+              />
+            </div>
+          )
+        })}
+        {!shown.framed && (
+          <div className="cw-plain" ref={sentence}>
+            <p>{shown.sentence}</p>
+            <button type="button" className="cw-open" onClick={() => open(shown)}>
+              Open the page
+            </button>
+          </div>
+        )}
+      </div>
+      <span className="sr-only" role="status">
+        {answered ? 'Sent' : `${needSaid(queue.length)}. ${place + 1} of ${queue.length}: ${shown.name}. ${shown.sentence}`}
+      </span>
+    </section>
+  )
+}
+
+// ── On an opened page ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * In the bar of an opened page or workspace: how many other pages need the person, which leads
+ * to the first of them. `mine` picks the calls of the page that is open. On a phone it is the
+ * dot and the number.
+ */
+export function OthersNeed({ mine, className }: { mine: (c: OpenCall) => boolean; className?: string }) {
+  const { role } = useSession()
+  const open = useOpenCalls(role === 'owner')
+  const [later] = useLater()
+  const others = open ? othersNeed(open, mine, later) : null
+  if (!others) return null
+  const [n, ...words] = others.said.split(' ')
+  return (
+    <button
+      type="button"
+      className={`need-others${className ? ` ${className}` : ''}`}
+      title={others.said}
+      aria-label={others.said}
+      onClick={() => navigate(hrefOf(others.first))}
+    >
+      <i aria-hidden="true" />
+      <b>{n}</b>
+      <span>{words.join(' ')}</span>
+      <Glyph name="right" size={13} />
+    </button>
+  )
+}

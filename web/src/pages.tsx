@@ -20,6 +20,7 @@ import {
   Mark,
 } from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
+import { OthersNeed } from './calls'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
@@ -567,6 +568,8 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
         </span>
         {/* The microphone and the camera, all of it in It's own bar, where nothing on the page can cover it */}
         <MediaBar page={page.id} />
+        {/* The other pages that need the person, and the way to the first of them. A display locked to this page leads nowhere else */}
+        {owner && !lockedHere && <OthersNeed mine={(c) => c.page?.slug === slug} />}
         <div className="page-nav-actions">
           <MediaAllowed user={user} page={page.id} title={page.title} />
           {page.version !== null && (

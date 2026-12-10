@@ -199,23 +199,10 @@ describe('the pill at rest', () => {
     expect(host.querySelector('.pl-veil')).toBeNull()
   })
 
-  test('holds at its right end what it is given to hold there, as a second button', async () => {
-    const { Pill } = await import('./pill')
-    host = document.body.appendChild(document.createElement('div'))
-    root = createRoot(host)
-    await act(async () =>
-      root.render(
-        createElement(Pill, {
-          machines: [machine] as never,
-          screens: [],
-          now: Date.now(),
-          onStarted: () => {},
-          end: createElement('button', { type: 'button' }, '2 need you'),
-        }),
-      ),
-    )
-    expect([...host.querySelectorAll('.pl button')].map((b) => b.textContent)).toEqual(['Make something new', '2 need you'])
-    expect(host.querySelector('.pl-end button')!.textContent).toBe('2 need you')
+  test('holds nothing at its right end while no page needs the person', async () => {
+    await shown()
+    expect([...host.querySelectorAll('.pl button')].map((b) => b.textContent)).toEqual(['Make something new'])
+    expect(host.querySelector('.pl-end')).toBeNull()
   })
 
   test('pressed, it becomes the composer in its own place, with the keyboard in the words and what is behind it dimmed', async () => {

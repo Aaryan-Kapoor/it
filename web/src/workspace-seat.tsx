@@ -10,6 +10,7 @@ import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, useAttach, useDraft } from './attach'
 import { copy, Mark } from './brand'
 import { type Call, CallCard, SeenCall } from './call'
+import { OthersNeed } from './calls'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
 import { Bell, say } from './notifications'
@@ -316,6 +317,8 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
             Try again
           </button>
         )}
+        {/* The other pages that need the person, as the dot and their number, which lead to the first of them */}
+        <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
         <MoreButton menu={p.menu} />
         {/* One way to open the seat: where a notice asks something of the person, Open carries its mark and says it */}
         <button
@@ -353,6 +356,7 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
               {I.stop(9)}
             </button>
           )}
+          <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
           <button type="button" className="ws-b ws-b--sm" title="Open" aria-label="Open the conversation" onClick={() => p.onOpen(true)}>
             {I.expand(13)}
           </button>
@@ -409,6 +413,7 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
             </small>
           </div>
           <MediaAllowedSlot user={p.user} page={p.pageId} title={p.pageTitle} />
+          <OthersNeed mine={(c) => c.workspace === p.w.key} />
           <span className="ws-bell">
             <Bell compact />
           </span>

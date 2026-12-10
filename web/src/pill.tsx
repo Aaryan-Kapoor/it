@@ -1,15 +1,19 @@
 // The pill: one glass capsule that floats at the foot of the grid of pages. At rest it holds the
-// words "Make something new", or the draft that was left, and at its right end whatever the grid
-// gives it to hold there. Pressed, it becomes the composer, in its own place, with the grid behind
-// it dimmed. This one component owns the pill's shape and what is in it: `holds` says which, and
-// each thing it can hold is one branch of what it draws, in a shape of its own (pill.css).
+// words "Make something new", or the draft that was left, and at its right end the count of the
+// pages that need the person, where any does. Pressed, it becomes the composer, in its own place,
+// with the grid behind it dimmed. The count pressed, it grows into the window that goes through
+// the calls, with nothing behind it dimmed (calls.tsx). This one component owns the pill's shape
+// and what is in it: `holds` says which, and each thing it can hold is one branch of what it
+// draws, in a shape of its own (pill.css). It holds one thing at a time, so the composer and the
+// window are never both open, and the draft is kept whichever is.
 //
 // The draft, what is attached to it and the screen it is to be shown on are kept in this tab for
 // as long as it is open, so that closing the composer, or leaving Pages and coming back, loses
 // nothing. Files dropped anywhere on Pages are attached, and open the composer.
 import { TAKES } from '@it/protocol'
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { changeDraft, useAttach, useDraft } from './attach'
+import { CallCount, CallWindow, useQueue } from './calls'
 import { Composer } from './composer'
 import { useChoices } from './composer-choices'
 import type { MenuName } from './composer-menus'
@@ -22,8 +26,8 @@ import './pill.css'
 /** The name the draft of something new is kept under, among the drafts of this tab. */
 const DRAFT = 'it:new'
 
-/** What the pill can hold: its words at rest, or the composer. */
-export type PillHolds = 'rest' | 'composer'
+/** What the pill can hold: its words at rest, the composer, or the window of the calls that are open. */
+export type PillHolds = 'rest' | 'composer' | 'calls'
 
 /** What the pill is asked for from elsewhere on Pages: to open with a letter typed, or with words added to the draft. */
 interface Asked {
@@ -58,14 +62,11 @@ export function Pill({
   machines,
   screens,
   now,
-  end,
   onStarted,
 }: {
   machines: readonly MachineRow[]
   screens: readonly ScreenRow[]
   now: number
-  /** What the pill holds at its right end while it is at rest, where it holds anything there. */
-  end?: ReactNode
   /** Told once a start is made: the page it made, and whether the person asked for it to be opened. */
   onStarted: (key: string, open: boolean) => void
 }) {
@@ -82,26 +83,34 @@ export function Pill({
   const [dropping, setDropping] = useState(false)
   const shell = useRef<HTMLDivElement>(null)
   const words = useRef<HTMLButtonElement>(null)
+  const count = useRef<HTMLButtonElement>(null)
+  const calls = useQueue()
 
   const setText = useCallback((text: string) => change((d) => ({ ...d, text })), [change])
   const setShow = (id: string | null) => {
     showKept = id
     setShown(id)
   }
-  /** Whether the pill is to have the keys once it is drawn at rest again. */
-  const keysBack = useRef(false)
+  /** Whether the pill is to have the keys once it is drawn at rest again, and which of its two buttons. */
+  const keysBack = useRef<false | 'words' | 'count'>(false)
   const close = (keys = true) => {
-    keysBack.current = keys
+    keysBack.current = keys && 'words'
     setHolds('rest')
     setBig(false)
     setOpened(null)
     c.quiet()
   }
-  // The keys go back to the pill, which is where the composer was, as soon as it is drawn: before the next key is pressed
+  /** The window of the calls closes into the pill, and the keys go back to the count that opened it. */
+  const closeCalls = (keys: boolean) => {
+    keysBack.current = keys && 'count'
+    setHolds((was) => (was === 'calls' ? 'rest' : was))
+  }
+  // The keys go back to the pill, which is where the composer or the window was, as soon as it is drawn: before the next key is pressed
   useLayoutEffect(() => {
     if (holds !== 'rest' || !keysBack.current) return
+    const to = keysBack.current === 'count' ? (count.current ?? words.current) : words.current
     keysBack.current = false
-    words.current?.focus({ preventScroll: true })
+    to?.focus({ preventScroll: true })
   }, [holds])
 
   // Asked for from elsewhere on Pages: a letter typed there lands in the words, and words handed over are added to the draft
@@ -207,10 +216,12 @@ export function Pill({
   }, [])
 
   const typed = draft.text.trim()
-  const shape = holds === 'rest' ? 'rest' : big && !phone ? 'room' : 'composer'
+  const needs = calls.queue.length
+  const shape = holds === 'rest' ? 'rest' : holds === 'calls' ? 'window' : big && !phone ? 'room' : 'composer'
   return (
     <>
-      {holds !== 'rest' && <div className="pl-veil" aria-hidden="true" onClick={() => !pressClosedMenu() && close()} />}
+      {/* What is behind the composer is dimmed. Nothing behind a call is */}
+      {holds === 'composer' && <div className="pl-veil" aria-hidden="true" onClick={() => !pressClosedMenu() && close()} />}
       <div className="pl-dock" data-shape={shape}>
         <div className="pl" ref={shell} data-shape={shape} data-drop={dropping ? '' : undefined}>
           {holds === 'rest' ? (
@@ -218,8 +229,14 @@ export function Pill({
               <button ref={words} type="button" className="pl-words" data-draft={typed ? '' : undefined} onClick={() => setHolds('composer')}>
                 <span>{typed ? typed.replace(/\s+/g, ' ') : 'Make something new'}</span>
               </button>
-              {end && <span className="pl-end">{end}</span>}
+              {needs > 0 && (
+                <span className="pl-end">
+                  <CallCount ref={count} n={needs} onOpen={() => setHolds('calls')} />
+                </span>
+              )}
             </div>
+          ) : holds === 'calls' ? (
+            <CallWindow queue={calls.queue} later={calls.later} onLater={calls.putOff} onClose={closeCalls} />
           ) : (
             <Composer
               c={c}

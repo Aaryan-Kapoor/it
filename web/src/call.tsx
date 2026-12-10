@@ -33,6 +33,8 @@ export type Call = AttentionCall
 
 /** What is said when the small page of a call sends its answer after the call was closed. */
 export const CALL_CLOSED = 'That call is no longer open.'
+/** What is said when the small page of a call sends its answer while it is framed out of the person's sight. */
+export const CALL_UNSEEN = 'This call is not in front of the person yet, so nothing it sends is taken for an answer.'
 /** How long after the small page of a call was shown afresh, because its showing ran out, before it is shown afresh for that again. */
 const AFRESH_EVERY_MS = 60_000
 /**
@@ -69,20 +71,27 @@ export function answerOf(envelope: { name?: unknown; payload?: unknown }): { nam
 
 /**
  * The small page of a call, in its frame. `most` is the most height the frame is given, where
- * the place it is shown in has less room than a call may take. `onAnswered` is told once the
- * call's answer has been accepted, and `onHeight` how tall the small page says it is, held to
- * what a call's frame may be, each time it says so.
+ * the place it is shown in has less room than a call may take. `room` is the height the frame is
+ * given whatever its page says of its own, where the place it is shown in keeps one height: a
+ * page taller than that scrolls in it. `onAnswered` is told once the call's answer has been
+ * accepted, and `onHeight` how tall the small page says it is, held to what a call's frame may
+ * be, each time it says so. While `quiet`, the small page is framed and measured and nothing it
+ * sends is taken for the call's answer: it is not the one the person is looking at.
  */
 export function CallFrame({
   call,
   title,
   most,
+  room,
+  quiet = false,
   onAnswered,
   onHeight,
 }: {
   call: Call
   title: string
   most?: number
+  room?: number
+  quiet?: boolean
   onAnswered?: () => void
   onHeight?: (height: number) => void
 }) {
@@ -99,6 +108,8 @@ export function CallFrame({
   answered.current = onAnswered
   const heard = useRef(onHeight)
   heard.current = onHeight
+  const hushed = useRef(quiet)
+  hushed.current = quiet
   const limit = most ?? CALL_FRAME.maxHeight
 
   // A showing of the call's small page, as a page's is asked for: a mount, and its one ticket
@@ -185,6 +196,8 @@ export function CallFrame({
         const requestId = typeof asked.requestId === 'string' ? asked.requestId.slice(0, 100) : ''
         const refuse = (error: string) => tell({ type: 'it:result', requestId, ok: false, error })
         if (asked.type === 'it:store') return refuse('The small page of a call keeps nothing. Keep it on the page the call is for.')
+        // One that is framed where the person cannot see it answers nothing
+        if (hushed.current) return refuse(CALL_UNSEEN)
         const now = Date.now()
         while (sent.length && now - sent[0]! > 60_000) sent.shift()
         if (sent.length >= ANSWERS_A_MINUTE) return refuse('This page is sending too much at once. Try again in a moment.')
@@ -229,7 +242,8 @@ export function CallFrame({
   }, [address, convex, call.id])
 
   if (failed) return <p className="call-failed">{failed}</p>
-  const style: CSSProperties = { height: Math.min(height ?? CALL_FRAME.minHeight, Math.max(CALL_FRAME.minHeight, limit)) }
+  const given = room ?? Math.min(height ?? CALL_FRAME.minHeight, Math.max(CALL_FRAME.minHeight, limit))
+  const style: CSSProperties = { height: given }
   return (
     <div className="call-frame" style={style} data-shown={shown}>
       {address && (
@@ -242,7 +256,7 @@ export function CallFrame({
           allow="focus-without-user-activation 'none'"
           referrerPolicy="no-referrer"
           // The small page says how tall it is, and the frame is made that tall: nothing of it scrolls out of sight unsaid
-          scrolling={height !== null && height >= limit ? 'auto' : 'no'}
+          scrolling={height !== null && (room !== undefined ? height > room : height >= limit) ? 'auto' : 'no'}
         />
       )}
     </div>

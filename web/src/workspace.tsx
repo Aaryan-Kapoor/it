@@ -12,6 +12,7 @@ import { AppMark, appChoiceName, appName } from './appmark'
 import { FilesSent } from './attach'
 import { copy } from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
+import { OthersNeed } from './calls'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
 import type { MachineRow } from './home-data'
 import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
@@ -802,6 +803,7 @@ function Corner(p: FormingProps) {
         </small>
       </div>
       <span className="ws-sp" />
+      <OthersNeed mine={(c) => c.workspace === w.key} />
       <button type="button" className="ws-ib" title="Go to a workspace or page (⌘K)" aria-label="Go to a workspace or page" onClick={openSwitcher}>
         {I.search()}
       </button>

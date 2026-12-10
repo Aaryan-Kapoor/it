@@ -88,12 +88,17 @@
   outline-offset: 2px;
 }
 .pl[data-shape="composer"],
-.pl[data-shape="room"] {
+.pl[data-shape="room"],
+.pl[data-shape="window"] {
   border-radius: 22px;
   background: var(--pl-glass-open);
 }
-.pl[data-shape="composer"] {
+.pl[data-shape="composer"],
+.pl[data-shape="window"] {
   width: min(820px, 100%);
+}
+.pl[data-shape="window"] {
+  border-color: color-mix(in oklab, var(--fg) 36%, transparent);
 }
 .pl[data-shape="room"] {
   width: min(1120px, 100%);
@@ -108,8 +113,15 @@
   .pl[data-shape="rest"]:hover {
     transform: translateY(-2px);
   }
-  .cp {
+  .cp,
+  .cw {
     animation: cp-in 0.18s var(--ease-out) both;
+  }
+  /* The window grows to its tallest call as each says how tall it is */
+  .cw-body {
+    transition:
+      height 0.22s var(--ease-out),
+      opacity 0.16s var(--ease-out);
   }
   .pop {
     animation: pop-in 0.14s var(--ease-out) both;
@@ -178,6 +190,216 @@
 }
 .pl-rest:has(.pl-end) .pl-words {
   padding-right: 0;
+}
+
+/* The count of the pages that need the person: a capsule of its own at the pill's end, and a second button */
+.pl-need {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 17px;
+  background: var(--panel);
+  color: var(--fg);
+  font-size: 12.5px;
+  line-height: 18.75px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pl-need:hover {
+  background: var(--panel-2);
+}
+.pl-need:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+.pl-need i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--wait);
+}
+.pl-need b {
+  font-weight: 550;
+}
+.pl-need .glyph {
+  margin-left: -1px;
+  color: var(--pl-2);
+}
+
+/* ---------- the window of the calls that are open ---------- */
+
+.cw {
+  display: flex;
+  flex-direction: column;
+  color: var(--fg);
+}
+.cw:focus-visible {
+  outline: 0;
+}
+/* The thin head, which is the site's own: the page's name, the place in the queue, and Later */
+.cw-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 44px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 13px;
+  line-height: 19.5px;
+}
+.cw-name {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cw-name span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cw-name:hover span,
+.cw-name:focus-visible span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cw-name:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+.cw-sent {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--pl-2);
+}
+.cw-gap {
+  flex: 1;
+}
+.cw-pager {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  color: var(--pl-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cw-place {
+  padding: 0 8px;
+}
+.cw-pager button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.cw-pager button[aria-disabled="true"] {
+  opacity: 0.28;
+  cursor: default;
+}
+.cw-pager button:not([aria-disabled="true"]):hover,
+.cw-later:hover {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+.cw-later {
+  flex: none;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  cursor: pointer;
+}
+.cw-pager button:focus-visible,
+.cw-later:focus-visible,
+.cw-open:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: -2px;
+}
+/* Under the head, the small page of the call in view, on its agent's own ground. The others that
+   are framed lie under it, out of sight and out of reach, so that the window knows the tallest */
+.cw-body {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+}
+.cw-page {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.cw-page[data-in] {
+  visibility: visible;
+  pointer-events: auto;
+}
+.cw-page .call-frame {
+  height: 100%;
+  background: none;
+  box-shadow: none;
+  transition: none;
+}
+.cw-page .call-frame[data-shown="true"] {
+  background: #fff;
+}
+.cw-page .call-failed {
+  padding: 22px 24px;
+}
+/* One that has only just come takes no press yet, and one that was answered takes none again */
+.cw[data-fresh] .cw-page,
+.cw[data-sent] .cw-page {
+  pointer-events: none;
+}
+.cw[data-sent] .cw-body {
+  opacity: 0.45;
+}
+/* A call that is its sentence alone: its sentence, plainly, and the way to its page */
+.cw-plain {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 22px 24px 24px;
+}
+.cw-plain p {
+  margin: 0;
+  font-size: 17px;
+  line-height: 25.5px;
+  overflow-wrap: anywhere;
+}
+.cw-open {
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--fg);
+  color: var(--bg);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
 }
 
 /* What is behind the composer is dimmed and a little blurred */
@@ -981,6 +1203,43 @@
   }
   .pl-end {
     margin-right: 6px;
+  }
+  .pl-need {
+    height: 44px;
+    border-radius: 22px;
+  }
+  /* The window's head in one row: the name, the place in the queue with arrows a finger finds, and Later */
+  .cw-head {
+    gap: 4px;
+    height: 53px;
+    padding: 0 4px 0 12px;
+  }
+  .cw-name {
+    line-height: 16.25px;
+  }
+  .cw-pager {
+    gap: 0;
+  }
+  .cw-place {
+    padding: 0;
+  }
+  .cw-pager button {
+    width: 44px;
+    height: 44px;
+  }
+  .cw-pager .glyph {
+    width: 20px;
+    height: 20px;
+  }
+  .cw-later {
+    height: 44px;
+    padding: 0 12px;
+  }
+  .cw-plain {
+    padding: 20px 18px 22px;
+  }
+  .cw-open {
+    height: 44px;
   }
   .cp {
     max-height: calc(100dvh - 16px - var(--kb, 0px));
