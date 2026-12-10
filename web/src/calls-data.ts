@@ -9,11 +9,11 @@ export interface OpenCall extends AttentionCall {
   name: string
   /** The call's page, or the page its workspace shows. Nothing before the workspace has one. */
   page: { slug: string; title: string } | null
-  /** The workspace the call is for, or the one its page's conversation is. */
+  /** The workspace the call is for, or the one that shows the call's page. Nothing for a page no workspace shows, one its workspace has moved on from among them. */
   workspace: string | null
 }
 
-/** Where a call's page is opened: its workspace where it is one's, and else the page itself. */
+/** Where a call's page is opened: the workspace that is the call's or shows its page, and else the page itself. */
 export const hrefOf = (c: Pick<OpenCall, 'workspace' | 'page'>): string => (c.workspace ? `/w/${c.workspace}` : `/p/${c.page?.slug ?? ''}`)
 
 /**

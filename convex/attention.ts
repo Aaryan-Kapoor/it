@@ -43,7 +43,7 @@ import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { kind, log } from './lib/log'
 import { mint } from './lib/signing'
-import { keyOfPage, workspaceOfPage } from './lib/workspace'
+import { keyOfPage, workspaceOf } from './lib/workspace'
 import { session } from './schema'
 import { addMessage, spokenFor } from './workspaces'
 
@@ -306,8 +306,11 @@ export const off = mutation({
 /**
  * Every call that is open, for the owner's site: the one that has waited longest first, each with
  * its sentence, since when, whether it carries a small page to frame, and the name and the place
- * of what it is for. A page's call names the page, and the workspace its conversation is where it
- * is one's. A workspace's own call names the workspace, and the page it shows where it has one.
+ * of what it is for. A page's call names the page, and with it the workspace its conversation
+ * is, where that workspace shows this very page: the workspace is then where the page is opened.
+ * A page its workspace has moved on from names no workspace, and is opened as itself, since the
+ * workspace shows another page and says nothing of this one's call. A workspace's own call names
+ * the workspace, and the page it shows where it has one.
  */
 export const open = query({
   args: {},
@@ -322,7 +325,8 @@ export const open = query({
       const page = await ctx.db.get(c.artifactId)
       if (!page) continue
       if (page.workspace === undefined) {
-        out.push({ ...callSaid(c), name: page.title, page: { slug: page.slug, title: page.title }, workspace: await workspaceOfPage(ctx, page) })
+        const of = page.machineId && page.session ? await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id) : null
+        out.push({ ...callSaid(c), name: page.title, page: { slug: page.slug, title: page.title }, workspace: of && of.face === page._id ? of.key : null })
         continue
       }
       const ws = await ctx.db.get(page.workspace)

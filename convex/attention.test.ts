@@ -388,6 +388,32 @@ describe('a call for a page', () => {
     expect(click).toMatchObject({ artifact: 'plan', inWorkspace: f.key, call: { sentence: 'The plan is ready' } })
   })
 
+  test('of a page its workspace has moved on from leads to that page itself, where the workspace does not show it, and ends when the page is opened there', async () => {
+    const f = await fixture()
+    // The conversation made the plan first, and then a budget, which is the page its workspace shows
+    await f.t.run(async (ctx) => {
+      const plan = (await ctx.db.get(f.ids.plan))!
+      const { _id, _creationTime, ...page } = plan
+      const id = await ctx.db.insert('artifacts', { ...page, slug: 'budget', title: 'The budget' })
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: id })
+    })
+    const older = await f.laptop.action(api.attention.call, { slug: 'plan', conversation: f.conversation, sentence: 'The plan is ready' })
+    vi.advanceTimersByTime(1000)
+    const shown = await f.laptop.action(api.attention.call, { slug: 'budget', conversation: f.conversation, sentence: 'The budget is ready' })
+    // The workspace is the way to the page it shows, and to no other page of its conversation
+    expect(await f.owner.query(api.attention.open, {})).toMatchObject([
+      { id: older.call, name: 'The plan', page: { slug: 'plan' }, workspace: null },
+      { id: shown.call, name: 'The budget', page: { slug: 'budget' }, workspace: f.key },
+    ])
+    // The workspace says the call of the page it shows, and the older page says its own
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: shown.call })
+    expect((await f.owner.query(api.artifacts.get, { slug: 'plan' }))!.call).toMatchObject({ id: older.call, framed: false })
+    // Opened at its own address, the older page's call, which is its sentence alone, ends
+    expect(await f.owner.mutation(api.attention.seen, { call: older.call })).toEqual({ ended: true })
+    expect((await f.owner.query(api.attention.open, {})).map((c) => c.id)).toEqual([shown.call])
+  })
+
   test('is made only for a page of the calling machine, in the calling conversation’s app, and that has been published', async () => {
     const f = await fixture()
     expect(await code(f.studio.action(api.attention.call, { slug: 'bills', sentence: SENTENCE }))).toBe('forbidden')

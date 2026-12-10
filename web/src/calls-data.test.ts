@@ -196,6 +196,13 @@ describe('what is said of the calls', () => {
     expect(othersNeed(open.slice(0, 2), mine)).toMatchObject({ said: '1 more needs you', n: 1 })
   })
 
+  test('a workspace’s view counts the call of a page its conversation made and it does not show among the others, and leads to that page itself', () => {
+    const open = [call('face', 300, { workspace: 'wkey' }), call('older', 100)]
+    const said = othersNeed(open, (c) => c.workspace === 'wkey')
+    expect(said).toMatchObject({ said: '1 more needs you', n: 1 })
+    expect(hrefOf(said!.first)).toBe('/p/older')
+  })
+
   test('it says nothing where no other page needs the person', () => {
     expect(othersNeed([], () => false)).toBeNull()
     expect(othersNeed([call('here', 50)], (c) => c.page?.slug === 'here')).toBeNull()

@@ -720,6 +720,14 @@ describe('the bar of an opened page', () => {
     expect(went).toEqual(['/w/wkey0000'])
   })
 
+  test('in a workspace’s view, counts the call of a page its conversation made and it does not show, which names no workspace, and leads to that page itself', async () => {
+    calls = [call('face', NOW, { workspace: 'wkey0000' }), call('older', NOW - 5000)]
+    const said = await bar((c) => c.workspace === 'wkey0000')
+    expect(said!.getAttribute('aria-label')).toBe('1 more needs you')
+    await act(async () => said!.click())
+    expect(went).toEqual(['/p/older'])
+  })
+
   test('says nothing where no other page needs the person, and nothing on a screen, which is told of no calls', async () => {
     calls = [call('here', NOW)]
     expect(await bar((c) => c.page?.slug === 'here')).toBeNull()
