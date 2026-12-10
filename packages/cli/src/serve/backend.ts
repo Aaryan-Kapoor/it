@@ -1183,12 +1183,19 @@ async function stopLeft(pid: number, say: (line: string) => void, signal?: Abort
   if (process.platform === 'win32') {
     // One that was asked, or may have been, is given a while to go before it is ended
     if ((!mayHaveHeard(unasked) || !(await gone(HEARD_MS))) && there()) {
-      say(`backend: one left running ${endedSaid(pid, unasked)}`)
+      // Said before Windows is asked, and the end only once it is seen: Windows may refuse
+      say(`backend: one left running ${endingSaid(pid, unasked)}`)
       try {
         process.kill(pid)
       } catch {}
-    } else if (unasked?.maybe) say(`backend: one left running has gone, ${goneSaid(pid, unasked)}`)
-    if (await gone(ENDED_MS)) return
+      if (await gone(ENDED_MS)) {
+        say(`backend: one left running has ended (pid ${pid})`)
+        return
+      }
+    } else {
+      if (unasked?.maybe) say(`backend: one left running has gone, ${goneSaid(pid, unasked)}`)
+      if (await gone(ENDED_MS)) return
+    }
   } else if (await gone(60_000)) return
   throw new Problem(
     `A backend program left running on this folder has not stopped (pid ${pid}).`,
@@ -1915,11 +1922,16 @@ export function helped(ran: Ended, ms: number, limit: number): Unasked | undefin
 /** Whether a program on Windows is given a while to go once the asking is over: where it was asked, and where it may have been. */
 const mayHaveHeard = (unasked: Unasked | undefined): boolean => !unasked || unasked.maybe
 
-/** What the log says of a program on Windows that is ended, by whether it had been asked to stop: with why, where it was not or may not have been. */
-const endedSaid = (pid: number, unasked: Unasked | undefined): string =>
+/**
+ * What the log says of a program on Windows as Windows is asked to end it, by whether it had
+ * been asked to stop: with why, where it was not or may not have been. It says that the ending
+ * is asked for and not that it is done, since Windows may refuse: that the program has ended is
+ * said only once it is seen to have.
+ */
+const endingSaid = (pid: number, unasked: Unasked | undefined): string =>
   unasked
-    ? `${unasked.maybe ? 'may not have been asked to stop' : 'could not be asked to stop'}, and is ended (pid ${pid}, ${unasked.code})`
-    : `did not stop when asked, and is ended (pid ${pid})`
+    ? `${unasked.maybe ? 'may not have been asked to stop' : 'could not be asked to stop'}, and Windows is asked to end it (pid ${pid}, ${unasked.code})`
+    : `did not stop when asked, and Windows is asked to end it (pid ${pid})`
 
 /** What the log says of a program on Windows that went in the while it was given, where the helper that asks it failed: how the helper failed is kept all the same. */
 const goneSaid = (pid: number, unasked: Unasked): string => `though the helper that asks it to stop failed (pid ${pid}, ${unasked.code})`
@@ -2176,8 +2188,9 @@ const ENDED_MS = 30_000
  * end it. Where the helper that asks failed without saying whether it had asked, the program
  * may have been asked, and is given the same short while before it is ended. What is written
  * down says which of these it was, and how the helper ended, so that a program that was not
- * asked is not said to have been. Ending it is what a power cut does to it, and its database is
- * made to come through that whole. Ended so on a machine that goes on running, it has kept
+ * asked is not said to have been. It says that Windows is asked to end the program, and that the
+ * program has ended only once that is seen. Ending it is what a power cut does to it, and its
+ * database is made to come through that whole. Ended so on a machine that goes on running, it has kept
  * everything it had answered for, and only what it was in the middle of is lost. Where Windows
  * will not end it, or does not say that it has ended, it has not: it is left running, and so is
  * the lock.
@@ -2192,11 +2205,18 @@ async function halt(child: Child, lock: Held, say: (line: string) => void): Prom
     // One that was asked, or may have been, is given a while to go before it is ended
     if (mayHaveHeard(unasked)) await endedWithin(child, HEARD_MS)
     if (!child.over()) {
-      say(`backend: ${endedSaid(child.pid, unasked)}`)
+      // Said before Windows is asked, and the end only once it is seen: Windows may refuse
+      say(`backend: ${endingSaid(child.pid, unasked)}`)
       child.end()
       await endedWithin(child, ENDED_MS)
-    } else if (unasked?.maybe) say(`backend: has gone, ${goneSaid(child.pid, unasked)}`)
-    if (child.over()) return true
+      if (child.over()) {
+        say(`backend: has ended (pid ${child.pid})`)
+        return true
+      }
+    } else {
+      if (unasked?.maybe) say(`backend: has gone, ${goneSaid(child.pid, unasked)}`)
+      return true
+    }
     say(`backend: could not be ended, and is left running (pid ${child.pid})`)
     lock.abandon()
     return false

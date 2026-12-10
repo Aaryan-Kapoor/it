@@ -1584,12 +1584,14 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     const pid = lock()!.program!
     first.child.kill('SIGTERM')
     expect(await first.ended).toBe(0)
-    // It could not be asked, having no console, and was then to be ended, which the system refused
+    // It could not be asked, having no console, and Windows was then asked to end it, which it refused
     expect(first.lines().slice(-3)).toEqual([
       'READY',
-      `backend: could not be asked to stop, and is ended (pid ${pid}, no_console)`,
+      `backend: could not be asked to stop, and Windows is asked to end it (pid ${pid}, no_console)`,
       `backend: could not be ended, and is left running (pid ${pid})`,
     ])
+    // At no point does the log say that the program ended, went or stopped, since it did not
+    expect(first.lines().filter((line) => /\b(ended|gone|stopped)\b/.test(line) && !line.includes('could not be ended'))).toEqual([])
     // The program lives, so the lock is still there, and says which process the program is
     expect(startOf(pid)).toEqual(expect.any(String))
     expect(await answering(base)).toBe(true)
@@ -1612,9 +1614,14 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     let ended: number | null | undefined
     void first.ended.then((code) => (ended = code))
     await comes(() => ended !== undefined, first.lines)
-    expect([ended, first.lines().slice(-3)]).toEqual([
+    expect([ended, first.lines().slice(-4)]).toEqual([
       0,
-      [`backend: could not be asked to stop, and is ended (pid ${pid}, no_console)`, 'backend: stopped', expect.stringMatching(/^STAYED \d+$/)],
+      [
+        `backend: could not be asked to stop, and Windows is asked to end it (pid ${pid}, no_console)`,
+        `backend: has ended (pid ${pid})`,
+        'backend: stopped',
+        expect.stringMatching(/^STAYED \d+$/),
+      ],
     ])
     // By its own measure it stayed a moment once the backend had stopped, and nothing like the
     // ten seconds or the thirty that a stop on Windows may wait for
@@ -1704,7 +1711,8 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     const exit = await stopped('exit')
     expect(exit.said).toEqual([
       'HELPER STARTED',
-      `backend: may not have been asked to stop, and is ended (pid ${exit.pid}, no_helper, exit_1)`,
+      `backend: may not have been asked to stop, and Windows is asked to end it (pid ${exit.pid}, no_helper, exit_1)`,
+      `backend: has ended (pid ${exit.pid})`,
       'backend: stopped',
     ])
     expect(exit.took).toBeGreaterThanOrEqual(HEARD)
@@ -1714,8 +1722,11 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     expect(cut.said).toEqual([
       'HELPER STARTED',
       expect.stringMatching(
-        new RegExp(`^backend: may not have been asked to stop, and is ended \\(pid ${cut.pid}, no_helper, cut_short after \\d{1,3} of 30000 ms\\)$`),
+        new RegExp(
+          `^backend: may not have been asked to stop, and Windows is asked to end it \\(pid ${cut.pid}, no_helper, cut_short after \\d{1,3} of 30000 ms\\)$`,
+        ),
       ),
+      `backend: has ended (pid ${cut.pid})`,
       'backend: stopped',
     ])
     expect(cut.took).toBeGreaterThanOrEqual(HEARD)
@@ -1725,8 +1736,9 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     expect(limit.said).toEqual([
       'HELPER STARTED',
       expect.stringMatching(
-        new RegExp(`^backend: may not have been asked to stop, and is ended \\(pid ${limit.pid}, no_helper, timed_out after 30\\d{3} ms\\)$`),
+        new RegExp(`^backend: may not have been asked to stop, and Windows is asked to end it \\(pid ${limit.pid}, no_helper, timed_out after 30\\d{3} ms\\)$`),
       ),
+      `backend: has ended (pid ${limit.pid})`,
       'backend: stopped',
     ])
     expect(limit.took).toBeGreaterThanOrEqual(HEARD)
@@ -1745,7 +1757,8 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     const missing = await stopped('missing')
     expect(missing.said).toEqual([
       'HELPER STARTED',
-      `backend: could not be asked to stop, and is ended (pid ${missing.pid}, no_helper, not_started ENOENT)`,
+      `backend: could not be asked to stop, and Windows is asked to end it (pid ${missing.pid}, no_helper, not_started ENOENT)`,
+      `backend: has ended (pid ${missing.pid})`,
       'backend: stopped',
     ])
   }, 300_000)
@@ -4295,19 +4308,21 @@ describe('the backend program, as it is started', () => {
       for (const word of ['--interface 127.0.0.1', '--disable-beacon', '--redact-logs-to-client']) expect(ran).toContain(word)
       const made = (await asAdmin(backend, 'bridge:enroll', { subject: 'owner', name: 'written last', publicKey: KEY })) as { machineId: string }
       // Stopping has an end: a moment for what was in flight, the asking, a short while to go, and
-      // the ending. What the service said is shown with the outcome, since it says whether the
-      // program was ended, and in a word why it could not be asked, or may not have been.
+      // the ending. What the service said is shown with the outcome, since it says whether
+      // Windows was asked to end the program, and in a word why it could not be asked, or may not
+      // have been. Where Windows was asked, that the program has ended is said after, and only so.
       const stopped = await Promise.race([backend.stop().then(() => true), pause(120_000).then(() => false)])
-      const ended = said.filter((line) =>
-        /^backend: (did not stop when asked, and is ended \(pid \d+\)|could not be asked to stop, and is ended \(pid \d+, (no_console|no_event|no_helper, not_started (E[A-Z0-9_]+|error))\)|(may not have been asked to stop, and is ended|has gone, though the helper that asks it to stop failed) \(pid \d+, no_helper, [a-z_]+[A-Za-z0-9_ ]*\))$/.test(
-          line,
-        ),
-      )
+      const asking =
+        /^backend: (did not stop when asked, and Windows is asked to end it \(pid \d+\)|could not be asked to stop, and Windows is asked to end it \(pid \d+, (no_console|no_event|no_helper, not_started (E[A-Z0-9_]+|error))\)|may not have been asked to stop, and Windows is asked to end it \(pid \d+, no_helper, [a-z_]+[A-Za-z0-9_ ]*\))$/
+      const gone = /^backend: has gone, though the helper that asks it to stop failed \(pid \d+, no_helper, [a-z_]+[A-Za-z0-9_ ]*\)$/
+      const ended = said.filter((line) => asking.test(line) || gone.test(line) || line === `backend: has ended (pid ${pid})`)
       expect({ stopped, said }).toEqual({
         stopped: true,
         said: [expect.stringMatching(/^backend: started/), expect.stringMatching(/^backend: functions loaded/), ...ended, 'backend: stopped'],
       })
-      expect(ended.length).toBeLessThan(2)
+      // Nothing, that it went though the helper failed, or that Windows was asked to end it and then that it has ended
+      if (ended.length === 2) expect([asking.test(ended[0]!), ended[1]]).toEqual([true, `backend: has ended (pid ${pid})`])
+      else expect(ended.length === 0 || gone.test(ended[0]!)).toBe(true)
       expect(startOf(pid)).toBeNull()
       expect(programsHere(instanceName(config.instanceSecret))).toEqual([])
       expect(existsSync(inBackend('lock'))).toBe(false)
