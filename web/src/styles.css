@@ -3508,10 +3508,17 @@ form.row-main {
   padding: 0;
   color: var(--fg-muted);
 }
+/* What a row offers goes onto further lines where the row is too narrow for it, as on a phone, so that nothing of it is cut off */
 .row-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 6px 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.row-actions .switch > span {
+  white-space: nowrap;
 }
 .row-value {
   font-family: var(--mono);
