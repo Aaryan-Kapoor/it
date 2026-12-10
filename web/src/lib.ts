@@ -463,7 +463,7 @@ window.addEventListener('popstate', () => {
 })
 /**
  * Goes to another address of the site. `state` goes with the address in the browser's history,
- * for the view there to read, as the home's start box reads what it is to be opened filled in with.
+ * for the view there to read, as the composer reads what it is to be opened filled in with.
  */
 export function navigate(path: string, replace = false, state: unknown = null): void {
   const to = leaves(path) ? keptTo! : path

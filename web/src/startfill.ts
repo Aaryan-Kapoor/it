@@ -1,10 +1,10 @@
-// The home's start box opened filled in: what was asked, and the choices it was asked with, ready
+// The composer opened filled in: what was asked, and the choices it was asked with, ready
 // to change and never sent by itself. A failed start's "Change the folder" and "Start it with …
 // instead" open it so. What it is filled in with goes with the address, in the browser's history,
 // so that it is there whichever view asked for it, and the box takes it once.
 import { navigate } from './lib'
 
-/** What the start box is opened filled in with. */
+/** What the composer is opened filled in with. */
 export interface StartFill {
   prompt: string
   machineId?: string
@@ -35,7 +35,7 @@ export function isStartFill(x: unknown): x is StartFill {
   )
 }
 
-/** Opens the home's start box filled in, with files where there are any. From the home itself the box is told at once; from elsewhere the site goes home first. */
+/** Opens the composer filled in, with files where there are any. On Pages the pill is told at once; from elsewhere the site goes to Pages first. */
 export function openStartBox(fill: StartFill, files: File[] = []): void {
   handed = files
   if (location.pathname === '/') {

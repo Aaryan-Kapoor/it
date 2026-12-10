@@ -403,7 +403,7 @@ export const answer = mutation({
     if (!kept || !page) fail('conflict', 'That call is no longer open: its agent made another or took it back, or it was answered already.', { closed: true })
     const ws = page.workspace !== undefined ? await ctx.db.get(page.workspace) : null
     if (page.workspace !== undefined && c.session.role !== 'owner') fail('forbidden', 'Only a browser paired with `it site` answers a workspace’s call.')
-    // The names the site's own start box and its own typing box record under are no page's to send, a call's small page included
+    // The names the site's own composer and its own typing box record under are no page's to send, a call's small page included
     if (envelope.name === START || envelope.name === MESSAGE) fail('invalid', `A page may not send an action named ${envelope.name}.`)
     await rateLimit(ctx, 'attentionAnswer', c.user._id)
     const display = await findDisplay(ctx, c, displayKey)

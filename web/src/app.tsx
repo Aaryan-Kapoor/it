@@ -481,7 +481,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const pages = useQuery(api.artifacts.list, {})
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
   useTourOpens(pages, path, display)
-  // Where the backend has workspaces, the owner's home is the start box and their workspaces, and the grid of pages is at /pages. A screen's home is still its pages
+  // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages
   const workspaces = useBackendTakes(TAKES.workspaces)
   const [leaving, setLeaving] = useState(false)
   const [stillIn, setStillIn] = useState(false)

@@ -204,8 +204,8 @@ export function filesNotAgain(files: readonly FileSaid[]): string | null {
 /**
  * What can be done about a start that failed, as its workspace offers it: each remedy its words
  * call for that can be done now, with its label, and doing it. Try again
- * starts it again at once, with the whole of what was asked; the others open the home's start
- * box filled in with it, ready to change. The files of the first try are not sent again, and
+ * starts it again at once, with the whole of what was asked; the others open the composer
+ * filled in with it, ready to change. The files of the first try are not sent again, and
  * `filesNote` says so where there were any.
  */
 export function useRemedies(

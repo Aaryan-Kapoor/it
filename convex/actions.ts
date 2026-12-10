@@ -73,7 +73,7 @@ export async function record(
   // The name what a person typed above a page is kept under is the site's own. A page that
   // sends an action of that name is refused: its agent would read the page's words as the person's
   if (input.name === MESSAGE && !input.typed) fail('invalid', `A page may not send an action named ${MESSAGE}.`)
-  // So is the name a workspace is begun under, which only the site's start box records
+  // So is the name a workspace is begun under, which only the site's composer records
   if (input.name === START && input.workspace === undefined) fail('invalid', `A page may not send an action named ${START}.`)
   // A workspace's own record takes what that workspace is sent and nothing else, and what a
   // workspace is sent goes on its own record alone

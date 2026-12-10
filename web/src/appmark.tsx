@@ -4,7 +4,7 @@
 // One rule names an app everywhere. Where the agent acts or speaks (it works, it asks, it stopped,
 // the box that types to it), it is called by the app that runs it, "Codex", with that app's mark:
 // that is who is working, whichever window holds the conversation. Where the person chooses how a
-// workspace is started, or reads how one was (the start box's app, "Start it with … instead", the
+// workspace is started, or reads how one was (the composer's model, "Start it with … instead", the
 // line under a workspace's name), it is called by the way it runs, "Codex in T3 Code", with T3
 // Code's mark, since a T3 Code thread holds that conversation and is where it can be opened too.
 import type { ReactNode } from 'react'

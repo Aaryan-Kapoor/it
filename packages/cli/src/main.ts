@@ -3375,7 +3375,7 @@ async function status(a: Args) {
   const reload = unloaded
     ? `${unloaded === 1 ? 'A Claude Code conversation that is open here has' : `${unloaded} Claude Code conversations that are open here have`} not loaded It’s add-on, so what is done on ${unloaded === 1 ? 'its pages does not reach it' : 'their pages does not reach them'}. Type /reload-plugins in ${unloaded === 1 ? 'it' : 'each of them'}.`
     : undefined
-  // What It says of the folders this machine's conversations ran in is for the site's start box, and too long to say here
+  // What It says of the folders this machine's conversations ran in is for the site's composer, and too long to say here
   const { folders: _folders, ...machineSaid } = (machine ?? {}) as Record<string, unknown>
   // The workspace this command's conversation was started for, where it was one It started from the site
   const workspace = workspaceAsked()?.workspace

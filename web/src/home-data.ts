@@ -1,6 +1,6 @@
 // What the person's workspaces, machines and pages are, as the backend lists them, and what is
 // worked out from that apart from how anything is drawn: how a workspace stands by the clock now,
-// what the start box may offer on each machine (its apps, models, efforts, modes and folders), how
+// what the composer may offer on each machine (its apps, models, efforts, modes and folders), how
 // a refusal reads, and what this browser remembers of the choices the person made. Everything here
 // is worked out from what the backend gave, and nothing from what an agent printed, which It never
 // reads.
@@ -160,7 +160,7 @@ export const systemName = (s: string | null | undefined): string =>
 /** Words joined as a sentence joins them: "a", "a and b", "a, b and c". */
 export const andList = (words: readonly string[]): string => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : (words[0] ?? ''))
 
-/** A refusal from `workspaces.start`, in the sentence the start box says. */
+/** A refusal from `workspaces.start`, in the sentence the composer says. */
 export function startRefusal(
   said: {
     code: string
@@ -398,7 +398,7 @@ function safeStore(): Storage | null {
 }
 
 /**
- * Where the start box begins: the machine chosen last if it is still there, or else the one It
+ * Where a start begins: the machine chosen last if it is still there, or else the one It
  * runs on, or else the first; on it the app chosen last there if a start can still be made in it,
  * or the first that can; the folder chosen last on that machine, or its newest; and the mode
  * chosen last for that app, or the machine's default for it.

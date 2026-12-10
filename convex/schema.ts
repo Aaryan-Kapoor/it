@@ -312,7 +312,7 @@ export default defineSchema({
      * names here, as its connector last said in its report. An It from before workspaces says none.
      */
     starts: v.optional(v.array(v.string())),
-    /** The folders its conversations have run in, newest first, as its connector last said: what the start box offers for this machine. */
+    /** The folders its conversations have run in, newest first, as its connector last said: what the composer offers for this machine. */
     folders: v.optional(v.array(v.object({ path: v.string(), name: v.string(), at: v.number() }))),
     /**
      * The models and the efforts a start may choose, by the route of each way of starting, as its

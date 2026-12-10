@@ -186,8 +186,8 @@
   inset: 0;
   z-index: 50;
   background: var(--pl-veil);
-  -webkit-backdrop-filter: blur(1.5px);
-  backdrop-filter: blur(1.5px);
+  -webkit-backdrop-filter: blur(1px);
+  backdrop-filter: blur(1px);
 }
 
 /* ---------- the composer ---------- */
@@ -795,6 +795,7 @@
   flex-direction: column;
   gap: 2px;
   padding: 8px;
+  border-right: 1px solid var(--line);
   background: var(--panel);
 }
 .pop-side-b {
@@ -1093,6 +1094,7 @@
     flex-direction: row;
     gap: 4px;
     padding: 4px 10px 8px;
+    border-right: 0;
     border-bottom: 1px solid var(--line);
     background: none;
     overflow-x: auto;

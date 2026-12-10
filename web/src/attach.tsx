@@ -1,4 +1,4 @@
-// Files and pictures sent with what the person types: to start a workspace from the home's box, or
+// Files and pictures sent with what the person types: to start a workspace from the composer, or
 // to its agent from the conversation's box and the seat's. They are dropped onto the box, pasted
 // into it, or chosen, and each is shown as a chip with its picture or its kind, its size, a way to
 // take it off and, while it is sent, how far it has got. The limits are those of any action

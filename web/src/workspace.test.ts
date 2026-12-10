@@ -436,7 +436,7 @@ describe('files sent with what is typed', () => {
   })
 })
 
-describe('the start box opened filled in', () => {
+describe('the composer opened filled in', () => {
   test('what it is filled in with goes with the address, is taken once, and nothing else is taken for it', () => {
     history.replaceState(null, '', '/elsewhere')
     openStartBox({ prompt: 'Lay out three looks', machineId: 'm1', harness: 'codex', pick: 'folder' })

@@ -298,7 +298,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const onSend = async (text: string, files: File[] = []): Promise<boolean> => {
     // A start that failed before its conversation began has nothing for a message to go to: it is started again, with what was typed added
     if (typingStartsAgain(w, statusNow)) {
-      // With files, the home's box is opened with all of it, to be started from there, since a start again from here sends no file
+      // With files, the composer is opened with all of it, to be started from there, since a start again from here sends no file
       await remedy(files.length ? 'edit' : 'retry', text, files)
       return true
     }

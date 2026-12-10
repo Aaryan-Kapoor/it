@@ -1,6 +1,6 @@
 // What a workspace offers for a start that failed, in a stand-in browser with a stand-in backend:
 // Try again starts it again at once with the whole of what was asked and says its files are not
-// sent again, "Start it with … instead" opens the home's start box filled in and starts nothing,
+// sent again, "Start it with … instead" opens the composer filled in and starts nothing,
 // and Try again pressed twice, or again after a lost answer, is one start until it is refused for
 // good.
 import { TAKES } from '@it/protocol'
@@ -121,7 +121,7 @@ describe('a failed start, as its workspace offers to put it right', () => {
     expect(went.map((w) => w.to)).toEqual(['/w/wagainaaaaaaaaaaaaaa'])
   })
 
-  test('“Start it with … instead” opens the home’s start box filled in with what was asked, and starts nothing', async () => {
+  test('“Start it with … instead” opens the composer filled in with what was asked, and starts nothing', async () => {
     await shown()
     await act(async () => button('Start it with Codex instead').click())
     await act(async () => new Promise((r) => setTimeout(r, 20)))

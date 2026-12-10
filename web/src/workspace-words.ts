@@ -263,7 +263,7 @@ export function agoSaid(at: number, now: number): string {
 
 /**
  * What may be done about a failed start, besides typing to it: start it again as it was; open the
- * home's start box filled in with what was asked, to change its folder, what was asked, its mode,
+ * composer filled in with what was asked, to change its folder, what was asked, its mode,
  * its machine or its app; or go to Machines.
  */
 export type Remedy = 'retry' | 'other-app' | 'folder' | 'edit' | 'mode' | 'machine' | 'machines'
