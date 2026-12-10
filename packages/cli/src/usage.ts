@@ -114,6 +114,7 @@ const COMMANDS = [
   'uninstall',
   'skill',
   'tour',
+  'triage',
   'telemetry',
   'upgrade',
   'runs',
