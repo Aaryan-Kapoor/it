@@ -76,6 +76,8 @@ async function asClicks(ctx: QueryCtx, rows: Doc<'actions'>[]) {
       session: x.harness && x.sessionId && x.harness !== UNBOUND ? { harness: x.harness, id: x.sessionId } : null,
       // A workspace's start, or what the person typed to it, by the workspace's id: done in It and not on a page
       ...(keyOfPage(a) !== null ? { workspace: keyOfPage(a)! } : {}),
+      // Sent by the small page of a call, which it answered and closed, in the agent's own sentence
+      ...(x.call ? { call: { sentence: x.call.sentence } } : {}),
       // Done by the person on a page of that workspace's: for the connector, which reopens the
       // workspace's conversation for it whether or not Auto-wake is on, and never for the agent
       ...(inWorkspace !== null ? { inWorkspace } : {}),

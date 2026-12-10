@@ -7,11 +7,13 @@
 import { LIMITS } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
-import { mutation, query } from './_generated/server'
+import type { Id } from './_generated/dataModel'
+import { mutation, type QueryCtx, query } from './_generated/server'
 import { revokeLater } from './content'
 import { receipt } from './deletions'
 import { seenOf } from './lib/aim'
 import { ownArtifact, requireOwner } from './lib/authz'
+import { openCall } from './lib/calls'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
@@ -84,6 +86,12 @@ export const exportMachines = query({
   },
 })
 
+/** The call that is open for a page, or for a workspace by its own record, as an export says it. */
+async function callExported(ctx: QueryCtx, artifactId: Id<'artifacts'>) {
+  const c = await openCall(ctx, artifactId)
+  return c ? { sentence: c.sentence, at: c.at ?? c.createdAt, ...(c.html ? { html: c.html } : {}) } : null
+}
+
 /** One page of an export: what it is, its state, and its versions with their file lists. */
 export const exportPage = query({
   args: { artifactId: v.id('artifacts') },
@@ -114,6 +122,8 @@ export const exportPage = query({
       /** JSON text. */
       state: JSON.stringify(state),
       versions: versions.map((x) => ({ n: x.n, status: x.status, bytes: x.bytes, files: x.files })),
+      // The call its agent has open for it: its sentence, since when, and its small page by its size and checksum, where it carries one
+      call: await callExported(ctx, a._id),
     }
   },
 })
@@ -144,7 +154,7 @@ export const exportActions = query({
   },
 })
 
-/** One workspace of an export: where and how it was started, what it is called, how it ended, where it has, whether it is pinned, the last lines its agent gave of what it was doing, and the question it has open. */
+/** One workspace of an export: where and how it was started, what it is called, how it ended, where it has, whether it is pinned, the last lines its agent gave of what it was doing, and the call it has open for itself. */
 export const exportWorkspace = query({
   args: { owner: v.string(), key: v.string() },
   handler: async (ctx, { owner, key }) => {
@@ -175,12 +185,12 @@ export const exportWorkspace = query({
       ended: w.ended ?? null,
       pinned: w.pinned === true,
       doings: now?.doings ?? (now?.doing ? [now.doing] : []),
-      ask: now?.ask ?? null,
+      call: await callExported(ctx, w.page),
     }
   },
 })
 
-/** A workspace's messages, oldest first, a batch at a time: what the person typed to it with the files they sent, the answers they chose with the questions they answer, and what its agent said. */
+/** A workspace's messages, oldest first, a batch at a time: what the person typed to it with the files they sent, what the small page of a call sent when they answered there, with the call's sentence, and what its agent said. */
 export const exportWorkspaceMessages = query({
   args: { owner: v.string(), key: v.string(), cursor: v.union(v.string(), v.null()) },
   handler: async (ctx, { owner, key, cursor }) => {
@@ -200,7 +210,7 @@ export const exportWorkspaceMessages = query({
         who: m.who,
         text: m.text,
         at: m.at,
-        ...(m.answers ? { answers: { question: m.answers.question, value: m.answers.value } } : {}),
+        ...(m.answers ? { answers: { call: m.answers.sentence } } : {}),
         // The files sent with it, by their names: a record of them, and not the files
         ...(m.files?.length ? { files: m.files.map((f) => ({ name: f.name, type: f.type, size: f.size })) } : {}),
       })),

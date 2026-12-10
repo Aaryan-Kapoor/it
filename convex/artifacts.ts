@@ -5,6 +5,7 @@ import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
 import { removeLater } from './content'
 import { artifactBySlug, ownArtifact, requireBrowser, requireCaller, requireMachine, requireMachineOrOwner, requireOwner } from './lib/authz'
+import { callSaid, endCallOn, openCall } from './lib/calls'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
@@ -57,6 +58,13 @@ export const list = query({
     const names = new Map<string, string | null>()
     // The workspace each page's conversation runs, by the conversation, read once for each
     const workspaces = new Map<string, string | null>()
+    // The calls that are open, read once: each page says the one made for it (attention.ts)
+    const calls = new Map<string, Doc<'calls'>>()
+    for (const c of await ctx.db
+      .query('calls')
+      .withIndex('by_user_open', (q) => q.eq('userId', user._id).eq('open', true))
+      .take(200))
+      calls.set(c.artifactId, c)
     const cards = []
     for (const a of all) {
       if (a.machineId && !names.has(a.machineId)) names.set(a.machineId, (await ctx.db.get(a.machineId))?.name ?? null)
@@ -65,6 +73,7 @@ export const list = query({
       cards.push({
         ...card(a, a.waiting ?? 0, a.machineId ? (names.get(a.machineId) ?? null) : null),
         workspace: conversation ? (workspaces.get(conversation) ?? null) : null,
+        call: calls.has(a._id) ? callSaid(calls.get(a._id)!) : null,
       })
     }
     return cards
@@ -213,6 +222,8 @@ export const get = query({
       machineGone: a.machineId !== undefined && (machine === null || machine.revoked),
       // The workspace the page's conversation runs, by its id, where it was started from It
       workspace: await workspaceOfPage(ctx, a),
+      // The call its agent has open for it, where it has one (attention.ts)
+      call: await openCall(ctx, a._id).then((c) => (c ? callSaid(c) : null)),
       stateRevision: state?.revision ?? 0,
       versions: versions.map((x) => ({ n: x.n, bytes: x.bytes, files: x.files.length, status: x.status, createdAt: x.createdAt })),
     }
@@ -324,6 +335,8 @@ export async function takePage(
 /** Gives a page to a conversation, with the clicks already waiting on it. */
 async function handTo(ctx: MutationCtx, a: Doc<'artifacts'>, machine: Doc<'machines'>, to: { harness: string; id: string }, agent: string | undefined) {
   await ctx.db.patch(a._id, { machineId: machine._id, session: to, agent })
+  // A call the conversation it had before made for it is not the new one's to be answered
+  if (a.workspace === undefined) await endCallOn(ctx, a._id, 'handed')
   // A workspace's own record goes only where its conversation carries on (`carryOn`), and the workspace with it
   await followPage(ctx, a, { machineId: machine._id, session: to })
   // Clicks already waiting on the page go where the page went
@@ -499,6 +512,8 @@ export async function stopConversation(ctx: MutationCtx, userId: Id<'users'>, ma
       .collect()
   ).filter((p) => p._id !== a._id && p.session !== undefined && is({ harness: p.session.harness, sessionId: p.session.id }))
   for (const p of [a, ...pages]) await ctx.db.patch(p._id, { stoppedThrough: at })
+  // A call the conversation had open, for any of its pages or for the workspace it is, is about what the stop ends
+  for (const p of [a, ...pages]) await endCallOn(ctx, p._id, 'stopped')
   const dropped = await dropWaiting(ctx, userId, machine._id, a.session!, at, a._id)
   if (dropped.more) await ctx.scheduler.runAfter(0, internal.artifacts.dropRest, { userId, machineId: machine._id, session: a.session!, at, artifactId: a._id })
   // And what waits on each of its other pages, read by the page in a step of its own: a click

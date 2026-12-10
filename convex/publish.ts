@@ -10,6 +10,7 @@ import { prefixOf } from './artifacts'
 import { door, pagesBytes, site } from './config'
 import { isNoRoom, removeLater } from './content'
 import { artifactBySlug, ownArtifact, requireMachine } from './lib/authz'
+import { endCallOn } from './lib/calls'
 import { overClashes } from './lib/clash'
 import { fail } from './lib/errors'
 import { quota, rateLimit } from './lib/limits'
@@ -666,8 +667,9 @@ export const _finish = internalMutation({
         : {}),
       ...(moves ? { machineId: ver.by!.machineId, session: ver.by!.session, agent: ver.by!.agent ?? a.agent } : {}),
     })
-    // Clicks already waiting on the page go where the page went
+    // Clicks already waiting on the page go where the page went, and a call the conversation it had before made for it ends
     if (moves) await ctx.scheduler.runAfter(0, internal.actions.readdress, { artifactId: a._id })
+    if (moves) await endCallOn(ctx, a._id, 'handed')
     // A conversation that published a page which stays another conversation's is told so. Left
     // unsaid, it tells its person "click and I will answer", and the clicks go to a conversation
     // that may have been closed the day before.

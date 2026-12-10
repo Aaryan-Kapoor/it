@@ -1,4 +1,4 @@
-import { ANSWER, LIMITS, MESSAGE, PROTOCOL_VERSION, parseJson, QUOTA, RETENTION, START } from '@it/protocol'
+import { LIMITS, MESSAGE, PROTOCOL_VERSION, parseJson, QUOTA, RETENTION, START } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
@@ -63,6 +63,8 @@ export async function record(
     workspace?: Id<'workspaces'>
     /** Typed above a page by a paired screen's browser, and not the owner's: never the person's words to a workspace (`byPerson`). */
     screenTyped?: boolean
+    /** The call it answers, where the small page of a call sent it, as only the calls' own function says (attention.ts). */
+    call?: { id: string; sentence: string }
   },
 ): Promise<{ actionId: Id<'actions'>; duplicate: boolean }> {
   if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(input.clientActionId)) fail('invalid', 'That is not an action id.')
@@ -73,8 +75,6 @@ export async function record(
   if (input.name === MESSAGE && !input.typed) fail('invalid', `A page may not send an action named ${MESSAGE}.`)
   // So is the name a workspace is begun under, which only the site's start box records
   if (input.name === START && input.workspace === undefined) fail('invalid', `A page may not send an action named ${START}.`)
-  // And the name the answer to a workspace's question goes under, which only the site records for a question that is open
-  if (input.name === ANSWER && input.workspace === undefined) fail('invalid', `A page may not send an action named ${ANSWER}.`)
   // A workspace's own record takes what that workspace is sent and nothing else, and what a
   // workspace is sent goes on its own record alone
   if (artifact.workspace !== input.workspace) fail('not_found', 'No such page.')
@@ -153,6 +153,7 @@ export async function record(
     seq,
     ...to,
     ...(attachment ? { attachment: attachment._id, files: attachment.files } : {}),
+    ...(input.call ? { call: input.call } : {}),
   })
   if (attachment) await ctx.db.patch(attachment._id, { actionId })
   await ctx.db.patch(artifact._id, { waiting: (artifact.waiting ?? 0) + 1, actionSeq: seq })

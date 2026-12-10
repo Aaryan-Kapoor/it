@@ -1,0 +1,463 @@
+/// <reference types="vite/client" />
+// Attention: an agent calling for the person, for a page or for its workspace. Who may make a
+// call, be shown it and answer it; that one is open for a page at a time; how its small page is
+// declared, uploaded and checked before the call opens; that its answer is an action of its page,
+// marked as the call's, and ends it; what a stop, a hand-over and the cleanup do with it; and
+// what an export and an erasing take. The content service is stood in for by a stub that records
+// what the backend asked of it.
+import { ATTENTION, attentionFault, briefClick, type Click, describeClick, LIMITS, MESSAGE, START } from '@it/protocol'
+import { ConvexError } from 'convex/values'
+import { convexTest } from 'convex-test'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { api, internal } from './_generated/api'
+import type { Id } from './_generated/dataModel'
+import { UNSENT_MS } from './attention'
+import schema from './schema'
+
+const modules = import.meta.glob('./**/*.ts')
+const made: ReturnType<typeof convexTest>[] = []
+const SITE = 'https://backend.test'
+const DISPLAY = 'owner-display-key-0001'
+const SCREEN = 'screen-display-key-0001'
+const HTML = { size: 412, sha256: 'c'.repeat(64) }
+const SENTENCE = 'May I move 312 files older than a year to the Trash?'
+
+/** Stands in for the content service. */
+let content: { calls: { op: string; body: any; token: string }[]; holds: boolean; down: boolean; full?: boolean }
+beforeEach(() => {
+  process.env.CONVEX_SITE_URL = SITE
+  process.env.IT_PORT = '39000'
+  vi.useFakeTimers()
+  vi.setSystemTime(Date.UTC(2026, 11, 1, 12))
+  content = { calls: [], holds: true, down: false }
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit) => {
+      const op = String(url).split('/control/')[1] ?? ''
+      content.calls.push({ op, body: JSON.parse(String(init.body)), token: String((init.headers as Record<string, string>).authorization).slice(7) })
+      if (content.down) return new Response(null, { status: 503 })
+      if (op === 'stage' && content.full) return new Response(JSON.stringify({ keepFree: 3 * 1024 ** 3 }), { status: 507 })
+      if (op === 'verify') return new Response(JSON.stringify({ ok: content.holds, missing: content.holds ? [] : [ATTENTION.file] }))
+      if (op === 'delete') return new Response(JSON.stringify({ removed: 1, more: false }))
+      if (op === 'revoke') return new Response(JSON.stringify({ epoch: 1 }))
+      return new Response(JSON.stringify({ ok: true }))
+    }),
+  )
+})
+afterEach(async () => {
+  for (const t of made.splice(0)) await t.finishInProgressScheduledFunctions().catch(() => {})
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+const claimsOf = (token: string) => JSON.parse(Buffer.from(token.split('.')[1]!, 'base64url').toString()) as Record<string, any>
+function refusal(e: unknown): string {
+  let data: unknown = e instanceof ConvexError ? e.data : undefined
+  for (let i = 0; i < 3 && typeof data === 'string'; i++) data = JSON.parse(data)
+  if (data && typeof data === 'object' && 'code' in data) return String((data as { code: unknown }).code)
+  return /"code":"([a-z_]+)"/.exec(String((e as Error)?.message ?? e))?.[1] ?? `threw: ${String(e).slice(0, 160)}`
+}
+const code = (p: Promise<unknown>) =>
+  p.then(
+    () => 'ok',
+    (e) => refusal(e),
+  )
+
+const KEY = { kty: 'EC' as const, crv: 'P-256' as const, x: 'x', y: 'y' }
+
+/**
+ * A person with a browser of their own and a screen, each with a display; two machines; a
+ * workspace in Codex on the laptop, bound to its conversation; and two pages of the laptop's, one
+ * of the workspace's conversation and one of another.
+ */
+async function fixture() {
+  const t = convexTest(schema, modules)
+  made.push(t)
+  const ids = await t.run(async (ctx) => {
+    const now = Date.now()
+    const user = await ctx.db.insert('users', { subject: 'owner', createdAt: now })
+    const session = await ctx.db.insert('sessions', { userId: user, secretHash: 'owner-only', role: 'owner', createdAt: now, lastSeenAt: now, cookieAt: now })
+    const screen = await ctx.db.insert('sessions', { userId: user, secretHash: 'screen-only', role: 'screen', createdAt: now, lastSeenAt: now, cookieAt: now })
+    const machine = {
+      userId: user,
+      publicKey: KEY,
+      revoked: false,
+      createdAt: now,
+      lastSeenAt: now,
+      connectorVersion: '0.2.0',
+      system: 'linux',
+      wanted: ['codex'],
+      harnesses: [{ id: 'codex', addon: 'connected' }],
+      starts: ['codex'],
+    }
+    const laptop = await ctx.db.insert('machines', { ...machine, name: 'laptop' })
+    const studio = await ctx.db.insert('machines', { ...machine, name: 'studio' })
+    const page = { userId: user, currentVersion: 2, lastVersion: 2, bytes: 1, createdAt: now, updatedAt: now, machineId: laptop }
+    const plan = await ctx.db.insert('artifacts', { ...page, slug: 'plan', title: 'The plan', session: { harness: 'codex', id: 'thread-3' } })
+    const bills = await ctx.db.insert('artifacts', { ...page, slug: 'bills', title: 'Bills', session: { harness: 'codex', id: 'thread-9' } })
+    return { user, session, screen, laptop, studio, plan, bills }
+  })
+  const owner = t.withIdentity({ issuer: SITE, subject: ids.user, kind: 'browser', sid: ids.session })
+  const screen = t.withIdentity({ issuer: SITE, subject: ids.user, kind: 'browser', sid: ids.screen })
+  const laptop = t.withIdentity({ issuer: SITE, subject: ids.laptop, kind: 'machine' })
+  const studio = t.withIdentity({ issuer: SITE, subject: ids.studio, kind: 'machine' })
+  await owner.mutation(api.displays.register, { key: DISPLAY, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/144.0' })
+  await screen.mutation(api.displays.register, { key: SCREEN, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/144.0' })
+  const { key } = await owner.mutation(api.workspaces.start, {
+    machineId: ids.laptop,
+    harness: 'codex',
+    folder: '/home/ana/files',
+    prompt: 'Tidy my downloads',
+    displayKey: DISPLAY,
+    clientId: 'start-1-0000',
+  })
+  // Its machine takes the start, binds the conversation, begins the run and says it ended: its agent is between turns
+  const first = await laptop.query(api.delivery.inboxPage, { listening: [], queues: [], after: [], workspaces: { after: '' } })
+  const start = first.clicks.find((c) => c.name === START && c.workspace === key)!
+  await laptop.mutation(api.delivery.claim, { ids: [start.id as Id<'actions'>] })
+  await laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-3' })
+  await laptop.mutation(api.workspaces.began, { key, run: 'run-1' })
+  await laptop.mutation(api.delivery.handedOff, { id: start.id as Id<'actions'>, route: 'start' })
+  await laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+  await t.finishAllScheduledFunctions(vi.runAllTimers)
+  const conversation = { harness: 'codex', id: 'thread-3' }
+  /** A call with a small page, declared, uploaded and finished, as `it attention --html` does it. */
+  const framed = async (who: Record<string, unknown>, sentence = SENTENCE, as = laptop) => {
+    const begun = await as.action(api.attention.call, { ...who, sentence, html: HTML })
+    return { ...begun, ...(await as.action(api.attention.finish, { call: begun.call })) }
+  }
+  /** What the small page of a call sends, as the site sends it for the page. */
+  const answer = (call: string, name = 'move', id = 'answer-0001', as = owner, payload = '{"all":true}') =>
+    as.mutation(api.attention.answer, {
+      call,
+      displayKey: as === owner ? DISPLAY : SCREEN,
+      envelope: { v: 1, clientActionId: id, name, payload, attended: true },
+    })
+  const calls = () => t.run((ctx) => ctx.db.query('calls').collect())
+  const inbox = async () => laptop.query(api.delivery.inboxPage, { listening: [], queues: [], after: [], workspaces: { after: '' } })
+  const ownRecord = async () => (await t.run((ctx) => ctx.db.query('workspaces').collect()))[0]!.page
+  return { t, ids, owner, screen, laptop, studio, key, conversation, framed, answer, calls, inbox, ownRecord }
+}
+
+describe('a call for a workspace', () => {
+  test('that is its sentence alone is open at once, for the workspace and in the owner’s list, and ends when the owner opens its page', async () => {
+    const f = await fixture()
+    const made = await f.laptop.action(api.attention.call, { conversation: f.conversation, sentence: `  ${SENTENCE} ` })
+    expect(made).toMatchObject({ open: true, replaced: false, workspace: f.key })
+    expect(made.upload).toBeUndefined()
+    // Nothing is asked of the content service for a call that carries no page
+    expect(content.calls.filter((c) => c.op === 'stage')).toEqual([])
+    const call = { id: made.call, sentence: SENTENCE, at: Date.now(), framed: false }
+    expect(await f.owner.query(api.workspaces.get, { key: f.key })).toMatchObject({ call, waitsOn: 'call', asking: true })
+    // A screen that shows the workspace is told of it too, and lists none
+    expect((await f.screen.query(api.workspaces.get, { key: f.key })).call).toEqual(call)
+    expect(await f.owner.query(api.attention.open, {})).toEqual([{ ...call, name: 'Tidy my downloads', page: null, workspace: f.key }])
+    expect(await code(f.screen.query(api.attention.open, {}))).toBe('forbidden')
+    // Only the owner's own browser ends it by opening its page
+    expect(await code(f.screen.mutation(api.attention.seen, { call: made.call }))).toBe('forbidden')
+    expect(await f.owner.mutation(api.attention.seen, { call: made.call })).toEqual({ ended: true })
+    expect(await f.owner.mutation(api.attention.seen, { call: made.call })).toEqual({ ended: false })
+    expect(await f.owner.query(api.workspaces.get, { key: f.key })).toMatchObject({ call: null })
+    expect(await f.calls()).toEqual([])
+  })
+
+  test('that carries a small page is declared to the content service in a folder of its own, uploaded under a grant for that folder, and open only once it has arrived whole', async () => {
+    const f = await fixture()
+    const begun = await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE, html: HTML })
+    expect(begun).toMatchObject({ open: false, workspace: f.key })
+    const prefix = `u/${f.ids.user}/${await f.ownRecord()}/c${begun.call}/`
+    expect(content.calls.filter((c) => c.op === 'stage').map((c) => c.body)).toEqual([{ prefix, files: [{ path: 'index.html', ...HTML }] }])
+    const grant = claimsOf(begun.upload!.grant)
+    expect([grant.aud, grant.sub, grant.p, begun.upload!.url]).toEqual(['it-upload', prefix, prefix, 'http://127.0.0.1:39000/upload/'])
+    // Nobody is shown it, or told of it, until its page is there
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toBeNull()
+    expect(await f.owner.query(api.attention.open, {})).toEqual([])
+    expect(await code(f.owner.mutation(api.attention.show, { call: begun.call, displayKey: DISPLAY }))).toBe('conflict')
+    expect(await code(f.answer(begun.call))).toBe('conflict')
+    // Said to be uploaded when it is not: refused, and still not open
+    content.holds = false
+    expect(await code(f.laptop.action(api.attention.finish, { call: begun.call }))).toBe('conflict')
+    expect((await f.calls())[0]).toMatchObject({ open: false })
+    content.holds = true
+    expect(await f.laptop.action(api.attention.finish, { call: begun.call })).toEqual({ call: begun.call, open: true, replaced: false })
+    expect(content.calls.filter((c) => c.op === 'verify').at(-1)!.body).toEqual({ prefix, files: [{ path: 'index.html', ...HTML }] })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: begun.call, sentence: SENTENCE, framed: true })
+    // Said again, it changes nothing
+    expect(await f.laptop.action(api.attention.finish, { call: begun.call })).toEqual({ call: begun.call, open: true, replaced: false })
+    // Another machine of the person's finishes none of this machine's
+    expect(await code(f.studio.action(api.attention.finish, { call: begun.call }))).toBe('not_found')
+  })
+
+  test('is one at a time: another takes its place once it is open, and the first one’s small page is removed', async () => {
+    const f = await fixture()
+    const first = await f.framed({ key: f.key })
+    // A second with a page leaves the first open until its own page has arrived
+    const second = await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Which folder?', html: HTML })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: first.call })
+    expect(await f.laptop.action(api.attention.finish, { call: second.call })).toMatchObject({ open: true, replaced: true })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: second.call, sentence: 'Which folder?' })
+    expect(await code(f.answer(first.call))).toBe('conflict')
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    const own = await f.ownRecord()
+    expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${own}/c${first.call}/`)
+    // And a call that is its sentence alone takes the place of that one at once
+    const third = await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Done, come and look' })
+    expect(third).toMatchObject({ open: true, replaced: true })
+    expect((await f.calls()).map((c) => c.key)).toEqual([third.call])
+  })
+
+  test('is taken back by its agent, and one whose small page never arrives is let go of after an hour', async () => {
+    const f = await fixture()
+    expect(await f.laptop.mutation(api.attention.off, { key: f.key })).toEqual({ withdrawn: false })
+    const call = await f.framed({ conversation: f.conversation })
+    expect(await f.laptop.mutation(api.attention.off, { conversation: f.conversation })).toEqual({ withdrawn: true })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toBeNull()
+    expect(await code(f.answer(call.call))).toBe('conflict')
+    // Made, and never uploaded
+    const unsent = await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE, html: HTML })
+    vi.advanceTimersByTime(UNSENT_MS - 1000)
+    expect(await f.t.mutation(internal.attention.sweep, {})).toBe(0)
+    vi.advanceTimersByTime(2000)
+    expect(await f.t.mutation(internal.attention.sweep, {})).toBe(1)
+    expect(await f.calls()).toEqual([])
+    expect(await code(f.laptop.action(api.attention.finish, { call: unsent.call }))).toBe('not_found')
+  })
+
+  test('is answered by what its small page sends: an action on the workspace’s own record, marked as the call’s, which reopens the conversation and ends the call', async () => {
+    const f = await fixture()
+    const call = await f.framed({ key: f.key })
+    const { actionId } = await f.answer(call.call, 'move')
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toBeNull()
+    expect(await f.calls()).toEqual([])
+    const click = (await f.inbox()).clicks.find((c) => c.id === actionId)!
+    expect(click).toMatchObject({ name: 'move', payload: '{"all":true}', workspace: f.key, call: { sentence: SENTENCE }, attended: true })
+    expect(click.session).toEqual(f.conversation)
+    const told = describeClick({ ...click, payload: JSON.parse(click.payload) } as Click)
+    expect(
+      told.startsWith('[It] The small page of your call in It, in the workspace this conversation is, sent this just after someone used it: move {"all":true}'),
+    ).toBe(true)
+    expect(told).toContain(`The call was ${JSON.stringify(SENTENCE)}, and it is closed now.`)
+    expect(briefClick({ ...click, payload: JSON.parse(click.payload) } as Click)).toBe(
+      `[It] answer to your call in It: move, with details [action ${actionId}]`,
+    )
+    // Where what a click carried is left out, so is the sentence
+    expect(describeClick({ ...click, payload: JSON.parse(click.payload) } as Click, 0)).not.toContain('312 files')
+    // It is kept among the workspace's messages as the person's, with the call it answered
+    const { messages } = await f.owner.query(api.workspaces.get, { key: f.key })
+    expect(messages.at(-1)).toMatchObject({ who: 'person', text: 'move', actionId, answers: { call: call.call, sentence: SENTENCE } })
+    // The first answer ended it: a second, and the same one sent again, find it closed
+    expect(await code(f.answer(call.call, 'keep', 'answer-0002'))).toBe('conflict')
+    expect(await code(f.answer(call.call, 'move', 'answer-0001'))).toBe('conflict')
+    expect(await f.t.run(async (ctx) => (await ctx.db.query('actions').collect()).filter((x) => x.call !== undefined).length)).toBe(1)
+    // And its small page's bytes are removed
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${await f.ownRecord()}/c${call.call}/`)
+  })
+
+  test('is made only by the workspace’s own machine, shown and answered only by the owner’s own browsers, and its small page sends under none of the site’s own names', async () => {
+    const f = await fixture()
+    expect(await code(f.studio.action(api.attention.call, { key: f.key, sentence: SENTENCE }))).toBe('not_found')
+    expect(await code(f.owner.action(api.attention.call, { key: f.key, sentence: SENTENCE }))).toBe('forbidden')
+    expect(await code(f.laptop.action(api.attention.call, { conversation: { harness: 'codex', id: 'not-a-workspace' }, sentence: SENTENCE }))).toBe('not_found')
+    const call = await f.framed({ key: f.key })
+    expect(await code(f.studio.mutation(api.attention.off, { key: f.key }))).toBe('not_found')
+    // A screen is neither shown a workspace's own call nor answers it, and no machine answers one
+    expect(await code(f.screen.mutation(api.attention.show, { call: call.call, displayKey: SCREEN }))).toBe('forbidden')
+    expect(await code(f.answer(call.call, 'move', 'answer-screen', f.screen))).toBe('forbidden')
+    expect(
+      await code(
+        f.laptop.mutation(api.attention.answer, {
+          call: call.call,
+          displayKey: DISPLAY,
+          envelope: { v: 1, clientActionId: 'answer-machine', name: 'move', payload: '{}' },
+        }),
+      ),
+    ).toBe('forbidden')
+    expect(await code(f.answer(call.call, START, 'answer-start-1'))).toBe('invalid')
+    expect(await code(f.answer(call.call, MESSAGE, 'answer-typed-1'))).toBe('invalid')
+    expect(await code(f.answer(call.call, 'move', 'answer-not-json', f.owner, 'not json'))).toBe('invalid')
+    expect(await code(f.answer('nosuchcall0000000000'))).toBe('conflict')
+    // It is still open for the owner, whose showing of it is a mount of the call's folder
+    const { mountId, version } = await f.owner.mutation(api.attention.show, { call: call.call, displayKey: DISPLAY })
+    expect(version).toBe(0)
+    const ticket = claimsOf((await f.owner.action(api.mounts.ticket, { mountId })).ticket)
+    expect(ticket).toMatchObject({ aud: 'it-content', m: mountId, s: f.key, v: '0', p: `u/${f.ids.user}/${await f.ownRecord()}/c${call.call}/` })
+    expect(await code(f.answer(call.call))).toBe('ok')
+  })
+
+  test('is ended by Stop, with the calls of its conversation’s pages', async () => {
+    const f = await fixture()
+    await f.framed({ key: f.key })
+    await f.laptop.action(api.attention.call, { slug: 'plan', conversation: f.conversation, sentence: 'The plan is ready' })
+    const other = await f.laptop.action(api.attention.call, { slug: 'bills', sentence: 'The bills are sorted' })
+    // Something of the workspace's waits, so there is something to stop
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    await f.owner.mutation(api.workspaces.message, { key: f.key, text: 'Wait', displayKey: DISPLAY, clientActionId: 'typed-00000001', replayUntil: until })
+    // What is typed leaves the call open
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).not.toBeNull()
+    expect(await f.owner.mutation(api.workspaces.stop, { key: f.key })).toEqual({ stopping: true })
+    // The workspace's own and its page's are gone, and another conversation's page keeps its own
+    expect((await f.calls()).map((c) => c.key)).toEqual([other.call])
+  })
+})
+
+describe('a call for a page', () => {
+  test('is the page’s: named by the page’s id, shown with the page, listed with its name, and its answer is an action of that page from any paired browser', async () => {
+    const f = await fixture()
+    const call = await f.framed({ slug: 'bills', conversation: { harness: 'codex', id: 'thread-9' } }, 'Two bills need a decision')
+    expect(call).toMatchObject({ id: 'bills', open: true })
+    const said = { id: call.call, sentence: 'Two bills need a decision', at: Date.now(), framed: true }
+    expect((await f.owner.query(api.artifacts.get, { slug: 'bills' })).call).toEqual(said)
+    expect((await f.screen.query(api.artifacts.list, {})).find((p) => p.slug === 'bills')!.call).toEqual(said)
+    expect(await f.owner.query(api.attention.open, {})).toEqual([{ ...said, name: 'Bills', page: { slug: 'bills', title: 'Bills' }, workspace: null }])
+    // A screen may open any page, and so is shown this page's call, at the version the page is at
+    const { mountId, version } = await f.screen.mutation(api.attention.show, { call: call.call, displayKey: SCREEN })
+    expect(version).toBe(2)
+    const ticket = claimsOf((await f.screen.action(api.mounts.ticket, { mountId })).ticket)
+    expect(ticket).toMatchObject({ s: 'bills', v: '2', p: `u/${f.ids.user}/${f.ids.bills}/c${call.call}/` })
+    // One ticket for a showing, as for a page's
+    expect(await code(f.screen.action(api.mounts.ticket, { mountId }))).toBe('conflict')
+    const { actionId } = await f.answer(call.call, 'pay', 'answer-0001', f.screen, '{"bill":2}')
+    const kept = await f.t.run((ctx) => ctx.db.get(actionId))
+    expect(kept).toMatchObject({
+      artifactId: f.ids.bills,
+      name: 'pay',
+      contentVersion: 2,
+      title: 'Bills',
+      call: { id: call.call, sentence: 'Two bills need a decision' },
+    })
+    expect((await f.owner.query(api.artifacts.get, { slug: 'bills' })).call).toBeNull()
+    // It reaches the page's conversation as that page's actions do, said as the call's answer
+    const [click] = await f.laptop.query(api.delivery.allWaiting, {})
+    const told = describeClick({ ...click!, payload: JSON.parse(click!.payload) } as Click)
+    expect(told.startsWith('[It] The small page of your call for the page "Bills" (bills) sent this just after someone used it: pay {"bill":2}')).toBe(true)
+    expect(briefClick({ ...click!, payload: JSON.parse(click!.payload) } as Click)).toBe(
+      `[It] "Bills" (bills), answer to your call: pay, with details [action ${actionId}]`,
+    )
+    // A ticket asked for after the call ended opens nothing
+    const late = await f.t.run(async (ctx) => {
+      const [m] = await ctx.db.query('mounts').collect()
+      return ctx.db.insert('mounts', { ...{ ...m!, _id: undefined, _creationTime: undefined }, mountId: 'f'.repeat(32), ticketGiven: false } as never)
+    })
+    expect(late).toBeTruthy()
+    expect(await code(f.screen.action(api.mounts.ticket, { mountId: 'f'.repeat(32) }))).toBe('conflict')
+  })
+
+  test('of a workspace’s conversation is shown by the workspace, and its answer is offered under the workspace', async () => {
+    const f = await fixture()
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan })
+    })
+    const call = await f.framed({ slug: 'plan' }, 'The plan is ready')
+    expect(await f.owner.query(api.workspaces.get, { key: f.key })).toMatchObject({ call: { id: call.call, framed: true }, waitsOn: 'call' })
+    expect(await f.owner.query(api.attention.open, {})).toMatchObject([{ name: 'The plan', page: { slug: 'plan' }, workspace: f.key }])
+    // The workspace's own call comes before its page's
+    const own = await f.laptop.action(api.attention.call, { key: f.key, sentence: 'A word first' })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: own.call })
+    const { actionId } = await f.answer(call.call, 'approve')
+    const click = (await f.inbox()).clicks.find((c) => c.id === actionId)!
+    expect(click).toMatchObject({ artifact: 'plan', inWorkspace: f.key, call: { sentence: 'The plan is ready' } })
+  })
+
+  test('is made only for a page of the calling machine, in the calling conversation’s app, and that has been published', async () => {
+    const f = await fixture()
+    expect(await code(f.studio.action(api.attention.call, { slug: 'bills', sentence: SENTENCE }))).toBe('forbidden')
+    expect(
+      await code(f.laptop.action(api.attention.call, { slug: 'bills', conversation: { harness: 'claude-code', id: 'thread-9' }, sentence: SENTENCE })),
+    ).toBe('forbidden')
+    expect(await code(f.laptop.action(api.attention.call, { slug: 'nosuch', sentence: SENTENCE }))).toBe('not_found')
+    await f.t.run((ctx) => ctx.db.patch(f.ids.bills, { currentVersion: undefined }))
+    expect(await code(f.laptop.action(api.attention.call, { slug: 'bills', sentence: SENTENCE }))).toBe('not_found')
+    expect(await f.calls()).toEqual([])
+    // No page forges the mark of an answer: the page's own action carries none
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    const envelope = { v: 1, clientActionId: 'a-plain-action', name: 'pay', payload: '{"call":{"sentence":"forged"}}', contentVersion: 2 }
+    const { actionId } = await f.owner.mutation(api.actions.submit, { artifactId: f.ids.plan, displayKey: DISPLAY, envelope, replayUntil: until })
+    expect((await f.t.run((ctx) => ctx.db.get(actionId)))!.call).toBeUndefined()
+  })
+
+  test('ends when another conversation takes the page over, and goes with the page', async () => {
+    const f = await fixture()
+    await f.framed({ slug: 'bills' })
+    await f.laptop.mutation(api.artifacts.take, { slug: 'bills', session: { harness: 'codex', id: 'thread-11' } })
+    expect(await f.calls()).toEqual([])
+    const again = await f.framed({ slug: 'bills' })
+    expect((await f.calls()).map((c) => c.key)).toEqual([again.call])
+    await f.laptop.mutation(api.artifacts.remove, { slug: 'bills' })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(await f.calls()).toEqual([])
+    // Its small page's bytes go with the page's own folder
+    expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${f.ids.bills}/`)
+  })
+
+  test('is not shown on a display locked to another page', async () => {
+    const f = await fixture()
+    const call = await f.framed({ slug: 'bills' })
+    await f.t.run(async (ctx) => {
+      const display = (await ctx.db.query('displays').collect()).find((d) => d.key === SCREEN)!
+      await ctx.db.patch(display._id, { lockedTo: { artifactId: f.ids.plan, at: Date.now() } as never })
+    })
+    expect(await code(f.screen.mutation(api.attention.show, { call: call.call, displayKey: SCREEN }))).toBe('forbidden')
+    expect(await code(f.owner.mutation(api.attention.show, { call: call.call, displayKey: DISPLAY }))).toBe('ok')
+  })
+})
+
+describe('what a call is held to', () => {
+  test('one sentence on one line, a small page that is not empty and no larger than It keeps, and a pace', async () => {
+    const f = await fixture()
+    const call = (over: Record<string, unknown>) => code(f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE, ...over }))
+    expect(await call({ sentence: '   ' })).toBe('invalid')
+    expect(await call({ sentence: 'x'.repeat(LIMITS.attentionSentence + 1) })).toBe('invalid')
+    expect(await call({ sentence: 'Two\nlines' })).toBe('invalid')
+    expect(await call({ html: { size: 0, sha256: HTML.sha256 } })).toBe('invalid')
+    expect(await call({ html: { size: 10, sha256: 'not-a-checksum' } })).toBe('invalid')
+    expect(await call({ html: { size: LIMITS.attentionBytes + 1, sha256: HTML.sha256 } })).toBe('limit')
+    expect(await f.calls()).toEqual([])
+    expect(await call({ html: { size: LIMITS.attentionBytes, sha256: HTML.sha256 } })).toBe('ok')
+    expect(attentionFault(SENTENCE)).toBeNull()
+    expect(attentionFault(SENTENCE, LIMITS.attentionBytes + 1)).toContain('at most 64 KB')
+    const results = []
+    for (let i = 0; i < 11; i++) results.push(await call({}))
+    expect(results.slice(0, 9).every((r) => r === 'ok')).toBe(true)
+    expect(results[10]).toBe('rate_limited')
+    vi.clearAllTimers()
+  })
+
+  test('a disk with no room is said as that, and a content service that cannot be reached leaves no call behind', async () => {
+    const f = await fixture()
+    content.full = true
+    expect(await code(f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE, html: HTML }))).toBe('limit')
+    content.full = false
+    content.down = true
+    expect(await code(f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE, html: HTML }))).toBe('unavailable')
+    expect(await f.calls()).toEqual([])
+  })
+})
+
+describe('what a call tells the person', () => {
+  test('a notification that says its sentence goes to the display in use, leads to its page, and is put away when the call ends', async () => {
+    const f = await fixture()
+    const call = await f.laptop.action(api.attention.call, { slug: 'bills', sentence: 'The bills are sorted' })
+    const tray = await f.owner.query(api.notifications.list, { key: DISPLAY })
+    expect(tray).toMatchObject([{ text: 'The bills are sorted', slug: 'bills', buttons: [] }])
+    expect(await f.owner.mutation(api.attention.seen, { call: call.call })).toEqual({ ended: true })
+    expect(await f.owner.query(api.notifications.list, { key: DISPLAY })).toEqual([])
+    vi.clearAllTimers()
+  })
+})
+
+describe('what is kept of a call', () => {
+  test('an export says a page’s open call, and erasing everything takes every call', async () => {
+    const f = await fixture()
+    await f.framed({ slug: 'bills' }, 'Two bills need a decision')
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'A word first' })
+    expect(await f.owner.query(api.account.exportPage, { artifactId: f.ids.bills as Id<'artifacts'> })).toMatchObject({
+      call: { sentence: 'Two bills need a decision', html: HTML },
+    })
+    expect((await f.owner.query(api.account.exportPage, { artifactId: f.ids.plan as Id<'artifacts'> })).call).toBeNull()
+    await f.owner.mutation(api.account.requestDeletion, { confirm: 'erase everything', user: f.ids.user })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(await f.calls()).toEqual([])
+  })
+})

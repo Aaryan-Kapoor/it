@@ -82,10 +82,12 @@ const RULES = {
   bind: { perMinute: 60, burst: 30 },
   /** An agent's words, its line of what it is doing and the name it gives, by workspace. */
   workspaceSay: { perMinute: 120, burst: 60 },
-  /** An agent asking a question with `it ask`, or taking it back, by workspace: each one asks the person. */
-  workspaceAsk: { perMinute: 20, burst: 10 },
-  /** The person answering a workspace's question, by person. */
-  workspaceAnswer: { perMinute: 60, burst: 30 },
+  /** An agent calling for the person with `it attention`, or taking the call back, by the page it is for: each one calls the person. */
+  attentionCall: { perMinute: 20, burst: 10 },
+  /** Showings of the small page of a call, by display, apart from opening a page and from the grid's previews. */
+  attentionShow: { perMinute: 120, burst: 60 },
+  /** The person answering a call, by person: what its small page sends is counted as a page's action as well. */
+  attentionAnswer: { perMinute: 60, burst: 30 },
   /** A connector saying that a start's run began or ended, by machine. */
   workspaceRun: { perMinute: 120, burst: 60 },
   /** A connector's report of its machine's folders, by machine. */

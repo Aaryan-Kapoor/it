@@ -13,6 +13,7 @@ import { removeLater } from './content'
 import { confirmed } from './deletions'
 import { REPORT_MS } from './displays'
 import { letGoOfFiles } from './files'
+import { forgetCalls } from './lib/calls'
 import { forgetCounts } from './lib/limits'
 import { log } from './lib/log'
 import { dropStaging, STAGING_MS } from './publish'
@@ -70,6 +71,8 @@ async function removeHangers(ctx: MutationCtx, artifactId: Id<'artifacts'>): Pro
     .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
     .take(HEAVY)
   for (const a of attachments) await letGoOfFiles(ctx, a._id, { bytesToo: false })
+  // The calls made for it, whose small pages' bytes go with the page's own folder as well
+  await forgetCalls(ctx, artifactId)
   const notifications = await ctx.db
     .query('notifications')
     .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))

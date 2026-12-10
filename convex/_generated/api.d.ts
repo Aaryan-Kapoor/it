@@ -11,6 +11,7 @@
 import type * as account from "../account.js";
 import type * as actions from "../actions.js";
 import type * as artifacts from "../artifacts.js";
+import type * as attention from "../attention.js";
 import type * as bridge from "../bridge.js";
 import type * as config from "../config.js";
 import type * as content from "../content.js";
@@ -23,6 +24,7 @@ import type * as files from "../files.js";
 import type * as http from "../http.js";
 import type * as keys from "../keys.js";
 import type * as lib_authz from "../lib/authz.js";
+import type * as lib_calls from "../lib/calls.js";
 import type * as lib_clash from "../lib/clash.js";
 import type * as lib_cookie from "../lib/cookie.js";
 import type * as lib_counted from "../lib/counted.js";
@@ -58,6 +60,7 @@ declare const fullApi: ApiFromModules<{
   account: typeof account;
   actions: typeof actions;
   artifacts: typeof artifacts;
+  attention: typeof attention;
   bridge: typeof bridge;
   config: typeof config;
   content: typeof content;
@@ -70,6 +73,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   keys: typeof keys;
   "lib/authz": typeof lib_authz;
+  "lib/calls": typeof lib_calls;
   "lib/clash": typeof lib_clash;
   "lib/cookie": typeof lib_cookie;
   "lib/counted": typeof lib_counted;

@@ -599,6 +599,8 @@ export default defineSchema({
      * the person did it on that page. The inbox offers these to the workspace's machine by themselves.
      */
     workspaceId: v.optional(v.id('workspaces')),
+    /** The call it answered, where the small page of a call sent it (attention.ts): the call's id, and its agent's sentence, kept with the action since the call is closed by it. */
+    call: v.optional(v.object({ id: v.string(), sentence: v.string() })),
   })
     .index('by_artifact_client', ['artifactId', 'clientActionId'])
     // A page's waiting clicks in the order `delivery.waitingPage` reads them: those recorded
@@ -708,7 +710,7 @@ export default defineSchema({
     .index('by_conversation', ['machineId', 'harness', 'conversation']),
 
   // What a workspace's agent last said, and what it says it is doing now, each with when. One
-  // record for each workspace, written in place, with the question it has open.
+  // record for each workspace, written in place.
   workspaceNow: defineTable({
     userId: v.id('users'),
     workspaceId: v.id('workspaces'),
@@ -720,23 +722,8 @@ export default defineSchema({
     heardAt: v.optional(v.number()),
     /** The last few lines its agent gave of what it was doing, oldest first, `LIMITS.workspaceDoings` at most: the newest is `doing` while that is not taken away. */
     doings: v.optional(v.array(v.object({ text: v.string(), at: v.number() }))),
-    /** When its agent first said anything through It: what it is doing, its words, or a question. */
+    /** When its agent first said anything through It: what it is doing, its words, or a call. */
     firstHeardAt: v.optional(v.number()),
-    /**
-     * The question its agent asked with `it ask` that is open, and the answers it offered: one at
-     * a time, a new one closing the one before unanswered. It is closed when the person answers it,
-     * types to the workspace instead, or stops it, and when the agent takes it back.
-     */
-    ask: v.optional(
-      v.object({
-        id: v.string(),
-        question: v.string(),
-        detail: v.optional(v.string()),
-        code: v.optional(v.string()),
-        options: v.array(v.object({ value: v.string(), label: v.string(), primary: v.optional(v.boolean()) })),
-        at: v.number(),
-      }),
-    ),
   })
     .index('by_workspace', ['workspaceId'])
     .index('by_user', ['userId']),
@@ -751,13 +738,43 @@ export default defineSchema({
     at: v.number(),
     /** The action it went as, where it is the person's. */
     actionId: v.optional(v.id('actions')),
-    /** Where it is the person's answer to a question its agent asked: which question, in its words, and the value of the answer chosen. Its text is the answer's words. */
-    answers: v.optional(v.object({ ask: v.string(), question: v.string(), value: v.string() })),
+    /** Where it is what the small page of a call sent when the person answered there: which call, in its agent's sentence. Its text is the action's name. */
+    answers: v.optional(v.object({ call: v.string(), sentence: v.string() })),
     /** The files the person sent with it, as its action carries them: each file's name, kind and size, in the order they are numbered from 1. */
     files: v.optional(v.array(v.object({ name: v.string(), type: v.string(), size: v.number() }))),
   })
     .index('by_workspace', ['workspaceId', 'at'])
     .index('by_user', ['userId']),
+
+  // An agent calling for the person with `it attention`, for a page: one of its conversation's,
+  // or the record of its workspace's own where the call is the workspace's. One is open for a page
+  // at a time. Its small page, where it carries one, is kept by the content service in a folder
+  // of its own beside the page's versions, named for the call, and the call is open only once
+  // that has arrived whole. A call goes when it is answered, taken back, replaced or stopped, and
+  // with its page.
+  calls: defineTable({
+    userId: v.id('users'),
+    artifactId: v.id('artifacts'),
+    /** Its id, made afresh for each call, which names its folder and which a showing of it and its answer name. */
+    key: v.string(),
+    sentence: v.string(),
+    /** Its small page, as it was declared to the content service: one file, with its size and the SHA-256 of its bytes in hex. Absent where the call is its sentence alone. */
+    html: v.optional(v.object({ size: v.number(), sha256: v.string() })),
+    /** Whether the person is shown it: at once where it is its sentence alone, and otherwise from when its small page has arrived whole. */
+    open: v.boolean(),
+    /** The machine whose agent made it. */
+    machineId: v.id('machines'),
+    /** The notification that told of it, which is put away when the call goes. */
+    notificationId: v.optional(v.id('notifications')),
+    createdAt: v.number(),
+    /** Since when it has been open. */
+    at: v.optional(v.number()),
+  })
+    .index('by_artifact', ['artifactId', 'open'])
+    .index('by_user_open', ['userId', 'open', 'at'])
+    .index('by_user_key', ['userId', 'key'])
+    // The ones whose small page never arrived, for the hourly cleanup
+    .index('by_open_created', ['open', 'createdAt']),
 
   // One showing of a page on a display. Each gets one ticket.
   mounts: defineTable({
@@ -772,6 +789,8 @@ export default defineSchema({
     epoch: v.number(),
     /** A card's live preview on the grid, and not the page opened. It goes with the daily cleanup like every other mount. */
     picture: v.optional(v.literal(true)),
+    /** A showing of the small page of a call for that page, by the call's id, and not of the page itself (attention.ts). */
+    call: v.optional(v.string()),
   })
     .index('by_mount', ['mountId'])
     .index('by_created', ['createdAt'])

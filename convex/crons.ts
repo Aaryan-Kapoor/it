@@ -9,4 +9,6 @@ crons.interval('date old clicks', { minutes: 1 }, internal.delivery.dateOld, {})
 // A message to the content service whose retry was lost is started again
 crons.interval('retry content jobs', { minutes: 5 }, internal.content.kick, {})
 crons.interval('sweep old records', { hours: 1 }, internal.retention.sweep, {})
+// A call whose small page never arrived is let go of
+crons.interval('sweep unsent calls', { hours: 1 }, internal.attention.sweep, {})
 export default crons

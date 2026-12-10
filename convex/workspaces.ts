@@ -10,20 +10,18 @@
 // app's, so that what is typed to the workspace waits for the conversation. Binding addresses it
 // to the conversation, as a page that changes hands is, and what waits there goes with it.
 //
-// Its agent may ask the person one question at a time that has no place on a page, with answers
-// to choose from (`ask`). The question is kept with what the agent last said (`workspaceNow`),
-// and the answer goes as an action of its own name (`ANSWER`) on the workspace's own record, as
-// what is typed to the workspace goes, so that it reaches the agent by the same delivery.
+// Its agent may call for the person with `it attention`, for the workspace itself or for a page of
+// its conversation (attention.ts). A call for the workspace is kept on the workspace's own record,
+// and what its small page sends goes as an action there, as what is typed to the workspace goes,
+// so that it reaches the agent by the same delivery.
 //
-// Only the owner's own browsers start a workspace, type to it, answer it, stop it, rename it, pin
-// it and archive it. Any paired browser may list and look, so that a screen can show one. A
+// Only the owner's own browsers start a workspace, type to it, stop it, rename it, pin it and
+// archive it. Any paired browser may list and look, so that a screen can show one. A
 // machine binds the conversation and speaks for its agent, and only for a workspace begun on
 // that machine.
 import {
   ALIVE,
-  ANSWER,
-  answerPayloadOf,
-  askFault,
+  type AttentionCall,
   fileName,
   fileType,
   HARNESSES,
@@ -42,7 +40,6 @@ import {
   startModes,
   startPayloadOf,
   startRoute,
-  type WorkspaceAsk,
   type WorkspaceFacts,
   type WorkspaceWaitsOn,
   wakeModeOf,
@@ -58,6 +55,7 @@ import { removeLater } from './content'
 import { asked, takeFiles } from './files'
 import { stillPaired } from './lib/aim'
 import { findDisplay, ownDisplay, ownMachine, requireBrowser, requireMachine, requireOwner } from './lib/authz'
+import { callSaid, endCallOn, openCall } from './lib/calls'
 import { fail } from './lib/errors'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
@@ -70,8 +68,6 @@ import { turnOf } from './turns'
 /** The letters a workspace's id is made of: 32 of them, so that each of its twenty is five random bits. */
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567'
 const newKey = () => `w${Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => ALPHABET[b & 31]).join('')}`
-/** A question's id, made afresh for each question: it only tells one question from the next. */
-const newAskId = () => `q${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => ALPHABET[b & 31]).join('')}`
 /** The id the site gives a start, as an action's id is. */
 const CLIENT_ID = /^[A-Za-z0-9_.:-]{8,128}$/
 /** Whether text holds a line's end, or anything else that is not to be seen. */
@@ -113,18 +109,14 @@ async function setNow(ctx: MutationCtx, ws: Doc<'workspaces'>, now: Doc<'workspa
   if (now) await ctx.db.patch(now._id, fields)
   else await ctx.db.insert('workspaceNow', { userId: ws.userId, workspaceId: ws._id, ...fields })
 }
-/** The question a workspace has open, as the site is given it. */
-const askOf = (now: Doc<'workspaceNow'> | null): WorkspaceAsk | null =>
-  now?.ask
-    ? {
-        id: now.ask.id,
-        question: now.ask.question,
-        detail: now.ask.detail ?? null,
-        code: now.ask.code ?? null,
-        options: now.ask.options.map((o) => ({ value: o.value, label: o.label, ...(o.primary ? { primary: true } : {}) })),
-        at: now.ask.at,
-      }
-    : null
+/**
+ * The call a workspace shows: the one its agent made for the workspace itself, or else the one it
+ * made for the page the workspace shows.
+ */
+async function callOf(ctx: QueryCtx, ws: Doc<'workspaces'>, face: Doc<'artifacts'> | null): Promise<AttentionCall | null> {
+  const c = (await openCall(ctx, ws.page)) ?? (face ? await openCall(ctx, face._id) : null)
+  return c ? callSaid(c) : null
+}
 /** The lines its agent gave of what it was doing, oldest first: those kept, or for a workspace from before they were kept, the one it has. */
 const doingsOf = (now: Doc<'workspaceNow'> | null) => now?.doings ?? (now?.doing ? [now.doing] : [])
 /** Whether a machine is there to take a start now: it has a connector, which has not said it is stopping and has been heard from lately. */
@@ -174,11 +166,11 @@ async function faceOf(ctx: QueryCtx, ws: Doc<'workspaces'>): Promise<Doc<'artifa
 }
 
 /**
- * What a workspace waits on the person for (`WorkspaceWaitsOn`): a question its agent asked that
- * is open, unless the workspace failed; or, with no question open and its agent between turns,
- * the agent having answered since the person last typed to it or answered it, on the page it
- * shows where it has one and nothing done on that page waits for the agent, and in its words
- * where it has none.
+ * What a workspace waits on the person for (`WorkspaceWaitsOn`): a call its agent made that is
+ * open, unless the workspace failed; or, with no call open and its agent between turns, the
+ * agent having answered since the person last typed to it or answered it, on the page it shows
+ * where it has one and nothing done on that page waits for the agent, and in its words where it
+ * has none.
  */
 async function waitsOnOf(
   ctx: QueryCtx,
@@ -186,8 +178,9 @@ async function waitsOnOf(
   now: Doc<'workspaceNow'> | null,
   face: Doc<'artifacts'> | null,
   status: string,
+  call: AttentionCall | null,
 ): Promise<WorkspaceWaitsOn | null> {
-  if (now?.ask && status !== 'failed') return 'ask'
+  if (call && status !== 'failed') return 'call'
   if (status !== 'idle') return null
   const heard = now?.heardAt ?? ws.createdAt
   if (!face) return (now?.said?.at ?? 0) > heard ? 'words' : null
@@ -207,7 +200,8 @@ async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
   const { status, failure, stopping } = workspaceStatus(facts, Date.now())
   const now = await nowOf(ctx, ws._id)
   const face = await faceOf(ctx, ws)
-  const waitsOn = await waitsOnOf(ctx, ws, now, face, status)
+  const call = await callOf(ctx, ws, face)
+  const waitsOn = await waitsOnOf(ctx, ws, now, face, status, call)
   return {
     key: ws.key,
     title: ws.title,
@@ -227,7 +221,8 @@ async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
     // Whether it waits on the person at all, and for what
     asking: waitsOn !== null,
     waitsOn,
-    ask: askOf(now),
+    // The call its agent has open, for the workspace or for the page it shows (attention.ts)
+    call,
     pinned: ws.pinned === true,
     // The screen the person chose for it to appear on, which is asked to show its page when its agent opens one
     showOn: ws.showOn ?? null,
@@ -244,13 +239,13 @@ async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
     },
     face: face ? { slug: face.slug, title: face.title, version: face.currentVersion! } : null,
     createdAt: ws.createdAt,
-    updatedAt: Math.max(ws.updatedAt, now?.said?.at ?? 0, now?.doing?.at ?? 0, now?.ask?.at ?? 0),
+    updatedAt: Math.max(ws.updatedAt, now?.said?.at ?? 0, now?.doing?.at ?? 0, call?.at ?? 0),
     archivedAt: ws.archivedAt ?? null,
   }
 }
 
 /** Notes one of a workspace's messages, and lets go of the oldest past what is kept. */
-async function addMessage(
+export async function addMessage(
   ctx: MutationCtx,
   ws: Doc<'workspaces'>,
   who: 'person' | 'agent',
@@ -776,7 +771,7 @@ export const get = query({
           // Where it has got to, for one of the person's that It still keeps the record of
           fate: x ? fateOf(x) : null,
           handedAt: x?.delivery === 'handed_off' && x.route !== 'stopped' ? (x.handedAt ?? null) : null,
-          // The question it answers, where it is the person's answer to one
+          // The call it answers, where it is what the small page of a call sent when the person answered there
           answers: m.answers ?? null,
           // The files sent with it, by their names, kinds and sizes, numbered from 1 in this order
           files: m.files ?? null,
@@ -818,9 +813,8 @@ function fateOf(x: Doc<'actions'>): MessageFate {
  * goes as an action (`MESSAGE`) on the workspace's own record, which is addressed to its
  * conversation: it reaches the agent by the routes a click takes, mid-turn through its app's
  * add-on, or by its machine reopening the conversation (see `workspaces` in `delivery.inboxPage`).
- * Typed before It knows the conversation, it waits for that. Typed while its agent has a question
- * open, it stands in place of the question's answers: the question is closed, and the agent is told
- * which question it was typed in place of.
+ * Typed before It knows the conversation, it waits for that. A call its agent has open stays
+ * open: only its own answer, its agent or a stop ends it.
  *
  * Files sent with it go as files go with a page's action (files.ts): taken first with
  * `files.prepare` for the workspace, under this message's id, and named here (`attachment`) once
@@ -848,13 +842,11 @@ export const message = mutation({
     const page = (await ctx.db.get(ws.page)) ?? fail('not_found', 'No such workspace.')
     await replayAllowed(ctx, c, page._id, args.clientActionId, args.replayUntil)
     const display = await findDisplay(ctx, c, args.displayKey)
-    const now = await nowOf(ctx, ws._id)
-    const open = now?.ask
     const { actionId, duplicate } = await record(ctx, page, {
       ...(display ? { displayId: display._id } : {}),
       clientActionId: args.clientActionId,
       name: MESSAGE,
-      payload: JSON.stringify({ text: typed, ...(open ? { asked: open.question } : {}) }),
+      payload: JSON.stringify({ text: typed }),
       contentVersion: 0,
       title: '',
       attended: true,
@@ -864,7 +856,6 @@ export const message = mutation({
       ...(args.attachment ? { attachment: args.attachment } : {}),
     })
     if (!duplicate) {
-      if (now && open) await ctx.db.patch(now._id, { ask: undefined })
       const files = args.attachment ? (await ctx.db.get(args.attachment))?.files : undefined
       await addMessage(ctx, ws, 'person', typed, actionId, undefined, files)
       await ctx.db.patch(ws._id, { updatedAt: Date.now() })
@@ -874,68 +865,10 @@ export const message = mutation({
 })
 
 /**
- * The person answers a question its agent asked with `it ask`, by choosing one of the answers it
- * offered, in their browser. The answer goes as an action of its own name (`ANSWER`) on the
- * workspace's own record, which reaches the agent by the routes what is typed to the workspace
- * takes, and is kept among the workspace's messages with the question it answers. The question
- * is closed by it. The same answer sent again, as after a lost reply, is the same answer; an
- * answer to a question that is no longer open, because its agent asked another, took it back, or
- * it was answered or closed, is refused (`conflict`, with `closed`).
- */
-export const answer = mutation({
-  args: {
-    key: v.string(),
-    ask: v.string(),
-    choice: v.string(),
-    displayKey: v.string(),
-    clientActionId: v.string(),
-    expectedSession: v.optional(v.string()),
-    madeAt: v.optional(v.number()),
-    madeWithin: v.optional(v.number()),
-  },
-  handler: async (ctx, args) => {
-    const c = await requireOwner(ctx, args.expectedSession)
-    const ws = await ownWorkspace(ctx, c.user._id, args.key)
-    const page = (await ctx.db.get(ws.page)) ?? fail('not_found', 'No such workspace.')
-    const again = await ctx.db
-      .query('actions')
-      .withIndex('by_artifact_client', (q) => q.eq('artifactId', page._id).eq('clientActionId', args.clientActionId))
-      .first()
-    if (again) {
-      if (again.name === ANSWER && answerPayloadOf(again.payload)?.ask === args.ask) return { actionId: again._id }
-      fail('conflict', 'That id was given to something else sent to this workspace.')
-    }
-    const now = await nowOf(ctx, ws._id)
-    const open = now?.ask
-    if (!now || !open || open.id !== args.ask)
-      fail('conflict', 'That question is no longer open: its agent asked another or took it back, or it was answered already.', { closed: true })
-    const chosen = open.options.find((o) => o.value === args.choice) ?? fail('invalid', 'That is not one of the answers it offered.')
-    await rateLimit(ctx, 'workspaceAnswer', c.user._id)
-    const display = await findDisplay(ctx, c, args.displayKey)
-    const { actionId } = await record(ctx, page, {
-      ...(display ? { displayId: display._id } : {}),
-      clientActionId: args.clientActionId,
-      name: ANSWER,
-      payload: JSON.stringify({ ask: open.id, question: open.question, value: chosen.value, label: chosen.label }),
-      contentVersion: 0,
-      title: '',
-      attended: true,
-      madeAt: madeAt(c, args.madeAt, args.madeWithin),
-      workspace: ws._id,
-    })
-    await ctx.db.patch(now._id, { ask: undefined })
-    await addMessage(ctx, ws, 'person', chosen.label, actionId, { ask: open.id, question: open.question, value: chosen.value })
-    await ctx.db.patch(ws._id, { updatedAt: Date.now() })
-    log('workspace.answered', { userId: c.user._id, workspaceId: ws._id, options: open.options.length })
-    return { actionId }
-  },
-})
-
-/**
  * The person stops a workspace's agent. A start its machine has not begun is dropped, and never
  * begins. A run It holds of the conversation is told to end, as Stop above a page does, and what
- * was sent to the workspace up to now goes with the stop, and a question its agent had open is
- * closed. A thread of T3 Code that T3 Code launched for it is no run of It's: the stop is noted
+ * was sent to the workspace up to now goes with the stop, and a call its agent had open, for the
+ * workspace or for a page of its conversation, is ended. A thread of T3 Code that T3 Code launched for it is no run of It's: the stop is noted
  * among its machine's stops (`machines.me`), under its conversation or, until It knows that, under
  * the workspace's id, and its machine's connector puts it to the thread as T3 Code's own Stop.
  * What is typed afterwards sets it going again. Answers whether there was anything to stop.
@@ -961,9 +894,9 @@ export const stop = mutation({
     if (start && !begun) await dropStopped(ctx, start)
     await ctx.db.patch(ws._id, { stoppedAt: now, updatedAt: now })
     await ctx.db.patch(page._id, { stoppedThrough: now })
-    // A question its agent had open is about what the stop ends, and is closed unanswered
-    const said = await nowOf(ctx, ws._id)
-    if (said?.ask) await ctx.db.patch(said._id, { ask: undefined })
+    // A call its agent had open is about what the stop ends, and ends unanswered: the workspace's
+    // own here, and those of its conversation's pages with the conversation (`stopConversation`)
+    await endCallOn(ctx, page._id, 'stopped')
     let dropped = 0
     if (machine && !machine.revoked && ws.conversation) dropped = await stopConversation(ctx, user._id, machine, page)
     else {
@@ -1135,7 +1068,7 @@ export const bind = mutation({
 })
 
 /** Which workspace a machine's agent speaks for: the one its conversation is bound to, or the one it names, begun on this machine. */
-async function spokenFor(ctx: QueryCtx, machine: Doc<'machines'>, said: { key?: string; conversation?: { harness: string; id: string } }) {
+export async function spokenFor(ctx: QueryCtx, machine: Doc<'machines'>, said: { key?: string; conversation?: { harness: string; id: string } }) {
   if (said.conversation) {
     const ws = await workspaceOf(ctx, machine._id, said.conversation.harness, said.conversation.id)
     if (ws && said.key !== undefined && ws.key !== said.key) fail('conflict', 'This conversation is another workspace.')
@@ -1204,62 +1137,6 @@ export const title = mutation({
     if (ws.titledBy === 'person') return { titled: false }
     await ctx.db.patch(ws._id, { title: clean, titledBy: 'agent', updatedAt: Date.now() })
     return { titled: true }
-  },
-})
-
-/**
- * The agent asks the person something that has no place on a page (`it ask`): an approval before
- * it does something, or a question before its page exists, with one to four answers to choose
- * from (`askFault` says what may be asked). The workspace holds one question at a time: a new one
- * closes the one before, unanswered, and its agent is told nothing of that. Answers the
- * question's id, which the person's answer names, and whether it closed one that was open.
- */
-export const ask = mutation({
-  args: {
-    ...speaker,
-    question: v.string(),
-    detail: v.optional(v.string()),
-    code: v.optional(v.string()),
-    options: v.array(v.object({ value: v.string(), label: v.string(), primary: v.optional(v.boolean()) })),
-  },
-  handler: async (ctx, { question, detail, code, options, ...said }) => {
-    const { machine } = await requireMachine(ctx)
-    const ws = await spokenFor(ctx, machine, said)
-    const fault = askFault({ question, detail, code, options })
-    if (fault) fail(options.length > LIMITS.askOptions ? 'limit' : 'invalid', fault)
-    await rateLimit(ctx, 'workspaceAsk', ws._id)
-    const now = await nowOf(ctx, ws._id)
-    const at = Date.now()
-    const id = newAskId()
-    await setNow(ctx, ws, now, {
-      ask: {
-        id,
-        question: question.trim(),
-        ...(detail?.trim() ? { detail: detail.trim() } : {}),
-        ...(code?.trim() ? { code: code.replace(/\s+$/, '') } : {}),
-        options: options.map((o) => ({ value: o.value, label: o.label.trim(), ...(o.primary ? { primary: true } : {}) })),
-        at,
-      },
-      ...(now?.firstHeardAt === undefined ? { firstHeardAt: at } : {}),
-    })
-    const replaced = now?.ask !== undefined
-    log('workspace.asked', { workspaceId: ws._id, machineId: machine._id, options: options.length, replaced })
-    return { ask: id, replaced }
-  },
-})
-
-/** The agent takes back the question it has open (`it unask`): that one where it names it, or whichever is open. Answers whether one was closed. */
-export const unask = mutation({
-  args: { ...speaker, ask: v.optional(v.string()) },
-  handler: async (ctx, { ask: id, ...said }) => {
-    const { machine } = await requireMachine(ctx)
-    const ws = await spokenFor(ctx, machine, said)
-    const now = await nowOf(ctx, ws._id)
-    if (!now?.ask || (id !== undefined && now.ask.id !== id)) return { withdrawn: false }
-    await rateLimit(ctx, 'workspaceAsk', ws._id)
-    await ctx.db.patch(now._id, { ask: undefined })
-    log('workspace.unasked', { workspaceId: ws._id, machineId: machine._id })
-    return { withdrawn: true }
   },
 })
 

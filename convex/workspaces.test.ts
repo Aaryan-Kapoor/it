@@ -6,8 +6,6 @@
 // is stood in for by a stub that answers everything.
 import {
   ALIVE,
-  ANSWER,
-  askFault,
   briefClick,
   type Click,
   describeClick,
@@ -1298,17 +1296,6 @@ describe('what is kept, and what goes', () => {
   })
 })
 
-/** A question an agent asks before it moves files, with two answers. */
-const QUESTION = {
-  question: 'May I move 312 files older than a year to the Trash?',
-  detail: 'They come to 4.1 GB.',
-  code: 'mv ~/Downloads/old/* ~/.Trash/',
-  options: [
-    { value: 'move', label: 'Move them', primary: true },
-    { value: 'keep', label: 'Keep them' },
-  ],
-}
-
 /** A workspace in Codex, begun and bound to its conversation, whose run has ended: its agent is between turns. */
 async function idle(f: F, conversation = 'thread-3') {
   const { key } = await f.start({ harness: 'codex' })
@@ -1317,174 +1304,6 @@ async function idle(f: F, conversation = 'thread-3') {
   await f.t.finishAllScheduledFunctions(vi.runAllTimers)
   return key
 }
-/** The person answers a workspace's question, as the site sends it. */
-const answer = (f: F, key: string, ask: string, choice: string, id: string, as = f.owner) =>
-  as.mutation(api.workspaces.answer, { key, ask, choice, displayKey: DISPLAY, clientActionId: id })
-
-describe('what its agent asks', () => {
-  test('a question is open in its workspace for every browser to see, and the person’s answer reaches its agent as an action of its own', async () => {
-    const f = await fixture()
-    const key = await idle(f)
-    const as = { conversation: { harness: 'codex', id: 'thread-3' } }
-    vi.advanceTimersByTime(1000)
-    const { ask, replaced } = await f.laptop.mutation(api.workspaces.ask, { ...as, ...QUESTION })
-    expect(replaced).toBe(false)
-    const [listed] = await f.screen.query(api.workspaces.list, {})
-    expect(listed).toMatchObject({
-      asking: true,
-      waitsOn: 'ask',
-      ask: { id: ask, question: QUESTION.question, detail: QUESTION.detail, code: QUESTION.code, options: QUESTION.options, at: Date.now() },
-    })
-    vi.advanceTimersByTime(1000)
-    const { actionId } = await answer(f, key, ask, 'keep', 'answer-0001')
-    const got = await f.owner.query(api.workspaces.get, { key })
-    expect(got).toMatchObject({ ask: null, waitsOn: null, asking: false })
-    expect(got.messages.at(-1)).toMatchObject({
-      who: 'person',
-      text: 'Keep them',
-      actionId,
-      answers: { ask, question: QUESTION.question, value: 'keep' },
-      fate: 'waiting',
-    })
-    // It goes to the workspace's conversation as anything typed to it does, under its own name
-    const [click] = (await f.inbox()).clicks
-    expect(click).toMatchObject({ id: actionId, name: ANSWER, workspace: key, session: { harness: 'codex', id: 'thread-3' } })
-    const told = describeClick({ ...click!, payload: JSON.parse(click!.payload), artifact: click!.artifact, title: '' } as Click)
-    expect(told).toContain(JSON.stringify(QUESTION.question))
-    expect(told).toContain('"Keep them" (value "keep")')
-    expect(briefClick({ ...click!, payload: JSON.parse(click!.payload) } as Click)).toBe(
-      `[It] answered your question in It: Keep them (keep) [action ${actionId}]`,
-    )
-    expect(briefClick({ ...click!, payload: JSON.parse(click!.payload) } as Click, false)).not.toContain('Keep them')
-    // Sent again, as after a lost reply, it is the same answer; under another id it is a question no longer open
-    expect(await answer(f, key, ask, 'keep', 'answer-0001')).toEqual({ actionId })
-    expect(await code(answer(f, key, ask, 'move', 'answer-0002'))).toBe('conflict')
-    expect(await f.t.run(async (ctx) => (await ctx.db.query('actions').collect()).filter((x) => x.name === ANSWER).length)).toBe(1)
-  })
-
-  test('one question is open at a time: a new one closes the one before, which can be answered no more', async () => {
-    const f = await fixture()
-    const key = await idle(f)
-    const first = await f.laptop.mutation(api.workspaces.ask, { key, ...QUESTION })
-    const second = await f.laptop.mutation(api.workspaces.ask, { key, question: 'Which folder?', options: [{ value: 'a', label: 'Downloads' }] })
-    expect(second.replaced).toBe(true)
-    expect((await f.owner.query(api.workspaces.get, { key })).ask).toMatchObject({ id: second.ask, question: 'Which folder?', detail: null, code: null })
-    expect(await code(answer(f, key, first.ask, 'move', 'answer-first'))).toBe('conflict')
-    expect(await code(answer(f, key, second.ask, 'move', 'answer-wrong'))).toBe('invalid')
-    expect(await code(answer(f, key, second.ask, 'a', 'answer-right'))).toBe('ok')
-  })
-
-  test('its agent takes its question back, and an answer to it is refused afterwards', async () => {
-    const f = await fixture()
-    const key = await idle(f)
-    const { ask } = await f.laptop.mutation(api.workspaces.ask, { key, ...QUESTION })
-    expect(await f.laptop.mutation(api.workspaces.unask, { key, ask: 'qnotthisone00000' })).toEqual({ withdrawn: false })
-    expect(await f.laptop.mutation(api.workspaces.unask, { conversation: { harness: 'codex', id: 'thread-3' } })).toEqual({ withdrawn: true })
-    expect(await f.laptop.mutation(api.workspaces.unask, { key })).toEqual({ withdrawn: false })
-    expect((await f.owner.query(api.workspaces.get, { key })).ask).toBeNull()
-    expect(await code(answer(f, key, ask, 'move', 'answer-late-01'))).toBe('conflict')
-  })
-
-  test('what the person types while a question is open stands in place of its answers, and its agent is told which question', async () => {
-    const f = await fixture()
-    const key = await idle(f)
-    await f.laptop.mutation(api.workspaces.ask, { key, ...QUESTION })
-    const { actionId } = await f.message(key, 'Only the ones from 2023', 'typed-instead-01')
-    expect((await f.owner.query(api.workspaces.get, { key })).ask).toBeNull()
-    const click = (await f.inbox()).clicks.find((c) => c.id === actionId)!
-    expect(JSON.parse(click.payload)).toEqual({ text: 'Only the ones from 2023', asked: QUESTION.question })
-    const told = describeClick({ ...click, payload: JSON.parse(click.payload) } as Click)
-    expect(told).toContain('"Only the ones from 2023"')
-    expect(told).toContain(`your question ${JSON.stringify(QUESTION.question)} was open in It, in place of choosing one of its answers`)
-    // Typed with no question open, it says nothing of one
-    const plain = await f.message(key, 'And thanks', 'typed-plainly-01')
-    const second = (await f.inbox()).clicks.find((c) => c.id === plain.actionId)!
-    expect(describeClick({ ...second, payload: JSON.parse(second.payload) } as Click)).not.toContain('question')
-  })
-
-  test('stopping the workspace closes its question', async () => {
-    const f = await fixture()
-    const { key } = await f.start({ harness: 'codex' })
-    await begin(f, key, 'run-1', 'thread-4')
-    await f.laptop.mutation(api.workspaces.ask, { key, ...QUESTION })
-    expect((await f.owner.query(api.workspaces.list, {}))[0]).toMatchObject({ status: 'working', waitsOn: 'ask' })
-    await f.owner.mutation(api.workspaces.stop, { key })
-    expect((await f.owner.query(api.workspaces.get, { key })).ask).toBeNull()
-  })
-
-  test('only the owner’s own browser answers, only the workspace’s own machine asks, and no page may send an answer', async () => {
-    const f = await fixture()
-    const key = await idle(f)
-    const { ask } = await f.laptop.mutation(api.workspaces.ask, { key, ...QUESTION })
-    expect(await code(answer(f, key, ask, 'move', 'answer-screen', f.screen))).toBe('forbidden')
-    expect(await code(answer(f, key, ask, 'move', 'answer-machine', f.laptop))).toBe('forbidden')
-    expect(await code(f.studio.mutation(api.workspaces.ask, { key, ...QUESTION }))).toBe('not_found')
-    expect(await code(f.studio.mutation(api.workspaces.unask, { key }))).toBe('not_found')
-    expect(await code(f.owner.mutation(api.workspaces.ask, { key, ...QUESTION }))).toBe('forbidden')
-    expect(await code(f.laptop.mutation(api.workspaces.ask, { conversation: { harness: 'codex', id: 'not-a-workspace' }, ...QUESTION }))).toBe('not_found')
-    expect(await code(answer(f, 'wnosuchworkspace00', ask, 'move', 'answer-nowhere'))).toBe('not_found')
-    // A page that sends an action of the answer's name is refused, and so is a notification's button of it
-    const page = await f.t.run((ctx) =>
-      ctx.db.insert('artifacts', {
-        userId: f.ids.user,
-        slug: 'plain',
-        title: 'Plain',
-        currentVersion: 1,
-        lastVersion: 1,
-        bytes: 1,
-        createdAt: 1,
-        updatedAt: 1,
-      }),
-    )
-    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
-    const envelope = { v: 1, clientActionId: 'a-forged-answer', name: ANSWER, payload: '{}', contentVersion: 1 }
-    expect(await code(f.owner.mutation(api.actions.submit, { artifactId: page, displayKey: DISPLAY, envelope, replayUntil: until }))).toBe('invalid')
-    expect(await code(f.laptop.mutation(api.notifications.send, { text: 'Pick', slug: 'plain', buttons: [{ label: 'Yes', action: ANSWER }] }))).toBe('invalid')
-    expect(await code(f.laptop.mutation(api.notifications.send, { text: 'Pick', slug: 'plain', buttons: [{ label: 'Yes', action: START }] }))).toBe('invalid')
-    // The question is still open for the owner to answer
-    expect(await code(answer(f, key, ask, 'move', 'answer-owner-1'))).toBe('ok')
-  })
-
-  test('a question is held to its limits, which the command can ask about first', async () => {
-    const f = await fixture()
-    const key = await idle(f)
-    const ask = (over: Record<string, unknown>) => code(f.laptop.mutation(api.workspaces.ask, { key, ...QUESTION, ...over }))
-    const one = [{ value: 'ok', label: 'OK' }]
-    expect(await ask({ question: '  ' })).toBe('invalid')
-    expect(await ask({ question: 'x'.repeat(LIMITS.askQuestion + 1) })).toBe('invalid')
-    expect(await ask({ question: 'Two\nlines?' })).toBe('invalid')
-    expect(await ask({ detail: 'x'.repeat(LIMITS.askDetail + 1) })).toBe('invalid')
-    expect(await ask({ code: 'x'.repeat(LIMITS.askCode + 1) })).toBe('invalid')
-    expect(await ask({ options: [] })).toBe('invalid')
-    expect(await ask({ options: ['a', 'b', 'c', 'd', 'e'].map((v) => ({ value: v, label: v })) })).toBe('limit')
-    expect(await ask({ options: [one[0], one[0]] })).toBe('invalid')
-    expect(await ask({ options: [{ value: 'has space', label: 'OK' }] })).toBe('invalid')
-    expect(await ask({ options: [{ value: 'ok', label: 'x'.repeat(LIMITS.askLabel + 1) }] })).toBe('invalid')
-    expect(await ask({ options: [{ value: 'ok', label: 'O\nK' }] })).toBe('invalid')
-    expect(
-      await ask({
-        options: [
-          { value: 'a', label: 'A', primary: true },
-          { value: 'b', label: 'B', primary: true },
-        ],
-      }),
-    ).toBe('invalid')
-    expect(await ask({ options: one, detail: undefined, code: undefined })).toBe('ok')
-    expect(askFault({ question: 'Fine?', options: one })).toBeNull()
-    expect(askFault({ question: 'Fine?', options: [] })).toContain('1 to 4 answers')
-  })
-
-  test('its agent is held to a pace of asking', async () => {
-    const f = await fixture()
-    const key = await idle(f)
-    const results = []
-    for (let i = 0; i < 11; i++) results.push(await code(f.laptop.mutation(api.workspaces.ask, { key, ...QUESTION })))
-    expect(results.slice(0, 10).every((r) => r === 'ok')).toBe(true)
-    expect(results[10]).toBe('rate_limited')
-    vi.clearAllTimers()
-  })
-})
-
 describe('what a workspace waits on', () => {
   test('its agent’s words where it has no page, its page where it has one, and nothing while something done on the page waits for the agent', async () => {
     const f = await fixture()
@@ -1653,31 +1472,37 @@ describe('the steps of a start, and where each message has got to', () => {
   })
 })
 
-describe('what is kept of the questions, the lines and the pins', () => {
-  test('an export carries the pin, the lines, the open question and the answers, and erasing everything takes them', async () => {
+describe('what is kept of the calls, the lines and the pins', () => {
+  test('an export carries the pin, the lines, the open call and what answered one, and erasing everything takes them', async () => {
     const f = await fixture()
     const key = await idle(f)
     await f.owner.mutation(api.workspaces.pin, { key })
     await f.laptop.mutation(api.workspaces.doing, { key, text: 'Sorting' })
-    const { ask } = await f.laptop.mutation(api.workspaces.ask, { key, ...QUESTION })
-    await answer(f, key, ask, 'move', 'answer-export-1')
-    await f.laptop.mutation(api.workspaces.ask, { key, question: 'And the rest?', options: [{ value: 'yes', label: 'Yes' }] })
+    const first = await f.laptop.action(api.attention.call, { key, sentence: 'May I move 312 files to the Trash?', html: { size: 40, sha256: 'a'.repeat(64) } })
+    await f.laptop.action(api.attention.finish, { call: first.call })
+    await f.owner.mutation(api.attention.answer, {
+      call: first.call,
+      displayKey: DISPLAY,
+      envelope: { v: 1, clientActionId: 'answer-export-1', name: 'move', payload: '{}', attended: true },
+    })
+    await f.laptop.action(api.attention.call, { key, sentence: 'And the rest?' })
     const started = await f.owner.mutation(api.account.exportStart, {})
     expect(await f.owner.query(api.account.exportWorkspace, { owner: started.owner, key })).toMatchObject({
       pinned: true,
       doings: [{ text: 'Sorting' }],
-      ask: { question: 'And the rest?', options: [{ value: 'yes', label: 'Yes' }] },
+      call: { sentence: 'And the rest?' },
     })
     const { messages } = await f.owner.query(api.account.exportWorkspaceMessages, { owner: started.owner, key, cursor: null })
-    expect(messages.at(-1)).toMatchObject({ who: 'person', text: 'Move them', answers: { question: QUESTION.question, value: 'move' } })
+    expect(messages.at(-1)).toMatchObject({ who: 'person', text: 'move', answers: { call: 'May I move 312 files to the Trash?' } })
     await f.owner.mutation(api.account.requestDeletion, { confirm: 'erase everything', user: f.ids.user })
     await f.t.finishAllScheduledFunctions(vi.runAllTimers)
     const left = await f.t.run(async (ctx) => ({
       workspaces: (await ctx.db.query('workspaces').collect()).length,
       now: (await ctx.db.query('workspaceNow').collect()).length,
       messages: (await ctx.db.query('workspaceMessages').collect()).length,
+      calls: (await ctx.db.query('calls').collect()).length,
     }))
-    expect(left).toEqual({ workspaces: 0, now: 0, messages: 0 })
+    expect(left).toEqual({ workspaces: 0, now: 0, messages: 0, calls: 0 })
   })
 })
 
