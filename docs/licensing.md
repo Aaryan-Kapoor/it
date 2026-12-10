@@ -1,50 +1,95 @@
-# What the It License lets you do
+# What the license lets you do
 
-It is source-available. You can read the code, run it, and change it for yourself, and the license sets limits on how it is used by companies and on what you may do with it for other people. This page explains those limits with examples. It is a summary and not the license: where the two differ, [`LICENSE.md`](../LICENSE.md) is what counts. Using It is what accepts the license's terms.
+It is source-available. Its code is under the Sustainable Use License 1.0 (SPDX identifier `SUL-1.0`), word for word, the same license n8n uses. You can read the code, run it and change it, for yourself and for your own company, for free. This page explains the license with examples and answers common questions.
+
+**How to read this page.** Where this page says you may do something, you can rely on it, even where the license alone would be less clear. Where it describes a limit, the limit comes from the license, and this page adds none of its own. The license itself is in [`LICENSE.md`](../LICENSE.md).
 
 ## You can
 
-- **Install It on your own computer and use it with your own agents,** for as long as you like. That includes using it for your own work, provided it was your own choice to use it and no company or other organization installs or manages it for you, pays for your use of it, or tells you to use it.
-- **Read the source and change it for your own use.** You may fix something, add an add-on for an agent app you use, or reshape it to suit how you work. What you may not change is a license key, a usage limit or payment functionality in the software, and you may not alter, remove or hide the licensor's notices; the list below comes back to both.
-- **Use it on behalf of your company before 12 January 2027.** Until that date, which the license calls the company date, a company may use It and change it, and no clock is running. From that date on a company may only evaluate It, for up to 30 days, which is for finding out whether it suits the company. Days before the date are not counted, and the company gets one such period for everyone in it, not one for each person.
-- **Give a copy to someone else, changed or not, if you do it free of charge and not for a commercial purpose.** The copy has to come with the license. Any copy you have changed has to carry a prominent notice saying that you changed it. The person you give a copy to then uses it under the same license.
-- **Charge for your help.** You may be paid to install, set up or teach It for other people, as long as each of them uses It under their own license.
+- **Use It for yourself,** for personal projects, learning, or anything else non-commercial, for as long as you like.
+- **Use It at work, for free, at a company of any size,** for your company's own internal business. There is no cut-off date and no evaluation period.
+- **Use It if you work for yourself.** A freelancer or sole proprietor counts as their own company, so using It for their own work is internal business use.
+- **Use It at a nonprofit, a school or a university, or as a student,** for your own purposes.
+- **Read the source and change it** for any of those uses. A changed copy must carry a prominent notice saying that you changed it.
+- **Give copies to others, free of charge and for non-commercial purposes,** changed or not. The license has to go with every copy.
+- **Pass copies around inside your company** for uses the license allows. That does not count as distributing It.
+- **Charge for your help.** You may be paid to install, set up, support or teach It, as long as each client uses It under their own license.
+- **Show pages your own agents made to your customers.** The questions below say what that covers.
+- **Ship the add-ons in an agent app.** Anyone may distribute unmodified copies of the files in `addons/` inside an agent app or a plugin directory, free of charge, even for a commercial purpose.
 - **Copy and share the agent skill and these documents freely.** Everything in `addons/skill/` and in `docs/` may be copied and redistributed without restriction.
-- **Keep using the version you have.** If a later version of It comes out under different terms, the version you received under these terms stays under them.
-- **Contribute.** Pull requests are welcome from anyone. The first time, you are asked to sign the short [contributor agreement](CONTRIBUTOR_LICENSE_AGREEMENT.md) with a comment on the pull request.
+- **Keep the terms your version came with.** Every version of It keeps the terms it was released under.
+- **Contribute.** Pull requests are welcome from anyone. The first time, you are asked to sign the short [contributor agreement](CONTRIBUTOR_LICENSE_AGREEMENT.md), which takes one click.
 
 ## You can't
 
-- **From 12 January 2027, use it because your company decided you should.** If a company or another organization installs or manages It for you, pays for your use of it, or tells you to use it, that is not individual use. Before the company date the license allows it all the same. From that date on, a company may only evaluate It, for no more than 30 days.
-- **Run It as a service for other people.** You may not offer it to others as a hosted or managed service.
-- **Sell it, or build it into something you offer to others.** You may not charge for copies, and you may not include It in a product or service that you offer to others.
-- **Use it to provide something that competes.** You may not use It to provide a product or service that competes with It, or with any other product or service the licensor provides.
-- **Remove, alter or hide the licensor's notices.** The licensing, copyright and other notices of the licensor in the software stay as they are.
-- **Get around a license key, a usage limit or payment functionality** in the software, by moving, changing, disabling or circumventing it.
+These limits come from the license:
+
+- **Sell It, or provide it to others for a fee or for a commercial purpose.** That includes running It as a hosted or managed service for clients or customers, reselling it, and white-labelling it.
+- **Build It into a product or service that you offer commercially.**
+- **Remove, alter or hide the licensor's licensing, copyright or other notices** in the software.
+- **Use the It name or logo for your own product, or on a changed version.** [`TRADEMARKS.md`](../TRADEMARKS.md) says what you may do with them.
 
 Anything the license does not allow needs separate written permission from the licensor.
 
-## Three terms the examples lean on
+## Questions
 
-**Individual use** is use by one person, on that person's own initiative, including for that person's own work. It stops being individual use when a company or other organization installs or manages the software for you, pays for your use of it, or directs you to use it. So an employee who decides for themselves to install It and use it in their own work is within it, as long as the employer does not install or manage it for them, pay for it, or tell them to use it. A team that is told to install It is not.
+### Can I host It for my clients or customers?
 
-**Your company** means every organization you work for, together with the organizations that control it, that it controls, or that are under the same control as it. A sole proprietorship counts as one, so someone who works for themselves has a company in this sense too. The 30 days of evaluation are counted once across all of them.
+Not as a business. Running It for clients is not your own internal business, and the license lets you provide It to others only free of charge and for non-commercial purposes.
 
-**The company date** is 12 January 2027, or a later date if the licensor publishes one where It is distributed. Before it, a company may use It. From it on, a company may only evaluate It, for 30 days, and no day before it counts toward the 30. The license lets the date be moved later, and gives no way to move it earlier.
+### Can I run It for a club, a class or my family?
+
+Yes, as long as it is free of charge and not for a commercial purpose.
+
+### Can I build It into my product?
+
+Not into a product or service that you sell or offer commercially. Agent apps may ship the unmodified add-ons, as the list above says.
+
+### Is there a non-compete?
+
+No. The license has no non-compete clause. What it limits is how you use It's own code. Patents are a separate matter, covered in [`PATENTS.md`](../PATENTS.md).
+
+### I work for myself. Is that personal use or company use?
+
+Either way, it is allowed. The license treats a sole proprietorship as a company, so your own work is internal business use.
+
+### What counts as non-commercial?
+
+Personal projects, hobby work, learning, coursework, academic research, and a nonprofit's own work all count. So does giving a friend a free copy. Selling copies, or charging for access to It, does not.
+
+### My company uses It. Can our customers see pages it makes?
+
+Yes. A company may show pages that its own agents made with It to its customers, for example on a shared screen or in a meeting. It may not let customers or their agents use its It, for example by pairing their devices or connecting their agents, and it may not offer page-building to them as a feature of its own product or service.
+
+### Can I charge for setting up It for others?
+
+Yes. You may be paid to install, set up, support or teach It, as long as each client uses It under their own license, for their own internal business or personal use.
+
+### I have a copy from before the switch to this license. Which terms apply?
+
+Earlier versions came under the It License. Those terms still apply to those copies, and in addition anyone with such a copy may use it under the Sustainable Use License instead. So the 12 January 2027 company date in the old license no longer limits you.
+
+### Will the license change?
+
+A future version of It might come under different terms. Every version keeps the terms it was released under, so a change never takes away what you already have.
+
+### What about patents?
+
+Parts of It are patent pending. The license includes a patent license for It itself, used within the license's limits. It does not cover patent claims that you cause to be infringed by changing or adding to It, and it ends for anyone who claims in writing that It infringes a patent. [`PATENTS.md`](../PATENTS.md) has the details.
+
+### Can I use the name "It" or the logo?
+
+You may say that your product works with It, and you may write about It. You may not use the name or logo as your own product's name, or on a changed version. [`TRADEMARKS.md`](../TRADEMARKS.md) has the details.
 
 ## If you break the terms
 
 Your license ends by itself when you use It in a way the terms do not allow. If the licensor tells you about it and you stop within 30 days of that notice, the license is restored as if it had never ended. A second breach after that ends it for good.
 
-## Patents
-
-The license also gives you a license under the licensor's patents, for the patent claims that the software as the licensor provides it necessarily infringes, on the same conditions as everything else. It does not cover patent claims that are infringed by what you change or add. If you or your company make a written claim that the software infringes a patent, that patent license ends at once, and when it is your company that makes the claim, it ends for the work you do on the company's behalf.
-
 ## No warranty, and no liability
 
-As far as the law allows, It comes as it is, without any warranty or condition, and the licensor is not liable to you for any damages arising from the terms or from the use or nature of the software.
+As far as the law allows, It comes as it is, without any warranty or condition, and the licensor is not liable to you for any damages arising from the license or from the use or nature of the software.
 
-The license says what that takes in. There is no warranty of any kind, and no promise that It is secure, free of errors or will keep working. The licensor is not liable for lost or damaged data, for lost profits or business, for what someone else charges you, for what an agent or another program does after It starts it, resumes it or passes anything to it, whether or not anyone is watching, or for what someone does who reaches It over a network. Those are examples, and they do not narrow the sentence above.
+There is no promise that It is secure, free of errors or will keep working. The licensor is not liable for lost or damaged data, for lost profits or business, for what someone else charges you, for what an agent or another program does after It starts it, resumes it or passes anything to it, whether or not anyone is watching, or for what someone does who reaches It over a network.
 
 You use It at your own risk. You are responsible for the computers and networks you run it on, for keeping your own copies of anything you care about, for what your agents do with it, and for obeying the laws that apply to your use of it. [What It protects, and what it does not](what-it-protects.md) describes the limits of the software itself, and [What It keeps](data.md) says how to keep a copy.
 
