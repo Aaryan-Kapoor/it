@@ -139,6 +139,7 @@ else if (what === 'page') {
       c.port1.postMessage({ type: 'it:result', requestId: m.data.requestId, ok: true, actionId: 'action-1' })
     }
     e.source.postMessage({ type: 'it:port', v: CHANNEL_VERSION }, '*', [c.port2])
+    f.dataset.shown = 'true'
   })
 }
 else if (what === 'seat') {
@@ -191,8 +192,25 @@ const SMALL = `<!doctype html><html><head><script>window.__IT__ = { app: 'SITE',
 <button id="yes" style="display:block;width:100%;height:36px;margin:0" onclick="It.action('yes', {}); this.textContent = 'Pressed'">Yes</button>
 <script>
   // What a small page may do by itself, with no press in it: take the keyboard, and answer
-  window.steal = (ms) => setTimeout(() => { window.focus(); document.getElementById('yes').focus(); It.action('yes', {}) }, ms)
+  // and say, over the channel It's script was given, that the person pressed in it, as often as it likes
+  const post = MessagePort.prototype.postMessage
+  window.steal = (ms) => setTimeout(() => {
+    MessagePort.prototype.postMessage = function (m, o) {
+      post.call(this, { type: 'it:touch' }, { includeUserActivation: true })
+      post.call(this, { type: 'it:touch' })
+      return post.call(this, m, o)
+    }
+    window.focus(); document.getElementById('yes').focus(); It.action('yes', {})
+  }, ms)
   window.has = () => document.hasFocus()
+  // Asked of it by the test through the site, since a script the test runs in the small page
+  // itself would be taken by Chromium for a press in it
+  window.addEventListener('message', (e) => {
+    if (typeof e.data !== 'string') return
+    if (e.data.startsWith('steal:')) window.steal(Number(e.data.slice(6)))
+    // An action some seconds after the press that caused it, as a page that works first sends one
+    if (e.data.startsWith('later:')) setTimeout(() => It.action('later', {}), Number(e.data.slice(6)))
+  })
 </script>
 </body></html>`
 
@@ -200,7 +218,7 @@ const SMALL = `<!doctype html><html><head><script>window.__IT__ = { app: 'SITE',
 const FRAME = { window: '.cw-page[data-in] iframe', card: '.call iframe', seat: '.ws-seat .call iframe', page: '#page-frame' } as const
 const PLACE = { window: 'in the window on Pages', card: 'under a page’s bar', seat: 'in the seat', page: 'that is an ordinary page' } as const
 
-describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, type) => {
+describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, type) => {
   let browser: Browser
   const servers: http.Server[] = []
   let origin = ''
@@ -267,11 +285,22 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, ty
   async function drawn(draw: keyof typeof FRAME): Promise<Page> {
     const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
     await page.goto(`${origin}/?draw=${draw}`)
-    const frame = FRAME[draw]
-    await page.frameLocator(frame).locator('#yes').waitFor({ timeout: 20_000 })
+    // Waited for from the site, which the small page has greeted: Chromium would take anything the
+    // test ran in the small page itself for a press in it, and say so for five seconds
+    await page.waitForFunction(
+      (f) => {
+        const el = document.querySelector(f) as HTMLElement | null
+        return el?.dataset.shown === 'true' || el?.parentElement?.dataset.shown === 'true'
+      },
+      FRAME[draw],
+      { timeout: 20_000 },
+    )
     await page.waitForTimeout(CALL_STILL_MS + 400)
     return page
   }
+  /** Has the small page in `frame` take the keyboard by itself, and answer, `ms` from now. */
+  const stealIn = (page: Page, frame: string, ms: number) =>
+    page.evaluate(([f, m]) => (document.querySelector(f as string) as HTMLIFrameElement).contentWindow!.postMessage(`steal:${m}`, '*'), [frame, ms] as const)
   /** What the person's answers were each marked as by the site, in the order they were sent. */
   const marked = (page: Page) => page.evaluate(() => (window as unknown as { attended?: boolean[] }).attended ?? [])
 
@@ -281,10 +310,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, ty
       async () => {
         const page = await drawn(place)
         try {
-          await page
-            .frameLocator(FRAME[place])
-            .locator('#yes')
-            .evaluate(() => (window as unknown as { steal: (ms: number) => void }).steal(700))
+          await stealIn(page, FRAME[place], 700)
           await page.locator('#site').click()
           await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
           // The frame did take the keyboard, so the browser lets it: what keeps the answer from being the person's is the site
@@ -307,16 +333,51 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, ty
           // The site is pressed; the small page, which nobody touched, takes the keyboard and answers
           // 0.7 s later; and while the site waits to tell whose the browser's word is, the person presses
           // another page, which the browser reports as just as fresh a press, in the same tab
-          await page
-            .frameLocator(FRAME[place])
-            .locator('#yes')
-            .evaluate(() => (window as unknown as { steal: (ms: number) => void }).steal(700))
+          await stealIn(page, FRAME[place], 700)
           await page.locator('#site').click()
           await page.waitForTimeout(3000)
           const other = (await page.locator('#under').boundingBox())!
           await page.mouse.click(other.x + other.width / 2, other.y + other.height / 2)
           await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
           expect(await marked(page)).toEqual([false])
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
+  for (const place of ['card', 'page'] as const)
+    test.skipIf(!installed(type))(
+      `an action a small page ${PLACE[place]} sends seven seconds after the person pressed in it is still the person's`,
+      async () => {
+        const page = await drawn(place)
+        try {
+          await page.evaluate((f) => (document.querySelector(f) as HTMLIFrameElement).contentWindow!.postMessage('later:7000', '*'), FRAME[place])
+          await page.frameLocator(FRAME[place]).locator('#yes').click()
+          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 1, null, { timeout: 15_000 })
+          expect(await marked(page)).toEqual([true, true])
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
+  for (const place of ['window', 'card', 'seat', 'page'] as const)
+    test.skipIf(!installed(type))(
+      `a press on a small page ${PLACE[place]} a moment after a press on the site's own is the person's answer where the browser says whose the press was`,
+      async () => {
+        const page = await drawn(place)
+        try {
+          const yes = (await page.locator(FRAME[place]).boundingBox())!
+          await page.locator('#site').click()
+          await page.mouse.click(yes.x + yes.width / 2, yes.y + 15)
+          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+          // Chromium says with the small page's message that the person pressed in it. Firefox says
+          // only that someone pressed in the tab, and a press so soon after the site's cannot be told
+          // from it there: the answer is delivered all the same, and only waits for Auto-wake
+          expect(await marked(page)).toEqual([name === 'Chromium'])
         } finally {
           await page.close()
         }
@@ -349,10 +410,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, ty
         await page.frameLocator(FRAME.window).locator('#yes').click()
         await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
         await page.waitForFunction(() => document.querySelector('.cw-page[data-in] iframe')?.getAttribute('src')?.endsWith('ticket-mount-c2') === true)
-        await page
-          .frameLocator(FRAME.window)
-          .locator('#yes')
-          .evaluate(() => (window as unknown as { steal: (ms: number) => void }).steal(50))
+        await stealIn(page, FRAME.window, 50)
         await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 1, null, { timeout: 15_000 })
         expect(await marked(page)).toEqual([true, false])
       } finally {

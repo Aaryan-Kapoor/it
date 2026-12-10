@@ -2001,6 +2001,12 @@ export type PageToSite =
    * (`call: true` on its port). No other key is told, and nothing that is typed.
    */
   | { type: 'it:key'; key: CallKey }
+  /**
+   * The person pressed, tapped or typed in the page just now. Sent only where the browser stamps
+   * each message with its own word on that (`MessageEvent.userActivation`), and believed only for
+   * that word: the message itself proves nothing, since a page's script can send it too.
+   */
+  | { type: 'it:touch' }
 
 /** The keys a site that shows calls one after another goes by: the arrows from one call to the next, and Escape to close. */
 export const CALL_KEYS = ['Escape', 'ArrowLeft', 'ArrowRight'] as const

@@ -238,6 +238,16 @@ function emit(): void {
 }
 
 /**
+ * Where the browser can say so, each message to the site carries the browser's own word on
+ * whether the person had just pressed, tapped or typed in this document when it was sent
+ * (`includeUserActivation`, which Chromium has). No script can set that word, this one and the
+ * page's own included, so the site goes by it in place of what it can only guess from the whole
+ * tab. Elsewhere a message is sent as it is.
+ */
+const STAMPED: StructuredSerializeOptions | undefined =
+  typeof MessageEvent === 'function' && 'userActivation' in MessageEvent.prototype ? ({ includeUserActivation: true } as StructuredSerializeOptions) : undefined
+
+/**
  * Hands one message to the site. A port sends a copy, and what cannot be copied (a function, an
  * element of the page) it refuses by throwing. Whoever asked is told so, as of any refusal, and
  * nothing else is held up by it: thrown on from here, it ended the sending of everything that
@@ -245,7 +255,8 @@ function emit(): void {
  */
 function post(to: MessagePort, message: PageToSite): void {
   try {
-    to.postMessage(message)
+    if (STAMPED) to.postMessage(message, STAMPED)
+    else to.postMessage(message)
   } catch {
     if (!('requestId' in message)) return
     const answer = waiting.get(message.requestId)
@@ -264,6 +275,20 @@ function post(to: MessagePort, message: PageToSite): void {
 function send(message: PageToSite): void {
   if (port) post(port, message)
   else unsent.push(message)
+}
+
+// Where the browser stamps a message so, the site is told as each press, tap or key here happens,
+// stamped by the browser: an action can follow the press that caused it by some seconds, after the
+// browser has stopped saying the person just acted, and the site counts a press for half a minute.
+// It is told only that one happened, at most four times a second, and nothing of what was pressed.
+if (STAMPED) {
+  let toldAt = 0
+  const acted = (e: Event) => {
+    if (!e.isTrusted || !port || Date.now() - toldAt < 250) return
+    toldAt = Date.now()
+    post(port, { type: 'it:touch' })
+  }
+  for (const kind of ['pointerdown', 'pointerup', 'keydown', 'touchend']) addEventListener(kind, acted, true)
 }
 
 // The site ends what a document asked of the microphone or the camera at the first load of the

@@ -51,7 +51,11 @@ const PAGE = `<!doctype html><html><head><script>window.__IT__ = { app: location
     window.channels++
     channel.port1.onmessage = (m) => {
       if (m.data?.type === 'it:key') window.keys.push(m.data.key)
-      else if (m.data?.type !== 'it:height') window.keys.push('other:' + m.data?.type)
+      // Where the browser stamps a message with the person's acting, the site is told that a key was
+      // pressed, and nothing of which: that message carries its type alone
+      else if (m.data?.type === 'it:touch') {
+        if (Object.keys(m.data).length !== 1) window.keys.push('touch with more')
+      } else if (m.data?.type !== 'it:height') window.keys.push('other:' + m.data?.type)
     }
     window.postMessage({ type: 'it:port', v: 2, ...(frames ? { call: true } : {}) }, location.origin, [channel.port2])
   })
