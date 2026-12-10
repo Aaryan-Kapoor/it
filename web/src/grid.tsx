@@ -10,7 +10,7 @@ import { useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppMark } from './appmark'
 import { copy } from './brand'
-import { stayKept } from './composer-data'
+import { noteStayed, stayKept } from './composer-data'
 import { Glyph } from './glyphs'
 import {
   arranged,
@@ -180,6 +180,7 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
     // The new card is shown whatever was being looked for: among everything, or among what is at work
     if (showing !== 'all' && showing !== 'working') setShowing('all')
     if (query) onQuery('')
+    noteStayed(key)
     setFresh(`w:${key}`)
   }
 

@@ -1022,6 +1022,31 @@ describe('the owner, where It has workspaces', () => {
     expect(document.activeElement?.querySelector('.gr-name')?.textContent).toBe('Kitchen plan')
   })
 
+  test('a page started here on which the person stayed on Pages takes them nowhere when its agent brings it up, and any other workspace’s is gone to', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = [
+      { ...PAGES[0]!, slug: 'board', title: 'A scoreboard', workspace: 'wstayedaaaaaaaaaaaa' },
+      { ...PAGES[1]!, slug: 'notes', title: 'Release notes', workspace: 'wotheraaaaaaaaaaaaa' },
+    ]
+    await start('/')
+    const { noteStayed } = await import('./composer-data')
+    noteStayed('wstayedaaaaaaaaaaaa')
+    const react = await import('react')
+    const { App } = await import('./app')
+    const shows = async (slug: string, at: number) => {
+      watched['displays:mine'] = { ...DISPLAY, showing: { slug, at } }
+      await act(async () => {
+        root.render(react.createElement(App))
+        await tick()
+      })
+    }
+    await shows('board', 5)
+    expect(location.pathname).toBe('/')
+    expect(host.querySelector('.gr-view')).not.toBeNull()
+    await shows('notes', 6)
+    expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
+  })
+
   test('a screen keeps its grid of pages and the bar over it, and is given no tabs of the owner’s', async () => {
     cookie = CODES.screencode0000000002!
     await start('/')

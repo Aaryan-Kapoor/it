@@ -283,6 +283,16 @@ export function keepStay(stay: boolean, store: Pick<Storage, 'setItem'> | null =
   }
 }
 
+/** The pages started in this tab on which the person stayed on Pages, each by its workspace's id. */
+const stayed = new Set<string>()
+/** Notes that the person started this page and stayed on Pages. */
+export const noteStayed = (key: string): void => void stayed.add(key)
+/**
+ * Whether the person stayed on Pages when they started this page here. Its agent bringing its page
+ * up is then no reason to take them from where they are: its card shows the page.
+ */
+export const stayedOn = (key: string): boolean => stayed.has(key)
+
 function safeStore(): Storage | null {
   try {
     return typeof localStorage === 'undefined' ? null : localStorage

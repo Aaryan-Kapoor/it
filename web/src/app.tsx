@@ -6,6 +6,7 @@ import { Component, type ReactNode, useCallback, useEffect, useRef, useState, us
 import { version } from '../package.json'
 import { askTwice } from './backend'
 import { IconGuide, IconMore, Mark } from './brand'
+import { stayedOn } from './composer-data'
 import { Copyable } from './dialog'
 import { Finder } from './finder'
 import { askForSearch, Frame, type Framed, isFramed } from './frame'
@@ -755,6 +756,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // A page of a workspace's is shown as that workspace, with its agent's seat, and the workspace already open stays as it is
     const workspace = (pages?.find((p) => p.slug === showing.slug) as { workspace?: string | null } | undefined)?.workspace
     if (workspace) {
+      // One the person started here and stayed on Pages for takes them nowhere while they are under the bar: its card shows the page
+      if (stayedOn(workspace) && isFramed(location.pathname)) return
       if (location.pathname !== `/w/${workspace}`) navigate(`/w/${workspace}`)
       return
     }
