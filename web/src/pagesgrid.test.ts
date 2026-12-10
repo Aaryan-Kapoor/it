@@ -596,6 +596,10 @@ describe('a card’s menu', () => {
     expect(asks).toEqual(['Delete “Outage note to customers”? It will leave every screen.', 'Delete “Outage note to customers”? It will leave every screen.'])
     expect(calls('artifacts:remove')).toEqual([{ artifactId: 'id-outage' }])
     vi.unstubAllGlobals()
+    // Once the keys are back on the card the first menu was closed over
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(r))
+    })
     await ask(card('This morning’s brief'))
     expect(rows()).toEqual(['Copy link', 'Unpin', 'Delete'])
     // Closed with nothing chosen, the menu gives the keys back to its card
