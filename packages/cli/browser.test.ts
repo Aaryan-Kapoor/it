@@ -176,6 +176,23 @@ describe('what an agent’s commands are held to', () => {
     }
     expect(readFileSync(file, 'utf8')).toBe('null')
   })
+  test('a clock put back by more than ten minutes opens nothing, and a note dated ahead of the clock holds for ten minutes from when it is found', () => {
+    const file = noteIn()
+    const now = 3_000_000_000_000
+    expect(takeOpening(file, now)).toBe(true)
+    // The clock is put back eleven minutes, then a minute passes
+    const back = now - 11 * 60_000
+    expect(takeOpening(file, back + 60_000)).toBe(false)
+    expect(takeOpening(file, back + 60_000 + OPENED_FOR_MS - 1)).toBe(false)
+    expect(takeOpening(file, back + 60_000 + OPENED_FOR_MS)).toBe(true)
+    // A note dated a year ahead, as one written under a clock that was wrong, holds for ten minutes and not until that year
+    const later = now + 365 * 24 * 3_600_000
+    writeFileSync(file, JSON.stringify({ at: later }))
+    expect(takeOpening(file, now)).toBe(false)
+    expect(takeOpening(file, now + OPENED_FOR_MS - 1)).toBe(false)
+    expect(takeOpening(file, now + OPENED_FOR_MS)).toBe(true)
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ at: now + OPENED_FOR_MS })
+  })
   test('a folder that cannot be written opens nothing', () => {
     const blocked = path.join(dir, `file-${n++}`)
     writeFileSync(blocked, '')

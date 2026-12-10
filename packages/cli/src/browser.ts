@@ -152,9 +152,10 @@ const LOCK_LEFT_MS = 60_000
  * ask at the same moment take turns by the lock beside the note, taken with `claimLock` as the
  * notes of conversations are: a command that finds it held by a command that is still running
  * opens nothing, and one held by a command that has ended is taken over safely. Holding the lock,
- * it reads the note: one made less than ten minutes ago, either way of the clock, means the
- * opening was taken already, and a note that is there and cannot be read is never taken for no
- * note. Otherwise the note is written anew, whole, before the lock is let go. Where It's folder
+ * it reads the note: one made less than ten minutes ago means the opening was taken already,
+ * and so does one dated after now, which is then dated now, and a note that is there and cannot
+ * be read is never taken for no note. Otherwise the note is written anew, whole, before the lock
+ * is let go. Where It's folder
  * cannot be written, as in a sandbox that keeps it read-only, nothing is opened.
  */
 export function takeOpening(file: string, now: number): boolean {
@@ -180,7 +181,14 @@ export function takeOpening(file: string, now: number): boolean {
       } catch {
         return false
       }
-      if (typeof at !== 'number' || !Number.isFinite(at) || Math.abs(now - at) < OPENED_FOR_MS) return false
+      if (typeof at !== 'number' || !Number.isFinite(at) || (at <= now && now - at < OPENED_FOR_MS)) return false
+      // A note dated after now was written under a clock that has since been put back, by however
+      // much: it is taken for an opening made just now, and dated so, which holds for ten minutes
+      // from here and never until the clock reaches whatever date a wrong clock gave it
+      if (at > now) {
+        writePrivate(file, { at: now })
+        return false
+      }
     }
     writePrivate(file, { at: now })
     return true
