@@ -9278,3 +9278,198 @@ else { console.error('the stand-in does not know ' + said); process.exit(2) }
     expect(held.next).not.toContain('Quit Codex')
   })
 })
+
+describe('`it triage`', () => {
+  /** What an agent app marks the commands its agent runs with. */
+  const AGENT = { IT_HARNESS: 'pi', IT_SESSION: 'conversation-1' }
+  /** What is said where a start of the background service failed, and after a problem It did not foresee, as the program has them. */
+  const START_FAILED = 'Your agent can look into why with you: say to it “Run `it triage` and follow what it prints.”'
+  const UNFORESEEN = 'If this keeps happening, your agent can look into it with you: say to it “Run `it triage` and follow what it prints.”'
+  /** It's settings as It writes them, with what they hold in secret given by the test. */
+  const settings = (port: number, secret: string) => ({
+    port,
+    network: true,
+    tailnet: true,
+    instanceSecret: 'ab'.repeat(32),
+    adminKey: `it-0123456789ab|${secret}`,
+    sessionSecret: secret,
+  })
+  /** A note of failed starts of the service, as the service writes it. */
+  const failedStarts = (m: { it: string }, failures: number, code: string, paused: boolean) =>
+    writeFileSync(path.join(m.it, 'startup.json'), JSON.stringify({ key: 'cd'.repeat(32), failures, code, retryAt: paused ? null : Date.now() + 60_000 }))
+
+  test('an agent is given the guide with the facts of this installation filled in, where It is set up and not running', async () => {
+    const m = machine(true, true)
+    systemAnswers(m)
+    writeFileSync(path.join(m.it, 'service.json'), JSON.stringify(settings(SITE_PORT, 'a-secret')))
+    const ran = await run(m, ['triage'], AGENT)
+    expect([ran.code, ran.err]).toEqual([0, ''])
+    expect(ran.out).toMatch(/^# Triage: when something in It does not work\n/)
+    // Every place the guide marks is filled in
+    expect(ran.out).not.toMatch(/\{\{[a-z]+\}\}/)
+    const facts = ran.out.slice(ran.out.indexOf('## This installation'), ran.out.indexOf('## Where to look'))
+    expect(facts).toContain(`- It ${VERSION}, run by Node or Bun from a checkout or a bundle, on `)
+    expect(facts).toContain('- It is set up on this machine, and runs here')
+    expect(facts).toContain('- The background service is not registered with the system, so nothing starts It by itself.')
+    expect(facts).toContain('- It is not running: nothing answers at the port of It’s site.')
+    expect(facts).toContain('- Its backend program does not answer at its own port.')
+    expect(facts).toContain('- The network setting is on, for the person’s tailnet only.')
+    expect(facts).toContain('- No agent app was found on this machine.')
+    expect(facts).toContain('- No failed start of the background service is noted.')
+    // Where to look, with this folder's own places, and the source at this version's tag
+    expect(ran.out).toContain(`**It's folder** is \`${m.it}\``)
+    expect(ran.out).toContain(`**The service's log** is \`${path.join(m.it, 'logs', 'it.log')}\``)
+    expect(ran.out).toContain(`git clone --depth 1 --branch v${VERSION} https://github.com/Aaryan-Kapoor/it`)
+    // The files the agent never reads are named, and so is the yes that comes before anything is filed
+    for (const file of ['`service.json`', '`token.json`', '`machine.json`', '`connector.json`', '`push.json`', '`backend/`', '`content/`'])
+      expect(ran.out).toContain(file)
+    expect(ran.out).toContain('File it only on a clear yes.')
+    // The same facts, as JSON
+    expect(printed(await run(m, ['triage', '--json'], AGENT))).toMatchObject({
+      version: VERSION,
+      installed: 'source',
+      setUp: 'here',
+      service: { registered: false },
+      found: 'nothing',
+      backend: false,
+      network: 'tailnet',
+      apps: [],
+      startup: null,
+      folder: m.it,
+    })
+  })
+
+  test('where It is not set up at all, it says so in the facts and does not fail for it', async () => {
+    const m = machine(false)
+    systemAnswers(m)
+    const ran = await run(m, ['triage'], AGENT)
+    expect([ran.code, ran.err]).toEqual([0, ''])
+    expect(ran.out).toContain('- It is not set up in this folder: it has neither It’s settings nor a machine’s identity.')
+    // Where It is not set up, nothing is asked of a port, and nothing is said of what answers there
+    expect(ran.out).not.toMatch(/^- (It is (not )?running|Its backend program|The connector|The network setting)/m)
+    expect(printed(await run(m, ['triage', '--json'], AGENT))).toMatchObject({ setUp: 'not set up', found: null, backend: null, network: null })
+    // A command that no conversation ran and that has no terminal, as a script's, is given the guide as well
+    expect((await run(m, ['triage'])).out).toContain('## This installation')
+    // Nothing was written in It's folder
+    expect(readdirSync(m.it)).toEqual([])
+  })
+
+  test('on a machine that joined an It on another computer, that It is asked, and nothing of a backend here is said', async () => {
+    const m = machine(true, false)
+    systemAnswers(m)
+    writeFileSync(path.join(m.it, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'test', key: {}, at: SITE }))
+    const ran = await run(m, ['triage', '--json'], AGENT)
+    expect(printed(ran)).toMatchObject({ setUp: 'joined', found: 'nothing', backend: null, network: null })
+    expect((await run(m, ['triage'], AGENT)).out).toContain('- The It this machine joined does not answer from here.')
+  })
+
+  test.skipIf(!python)('a person at a terminal is told what triage is and what to say to their agent, and --print gives them the guide', async () => {
+    const m = machine(false)
+    systemAnswers(m)
+    const told = await atTerminal(m, ['triage'])
+    expect(told.code).toBe(0)
+    expect(told.shown).toContain('`it triage` is for when something in It does not work.')
+    expect(told.shown).toContain('Say this to your agent: “Run `it triage` and follow what it prints.”')
+    expect(told.shown).not.toContain('## This installation')
+    const printedThere = await atTerminal(m, ['triage', '--print'])
+    expect(printedThere.code).toBe(0)
+    expect(printedThere.shown).toContain('# Triage: when something in It does not work')
+    expect(printedThere.shown).toContain('## This installation')
+    // An agent whose app gives its commands a terminal is given the guide, as it is told apart by the app's mark
+    expect((await atTerminal(m, ['triage'], AGENT)).shown).toContain('## This installation')
+  })
+
+  test('nothing that the log, the settings, the token or any key holds is printed', async () => {
+    const m = machine(true, true)
+    systemAnswers(m)
+    const marker = `planted-${randomBytes(8).toString('hex')}`
+    writeFileSync(path.join(m.it, 'service.json'), JSON.stringify(settings(SITE_PORT, marker)))
+    writeFileSync(path.join(m.it, 'machine.json'), JSON.stringify({ id: 'machine-1', name: marker, key: { d: marker } }))
+    writeFileSync(path.join(m.it, 'token.json'), JSON.stringify({ token: marker, exp: 1, machine: 'machine-1' }))
+    writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ pid: 1, socket: path.join(m.it, 'connector.sock'), token: marker }))
+    writeFileSync(path.join(m.it, 'push.json'), JSON.stringify({ publicKey: marker, privateKey: marker }))
+    mkdirSync(path.join(m.it, 'logs'))
+    writeFileSync(path.join(m.it, 'logs', 'it.log'), `2026-12-01T00:00:00.000Z ${marker}\n2026-12-01T00:00:01.000Z could not start: offline\n`)
+    failedStarts(m, 2, 'offline', false)
+    const guide = await run(m, ['triage'], AGENT)
+    const said = [
+      `${guide.out}${guide.err}`,
+      ...(await Promise.all([run(m, ['triage', '--json'], AGENT), run(m, ['triage', '--print'], AGENT), run(m, ['triage'])])).map((r) => `${r.out}${r.err}`),
+      ...(python ? [(await atTerminal(m, ['triage'])).shown, (await atTerminal(m, ['triage', '--print'])).shown] : []),
+    ]
+    for (const all of said) {
+      expect(all.length).toBeGreaterThan(0)
+      expect(all).not.toContain(marker)
+    }
+    // What is printed has the failed start by its code, which the guide reads as the service noted it, and not from the log
+    expect(guide.out).toContain('- Starting the background service failed twice, the last time with the code `offline`, and it will try again by itself.')
+  })
+
+  test('a start that failed is in the facts, and `it status` and `it service logs` name triage', async () => {
+    const m = machine(true, true)
+    systemAnswers(m)
+    writeFileSync(path.join(m.it, 'service.json'), JSON.stringify(settings(SITE_PORT, 'a-secret')))
+    failedStarts(m, 3, 'backend_older', true)
+    mkdirSync(path.join(m.it, 'logs'))
+    writeFileSync(path.join(m.it, 'logs', 'it.log'), '2026-12-01T00:00:01.000Z could not start: backend_older\n')
+    expect(printed(await run(m, ['triage', '--json'], AGENT)).startup).toEqual({ code: 'backend_older', failures: 3, paused: true })
+    expect((await run(m, ['triage'], AGENT)).out).toContain(
+      '- Starting the background service failed 3 times, the last time with the code `backend_older`, and it has stopped trying until something is changed.',
+    )
+    const status = printed(await run(m, ['status']))
+    expect(status.background.startup).toMatchObject({ code: 'backend_older', failures: 3 })
+    expect(status.triage).toContain('Run `it triage`')
+    if (python) expect((await atTerminal(m, ['status'])).shown).toContain(START_FAILED)
+    // The log is printed as it is, on standard output, and where to go from here is said apart from it
+    const logs = await run(m, ['service', 'logs'])
+    expect(logs.out).toBe('2026-12-01T00:00:01.000Z could not start: backend_older\n')
+    expect(logs.err).toBe(`${START_FAILED}\n`)
+    // Where the start was noted as failed and the log does not end with a failure, the note alone says so
+    rmSync(path.join(m.it, 'startup.json'))
+    expect((await run(m, ['service', 'logs'])).err).toBe(`${START_FAILED}\n`)
+    expect(printed(await run(m, ['status'])).triage).toBeUndefined()
+    // And where the service started after the failure, nothing is said of triage
+    writeFileSync(
+      path.join(m.it, 'logs', 'it.log'),
+      '2026-12-01T00:00:01.000Z could not start: backend_older\n2026-12-01T00:05:00.000Z service started (pid 4242); the site is on port 21000\n',
+    )
+    expect((await run(m, ['service', 'logs'])).err).toBe('')
+  })
+
+  test('a problem It did not foresee names triage, to a person after the rest and to a program beside the error, which is left as it was', async () => {
+    const m = machine()
+    const b = await backend(m, () => SERVER_ERROR)
+    try {
+      const failed = await run(m, ['list'], b.env)
+      expect(failed.code).toBe(1)
+      const said = JSON.parse(failed.err.trim().split('\n').pop()!)
+      expect(Object.keys(said)).toEqual(['error', 'triage'])
+      expect(said.error.code).toBe('error')
+      expect(Object.keys(said.error).filter((key) => !['code', 'message', 'hint'].includes(key))).toEqual([])
+      expect(said.triage).toContain('run `it triage`')
+      if (python) {
+        const told = await atTerminal(m, ['list'], b.env)
+        expect(told.code).toBe(1)
+        expect(told.shown.trimEnd().endsWith(UNFORESEEN)).toBe(true)
+      }
+      // A problem It did foresee is said as it always was, with nothing of triage
+      const refused = await run(m, ['read'], b.env)
+      expect(refused.code).toBe(2)
+      expect(Object.keys(JSON.parse(refused.err.trim().split('\n').pop()!))).toEqual(['error'])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('triage takes --print and --json and nothing else', async () => {
+    const m = machine(false)
+    for (const args of [
+      ['triage', 'now'],
+      ['triage', '--yes'],
+    ]) {
+      const ran = await run(m, args, AGENT)
+      expect([ran.code, error(ran).code]).toEqual([2, 'invalid'])
+    }
+    expect((await run(m, ['help'])).out).toContain('it triage [--print]')
+  })
+})
