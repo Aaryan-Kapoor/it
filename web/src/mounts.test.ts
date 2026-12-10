@@ -244,6 +244,23 @@ describe('a page published again while it is on the screen', () => {
     expect(doc.asks('it:leaving').length).toBe(2)
   })
 
+  test('what the old document’s script fails on while it is being replaced is no fault of the page, and what the new one fails on is', async () => {
+    await render(1)
+    const doc = await documentIn(frames()[0]!, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'x' }) })
+    newest = 2
+    await render(2)
+    await settled()
+    const faults = () => submitted().filter((e) => e.name === 'it:fault')
+    // Sent state made for the newer version, which its script may fail on
+    await doc.send({ type: 'it:fault', message: 'TypeError: cannot read rows of undefined' })
+    expect(faults()).toEqual([])
+    const next = await documentIn(frames()[1]!)
+    await settled()
+    expect(frames().length).toBe(1)
+    await next.send({ type: 'it:fault', message: 'ReferenceError: draw is not defined' })
+    expect(faults()).toMatchObject([{ contentVersion: 2, payload: JSON.stringify({ message: 'ReferenceError: draw is not defined' }) }])
+  })
+
   test('a version that may be another’s is handed nothing of what the document before it carried, and nor is one the backend cannot be asked about', async () => {
     const cases: [string, (args: { from: string; to: string }) => unknown][] = [
       ['the backend says it may not', () => false],

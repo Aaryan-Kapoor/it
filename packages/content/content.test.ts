@@ -805,6 +805,12 @@ describe('a showing moved on to a newer version', () => {
     const big = await restyle(many('green'), 'index.html', many('red'))
     expect(big.said).toEqual({ moved: false, why: 'styles_too_long' })
     expect(await versionOf(big.s)).toBe('1')
+    // Short styles, but more of them changed than the page is given at once
+    const countless = (n: number, colour: string) => Array.from({ length: n }, (_, i) => `<style>.c${i} { color: ${colour} }</style>`).join('')
+    const most = await restyle(countless(501, 'green'), 'index.html', countless(501, 'red'))
+    expect(most.said).toEqual({ moved: false, why: 'styles_too_long' })
+    expect(await versionOf(most.s)).toBe('1')
+    expect((await restyle(countless(500, 'green'), 'index.html', countless(500, 'red'))).said?.moved).toBe(true)
   })
 
   test('the styles of a document are told apart from the rest of it, as a browser would read the file', () => {
@@ -818,7 +824,6 @@ describe('a showing moved on to a newer version', () => {
     expect(apart('<style>a{}</style>\r\n<p>\r')?.rest).toBe('<style></style>\n<p>\n')
     // What is taken out holds no `<`, so it can begin and end nothing
     expect(apart('<style>a{}<b></style><p>')?.styles).toEqual([])
-    expect(apart('<style>a{}')?.styles).toEqual([])
     // Not an element that is only named alike, and one named in capitals the same
     expect(apart('<styled>a{}</styled><style-x>b</style-x>')?.styles).toEqual([])
     expect(apart('<style>a{}</STYLE>')?.styles).toEqual(['a{}'])
@@ -859,8 +864,8 @@ describe('a showing moved on to a newer version', () => {
       '<p a=b>',
     ])
       expect([before, apart(`${before}${looksLike}`)?.styles]).toEqual([before, ['X']])
-    // A template that is no shadow root is read as any other element, and so is a script that speaks of one
-    expect(apart('<template data-x="shadowrootmode"><p>x</p></template><script>el.shadowRoot</script><style>a{}</style>')?.styles).toEqual(['a{}'])
+    // A template is read as any other element, and so is a script that speaks of a shadow root
+    expect(apart('<template id="row"><p>x</p></template><script>el.shadowRoot</script><style>a{}</style>')?.styles).toEqual(['a{}'])
     // An attribute with no quotes ends at a space or at the tag's end, and a quote in it is only a letter
     expect(apart(`<p a=b"c>${looksLike}`)?.styles).toEqual(['X'])
     expect(apart(`<p a="b>${looksLike}`)).toBeNull()
@@ -885,6 +890,12 @@ describe('a showing moved on to a newer version', () => {
       '<div><template shadowrootmode="closed"><style>a{}</style></template></div>',
       '<div><TEMPLATE id=x\nShadowRootMode=open><style>a{}</style></template></div>',
       '<div><template shadowroot="open"><style>a{}</style></template></div>',
+      // or one where the word is found anywhere in the tag, since how its attributes run together is not read here
+      '<div><template a="x"shadowrootmode=open><style>a{}</style></template></div>',
+      '<div><template data-x="shadowrootmode"><style>a{}</style></template></div>',
+      // A style or a script never ended, which a browser ends at the file's end
+      '<style>a{}',
+      '<p>a</p><script>x = 1',
     ])
       expect([unsure, apart(unsure)]).toEqual([unsure, null])
   })
@@ -911,6 +922,9 @@ describe('a showing moved on to a newer version', () => {
       // Anywhere in the file, since where a drawing ends is not gone into either
       '<svg></svg><script>if (a < b) draw()</script><style>W</style>',
       '<script>if (a < b) draw()</script><style>W</style><svg/>',
+      // And a style holding a character reference, which a browser reads as one where the style is no raw text
+      '<svg><style>a::after { content: "&lt;" }</style></svg>',
+      '<select><option>x</option></select><style>a{}&amp;</style>',
     ])
       expect([unsure, apartFromStyles(unsure)]).toEqual([unsure, null])
     // With nothing in them that could begin an element, they are the same words however they are read

@@ -955,7 +955,8 @@ export function Mount({
         return
       }
       if (message.type === 'it:fault') {
-        if (typeof message.message !== 'string') return
+        // A document that is being replaced by a newer version is sent state made for that version, which its script may fail on: that is no fault of the page's
+        if (typeof message.message !== 'string' || saidStale.current) return
         // Only ever shown as text, and no more of it than fits a line
         const text = message.message.replace(/\s+/g, ' ').slice(0, 200)
         // What a browser says of a script from elsewhere that it will not describe, and of a

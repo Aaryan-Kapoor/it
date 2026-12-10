@@ -564,12 +564,14 @@ function tagEnd(s: string, from: number): number {
  * whatever they stand in. What a browser reads differently by where it stands is not gone into.
  * Inside a drawing (`<svg>`), a formula (`<math>`) and, in some browsers, a list to choose from
  * (`<select>`), a `<title>`, a `<script>` and the rest of these hold elements and not words, so
- * that a tag written in one of them is a tag, with attributes of its own. So in a file that has
- * any of those three anywhere, nothing read here as words may hold a `<` at all: without one,
- * it is the same words whichever way it is read. A file is also refused where anything read as
+ * that a tag written in one of them is a tag, with attributes of its own, and a `&` in a
+ * `<style>` there begins a character written by its number or name. So in a file that has any
+ * of those three anywhere, nothing read here as words may hold a `<` at all, and no `<style>` a
+ * `&`: without them, it is the same words whichever way it is read. A file is also refused where anything read as
  * words holds what could begin a script, where a script holds what could begin a comment, where
- * one of these elements is written as closing itself, where it writes a shadow root of its own
- * (`<template shadowrootmode>`), and where the file has something read in a way of its own.
+ * one of these elements is written as closing itself or is never ended, where it writes a
+ * shadow root of its own (`<template shadowrootmode>`), and where the file has something read
+ * in a way of its own.
  * Line ends are read as a browser reads them.
  *
  * What is refused is shown afresh, which is always right. So this errs that way wherever it is
@@ -611,7 +613,7 @@ export function apartFromStyles(html: string): { rest: string; styles: string[] 
       if (end < 0) return null
       i = end
       // A shadow root written into the file, whose styles a page's script cannot always reach, to tell them from a copy made of them
-      if (name === 'template' && !ending && /[\t\n\f /]shadowroot/i.test(s.slice(at, end))) return null
+      if (name === 'template' && !ending && /shadowroot/i.test(s.slice(at, end))) return null
       if (ending || !READ_AS_WORDS.has(name)) continue
       // Written as closing itself, it holds nothing where it stands in a drawing, and what follows it is the page's words
       if (s[end - 2] === '/') return null
@@ -622,7 +624,10 @@ export function apartFromStyles(html: string): { rest: string; styles: string[] 
       const words = s.slice(end, found ? found.index : s.length)
       if (name === 'script' ? words.includes('<!--') : /<script/i.test(words)) return null
       if (strict && words.includes('<')) return null
-      if (!found) break
+      // Inside a drawing, a `<style>` is not read as it stands: what is written `&#114;` there is an `r`, and the page's script would look for the one and find the other
+      if (strict && name === 'style' && words.includes('&')) return null
+      // Not ended, it holds the rest of the file, which a browser may read otherwise than this does
+      if (!found) return null
       if (name === 'style' && !words.includes('<')) {
         styles.push(words)
         rest += s.slice(kept, end)
@@ -646,8 +651,15 @@ export function apartFromStyles(html: string): { rest: string; styles: string[] 
  * elsewhere, one a browser does not take where it stands is not made at all, and a script
  * written into the page can turn one into words. So where two are alike, the one the page's
  * script would find may be the other, and it would change a style that did not.
+ *
+ * Or `styles_too_long`, where more `<style>` elements differ than are answered with.
  */
-async function restyled(it: Service, from: string, to: string, file: string): Promise<[string, string][] | 'more_than_styles' | 'styles_alike'> {
+async function restyled(
+  it: Service,
+  from: string,
+  to: string,
+  file: string,
+): Promise<[string, string][] | 'more_than_styles' | 'styles_alike' | 'styles_too_long'> {
   const read = async (prefix: string): Promise<{ rest: string; styles: string[] } | null> => {
     const stored = await it.files.open(prefix, file)
     if (!stored) return null
@@ -664,12 +676,16 @@ async function restyled(it: Service, from: string, to: string, file: string): Pr
   const [was, now] = [await read(from), await read(to)]
   if (!was || !now || was.rest !== now.rest || was.styles.length !== now.styles.length) return 'more_than_styles'
   const differ = was.styles.flatMap((words, i): [string, string][] => (words === now.styles[i] ? [] : [[words, now.styles[i] as string]]))
-  if (differ.some(([words]) => was.styles.indexOf(words) !== was.styles.lastIndexOf(words))) return 'styles_alike'
+  if (differ.length > STYLES_DIFFER_MOST) return 'styles_too_long'
+  const times = new Map<string, number>()
+  for (const words of was.styles) times.set(words, (times.get(words) ?? 0) + 1)
+  if (differ.some(([words]) => times.get(words) !== 1)) return 'styles_alike'
   return differ
 }
 
-/** The most that is answered of the styles that differ between two versions. A page with more than that is shown afresh. */
+/** The most that is answered of the styles that differ between two versions, in all and in how many. A page with more than that is shown afresh. */
 const STYLES_MOST = 512 * 1024
+const STYLES_DIFFER_MOST = 500
 
 /**
  * Moves an open showing on to the next version of its page, on the backend's word, and answers

@@ -4313,6 +4313,7 @@ describe('showing a page', () => {
       const cases: [string, (body: unknown) => unknown, RegExp][] = [
         ['the document differs in more than its styles', () => ({ moved: false, why: 'more_than_styles' }), /more than the page’s styles/],
         ['a style that differs had the same words as another', () => ({ moved: false, why: 'styles_alike' }), /same words as another/],
+        ['more of its styles differ than are handed to a page', () => ({ moved: false, why: 'styles_too_long' }), /more of the page’s styles changed/],
         ['the showing is not the one it knows', () => ({ moved: false, why: 'not_that_showing' }), /could not be moved on/],
         ['it refuses what it was asked', () => new Response(null, { status: 400 }), /could not be moved on/],
         ['it cannot be reached', () => new Response(null, { status: 503 }), /could not be moved on/],

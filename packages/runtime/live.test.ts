@@ -4,7 +4,7 @@
 // where more than the styles changed.
 
 import { JSDOM } from 'jsdom'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { carried, HALF_DONE, noteAsLoaded, putBack, restyle } from './src/live'
 
 const page = (body: string, head = '') => `<!doctype html><html><head>${head}</head><body>${body}</body></html>`
@@ -73,40 +73,57 @@ describe('a newer version’s styles, given to the open document', () => {
     ])
   })
 
-  test('nor one the script has put a rule into, which is in none of its words', () => {
-    const doc = open(page('', '<style id="s">h1 { color: red }</style>'))
-    // A browser that can say how many rules some words make, as jsdom cannot
-    ;(doc.defaultView as unknown as { CSSStyleSheet: unknown }).CSSStyleSheet = class {
-      cssRules: unknown[] = []
-      replaceSync(words: string) {
-        this.cssRules = words.split('{').slice(1)
-      }
-    }
-    const sheet = $<HTMLStyleElement>(doc, '#s').sheet as CSSStyleSheet
-    expect(restyle(doc, [['h1 { color: red }', 'h1 { color: green }']], [], how, 'ask')).toBeNull()
-    sheet.insertRule('p { margin: 0 }')
-    refused(doc, [['h1 { color: red }', 'h1 { color: green }']])
+  test('nor one the script has put a rule into, taken one out of, or changed, which its words do not say', () => {
+    const red = 'h1 { color: red }'
+    const fresh = () => open(page('', `<style id="s">${red}</style>`))
+    const sheet = (doc: Document) => $<HTMLStyleElement>(doc, '#s').sheet as CSSStyleSheet
+    expect(restyle(fresh(), [[red, 'h1 { color: green }']], [], how, 'ask')).toBeNull()
+    const added = fresh()
+    sheet(added).insertRule('p { margin: 0 }', 1)
+    expect(refused(added, [[red, 'h1 { color: green }']])).toMatch(/changed its styles/)
+    const taken = fresh()
+    sheet(taken).deleteRule(0)
+    expect(refused(taken, [[red, 'h1 { color: green }']])).toMatch(/changed its styles/)
+    // As many rules as the words make, but one of them is not what they say
+    const changed = fresh()
+    ;(sheet(changed).cssRules[0] as CSSStyleRule).style.color = 'blue'
+    expect(refused(changed, [[red, 'h1 { color: green }']])).toMatch(/changed its styles/)
   })
 
-  test('a `<style>` that brings another stylesheet in is counted by its own rules, and is restyled like any other', () => {
-    const doc = open(page('', '<style id="s">@import url("https://fonts.example/f.css"); h1 { color: red }</style>'))
-    // A browser's count of what some words make leaves out what they bring in, and its count of what the element holds does not
-    ;(doc.defaultView as unknown as { CSSStyleSheet: unknown }).CSSStyleSheet = class {
-      cssRules: unknown[] = []
-      replaceSync(words: string) {
-        this.cssRules = words.split('{').slice(1)
-      }
-    }
-    class CSSImportRule {}
-    Object.defineProperty($<HTMLStyleElement>(doc, '#s'), 'sheet', { value: { cssRules: [new CSSImportRule(), { type: 1 }] } })
+  test('a `<style>` that brings another stylesheet in is compared by its own rules, and is restyled like any other', () => {
     const [was, now] = ['@import url("https://fonts.example/f.css"); h1 { color: red }', '@import url("https://fonts.example/f.css"); h1 { color: green }']
+    const doc = open(page('', `<style id="s">${was}</style>`))
+    // A browser's rules for some words leave out what they bring in, and its rules for what the element holds do not
+    class CSSImportRule {
+      cssText = '@import url("https://fonts.example/f.css");'
+    }
+    Object.defineProperty($<HTMLStyleElement>(doc, '#s'), 'sheet', { value: { cssRules: [new CSSImportRule(), { type: 1, cssText: 'h1 { color: red; }' }] } })
     expect(restyle(doc, [[was, now]], [], how)).toBeNull()
     expect($(doc, '#s').textContent).toBe(now)
     // A rule more than its words make is still one the script put in
     const more = open(page('', '<style id="s">h1 { color: red }</style>'))
-    ;(more.defaultView as unknown as { CSSStyleSheet: unknown }).CSSStyleSheet = (doc.defaultView as unknown as { CSSStyleSheet: unknown }).CSSStyleSheet
-    Object.defineProperty($<HTMLStyleElement>(more, '#s'), 'sheet', { value: { cssRules: [{ type: 3 }, { type: 1 }, { type: 1 }] } })
+    Object.defineProperty($<HTMLStyleElement>(more, '#s'), 'sheet', {
+      value: { cssRules: [{ type: 3 }, { type: 1, cssText: 'h1 { color: red; }' }, { type: 1, cssText: 'p { margin: 0px; }' }] },
+    })
     refused(more, [['h1 { color: red }', 'h1 { color: green }']])
+  })
+
+  test('a `<style>` the page’s script has switched off stays off with its new words', () => {
+    const doc = open(page('', '<style id="s">h1 { color: red }</style><style id="o">p { margin: 0 }</style>'))
+    ;(doc.querySelector('#s') as HTMLStyleElement).sheet!.disabled = true
+    expect(
+      restyle(
+        doc,
+        [
+          ['h1 { color: red }', 'h1 { color: green }'],
+          ['p { margin: 0 }', 'p { margin: 1px }'],
+        ],
+        [],
+        how,
+      ),
+    ).toBeNull()
+    expect([$<HTMLStyleElement>(doc, '#s').textContent, $<HTMLStyleElement>(doc, '#s').sheet?.disabled]).toEqual(['h1 { color: green }', true])
+    expect($<HTMLStyleElement>(doc, '#o').sheet?.disabled).toBe(false)
   })
 
   test('nor one whose words are also in a template the page stamps from, or in a shadow root: the one found may be a copy, or not the one that changed', () => {
@@ -271,6 +288,56 @@ describe('a stylesheet file that changed', () => {
     expect([sheetsOf(gone), heard]).toEqual([[], [true, true]])
   })
 
+  test('what is put beside the page’s own runs none of the page’s script when it loads, and takes none of its names', () => {
+    const doc = open(page('', '<link id="main" rel="stylesheet" href="style.css" onload="window.ran = (window.ran || 0) + 1" ONERROR="x()" data-x="1">'))
+    restyle(doc, [], ['style.css'], how)
+    const bridge = $(doc, 'link')!.nextElementSibling as HTMLLinkElement
+    expect(bridge.getAttributeNames().sort()).toEqual(['data-x', 'href', 'rel'])
+  })
+
+  test('one switched off by the page’s script through its stylesheet stays off once it shows the new one', () => {
+    const doc = open(page('', '<link rel="stylesheet" href="dark.css">'))
+    const link = $<HTMLLinkElement>(doc, 'link')
+    // A browser gives the element a new stylesheet, switched on, each time it loads one
+    let sheet = { disabled: true }
+    Object.defineProperty(link, 'sheet', { get: () => sheet })
+    const said: boolean[] = []
+    restyle(doc, [], ['dark.css'], how, undefined, (all) => said.push(all))
+    expect([sheetsOf(doc), said]).toEqual([['/s/tok/v/1/dark.css?it=2'], [true]])
+    sheet = { disabled: false }
+    loads(link)
+    expect(sheet.disabled).toBe(true)
+  })
+
+  test('is asked for again where a shadow root of the document links it', () => {
+    const doc = open(page('<div id="h"></div>', '<link rel="stylesheet" href="style.css">'))
+    const root = $(doc, '#h').attachShadow({ mode: 'open' })
+    root.innerHTML = '<link rel="stylesheet" href="style.css"><p>x</p>'
+    expect(restyle(doc, [], ['style.css'], how)).toBeNull()
+    expect(Array.from(root.querySelectorAll('link'), (l) => l.getAttribute('href'))).toEqual(['style.css', '/s/tok/v/1/style.css?it=2'])
+    // Only there is linked too
+    const only = open(page('<div id="h"></div>'))
+    $(only, '#h').attachShadow({ mode: 'open' }).innerHTML = '<link rel="stylesheet" href="style.css">'
+    expect(restyle(only, [], ['style.css'], how)).toBeNull()
+  })
+
+  test('is not changed where what is not shown yet links it: a template, or a shadow root not in the document', () => {
+    const stamped = open(page('<template><link rel="stylesheet" href="style.css"><p>row</p></template>', '<link rel="stylesheet" href="style.css">'))
+    expect(refused(stamped, [], ['style.css'])).toMatch(/not shown/)
+    const aside = open(page('', '<link rel="stylesheet" href="style.css">'))
+    const host = aside.createElement('div')
+    host.attachShadow({ mode: 'open' }).innerHTML = '<link rel="stylesheet" href="style.css">'
+    aside.body.append(host)
+    host.remove()
+    // Kept by the page's script, a shadow root made earlier is found by nothing in the document: one made since It is in it is
+    expect(restyle(aside, [], ['style.css'], how)).toBeNull()
+    // Any of the page's own there may bring in the one that changed, but one from somewhere else is nothing to it
+    const other = open(page('<template><link rel="stylesheet" href="row.css"></template>', '<link rel="stylesheet" href="style.css">'))
+    refused(other, [], ['style.css'])
+    const font = open(page('<template><link rel="stylesheet" href="https://fonts.example/f.css"></template>', '<link rel="stylesheet" href="style.css">'))
+    expect(restyle(font, [], ['style.css'], how)).toBeNull()
+  })
+
   test('a document in a folder of the page finds its stylesheets from where it is', () => {
     const doc = open(page('', '<link rel="stylesheet" href="../style.css"><link rel="stylesheet" href="own.css">'), 'docs/index.html')
     expect(restyle(doc, [], ['style.css', 'docs/own.css'], how)).toBeNull()
@@ -291,6 +358,43 @@ describe('a stylesheet file that changed', () => {
       expect(refused(open(page(held, head)), [], ['style.css'])).toMatch(/another of its documents/)
     // What it holds from somewhere else is nothing to do with the page's files
     expect(restyle(open(page('<iframe src="https://player.example/v/1"></iframe>', head)), [], ['style.css'], how)).toBeNull()
+  })
+})
+
+describe('the shadow roots the page’s script makes', () => {
+  /** The module afresh, which keeps track of shadow roots in a window from when it is told to. */
+  async function tracked(html: string) {
+    vi.resetModules()
+    const live = await import('./src/live')
+    const doc = open(html)
+    live.noteShadowRoots(doc.defaultView as Window)
+    return { live, doc }
+  }
+
+  test('a closed one is looked in too, for styles and for stylesheets', async () => {
+    const { live, doc } = await tracked(
+      page('<div id="a"></div><div id="b"></div>', '<style>em { color: red }</style><link rel="stylesheet" href="style.css">'),
+    )
+    const closed = $(doc, '#a').attachShadow({ mode: 'closed' })
+    closed.innerHTML = '<style>em { color: red }</style><link rel="stylesheet" href="style.css">'
+    expect(doc.querySelector('#a')?.shadowRoot).toBeNull()
+    expect(live.restyle(doc, [['em { color: red }', 'em { color: blue }']], [], how)).toMatch(/elsewhere/)
+    expect(live.restyle(doc, [], ['style.css'], how)).toBeNull()
+    expect(Array.from(closed.querySelectorAll('link'), (l) => l.getAttribute('href'))).toEqual(['style.css', '/s/tok/v/1/style.css?it=2'])
+    // One whose element is not in the document is not shown, and a stylesheet it links is not asked for
+    const kept = doc.createElement('div')
+    kept.attachShadow({ mode: 'closed' }).innerHTML = '<link rel="stylesheet" href="style.css">'
+    expect(live.restyle(doc, [], ['style.css'], { ...how, version: 3 })).toMatch(/not shown/)
+  })
+
+  test('where more are made than are kept track of, no style is changed where the page stands', async () => {
+    const { live, doc } = await tracked(page('', '<style>em { color: red }</style>'))
+    const made: ShadowRoot[] = []
+    for (let i = 0; i < 2001; i++) made.push(doc.createElement('div').attachShadow({ mode: 'closed' }))
+    expect(live.restyle(doc, [['em { color: red }', 'em { color: blue }']], [], how)).toMatch(/more shadow roots/)
+    // With nothing to change, there is nothing to refuse
+    expect(live.restyle(doc, [], [], how)).toBeNull()
+    expect(made).toHaveLength(2001)
   })
 })
 

@@ -23,15 +23,30 @@
 /** Said where a change was begun and could not be finished: the document is neither version, and has to be replaced. */
 export const HALF_DONE = 'the change could not be finished'
 
-/** How many rules a stylesheet with these words has, or null where the browser cannot say. */
-function rulesIn(doc: Document, words: string): number | null {
+/** Each rule of a stylesheet as the browser writes it out, but those that bring in another stylesheet, or null where the browser cannot say. */
+function rulesOf(sheet: CSSStyleSheet | null | undefined): string[] | null {
+  try {
+    if (!sheet) return null
+    return Array.from(sheet.cssRules)
+      .filter((rule) => (rule as { type?: number }).type !== 3 && rule.constructor?.name !== 'CSSImportRule')
+      .map((rule) => rule.cssText)
+  } catch {
+    return null
+  }
+}
+/**
+ * The rules some words make, as `rulesOf` gives them, or null where the browser cannot say. A
+ * stylesheet made from words takes in nothing that brings in another, which is why `rulesOf`
+ * leaves those out of the one it is compared with.
+ */
+function rulesIn(doc: Document, words: string): string[] | null {
   try {
     const Sheet = (doc.defaultView as (Window & { CSSStyleSheet?: typeof CSSStyleSheet }) | null)?.CSSStyleSheet
     if (!Sheet) return null
     const sheet = new Sheet()
     if (typeof sheet.replaceSync !== 'function') return null
     sheet.replaceSync(words)
-    return sheet.cssRules.length
+    return rulesOf(sheet)
   } catch {
     return null
   }
@@ -41,30 +56,68 @@ function rulesIn(doc: Document, words: string): number | null {
 const bridges = new WeakSet<Element>()
 /** The version each of the page's stylesheets was last asked for again as. */
 const askedAs = new WeakMap<Element, number>()
-/** How many rules of a stylesheet's are its own words': one that brings another stylesheet in is not among those `rulesIn` counts. */
-function rulesHeld(sheet: CSSStyleSheet | null): number | null {
-  try {
-    if (!sheet) return null
-    return Array.from(sheet.cssRules).filter((rule) => (rule as { type?: number }).type !== 3 && rule.constructor?.name !== 'CSSImportRule').length
-  } catch {
-    return null
+
+/** The most shadow roots that are kept track of. Past that, a page's styles are not changed where it stands. */
+const ROOTS_MOST = 2000
+/** Every shadow root the page's script has made, a closed one too, which nothing in the document leads to. */
+let madeRoots: WeakRef<ShadowRoot>[] = []
+let rootsUntracked = false
+/**
+ * Keeps track of every shadow root the page's script makes, from now on. It is called before
+ * any of the page's own scripts run. A style or a stylesheet in a closed one is found nowhere
+ * else, and a page whose styles cannot all be found is not changed where it stands.
+ */
+export function noteShadowRoots(win: Window): void {
+  const proto = (win as Window & { Element?: typeof Element }).Element?.prototype
+  const attach = proto?.attachShadow
+  if (!proto || typeof attach !== 'function') return
+  if (typeof WeakRef !== 'function') {
+    rootsUntracked = true
+    return
+  }
+  proto.attachShadow = function attachShadow(this: Element, init: ShadowRootInit): ShadowRoot {
+    const root = attach.call(this, init)
+    if (madeRoots.length >= ROOTS_MOST) madeRoots = madeRoots.filter((made) => made.deref() !== undefined)
+    if (madeRoots.length >= ROOTS_MOST) rootsUntracked = true
+    else madeRoots.push(new WeakRef(root))
+    return root
   }
 }
 
-/** The `<style>` elements of a document that are not in it: in the content of a `<template>`, and in a shadow root that is open, however deep. */
-function stylesElsewhere(live: Document): Element[] {
-  const found: Element[] = []
-  const roots: ParentNode[] = [live]
-  for (let i = 0; i < roots.length && i < 10_000; i++) {
-    const root = roots[i] as ParentNode
-    if (i > 0) found.push(...Array.from(root.querySelectorAll('style')))
-    for (const el of Array.from(root.querySelectorAll('*'))) {
-      if (el.localName === 'template' && (el as HTMLTemplateElement).content) roots.push((el as HTMLTemplateElement).content)
-      if (el.shadowRoot) roots.push(el.shadowRoot)
+/**
+ * The parts of a document that the page's styles and stylesheets may be in, other than the
+ * document itself: `shown`, each shadow root in the document, open or made by the page's
+ * script, however deep; and `stamped`, what is not shown but may be later: the content of each
+ * `<template>`, and a shadow root whose element is not in the document. A stylesheet in one of
+ * those is not asked for, and would never arrive.
+ */
+function partsOf(live: Document): { shown: ParentNode[]; stamped: ParentNode[] } {
+  const seen = new Set<ParentNode>([live])
+  const shown: ParentNode[] = []
+  const stamped: ParentNode[] = []
+  const queue: ParentNode[] = [live]
+  const add = (part: ParentNode, to: ParentNode[]) => {
+    if (seen.has(part)) return
+    seen.add(part)
+    to.push(part)
+    queue.push(part)
+  }
+  const addRoot = (root: ShadowRoot) => add(root, root.isConnected && root.ownerDocument === live ? shown : stamped)
+  for (const made of madeRoots) {
+    const root = made.deref()
+    if (root) addRoot(root)
+  }
+  for (let i = 0; i < queue.length && i < 10 * ROOTS_MOST; i++) {
+    for (const el of Array.from((queue[i] as ParentNode).querySelectorAll('*'))) {
+      if (el.shadowRoot) addRoot(el.shadowRoot)
+      if (el.localName === 'template' && (el as HTMLTemplateElement).content) add((el as HTMLTemplateElement).content, stamped)
     }
   }
-  return found
+  return { shown, stamped }
 }
+
+/** Whether a stylesheet is switched off, by its attribute or by the page's script. */
+const isOff = (el: HTMLLinkElement | HTMLStyleElement): boolean => el.disabled === true || el.sheet?.disabled === true
 
 /**
  * Makes the styles of an open document those of a newer version of its page: `styles` are the
@@ -75,16 +128,23 @@ function stylesElsewhere(live: Document): Element[] {
  * again has arrived, or that one of them did not: the document then has the styles it had of
  * that file, and is to be replaced.
  *
- * A `<style>` is found by the words it had, and only where exactly one element holds exactly
- * those words and no rule has been put into it since: one the page's script has rewritten is
- * not written over. A stylesheet file is asked for again under an address of the new version's.
- * It is asked for first by an element put beside the page's own, and the page's own element is
- * given the new address once that has arrived, so that the page is never seen without its
- * styles, and the element its script may hold is still the one in the document. One that does
- * not arrive leaves the page with the stylesheet it had. Every stylesheet of the page's own is
- * asked for again, since any of them may bring in one that changed. Where one changed that this
- * document does not link, or the document holds another of the page's documents, which would go
- * on showing the old one, it refuses.
+ * A `<style>` is found by the words it had, and only where exactly one element of the document
+ * holds exactly those words, no `<template>` or shadow root holds them too, and its rules are
+ * still the ones those words make: one the page's script has rewritten, or put a rule into, is
+ * not written over. One the page's script has switched off stays off.
+ *
+ * A stylesheet file is asked for again under an address of the new version's, by the page's
+ * own `<link>` elements, in the document and in its shadow roots. Each is asked for first by an
+ * element put beside the page's own, and the page's own element is given the new address once
+ * that has arrived, so that the page is never seen without its styles, and the element its
+ * script may hold is still the one in the document. The page's own element then says it has
+ * loaded once more. One that does not arrive leaves the page with the stylesheet it had. Every
+ * stylesheet of the page's own is asked for again, since any of them may bring in one that
+ * changed. Where one changed that this document does not link, that a template links, or that
+ * a `<style>` may bring in, it refuses.
+ *
+ * It refuses as well where the document holds another of the page's documents, which would go on
+ * showing the old styles, and where the page has made more shadow roots than are kept track of.
  */
 export function restyle(
   live: Document,
@@ -97,35 +157,57 @@ export function restyle(
   const MOVED_ON = 'the page has changed its styles since it was loaded'
   if (!Array.isArray(styles) || !styles.every((s) => Array.isArray(s) && s.length === 2 && typeof s[0] === 'string' && typeof s[1] === 'string'))
     return 'the new styles could not be read'
+  if (rootsUntracked && (styles.length > 0 || sheets.length > 0)) return 'the page has made more shadow roots than are kept track of'
+  const { shown, stamped } = partsOf(live)
+  const inParts = (parts: ParentNode[], q: string) => parts.flatMap((part) => Array.from(part.querySelectorAll(q)))
   const all = Array.from(live.querySelectorAll('style'))
-  const elsewhere = stylesElsewhere(live)
-  const plan: [Element, string][] = []
+  const byWords = new Map<string, Element[]>()
+  for (const el of all) {
+    const words = el.textContent ?? ''
+    const alike = byWords.get(words)
+    if (alike) alike.push(el)
+    else byWords.set(words, [el])
+  }
+  const elsewhere = [...inParts(shown, 'style'), ...inParts(stamped, 'style')]
+  const wordsElsewhere = new Set(elsewhere.map((el) => el.textContent ?? ''))
+  const plan: [HTMLStyleElement, string][] = []
+  const planned = new Set<Element>()
   for (const [was, now] of styles as [string, string][]) {
-    const found = all.filter((el) => el.textContent === was)
-    if (found.length !== 1 || plan.some(([el]) => el === found[0])) return MOVED_ON
+    const found = byWords.get(was) ?? []
+    if (found.length !== 1 || planned.has(found[0] as Element)) return MOVED_ON
     // The same words in a template the page stamps its elements from, or in a shadow root: the one found may be a copy, or not the one that changed
-    if (elsewhere.some((el) => el.textContent === was)) return 'the page holds a style like it elsewhere'
+    if (wordsElsewhere.has(was)) return 'the page holds a style like it elsewhere'
     const el = found[0] as HTMLStyleElement
-    // A rule the page's script put in is in the sheet and not in the words: writing the words again would lose it
-    const [written, held] = [rulesIn(live, was), rulesHeld(el.sheet)]
-    if (written !== null && held !== null && written !== held) return MOVED_ON
+    // A rule the page's script put in, took out or changed is in the sheet and not in the words: writing the words again would undo it
+    const [written, held] = [rulesIn(live, was), rulesOf(el.sheet)]
+    if (written !== null && held !== null && (written.length !== held.length || written.some((rule, i) => rule !== held[i]))) return MOVED_ON
     plan.push([el, now])
+    planned.add(el)
   }
   const own: [HTMLLinkElement, URL][] = []
   if (sheets.length) {
-    const linked = new Set<string>()
-    for (const link of Array.from(live.querySelectorAll<HTMLLinkElement>('link[href]'))) {
-      if (!/(^|\s)stylesheet(\s|$)/i.test(link.getAttribute('rel') ?? '') || bridges.has(link)) continue
+    const ownSheet = (link: HTMLLinkElement): URL | null => {
+      if (!/(^|\s)stylesheet(\s|$)/i.test(link.getAttribute('rel') ?? '') || bridges.has(link)) return null
       try {
         const at = new URL(link.getAttribute('href') as string, live.baseURI)
-        if (at.origin !== new URL(live.URL).origin || !at.pathname.startsWith(how.base)) continue
-        linked.add(decodeURIComponent(at.pathname.slice(how.base.length)))
-        own.push([link, at])
-      } catch {}
+        return at.origin === new URL(live.URL).origin && at.pathname.startsWith(how.base) ? at : null
+      } catch {
+        return null
+      }
+    }
+    const linked = new Set<string>()
+    for (const link of [live, ...shown].flatMap((part) => Array.from(part.querySelectorAll<HTMLLinkElement>('link[href]')))) {
+      const at = ownSheet(link)
+      if (!at) continue
+      linked.add(decodeURIComponent(at.pathname.slice(how.base.length)))
+      own.push([link, at])
     }
     if (!sheets.every((path) => linked.has(path))) return 'a stylesheet changed that the page does not link'
+    // Stamped from a template later, or shown later where it is kept, it would be asked for under the address it had
+    if (inParts(stamped, 'link[href]').some((link) => ownSheet(link as HTMLLinkElement)))
+      return 'a stylesheet changed that the page links where it is not shown yet'
     // Brought in by the words of a `<style>`, it is not asked for again by anything done here
-    if (all.some((el) => /@import/i.test(el.textContent ?? ''))) return 'a stylesheet changed that the page’s styles may bring in'
+    if ([...all, ...elsewhere].some((el) => /@import/i.test(el.textContent ?? ''))) return 'a stylesheet changed that the page’s styles may bring in'
   }
   // A document of the page's own in a frame, which may be this one again, would go on showing the old styles. One written into
   // the page (`srcdoc`) is the page's words, which have not changed, but it may link a stylesheet that has
@@ -143,40 +225,58 @@ export function restyle(
     every &&= arrived
     if (--waiting === 0) loaded?.(every)
   }
+  /** Gives one of the page's own stylesheets its new address, and keeps it switched off where the page's script had switched it off. */
+  const repoint = (link: HTMLLinkElement, address: string) => {
+    const off = link.sheet?.disabled === true
+    if (off)
+      link.addEventListener(
+        'load',
+        () => {
+          if (link.sheet) link.sheet.disabled = true
+        },
+        { once: true },
+      )
+    link.setAttribute('href', address)
+  }
   try {
-    for (const [el, now] of plan) el.textContent = now
+    for (const [el, now] of plan) {
+      const off = isOff(el)
+      el.textContent = now
+      if (off && el.sheet) el.sheet.disabled = true
+    }
     for (const [link, at] of own) {
       at.searchParams.set('it', String(how.version))
       const address = at.pathname + at.search + at.hash
       askedAs.set(link, how.version)
-      // One that is switched off shows nothing, and says nothing of having arrived: it is given its new address, and is not waited for
-      if (link.disabled) {
-        link.setAttribute('href', address)
+      // One that is switched off shows nothing, and need not arrive before the page is the new version: it is given its new address, and is not waited for
+      if (isOff(link)) {
+        repoint(link, address)
         one(true)
         continue
       }
       const bridge = link.cloneNode(false) as HTMLLinkElement
-      bridge.removeAttribute('id')
+      // It is no element of the page's: it takes no name of the page's, and runs none of the page's script when it loads
+      for (const name of bridge.getAttributeNames()) if (name === 'id' || /^on/i.test(name)) bridge.removeAttribute(name)
       bridge.setAttribute('href', address)
       bridges.add(bridge)
       bridge.addEventListener(
         'load',
         () => {
           // Asked for again as a later version since, which sees to it, or no longer there, or switched off meanwhile
-          if (askedAs.get(link) !== how.version || !link.isConnected || link.disabled) {
-            if (askedAs.get(link) === how.version) link.setAttribute('href', address)
+          if (askedAs.get(link) !== how.version || !link.isConnected || isOff(link)) {
+            if (askedAs.get(link) === how.version) repoint(link, address)
             bridge.remove()
             return one(true)
           }
           // The page's own element is given the address now that what is at it has arrived, and this one goes when that one shows it
-          const shown = (e: Event) => {
-            link.removeEventListener('load', shown)
-            link.removeEventListener('error', shown)
+          const shownNow = (e: Event) => {
+            link.removeEventListener('load', shownNow)
+            link.removeEventListener('error', shownNow)
             if (e.type === 'load') bridge.remove()
             one(e.type === 'load')
           }
-          link.addEventListener('load', shown)
-          link.addEventListener('error', shown)
+          link.addEventListener('load', shownNow)
+          link.addEventListener('error', shownNow)
           link.setAttribute('href', address)
         },
         { once: true },

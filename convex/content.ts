@@ -72,6 +72,7 @@ export const stage = internalAction({
 const WHY: Record<string, string> = {
   more_than_styles: 'more than the page’s styles changed',
   styles_alike: 'a style that changed had the same words as another',
+  styles_too_long: 'more of the page’s styles changed than are given to it where it stands',
 }
 /** How long the content service is given to move a showing on. It reads two documents of at most a few megabytes. */
 const ADVANCE_MS = 8_000

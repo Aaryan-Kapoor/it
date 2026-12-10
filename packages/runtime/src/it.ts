@@ -21,7 +21,7 @@ import {
   STORE_KEY,
 } from '@it/protocol'
 import { embeds } from './embeds'
-import { carried, noteAsLoaded, putBack, restyle } from './live'
+import { carried, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
 
 interface Config {
   app: string
@@ -400,6 +400,8 @@ const loaded = (): Promise<void> =>
   document.readyState === 'loading' ? new Promise((done) => document.addEventListener('DOMContentLoaded', () => done(), { once: true })) : Promise.resolve()
 // What the page's file has open, ticked and typed in, before the person changes any of it
 void loaded().then(() => noteAsLoaded(document))
+// And every shadow root the page's script makes, from before any of its scripts has run: a closed one is found nowhere else
+noteShadowRoots(window)
 
 /**
  * Becomes the version the site names, where this document stands. Answers null when it has, and
