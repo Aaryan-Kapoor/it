@@ -8614,6 +8614,9 @@ describe('what is written down', () => {
       // (The backend's own key is made the first time it is needed, which is said once.)
       await t.fetch('/.well-known/jwks.json')
       const lines = out.raw.length
+      // A machine It holds no record of is told that in so many words, as one is after everything was erased: a machine goes by that word, and by `revoked`, and by no other
+      const nobodys = await t.fetch('/bridge/token', { method: 'POST', body: JSON.stringify({ machine: 'made-up-by-the-caller', proof: 'x.y.z' }) })
+      expect([nobodys.status, ((await nobodys.json()) as { reason?: string }).reason]).toEqual([401, 'unknown'])
       for (let i = 0; i < 20; i++) {
         expect((await t.fetch('/bridge/token', { method: 'POST', body: JSON.stringify({ machine: 'made-up-by-the-caller', proof: 'x.y.z' }) })).status).toBe(
           401,

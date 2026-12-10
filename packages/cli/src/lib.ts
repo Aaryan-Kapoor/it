@@ -42,6 +42,12 @@ export const api: any = anyApi
 export class Problem extends Error {
   /** Set by `translate` on a refusal the backend says is of what was asked, with nothing under way or made by it. */
   settled?: boolean
+  /**
+   * Set by `token` where It itself said, asked for a token, that this machine is not one of its
+   * machines: that it was revoked, or that It holds no record of it, as after everything was
+   * erased. No other refusal carries it, whatever its code.
+   */
+  gone?: boolean
   constructor(
     message: string,
     readonly code = 'error',
@@ -1519,6 +1525,13 @@ export const notKnown = (m: Pick<Machine, 'at'>) =>
  * the one the backend signs under, which on the machine It runs on is where it is reached.
  * Tokens are kept until just before they run out, so a burst of commands shares one.
  *
+ * A refusal is told by the reason It gives with it. Only `revoked` and `unknown` are It's word
+ * that this machine is not one of its machines any more, and fail as `notKnown`, marked `gone`.
+ * A proof that does not verify under the address It signs under now fails as unauthenticated
+ * too, for the key, and is not marked. Every other refusal is trouble that says nothing of the
+ * machine: a clock that is wrong, a proof that was unlucky, a door that could not be asked
+ * which address It signs under, and a refusal with no reason this program knows.
+ *
  * `ending` is a signal of whatever the token is for. Once it is aborted nothing more is asked
  * and nothing more is waited for, and this fails with what the signal was aborted with.
  */
@@ -1552,7 +1565,7 @@ export async function token(
     throw (await keptFromIt(err)) ? shutIn() : unreachable(b.site)
   })
   if (r.status === 401) {
-    const why = (await r.json().catch(() => ({}))) as { reason?: string; now?: number }
+    const why = ((await r.json().catch(() => null)) ?? {}) as { reason?: unknown; now?: unknown }
     // A proof made at the wrong time looks like being revoked unless the two are told apart
     if (why.reason === 'clock') {
       const off = typeof why.now === 'number' ? Math.round(Date.now() / 1000 - why.now) : null
@@ -1564,7 +1577,7 @@ export async function token(
     }
     // A proof that was merely unlucky (it took too long on its way, or its number was taken)
     // says nothing about the machine: another is made, once, and after that it is trouble, not
-    // being turned away. Anything else is the backend not knowing this machine's key any more.
+    // being turned away.
     if (why.reason === 'proof') {
       if (!tried.proof) return token(true, ending, { ...tried, proof: true })
       throw new Problem('It would not take this machine’s proof just now. Try again in a moment.', 'unavailable')
@@ -1575,10 +1588,21 @@ export async function token(
     // proof made out to the old one for no proof of this machine's. So the address is read
     // again at the door, and where it is another one, it is kept and the proof made again, once.
     if (why.reason === 'signature') {
-      const signsUnder = m.issuer === undefined || tried.issuer ? undefined : await issuerAt(b.site, ending)
-      if (signsUnder !== undefined && signsUnder !== m.issuer) {
-        keepMachine({ ...m, issuer: signsUnder })
-        return token(true, ending, { ...tried, issuer: true })
+      if (m.issuer !== undefined && !tried.issuer) {
+        const signsUnder = await issuerAt(b.site, ending)
+        ending?.throwIfAborted()
+        // The door could not be asked, so whether It signs under another address now is not
+        // known: the proof may only have been made out to the old one, which says nothing of
+        // this machine's key. That is trouble to be asked about again, and no refusal of the machine.
+        if (signsUnder === undefined)
+          throw new Problem(
+            'It did not take this machine’s proof of who it is, and could not be asked which address it signs under now. Try again in a moment.',
+            'unavailable',
+          )
+        if (signsUnder !== m.issuer) {
+          keepMachine({ ...m, issuer: signsUnder })
+          return token(true, ending, { ...tried, issuer: true })
+        }
       }
       throw new Problem(
         'It did not take this machine’s proof of who it is: the key this machine holds is not the one It has for it.',
@@ -1586,7 +1610,17 @@ export async function token(
         m.at ? 'Run `it logout --force`, then join again with `it login`.' : 'Run `it setup` to enrol it again.',
       )
     }
-    throw notKnown(m)
+    // It's own word that this machine is not one of its machines: it was revoked, or It holds
+    // no record of it, as after everything was erased. Only this is taken for that, and marked so.
+    if (why.reason === 'revoked' || why.reason === 'unknown') {
+      const gone = notKnown(m)
+      gone.gone = true
+      throw gone
+    }
+    // Refused with nothing that can be read, with no reason, or with one this program does not
+    // know, as something between this machine and It may answer, or a later It: that says
+    // nothing of whether the machine was revoked, and is not taken for it
+    throw new Problem('It refused this machine’s proof of who it is, and did not say why in words this program knows. Try again in a moment.', 'refused')
   }
   if (r.status === 429) throw new Problem('Too many requests from this machine. Try again shortly.', 'rate_limited')
   // Trouble on the backend's side, not a refusal: a burst of commands all asking for a token at
@@ -1714,15 +1748,16 @@ export async function call<T = any>(kind: 'query' | 'mutation' | 'action', fn: u
 }
 
 /**
- * A live connection, for watching. The caller closes it. `onNotKnown` is called if It turns out
- * not to know the machine any more; anything else that goes wrong fetching a token (no network
- * yet, a busy backend) is waited out here, because the connection gives up for good if it is
- * ever told there is no token.
+ * A live connection, for watching. The caller closes it. `onNotKnown` is called if It refuses
+ * this machine as nobody, with the refusal, which says whether that was It's own word that the
+ * machine is not one of its machines any more (`gone`); anything else that goes wrong fetching
+ * a token (no network yet, a busy backend, a refusal that gives no reason) is waited out here,
+ * because the connection gives up for good if it is ever told there is no token.
  *
  * Closing the connection ends all of that with it: a token that is being asked for is given up
  * on, a wait before the next try is over, and nothing is asked again.
  */
-export function live(onNotKnown?: () => void, onTrouble?: (err: unknown) => void): ConvexClient {
+export function live(onNotKnown?: (why: Problem) => void, onTrouble?: (err: unknown) => void): ConvexClient {
   // What the backend's functions write down is theirs to keep: a backend may send it along
   // with each answer, and it is not printed here
   const client = new ConvexClient(backend().api, { logger: false, webSocketConstructor: directWebSocket() })
@@ -1734,7 +1769,7 @@ export function live(onNotKnown?: () => void, onTrouble?: (err: unknown) => void
       } catch (err) {
         if (closed.signal.aborted) break
         if (err instanceof Problem && err.code === 'unauthenticated') {
-          onNotKnown?.()
+          onNotKnown?.(err)
           return null
         }
         onTrouble?.(err)
