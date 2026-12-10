@@ -14,7 +14,6 @@ import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid,
 import { Dialog } from './dialog'
 import { Glyph } from './glyphs'
 import { LIVE_FIRST_KEPT, liveFirstKept } from './grid-data'
-import type { MachineRow } from './home-data'
 import {
   ago,
   api,
@@ -37,6 +36,7 @@ import { thisPairing } from './outbox'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
 import { pushSupport, turnOffPush, turnOnPush } from './push'
 import { MediaGrants } from './recording'
+import type { MachineRow } from './start-data'
 import './pill.css'
 import { current, signOut as endSession, recheck, spaced } from './session'
 import { choosePreviews, PREVIEW_CHOICES, type PreviewChoice, usePreviewChoice } from './slots'

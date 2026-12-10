@@ -24,7 +24,7 @@ export interface StartAsk {
   clientId: string
 }
 
-/** How far a start with files has got, for the box to show: its files sent so far, from 0 to 1, and whether it waits for the connection. */
+/** How far a start with files has got, for the composer to show: its files sent so far, from 0 to 1, and whether it waits for the connection. */
 export interface StartGoing {
   sent: number
   waiting: boolean
@@ -40,7 +40,7 @@ const TRIES = 8
 /**
  * Starts a workspace, with files where there are any, and answers its id once the start is made.
  * `hear` is told how far the files have got. Trouble that says nothing of the start is waited out
- * a few times, a little longer each time, while `still` says the box is there; a refusal for good
+ * a few times, a little longer each time, while `still` says the composer is there; a refusal for good
  * is thrown as it came, and so is trouble that lasted.
  */
 export async function startWith(

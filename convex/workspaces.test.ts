@@ -916,7 +916,7 @@ describe('what the person does on a workspace’s pages', () => {
   })
 
   test('a workspace that is archived, stopped or failed is reopened for a click on its page as for what is typed to it', async () => {
-    // Archived: put away from the home, and nothing about its agent changes
+    // Archived: put away from Pages, and nothing about its agent changes
     const archived = await working()
     await archived.f.owner.mutation(api.workspaces.archive, { key: archived.key })
     const a = await press(archived.f, archived.page, 'pressed-when-archived', true)
@@ -1345,7 +1345,7 @@ describe('what a workspace waits on', () => {
 })
 
 describe('the lines its agent gave of what it is doing', () => {
-  test('the last five are kept, a line said again as it stands is kept once, and the home is given the newest two', async () => {
+  test('the last five are kept, a line said again as it stands is kept once, and the list is given the newest two', async () => {
     const f = await fixture()
     const key = await idle(f)
     for (const line of ['Reading', 'Reading', 'Sorting', 'Measuring', 'Drawing', 'Pricing', 'Writing']) {
@@ -1420,7 +1420,7 @@ describe('the steps of a start, and where each message has got to', () => {
       ended: { at: t0 + 3500, outcome: 'failed', failure: 'exited', code: 1 },
     })
     expect(got.conversation).toBe('thread-m')
-    // The home is given them too, with the whole folder and the mode, for its cards
+    // The list is given them too, with the whole folder and the mode, for the cards on Pages
     expect((await f.owner.query(api.workspaces.list, {})).find((w) => w.key === key)).toMatchObject({
       milestones: got.milestones,
       folderPath: '/home/ana/projects/garden',

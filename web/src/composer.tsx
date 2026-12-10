@@ -13,9 +13,9 @@ import type { Choices } from './composer-choices'
 import { folderShort, PASTE_AS_FILE, screenChoices } from './composer-data'
 import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, PlusMenu, ShowMenu } from './composer-menus'
 import { Glyph } from './glyphs'
-import { newClientId, type ScreenRow, startRefusal } from './home-data'
 import { displayKey, type Id, refusal, useBackendTakes } from './lib'
 import { usePhone } from './pop'
+import { newClientId, type ScreenRow, startRefusal } from './start-data'
 import { type StartGoing, startWith } from './startfiles'
 
 /** Text that was pasted and became a file of its own, which can be put back into the words. */

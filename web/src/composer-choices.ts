@@ -37,7 +37,7 @@ import {
   remember,
   remembered,
   startingChoices,
-} from './home-data'
+} from './start-data'
 import type { StartFill } from './startfill'
 
 /** What the person chose here that is not, or not yet, what the browser remembers: as a failed start's fill sets it. */

@@ -71,7 +71,7 @@ export interface AppOnMachine {
   detail?: string
 }
 
-/** One machine as `machines.list` gives it, as far as the home reads it. */
+/** One machine as `machines.list` gives it, as far as the site reads it here. */
 export interface MachineRow {
   id: string
   name: string
@@ -131,35 +131,6 @@ export function standing(w: WorkspaceRow, now: number): { status: WorkspaceStatu
 
 export const atWork = (status: WorkspaceStatus): boolean => status === 'working' || status === 'starting' || status === 'waiting'
 
-/** How long ago, as short as a line has room for: "4 min", "2 h", "yesterday", "3 days". */
-export function shortAge(at: number, now: number): string {
-  const s = Math.max(0, (now - at) / 1000)
-  if (s < 60) return 'now'
-  if (s < 3600) return `${Math.floor(s / 60)} min`
-  const day = (t: number) => new Date(t).setHours(0, 0, 0, 0)
-  const days = Math.round((day(now) - day(at)) / 86_400_000)
-  if (days <= 0) return `${Math.floor(s / 3600)} h`
-  if (days === 1) return 'yesterday'
-  if (days < 7) return `${days} days`
-  if (days < 28) return `${Math.floor(days / 7)} wk`
-  return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
-}
-
-/** How long ago, in a sentence: "just now", "4 min ago", "yesterday", "3 days ago". */
-export function whenAgo(at: number, now: number): string {
-  const short = shortAge(at, now)
-  if (short === 'now') return 'just now'
-  if (short === 'yesterday' || !/\d/.test(short)) return short
-  return /min|h|days|wk$/.test(short) ? `${short} ago` : short
-}
-
-/** A system as a person calls it. */
-export const systemName = (s: string | null | undefined): string =>
-  s ? (({ darwin: 'macOS', win32: 'Windows', linux: 'Linux' } as Record<string, string>)[s] ?? s) : ''
-
-/** Words joined as a sentence joins them: "a", "a and b", "a, b and c". */
-export const andList = (words: readonly string[]): string => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : (words[0] ?? ''))
-
 /** A refusal from `workspaces.start`, in the sentence the composer says. */
 export function startRefusal(
   said: {
@@ -209,13 +180,13 @@ export function alternativesFor(
   return { app, machine }
 }
 
-// ---------- the quick switcher ----------
+// ---------- what a machine can start ----------
 
 /** Whether a machine is there to take a start now, as the backend judges it. */
 export const machineOnline = (m: MachineRow, now: number): boolean => m.connectorVersion !== null && !m.off && !m.paused && now - m.lastSeenAt < ALIVE.onlineMs
 
 /**
- * How one agent app stands on a machine, for the app picker and the machines panel: in the words
+ * How one agent app stands on a machine, for the composer's menus: in the words
  * the Machines page uses, with the tone of its dot, whether a start can be made in it, what is in
  * the way where one cannot, and the one thing that would put that right.
  */
@@ -231,7 +202,7 @@ export interface AppChoice {
   fix?: { kind: 'connect' | 'turnOn' | 'machines'; label: string }
 }
 
-/** One app's standing on a machine, as the machines panel shows it. */
+/** One app's standing on a machine, by what the machine says of its add-on there. */
 export function appStanding(m: MachineRow, h: AppOnMachine): AppChoice {
   const name = appName(h.id)
   const base = { harness: h.id, via: null, name, version: h.version }

@@ -577,7 +577,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             epoch,
             expectedSession: session,
             ...r,
-            // How large this tab's window is, which tells the home what device to draw this screen as, where the backend takes it
+            // How large this tab's window is, which tells the site what device to draw this screen as, where the backend takes it
             ...(backendTakes(TAKES.screens) ? { viewport: { width: Math.max(1, Math.round(innerWidth)), height: Math.max(1, Math.round(innerHeight)) } } : {}),
           }),
         ),
@@ -1013,7 +1013,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   )
 }
 
-/** Everything of the site but a page that is shown and the home: it scrolls under its own bar, which draws a line once something has passed under it. */
+/** Everything of the site that is neither a page that is shown nor a view under the owner's bar of tabs: it scrolls under its own bar, which draws a line once something has passed under it. */
 function Site({ children }: { children: ReactNode }) {
   const [scrolled, setScrolled] = useState(false)
   return (

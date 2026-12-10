@@ -8,8 +8,8 @@ import { AppMark } from './appmark'
 import type { Choices } from './composer-choices'
 import { defaultName, favouriteRows, isFavourite, type ModelRow, machineState, modelRows, modelsFound, screenChoices } from './composer-data'
 import { Glyph } from './glyphs'
-import { effortLabel, looksLikePath, type ScreenRow } from './home-data'
 import { Pop, type PopRow, PopRows, usePhone } from './pop'
+import { effortLabel, looksLikePath, type ScreenRow } from './start-data'
 
 /** A menu of the composer, by what it chooses. */
 export type MenuName = 'model' | 'asks' | 'machine' | 'folder' | 'show' | 'plus'

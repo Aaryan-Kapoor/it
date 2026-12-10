@@ -219,7 +219,7 @@ export default defineSchema({
     reportedAt: v.optional(v.number()),
     /** When the person last clicked, tapped or typed on the site there, to within ten seconds. */
     usedAt: v.optional(v.number()),
-    /** How large the site's window there was, in CSS pixels, as its newest tab to say so said, and when: what the home draws the display as (`screenShape`). Kept when its reports run out. */
+    /** How large the site's window there was, in CSS pixels, as its newest tab to say so said, and when: what the site draws the display as (`screenShape`). Kept when its reports run out. */
     viewport: v.optional(v.object({ width: v.number(), height: v.number(), at: v.number() })),
   })
     .index('by_display', ['displayId'])

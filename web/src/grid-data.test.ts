@@ -25,7 +25,7 @@ import {
   type WorkspaceCardRow,
   workspaceCard,
 } from './grid-data'
-import type { ScreenRow } from './home-data'
+import type { ScreenRow } from './start-data'
 
 const NOW = new Date(2026, 11, 5, 18, 42).getTime()
 const MIN = 60_000

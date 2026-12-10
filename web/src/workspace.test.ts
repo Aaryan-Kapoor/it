@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { appChoiceName, appName } from './appmark'
 import { admit, endingOf, kindOf } from './attach'
 import { messageWorkspace, outboxBelongsTo, pendingMessages, workspaceOutbox } from './outbox'
-import { isStartFill, openStartBox, takeStartFill } from './startfill'
+import { fillComposer, isStartFill, takeStartFill } from './startfill'
 import {
   allowedFor,
   conversationOf,
@@ -439,7 +439,7 @@ describe('files sent with what is typed', () => {
 describe('the composer opened filled in', () => {
   test('what it is filled in with goes with the address, is taken once, and nothing else is taken for it', () => {
     history.replaceState(null, '', '/elsewhere')
-    openStartBox({ prompt: 'Lay out three looks', machineId: 'm1', harness: 'codex', pick: 'folder' })
+    fillComposer({ prompt: 'Lay out three looks', machineId: 'm1', harness: 'codex', pick: 'folder' })
     expect(location.pathname).toBe('/')
     expect(takeStartFill()).toEqual({ prompt: 'Lay out three looks', machineId: 'm1', harness: 'codex', pick: 'folder' })
     expect(takeStartFill()).toBeNull()

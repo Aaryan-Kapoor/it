@@ -7,12 +7,12 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { appChoiceName } from './appmark'
 import type { FileSaid } from './attach'
-import { alternativesFor, type MachineRow, machineOnline } from './home-data'
 import { api, backendTakes, displayKey, type Id, navigate, refusal, useBackendTakes, useNow } from './lib'
 import { say } from './notifications'
 import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, sendingProgress, thisSession, watchOutbox, workspaceOutbox } from './outbox'
 import { holdPending } from './pending'
-import { openStartBox, type StartFill } from './startfill'
+import { alternativesFor, type MachineRow, machineOnline } from './start-data'
+import { fillComposer, type StartFill } from './startfill'
 import { type FailureWords, promptAgain, type Remedy, remedyLabel, statusNow, type Workspace } from './workspace-words'
 
 /** The workspace as the backend gives it, with its status as it stands by this browser's clock, looked at every second. */
@@ -267,7 +267,7 @@ export function useRemedies(
           throw err
         }
         againIds.delete(named)
-        // The start that failed has its successor, and goes from the home; it is still under Archived
+        // The start that failed has its successor, and goes from Pages; it is still under Archived
         void archive({ key: w.key }).catch(() => {})
         navigate(`/w/${key}`)
         return
@@ -285,10 +285,10 @@ export function useRemedies(
             }
           : {}),
       }
-      if (r === 'other-app' && alt.app) openStartBox({ ...base, harness: alt.app.harness, via: alt.app.via, mode: null }, files)
+      if (r === 'other-app' && alt.app) fillComposer({ ...base, harness: alt.app.harness, via: alt.app.via, mode: null }, files)
       else if (r === 'machine')
-        openStartBox(alt.machine ? { ...base, machineId: alt.machine.id, folder: undefined } : { ...base, machineId: undefined, pick: 'machine' }, files)
-      else openStartBox({ ...base, ...(r === 'folder' ? { pick: 'folder' as const } : r === 'mode' ? { pick: 'mode' as const } : {}) }, files)
+        fillComposer(alt.machine ? { ...base, machineId: alt.machine.id, folder: undefined } : { ...base, machineId: undefined, pick: 'machine' }, files)
+      else fillComposer({ ...base, ...(r === 'folder' ? { pick: 'folder' as const } : r === 'mode' ? { pick: 'mode' as const } : {}) }, files)
     } finally {
       if (r === 'retry') againGoing.delete(w.key)
       setBusy(false)
@@ -302,7 +302,7 @@ export const refused = (err: unknown): string => refusal(err).message
 
 /**
  * Says that a workspace was archived, with Undo for a few seconds, which brings it back. The
- * home and the workspace's own menu say it in the same words, in the site's own toast.
+ * card's menu on Pages and the workspace's own menu say it in the same words, in the site's own toast.
  */
 export function sayArchived(title: string, bringBack: () => Promise<unknown>): void {
   say(`Archived “${title}”.`, 'info', {
@@ -315,10 +315,10 @@ export function sayArchived(title: string, bringBack: () => Promise<unknown>): v
   })
 }
 
-/** What is said once a workspace is pinned or unpinned, from the home or its own menu. */
+/** What is said once a workspace is pinned or unpinned. */
 export const pinnedSaid = (pinned: boolean): string => (pinned ? 'Pinned.' : 'Unpinned.')
 
-/** What is said once an archived workspace is brought back, from the home or its own menu. */
+/** What is said once an archived workspace is brought back. */
 export const backSaid = (title: string): string => `“${title}” is back among your pages.`
 
 /** What is said when Stop finds nothing running, wherever it was pressed. */

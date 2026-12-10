@@ -270,7 +270,7 @@ export const list = query({
   },
 })
 
-/** A page as the home's screens say it: its id, its title and version, and the workspace it belongs to, where it is one's. */
+/** A page as the list of screens says it: its id, its title and version, and the workspace it belongs to, where it is one's. */
 async function pageOf(ctx: QueryCtx, id: Id<'artifacts'> | undefined, version?: number) {
   const page = id ? await ctx.db.get(id) : null
   if (!page || page.workspace !== undefined || page.currentVersion === undefined) return null
@@ -284,7 +284,7 @@ async function askedOf(ctx: QueryCtx, d: Doc<'displays'>) {
 }
 
 /**
- * Every display the person has, as the home's screens show it, for the owner's browser alone: its
+ * Every display the person has, as the site lists the person's screens, for the owner's browser alone: its
  * name and id, whether it is the display `key` names (the browser asking, which passes its own),
  * what kind of screen it is drawn as (`screenShape`, null where its site never said how large its
  * window is) with that size, whether its browser is paired still and agents may use it, when it was
@@ -294,7 +294,7 @@ async function askedOf(ctx: QueryCtx, d: Doc<'displays'>) {
  * belongs to.
  *
  * What it shows now is what its tabs last said they show, of the newest that are still standing:
- * a visible tab's before a hidden one's. A tab on the home, or one that shows nothing, shows no page.
+ * a visible tab's before a hidden one's. A tab on Pages, or one that shows nothing, shows no page.
  */
 export const screens = query({
   args: { key: v.optional(v.string()) },

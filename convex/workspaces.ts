@@ -200,7 +200,7 @@ async function waitsOnOf(
   return answered > heard ? 'page' : null
 }
 
-/** A workspace as the home lists it, and as the top of its own view says it, with the newest `doings` of the lines its agent gave of what it was doing. */
+/** A workspace as Pages lists it, and as the top of its own view says it, with the newest `doings` of the lines its agent gave of what it was doing. */
 async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null, doings = 2) {
   const facts = await factsOf(ctx, ws, machine)
   const { status, failure, stopping } = workspaceStatus(facts, Date.now())
@@ -636,7 +636,7 @@ const archivedCursor = (ws: Doc<'workspaces'>) => `${ws.archivedAt}.${ws.key}`
 /**
  * The person's archived workspaces, the one archived most lately first, a page at a time, each as
  * `list` gives a workspace; and how many there are. `numItems` of 0 gives the count alone, which
- * is all the home's rail needs until the list is opened. `next` carries on from where a page
+ * is all the foot of Pages needs until the list is opened. `next` carries on from where a page
  * ended, and is null after the last: a workspace archived or brought back meanwhile shifts what
  * is left, and nothing is given twice.
  */
@@ -976,7 +976,7 @@ export const rename = mutation({
   },
 })
 
-/** The person puts a workspace away from the home, or brings it back. Nothing about its agent changes. */
+/** The person puts a workspace away from Pages, or brings it back. Nothing about its agent changes. */
 export const archive = mutation({
   args: { key: v.string(), expectedSession: v.optional(v.string()) },
   handler: async (ctx, { key, expectedSession }) => {

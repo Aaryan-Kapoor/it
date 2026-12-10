@@ -159,10 +159,10 @@ export const I = {
 }
 
 /** Goes to Pages with the keys in its search, as ⌘K does anywhere on the site. */
-export const openSwitcher = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))
+export const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))
 
 /** The It mark as the seat's first button, which goes to Pages. */
-export function HomeMark({ className }: { className: string }) {
+export function PagesMark({ className }: { className: string }) {
   return (
     <a
       className={className}
@@ -299,7 +299,7 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
       {p.media}
       {p.w.call?.framed && <CallCard call={p.w.call} shows={p.allowed.answer} most={360} className="ws-cap-call" />}
       <div className="ws-cap">
-        <HomeMark className="ws-cap-home" />
+        <PagesMark className="ws-cap-home" />
         <span className="ws-sepv" />
         <Who w={p.w} tone={p.tone} />
         <span className="ws-cap-line" role="status" aria-live="polite">
@@ -346,7 +346,7 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
       {p.media}
       <div className="ws-dockbox">
         <div className="ws-dockbox-top">
-          <HomeMark className="ws-dockbox-home" />
+          <PagesMark className="ws-dockbox-home" />
           <Who w={p.w} tone={p.tone} size={14} />
           <b role="status">
             <Line text={p.line.text} />
@@ -387,7 +387,7 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
       {p.media}
       <div className="ws-panel">
         <div className="ws-p-head">
-          <HomeMark className="ws-p-home" />
+          <PagesMark className="ws-p-home" />
           <div className="ws-p-title">
             {p.renaming ? (
               <Rename
@@ -877,7 +877,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
             keys={FIND_KEY.startsWith('⌘') ? ['⌘', 'K'] : ['Ctrl', 'K']}
             onClick={() => {
               done()
-              openSwitcher()
+              openSearch()
             }}
           >
             Search pages

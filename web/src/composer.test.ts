@@ -992,10 +992,10 @@ describe('a start', () => {
   })
 
   test('opened filled in from a failed start, it holds what was asked and opens the choice to change, and starts nothing by itself', async () => {
-    const { openStartBox } = await import('./startfill')
+    const { fillComposer } = await import('./startfill')
     await shown([machine, laptop])
     await act(async () =>
-      openStartBox({
+      fillComposer({
         prompt: 'Lay out three looks',
         machineId: 'm2',
         harness: 'claude-code',

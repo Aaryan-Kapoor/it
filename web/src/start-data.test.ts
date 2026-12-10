@@ -1,5 +1,5 @@
 // What is worked out from what the backend gives of workspaces and machines: how each workspace
-// stands as time passes, how an age and a refusal read, and what a start may be offered on each
+// stands as time passes, how a refusal reads, and what a start may be offered on each
 // machine (its apps, models, efforts and modes) and where it begins.
 import { ALIVE, type WorkspaceFacts } from '@it/protocol'
 import { describe, expect, test } from 'vitest'
@@ -13,13 +13,12 @@ import {
   modelsOffered,
   remember,
   remembered,
-  shortAge,
   shortPath,
   standing,
   startingChoices,
   startRefusal,
   type WorkspaceRow,
-} from './home-data'
+} from './start-data'
 
 const NOW = new Date(2026, 11, 5, 18, 42).getTime()
 const MIN = 60_000
@@ -84,14 +83,6 @@ describe('how a workspace stands', () => {
 })
 
 describe('the words', () => {
-  test('ages are as short as a line has room for', () => {
-    expect(shortAge(NOW - 30_000, NOW)).toBe('now')
-    expect(shortAge(NOW - 7 * MIN, NOW)).toBe('7 min')
-    expect(shortAge(NOW - 3 * 60 * MIN, NOW)).toBe('3 h')
-    expect(shortAge(NOW - 24 * 60 * MIN, NOW)).toBe('yesterday')
-    expect(shortAge(NOW - 3 * 24 * 60 * MIN, NOW)).toBe('3 days')
-  })
-
   test('a start that could not finish with its files says so plainly, and what to do', () => {
     expect(startRefusal({ code: 'conflict', filesGone: true }, 'Codex', 'tower')).toBe(
       'The files sent with this start are not kept any more. Attach them again, and start it again.',

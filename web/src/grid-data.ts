@@ -6,8 +6,8 @@
 // because an agent finished. Everything here is worked out from what the backend gave.
 import type { AttentionCall } from '@it/protocol'
 import { appChoiceName } from './appmark'
-import { atWork, type PageRow, type ScreenRow, standing, type WorkspaceRow } from './home-data'
 import { atWorkNow, type Work } from './pages'
+import { atWork, type PageRow, type ScreenRow, standing, type WorkspaceRow } from './start-data'
 
 /** One page as `artifacts.list` gives it, with what a card reads of its call and of its agent's work. */
 export interface PageCardRow extends PageRow {

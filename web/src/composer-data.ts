@@ -2,11 +2,11 @@
 // drawn: how each app's modes are named, which agent apps can be started and where, the models of
 // each and the ones the person keeps as favourites, the machines and what is true of each, the
 // screens a start can be shown on, and what this browser remembers beside the choices themselves.
-// It leans on what the home's data already works out (`home-data.ts`): which app can be started
+// It leans on what `start-data.ts` already works out: which app can be started
 // on which machine, and why not.
 import { startModes } from '@it/protocol'
 import { appName } from './appmark'
-import { type AppChoice, appChoices, effortsFor, type MachineRow, machineOnline, modelShort, modelsOffered, type ScreenRow, shortPath } from './home-data'
+import { type AppChoice, appChoices, effortsFor, type MachineRow, machineOnline, modelShort, modelsOffered, type ScreenRow, shortPath } from './start-data'
 
 // ---------- how it asks ----------
 

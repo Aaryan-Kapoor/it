@@ -15,7 +15,6 @@ import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
 import { FIND_KEY } from './frame'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
-import type { MachineRow } from './home-data'
 import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
@@ -27,6 +26,7 @@ import { progressFor } from './progress'
 import type { PageConnection } from './readiness'
 import { useSeat } from './seat'
 import { useSession } from './session'
+import type { MachineRow } from './start-data'
 import {
   type Again,
   backSaid,
@@ -40,7 +40,7 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { HomeMark, I, type MenuProps, openSwitcher, Rename, Seat, SeatMenu, seatClock, TypeBox, Who } from './workspace-seat'
+import { I, type MenuProps, openSearch, PagesMark, Rename, Seat, SeatMenu, seatClock, TypeBox, Who } from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -78,7 +78,7 @@ export function WorkspaceView({ workspaceKey }: { workspaceKey: string }) {
   )
 }
 
-/** A workspace that is not the person's, or no longer there, is said to be so, with the way home. Anything else is the site's to handle. */
+/** A workspace that is not the person's, or no longer there, is said to be so, with the way back to Pages. Anything else is the site's to handle. */
 class NoSuchBoundary extends Component<{ children: ReactNode }, { gone: boolean }> {
   override state = { gone: false }
   static getDerivedStateFromError(err: unknown) {
@@ -234,7 +234,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const progressSaid = progress ? JSON.stringify(progress) : null
   const faulted = page && fault?.of === `${page.id}:${page.version}` ? fault : null
 
-  // ══ Keys: / to type, Escape to close and twice to go home, ⌘. to stop, F for fullscreen ══
+  // ══ Keys: / to type, Escape to close and twice to go to Pages, ⌘. to stop, F for fullscreen ══
   const lastEscape = useRef(0)
   const statusNow = status
   const stop = useCallback(() => {
@@ -760,7 +760,7 @@ function OpensOn({ w }: { w: Workspace }) {
   )
 }
 
-/** Over the conversation before the page: the way home, the workspace's name, and Go to and More. With a page, all of it is in the seat. */
+/** Over the conversation before the page: the way to Pages, the workspace's name, how many other pages need the person, the search and More. With a page, all of it is in the seat. */
 function Corner(p: FormingProps) {
   const { w } = p
   return (
@@ -776,7 +776,7 @@ function Corner(p: FormingProps) {
         }}
       >
         {I.back()}
-        <HomeMark className="ws-home-mark" />
+        <PagesMark className="ws-home-mark" />
       </a>
       <div className="ws-corner-title">
         {p.renaming ? (
@@ -805,7 +805,7 @@ function Corner(p: FormingProps) {
       </div>
       <span className="ws-sp" />
       <OthersNeed mine={(c) => c.workspace === w.key} />
-      <button type="button" className="ws-ib" title={`Search pages (${FIND_KEY})`} aria-label="Search pages" onClick={openSwitcher}>
+      <button type="button" className="ws-ib" title={`Search pages (${FIND_KEY})`} aria-label="Search pages" onClick={openSearch}>
         {I.search()}
       </button>
       <span className="ws-corner-more">

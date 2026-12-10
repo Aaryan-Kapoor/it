@@ -21,7 +21,7 @@ import {
   stayKept,
   toggleFavourite,
 } from './composer-data'
-import { appChoices, type MachineRow, type ScreenRow } from './home-data'
+import { appChoices, type MachineRow, type ScreenRow } from './start-data'
 
 const NOW = 1_800_000_000_000
 const studio: MachineRow = {

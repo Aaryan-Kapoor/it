@@ -685,7 +685,7 @@ export function menuFor(
   const edit: MenuItem[] = []
   if (allowed.rename && !inView.title) edit.push('rename')
   if (allowed.pin && can.pin !== false) edit.push('pin')
-  // One that is archived is brought back from where it was put away, as the home's list of them does
+  // One that is archived is brought back from where it was put away, as the list of them on Pages does
   if (allowed.archive) edit.push(w.archivedAt ? 'unarchive' : 'archive')
   return edit.length ? [top, edit] : [top]
 }

@@ -106,7 +106,7 @@ export const TAKES = {
   attention: 'attention.call',
   /**
    * What each display shows now, how large its window is, and whether it is awake, for the
-   * home's screens (`displays.screens`), and a display's tabs saying how large their window is
+   * site's list of screens (`displays.screens`), and a display's tabs saying how large their window is
    * (`viewport` on `displays.report`). The site sends the size, and asks for the screens, only
    * where it is named.
    */

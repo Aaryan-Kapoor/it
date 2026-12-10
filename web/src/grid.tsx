@@ -34,13 +34,13 @@ import {
   stepFrom,
   type WorkspaceCardRow,
 } from './grid-data'
-import type { MachineRow, ScreenRow } from './home-data'
 import { api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow } from './menu'
 import { say } from './notifications'
 import { DeletionStatus } from './pages'
 import { openPill, Pill } from './pill'
 import { Preview } from './preview'
+import type { MachineRow, ScreenRow } from './start-data'
 import { sayArchived } from './workspace-data'
 import './grid.css'
 
