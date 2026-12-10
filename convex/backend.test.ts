@@ -7006,14 +7006,8 @@ describe('cases at the edges', () => {
     await insertClicks(t, p.artifactId, 1, { attended }, now - 101)
     const timers = await insertClicks(t, p.artifactId, 80, { attended: false }, now)
     const [attendedId] = await insertClicks(t, p.artifactId, 1, { attended }, now + 100)
-    const offered = async () => (await m.as.query(api.delivery.inboxPage, { listening: [], queues: [SESSION.harness], after: [] })).clicks.map((c) => c.id)
-    // What the stop took is offered to nobody, though no step of the stop has come to it yet. It
-    // is not read around by the stop's time, which a clock set back would make a click after the
-    // stop fall under: until a step drops it, it has the place of the attended click read for
-    expect(await offered()).toEqual(timers.slice(0, 7))
-    const { userId } = (await t.run((ctx) => ctx.db.get(m.id)))!
-    await t.mutation(internal.artifacts.dropRest, { userId, machineId: m.id, session: SESSION, at: now - 100, artifactId: p.artifactId as never })
-    expect(await offered()).toEqual([...timers.slice(0, 7), attendedId])
+    const answer = await m.as.query(api.delivery.inboxPage, { listening: [], queues: [SESSION.harness], after: [] })
+    expect(answer.clicks.map((c) => c.id)).toEqual([...timers.slice(0, 7), attendedId])
   })
 
   test('a queue with large old clicks still offers a recent conversation in its original order on every asking', async () => {

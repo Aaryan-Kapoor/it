@@ -197,14 +197,141 @@ const madeAfter = (ctx: QueryCtx, machineId: Id<'machines'>, harness: string, se
  * in the order the person's clicks and stops are written in, and never read around by the stop's
  * time: a click made after a stop, with the backend's clock set back in between, carries an
  * earlier time than the stop and is to be offered all the same. So what is read is read from
- * Auto-wake's own moment on, every click counted against what may be read, and what the stop
- * took is left out of it: while a stop's steps are under way a conversation may be offered
- * fewer than it could be, for that moment.
+ * Auto-wake's own moment on, and what the stop took is left out of it and read on past
+ * (`offeredOf`).
  */
 const afterStop = (machine: Doc<'machines'>, harness: string, sessionId: string) => {
   const stop = (machine.stops ?? []).find((s) => s.harness === harness && s.sessionId === sessionId)
   return (x: Doc<'actions'>) => !stop || !madeBefore(x, stop)
 }
+
+/** How many clicks one reading takes on its way past what a stop took. */
+const PAST_AT_ONCE = 100
+
+/** Where a reading of waiting clicks by when each was made has come to: the last click read, by when it was made and when its record was. */
+type ReadTo = { made: number; at: number }
+
+/**
+ * The first `want` clicks that are to be offered of what waits in one way, oldest first by when
+ * each was made: those that `kept` keeps. `rows` reads so many of them, from the start or from
+ * after the last one read.
+ *
+ * What a stop took is waiting until a step of that stop drops it, and is not to be offered. It
+ * is never left out and the reading ended there: any number of such clicks would then stand in
+ * front of what was made since, at every asking, for as long as they wait. The reading goes on
+ * past them, a batch at a time from where the last one ended, until it has as many as are
+ * wanted, has come to the end of what waits, or may read no more at this asking (`more`). Every
+ * click read is counted against what an asking may read, so what one asking reads is bounded
+ * whatever waits. Where nothing is left out, as for a conversation that was not stopped, the
+ * first reading is the only one.
+ */
+async function offeredOf(
+  rows: (n: number, after?: ReadTo) => Promise<Doc<'actions'>[]>,
+  kept: (x: Doc<'actions'>) => boolean,
+  want: number,
+  /** How many clicks may still be read at this asking, asked before each reading after the first. */
+  more: () => number,
+): Promise<Doc<'actions'>[]> {
+  const offered: Doc<'actions'>[] = []
+  let after: ReadTo | undefined
+  for (let n = want; n > 0; n = Math.min(PAST_AT_ONCE, more())) {
+    const batch = await rows(n, after)
+    for (const x of batch) if (offered.length < want && kept(x)) offered.push(x)
+    const last = batch.at(-1)
+    // Enough, or all there is. (A click with no word of when it was made is read only where nothing is left out.)
+    if (offered.length >= want || batch.length < n || last?.madeAt === undefined) break
+    after = { made: last.madeAt, at: last._creationTime }
+  }
+  return offered
+}
+
+/**
+ * How `offeredOf` reads what waits for one conversation on a machine, made after `since`
+ * (`madeAfter`): from the start, or from after the last click read, which is first the clicks
+ * made in the same moment whose records came later, and then those made later.
+ */
+const routeRows =
+  (ctx: QueryCtx, read: (rows: Doc<'actions'>[]) => Doc<'actions'>[], machineId: Id<'machines'>, harness: string, sessionId: string, since: number) =>
+  async (n: number, after?: ReadTo): Promise<Doc<'actions'>[]> => {
+    if (!after) return read(await madeAfter(ctx, machineId, harness, sessionId, since).take(n))
+    const same = read(
+      await ctx.db
+        .query('actions')
+        .withIndex('by_route_made', (q) =>
+          q
+            .eq('machineId', machineId)
+            .eq('delivery', 'pending')
+            .eq('harness', harness)
+            .eq('sessionId', sessionId)
+            .eq('madeAt', after.made)
+            .gt('_creationTime', after.at),
+        )
+        .take(n),
+    )
+    if (same.length === n) return same
+    const later = read(
+      await ctx.db
+        .query('actions')
+        .withIndex('by_route_made', (q) =>
+          q.eq('machineId', machineId).eq('delivery', 'pending').eq('harness', harness).eq('sessionId', sessionId).gt('madeAt', after.made),
+        )
+        .take(n - same.length),
+    )
+    return [...same, ...later]
+  }
+
+/** The same for the clicks of one conversation that say in one way whether the person was there: said so (`true`), or as an earlier site kept it, not said at all. */
+const attendedRows =
+  (
+    ctx: QueryCtx,
+    read: (rows: Doc<'actions'>[]) => Doc<'actions'>[],
+    machineId: Id<'machines'>,
+    harness: string,
+    sessionId: string,
+    present: true | undefined,
+    since: number,
+  ) =>
+  async (n: number, after?: ReadTo): Promise<Doc<'actions'>[]> => {
+    const clicks = () => ctx.db.query('actions')
+    if (!after)
+      return read(
+        await clicks()
+          .withIndex('by_attended_route_made', (q) => {
+            const all = q.eq('machineId', machineId).eq('delivery', 'pending').eq('harness', harness).eq('sessionId', sessionId).eq('attended', present)
+            return since > 0 ? all.gt('madeAt', since) : all
+          })
+          .take(n),
+      )
+    const same = read(
+      await clicks()
+        .withIndex('by_attended_route_made', (q) =>
+          q
+            .eq('machineId', machineId)
+            .eq('delivery', 'pending')
+            .eq('harness', harness)
+            .eq('sessionId', sessionId)
+            .eq('attended', present)
+            .eq('madeAt', after.made)
+            .gt('_creationTime', after.at),
+        )
+        .take(n),
+    )
+    if (same.length === n) return same
+    const later = read(
+      await clicks()
+        .withIndex('by_attended_route_made', (q) =>
+          q
+            .eq('machineId', machineId)
+            .eq('delivery', 'pending')
+            .eq('harness', harness)
+            .eq('sessionId', sessionId)
+            .eq('attended', present)
+            .gt('madeAt', after.made),
+        )
+        .take(n - same.length),
+    )
+    return [...same, ...later]
+  }
 
 /**
  * The array inbox for connectors without paging. Listening conversations have reserved
@@ -313,7 +440,10 @@ export const inbox = query({
           rows.push(...known)
           continue
         }
-        rows.push(...read(await madeAfter(ctx, machine._id, harness, sessionId, since).take(now)).filter(kept))
+        // What a stop took of it is read on past, as far as this queue's share reaches with a
+        // click's room kept for each conversation still to come
+        const rest = found.length - foundAt - 1
+        rows.push(...(await offeredOf(routeRows(ctx, read, machine._id, harness, sessionId, since), kept, now, () => may(PAST_AT_ONCE, rest))))
       }
     }
     const seen = new Set<string>()
@@ -403,19 +533,16 @@ export const inboxPage = query({
         const kept = reopened ? afterStop(machine, harness, sessionId) : () => true
         // Leave four reads and two response places for each later conversation, and two
         // reads for this conversation's attended lookup. Extra places carry its oldest work.
+        // What a stop took of it is read on past, with the same reads left for what is still to
+        // be looked at, here and in each later conversation
         const want = Math.min(each, places - 2 * rest, may() - 4 * rest - 2)
-        const batch = read(await madeAfter(ctx, machine._id, harness, sessionId, since).take(want)).filter(kept)
+        const batch = await offeredOf(routeRows(ctx, read, machine._id, harness, sessionId, since), kept, want, () => may() - 4 * rest - 2)
         if (batch.length && batch.every((c) => c.attended === false)) {
           const attended: Doc<'actions'>[] = []
-          for (const present of [true, undefined]) {
-            const first = await ctx.db
-              .query('actions')
-              .withIndex('by_attended_route_made', (q) => {
-                const all = q.eq('machineId', machine._id).eq('delivery', 'pending').eq('harness', harness).eq('sessionId', sessionId).eq('attended', present)
-                return since > 0 ? all.gt('madeAt', since) : all
-              })
-              .first()
-            if (first) attended.push(...read([first]).filter(kept))
+          for (const present of [true, undefined] as const) {
+            // The oldest in each form that the stop did not take, with a read left for the other form
+            const rows = attendedRows(ctx, read, machine._id, harness, sessionId, present, since)
+            attended.push(...(await offeredOf(rows, kept, 1, () => may() - 4 * rest - (present ? 1 : 0))))
           }
           attended.sort((a, b) => madeOf(a) - madeOf(b) || a._creationTime - b._creationTime)
           if (attended[0]) {
