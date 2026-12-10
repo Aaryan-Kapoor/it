@@ -511,6 +511,44 @@ describe('a call for a page', () => {
   })
 })
 
+describe('every call that is open', () => {
+  test('is listed for the owner and said on its page’s card, however many pages have one', async () => {
+    const f = await fixture()
+    const many = 260
+    const slugs = await f.t.run(async (ctx) => {
+      const out: string[] = []
+      for (let n = 0; n < many; n++) {
+        const now = Date.now()
+        await ctx.db.insert('artifacts', {
+          userId: f.ids.user,
+          slug: `p${n}`,
+          title: `Page ${n}`,
+          currentVersion: 1,
+          lastVersion: 1,
+          bytes: 1,
+          createdAt: now,
+          updatedAt: now,
+          machineId: f.ids.laptop,
+          session: { harness: 'codex', id: 'thread-9' },
+        })
+        out.push(`p${n}`)
+      }
+      return out
+    })
+    for (const slug of slugs) {
+      await f.laptop.action(api.attention.call, { slug, sentence: `Look at ${slug}` })
+      vi.advanceTimersByTime(10)
+    }
+    // The one made last is listed with the rest, at the end, and its page's card says it
+    const open = await f.owner.query(api.attention.open, {})
+    expect(open).toHaveLength(many)
+    expect(open.at(-1)).toMatchObject({ sentence: `Look at p${many - 1}` })
+    const cards = await f.owner.query(api.artifacts.list, {})
+    expect(cards.filter((c) => c.call !== null)).toHaveLength(many)
+    expect(cards.find((c) => c.slug === `p${many - 1}`)!.call).toMatchObject({ sentence: `Look at p${many - 1}` })
+  }, 60_000)
+})
+
 describe('what a call is held to', () => {
   test('one sentence on one line, a small page that is not empty and no larger than It keeps, and a pace', async () => {
     const f = await fixture()

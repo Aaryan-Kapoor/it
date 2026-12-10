@@ -1,7 +1,7 @@
 // What the calls share with the rest of the backend, kept apart from attention.ts so that the
 // pages, the workspaces and the cleanup can know a call without importing the calls' own
 // functions, which import theirs.
-import type { AttentionCall } from '@it/protocol'
+import { type AttentionCall, LIMITS, QUOTA } from '@it/protocol'
 import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
 import { removeLater } from '../content'
@@ -12,6 +12,13 @@ import { log } from './log'
  * page's versions, named for the call, as the files sent with an action have one.
  */
 export const callPrefix = (userId: Id<'users'>, artifactId: Id<'artifacts'>, key: string) => `u/${userId}/${artifactId}/c${key}/`
+
+/**
+ * How many calls of one person's can be open at once: one for each page, and one for each
+ * workspace by its own record, of as many as a person may have. Whatever reads every open call
+ * reads so many, so that none is left out however many there are.
+ */
+export const MOST_OPEN = QUOTA.artifacts + LIMITS.workspaces
 
 /** The call that is open for a page, or for a workspace by its own record, where one is. */
 export async function openCall(ctx: QueryCtx, artifactId: Id<'artifacts'>): Promise<Doc<'calls'> | null> {

@@ -36,7 +36,7 @@ import { door } from './config'
 import { isNoRoom } from './content'
 import { aim } from './lib/aim'
 import { artifactBySlug, displayByKey, findDisplay, requireBrowser, requireMachine, requireOwner } from './lib/authz'
-import { callPrefix, callSaid, endCall, openCall } from './lib/calls'
+import { callPrefix, callSaid, endCall, MOST_OPEN, openCall } from './lib/calls'
 import { overClashes } from './lib/clash'
 import { counted } from './lib/counted'
 import { fail } from './lib/errors'
@@ -56,8 +56,6 @@ const UPLOAD_SECONDS = 300
 export const UNSENT_MS = 3_600_000
 /** How long after a notification is sent it is pushed again to a display that has not seen it, as for any notification. */
 const LATE_PUSH_MS = 180_000
-/** How many open calls the owner's site is listed at once. */
-const LISTED = 200
 
 /** Who a machine's agent calls for: a page by its id, or the workspace its conversation is, or the one it names. */
 const whom = { slug: v.optional(v.string()), key: v.optional(v.string()), conversation: v.optional(session) }
@@ -324,7 +322,7 @@ export const off = mutation({
 })
 
 /**
- * Every call that is open, for the owner's site: the one that has waited longest first, each with
+ * Every call that is open, for the owner's site, however many there are: the one that has waited longest first, each with
  * its sentence, since when, whether it carries a small page to frame, and the name and the place
  * of what it is for. A page's call names the page, and with it the workspace its conversation
  * is, where that workspace shows this very page: the workspace is then where the page is opened.
@@ -339,7 +337,7 @@ export const open = query({
     const calls = await ctx.db
       .query('calls')
       .withIndex('by_user_open', (q) => q.eq('userId', user._id).eq('open', true))
-      .take(LISTED)
+      .take(MOST_OPEN)
     const out = []
     for (const c of calls) {
       const page = await ctx.db.get(c.artifactId)

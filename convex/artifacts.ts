@@ -5,7 +5,7 @@ import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
 import { removeLater } from './content'
 import { artifactBySlug, ownArtifact, requireBrowser, requireCaller, requireMachine, requireMachineOrOwner, requireOwner } from './lib/authz'
-import { callSaid, endCallOn, openCall } from './lib/calls'
+import { callSaid, endCallOn, MOST_OPEN, openCall } from './lib/calls'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
@@ -72,12 +72,12 @@ export const list = query({
     const turns = new Map<string, { since: number; endedAt: number | null } | null>()
     // The workspace each page's conversation runs, by the conversation, read once for each
     const workspaces = new Map<string, string | null>()
-    // The calls that are open, read once: each page says the one made for it (attention.ts)
+    // The calls that are open, every one of them, read once: each page says the one made for it (attention.ts)
     const calls = new Map<string, Doc<'calls'>>()
     for (const c of await ctx.db
       .query('calls')
       .withIndex('by_user_open', (q) => q.eq('userId', user._id).eq('open', true))
-      .take(200))
+      .take(MOST_OPEN))
       calls.set(c.artifactId, c)
     const cards = []
     for (const a of all) {
