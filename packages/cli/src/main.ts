@@ -42,7 +42,24 @@ import {
   withoutFiles,
 } from '@it/protocol'
 import { MORE, SKILL } from './addons.generated'
-import { type Args, commandLine, fileText, helpWord, json, loose, need, nested, OPTIONS, optionsFor, outputArgs, parse, setValue, text } from './args'
+import {
+  type Args,
+  askHelp,
+  beforeDashes,
+  commandLine,
+  fileText,
+  helpWord,
+  json,
+  loose,
+  need,
+  nested,
+  OPTIONS,
+  optionsFor,
+  outputArgs,
+  parse,
+  setValue,
+  text,
+} from './args'
 import {
   type Arrives,
   afterSetupForAgent,
@@ -799,8 +816,9 @@ const noSuchCommand = (cmd: string): Problem =>
 function noMore(cmd: string, a: Args): void {
   if (!Object.hasOwn(WORDS, cmd)) return
   const [most, usage] = WORDS[cmd]!
-  // A word for help after a value is a word like any other (see `parse`), and none of these commands takes it as a value
-  const stray = a._.findIndex(helpWord)
+  // A word for help after a value is a word like any other (see `parse`), and none of these
+  // commands takes it as a value. After --, every word is taken as written
+  const stray = beforeDashes(a).findIndex(helpWord)
   if (a._.length <= most && stray === -1) return
   const extra = stray !== -1 && stray < most ? stray : most
   // A patch with more words after it, or a page made with --state and more words after its
@@ -815,8 +833,35 @@ function noMore(cmd: string, a: Args): void {
           ? ` If your shell split the JSON at a space or at an apostrophe in it: ${PLAIN_ANSWER(a._[1] ?? '<action-id>')}`
           : ''
   const word = a._[extra]!
-  const help = helpWord(word) ? ` To see the help, put ${word} straight after \`it ${cmd}\`.` : ''
+  const help = extra === stray ? ` To see the help, put ${askHelp(word)} straight after \`it ${cmd}\`.` : ''
   throw new Problem(`It does not know what to do with "${word}".`, 'invalid', `Usage: it ${usage}${split}${help}`)
+}
+
+/** The commands that take the rest of their words as text or as a value: the index of its first word, its usage, and what it is called. */
+const FREE: Record<string, [from: number, usage: string, as: string]> = {
+  say: [1, 'say <id> "<text>"', 'text'],
+  notify: [0, 'notify "<text>"', 'text'],
+  set: [2, SET_USAGE, 'value'],
+}
+/**
+ * Refuses a word for help that `it say`, `it notify` or `it set` would take as the start of its
+ * text or value. After a word of the text it is text, as in `it say board press -h for help`.
+ * With none before it, as in `it say board -h` or `it notify --on Kitchen -h`, it was most likely
+ * meant as the help, and taken as text it would replace what the page says or send a notification
+ * that says only that. After --, it is taken as written.
+ */
+function noHelpAsText(cmd: string, a: Args): void {
+  if (!Object.hasOwn(FREE, cmd)) return
+  const [from, usage, as] = FREE[cmd]!
+  const word = beforeDashes(a)
+    .slice(0, from + 1)
+    .find(helpWord)
+  if (word === undefined) return
+  throw new Problem(
+    `It does not know what to do with "${word}".`,
+    'invalid',
+    `Usage: it ${usage} To see the help, put ${askHelp(word)} straight after \`it ${cmd}\`. To give ${word} as the ${as}, put -- before it.`,
+  )
 }
 
 function object(value: unknown, what: string): Record<string, unknown> {
@@ -3847,6 +3892,7 @@ async function main(given: string[]): Promise<void> {
   // The table also names a command with its subcommand, as `tour show`, which is no word a command line can name
   if (!Object.hasOwn(OPTIONS, cmd) || cmd.includes(' ')) throw noSuchCommand(cmd)
   noMore(cmd, a)
+  noHelpAsText(cmd, a)
   if (cmd === 'setup' || cmd === 'login') checkInstallationFolder(home())
   // A rejected command changes no reporting setting either.
   usage.heed()

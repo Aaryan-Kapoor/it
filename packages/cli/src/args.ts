@@ -59,6 +59,8 @@ export interface Args {
   _: string[]
   flags: Record<string, string | boolean>
   many: Record<string, string[]>
+  /** Where the command line has `--`: the index in `_` of the first word after it, every one of which is taken as written. */
+  dashed?: number
 }
 /** The options each command can honour. JSON and help apply to every public command. */
 export const OPTIONS: Record<string, readonly string[]> = {
@@ -125,6 +127,10 @@ const PARTS: Record<string, readonly string[]> = {
 }
 /** Whether a word is one that asks for the help where it stands before a command's first value: `-h`, `--help`, or `--help=` with a yes or a no. */
 export const helpWord = (word: string): boolean => word === '-h' || word === '--help' || word.startsWith('--help=')
+/** The word that asks for the help in place of `word`: `--help=false` there would turn the help off, and the command would run. */
+export const askHelp = (word: string): string => (word === '-h' ? '-h' : '--help')
+/** The words a command line gives before `--`, where a word for help may have been meant as one. */
+export const beforeDashes = (a: Args): string[] => (a.dashed === undefined ? a._ : a._.slice(0, a.dashed))
 
 /** Refuses unused options before a command reads input, contacts It or changes a file. */
 export function optionsFor(cmd: string | undefined, a: Args): void {
@@ -195,6 +201,7 @@ export function parse(argv: string[], command?: string): Args {
   for (let i = 0; i < argv.length; i++) {
     const word = argv[i]!
     if (word === '--') {
+      a.dashed = a._.length
       a._.push(...argv.slice(i + 1))
       break
     }

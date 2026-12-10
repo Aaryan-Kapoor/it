@@ -75,4 +75,11 @@ describe('what a command line is read as', () => {
     // A switch that is not a word for help is still read as one after a value
     expect(parse(['board', '{"a":1}', '--replace'], 'patch')).toMatchObject({ _: ['board', '{"a":1}'], flags: { replace: true } })
   })
+
+  test('the words after -- are marked as given after it, so that a word for help among them is taken as written', () => {
+    expect(parse(['--html', '<p>x</p>', '--', '-h'], 'create')).toEqual({ _: ['-h'], flags: { html: '<p>x</p>' }, many: { html: ['<p>x</p>'] }, dashed: 0 })
+    expect(parse(['board', '--', '--help'], 'say')).toEqual({ _: ['board', '--help'], flags: {}, many: {}, dashed: 1 })
+    expect(parse(['board', '--'], 'say')).toEqual({ _: ['board'], flags: {}, many: {}, dashed: 1 })
+    expect(parse(['board', '-h'], 'say')).toEqual({ _: ['board', '-h'], flags: {}, many: {} })
+  })
 })
