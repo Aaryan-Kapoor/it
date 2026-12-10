@@ -1058,7 +1058,8 @@ export const park = mutation({
    * or handed over. False when another machine holds it now, and the asking has to be repeated.
    * `again` where it was not set aside and is to be tried afresh: the taking that gave up on it
    * is no longer its last, or its conversation has been heard from again since that taking was
-   * made, so that what stood in the way may be over. Only a machine that names a receipt is
+   * made, so that what stood in the way may be over, or that taking gave up on it once before
+   * and the click has come back since. Only a machine that names a receipt is
    * answered `again`: one from before receipts reads every answer but `false` as set aside, and
    * what it asks is done as it always was.
    */
@@ -1082,6 +1083,10 @@ export const park = mutation({
       await dropStopped(ctx, x)
       return true
     }
+    // The taking has given up on this click once already, and the click is back since: the
+    // person asked for it to be tried again, or its page came back to this conversation. The
+    // same word, said again and arrived late, is not a second giving up, and sets nothing aside
+    if (receipt !== undefined && x.claim?.gaveUp) return 'again'
     // The conversation has been heard from again since the taking that gave up was made: it
     // came back while that delivery was ending. What stood in the way may well be over, so the
     // click is not set aside, and goes back to waiting to be tried afresh. A machine from before
@@ -1101,6 +1106,8 @@ export const park = mutation({
       delivery: 'pending',
       leaseMachineId: undefined,
       leaseExpiresAt: undefined,
+      // Kept with the taking that it has given up, so that this is done once for it. A taking with no receipt cannot be told from the next one
+      ...(receipt !== undefined && x.claim ? { claim: { ...x.claim, gaveUp: true } } : {}),
     })
     // The rest are set aside by what was decided now: one the person asks to have tried again
     // after this, before the rest is reached, is tried again and not set aside by it. And only

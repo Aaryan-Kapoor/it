@@ -437,6 +437,43 @@ describe('setting aside and giving back, when a conversation comes back while a 
     expect(await offered()).toEqual([])
   })
 
+  test('a setting aside said again under its receipt, once the click is back, sets nothing aside: after the person asked for it to be tried again, and after its page came back', async () => {
+    const { t, laptop, browser, page, click, row, offered, settle } = await setup()
+    const [id, behind] = [await click(), await click()]
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [id], for: SESSION, receipt: R1 })).toEqual([id])
+    // The machine's word that it gives up is slow on its way, so it says it again, and that word is the one answered
+    expect(await laptop.as.mutation(api.delivery.park, { id, receipt: R1, for: SESSION, all: true })).toBe(true)
+    await settle()
+    expect([(await row(id)).parkedBy, (await row(behind)).parkedBy]).toEqual([laptop.id, laptop.id])
+    // Said again while the click is still aside, it is the same setting aside
+    expect(await laptop.as.mutation(api.delivery.park, { id, receipt: R1, for: SESSION, all: true })).toBe(true)
+    // The person asks, from the page, for what was set aside there to be tried again
+    expect(await browser.mutation(api.actions.retry, { artifactId: page })).toEqual({ retried: 2 })
+    expect(await offered()).toEqual([id, behind])
+    // Only now does the first word arrive. Its taking gave up once, before the person asked: nothing is set aside by it again
+    expect(await laptop.as.mutation(api.delivery.park, { id, receipt: R1, for: SESSION, all: true })).toBe('again')
+    await settle()
+    expect([(await row(id)).parkedBy, (await row(behind)).parkedBy]).toEqual([undefined, undefined])
+    expect(await offered()).toEqual([id, behind])
+    // That the agent has the click after all can still be said by that receipt, while nothing has taken the click since
+    expect(await laptop.as.mutation(api.delivery.handedOff, { id, route: 'queue', receipt: R1 })).toMatchObject({ already: false })
+    // A taking that gave up as its page went to another conversation sent the click on. With the
+    // page back, the same word said again does not set the click aside for the conversation it came back to
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [behind], for: SESSION, receipt: R2 })).toEqual([behind])
+    await t.run((ctx) => ctx.db.patch(page, { session: OTHER }))
+    expect(await laptop.as.mutation(api.delivery.park, { id: behind, receipt: R2, for: SESSION })).toBe(true)
+    expect(await row(behind)).toMatchObject({ delivery: 'pending', machineId: laptop.id, sessionId: OTHER.id })
+    await t.run((ctx) => ctx.db.patch(page, { session: SESSION }))
+    await t.mutation(internal.actions.readdress, { artifactId: page })
+    expect(await laptop.as.mutation(api.delivery.park, { id: behind, receipt: R2, for: SESSION })).toBe('again')
+    expect(await row(behind)).toMatchObject({ delivery: 'pending', machineId: laptop.id, sessionId: SESSION.id })
+    expect((await row(behind)).parkedBy).toBeUndefined()
+    // Taken afresh, its giving up counts again
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [behind], for: SESSION, receipt: R3 })).toEqual([behind])
+    expect(await laptop.as.mutation(api.delivery.park, { id: behind, receipt: R3, for: SESSION })).toBe(true)
+    expect(await row(behind)).toMatchObject({ delivery: 'pending', parkedBy: laptop.id })
+  })
+
   test('a click set aside before its conversation is heard from again is given back when it is', async () => {
     const { laptop, click, row, offered, returns } = await setup()
     const id = await click()

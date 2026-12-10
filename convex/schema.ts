@@ -585,7 +585,9 @@ export default defineSchema({
      * `earlier` holds the receipts of the takings before the last, the newest of them last and
      * at most thirty-two: a click is not taken again under a receipt that an earlier taking of
      * it was made under, however late the asking arrives. None where the click was taken once,
-     * or was last taken by functions from before these were kept.
+     * or was last taken by functions from before these were kept. `gaveUp` says that the taking
+     * has given up on the click, which was set aside or sent on to its page's new owner for it:
+     * said again once the click is back, that sets nothing aside.
      */
     claim: v.optional(
       v.object({
@@ -594,6 +596,7 @@ export default defineSchema({
         machineId: v.id('machines'),
         generation: v.optional(v.number()),
         earlier: v.optional(v.array(v.string())),
+        gaveUp: v.optional(v.boolean()),
       }),
     ),
     route: v.optional(v.string()),
