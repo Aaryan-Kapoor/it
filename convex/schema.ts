@@ -324,6 +324,12 @@ export default defineSchema({
       v.array(v.object({ harness: v.string(), sessionId: v.string(), at: v.number(), run: v.optional(v.string()), sequence: v.optional(v.number()) })),
     ),
     /**
+     * That the stops kept here from before stops had a place in that order have been seen to:
+     * what each took and its own steps left waiting is dropped in steps of its own
+     * (`artifacts.clearOldStops`). A machine that has not been looked at yet says nothing.
+     */
+    stopsCleared: v.optional(v.boolean()),
+    /**
      * The Claude Code conversations open at a person's keyboard on this machine whose add-on its
      * connector does not hear, as one that was already open when the add-on was installed or
      * updated has not loaded it: each by its id, with when it was opened, and nothing of whose
@@ -344,7 +350,9 @@ export default defineSchema({
     .index('by_user', ['userId', 'revoked'])
     .index('by_revoked', ['revoked', 'revokedAt'])
     .index('by_machine', ['byMachine', 'revoked'])
-    .index('by_session', ['bySession', 'revoked']),
+    .index('by_session', ['bySession', 'revoked'])
+    // The machines whose stops from before stops had a place have not been seen to yet
+    .index('by_stops_cleared', ['stopsCleared']),
 
   projects: defineTable({
     userId: v.id('users'),
@@ -587,10 +595,12 @@ export default defineSchema({
     .index('by_artifact_seq', ['artifactId', 'delivery', 'seq'])
     // A page's clicks in the order they were written, those from before they had a place first:
     // what was done last on a page is told by this, and what a stop is to drop of it. Those
-    // that wait are kept by when they arrived as well, after their place: of the ones with no
-    // place, a step of a stop that has none reads those that arrived up to its moment, and no others
+    // that wait are kept by when they were made as well, after their place, and by when they
+    // arrived after that: of the ones with no place, a step of a stop that has none reads those
+    // made up to its moment, and of those kept before It kept when a click was made, those that
+    // arrived up to it, and no others
     .index('by_artifact_sequence', ['artifactId', 'sequence'])
-    .index('by_artifact_delivery_sequence', ['artifactId', 'delivery', 'sequence', 'createdAt'])
+    .index('by_artifact_delivery_sequence', ['artifactId', 'delivery', 'sequence', 'madeAt', 'createdAt'])
     .index('by_route', ['machineId', 'delivery', 'harness', 'sessionId', 'createdAt'])
     // By when each click was made: a harness's queue and a closed conversation are offered
     // clicks by these, so that what was made before Auto-wake's cutoff, or before a stop, is
@@ -608,8 +618,8 @@ export default defineSchema({
     // no machine and not set aside, they are the ones any of the person's machines may take
     .index('by_user_route', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'createdAt'])
     // The same in the order they were written, which is the order a stop drops them by, and
-    // those with no place in it by when they arrived, which is what a stop that has none drops by
-    .index('by_user_route_sequence', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'sequence', 'createdAt'])
+    // those with no place in it by when they were made, which is what a stop that has none drops by
+    .index('by_user_route_sequence', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'sequence', 'madeAt', 'createdAt'])
     // The same by when each was made: a conversation held in a thread of T3 Code is asked for
     // only what was made after a moment, and what was made before it is outside what is read
     .index('by_user_route_made', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'madeAt'])

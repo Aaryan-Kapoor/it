@@ -505,9 +505,14 @@ const DROP_AT_ONCE = 100
  * What was waiting at the stop is what was written before it, in the order the person's clicks
  * and stops are written in: every step reads by the stop's place in that order, however many
  * steps it takes and whatever the clock does in between. A click with no place was recorded
- * before clicks had one, and is before the stop. A step with no place to go by was scheduled for
- * a stop made before stops had one: it goes by the clock, as it was scheduled to, and takes only
- * the clicks of that time, every click with a place having been written after that stop.
+ * before clicks had one, and is before the stop.
+ *
+ * A step with no place to go by is of a stop made before stops had one. It takes only the
+ * clicks of that time, every click with a place having been written after that stop, and of
+ * those the ones made up to the stop's moment, which is what such a stop covers wherever a
+ * click is judged against it (`madeBefore`): by when the person made it, so that a click a
+ * browser held from before the stop goes with it though it arrived with a later time than the
+ * stop's, and one kept before It kept when a click was made by when it arrived.
  *
  * Either way a step reads only what it drops, by an index: nothing is read and then left where
  * it is, so no number of clicks that a stop keeps can stand in front of one it takes, and a step
@@ -522,98 +527,92 @@ async function dropWaiting(
   /** The page the stop was asked from: everything that waits on it from before the stop goes, however it is addressed. */
   artifactId?: Id<'artifacts'>,
 ): Promise<{ count: number; more: boolean }> {
-  // A step with no place to go by reads the clicks that have none, which are those of its time
-  // and no others, and of those the ones that arrived up to the stop's moment, the oldest first:
-  // what arrived after it was done knowing the agent was stopped, and is kept. Both are told in
-  // the index, so that neither the clicks made since that stop nor any number of later ones are
-  // read on the way to what the step is to drop
+  // What a stop takes of the clicks that wait in one way, as the readings of an index that hold
+  // exactly that. A stop with a place takes everything before it, in one reading. A stop with
+  // none takes, of the clicks that have none either, those made up to its moment, and those
+  // with no word of when they were made that arrived up to it: two readings, since the second
+  // are kept apart from the first, before every time a click can have been made at
+  const readings = sequence === undefined ? (['made', 'arrived'] as const) : (['placed'] as const)
   let count = 0
   // How many of them still counted as waiting for the person: all but those of a page that has
   // been deleted meanwhile, which gave back everything that was waiting on it when it went
   let tallied = 0
   let more = false
+  const drop = async (batch: Doc<'actions'>[]) => {
+    for (const x of batch) {
+      await ctx.db.patch(x._id, {
+        delivery: 'handed_off',
+        route: 'stopped',
+        stoppedSequence: sequence,
+        handedAt: Date.now(),
+        outcome: 'failed',
+        leaseMachineId: undefined,
+        leaseExpiresAt: undefined,
+      })
+      count++
+      // It stops counting as waiting, on its page and for the person, as any click does that is no longer waiting
+      const page = await ctx.db.get(x.artifactId)
+      if (page) {
+        await ctx.db.patch(page._id, { waiting: Math.max(0, (page.waiting ?? 0) - 1) })
+        tallied++
+      }
+    }
+  }
   for (const delivery of ['pending', 'leased'] as const)
     for (const [addressed, aside] of [
       [machineId, undefined],
       [undefined, machineId],
-    ] as const) {
-      // What this step may take has been taken: whatever waits in the ways not yet looked at is the next step's
-      const room = DROP_AT_ONCE - count
-      if (room <= 0) {
-        more = true
-        break
-      }
-      // Written after the stop: the person did that knowing the agent was stopped, and it is kept
-      const batch = await ctx.db
-        .query('actions')
-        .withIndex('by_user_route_sequence', (q) => {
-          const waiting = q
-            .eq('userId', userId)
-            .eq('delivery', delivery)
-            .eq('harness', of.harness)
-            .eq('sessionId', of.id)
-            .eq('machineId', addressed)
-            .eq('parkedBy', aside)
-          return sequence === undefined ? waiting.eq('sequence', undefined).lte('createdAt', at) : waiting.lt('sequence', sequence)
-        })
-        .take(room)
-      if (batch.length === room) more = true
-      for (const x of batch) {
-        await ctx.db.patch(x._id, {
-          delivery: 'handed_off',
-          route: 'stopped',
-          stoppedSequence: sequence,
-          handedAt: Date.now(),
-          outcome: 'failed',
-          leaseMachineId: undefined,
-          leaseExpiresAt: undefined,
-        })
-        count++
-        // It stops counting as waiting, on its page and for the person, as any click does that is no longer waiting
-        const page = await ctx.db.get(x.artifactId)
-        if (page) {
-          await ctx.db.patch(page._id, { waiting: Math.max(0, (page.waiting ?? 0) - 1) })
-          tallied++
+    ] as const)
+      for (const reading of readings) {
+        // What this step may take has been taken: whatever waits in the ways not yet looked at is the next step's
+        const room = DROP_AT_ONCE - count
+        if (room <= 0) {
+          more = true
+          break
         }
+        // Written after the stop: the person did that knowing the agent was stopped, and it is kept
+        const batch = await ctx.db
+          .query('actions')
+          .withIndex('by_user_route_sequence', (q) => {
+            const waiting = q
+              .eq('userId', userId)
+              .eq('delivery', delivery)
+              .eq('harness', of.harness)
+              .eq('sessionId', of.id)
+              .eq('machineId', addressed)
+              .eq('parkedBy', aside)
+            if (sequence !== undefined) return waiting.lt('sequence', sequence)
+            const unplaced = waiting.eq('sequence', undefined)
+            return reading === 'made' ? unplaced.gte('madeAt', 0).lte('madeAt', at) : unplaced.eq('madeAt', undefined).lte('createdAt', at)
+          })
+          .take(room)
+        if (batch.length === room) more = true
+        await drop(batch)
       }
-    }
   // And whatever else waits on the page the stop was asked from, from before the stop: a click
   // that is addressed to nobody for the moment, as one is while its page changes hands, or
   // that has been addressed afresh since. Read by the page, so that nothing of another page
   // stands in front of it.
   if (artifactId)
-    for (const delivery of ['pending', 'leased'] as const) {
-      const room = DROP_AT_ONCE - count
-      if (room <= 0) {
-        more = true
-        break
-      }
-      const batch = await ctx.db
-        .query('actions')
-        .withIndex('by_artifact_delivery_sequence', (q) => {
-          const waiting = q.eq('artifactId', artifactId).eq('delivery', delivery)
-          return sequence === undefined ? waiting.eq('sequence', undefined).lte('createdAt', at) : waiting.lt('sequence', sequence)
-        })
-        .take(room)
-      if (batch.length === room) more = true
-      for (const x of batch) {
-        await ctx.db.patch(x._id, {
-          delivery: 'handed_off',
-          route: 'stopped',
-          stoppedSequence: sequence,
-          handedAt: Date.now(),
-          outcome: 'failed',
-          leaseMachineId: undefined,
-          leaseExpiresAt: undefined,
-        })
-        count++
-        const page = await ctx.db.get(x.artifactId)
-        if (page) {
-          await ctx.db.patch(page._id, { waiting: Math.max(0, (page.waiting ?? 0) - 1) })
-          tallied++
+    for (const delivery of ['pending', 'leased'] as const)
+      for (const reading of readings) {
+        const room = DROP_AT_ONCE - count
+        if (room <= 0) {
+          more = true
+          break
         }
+        const batch = await ctx.db
+          .query('actions')
+          .withIndex('by_artifact_delivery_sequence', (q) => {
+            const waiting = q.eq('artifactId', artifactId).eq('delivery', delivery)
+            if (sequence !== undefined) return waiting.lt('sequence', sequence)
+            const unplaced = waiting.eq('sequence', undefined)
+            return reading === 'made' ? unplaced.gte('madeAt', 0).lte('madeAt', at) : unplaced.eq('madeAt', undefined).lte('createdAt', at)
+          })
+          .take(room)
+        if (batch.length === room) more = true
+        await drop(batch)
       }
-    }
   if (tallied) await bump(ctx, userId, { waiting: -tallied })
   return { count, more: more && count > 0 }
 }
@@ -621,8 +620,8 @@ async function dropWaiting(
 /**
  * The rest of what a stop drops, a step at a time, until none that was waiting at the stop is
  * left. Each step is given the stop's place in the order the person's clicks and stops are
- * written in, and gives the next the same. A step with none was scheduled for a stop made
- * before stops had one.
+ * written in, and gives the next the same. A step with none is of a stop made before stops had
+ * one: left to run by It before this, or begun by `clearOldStops`.
  */
 export const dropRest = internalMutation({
   args: {
@@ -636,6 +635,47 @@ export const dropRest = internalMutation({
   handler: async (ctx, { userId, machineId, session: of, at, sequence, artifactId }) => {
     const dropped = await dropWaiting(ctx, userId, machineId, of, { at, sequence }, artifactId)
     if (dropped.more) await ctx.scheduler.runAfter(0, internal.artifacts.dropRest, { userId, machineId, session: of, at, sequence, artifactId })
+    return null
+  },
+})
+
+/** How many machines one step of `clearOldStops` sees to: each keeps forty stops at the most, and a step may leave a thousand others to run. */
+const MACHINES_AT_ONCE = 10
+
+/**
+ * Sees to the stops that machines keep from before stops had a place in the order clicks and
+ * stops are written in. Such a stop covers the clicks of its time that were made up to its
+ * moment, and nothing judged against it is delivered: it is marked as stopped where a machine
+ * asks for it by name, and a conversation that may be reopened is not offered it. The steps It
+ * ran for such a stop then went by when a click arrived, so that one a browser had held, which
+ * arrived before the stop with a later time than the stop's, was left waiting: counted on its
+ * page, and read past at every asking for what was made since. Here each such stop is given a
+ * step of its own, which takes what it covers as every other place judges that, a hundred at a
+ * time until none is left.
+ *
+ * Run every minute. A machine is marked once its stops have their steps, and no stop is made
+ * without a place any more, so once every machine has been seen to this reads nothing.
+ */
+export const clearOldStops = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const machines = await ctx.db
+      .query('machines')
+      .withIndex('by_stops_cleared', (q) => q.eq('stopsCleared', undefined))
+      .take(MACHINES_AT_ONCE)
+    for (const machine of machines) {
+      for (const stop of machine.stops ?? [])
+        if (stop.sequence === undefined)
+          await ctx.scheduler.runAfter(0, internal.artifacts.dropRest, {
+            userId: machine.userId,
+            machineId: machine._id,
+            session: { harness: stop.harness, id: stop.sessionId },
+            at: stop.at,
+          })
+      await ctx.db.patch(machine._id, { stopsCleared: true })
+    }
+    // Each step takes what it saw to out of the list it reads from, so the next starts afresh
+    if (machines.length === MACHINES_AT_ONCE) await ctx.scheduler.runAfter(0, internal.artifacts.clearOldStops, {})
     return null
   },
 })

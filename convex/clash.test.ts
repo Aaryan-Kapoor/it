@@ -343,13 +343,17 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
    * says it orders a missing field below every number. The stand-in backend the other tests run
    * on orders it so, and this asks the program itself. A step of a stop that has no place reads
    * by the clock, and is to leave alone what has a place, which it tells by the field being
-   * absent: of the records without the field it reads those of up to a time, which is a range
+   * absent: of the records without the field it reads those made up to a time, which is a range
    * of the index after a field that is not there, and is to come to them past any number of
-   * later ones recorded before them. Such records are written as a backup would bring them
-   * back, by the backend program's own way of adding records, since no function of It's
-   * writes one any more.
+   * later ones recorded before them. A click from before It kept when clicks were made has no
+   * such time either, and is read by when it arrived: those are a range after two fields that
+   * are not there, and the ones that have the time a range that begins above every record
+   * without it. Such records are written as a backup would bring them back, by the backend
+   * program's own way of adding records, since no function of It's writes one any more. Last,
+   * a machine that keeps such a stop is seen to by the step that runs every minute, which finds
+   * it by a field it does not have.
    */
-  test('a step of a stop that has a place drops the clicks that have none, and a step of a stop that has none leaves alone the clicks that have one and comes to its own past a hundred made since', async () => {
+  test('a step of a stop that has a place drops the clicks that have none, and a step of a stop that has none leaves alone the clicks that have one and comes to its own, by when each was made, past a hundred made since', async () => {
     const { adminKey } = JSON.parse(readFileSync(path.join(folder, 'it/service.json'), 'utf8')) as { adminKey: string }
     const { api } = backendAt(Number(new URL(origin).port))
     const asAdmin = async (kind: 'query' | 'mutation', name: string, args: Record<string, unknown>) => {
@@ -386,7 +390,7 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
     const now = Date.now()
     const placed = { harness: 'codex', id: 'thread-stop-with-a-place' }
     const unplaced = { harness: 'codex', id: 'thread-stop-with-none' }
-    await add('artifacts', [{ userId: user._id, slug: 'ordering', title: 'Ordering', lastVersion: 1, bytes: 0, createdAt: now, updatedAt: now, waiting: 107 }])
+    await add('artifacts', [{ userId: user._id, slug: 'ordering', title: 'Ordering', lastVersion: 1, bytes: 0, createdAt: now, updatedAt: now, waiting: 112 }])
     const page = (await rows('artifacts')).find((a) => a.slug === 'ordering')
     const click = (clientActionId: string, sessionId: string, more: Record<string, unknown> = {}) => ({
       userId: user._id,
@@ -417,13 +421,44 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
       click('ordering-old-later', unplaced.id, { createdAt: now + 60_000 }),
       // Addressed to nobody, as a click is while its page changes hands: only its page finds it
       click('ordering-old-loose', unplaced.id, { machineId: undefined }),
+      // Held in a browser from before the stop, and arrived with a later time than the stop's: made before it, which is what it is judged by
+      click('ordering-old-held', unplaced.id, { madeAt: now - 1000, createdAt: now + 60_000 }),
+      click('ordering-old-held-loose', unplaced.id, { machineId: undefined, madeAt: now, createdAt: now + 60_000 }),
+      click('ordering-old-made-since', unplaced.id, { madeAt: now + 1, createdAt: now + 60_000 }),
+    ])
+    // A machine as It before this kept it, with a stop that has no place, a click a browser held from before that stop, and one made since
+    const earlier = { harness: 'codex', id: 'thread-stop-seen-to' }
+    await add('machines', [
+      {
+        userId: user._id,
+        name: 'an earlier It',
+        publicKey: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y' },
+        revoked: false,
+        createdAt: now,
+        lastSeenAt: now,
+        stops: [{ harness: earlier.harness, sessionId: earlier.id, at: now }],
+      },
+    ])
+    const kept = (await rows('machines')).find((m) => m.name === 'an earlier It')
+    await add('actions', [
+      click('ordering-seen-held', earlier.id, { machineId: kept._id, madeAt: now - 1000, createdAt: now + 60_000 }),
+      click('ordering-seen-since', earlier.id, { machineId: kept._id, madeAt: now + 1, createdAt: now + 60_000 }),
     ])
     // A step of a stop that has its place, 10, in the order: what has no place came before it
     await asAdmin('mutation', 'artifacts:dropRest', { userId: user._id, machineId: machine._id, session: placed, at: 0, sequence: 10 })
     // A step of a stop from before stops had a place, made at this moment by the clock and asked from the page
     await asAdmin('mutation', 'artifacts:dropRest', { userId: user._id, machineId: machine._id, session: unplaced, at: now, artifactId: page._id })
-    const after = new Map((await rows('actions')).filter((x) => x.clientActionId.startsWith('ordering-')).map((x) => [x.clientActionId, x]))
-    expect([...after.keys()]).toHaveLength(107)
+    // The step that sees to the stops from before stops had a place, as it runs every minute: it gives that machine's stop a step of its own
+    await asAdmin('mutation', 'artifacts:clearOldStops', {})
+    const clicks = async () => new Map((await rows('actions')).filter((x) => x.clientActionId.startsWith('ordering-')).map((x) => [x.clientActionId, x]))
+    expect(await until(async () => (await clicks()).get('ordering-seen-held')?.route === 'stopped', 20_000)).toBe(true)
+    const after = await clicks()
+    expect([...after.keys()]).toHaveLength(112)
+    expect(after.get('ordering-seen-since')).toMatchObject({ delivery: 'pending' })
+    expect((await rows('machines')).map((m) => m.stopsCleared)).toEqual([true, true])
+    expect(after.get('ordering-old-held')).toMatchObject({ delivery: 'handed_off', route: 'stopped' })
+    expect(after.get('ordering-old-held-loose')).toMatchObject({ delivery: 'handed_off', route: 'stopped' })
+    expect(after.get('ordering-old-made-since')).toMatchObject({ delivery: 'pending' })
     expect(after.get('ordering-none')).toMatchObject({ delivery: 'handed_off', route: 'stopped', stoppedSequence: 10 })
     expect(after.get('ordering-before')).toMatchObject({ delivery: 'handed_off', route: 'stopped', stoppedSequence: 10 })
     expect(after.get('ordering-after')).toMatchObject({ delivery: 'pending' })
