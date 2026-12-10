@@ -13,7 +13,7 @@ import { keepStay, stayKept } from './composer-data'
 import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid } from './composer-menus'
 import { Dialog } from './dialog'
 import { Glyph } from './glyphs'
-import { LIVE_FIRST_KEPT, liveFirstKept } from './grid-data'
+import { keepLiveFirst, liveFirstNow } from './grid-data'
 import {
   ago,
   api,
@@ -523,11 +523,12 @@ function SwitchRow({ name, on, onChange, title }: { name: string; on: boolean; o
  * agent is at work and the cards that need the person come before the rest, whether the person
  * stays on Pages when something starts, and whether this browser is notified when a page needs
  * them. The first two are kept in this browser, as the order of the grid is, and read by Pages
- * when it is next drawn. The third is this display's notifications, as its row on Screens has them.
+ * when it is next drawn; in a browser that keeps nothing they hold for as long as Settings is
+ * open. The third is this display's notifications, as its row on Screens has them.
  */
 function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: Promise<unknown>) => Promise<void> }) {
   const convex = useConvex()
-  const [first, setFirst] = useState(() => liveFirstKept(localStorage.getItem(LIVE_FIRST_KEPT)))
+  const [first, setFirst] = useState(() => liveFirstNow())
   const [stay, setStay] = useState(() => stayKept())
   const support = pushSupport()
   return (
@@ -536,7 +537,7 @@ function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: P
         name="Working and Needs you first"
         on={first}
         onChange={() => {
-          localStorage.setItem(LIVE_FIRST_KEPT, first ? 'off' : 'on')
+          keepLiveFirst(!first)
           setFirst(!first)
         }}
       />

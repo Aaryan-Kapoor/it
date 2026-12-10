@@ -317,6 +317,22 @@ export const LIVE_FIRST_KEPT = 'it.grid.liveFirst'
 export const sortKept = (said: string | null | undefined): Sort => (SORTS.some((s) => s.id === said) ? (said as Sort) : 'newest')
 /** Whether cards at work and cards that need the person come first: they do unless the person switched that off here. */
 export const liveFirstKept = (said: string | null | undefined): boolean => said !== 'off'
+/** Whether they come first, as this browser keeps it. A browser that keeps nothing, or will not be read, says they do. */
+export function liveFirstNow(store: Pick<Storage, 'getItem'> | null = safeStore()): boolean {
+  try {
+    return liveFirstKept(store?.getItem(LIVE_FIRST_KEPT))
+  } catch {
+    return true
+  }
+}
+/** Keeps whether they come first, where this browser keeps anything. */
+export function keepLiveFirst(first: boolean, store: Pick<Storage, 'setItem'> | null = safeStore()): void {
+  try {
+    store?.setItem(LIVE_FIRST_KEPT, first ? 'on' : 'off')
+  } catch {
+    // A browser that keeps nothing starts from the defaults each time
+  }
+}
 
 // ---------- the keys ----------
 

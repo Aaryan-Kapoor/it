@@ -565,7 +565,46 @@ describe('the owner’s Settings, under the bar', () => {
     expect(localStorage.getItem('it.grid.liveFirst')).toBe('off')
   })
 
-  test('the third is this browser’s notifications, which its own row no longer repeats', async () => {
+  test('in a browser that lets the site keep nothing, Settings is drawn all the same, and the two switches stand as they do where nothing was chosen', async () => {
+    const real = Object.getOwnPropertyDescriptor(window, 'localStorage')!
+    // As a browser with its storage blocked answers: reaching for it is refused
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('The operation is insecure.', 'SecurityError')
+      },
+    })
+    try {
+      await settings()
+      expect(switchOf('Working and Needs you first')!.checked).toBe(true)
+      expect(switchOf('Stay on Pages when something starts')!.checked).toBe(true)
+      // A choice made there holds for as long as Settings is open
+      await act(async () => switchOf('Working and Needs you first')!.click())
+      await act(async () => switchOf('Stay on Pages when something starts')!.click())
+      expect(switchOf('Working and Needs you first')!.checked).toBe(false)
+      expect(switchOf('Stay on Pages when something starts')!.checked).toBe(false)
+    } finally {
+      Object.defineProperty(window, 'localStorage', real)
+    }
+  })
+
+  test('where the browser reads what it keeps and will not write, a switch still changes when it is pressed', async () => {
+    await settings()
+    const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+    })
+    try {
+      await act(async () => switchOf('Working and Needs you first')!.click())
+      await act(async () => switchOf('Stay on Pages when something starts')!.click())
+    } finally {
+      refuse.mockRestore()
+    }
+    expect(switchOf('Working and Needs you first')!.checked).toBe(false)
+    expect(switchOf('Stay on Pages when something starts')!.checked).toBe(false)
+    expect(localStorage.getItem('it.grid.liveFirst')).toBeNull()
+  })
+
+  test('the third is this browser’s notifications, which has no row of its own beside it', async () => {
     pushes = 'ready'
     await settings()
     expect(switchOf('Notify when a page needs you')!.checked).toBe(false)
