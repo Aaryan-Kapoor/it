@@ -207,6 +207,72 @@ describe('the search', () => {
     })
     expect(document.activeElement).toBe(field())
   })
+
+  test('what is typed straight after its keys stays as it was typed, and is not chosen again to be lost with the next letter', async () => {
+    await framed('/', 'lisbon')
+    const { askForSearch } = await import('./frame')
+    await act(async () => askForSearch())
+    expect([field().selectionStart, field().selectionEnd]).toEqual([0, 6])
+    // A letter typed in the same moment replaces what was chosen
+    await framed('/', 'z')
+    field().setSelectionRange(1, 1)
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(r))
+    })
+    expect(document.activeElement).toBe(field())
+    expect([field().selectionStart, field().selectionEnd]).toEqual([1, 1])
+  })
+
+  test('letters typed after its keys and before the bar is drawn go into it, and are taken by nothing else on the way', async () => {
+    const heard: string[] = []
+    const hear = (e: KeyboardEvent) => void heard.push(e.key)
+    document.addEventListener('keydown', hear)
+    const press = (key: string, more: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more })
+      document.body.dispatchEvent(e)
+      return e.defaultPrevented
+    }
+    try {
+      const { askForSearch } = await import('./frame')
+      askForSearch()
+      // Held, and heard by nothing on the site, such as Pages, which would take a letter for the start of a page
+      expect([press('z'), press('e'), press('B')]).toEqual([true, true, true])
+      // Keys with a modifier, and keys that are no letter, go on as they would
+      expect([press('v', { ctrlKey: true }), press('Enter')]).toEqual([false, false])
+      expect(heard).toEqual(['v', 'Enter'])
+      await framed('/')
+      expect(document.activeElement).toBe(field())
+      expect(queries).toEqual(['zeB'])
+      // Once the field has the keyboard, nothing more is held
+      expect(press('r')).toBe(false)
+      expect(heard).toEqual(['v', 'Enter', 'r'])
+    } finally {
+      document.removeEventListener('keydown', hear)
+    }
+  })
+
+  test('letters are held for a moment only, where no bar comes to take them', async () => {
+    const { askForSearch } = await import('./frame')
+    const now = performance.now()
+    const clock = vi.spyOn(performance, 'now')
+    try {
+      clock.mockReturnValue(now)
+      askForSearch()
+      const press = (key: string) => {
+        const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+        document.body.dispatchEvent(e)
+        return e.defaultPrevented
+      }
+      expect(press('a')).toBe(true)
+      clock.mockReturnValue(now + 2000)
+      expect([press('b'), press('c')]).toEqual([false, false])
+    } finally {
+      clock.mockRestore()
+    }
+    // The bar drawn later still takes the keyboard, with the letter that was held
+    await framed('/')
+    expect(queries).toEqual(['a'])
+  })
 })
 
 describe('the bar’s stylesheet', () => {

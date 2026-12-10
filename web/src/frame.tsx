@@ -32,12 +32,39 @@ export const TABS: readonly { to: Framed; name: string }[] = [
 /** Whether the search was asked for and has not been given the keyboard yet, and who hears that it was. */
 let searchAsked = false
 const searchHearers = new Set<() => void>()
+/** How long the letters typed after the search's keys are held for its field, at the most, where the field is not there to take them. */
+const HELD_FOR_MS = 1500
+/** The letters typed after the search was asked for and before its field had the keyboard, and until when more are held. */
+let typedEarly = ''
+let holdingUntil = 0
+/**
+ * Holds a letter typed while the search is on its way, as from an opened page whose grid is not
+ * drawn yet, so that it goes into the field once the field has the keyboard and nowhere else: not
+ * lost, and not taken by Pages for the start of a new page.
+ */
+function holdEarly(e: KeyboardEvent): void {
+  if (performance.now() > holdingUntil) {
+    stopHolding()
+    return
+  }
+  if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return
+  typedEarly += e.key
+  e.preventDefault()
+  e.stopImmediatePropagation()
+}
+function stopHolding(): void {
+  window.removeEventListener('keydown', holdEarly, true)
+}
 /**
  * Asks for the keyboard to be put in the bar's search, with what is in it chosen so that typing
- * replaces it: at once where the bar is drawn, or as soon as it is.
+ * replaces it: at once where the bar is drawn, or as soon as it is. What is typed meanwhile is
+ * held, and is what the search then holds.
  */
 export function askForSearch(): void {
   searchAsked = true
+  typedEarly = ''
+  holdingUntil = performance.now() + HELD_FOR_MS
+  window.addEventListener('keydown', holdEarly, true)
   for (const fn of searchHearers) fn()
 }
 
@@ -67,19 +94,37 @@ export function Frame({
   const [open, setOpen] = useState(false)
 
   // The search is given the keyboard when it is asked for, by its keys, from wherever on the site they were pressed
+  const told = useRef({ onQuery, here })
+  told.current = { onQuery, here }
   useEffect(() => {
     const give = () => {
       if (!searchAsked) return
       searchAsked = false
       setOpen(true)
+      /** Gives the field the keyboard, once: with the letters typed since the keys where there are any, and otherwise with what it holds chosen. */
       const take = () => {
-        field.current?.focus()
-        field.current?.select()
+        const f = field.current
+        if (!f) return false
+        f.focus()
+        if (document.activeElement !== f) return false
+        stopHolding()
+        if (typedEarly) {
+          told.current.onQuery(typedEarly)
+          typedEarly = ''
+          // What is searched is the pages, as when the letters are typed into the field
+          if (told.current.here !== '/') navigate('/')
+        } else f.select()
+        return true
       }
       // At once where the field is there to take it, so that what is typed next is not lost, and
-      // again once the field is drawn open, on a phone
-      take()
-      requestAnimationFrame(take)
+      // otherwise as soon as the field is drawn open, on a phone, for as long as letters are held
+      // for it. Chosen once only: chosen again, what was typed in between would be chosen too, and
+      // gone with the next letter
+      const until = performance.now() + HELD_FOR_MS
+      const again = () => {
+        if (!take() && performance.now() < until) requestAnimationFrame(again)
+      }
+      again()
     }
     searchHearers.add(give)
     give()

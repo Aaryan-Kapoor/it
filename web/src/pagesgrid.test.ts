@@ -533,6 +533,19 @@ describe('the keys', () => {
     await draw()
     expect(document.activeElement).toBe(card('Three days in Lisbon'))
   })
+
+  test('back from an opened page by the search’s keys, the keys stay in the search', async () => {
+    const { noteOpen } = await import('./grid')
+    const search = document.body.appendChild(document.createElement('input'))
+    try {
+      search.focus()
+      noteOpen({ slug: 'outage' })
+      await draw()
+      expect(document.activeElement).toBe(search)
+    } finally {
+      search.remove()
+    }
+  })
 })
 
 describe('pinning', () => {

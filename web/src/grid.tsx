@@ -125,6 +125,8 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
     const open = wasOpen
     wasOpen = null
     const card = shown.find((c) => isOpen(c, open))
+    // Not from a field that has them, as the search does when its keys were pressed on the page
+    if (document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')) return
     if (card) cardEl(grid.current, card.key)?.focus()
   }, [hasCards])
 
