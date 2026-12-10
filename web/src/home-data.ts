@@ -6,6 +6,7 @@
 // reads.
 import {
   ALIVE,
+  type AttentionCall,
   type StartFailure,
   type StartModel,
   type StartModelOffer,
@@ -21,16 +22,6 @@ import {
 import { appChoiceName, appName } from './appmark'
 
 // ---------- what the backend gives ----------
-
-/** A question an agent asked of the person for its workspace, with the answers it offers, where it has no place on a page. */
-export interface Ask {
-  id: string
-  question: string
-  detail: string | null
-  code: string | null
-  options: { value: string; label: string; primary?: boolean }[]
-  at: number
-}
 
 /** One workspace as `workspaces.list` gives it. */
 export interface WorkspaceRow {
@@ -51,12 +42,12 @@ export interface WorkspaceRow {
   createdAt: number
   updatedAt: number
   archivedAt: number | null
-  /** A question with its answers, where the backend gives one. */
-  ask?: Ask | null
+  /** The call its agent has open for the person, for the workspace or for the page it shows, where the backend gives one. */
+  call?: AttentionCall | null
   /** The mode it was started in, where the backend gives it. */
   mode?: string | null
-  /** What it waits on the person for, as the backend judges it: a question, its page, or words with no page. */
-  waitsOn?: 'ask' | 'page' | 'words' | null
+  /** What it waits on the person for, as the backend judges it: a call, its page, or words with no page. */
+  waitsOn?: 'call' | 'page' | 'words' | null
   /** The agent's last lines of work, oldest first. */
   doings?: { text: string; at: number }[]
   pinned?: boolean
@@ -170,16 +161,16 @@ export function standing(w: WorkspaceRow, now: number): { status: WorkspaceStatu
 export const atWork = (status: WorkspaceStatus): boolean => status === 'working' || status === 'starting' || status === 'waiting'
 
 /**
- * What a workspace waits on the person for, where it does: a question with its answers that has
- * no place on a page (`ask`), a choice its page carries (`page`), something its agent said and
+ * What a workspace waits on the person for, where it does: a call its agent made for them with
+ * `it attention` (`call`), a choice its page carries (`page`), something its agent said and
  * has had no answer to (`said`), or a start that failed (`failed`). One answer has one place: a
  * workspace whose page carries the choice is only pointed to.
  */
-export type Waiting = 'ask' | 'page' | 'said' | 'failed'
+export type Waiting = 'call' | 'page' | 'said' | 'failed'
 export function waitingOf(w: WorkspaceRow, status: WorkspaceStatus): Waiting | null {
   if (status === 'failed') return 'failed'
-  // A question is open until it is answered or withdrawn, whatever the agent does meanwhile
-  if (w.ask && w.ask.options.length > 0) return 'ask'
+  // A call is open until it is answered, taken back or stopped, whatever the agent does meanwhile
+  if (w.call) return 'call'
   if (w.waitsOn !== undefined) return w.waitsOn === 'page' && status === 'idle' ? 'page' : w.waitsOn === 'words' && status === 'idle' ? 'said' : null
   if (!w.asking || status !== 'idle') return null
   return w.face ? 'page' : 'said'
@@ -188,7 +179,7 @@ export function waitingOf(w: WorkspaceRow, status: WorkspaceStatus): Waiting | n
 /** Since when a workspace has waited on the person, for "waited 4 min" and to put the longest waiting first. */
 export function waitingSince(w: WorkspaceRow, waiting: Waiting): number {
   if (waiting === 'failed') return w.milestones?.ended?.at ?? w.facts?.ended?.at ?? w.updatedAt
-  if (waiting === 'ask') return w.ask?.at ?? w.updatedAt
+  if (waiting === 'call') return w.call?.at ?? w.updatedAt
   return w.said?.at ?? w.updatedAt
 }
 

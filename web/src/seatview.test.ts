@@ -1,15 +1,26 @@
 // The seat as the workspace's view draws it, in a stand-in browser: while it settles after a
 // change of where or how it is drawn, the site's shield covers it and nothing pressed or typed
-// there reaches its controls; what is being typed to the workspace is one draft, which outlives
+// there reaches its controls; a call its agent made is drawn in it, with the small page in a frame
+// of its own; what is being typed to the workspace is one draft, which outlives
 // every way the seat is drawn; and words that could not be sent never take the place of what was
 // typed since.
-import type { WorkspaceFacts } from '@it/protocol'
+import { SANDBOX, type WorkspaceFacts } from '@it/protocol'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+/** What the site asked of the backend for a call: the showings it asked for, by the call's id. */
+const shown: string[] = []
+/** The backend's stand-in, one for every drawing as the site's own is. */
+const client = {
+  mutation: async (_fn: unknown, args: { call?: string }) => {
+    if (args.call) shown.push(args.call)
+    return { mountId: 'a'.repeat(32), version: 1 }
+  },
+  action: async () => ({ ticket: 'a-ticket' }),
+}
 vi.mock('convex/react', () => ({
-  useConvex: () => ({}),
+  useConvex: () => client,
   useMutation: () => async () => ({}),
   useAction: () => async () => ({}),
   useQuery: () => undefined,
@@ -30,14 +41,7 @@ const FACTS: WorkspaceFacts = {
   stoppedAt: null,
   machine: { seenAt: NOW - 1000, off: false, revoked: false },
 }
-const ASK = {
-  id: 'ask1',
-  question: 'May I write the cleaned rows?',
-  detail: null,
-  code: null,
-  options: [{ value: 'write', label: 'Write it', primary: true }],
-  at: NOW,
-}
+const CALL = { id: 'call1', sentence: 'May I write the cleaned rows?', at: NOW, framed: true }
 const W = {
   key: 'wseatviewaaaaaaaaaaa',
   title: 'Q4 numbers',
@@ -55,8 +59,8 @@ const W = {
   doing: null,
   doings: [],
   asking: true,
-  waitsOn: 'ask' as const,
-  ask: ASK,
+  waitsOn: 'call' as const,
+  call: CALL,
   pinned: false,
   milestones: { asked: NOW, claimed: NOW, began: NOW, bound: NOW, heard: NOW, ended: null },
   face: { slug: 'q4', title: 'Q4 numbers', version: 1 },
@@ -76,7 +80,6 @@ const W = {
 
 let root: Root
 let host: HTMLElement
-const answered: string[] = []
 const stopped: number[] = []
 let send: (text: string, files: File[]) => Promise<boolean> = async () => true
 async function seat(over: Record<string, unknown> = {}) {
@@ -85,7 +88,7 @@ async function seat(over: Record<string, unknown> = {}) {
   const props = {
     w: W,
     tone: 'needs',
-    line: { kind: 'approve', text: ASK.question },
+    line: { kind: 'call', text: CALL.sentence },
     clock: null,
     working: false,
     allowed: allowedFor('owner'),
@@ -98,8 +101,8 @@ async function seat(over: Record<string, unknown> = {}) {
     stopAsked: false,
     onRetry: null,
     retrying: false,
-    onAnswer: (v: string) => void answered.push(v),
-    answering: false,
+    seenCall: null,
+    onPutAway: () => {},
     menu: {
       w: W,
       allowed: allowedFor('owner'),
@@ -140,7 +143,7 @@ async function type(text: string) {
 }
 
 beforeEach(async () => {
-  answered.length = 0
+  shown.length = 0
   stopped.length = 0
   send = async () => true
   const { changeDraft } = await import('./attach')
@@ -154,17 +157,17 @@ afterEach(() => {
 })
 
 describe('a seat that is settling', () => {
-  test('is covered by the site’s shield, and its answer is not sent by a press that comes meanwhile', async () => {
-    await seat({ settling: true })
+  test('is covered by the site’s shield, and its Stop is not pressed by a press that comes meanwhile', async () => {
+    await seat({ settling: true, working: true })
     expect(host.querySelector('.ws-shield')).not.toBeNull()
-    const write = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Write it')!
-    await act(async () => write.click())
-    expect(answered).toEqual([])
-    // Settled, the same press answers
-    await seat({ settling: false })
+    const stop = () => [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Stop Claude Code')!
+    await act(async () => stop().click())
+    expect(stopped).toEqual([])
+    // Settled, the same press stops
+    await seat({ settling: false, working: true })
     expect(host.querySelector('.ws-shield')).toBeNull()
-    await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Write it')!.click())
-    expect(answered).toEqual(['write'])
+    await act(async () => stop().click())
+    expect(stopped).toEqual([1])
   })
 
   test('swallows every key, and the keyboard stays where it was', async () => {
@@ -173,10 +176,10 @@ describe('a seat that is settling', () => {
       sent.push(t)
       return true
     }
-    await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, ask: null, waitsOn: null } })
+    await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
     await type('Use the June file')
     box().focus()
-    await seat({ open: true, settling: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, ask: null, waitsOn: null } })
+    await seat({ open: true, settling: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
     const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
     await act(async () => box().dispatchEvent(enter))
     expect(enter.defaultPrevented).toBe(true)
@@ -187,19 +190,19 @@ describe('a seat that is settling', () => {
 
 describe('what is being typed to a workspace', () => {
   test('outlives the seat being drawn otherwise: placed, floating and open alike', async () => {
-    await seat({ placement: { placed: true, style: {} }, line: { kind: 'idle', text: 'Done' }, w: { ...W, ask: null, waitsOn: null } })
+    await seat({ placement: { placed: true, style: {} }, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
     await type('Make C less loud')
     // Opened, as when Open is pressed
-    await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, ask: null, waitsOn: null } })
+    await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
     expect(box().value).toBe('Make C less loud')
     // And floating again, as when the page's place for it goes
-    await seat({ open: false, placement: { placed: false, style: {} }, line: { kind: 'idle', text: 'Done' }, w: { ...W, ask: null, waitsOn: null } })
-    await seat({ placement: { placed: true, style: {} }, line: { kind: 'idle', text: 'Done' }, w: { ...W, ask: null, waitsOn: null } })
+    await seat({ open: false, placement: { placed: false, style: {} }, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
+    await seat({ placement: { placed: true, style: {} }, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
     expect(box().value).toBe('Make C less loud')
     // And the box drawn afresh altogether, as by the change into the page
     act(() => root.unmount())
     root = createRoot(host)
-    await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, ask: null, waitsOn: null } })
+    await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
     expect(box().value).toBe('Make C less loud')
   })
 
@@ -209,7 +212,7 @@ describe('what is being typed to a workspace', () => {
       new Promise((_, no) => {
         refuse = no
       })
-    await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, ask: null, waitsOn: null } })
+    await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
     await type('first words')
     await act(async () => box().form!.requestSubmit())
     expect(box().value).toBe('')
@@ -240,25 +243,80 @@ describe('what is being typed to a workspace', () => {
   })
 })
 
-describe('an agent that asked a question and works on', () => {
+describe('an agent that called for the person and works on', () => {
   const stops = () => [...host.querySelectorAll('button')].filter((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''))
   test('is offered one Stop in each look of the seat, whatever its line says, and none once nothing runs', async () => {
-    // Small, floating: its question with its answers, and Stop
+    // Small, floating: its call, and Stop
     await seat({ working: true })
     expect(stops()).toHaveLength(1)
     await act(async () => stops()[0]!.click())
     expect(stopped).toEqual([1])
-    // Open: in the strip that says it waits for an answer
+    // Open: in the strip that says it needs the person
     await seat({ working: true, open: true })
-    expect(host.querySelector('.ws-p-state')!.textContent).toContain('Waiting for your answer')
+    expect(host.querySelector('.ws-p-state')!.textContent).toContain('Needs you')
     expect(stops()).toHaveLength(1)
-    // Placed where the page asked
-    await seat({ working: true, placement: { placed: true, style: {} } })
+    // Placed where the page asked, with a call that has no small page to make room for
+    await seat({ working: true, placement: { placed: true, style: {} }, w: { ...W, call: { ...CALL, framed: false } } })
+    expect(host.querySelector('.ws-seat--placed')).not.toBeNull()
     expect(stops()).toHaveLength(1)
-    // Its run over, the question still open: nothing to stop
+    // Its run over, the call still open: nothing to stop
     await seat({ working: false })
     expect(stops()).toHaveLength(0)
     await seat({ working: false, open: true })
     expect(stops()).toHaveLength(0)
+  })
+})
+
+describe('a call its agent made, in the seat', () => {
+  const frame = () => host.querySelector('.call iframe') as HTMLIFrameElement | null
+  const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
+
+  test('is drawn over the closed seat with its sentence and its small page in a sandboxed frame of its own, from the pages’ port, under the shield while the seat settles', async () => {
+    await seat({ settling: true })
+    await settle()
+    expect(host.querySelector('.ws-seat--cap .call .call-sentence')!.textContent).toBe(CALL.sentence)
+    expect(shown).toEqual(['call1'])
+    const f = frame()!
+    expect(f.getAttribute('src')).toBe(`http://${location.hostname}:${Number(location.port || 80) + 1}/open/a-ticket`)
+    expect(f.getAttribute('sandbox')).toBe(SANDBOX)
+    expect(f.getAttribute('sandbox')).not.toContain('allow-same-origin')
+    // The shield is over all of the seat, the call's frame with it
+    const section = host.querySelector('.ws-seat')!
+    expect(section.hasAttribute('data-settling')).toBe(true)
+    expect(section.querySelector('.ws-shield')).not.toBeNull()
+    expect(section.contains(f)).toBe(true)
+  })
+
+  test('takes the place the page asked for the seat, which has no room for it, and is in the open seat too', async () => {
+    await seat({ placement: { placed: true, style: {} } })
+    await settle()
+    expect(host.querySelector('.ws-seat--placed')).toBeNull()
+    expect(host.querySelector('.ws-seat--cap .call')).not.toBeNull()
+    await seat({ open: true })
+    await settle()
+    expect(host.querySelector('.ws-seat--open .ws-p-body .call .call-sentence')!.textContent).toBe(CALL.sentence)
+  })
+
+  test('that is its sentence alone has no frame and asks for no showing, and a screen is told to answer elsewhere', async () => {
+    const plain = { ...CALL, framed: false }
+    await seat({ open: true, w: { ...W, call: plain } })
+    await settle()
+    expect(host.querySelector('.call .call-sentence')!.textContent).toBe(CALL.sentence)
+    expect(frame()).toBeNull()
+    expect(shown).toEqual([])
+    const { allowedFor } = await import('./workspace-words')
+    await seat({ open: true, allowed: allowedFor('screen') })
+    await settle()
+    expect(frame()).toBeNull()
+    expect(shown).toEqual([])
+    expect(host.querySelector('.call-elsewhere')!.textContent).toBe('Answer on your phone or at your desk.')
+  })
+
+  test('one that ended when the view was opened is kept in sight until it is put away', async () => {
+    let put = 0
+    await seat({ open: true, w: { ...W, call: null, waitsOn: null }, seenCall: { ...CALL, framed: false }, onPutAway: () => void put++ })
+    expect(host.querySelector('.call-seen span')!.textContent).toBe(CALL.sentence)
+    await act(async () => (host.querySelector('.call-seen button') as HTMLButtonElement).click())
+    expect(put).toBe(1)
   })
 })

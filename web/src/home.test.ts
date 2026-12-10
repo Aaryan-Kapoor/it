@@ -65,7 +65,7 @@ const ws = (over: Record<string, unknown>) => ({
   doings: [],
   asking: false,
   waitsOn: null,
-  ask: null,
+  call: null,
   pinned: false,
   mode: null,
   face: null,
@@ -87,18 +87,8 @@ const TIDY = ws({
   title: 'Tidy the Downloads folder',
   harness: 'codex',
   asking: true,
-  waitsOn: 'ask',
-  ask: {
-    id: 'ask1',
-    question: 'May I move 312 files to the Trash?',
-    detail: 'They come to 4.1 GB.',
-    code: null,
-    options: [
-      { value: 'move', label: 'Move them', primary: true },
-      { value: 'keep', label: 'Not now' },
-    ],
-    at: NOW - 7 * MIN,
-  },
+  waitsOn: 'call',
+  call: { id: 'call1', sentence: 'May I move 312 files to the Trash?', at: NOW - 7 * MIN, framed: true },
 })
 const CHAIR = ws({
   key: 'wchairaaaaaaaaaaaaaa',
@@ -182,7 +172,7 @@ const signedOut: string[] = []
 const DISPLAY = { id: 'display-1', name: 'Chrome on Linux', named: false, push: false }
 async function shown(more: string[] = []) {
   const { learnTakes } = await import('./lib')
-  learnTakes([TAKES.workspaces, TAKES.asks, TAKES.screens, TAKES.showOn, ...more])
+  learnTakes([TAKES.workspaces, TAKES.pins, TAKES.screens, TAKES.showOn, ...more])
   const { Home } = await import('./home')
   const { Toasts } = await import('./notifications')
   host = document.body.appendChild(document.createElement('div'))
@@ -201,7 +191,7 @@ async function shown(more: string[] = []) {
 /** The frame at one of the views it leads to, with that view beside the sidebar. */
 async function framed(at: '/' | '/pages' | '/machines' | '/displays' | '/settings', display: typeof DISPLAY | null = DISPLAY, count?: number) {
   const { learnTakes } = await import('./lib')
-  learnTakes([TAKES.workspaces, TAKES.asks, TAKES.screens, TAKES.showOn])
+  learnTakes([TAKES.workspaces, TAKES.pins, TAKES.screens, TAKES.showOn])
   const { Frame } = await import('./home')
   const { Toasts } = await import('./notifications')
   const view = createElement('main', { className: 'list-view', id: 'the-view' }, `The view at ${at}`)
@@ -322,7 +312,9 @@ describe('the home', () => {
     // The machine is named only where it is not the one It runs on
     expect(row('Move invoices').querySelector('.hm-row-ctx')!.textContent).toBe('billing · tower')
     expect(row('A chair').querySelector('.hm-row-ctx')!.textContent).toBe('it')
-    expect(row('Tidy').getAttribute('data-tip')).toBe('Codex on studio, in it\nHas waited for you 7 minutes')
+    // A call is said in its agent's own sentence, where the pointer rests on its row
+    expect(row('Tidy').getAttribute('data-tip')).toBe('Codex on studio, in it\nMay I move 312 files to the Trash?\nHas waited for you 7 minutes')
+    expect(row('Landing').getAttribute('data-tip')).not.toContain('?')
     // Nothing is answered here: no answers, cards or pictures
     expect(host.querySelectorAll('.hm-list button:not(.hm-row-more):not(.hm-older)')).toHaveLength(0)
   })

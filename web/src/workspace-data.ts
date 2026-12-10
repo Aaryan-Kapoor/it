@@ -318,9 +318,6 @@ export function sayArchived(title: string, bringBack: () => Promise<unknown>): v
 /** What is said once a workspace is pinned or unpinned, from the home or its own menu. */
 export const pinnedSaid = (pinned: boolean): string => (pinned ? 'Pinned to the top of your workspaces.' : 'Unpinned.')
 
-/** What is said when an answer comes after its question was closed, wherever it was answered. */
-export const QUESTION_CLOSED = 'That question is no longer open.'
-
 /** What is said once an archived workspace is brought back, from the home or its own menu. */
 export const backSaid = (title: string): string => `“${title}” is back among your workspaces.`
 

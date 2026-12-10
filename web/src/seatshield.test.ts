@@ -2,7 +2,9 @@
 // site's own stylesheets, laid where the geometry puts it, over a stand-in for the page with a
 // field of its own right under the seat's box. While the seat settles, a press on its box lands
 // nowhere, neither in the box nor in the page; once it has settled, the press lands in the box.
-// And a seat placed in the least room a page may give it draws its box within that room.
+// And a seat placed in the least room a page may give it draws its box within that room. The same
+// holds for the small page of a call drawn in the seat: a press on its frame lands nowhere while
+// the seat settles.
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,10 +13,13 @@ import { type Browser, chromium } from 'playwright'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
+import { CALL_STILL_MS } from './call'
 import { seatStyle } from './seat'
 
+// A showing of the small page of a call, where the seat draws one: its ticket's address is put in the frame
+const client = { mutation: async () => ({ mountId: 'a'.repeat(32), version: 1 }), action: async () => ({ ticket: 'a-ticket' }) }
 vi.mock('convex/react', () => ({
-  useConvex: () => ({}),
+  useConvex: () => client,
   useMutation: () => async () => ({}),
   useAction: () => async () => ({}),
   useQuery: () => undefined,
@@ -35,14 +40,6 @@ const FACTS: WorkspaceFacts = {
   stoppedAt: null,
   machine: { seenAt: NOW - 1000, off: false, revoked: false },
 }
-const ASK = {
-  id: 'ask1',
-  question: 'May I write the cleaned rows?',
-  detail: null,
-  code: null,
-  options: [{ value: 'write', label: 'Write it', primary: true }],
-  at: NOW,
-}
 const W = {
   key: 'wseatviewaaaaaaaaaaa',
   title: 'Q4 numbers',
@@ -60,8 +57,8 @@ const W = {
   doing: null,
   doings: [],
   asking: true,
-  waitsOn: 'ask' as const,
-  ask: ASK,
+  waitsOn: null,
+  call: null,
   pinned: false,
   milestones: { asked: NOW, claimed: NOW, began: NOW, bound: NOW, heard: NOW, ended: null },
   face: { slug: 'q4', title: 'Q4 numbers', version: 1 },
@@ -92,19 +89,19 @@ if (!chromiumHere) console.log('  skip  the seat’s shield in Chromium: Playwri
 // The site's own stylesheets, as it loads them, read from beside this file
 const css = ['styles.css', 'home.css', 'workspace.css'].map((f) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), f), 'utf8')).join('\n')
 
-/** The placed seat's own markup, as the view draws it, settling or not. */
-async function markup(settling: boolean): Promise<string> {
+/** The placed seat's own markup, as the view draws it, settling or not: or, with a call its agent made, the floating seat's with the call in it. */
+async function markup(settling: boolean, call: { id: string; sentence: string; at: number; framed: boolean } | null = null): Promise<string> {
   const { Seat } = await import('./workspace-seat')
   const { allowedFor } = await import('./workspace-words')
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const w = { ...W, ask: null, waitsOn: null }
+  const w = { ...W, call, waitsOn: call ? ('call' as const) : null }
   await act(async () =>
     root.render(
       createElement(Seat, {
         w,
-        tone: 'idle',
-        line: { kind: 'idle', text: 'Done' },
+        tone: call ? 'needs' : 'idle',
+        line: call ? { kind: 'call', text: call.sentence } : { kind: 'idle', text: 'Done' },
         clock: null,
         working: false,
         allowed: allowedFor('owner'),
@@ -117,8 +114,8 @@ async function markup(settling: boolean): Promise<string> {
         stopAsked: false,
         onRetry: null,
         retrying: false,
-        onAnswer: () => {},
-        answering: false,
+        seenCall: null,
+        onPutAway: () => {},
         menu: {
           w,
           allowed: allowedFor('owner'),
@@ -148,6 +145,9 @@ async function markup(settling: boolean): Promise<string> {
       } as never),
     ),
   )
+  // The showing of a call's small page is asked for once the seat is drawn, and its frame comes with the answer. A call
+  // that has only just come takes no press by itself, so it is drawn here as one that has been there a moment
+  if (call) await act(async () => void (await new Promise((r) => setTimeout(r, CALL_STILL_MS + 100))))
   const html = host.innerHTML
   act(() => root.unmount())
   host.remove()
@@ -196,6 +196,40 @@ describe.skipIf(!chromiumHere)('the seat over a page, in Chromium', () => {
       await page.mouse.click(box!.x + box!.width / 2, box!.y + box!.height / 2)
       await page.keyboard.type('mine')
       expect(await page.inputValue('.ws-seat textarea')).toBe('mine')
+      expect(await page.inputValue('#page')).toBe('')
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('while it settles, a press on the small page of a call drawn in it lands nowhere; settled, it lands in the small page', async () => {
+    const CALL = { id: 'call1', sentence: 'May I write the cleaned rows?', at: NOW, framed: true }
+    // The small page as a browser shows it: a document of its own in the call's frame, with one button that fills it
+    const small = `<button style='position:fixed;inset:0;width:100%;height:100%' data-to='Pressed' onclick='this.textContent=this.dataset.to'>Press</button>`
+    const drawn = async (settling: boolean) => {
+      const seat = (await markup(settling, CALL)).replace(/src="[^"]*\/open\/a-ticket"/, `srcdoc="${small}"`)
+      expect(seat).toContain('srcdoc=')
+      return `<!doctype html><html><head><style>${css}</style></head><body style="margin:0">
+<main class="ws" style="position:relative;width:1000px;height:700px;overflow:hidden">
+  <input id="page" style="position:absolute;left:0;top:0;width:1000px;height:700px;font-size:30px">
+  ${seat}
+</main></body></html>`
+    }
+    const page = await browser.newPage({ viewport: { width: 1000, height: 700 } })
+    const press = async () => {
+      const at = await page.locator('.ws-seat .call iframe').boundingBox()
+      expect(at).not.toBeNull()
+      expect(at!.height).toBeGreaterThan(10)
+      await page.mouse.click(at!.x + at!.width / 2, at!.y + at!.height / 2)
+      await page.keyboard.type('mine')
+      return page.frameLocator('.ws-seat .call iframe').locator('button').textContent()
+    }
+    try {
+      await page.setContent(await drawn(true))
+      expect(await press()).toBe('Press')
+      expect(await page.inputValue('#page')).toBe('')
+      await page.setContent(await drawn(false))
+      expect(await press()).toBe('Pressed')
       expect(await page.inputValue('#page')).toBe('')
     } finally {
       await page.close()

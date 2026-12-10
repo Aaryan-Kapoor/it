@@ -5,11 +5,11 @@
 
 import {
   ALIVE,
+  type AttentionCall,
   type MessageFate,
   type StartFailure,
   startModeOf,
   startModes,
-  type WorkspaceAsk,
   type WorkspaceFacts,
   type WorkspaceStatus,
   type WorkspaceWaitsOn,
@@ -17,8 +17,8 @@ import {
 } from '@it/protocol'
 import { appName } from './appmark'
 
-/** A question the agent asked that has no place on its page, with its answers. */
-export type Ask = WorkspaceAsk
+/** A call the agent made for the person with `it attention`, for the workspace or for the page it shows. */
+export type Call = AttentionCall
 
 /** When each step of a start first happened, and how its run ended, with the app's exit code. */
 export interface Milestones {
@@ -50,7 +50,7 @@ export interface Workspace {
   doings: { text: string; at: number }[]
   asking: boolean
   waitsOn: WorkspaceWaitsOn | null
-  ask: Ask | null
+  call: Call | null
   pinned: boolean
   milestones: Milestones
   face: { slug: string; title: string; version: number } | null
@@ -67,7 +67,7 @@ export interface Workspace {
     actionId: string | null
     fate: MessageFate | null
     handedAt: number | null
-    answers: { ask: string; question: string; value: string } | null
+    answers: { call: string; sentence: string } | null
     /** The files that went with it, where any did and the backend says so. */
     files?: { name: string; type: string; size: number }[] | null
   }[]
@@ -166,7 +166,7 @@ export function toneOf(status: WorkspaceStatus, waitsForYou: boolean): Tone {
  */
 export const stoppable = (status: WorkspaceStatus): boolean => status === 'working' || status === 'starting' || status === 'waiting'
 
-/** Whether the agent waits for the person: on a question it asked, on its page, or on its words. Never while it works. */
+/** Whether the agent waits for the person: on a call it made, on its page, or on its words. */
 export const waitsForYou = (w: Pick<Workspace, 'waitsOn'>, _status?: WorkspaceStatus): boolean => w.waitsOn !== null
 
 /** One of the steps It knows of a start, as the conversation lists them before the agent has said anything. */
@@ -532,7 +532,7 @@ export interface Said {
   delivery?: Delivery
   /** The first of the person's messages, which began the workspace. */
   first?: boolean
-  /** The question it answers, where it is the person's answer to one. */
+  /** The call it answers, in its agent's sentence, where it is what the small page of a call sent. */
   answered?: string
   /** The files that went with it. */
   files?: { name: string; type: string; size: number }[]
@@ -564,8 +564,9 @@ export function conversationOf(
     return {
       id: m.id,
       who: m.who,
-      text: m.text,
-      ...(m.answers ? { answered: m.answers.question } : {}),
+      // What the small page of a call sent is said with the call it answered: its text is the action's name
+      text: m.answers ? `Answered “${m.answers.sentence}”: ${m.text}` : m.text,
+      ...(m.answers ? { answered: m.answers.sentence } : {}),
       ...(m.files?.length ? { files: m.files } : {}),
       at: m.at,
       ...(delivery ? { delivery } : {}),
@@ -606,7 +607,7 @@ export function foldedSteps(lines: { text: string; at: number }[]): string {
 }
 
 /** What the collapsed seat shows: which of its looks, and its line. */
-export type SeatKind = 'working' | 'needs' | 'approve' | 'failed' | 'idle' | 'stopped'
+export type SeatKind = 'working' | 'needs' | 'call' | 'failed' | 'idle' | 'stopped'
 export interface SeatLine {
   kind: SeatKind
   /** The main words, said first and in full weight. */
@@ -616,14 +617,14 @@ export interface SeatLine {
 }
 
 /**
- * The collapsed seat's look and line. A question with no place on the page comes first, with its
- * answers; then a failure; then the agent at work, with its line; then a turn that ended waiting
+ * The collapsed seat's look and line. A call its agent made comes first, in its sentence; then a
+ * failure; then the agent at work, with its line; then a turn that ended waiting
  * for the person on the page, which says so in the agent's own words and repeats no button of the
  * page's; then the agent's last words.
  */
 export function seatLine(w: Workspace, status: WorkspaceStatus, now: number): SeatLine {
   const app = appName(w.harness)
-  if (w.ask) return { kind: 'approve', text: w.ask.question }
+  if (w.call) return { kind: 'call', text: w.call.sentence }
   if (status === 'failed') return { kind: 'failed', text: `${app} stopped`, after: failureOf(w).short }
   if (status === 'working' || status === 'starting' || status === 'waiting') {
     if (w.doing) return { kind: 'working', text: w.doing.text }
@@ -670,7 +671,7 @@ export type MenuItem = 'all' | 'show' | 'fullscreen' | 'link' | 'terminal' | 'lo
 export function menuFor(
   w: Pick<Workspace, 'face' | 'harness' | 'via' | 'status'> & { archivedAt?: number | null },
   allowed: Allowed,
-  /** What this browser and the backend can do: `pin` only where the backend pins (`TAKES.asks`). */
+  /** What this browser and the backend can do: `pin` only where the backend pins (`TAKES.pins`). */
   can: { fullscreen: boolean; lock: boolean; screens: number; pin?: boolean },
   /** What is in view beside the menu already, which it then does not repeat: Go to, and a name that renames when pressed. */
   inView: { goTo?: boolean; title?: boolean } = {},

@@ -63,7 +63,7 @@ function ws(over: Partial<Workspace> = {}): Workspace {
     doings: [],
     asking: false,
     waitsOn: null,
-    ask: null,
+    call: null,
     pinned: false,
     milestones: { asked: NOW - 62_000, claimed: NOW - 61_800, began: NOW - 60_600, bound: NOW - 61_700, heard: null, ended: null },
     face: null,
@@ -94,8 +94,8 @@ describe('what a workspace says of its state', () => {
     expect(stateWord('idle', false)).toBe('has finished its turn')
   })
 
-  test('it waits for the person on a question, on its page or on its words, and says so first', () => {
-    expect(waitsForYou(ws({ waitsOn: 'ask' }))).toBe(true)
+  test('it waits for the person on a call, on its page or on its words, and says so first', () => {
+    expect(waitsForYou(ws({ waitsOn: 'call' }))).toBe(true)
     expect(waitsForYou(ws({ waitsOn: 'page' }))).toBe(true)
     expect(waitsForYou(ws({ waitsOn: null }))).toBe(false)
     expect(stateWord('working', true)).toBe('is waiting for you')
@@ -238,9 +238,9 @@ describe('where what the person typed has got to', () => {
 })
 
 describe('the seat', () => {
-  test('a question with no place on the page comes first, then a failure, then the agent at work, then waiting on the page', () => {
-    const ask = { id: 'q', question: 'May I write it?', detail: null, code: null, options: [{ value: 'y', label: 'Write it' }], at: NOW }
-    expect(seatLine(ws({ ask, waitsOn: 'ask' }), 'working', NOW)).toEqual({ kind: 'approve', text: 'May I write it?' })
+  test('a call its agent made comes first, then a failure, then the agent at work, then waiting on the page', () => {
+    const call = { id: 'q', sentence: 'May I write it?', at: NOW, framed: true }
+    expect(seatLine(ws({ call, waitsOn: 'call' }), 'working', NOW)).toEqual({ kind: 'call', text: 'May I write it?' })
     expect(seatLine(ws({ failure: 'exited' }), 'failed', NOW).kind).toBe('failed')
     expect(seatLine(ws({ doing: { text: 'Matching rows', at: NOW } }), 'working', NOW)).toEqual({ kind: 'working', text: 'Matching rows' })
     const face = { slug: 'looks', title: 'Three looks', version: 1 }

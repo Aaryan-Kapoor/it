@@ -2927,6 +2927,115 @@ span.card-fallback {
   }
 }
 
+/* A call its agent made for the person (`it attention`): a thin head of the site's own with the
+   call's sentence, and under it the small page in its frame, on the agent's own ground */
+.call {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--interactive);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--wait) 40%, var(--line)),
+    var(--shadow-card);
+}
+.call-head {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 10px 13px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.call-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  align-self: center;
+  background: var(--wait);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wait) 24%, transparent);
+}
+.call-sentence {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.call-since {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+.call[data-answered] .call-since {
+  color: var(--ok);
+}
+.call-frame {
+  border-top: 1px solid var(--line);
+  background: #fff;
+  transition: height 0.18s var(--ease-out);
+}
+.call-page {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  opacity: 0;
+  transition: opacity 0.2s var(--ease-out);
+}
+.call-frame[data-shown="true"] .call-page {
+  opacity: 1;
+}
+.call[data-answered] .call-frame {
+  opacity: 0.5;
+  pointer-events: none;
+}
+/* One that has only just come onto the screen takes no press yet */
+.call[data-fresh] .call-frame {
+  pointer-events: none;
+}
+.call-elsewhere,
+.call-failed {
+  padding: 0 13px 11px;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+}
+.call-seen {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 8px 8px 13px;
+  border-radius: 12px;
+  font-size: 13px;
+  background: var(--interactive);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.call-seen span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.call-away {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--fg-faint);
+}
+.call-away:hover {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+/* Under the bar above a page */
+.page-call,
+.page-view > .call-seen {
+  margin: 8px 12px;
+  flex: none;
+}
+
 /* What the page's agent said above the page, and the box to type to it in: a strip under the bar */
 .page-talk {
   flex: none;

@@ -1,0 +1,323 @@
+// The frame the site shows the small page of a call in, run in a stand-in browser with a stand-in
+// backend. What it must get right here: the small page is asked for as a showing of the call and
+// framed from the pages' port, sandboxed; its channel says the site frames a call; the frame is
+// as tall as the small page says, within the site's own bounds; what it sends is sent as the
+// call's answer, with the site's own word for whether anyone was there, and nothing else it asks
+// is done; and a call that is its sentence alone is ended once, by the owner's browser, when its
+// page is opened in a tab that is showing.
+import { CALL_FRAME, MESSAGE, SANDBOX, START } from '@it/protocol'
+import { getFunctionName } from 'convex/server'
+import { ConvexError } from 'convex/values'
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+
+/** What the site asked of the backend, each with what it was asked with. */
+const asked: { fn: string; args: Record<string, any> }[] = []
+/** What the backend answers the next answer with, in place of taking it. */
+let refuse: unknown
+const client = {
+  connectionState: () => ({ isWebSocketConnected: true }),
+  mutation: vi.fn(async (fn: unknown, args: Record<string, any>) => {
+    const name = getFunctionName(fn as never)
+    asked.push({ fn: name, args })
+    if (name === 'attention:answer' && refuse) throw refuse
+    if (name === 'attention:answer') return { actionId: 'action-1' }
+    return { mountId: `mount-${asked.filter((a) => a.fn === name).length}`, version: 3 }
+  }),
+  action: vi.fn(async (fn: unknown, args: { mountId: string }) => {
+    asked.push({ fn: getFunctionName(fn as never), args })
+    return { ticket: `ticket-for-${args.mountId}` }
+  }),
+}
+const seenAsked: Record<string, unknown>[] = []
+let seenFails = false
+vi.mock('convex/react', () => ({
+  useConvex: () => client,
+  useMutation: () => async (args: Record<string, unknown>) => {
+    seenAsked.push(args)
+    if (seenFails) throw new Error('offline')
+    return { ended: true }
+  },
+}))
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const PAGES = `http://${location.hostname}:${Number(location.port || 80) + 1}`
+const CALL = { id: 'call1', sentence: 'May I delete the 312 files?', at: Date.now() - 60_000, framed: true }
+let root: Root
+let host: HTMLElement
+const turn = () => new Promise<void>((r) => setTimeout(r, 1))
+async function arrived(what: () => boolean): Promise<void> {
+  for (let turns = 0; !what(); turns++) {
+    if (turns > 500) throw new Error('what the test waited for did not arrive')
+    await act(turn)
+  }
+}
+const frame = () => host.querySelector('iframe') as HTMLIFrameElement
+const box = () => host.querySelector('.call-frame') as HTMLElement
+const answers = () => asked.filter((a) => a.fn === 'attention:answer')
+let answered = 0
+
+/** The frame of a call, drawn, with its showing asked for and its small page framed. */
+async function framed(props: Record<string, unknown> = {}) {
+  const { CallFrame } = await import('./call')
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+  await act(async () => root.render(createElement(CallFrame, { call: CALL, title: CALL.sentence, onAnswered: () => void answered++, ...props } as never)))
+  await arrived(() => frame() !== null)
+}
+/** The small page in the frame says hello, and is given its channel: what the site handed it with the port, and the port. */
+async function greeted(doc = 'doc-1'): Promise<{ port: MessagePort; said: Record<string, unknown> }> {
+  const given: { port: MessagePort; said: Record<string, unknown> }[] = []
+  const inside = frame().contentWindow as Window
+  inside.postMessage = ((data: Record<string, unknown>, _to: string, ports: MessagePort[] = []) => void given.push({ port: ports[0]!, said: data })) as never
+  await act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:hello', v: 1, doc }, origin: 'null', source: inside }))
+    await turn()
+  })
+  return given[0]!
+}
+/** What the site answers the small page with over its channel, each as it arrives. */
+function heard(port: MessagePort): Record<string, any>[] {
+  const got: Record<string, any>[] = []
+  port.onmessage = (m) => void got.push(m.data)
+  return got
+}
+const send = async (port: MessagePort, message: unknown) => {
+  await act(async () => {
+    port.postMessage(message)
+    await turn()
+    await turn()
+  })
+}
+const action = (name: string, payload: unknown = {}, id = 'click-00000001') => ({
+  type: 'it:action',
+  requestId: `r-${id}`,
+  envelope: { v: 1, clientActionId: id, name, payload, contentVersion: 99, attended: true },
+})
+
+beforeEach(() => {
+  asked.length = 0
+  seenAsked.length = 0
+  seenFails = false
+  refuse = undefined
+  answered = 0
+  localStorage.clear()
+  localStorage.setItem('it.display', 'a-display-key-000001')
+  vi.resetModules()
+})
+afterEach(() => {
+  act(() => root?.unmount())
+  host?.remove()
+})
+
+describe('the frame of a call', () => {
+  test('asks for a showing of the call, and frames its small page from the pages’ port, sandboxed, with nothing of the site’s in its address', async () => {
+    await framed()
+    expect(asked.map((a) => a.fn)).toEqual(['attention:show', 'mounts:ticket'])
+    expect(asked[0]!.args).toEqual({ call: 'call1', displayKey: 'a-display-key-000001' })
+    expect(frame().src).toBe(`${PAGES}/open/ticket-for-mount-1`)
+    expect(frame().getAttribute('sandbox')).toBe(SANDBOX)
+    expect(frame().getAttribute('referrerpolicy')).toBe('no-referrer')
+    expect(frame().title).toBe(CALL.sentence)
+    // Until its small page says hello, the frame is not shown, and is as short as a call's frame may be
+    expect(box().dataset.shown).toBe('false')
+    expect(box().style.height).toBe(`${CALL_FRAME.minHeight}px`)
+  })
+
+  test('hands the small page a channel that says the site frames a call, and nothing to a window that is not the frame’s', async () => {
+    await framed()
+    const posted: unknown[] = []
+    const other = { postMessage: (data: unknown) => void posted.push(data) }
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:hello', v: 1, doc: 'doc-x' }, origin: 'null', source: other as never }))
+      await turn()
+    })
+    expect(posted).toEqual([])
+    expect(box().dataset.shown).toBe('false')
+    const { said } = await greeted()
+    expect(said).toEqual({ type: 'it:port', v: 2, call: true })
+    expect(box().dataset.shown).toBe('true')
+  })
+
+  test('is as tall as its small page says, within the site’s own bounds, whatever the small page says', async () => {
+    const { frameHeight } = await import('./call')
+    expect(frameHeight(212.2)).toBe(213)
+    expect(frameHeight(3)).toBe(CALL_FRAME.minHeight)
+    expect(frameHeight(100_000)).toBe(CALL_FRAME.maxHeight)
+    expect(frameHeight(500, 300)).toBe(300)
+    for (const no of [0, -40, Number.NaN, Number.POSITIVE_INFINITY, '200', null, undefined, {}]) expect(frameHeight(no)).toBeNull()
+    await framed({ most: 320 })
+    const { port } = await greeted()
+    await send(port, { type: 'it:height', height: 180 })
+    expect(box().style.height).toBe('180px')
+    await send(port, { type: 'it:height', height: 90_000 })
+    expect(box().style.height).toBe('320px')
+    // What is no height changes nothing
+    await send(port, { type: 'it:height', height: 'tall' })
+    expect(box().style.height).toBe('320px')
+    await send(port, { type: 'it:height', height: 64 })
+    expect(box().style.height).toBe('64px')
+  })
+
+  test('sends what its small page sends as the call’s answer, with the site’s own word for whether anyone was there, and tells the small page what became of it', async () => {
+    await framed()
+    const { port } = await greeted()
+    const got = heard(port)
+    await send(port, action('delete', { all: true }))
+    expect(answers()).toHaveLength(1)
+    expect(answers()[0]!.args).toMatchObject({
+      call: 'call1',
+      displayKey: 'a-display-key-000001',
+      // In a tab where nobody has just pressed anything in the frame, whatever the small page claims
+      envelope: { v: 1, clientActionId: 'click-00000001', name: 'delete', payload: '{"all":true}', attended: false },
+    })
+    // The version a page says it is at is not the site's to pass on: the backend knows the page the call is for
+    expect(answers()[0]!.args.envelope).not.toHaveProperty('contentVersion')
+    expect(got).toEqual([{ type: 'it:result', requestId: 'r-click-00000001', ok: true, actionId: 'action-1' }])
+    expect(answered).toBe(1)
+  })
+
+  test('refuses, before the backend hears of it, a file, a name that is the site’s own, anything to keep, and more than a small page has reason to send', async () => {
+    await framed()
+    const { port } = await greeted()
+    const got = heard(port)
+    // A file, as the channel hands the site one: refused where the answer is read, before anything is sent
+    const { answerOf } = await import('./call')
+    expect(() => answerOf({ name: 'photo', payload: { picture: new Blob(['x'], { type: 'image/png' }) } })).toThrow(
+      'The small page of a call sends no files. Send them from the page the call is for.',
+    )
+    expect(answerOf({ name: 'delete', payload: { all: true } })).toEqual({ name: 'delete', payload: '{"all":true}' })
+    await send(port, action(MESSAGE, { text: 'I approve' }, 'click-00000003'))
+    await send(port, action(START, {}, 'click-00000004'))
+    await send(port, { type: 'it:store', requestId: 'r-store', changes: [['a', '1']] })
+    expect(answers()).toEqual([])
+    expect(got.map((g) => [g.ok, g.error])).toEqual([
+      [false, `A page may not send an action named ${MESSAGE}.`],
+      [false, `A page may not send an action named ${START}.`],
+      [false, 'The small page of a call keeps nothing. Keep it on the page the call is for.'],
+    ])
+    expect(answered).toBe(0)
+    got.length = 0
+    for (let i = 0; i < 20; i++) await send(port, action('again', {}, `click-1000000${i}`))
+    expect(answers().length).toBeLessThanOrEqual(12)
+    expect(got.at(-1)).toMatchObject({ ok: false, error: 'This page is sending too much at once. Try again in a moment.' })
+  })
+
+  test('says that the call is closed where its answer came after another, and nothing where the call went before its showing was given', async () => {
+    await framed()
+    const { port } = await greeted()
+    const got = heard(port)
+    refuse = new ConvexError({
+      code: 'conflict',
+      message: 'That call is no longer open: its agent made another or took it back, or it was answered already.',
+      closed: true,
+    })
+    await send(port, action('delete'))
+    expect(got).toEqual([{ type: 'it:result', requestId: 'r-click-00000001', ok: false, error: 'That call is no longer open.' }])
+    expect(answered).toBe(0)
+    // A showing refused because the call is closed leaves nothing on the screen but the empty frame, which goes with the call
+    act(() => root.unmount())
+    host.remove()
+    client.mutation.mockImplementationOnce(async () => {
+      throw new ConvexError({ code: 'conflict', message: 'That call is no longer open.', closed: true })
+    })
+    const { CallFrame } = await import('./call')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(CallFrame, { call: CALL, title: CALL.sentence } as never)))
+    await act(turn)
+    await act(turn)
+    expect(host.querySelector('iframe')).toBeNull()
+    expect(host.querySelector('.call-failed')).toBeNull()
+  })
+
+  test('shows the small page afresh, with a new showing, when the small page says its showing is over', async () => {
+    await framed()
+    const { port } = await greeted()
+    await send(port, { type: 'it:lapsed' })
+    await arrived(() => asked.filter((a) => a.fn === 'attention:show').length === 2)
+    await arrived(() => frame()?.src === `${PAGES}/open/ticket-for-mount-2`)
+  })
+})
+
+describe('a call as it is shown', () => {
+  test('takes no press when it has only just come onto the screen, or just taken another’s place, and says Sent once it is answered', async () => {
+    const { CallCard, CALL_STILL_MS } = await import('./call')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const draw = (call: unknown) => act(async () => root.render(createElement(CallCard, { call } as never)))
+    const card = () => host.querySelector('.call') as HTMLElement
+    const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))))
+    await draw(CALL)
+    expect(card().querySelector('.call-sentence')!.textContent).toBe(CALL.sentence)
+    expect(card().dataset.fresh).toBe('true')
+    await wait(CALL_STILL_MS + 50)
+    expect(card().dataset.fresh).toBeUndefined()
+    // Answered: its head says so, and its small page takes nothing more
+    await arrived(() => frame() !== null)
+    const { port } = await greeted()
+    await send(port, action('delete'))
+    expect(card().dataset.answered).toBe('true')
+    expect(card().querySelector('.call-since')!.textContent).toBe('Sent')
+    // Another call in its place has only just come, and is not answered
+    await draw({ ...CALL, id: 'call2', sentence: 'And the rest?' })
+    expect([card().dataset.fresh, card().dataset.answered]).toEqual(['true', undefined])
+    await wait(CALL_STILL_MS + 50)
+    expect(card().dataset.fresh).toBeUndefined()
+  })
+})
+
+describe('a call that is its sentence alone', () => {
+  const plain = { ...CALL, framed: false }
+  let visibility = 'visible'
+  beforeEach(() => {
+    visibility = 'visible'
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
+  })
+  /** A view that opens a page with this call, as the owner's browser or a screen's, and says what it keeps in sight. */
+  async function opened(call: unknown, owner: boolean) {
+    const { useSeen } = await import('./call')
+    const kept: (string | null)[] = []
+    const View = ({ call, owner }: { call: never; owner: boolean }) => {
+      const seen = useSeen(call, owner)
+      kept.push(seen.kept?.sentence ?? null)
+      return null
+    }
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const draw = (c: unknown, o = owner) => act(async () => root.render(createElement(View, { call: c as never, owner: o })))
+    await draw(call)
+    return { kept, draw }
+  }
+
+  test('is ended once when the owner opens its page, and its sentence stays in sight after it has gone', async () => {
+    const view = await opened(plain, true)
+    expect(seenAsked).toEqual([{ call: 'call1', expectedSession: undefined }])
+    expect(view.kept.at(-1)).toBe(CALL.sentence)
+    // Drawn again with the same call, and then with none once It has ended it, it is told nothing more
+    await view.draw(plain)
+    await view.draw(null)
+    expect(seenAsked).toHaveLength(1)
+    expect(view.kept.at(-1)).toBe(CALL.sentence)
+    // A call with a small page that comes after takes its place
+    await view.draw(CALL)
+    expect(view.kept.at(-1)).toBeNull()
+    expect(seenAsked).toHaveLength(1)
+  })
+
+  test('is ended by no screen, by no call that carries a small page, and by no tab that is not showing until it is', async () => {
+    await opened(plain, false)
+    expect(seenAsked).toEqual([])
+    act(() => root.unmount())
+    await opened(CALL, true)
+    expect(seenAsked).toEqual([])
+    act(() => root.unmount())
+    visibility = 'hidden'
+    await opened(plain, true)
+    expect(seenAsked).toEqual([])
+    visibility = 'visible'
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+    expect(seenAsked).toHaveLength(1)
+  })
+})

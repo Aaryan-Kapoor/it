@@ -479,71 +479,17 @@
   margin-top: -4px;
 }
 
-/* A question that has no place on a page */
-.ws-q {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px 18px;
-  border-radius: 16px;
-  background: var(--interactive);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--wait) 40%, var(--line)),
-    var(--shadow-card);
+/* Where it is shown before the workspace has a page, among the agent's words */
+.call.ws-q {
   animation: rise-in 0.45s var(--ease-out) both;
 }
-.ws-q-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--wait);
-}
-.ws-q p {
-  font-size: 16.5px;
-  font-weight: 550;
-  line-height: 1.4;
-  letter-spacing: -0.012em;
-}
-.ws-q-detail {
-  font-family: var(--mono);
-  font-size: 12px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--fg);
-  overflow-wrap: anywhere;
-}
-.ws-q-a {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.ws-q-a button,
-.ws-ans button {
-  height: 36px;
-  padding: 0 16px;
-  border-radius: 10px;
-  font-size: 13.5px;
-  font-weight: 550;
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-  transition: background 0.14s var(--ease-swift);
-}
-.ws-q-a button:hover {
-  background: var(--panel-2);
-}
-.ws-q-a button[data-primary] {
-  background: var(--fg);
-  color: var(--bg);
-  box-shadow: none;
-}
-.ws-q-a button:disabled,
-.ws-ans button:disabled {
-  opacity: 0.5;
-}
-.ws-q-elsewhere {
-  font-size: 12.5px;
-  color: var(--fg-muted);
+/* Over the collapsed seat, which it is as wide as */
+.ws-cap-call {
+  width: min(440px, calc(100vw - 32px));
+  background: var(--overlay);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--wait) 40%, var(--line)),
+    var(--shadow-lift);
 }
 
 /* A start that failed */
@@ -911,22 +857,6 @@
 .ws-stopx:hover {
   color: var(--danger);
 }
-.ws-ans {
-  display: flex;
-  gap: 5px;
-  padding: 0 4px;
-  flex: none;
-}
-.ws-ans button {
-  height: 34px;
-  min-width: 38px;
-  padding: 0 12px;
-  font-weight: 600;
-  font-size: 13px;
-}
-.ws-ans button:hover {
-  background: var(--interactive);
-}
 .ws-retry {
   height: 34px;
   padding: 0 12px;
@@ -958,7 +888,7 @@
   animation: page-progress 1.5s ease-in-out infinite;
 }
 .ws-seat--cap.is-needs .ws-cap,
-.ws-seat--cap.is-approve .ws-cap {
+.ws-seat--cap.is-call .ws-cap {
   box-shadow:
     var(--shadow-pop),
     var(--shadow-lift),
@@ -967,7 +897,7 @@
   animation: badge-pop 0.36s var(--ease-out) both;
 }
 .ws-seat--cap.is-needs .ws-cap-main,
-.ws-seat--cap.is-approve .ws-cap-main {
+.ws-seat--cap.is-call .ws-cap-main {
   font-weight: 600;
 }
 .ws-seat--cap.is-failed .ws-cap {
@@ -1203,29 +1133,8 @@
   color: var(--fg-faint);
   flex: none;
 }
-.ws-m-ask {
-  padding: 12px 13px;
-  border-radius: 13px;
-  background: var(--interactive);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wait) 45%, var(--line));
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.ws-m-ask .ws-q-head {
-  font-size: 11.5px;
-}
-.ws-m-ask p {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-.ws-m-ask .ws-q-a button {
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 9px;
-  font-size: 12.5px;
-  font-weight: 600;
+.ws-m-call {
+  flex: none;
 }
 .ws-p-fail {
   display: flex;
@@ -1637,7 +1546,7 @@
     display: none;
   }
   .ws-seat--cap.is-needs .ws-cap,
-  .ws-seat--cap.is-approve .ws-cap {
+  .ws-seat--cap.is-call .ws-cap {
     max-width: none;
     height: auto;
     min-height: 50px;
@@ -1645,23 +1554,15 @@
     padding: 6px;
   }
   .ws-seat--cap.is-needs .ws-sepv,
-  .ws-seat--cap.is-approve .ws-sepv {
+  .ws-seat--cap.is-call .ws-sepv {
     display: none;
   }
   .ws-seat--cap.is-needs .ws-cap-line,
-  .ws-seat--cap.is-approve .ws-cap-line {
+  .ws-seat--cap.is-call .ws-cap-line {
     white-space: normal;
     line-height: 1.35;
     padding: 4px 0;
     flex: 1 1 0;
-  }
-  .ws-seat--cap.is-approve .ws-ans {
-    order: 3;
-    flex: 1 1 100%;
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-    padding: 4px 0 0;
   }
   .ws-p-hint {
     display: none;

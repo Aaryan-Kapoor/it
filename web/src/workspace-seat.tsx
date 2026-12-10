@@ -9,6 +9,7 @@ import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 
 import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, useAttach, useDraft } from './attach'
 import { copy, Mark } from './brand'
+import { type Call, CallCard, SeenCall } from './call'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
 import { Bell, say } from './notifications'
@@ -17,7 +18,6 @@ import { MediaAllowed, MediaBar } from './recording'
 import { planFor, previewChoice, type Slots, slots } from './slots'
 import {
   type Allowed,
-  type Ask,
   agoSaid,
   clockOf,
   deliverySaid,
@@ -196,26 +196,6 @@ export function Line({ text, className }: { text: string; className?: string }) 
   )
 }
 
-/** One workspace's answers to a question asked with no place on the page, as buttons, the first the one to press. */
-export function Answers({ ask, onAnswer, disabled, className }: { ask: Ask; onAnswer: (value: string) => void; disabled: boolean; className: string }) {
-  const first = ask.options.findIndex((o) => o.primary)
-  return (
-    <span className={className}>
-      {ask.options.map((o, i) => (
-        <button
-          key={o.value}
-          type="button"
-          disabled={disabled}
-          data-primary={(first < 0 ? i === 0 : i === first) || undefined}
-          onClick={() => onAnswer(o.value)}
-        >
-          {o.label}
-        </button>
-      ))}
-    </span>
-  )
-}
-
 /** What the seat is given. */
 export interface SeatProps {
   w: Workspace
@@ -237,8 +217,9 @@ export interface SeatProps {
   onRetry: (() => void) | null
   /** Whether a start again is on its way, while which it is not asked for again. */
   retrying: boolean
-  onAnswer: (value: string) => void
-  answering: boolean
+  /** A call that was its sentence alone and ended when this view was opened, kept in sight until it is put away. */
+  seenCall: Call | null
+  onPutAway: () => void
   menu: MenuProps
   /** The page's own notices, which the bar above a page said: its script's fault, clicks refused, and what became of a click. */
   notices: ReactNode
@@ -298,7 +279,8 @@ export function Seat(p: SeatProps) {
     </div>
   ) : null
   if (p.open) return <SeatPanel {...p} app={app} media={media} />
-  if (p.placement.placed) return <SeatPlaced {...p} app={app} media={media} />
+  // A call that carries a small page is shown with it, which the page's own place for the seat has no room for
+  if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} media={media} />
   return <SeatCapsule {...p} app={app} media={media} />
 }
 
@@ -313,6 +295,7 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
     >
       <Shield on={p.settling} />
       {p.media}
+      {p.w.call?.framed && <CallCard call={p.w.call} shows={p.allowed.answer} most={360} className="ws-cap-call" />}
       <div className="ws-cap">
         <HomeMark className="ws-cap-home" />
         <span className="ws-sepv" />
@@ -327,7 +310,6 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
             {I.stop(10)}
           </button>
         )}
-        {kind === 'approve' && p.w.ask && p.allowed.answer && <Answers ask={p.w.ask} onAnswer={p.onAnswer} disabled={p.answering} className="ws-ans" />}
         {kind === 'failed' && p.allowed.retry && p.onRetry && (
           <button type="button" className="ws-retry" disabled={p.retrying} onClick={p.onRetry}>
             Try again
@@ -438,7 +420,8 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
         {p.notices}
         <div className="ws-p-body" ref={body}>
           <Talk conversation={p.conversation} doings={p.doings} app={p.app} now={p.now} />
-          {w.ask && <AskCard ask={w.ask} app={p.app} allowed={p.allowed} onAnswer={p.onAnswer} answering={p.answering} compact now={p.now} />}
+          {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-m-call" />}
+          {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
           {line.kind === 'failed' && p.allowed.retry && p.onRetry && (
             <div className="ws-p-fail">
               <span>
@@ -498,12 +481,12 @@ function StateStrip(p: SeatProps & { app: string }) {
         <span className="ws-prog" aria-hidden="true" />
       </div>
     )
-  if (line.kind === 'needs' || line.kind === 'approve') {
-    const since = line.kind === 'approve' ? (p.w.ask?.at ?? p.w.updatedAt) : (p.w.said?.at ?? p.w.updatedAt)
+  if (line.kind === 'needs' || line.kind === 'call') {
+    const since = line.kind === 'call' ? (p.w.call?.at ?? p.w.updatedAt) : (p.w.said?.at ?? p.w.updatedAt)
     return (
       <div className="ws-p-state">
         <span className="ws-sdot" data-s="needs" />
-        <span className="ws-p-state-t">{line.kind === 'approve' ? 'Waiting for your answer' : 'Waiting for you on the page'}</span>
+        <span className="ws-p-state-t">{line.kind === 'call' ? 'Needs you' : 'Waiting for you on the page'}</span>
         <span className="ws-clock">{agoSaid(since, p.now).replace(' ago', '')}</span>
         {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
         {p.working && p.allowed.stop && (
@@ -581,41 +564,6 @@ function Steps({ lines }: { lines: { text: string; at: number }[] }) {
         </div>
       ))}
     </details>
-  )
-}
-
-/** A question the agent asked that has no place on its page, with its answers, answered here. */
-export function AskCard({
-  ask,
-  app,
-  allowed,
-  onAnswer,
-  answering,
-  compact = false,
-  now,
-}: {
-  ask: Ask
-  app: string
-  allowed: Allowed
-  onAnswer: (value: string) => void
-  answering: boolean
-  compact?: boolean
-  now: number
-}) {
-  return (
-    <section className={compact ? 'ws-m-ask' : 'ws-q'} aria-label={`${app} asks`}>
-      <div className="ws-q-head">
-        <span className="ws-sdot" data-s="needs" />
-        {app} asks · {agoSaid(ask.at, now)}
-      </div>
-      <p>{ask.question}</p>
-      {ask.detail && <div className="ws-q-detail">{ask.detail}</div>}
-      {allowed.answer ? (
-        <Answers ask={ask} onAnswer={onAnswer} disabled={answering} className="ws-q-a" />
-      ) : (
-        <span className="ws-q-elsewhere">Answer on your phone or at your desk.</span>
-      )}
-    </section>
   )
 }
 
@@ -860,7 +808,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const takesLock = useBackendTakes(TAKES.displayLock)
   const takesScreenList = useBackendTakes(TAKES.screens)
   const takesShowOn = useBackendTakes(TAKES.showOn)
-  const takesPins = useBackendTakes(TAKES.asks)
+  const takesPins = useBackendTakes(TAKES.pins)
   const takesScreens = takesScreenList && takesShowOn
   const screens = useQuery(api.displays.screens, m.open && m.allowed.send && takesScreens ? { key: displayKey() } : 'skip') as Screen[] | undefined
   const showOn = useMutation(api.displays.showOn)

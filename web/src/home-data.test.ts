@@ -93,11 +93,11 @@ describe('how a workspace stands', () => {
     expect(standing(w, NOW + ALIVE.onlineMs + 10_000).status).toBe('idle')
   })
 
-  test('a choice on its page is waited on there, a question with answers and no page is asked on the home, and a failed start needs the person', () => {
+  test('a choice on its page is waited on there, a call its agent made needs the person, and so does a failed start', () => {
     expect(waitingOf(ws({ asking: true, face: { slug: 'looks', title: 'Looks', version: 1 } }), 'idle')).toBe('page')
     expect(waitingOf(ws({ asking: true }), 'idle')).toBe('said')
-    const ask = { id: 'n1', question: 'May I?', detail: null, code: null, options: [{ value: 'yes', label: 'Yes' }], at: NOW }
-    expect(waitingOf(ws({ ask }), 'idle')).toBe('ask')
+    const call = { id: 'n1', sentence: 'May I?', at: NOW, framed: false }
+    expect(waitingOf(ws({ call }), 'idle')).toBe('call')
     // As the backend says it
     expect(waitingOf(ws({ waitsOn: 'page', face: { slug: 'looks', title: 'Looks', version: 1 } }), 'idle')).toBe('page')
     expect(waitingOf(ws({ waitsOn: 'words' }), 'idle')).toBe('said')
@@ -106,8 +106,8 @@ describe('how a workspace stands', () => {
     // A workspace whose agent is at work again waits on nobody, whatever it said before
     expect(waitingOf(ws({ asking: true }), 'working')).toBeNull()
     expect(waitingOf(ws({ waitsOn: 'words' }), 'working')).toBeNull()
-    // A question is open until it is answered or withdrawn, whatever its agent does meanwhile
-    expect(waitingOf(ws({ ask }), 'working')).toBe('ask')
+    // A call is open until it is answered, taken back or stopped, whatever its agent does meanwhile
+    expect(waitingOf(ws({ call }), 'working')).toBe('call')
   })
 
   test('the one list puts what needs the person first, a failed start before the longest wait, then what is at work newest first, then the rest', () => {

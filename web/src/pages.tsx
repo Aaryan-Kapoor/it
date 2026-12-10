@@ -19,6 +19,7 @@ import {
   IconX,
   Mark,
 } from './brand'
+import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
@@ -458,6 +459,9 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
   /** Whether the box to type to the page's agent in is open, and the button that opens it. */
   const [talking, setTalking] = useState(false)
   const talkButton = useRef<HTMLButtonElement>(null)
+  // A call its agent made for this page: one that is its sentence alone ends as the owner opens the page, and is kept in sight here
+  const call = (page as { call?: Call | null } | null | undefined)?.call ?? null
+  const seen = useSeen(call, owner)
   // Whether something done here is with the page's agent, or on its way to it, and not yet
   // answered: shown as a line that moves under the bar, which is seen where the few words
   // beside the title are not
@@ -638,6 +642,8 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
           }}
         />
       )}
+      {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
+      {call ? <CallCard call={call} most={320} className="page-call" /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
       ) : (

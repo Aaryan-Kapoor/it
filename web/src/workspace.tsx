@@ -11,6 +11,7 @@ import { Component, type ReactNode, type RefObject, useCallback, useEffect, useL
 import { AppMark, appChoiceName, appName } from './appmark'
 import { FilesSent } from './attach'
 import { copy } from './brand'
+import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
 import type { MachineRow } from './home-data'
 import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
@@ -29,7 +30,6 @@ import {
   backSaid,
   NOTHING_TO_STOP,
   pinnedSaid,
-  QUESTION_CLOSED,
   sayArchived,
   useConnected,
   useControls,
@@ -38,7 +38,7 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { AskCard, HomeMark, I, type MenuProps, openSwitcher, Rename, Seat, SeatMenu, seatClock, TypeBox, Who } from './workspace-seat'
+import { HomeMark, I, type MenuProps, openSwitcher, Rename, Seat, SeatMenu, seatClock, TypeBox, Who } from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -115,8 +115,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const remedies = useRemedies(w ?? NO_WORKSPACE, failure, failed ?? NO_FAILURE, machines, now, allowed.retry && failed !== null)
   const slug = w?.face?.slug
   const page = useQuery(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip')
-  const answer = useMutation(api.workspaces.answer)
-  const [answering, setAnswering] = useState(false)
+  // A call that is its sentence alone ends when the person opens the workspace, and is kept in sight here
+  const seen = useSeen(w?.call, role === 'owner')
 
   // ══ Which of its views it is in: the conversation, the change into the page, or the page ══
   const [phase, setPhase] = useState<Phase | null>(null)
@@ -145,9 +145,9 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   // Where the page asks for the seat (seat.ts): the workspace's own view holds both the page and the seat, and does not scroll
   const seat = useSeat(root)
   const placement = { placed: seat.placed, style: seat.placed ? seat.style : {} }
-  // The seat drawn otherwise (opened or closed, with a question or without, in another state)
+  // The seat drawn otherwise (opened or closed, with a call or without, in another state)
   // settles again, shielded, before it takes a press: a press aimed at what was there lands nowhere
-  const seatLook = w && status ? `${seatOpen}|${seatLine(w, status, now).kind}|${w.ask?.id ?? ''}` : ''
+  const seatLook = w && status ? `${seatOpen}|${seatLine(w, status, now).kind}|${w.call?.id ?? ''}` : ''
   const { spot } = seat
   useLayoutEffect(() => {
     if (seatLook) spot.unsettle()
@@ -293,14 +293,6 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const line = seatLine(w, statusNow, now)
   const conversationId = w.conversation
 
-  const onAnswer = (value: string) => {
-    if (!w.ask || answering) return
-    setAnswering(true)
-    // One answer to one question: the same id however often it is pressed, so that a lost answer sent again is the same answer
-    answer({ key: w.key, ask: w.ask.id, choice: value, displayKey: displayKey(), clientActionId: `answer-${w.ask.id}`, expectedSession: thisSession() })
-      .catch((err: unknown) => say((refusal(err) as { closed?: boolean }).closed ? QUESTION_CLOSED : refusal(err).message, 'error'))
-      .finally(() => setAnswering(false))
-  }
   const remedy = (r: Remedy, typed?: string, files?: File[]) => remedies.run(r, typed, files).catch((err) => say(refusal(err).message, 'error'))
   const onRetry = remedies.list.some((x) => x.r === 'retry') ? () => void remedy('retry') : null
   const onSend = async (text: string, files: File[] = []): Promise<boolean> => {
@@ -431,8 +423,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
             remedying={remedies.busy}
             filesNote={remedies.filesNote}
             failed={failed}
-            onAnswer={onAnswer}
-            answering={answering}
+            seenCall={seen.kept}
+            onPutAway={seen.putAway}
             focusDock={focusDock}
             startedHere={w.startedOn !== null && w.startedOn === display?.id}
             system={machine?.system ?? null}
@@ -462,8 +454,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
           stopAsked={controls.stopping}
           onRetry={onRetry}
           retrying={remedies.busy}
-          onAnswer={onAnswer}
-          answering={answering}
+          seenCall={seen.kept}
+          onPutAway={seen.putAway}
           menu={menu}
           notices={notices}
           alert={alert}
@@ -504,8 +496,8 @@ interface FormingProps {
   remedying: boolean
   filesNote: string | null
   failed: FailureWords | null
-  onAnswer: (value: string) => void
-  answering: boolean
+  seenCall: Call | null
+  onPutAway: () => void
   focusDock: number
   startedHere: boolean
   system: string | null
@@ -547,7 +539,7 @@ function Forming(p: FormingProps) {
     if (doingAt) fieldOf.current?.ripple(1)
   }, [doingAt])
   // New words keep the newest in view, where the person was already at the bottom
-  const count = p.conversation.length + (w.doing ? 1 : 0) + (w.ask ? 1 : 0)
+  const count = p.conversation.length + (w.doing ? 1 : 0) + (w.call ? 1 : 0)
   useEffect(() => {
     void count
     const s = scroller.current
@@ -643,7 +635,8 @@ function Forming(p: FormingProps) {
                   </div>
                 ),
               )}
-              {w.ask && <AskCard ask={w.ask} app={app} allowed={p.allowed} onAnswer={p.onAnswer} answering={p.answering} now={now} />}
+              {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-q" />}
+              {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
               {status === 'failed' && <FailCard {...p} />}
             </div>
           </div>

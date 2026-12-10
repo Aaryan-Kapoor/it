@@ -73,9 +73,17 @@ export function Context({ w, home }: { w: Pick<WorkspaceRow, 'folder' | 'machine
   )
 }
 
-/** The words a workspace's row says when the pointer rests on it, here and in the switcher: how it runs, and its state in a sentence. */
+/**
+ * The words a workspace's row says when the pointer rests on it, here and in the switcher: how it
+ * runs, the call its agent made for the person in the agent's own sentence where one is open, and
+ * its state in a sentence.
+ */
 export const rowTip = (s: Seen, now: number) =>
-  `${appChoiceName(s.w.harness, s.w.via)} on ${s.w.machine.name ?? 'its machine'}, in ${s.w.folder}\n${stateSaid(s, now)}`
+  [
+    `${appChoiceName(s.w.harness, s.w.via)} on ${s.w.machine.name ?? 'its machine'}, in ${s.w.folder}`,
+    ...(s.w.call ? [s.w.call.sentence] : []),
+    stateSaid(s, now),
+  ].join('\n')
 
 // ---------- tips ----------
 
@@ -710,7 +718,7 @@ function Workspaces({ list, now, home }: { list: WorkspaceRow[]; now: number; ho
   const archive = useArchive()
   const pin = useMutation(api.workspaces.pin)
   const unpin = useMutation(api.workspaces.unpin)
-  const pins = useBackendTakes(TAKES.asks)
+  const pins = useBackendTakes(TAKES.pins)
   const holder = useRef<HTMLElement>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
 
