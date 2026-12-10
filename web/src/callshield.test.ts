@@ -430,6 +430,112 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       }, height)
   const answers = (page: Page) => page.evaluate(() => (window as unknown as { asked: string[] }).asked.filter((n) => n === 'attention:answer').length)
 
+  /**
+   * Watches `box` from the site, and notes at each frame in which its size or place is laid out
+   * anew whether the cover is on then. A ResizeObserver is told after layout and before the frame
+   * is painted, so a frame noted without the cover is a frame drawn in which a press could land.
+   */
+  const watchCover = (page: Page, box: string, covered: string) =>
+    page.evaluate(
+      ([b, c]) => {
+        const el = document.querySelector(b as string) as HTMLElement
+        const seen: [number, number, boolean][] = []
+        ;(window as unknown as { coverSeen: typeof seen }).coverSeen = seen
+        let first = true
+        let was = ''
+        const note = () => {
+          const r = el.getBoundingClientRect()
+          const now = `${r.top} ${r.height}`
+          if (now !== was && !first) seen.push([r.top, r.height, document.querySelector(c as string) !== null])
+          was = now
+          first = false
+        }
+        new ResizeObserver(note).observe(el)
+        // A move with no change of size is not told by a ResizeObserver: looked at on each frame too,
+        // before the site's own look
+        const each = () => {
+          note()
+          requestAnimationFrame(each)
+        }
+        requestAnimationFrame(each)
+      },
+      [box, covered] as const,
+    )
+  const coverSeen = (page: Page) => page.evaluate(() => (window as unknown as { coverSeen: [number, number, boolean][] }).coverSeen)
+
+  for (const [place, box, covered] of [
+    ['window', '.cw', '.cw-shield'],
+    ['card', '.call', '.call[data-fresh]'],
+  ] as const)
+    test.skipIf(!installed(type))(
+      `a call ${PLACE[place]} whose small page says it is taller is covered in the very frame that draws it taller`,
+      async () => {
+        const page = await drawn(place)
+        try {
+          await watchCover(page, box, covered)
+          await grow(page, FRAME[place], 300)
+          await page.waitForFunction(() => (window as unknown as { coverSeen: unknown[] }).coverSeen.length > 0)
+          await page.waitForTimeout(300)
+          const seen = await coverSeen(page)
+          expect(seen.filter(([, , on]) => !on)).toEqual([])
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
+  test.skipIf(!installed(type))(
+    'a notification that another coming above it moves is covered in the very frame that draws it moved',
+    async () => {
+      const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
+      try {
+        await page.goto(`${origin}/?draw=toasts`)
+        await page.waitForFunction(() => typeof (window as unknown as { setNotes?: unknown }).setNotes === 'function')
+        await page.evaluate(() => (window as unknown as { setNotes: (n: unknown[]) => void }).setNotes([]))
+        await page.evaluate(
+          (n) => (window as unknown as { setNotes: (n: unknown[]) => void }).setNotes([n]),
+          note('n1', 1000, [{ label: 'Yes', action: 'yes' }]),
+        )
+        await page.locator('.toast').first().waitFor()
+        await page.waitForTimeout(CALL_STILL_MS + 200)
+        await page.evaluate(() => {
+          const el = [...document.querySelectorAll('.toast')].find((t) => t.textContent?.includes('The words of n1')) as HTMLElement
+          el.id = 'watched'
+        })
+        // Still, with no cover, before another comes
+        await page.waitForFunction(() => document.querySelector('#watched .note-shield') === null)
+        // Looked at in the first frame drawn after the site has put the new notification in, before
+        // that frame is painted
+        await page.evaluate(() => {
+          const el = document.getElementById('watched') as HTMLElement
+          const seen: [number, number, boolean][] = []
+          ;(window as unknown as { coverSeen: typeof seen }).coverSeen = seen
+          let was = el.getBoundingClientRect().top
+          new MutationObserver(() =>
+            requestAnimationFrame(() => {
+              const r = el.getBoundingClientRect()
+              if (r.top === was) return
+              seen.push([r.top, r.height, el.querySelector('.note-shield') !== null])
+              was = r.top
+            }),
+          ).observe(document.body, { childList: true, subtree: true })
+        })
+        await page.evaluate(
+          ([a, b]) => (window as unknown as { setNotes: (n: unknown[]) => void }).setNotes([a, b]),
+          [note('n2', 2000), note('n1', 1000, [{ label: 'Yes', action: 'yes' }])],
+        )
+        await page.waitForTimeout(1000)
+        const seen = await coverSeen(page)
+        expect(seen.length).toBeGreaterThan(0)
+        expect(seen.filter(([, , on]) => !on)).toEqual([])
+      } finally {
+        await page.close()
+      }
+    },
+    60_000,
+  )
+
   test.skipIf(!installed(type))(
     'a press aimed at Later as the window grows under it lands nowhere, and is an answer neither then nor afterwards',
     async () => {

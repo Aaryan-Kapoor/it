@@ -159,10 +159,15 @@ export function CallWindow({
   // The keys go into the window as it opens
   useLayoutEffect(() => box.current?.focus({ preventScroll: true }), [])
 
+  const held = useRef(0)
+  held.current = tallestOf(Object.values(heights), held.current)
+  const room = roomFor(held.current, viewHeight)
+
   // A call that has only just come into view, and a window that has just moved or grown, takes no
-  // press: one aimed at what was there a moment before lands nowhere, on the small page or on
+  // press. A height a small page says is applied and covered in one step, so that no frame is drawn
+  // in which the window has grown and has no cover yet: one aimed at what was there a moment before lands nowhere, on the small page or on
   // anything of the site's own in the window
-  const fresh = !useStill(box, at)
+  const fresh = !useStill(box, `${at} ${room}`)
 
   // The call in view ended from elsewhere, its agent having taken it back or another browser having
   // answered it: the next takes its place, at the same height, or the window closes
@@ -234,10 +239,6 @@ export function CallWindow({
     const tall = sentence.current?.offsetHeight || SENTENCE_ROOM
     setHeights((was) => (was[plain] === tall ? was : { ...was, [plain]: tall }))
   }, [plain])
-
-  const held = useRef(0)
-  held.current = tallestOf(Object.values(heights), held.current)
-  const room = roomFor(held.current, viewHeight)
 
   if (!shown) return null
   const place = queue.findIndex((c) => c.id === shown.id)

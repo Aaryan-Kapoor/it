@@ -174,12 +174,22 @@ export function Toasts() {
           )}
         </div>
       ))}
-      {fresh.map((n) => (
-        <Toast key={n.id} n={n} onHide={() => hide(n.id)} />
+      {fresh.map((n, i) => (
+        <Toast key={n.id} n={n} place={placeOf(own.length, fresh, i)} onHide={() => hide(n.id)} />
       ))}
     </div>
   )
 }
+
+/**
+ * Where a notification is among the others, as what comes before it: when that changes it has
+ * moved, and its cover is put on as the move is drawn, and not a frame after.
+ */
+const placeOf = (before: number, notes: readonly Note[], i: number): string =>
+  `${before} ${notes
+    .slice(0, i)
+    .map((n) => n.id)
+    .join(' ')}`
 
 /**
  * The site's own cover over a notification that has only just come, or has just moved, as one
@@ -201,9 +211,9 @@ function Settling({ on }: { on: boolean }) {
 }
 
 /** A new notification, over whatever is on screen: pressed, it opens its page where it has one. */
-function Toast({ n, onHide }: { n: Note; onHide: () => void }) {
+function Toast({ n, place, onHide }: { n: Note; place: string; onHide: () => void }) {
   const box = useRef<HTMLDivElement>(null)
-  const settling = !useStill(box, n.id)
+  const settling = !useStill(box, `${n.id} ${place}`)
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the same notification is reachable from the tray
     // biome-ignore lint/a11y/noStaticElementInteractions: see above
@@ -234,9 +244,9 @@ function Toast({ n, onHide }: { n: Note; onHide: () => void }) {
 }
 
 /** One notification in the tray, with its buttons, when it came, and the ways to its page and to dismiss it. */
-function TrayItem({ n, now, onOpen, onDismiss }: { n: Note; now: number; onOpen: () => void; onDismiss: () => void }) {
+function TrayItem({ n, place, now, onOpen, onDismiss }: { n: Note; place: string; now: number; onOpen: () => void; onDismiss: () => void }) {
   const box = useRef<HTMLLIElement>(null)
-  const settling = !useStill(box, n.id)
+  const settling = !useStill(box, `${n.id} ${place}`)
   return (
     <li ref={box} className={`note notif-item${n.answer !== null ? ' notif-item--done' : ''}`}>
       <Settling on={settling} />
@@ -326,8 +336,9 @@ export function Bell({ compact = false }: { compact?: boolean }) {
           {/* Said where notifications are read, on a screen that cannot be told of one once the site is closed */}
           {notSecure() && <p className="tray-note notif-note">{NOT_SECURE}</p>}
           <ul>
-            {(notes ?? []).map((n) => (
+            {(notes ?? []).map((n, i, all) => (
               <TrayItem
+                place={placeOf(0, all, i)}
                 key={n.id}
                 n={n}
                 now={now}

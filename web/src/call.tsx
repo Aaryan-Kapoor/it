@@ -64,8 +64,10 @@ export const CALL_HEIGHTS = { most: 12, withinMs: 10_000 } as const
  * been drawn as `look` says for as long, for `CALL_STILL_MS`. `of` says what of its box is looked
  * at, which is all of it unless the view says otherwise. Where it is and how large are looked
  * at on every frame the browser draws, so whatever moves it is caught: a small page that says it
- * is taller, a call that comes above it, the window being made smaller. While it is not still, the
- * view lays a shield of the site's own over it, or has its small page take no press.
+ * is taller, a call that comes above it, the window being made smaller. What the view itself
+ * changes, it says in `look`: a change there takes the stillness away before that drawing is
+ * painted, and not on the frame after. While it is not still, the view lays a shield of the
+ * site's own over it, or has its small page take no press.
  */
 export function useStill(box: RefObject<Element | null>, look: unknown, of: (r: DOMRect) => string = whole): boolean {
   const [still, setStill] = useState(false)
@@ -375,12 +377,16 @@ export function CallFrame({
 export function CallCard({ call, shows = true, most, className }: { call: Call; shows?: boolean; most?: number; className?: string }) {
   const now = useNow(30_000)
   const [answered, setAnswered] = useState(false)
+  /** How tall its small page last said it is, which changes the card's size as it is drawn. */
+  const [tall, setTall] = useState(0)
   const box = useRef<HTMLElement>(null)
   // Another call in this one's place is a new one, not yet answered
   // biome-ignore lint/correctness/useExhaustiveDependencies: the call's id is what it is reset for
   useEffect(() => setAnswered(false), [call.id])
   /** Whether it has only just come onto the screen, or moved or changed its size there, while which its small page takes no press. */
-  const fresh = !useStill(box, call.id)
+  // A height its small page says is applied and covered in one step, so that no frame is drawn in
+  // which the card has its new size and no cover yet
+  const fresh = !useStill(box, `${call.id} ${tall}`)
   return (
     <section
       ref={box}
@@ -396,7 +402,7 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
       </div>
       {call.framed &&
         (shows ? (
-          <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} />
+          <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} />
         ) : (
           <p className="call-elsewhere">Answer on your phone or at your desk.</p>
         ))}
