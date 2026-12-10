@@ -300,6 +300,22 @@ describe('the frame of a call', () => {
     for (const key of ['Escape', 'ArrowLeft', 'ArrowRight', 'Enter', 'a', 7, undefined]) await send(port, { type: 'it:key', key })
     expect(keys).toEqual(['Escape', 'ArrowLeft', 'ArrowRight'])
   })
+
+  test('takes no key, and no answer as the person’s, from a small page that took the keyboard by itself just after a press on the site', async () => {
+    // The browser says the person has just acted, which a press on the site itself makes it say
+    Object.defineProperty(navigator, 'userActivation', { value: { isActive: true }, configurable: true })
+    try {
+      const keys: string[] = []
+      await framed({ onKey: (key: string) => void keys.push(key) })
+      const { port } = await greeted()
+      window.dispatchEvent(new Event('pointerdown'))
+      frame().focus()
+      await send(port, { type: 'it:key', key: 'Escape' })
+      expect(keys).toEqual([])
+    } finally {
+      delete (navigator as { userActivation?: unknown }).userActivation
+    }
+  })
 })
 
 describe('a call as it is shown', () => {

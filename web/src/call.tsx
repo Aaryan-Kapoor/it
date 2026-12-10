@@ -29,6 +29,7 @@ import {
 } from '@it/protocol'
 import { useConvex, useMutation } from 'convex/react'
 import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type Attendance, attendance } from './attended'
 import { askTwice } from './backend'
 import { ago, api, backendNow, displayKey, refusal, useNow } from './lib'
 import { thisSession } from './outbox'
@@ -170,6 +171,8 @@ export function CallFrame({
   hushed.current = quiet
   const keyed = useRef(onKey)
   keyed.current = onKey
+  /** The person's presence at the small page in its showing now. */
+  const present = useRef<Attendance | null>(null)
   const limit = most ?? CALL_FRAME.maxHeight
 
   // A showing of the call's small page, as a page's is asked for: a mount, and its one ticket
@@ -217,11 +220,11 @@ export function CallFrame({
     const resized: number[] = []
     let tallNow: number | null = null
     let follows = true
-    /** Whether the person was at the small page when it sent an action: its frame had the keyboard, in a tab that was showing, and the browser says they have just acted. */
-    const attended = () =>
-      document.visibilityState === 'visible' &&
-      document.activeElement === frame.current &&
-      ((navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation?.isActive ?? true)
+    // Whether the person was at the small page when it sent something (attended.ts): a press or a
+    // key in it, as the browser reports it, and not one on the site, nor one made before it came
+    // into view, after which the small page took the keyboard by itself
+    const presence = attendance(() => frame.current)
+    present.current = presence
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return
       const said = e.data as { type?: unknown; doc?: unknown } | null
@@ -256,8 +259,9 @@ export function CallFrame({
           return
         }
         if (asked?.type === 'it:key') {
-          // Believed only while the keyboard is in this frame, where a key can have been pressed in it
-          if (!hushed.current && document.activeElement === frame.current && CALL_KEYS.includes(asked.key as CallKey)) keyed.current?.(asked.key as CallKey)
+          // Believed only while the keyboard is in this frame and the person is at it, where a key can
+          // have been pressed in it: a small page that took the keyboard by itself steps and closes nothing
+          if (!hushed.current && presence.attended() === true && CALL_KEYS.includes(asked.key as CallKey)) keyed.current?.(asked.key as CallKey)
           return
         }
         if (asked?.type === 'it:lapsed') {
@@ -282,7 +286,7 @@ export function CallFrame({
         if (sent.length >= ANSWERS_A_MINUTE) return refuse('This page is sending too much at once. Try again in a moment.')
         sent.push(now)
         // Said by the site, not the page: whether the person was at the small page when it sent this
-        const was = attended()
+        const was = presence.attended()
         const e2 = asked.envelope ?? {}
         let sends: { name: string; payload: string }
         try {
@@ -291,22 +295,31 @@ export function CallFrame({
           return refuse(err instanceof Error ? err.message.slice(0, 500) : 'That cannot be sent.')
         }
         const made = backendNow()
-        convex
-          .mutation(api.attention.answer, {
-            call: call.id,
-            displayKey: displayKey(),
-            expectedSession: thisSession(),
-            ...(made ? { madeAt: made.at, madeWithin: made.within } : {}),
-            envelope: { v: PROTOCOL_VERSION, clientActionId: typeof e2.clientActionId === 'string' ? e2.clientActionId : '', ...sends, attended: was },
-          })
-          .then(
-            ({ actionId }) => {
-              if (!live) return
-              tell({ type: 'it:result', requestId, ok: true, actionId })
-              answered.current?.()
-            },
-            (err) => live && refuse((refusal(err) as { closed?: boolean }).closed ? CALL_CLOSED : refusal(err).message),
-          )
+        const send = (attended: boolean) =>
+          convex
+            .mutation(api.attention.answer, {
+              call: call.id,
+              displayKey: displayKey(),
+              expectedSession: thisSession(),
+              ...(made ? { madeAt: made.at, madeWithin: made.within } : {}),
+              envelope: { v: PROTOCOL_VERSION, clientActionId: typeof e2.clientActionId === 'string' ? e2.clientActionId : '', ...sends, attended },
+            })
+            .then(
+              ({ actionId }) => {
+                if (!live) return
+                tell({ type: 'it:result', requestId, ok: true, actionId })
+                answered.current?.()
+              },
+              (err) => live && refuse((refusal(err) as { closed?: boolean }).closed ? CALL_CLOSED : refusal(err).message),
+            )
+        if (typeof was !== 'function') return void send(was)
+        // So soon after a press elsewhere that it cannot yet be told whose this is: sent once it can,
+        // and only while the small page is still the one in front of the person
+        void was().then((sure) => {
+          if (!live) return
+          if (hushed.current) return refuse(CALL_UNSEEN)
+          send(sure)
+        })
       }
       ;(e.source as Window).postMessage({ type: 'it:port', v: CHANNEL_VERSION, call: true }, '*', [channel.port2])
       setShown(true)
@@ -317,8 +330,15 @@ export function CallFrame({
       window.removeEventListener('message', onMessage)
       clearTimeout(later)
       channel?.port1.close()
+      presence.stop()
+      if (present.current === presence) present.current = null
     }
   }, [address, convex, call.id])
+  // Coming into view, as the next call in the window does just after the person answered the one
+  // before, the small page starts afresh: what the browser says of a press made before is not its
+  useEffect(() => {
+    if (!quiet) present.current?.anew()
+  }, [quiet])
 
   if (failed) return <p className="call-failed">{failed}</p>
   const given = room ?? Math.min(height ?? CALL_FRAME.minHeight, Math.max(CALL_FRAME.minHeight, limit))

@@ -65,6 +65,8 @@ const client = {
   mutation: async (fn, args) => {
     const name = fn && fn[Symbol.for('functionName')]
     window.asked.push(String(name))
+    // The site's word, with each answer, for whether the person was at the small page
+    if (String(name) === 'attention:answer') (window.attended = window.attended || []).push(args.envelope.attended)
     if (String(name) === 'attention:answer') return { actionId: 'action-1' }
     return { mountId: 'mount-' + args.call, version: 1 }
   },
@@ -88,9 +90,16 @@ import { createRoot } from 'react-dom/client'
 import { CallWindow } from './calls'
 import { CallCard } from './call'
 import { Toasts } from './notifications'
+import { Seat } from './workspace-seat'
+import { allowedFor } from './workspace-words'
 const call = (id) => ({ id, at: Date.now() - 5000, sentence: 'May I move the files?', framed: true, name: 'The plan', page: { slug: 'plan', title: 'The plan' }, workspace: null })
 const what = new URLSearchParams(location.search).get('draw')
 const root = createRoot(document.getElementById('root'))
+// Something of the site's own, away from every call, that the person may press
+const site = document.body.appendChild(document.createElement('button'))
+site.id = 'site'
+site.textContent = 'Something of the site’s'
+site.style.cssText = 'position:fixed;left:8px;top:8px;z-index:1000;width:160px;height:40px'
 if (what === 'window')
   root.render(
     h('div', { className: 'pl-dock', 'data-shape': 'window' },
@@ -98,7 +107,31 @@ if (what === 'window')
         h(CallWindow, { queue: [call('c1'), call('c2')], later: [], onLater: () => {}, onClose: () => {} }))),
   )
 else if (what === 'toasts') root.render(h(Toasts))
-else
+else if (what === 'seat') {
+  // A workspace whose agent made a call with a small page, drawn in the seat that floats over its page
+  const now = Date.now()
+  const w = {
+    key: 'wseatviewaaaaaaaaaaa', title: 'Q4 numbers', harness: 'claude-code', via: null, machine: { id: 'm1', name: 'studio' },
+    folder: 'money', folderPath: '/home/sam/notes/money', mode: null, status: 'idle', failure: null, stopping: false,
+    facts: { start: 'handed_off', startStopped: false, bound: true, via: null, run: null, turn: null, ended: null, stoppedAt: null, machine: { seenAt: now, off: false, revoked: false } },
+    said: null, doing: null, doings: [], asking: true, waitsOn: 'call', call: { id: 'c1', sentence: 'May I move the files?', at: now - 5000, framed: true },
+    pinned: false, milestones: { asked: now, claimed: now, began: now, bound: now, heard: now, ended: null }, face: { slug: 'q4', title: 'Q4 numbers', version: 1 },
+    bound: true, conversation: null, machineSeenAt: now, machineGone: false, messages: [], turn: null, run: null, startedOn: null, stoppedAt: null,
+    createdAt: now, updatedAt: now, archivedAt: null,
+  }
+  const allowed = allowedFor('owner')
+  root.render(
+    h('main', { className: 'ws', style: { position: 'relative', width: '1000px', height: '800px' } },
+      h(Seat, {
+        w, tone: 'needs', line: { kind: 'call', text: 'May I move the files?' }, clock: null, working: false, allowed, conversation: [], doings: [],
+        open: false, onOpen: () => {}, onSend: async () => true, onStop: () => {}, stopAsked: false, onRetry: null, retrying: false, seenCall: null,
+        onPutAway: () => {}, menu: { w, allowed, open: false, onOpen: () => {}, onRename: () => {}, onRenameAsked: () => {}, onArchive: () => {},
+        onUnarchive: () => {}, onPin: () => {}, faceId: null, display: null, system: null, conversation: null },
+        notices: null, alert: null, pageId: null, pageTitle: 'Q4 numbers', user: 'user-1', placement: { placed: false, style: {} },
+        settling: false, appearing: false, renaming: false, setRenaming: () => {}, now,
+      })),
+  )
+} else
   root.render(
     h('div', { style: { width: '640px' } },
       h(CallCard, { call: call('c1'), most: 320, className: 'page-call' }),
@@ -122,7 +155,16 @@ const note = (id: string, at: number, buttons: { label: string; action: string }
 const SMALL = `<!doctype html><html><head><script>window.__IT__ = { app: 'SITE', id: 'plan', version: 1, keep: '/keep' }</script>
 <script src="/runtime.js"></script></head><body style="margin:0">
 <button id="yes" style="display:block;width:100%;height:36px;margin:0" onclick="It.action('yes', {}); this.textContent = 'Pressed'">Yes</button>
+<script>
+  // What a small page may do by itself, with no press in it: take the keyboard, and answer
+  window.steal = (ms) => setTimeout(() => { window.focus(); document.getElementById('yes').focus(); It.action('yes', {}) }, ms)
+  window.has = () => document.hasFocus()
+</script>
 </body></html>`
+
+/** Where the frame of a call's small page is drawn, in each place the site draws one. */
+const FRAME = { window: '.cw-page[data-in] iframe', card: '.call iframe', seat: '.ws-seat .call iframe' } as const
+const PLACE = { window: 'in the window on Pages', card: 'under a page’s bar', seat: 'in the seat' } as const
 
 describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, type) => {
   let browser: Browser
@@ -136,6 +178,8 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, ty
       write: false,
       format: 'iife',
       jsx: 'automatic',
+      // The site's stylesheets are laid into the page below, as many as the test needs
+      loader: { '.css': 'empty', '.svg': 'dataurl', '.png': 'dataurl', '.woff2': 'dataurl' },
       define: { 'import.meta.env': '{}', 'process.env.NODE_ENV': '"development"' },
       logLevel: 'silent',
       plugins: [
@@ -149,7 +193,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, ty
       ],
     })
     const script = built.outputFiles[0]!.text
-    const css = ['styles.css', 'pill.css'].map((f) => readFileSync(join(here, f), 'utf8')).join('\n')
+    const css = ['styles.css', 'pill.css', 'workspace.css'].map((f) => readFileSync(join(here, f), 'utf8')).join('\n')
     const site = `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body style="margin:0;height:100vh"><main style="position:relative;height:100vh"><div id="root"></div></main><script>${script.replace(/<\/script/gi, '<\\/script')}</script></body></html>`
     // The site's port, and the pages' port after it, as It's own are
     const listen = (server: http.Server, port: number) =>
@@ -182,14 +226,77 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (_name, ty
   })
 
   /** The site drawn as the test asks, with the small page of its call shown, as tall as it first says, and settled. */
-  async function drawn(draw: 'window' | 'card'): Promise<Page> {
+  async function drawn(draw: 'window' | 'card' | 'seat'): Promise<Page> {
     const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
     await page.goto(`${origin}/?draw=${draw}`)
-    const frame = draw === 'window' ? '.cw-page[data-in] iframe' : '.call iframe'
+    const frame = FRAME[draw]
     await page.frameLocator(frame).locator('#yes').waitFor({ timeout: 20_000 })
     await page.waitForTimeout(CALL_STILL_MS + 400)
     return page
   }
+  /** What the person's answers were each marked as by the site, in the order they were sent. */
+  const marked = (page: Page) => page.evaluate(() => (window as unknown as { attended?: boolean[] }).attended ?? [])
+
+  for (const place of ['window', 'card', 'seat'] as const)
+    test.skipIf(!installed(type))(
+      `a small page ${PLACE[place]} that takes the keyboard by itself after a press on the site's own, and answers, is not marked as the person's`,
+      async () => {
+        const page = await drawn(place)
+        try {
+          await page
+            .frameLocator(FRAME[place])
+            .locator('#yes')
+            .evaluate(() => (window as unknown as { steal: (ms: number) => void }).steal(700))
+          await page.locator('#site').click()
+          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+          // The frame did take the keyboard, so the browser lets it: what keeps the answer from being the person's is the site
+          expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME')
+          expect(await marked(page)).toEqual([false])
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
+  for (const place of ['window', 'card', 'seat'] as const)
+    test.skipIf(!installed(type))(
+      `a press on a small page ${PLACE[place]} is the person's answer`,
+      async () => {
+        const page = await drawn(place)
+        try {
+          await page.frameLocator(FRAME[place]).locator('#yes').click()
+          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+          expect(await marked(page)).toEqual([true])
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
+  test.skipIf(!installed(type))(
+    'the next call in the window, which takes the keyboard by itself as the person answers the one before, is not answered as the person',
+    async () => {
+      const page = await drawn('window')
+      try {
+        // The person answers the first; the second, as soon as it is in view, takes the keyboard and answers
+        await page.frameLocator(FRAME.window).locator('#yes').click()
+        await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+        await page.waitForFunction(() => document.querySelector('.cw-page[data-in] iframe')?.getAttribute('src')?.endsWith('ticket-mount-c2') === true)
+        await page
+          .frameLocator(FRAME.window)
+          .locator('#yes')
+          .evaluate(() => (window as unknown as { steal: (ms: number) => void }).steal(50))
+        await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 1, null, { timeout: 15_000 })
+        expect(await marked(page)).toEqual([true, false])
+      } finally {
+        await page.close()
+      }
+    },
+    60_000,
+  )
+
   /** The small page of the call in view grows, as its own script may make it whenever it likes. */
   const grow = (page: Page, frame: string, height: number) =>
     page
