@@ -58,7 +58,6 @@ const W = {
   said: null,
   doing: null,
   doings: [],
-  asking: true,
   waitsOn: 'call' as const,
   call: CALL,
   pinned: false,

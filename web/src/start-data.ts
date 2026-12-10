@@ -37,7 +37,6 @@ export interface WorkspaceRow {
   facts?: WorkspaceFacts
   said: { text: string; at: number } | null
   doing: { text: string; at: number } | null
-  asking: boolean
   face: { slug: string; title: string; version: number } | null
   createdAt: number
   updatedAt: number

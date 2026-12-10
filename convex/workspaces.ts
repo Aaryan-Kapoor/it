@@ -224,8 +224,7 @@ async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
     said: now?.said ?? null,
     doing: now?.doing ?? null,
     doings: doingsOf(now).slice(-doings),
-    // Whether it waits on the person at all, and for what
-    asking: waitsOn !== null,
+    // What it waits on the person for, if anything
     waitsOn,
     // The call its agent has open, for the workspace or for the page it shows (attention.ts)
     call,

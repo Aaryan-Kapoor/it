@@ -70,7 +70,6 @@ const ws = (key: string, title: string, over: Record<string, unknown> = {}) => (
   said: null,
   doing: null,
   doings: [],
-  asking: false,
   waitsOn: null,
   call: null,
   pinned: false,

@@ -148,7 +148,7 @@ describe('a call for a workspace', () => {
     // Nothing is asked of the content service for a call that carries no page
     expect(content.calls.filter((c) => c.op === 'stage')).toEqual([])
     const call = { id: made.call, sentence: SENTENCE, at: Date.now(), framed: false }
-    expect(await f.owner.query(api.workspaces.get, { key: f.key })).toMatchObject({ call, waitsOn: 'call', asking: true })
+    expect(await f.owner.query(api.workspaces.get, { key: f.key })).toMatchObject({ call, waitsOn: 'call' })
     // A screen that shows the workspace is told of it too, and lists none
     expect((await f.screen.query(api.workspaces.get, { key: f.key })).call).toEqual(call)
     expect(await f.owner.query(api.attention.open, {})).toEqual([{ ...call, name: 'Tidy my downloads', page: null, workspace: f.key }])
@@ -714,7 +714,7 @@ describe('what an It from before calls left of a workspace’s questions', () =>
     const ids = await left(f)
     // Nothing of the question is said to anyone, and the workspace does not wait on it
     const got = await f.owner.query(api.workspaces.get, { key: f.key })
-    expect(got).toMatchObject({ call: null, waitsOn: null, asking: false })
+    expect(got).toMatchObject({ call: null, waitsOn: null })
     expect(got).not.toHaveProperty('ask')
     expect((await f.owner.query(api.workspaces.list, {}))[0]).toMatchObject({ call: null, waitsOn: null })
     // Its agent is told nothing: nothing waits for its conversation

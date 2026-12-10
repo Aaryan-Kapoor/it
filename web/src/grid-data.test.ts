@@ -57,7 +57,6 @@ const ws = (key: string, over: Partial<WorkspaceCardRow> = {}): WorkspaceCardRow
   said: null,
   doing: null,
   doings: [],
-  asking: false,
   face: null,
   call: null,
   pinned: false,

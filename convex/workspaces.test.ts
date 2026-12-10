@@ -1166,18 +1166,21 @@ describe('what its agent says', () => {
     expect(await code(f.laptop.mutation(api.workspaces.doing, { ...as, text: 'x'.repeat(LIMITS.workspaceDoing + 1) }))).toBe('limit')
   })
 
-  test('it is asking once it has answered since the person last typed, and is at work no longer', async () => {
+  test('it waits on the person’s words once it has answered since the person last typed, and is at work no longer', async () => {
     const f = await fixture()
     const { key } = await f.start({ harness: 'pi' })
     await begin(f, key, 'run-1', 'pi-1')
     await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
-    expect((await f.owner.query(api.workspaces.list, {}))[0]!.asking).toBe(false)
+    expect((await f.owner.query(api.workspaces.list, {}))[0]!.waitsOn).toBeNull()
     vi.advanceTimersByTime(1000)
     await f.laptop.mutation(api.workspaces.say, { key, text: 'Which side gets the sun?' })
-    expect((await f.owner.query(api.workspaces.list, {}))[0]!.asking).toBe(true)
+    expect((await f.owner.query(api.workspaces.list, {}))[0]!.waitsOn).toBe('words')
     vi.advanceTimersByTime(1000)
     await f.message(key, 'The south side', 'answered-1')
-    expect((await f.owner.query(api.workspaces.list, {}))[0]!.asking).toBe(false)
+    expect((await f.owner.query(api.workspaces.list, {}))[0]!.waitsOn).toBeNull()
+    // Nothing is said of it in another word
+    expect((await f.owner.query(api.workspaces.list, {}))[0]).not.toHaveProperty('asking')
+    expect(await f.owner.query(api.workspaces.get, { key })).not.toHaveProperty('asking')
   })
 
   test('only the newest messages are kept', async () => {

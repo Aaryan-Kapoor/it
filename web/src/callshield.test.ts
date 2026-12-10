@@ -155,7 +155,7 @@ else if (what === 'seat') {
     key: 'wseatviewaaaaaaaaaaa', title: 'Q4 numbers', harness: 'claude-code', via: null, machine: { id: 'm1', name: 'studio' },
     folder: 'money', folderPath: '/home/sam/notes/money', mode: null, status: 'idle', failure: null, stopping: false,
     facts: { start: 'handed_off', startStopped: false, bound: true, via: null, run: null, turn: null, ended: null, stoppedAt: null, machine: { seenAt: now, off: false, revoked: false } },
-    said: null, doing: null, doings: [], asking: true, waitsOn: 'call', call: { id: 'c1', sentence: 'May I move the files?', at: now - 5000, framed: true },
+    said: null, doing: null, doings: [], waitsOn: 'call', call: { id: 'c1', sentence: 'May I move the files?', at: now - 5000, framed: true },
     pinned: false, milestones: { asked: now, claimed: now, began: now, bound: now, heard: now, ended: null }, face: { slug: 'q4', title: 'Q4 numbers', version: 1 },
     bound: true, conversation: null, machineSeenAt: now, machineGone: false, messages: [], turn: null, run: null, startedOn: null, stoppedAt: null,
     createdAt: now, updatedAt: now, archivedAt: null,
@@ -171,7 +171,7 @@ else if (what === 'seat') {
   root.render(
     h('main', { className: 'ws', style: { position: 'relative', width: '1000px', height: '800px' } },
       h(Held, {
-        w: open ? { ...w, call: null, waitsOn: null, asking: false } : w, tone: 'needs', line: { kind: 'call', text: 'May I move the files?' }, clock: null, working: false, allowed, conversation: [], doings: [],
+        w: open ? { ...w, call: null, waitsOn: null } : w, tone: 'needs', line: { kind: 'call', text: 'May I move the files?' }, clock: null, working: false, allowed, conversation: [], doings: [],
         open, onOpen: () => {}, onSend: async () => true, onStop: () => {}, stopAsked: false, onRetry: null, retrying: false, seenCall: null,
         onPutAway: () => {}, menu: { w, allowed, open: false, onOpen: () => {}, onRename: () => {}, onRenameAsked: () => {}, onArchive: () => {},
         onUnarchive: () => {}, onPin: () => {}, faceId: null, display: null, system: null, conversation: null },

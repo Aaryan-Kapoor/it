@@ -49,7 +49,6 @@ const ws = (over: Partial<WorkspaceRow> = {}): WorkspaceRow => ({
   facts: facts(),
   said: null,
   doing: null,
-  asking: false,
   face: null,
   createdAt: NOW - 60 * MIN,
   updatedAt: NOW - 30 * MIN,

@@ -49,7 +49,6 @@ export interface Workspace {
   doing: { text: string; at: number } | null
   /** The agent's last lines of what it is doing, the oldest first. */
   doings: { text: string; at: number }[]
-  asking: boolean
   waitsOn: WorkspaceWaitsOn | null
   call: Call | null
   pinned: boolean

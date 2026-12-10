@@ -61,7 +61,6 @@ function ws(over: Partial<Workspace> = {}): Workspace {
     said: null,
     doing: null,
     doings: [],
-    asking: false,
     waitsOn: null,
     call: null,
     pinned: false,
