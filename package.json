@@ -1,7 +1,7 @@
 {
   "name": "it-monorepo",
   "private": true,
-  "license": "SEE LICENSE IN LICENSE.md",
+  "license": "SUL-1.0",
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -24,6 +24,9 @@
   "dependencies": {
     "convex": "^1.46.0",
     "jose": "^6.1.0"
+  },
+  "overrides": {
+    "ws": "8.23.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.2.0",

@@ -4,17 +4,17 @@ Pull requests are welcome from anyone. A security problem is the one thing not t
 
 ## The contributor agreement
 
-The first time you open a pull request, a bot asks you to sign the [Contributor License Agreement](CONTRIBUTOR_LICENSE_AGREEMENT.md), which is three sentences long. You sign it by posting one sentence as a comment on the pull request, and the bot's own comment gives you that sentence to copy. You sign once, and the signature covers your later pull requests as well. A pull request cannot be merged until every contributor with a commit in it has signed. The repository's owner and its dependency bot are not asked.
+The first time you open a pull request, a bot asks you to sign the [Contributor License Agreement](CONTRIBUTOR_LICENSE_AGREEMENT.md), which is three sentences long. You sign it with one click, with your GitHub account, on the page the bot links to. You sign once, and it covers your later pull requests as well. A pull request cannot be merged until every contributor with a commit in it has signed. The repository's owner and its dependency bot are not asked.
 
-Read the agreement before you sign, because it is short and it gives a lot. You grant the licensor a license to your contribution that lasts for good and cannot be taken back, under copyright and patent, to use it, change it, pass it on, license it to others and sell it, under any terms the licensor chooses, now and later. You confirm that the work is yours to give, and you give it as it is, with no warranty. By its own words the agreement applies from the moment you submit a contribution in any form, and the comment is the record that you agreed. It is separate from [the license](../LICENSE.md), which says what anyone, you included, may do with It.
+Read the agreement before you sign, because it is short and it gives a lot. You give the licensor permanent permission to use your contribution and to license it on any terms, under copyright and patent, now and later. You confirm that the work is yours to give, and you give it as it is, with no warranty. It is separate from [the license](../LICENSE.md), which says what anyone, you included, may do with It.
 
-Three things the bot does are worth knowing beforehand. Your signature is kept in this repository, on the branch `cla-signatures`, as your account's name and id, the pull request and the time. A pull request is locked once it is merged, so a signature on it cannot be withdrawn by editing the comment. And the bot matches each commit to a GitHub account by its author address, so a commit whose address belongs to no account cannot be signed for, and the check stays red until the commit is rewritten with an address that does.
+The bot is CLA assistant, a free service run by SAP, which keeps the record of your signature. It matches each commit to a GitHub account by the commit's author address, so a commit whose address belongs to no account cannot be signed for, and the check stays red until the commit is rewritten with an address that does.
 
 ## What happens to a pull request from a fork
 
 The workflow that builds and tests It runs on a pull request from a fork exactly as it does on a branch of this repository. Nothing It does needs an account, so that workflow is given no secret and a token that can only read, and none of its jobs is held back from a fork. Its last job, "It is ready to merge", passes only when every job of that workflow that blocks a merge has passed. One job does not block: the unit tests on Windows report, and a failure there does not fail it.
 
-The agreement is a second check, "Contributor agreement", from a workflow of its own, and "It is ready to merge" does not wait for it. That workflow is the one that GitHub gives a token that can write, which it uses to keep a signature, to comment on the pull request and to lock it once it is merged. It runs as it is on `master`, checks nothing out, and runs none of the pull request's code. So there are two checks to watch, and a pull request is ready when both are green.
+The agreement is a second check, `license/cla`, which CLA assistant reports from its own service, and "It is ready to merge" does not wait for it. CLA assistant reads who wrote each commit and runs none of the pull request's code. So there are two checks to watch, and a pull request is ready when both are green.
 
 ## Building It
 

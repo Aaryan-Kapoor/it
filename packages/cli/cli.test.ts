@@ -2352,13 +2352,13 @@ describe('add-ons carried by the CLI', () => {
     for (const [id, addon] of Object.entries(ADDONS))
       for (const [name, text] of Object.entries(addon.files))
         if (/\.(js|py)$/.test(name))
-          expect(text.split('\n').slice(0, 2).join(' '), `${id}/${name}`).toMatch(/Copyright \(c\) 2026 Aaryan Kapoor\. .*It License 1\.1\..*LICENSE\.md/)
+          expect(text.split('\n').slice(0, 2).join(' '), `${id}/${name}`).toMatch(/Copyright \(c\) 2026 Aaryan Kapoor\. .*\(SUL-1\.0\)\..*LICENSE\.md/)
   })
   test('a package.json names the license, in every package', () => {
     const root = path.join(__dirname, '../..')
     const tracked = execFileSync('git', ['ls-files', '*package.json'], { cwd: root, encoding: 'utf8' }).split('\n').filter(Boolean)
     expect(tracked.length).toBeGreaterThan(5)
-    for (const file of tracked) expect(JSON.parse(readFileSync(path.join(root, file), 'utf8')).license, file).toBe('SEE LICENSE IN LICENSE.md')
+    for (const file of tracked) expect(JSON.parse(readFileSync(path.join(root, file), 'utf8')).license, file).toBe('SUL-1.0')
   })
   test("Codex's hooks are one fixed command for every event", () => {
     const hooks = JSON.parse(ADDONS.codex!.files['plugins/it-bridge/hooks/hooks.json']!) as { hooks: Record<string, { hooks: { command: string }[] }[]> }
