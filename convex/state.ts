@@ -7,6 +7,7 @@ import { ref, resolveArtifact } from './artifacts'
 import { ownArtifact, requireBrowser, requireCaller, requireMachine } from './lib/authz'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
+import { log } from './lib/log'
 
 // A page's state is two parts kept apart. The agent's part is one record of JSON text, written
 // whole whenever the agent changes it. What the page keeps for itself with It.store is a record
@@ -21,7 +22,10 @@ import { rateLimit } from './lib/limits'
 // that is added is none. So a change is never made record by record beyond a few thousand of
 // them: one that reaches more of what the page already keeps writes all of it afresh, as
 // records that are added, and from that revision on the records from before it are no part of
-// the state (`keptFrom`). They are removed afterwards, a batch at a time.
+// the state (`keptFrom`). They are removed afterwards, a batch at a time. That they are still to
+// be removed is noted in the same function as the change (`leftBehind`), each batch asks for the
+// next, and a pass that comes round every few minutes carries the removing on where a batch
+// failed or never came, so that nothing left behind stays for good.
 
 type State = Record<string, unknown>
 const isObject = (x: unknown): x is State => typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -46,10 +50,21 @@ const IN_PLACE_AT_MOST = CHANGES_AT_MOST
  * every function writes within any one second, and once that is more than 4 MiB it holds the
  * writes that come next back until the second is over. Writing afresh the most a page may keep
  * comes to about that much by itself. So what it left behind is removed only once that second
- * has passed, and a little at a time: the removing is never what holds another write back.
+ * has passed, and a little at a time: the removing is never what holds another write back. The
+ * first batch is asked for from when the change's function began, so a change that took longer
+ * than that to make has it due the moment it is made. The backend program then holds that
+ * batch back as it does any write in that second, and runs it again by itself until it is taken.
  */
 const LEFT_AT_ONCE = 1000
 const LEFT_EVERY_MS = 1500
+/**
+ * How long after a batch was due the removing is taken to have stopped: the batch failed, as
+ * one that ran too long does, and the backend program does not run a failed one again, or it
+ * was never run at all. The pass that carries it on comes round every five minutes.
+ */
+const LEFT_LATE_MS = 120_000
+/** How many pages' removing one pass carries on. The rest wait for the next pass. */
+const LEFT_CARRIED_ON = 50
 
 const encoder = new TextEncoder()
 const sizeOf = (text: string) => encoder.encode(text).length
@@ -365,7 +380,7 @@ async function putKept(
       for (const row of takes) kept.delete(row.key)
       for (const { key, json, bytes } of sets) kept.set(key, { json, bytes })
       for (const [key, { json, bytes }] of kept) await add(key, json, bytes)
-      await ctx.scheduler.runAfter(LEFT_EVERY_MS, internal.state.forgetLeft, { artifactId: at.artifactId, before: at.next })
+      await leaveBehind(ctx, at.artifactId, at.next)
       return
     }
     if (afresh)
@@ -383,20 +398,79 @@ async function putKept(
   return { written, changed: sets.length > 0 || takes.length > 0 || afresh, write }
 }
 
+const leftBehindBy = (ctx: QueryCtx | MutationCtx, artifactId: Id<'artifacts'>) =>
+  ctx.db
+    .query('leftBehind')
+    .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
+    .unique()
+
 /**
- * Removes the records that a page's writing afresh of all it keeps left behind, a batch at a
- * time: those from before the revision it wrote at, which are no part of its state since then.
+ * Notes, in the function that wrote all a page keeps afresh at a revision, that its records
+ * from before that revision are to be removed, and asks for the first batch of them once the
+ * second the writing took up has passed. Where records an earlier change left behind are still
+ * being removed, this takes that over: they are from before this revision too, and the batch
+ * that was due for them does nothing when it comes, so that none follows the writing too soon.
+ */
+async function leaveBehind(ctx: MutationCtx, artifactId: Id<'artifacts'>, before: number): Promise<void> {
+  const noted = await leftBehindBy(ctx, artifactId)
+  const turn = (noted?.turn ?? 0) + 1
+  const nextAt = Date.now() + LEFT_EVERY_MS
+  if (noted) await ctx.db.patch(noted._id, { before, turn, nextAt })
+  const note = noted?._id ?? (await ctx.db.insert('leftBehind', { artifactId, before, atOnce: LEFT_AT_ONCE, nextAt, turn }))
+  await ctx.scheduler.runAfter(LEFT_EVERY_MS, internal.state.forgetLeft, { note, turn })
+}
+
+/**
+ * Removes one batch of the records that a page's writing afresh of all it keeps left behind:
+ * those from before the revision it wrote at, which are no part of its state since then. While
+ * a batch comes back full it asks for the next, and with the last of them goes the note that
+ * there were any. It is asked for by that note, and does nothing where the note has gone, with
+ * the last of the records or with the page, or where the removing was started again after this
+ * batch was asked for.
  */
 export const forgetLeft = internalMutation({
-  args: { artifactId: v.id('artifacts'), before: v.number() },
-  handler: async (ctx, { artifactId, before }) => {
+  args: { note: v.id('leftBehind'), turn: v.number() },
+  handler: async (ctx, { note, turn }) => {
+    const noted = await ctx.db.get(note)
+    if (!noted || noted.turn !== turn) return null
     const left = await ctx.db
       .query('stored')
-      .withIndex('by_artifact_revision', (q) => q.eq('artifactId', artifactId).lt('revision', before))
-      .take(LEFT_AT_ONCE)
+      .withIndex('by_artifact_revision', (q) => q.eq('artifactId', noted.artifactId).lt('revision', noted.before))
+      .take(noted.atOnce)
     for (const row of left) await ctx.db.delete(row._id)
-    if (left.length === LEFT_AT_ONCE) await ctx.scheduler.runAfter(LEFT_EVERY_MS, internal.state.forgetLeft, { artifactId, before })
+    if (left.length < noted.atOnce) await ctx.db.delete(note)
+    else {
+      await ctx.db.patch(note, { nextAt: Date.now() + LEFT_EVERY_MS })
+      await ctx.scheduler.runAfter(LEFT_EVERY_MS, internal.state.forgetLeft, { note, turn })
+    }
     return null
+  },
+})
+
+/**
+ * Every few minutes: carries on the removing of what a change left behind wherever the batch
+ * that was due did not come. The backend program stops a function that runs too long, takes
+ * back all it did, and does not run it again, so a batch that failed so asked for no other. The
+ * removing is started again here with batches of half the size, down to a single record, so
+ * that it gets on even where a batch of the size before fails every time. Says how many pages'
+ * removing it carried on.
+ */
+export const carryOnForgetting = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    const now = Date.now()
+    const late = await ctx.db
+      .query('leftBehind')
+      .withIndex('by_next', (q) => q.lt('nextAt', now - LEFT_LATE_MS))
+      .take(LEFT_CARRIED_ON)
+    // One page's batch after another's, as far apart as one page's own batches are
+    for (const [n, noted] of late.entries()) {
+      const turn = noted.turn + 1
+      await ctx.db.patch(noted._id, { atOnce: Math.max(1, Math.floor(noted.atOnce / 2)), nextAt: now + n * LEFT_EVERY_MS, turn })
+      await ctx.scheduler.runAfter(n * LEFT_EVERY_MS, internal.state.forgetLeft, { note: noted._id, turn })
+    }
+    if (late.length) log('state.left_behind_carried_on', { count: late.length }, 'warn')
+    return late.length
   },
 })
 
@@ -548,8 +622,13 @@ export async function revisionNow(ctx: QueryCtx | MutationCtx, artifactId: Id<'a
   return revisionFrom(await revisionRecord(ctx, artifactId), () => stateRecord(ctx, artifactId))
 }
 
-/** Removes every value a page keeps for itself, a batch at a time, for a page that is going. True when there may be more. */
+/**
+ * Removes every value a page keeps for itself, a batch at a time, for a page that is going, the
+ * records a change left behind among them, and the note that there were any. True when there may be more.
+ */
 export async function forgetKept(ctx: MutationCtx, artifactId: Id<'artifacts'>, most: number): Promise<boolean> {
+  const noted = await leftBehindBy(ctx, artifactId)
+  if (noted) await ctx.db.delete(noted._id)
   const rows = await ctx.db
     .query('stored')
     .withIndex('by_artifact_key', (q) => q.eq('artifactId', artifactId))

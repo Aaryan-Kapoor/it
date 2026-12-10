@@ -10,13 +10,15 @@
 // backend, which counts nothing itself: `bulk.test.ts` makes the same changes against the
 // backend program.
 import { LIMITS, STORE_KEY } from '@it/protocol'
+import { makeFunctionReference } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { api, internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
+import crons from './crons'
 import schema from './schema'
-import { startState, write } from './state'
+import { forgetLeft, startState, write } from './state'
 
 const modules = import.meta.glob('./**/*.ts')
 const SITE = 'https://backend.test'
@@ -279,4 +281,292 @@ describe('a change to thousands of the values a page keeps', () => {
     await removed2()
     expect(await records2()).toEqual([])
   }, 120_000)
+})
+
+describe('the removing of what a change to thousands of values left behind', () => {
+  const put: (() => void)[] = []
+  afterEach(() => {
+    for (const back of put.splice(0)) back()
+    vi.restoreAllMocks()
+  })
+  /**
+   * Has a batch of the removing fail wherever `when` says so, as the backend program fails a
+   * function it stopped for running too long: after the function has done its work, with nothing
+   * of it kept, and never run again. Answers with how many batches failed so.
+   */
+  function stoppedWhere(when: (run: number, ctx: any) => boolean | Promise<boolean>) {
+    const held = forgetLeft as unknown as { _handler: (ctx: any, args: any) => Promise<unknown> }
+    const real = held._handler
+    let runs = 0
+    let stopped = 0
+    held._handler = async (ctx, args) => {
+      if (!(await when(++runs, ctx))) return real(ctx, args)
+      // What it removes is taken back when it fails. What it asks to be run later would be too,
+      // but the stand-in backend would still try to run it, so that is never asked of it
+      await real({ ...ctx, scheduler: { runAfter: async () => null, runAt: async () => null } }, args)
+      stopped++
+      throw new Error('Function execution timed out (maximum duration: 1s)')
+    }
+    put.push(() => {
+      held._handler = real
+    })
+    // What the stand-in backend says of a scheduled function that failed is not this test's to print
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    return () => stopped
+  }
+  /**
+   * Lets the clock go on for so long, and then runs each periodic pass of the backend's that
+   * comes round at least that often, once, as `crons.ts` has the backend program run them. The
+   * stand-in backend runs none of them by itself.
+   */
+  async function comeRound(t: T, ms: number) {
+    await vi.advanceTimersByTimeAsync(ms)
+    await t.finishInProgressScheduledFunctions()
+    let ran = 0
+    for (const pass of Object.values(crons.crons)) {
+      const { seconds = 0, minutes = 0, hours = 0 } = pass.schedule as { seconds?: number; minutes?: number; hours?: number }
+      const every = ((hours * 60 + minutes) * 60 + seconds) * 1000
+      if (pass.schedule.type !== 'interval' || every === 0 || every > ms) continue
+      await t.mutation(makeFunctionReference<'mutation'>(pass.name), (pass.args as [Record<string, never>])[0])
+      ran++
+    }
+    // Were no pass run, a test that waits for one would say nothing of them
+    expect(ran).toBeGreaterThan(0)
+  }
+  /** How many of these records are from before a revision. */
+  const older = (rows: { revision: number }[], revision: number) => rows.filter((row) => row.revision < revision).length
+
+  test('goes on after a batch that the backend program stopped for running too long, until nothing from before the change is left', async () => {
+    const { t, patch, state, records, removed } = await withPage()
+    await patch({ title: 'a plan', [STORE_KEY]: names(MANY, (i) => i) })
+    const stopped = stoppedWhere((run) => run === 1)
+    const changed = await patch({ [STORE_KEY]: names(MANY, (i) => -1 - i) })
+    const now = await state()
+    await removed()
+    // The first batch was stopped with nothing of it kept, and asked for no other: every record from before the change is still there
+    expect([stopped(), older(await records(), changed.revision)]).toEqual([1, MANY])
+    expect(await state()).toEqual(now)
+    // The backend's periodic passes come round, and the removing goes on from there to its end
+    await comeRound(t, 10 * 60_000)
+    await removed()
+    expect([stopped(), older(await records(), changed.revision), (await records()).length]).toEqual([1, 0, MANY])
+    expect(await state()).toEqual(now)
+  }, 120_000)
+
+  test('is carried on with batches of half the size where a batch of the size before fails every time', async () => {
+    const { t, patch, state, records, removed } = await withPage()
+    const notes = () => t.run((ctx) => ctx.db.query('leftBehind').collect())
+    await patch({ [STORE_KEY]: names(MANY, (i) => i) })
+    // On a machine so slow that no batch of more than 300 records is done in time
+    const stopped = stoppedWhere(async (_run, ctx) => ((await ctx.db.query('leftBehind').first())?.atOnce ?? 0) > 300)
+    const changed = await patch({ [STORE_KEY]: names(MANY, (i) => -1 - i) })
+    const now = await state()
+    const sizes: number[] = []
+    for (let pass = 1; pass <= 2; pass++) {
+      await removed()
+      // Each batch that failed removed nothing, and what is read of the state is as it was
+      expect([stopped(), older(await records(), changed.revision)]).toEqual([pass, MANY])
+      expect(await state()).toEqual(now)
+      sizes.push((await notes())[0]!.atOnce)
+      await comeRound(t, 5 * 60_000)
+    }
+    sizes.push((await notes())[0]!.atOnce)
+    // A thousand at a time, then five hundred, then two hundred and fifty, which is done in time
+    expect(sizes).toEqual([1000, 500, 250])
+    await removed()
+    expect([stopped(), older(await records(), changed.revision), (await records()).length, await notes()]).toEqual([2, 0, MANY, []])
+    expect(await state()).toEqual(now)
+    // Down to one record at a time and no further, where even that fails
+    await t.run(async (ctx) => {
+      const page = (await ctx.db.query('artifacts').first())!._id
+      await ctx.db.insert('leftBehind', { artifactId: page, before: changed.revision, atOnce: 3, nextAt: 0, turn: 9 })
+    })
+    const smaller: number[] = []
+    for (let pass = 0; pass < 3; pass++) {
+      await t.mutation(internal.state.carryOnForgetting, {})
+      // Looked at before its batch runs, and found nothing more to remove
+      smaller.push((await notes())[0]!.atOnce)
+      await t.run(async (ctx) => ctx.db.patch((await ctx.db.query('leftBehind').first())!._id, { nextAt: 0 }))
+    }
+    expect(smaller).toEqual([1, 1, 1])
+    await removed()
+    expect(await notes()).toEqual([])
+  }, 120_000)
+
+  /** How each batch of the removing that the backend was asked for went, in the order they were asked for. */
+  const batches = async (t: T) =>
+    (await t.run((ctx) => ctx.db.system.query('_scheduled_functions').collect())).filter((job) => job.name === 'state:forgetLeft').map((job) => job.state.kind)
+
+  test('is done once, by one run of batches, where the backend program was stopped with a batch still to come and started again later', async () => {
+    // Started again within moments: the batch that was due is run, and the periodic pass finds nothing to carry on
+    const soon = await withPage()
+    await soon.patch({ [STORE_KEY]: names(MANY, (i) => i) })
+    const first = await soon.patch({ [STORE_KEY]: names(MANY, (i) => -1 - i) })
+    expect([await batches(soon.t), (await soon.t.run((ctx) => ctx.db.query('leftBehind').collect())).map((n) => [n.before, n.atOnce, n.turn])]).toEqual([
+      ['pending'],
+      [[first.revision, 1000, 1]],
+    ])
+    await soon.removed()
+    expect(await soon.t.mutation(internal.state.carryOnForgetting, {})).toBe(0)
+    // Two batches of a thousand, and a last one of a hundred
+    expect([await batches(soon.t), older(await soon.records(), first.revision), (await soon.records()).length]).toEqual([
+      ['success', 'success', 'success'],
+      0,
+      MANY,
+    ])
+
+    // Started again ten minutes later, and the periodic pass comes round before the batch that was
+    // due is run: the pass carries the removing on, and the batch from before does nothing
+    const late = await withPage()
+    await late.patch({ [STORE_KEY]: names(MANY, (i) => i) })
+    const second = await late.patch({ [STORE_KEY]: names(MANY, (i) => -1 - i) })
+    const now = await late.state()
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+    expect(await late.t.mutation(internal.state.carryOnForgetting, {})).toBe(1)
+    expect((await late.t.run((ctx) => ctx.db.query('leftBehind').collect())).map((n) => [n.before, n.atOnce, n.turn])).toEqual([[second.revision, 500, 2]])
+    await late.removed()
+    // The one from before, which removed nothing, and then four of five hundred and one of a hundred: no record was asked for twice
+    expect(await batches(late.t)).toEqual(Array.from({ length: 6 }, () => 'success'))
+    expect([
+      older(await late.records(), second.revision),
+      (await late.records()).length,
+      await late.t.run((ctx) => ctx.db.query('leftBehind').collect()),
+    ]).toEqual([0, MANY, []])
+    expect(await late.state()).toEqual(now)
+    // A batch asked for in that removal, should it come only after a later change left records behind, does nothing for them
+    const earlier = (await late.t.run((ctx) => ctx.db.system.query('_scheduled_functions').collect())).find((job) => job.name === 'state:forgetLeft')!
+    await late.patch({ [STORE_KEY]: names(MANY, (i) => `again ${i}`) })
+    await late.t.mutation(internal.state.forgetLeft, earlier.args[0] as { note: Id<'leftBehind'>; turn: number })
+    expect([(await late.records()).length, (await late.t.run((ctx) => ctx.db.query('leftBehind').collect())).map((n) => n.turn)]).toEqual([2 * MANY, [1]])
+    await late.removed()
+    expect((await late.records()).length).toBe(MANY)
+    // And a pass that comes round while batches follow one another as they should leaves them to it
+    const going = await withPage()
+    await going.patch({ [STORE_KEY]: names(MANY, (i) => i) })
+    await going.patch({ [STORE_KEY]: names(MANY, (i) => -1 - i) })
+    await vi.advanceTimersByTimeAsync(1500)
+    await going.t.finishInProgressScheduledFunctions()
+    expect([await going.t.mutation(internal.state.carryOnForgetting, {}), await batches(going.t)]).toEqual([0, ['success', 'pending']])
+  }, 120_000)
+
+  test('takes in what a second change to thousands of values leaves behind, whether the first one’s removing is under way or has stopped', async () => {
+    // Under way: one batch of the first change's is done, and the next is due
+    const under = await withPage()
+    await under.patch({ [STORE_KEY]: names(MANY, (i) => i) })
+    const first = await under.patch({ [STORE_KEY]: names(MANY, (i) => -1 - i) })
+    await vi.advanceTimersByTimeAsync(1500)
+    await under.t.finishInProgressScheduledFunctions()
+    expect(older(await under.records(), first.revision)).toBe(MANY - 1000)
+    const second = await under.patch({ [STORE_KEY]: names(MANY, (i) => `again ${i}`) })
+    expect((await under.t.run((ctx) => ctx.db.query('leftBehind').collect())).map((n) => [n.before, n.turn])).toEqual([[second.revision, 2]])
+    // Nothing the second change wrote is removed, before its removing or after
+    expect(await under.state()).toEqual({ [STORE_KEY]: names(MANY, (i) => `again ${i}`) })
+    await under.removed()
+    // The first change's two, of which the second did nothing, and then all 3,200 from before the second change: three thousand and two hundred
+    expect(await batches(under.t)).toEqual(Array.from({ length: 6 }, () => 'success'))
+    expect([
+      older(await under.records(), second.revision),
+      (await under.records()).length,
+      await under.t.run((ctx) => ctx.db.query('leftBehind').collect()),
+    ]).toEqual([0, MANY, []])
+    expect(await under.state()).toEqual({ [STORE_KEY]: names(MANY, (i) => `again ${i}`) })
+
+    // Stopped: the first change's first batch failed, and no pass has come round yet
+    const halted = await withPage()
+    await halted.patch({ [STORE_KEY]: names(MANY, (i) => i) })
+    const stopped = stoppedWhere((run) => run === 1)
+    const third = await halted.patch({ [STORE_KEY]: names(MANY, (i) => -1 - i) })
+    await halted.removed()
+    expect([stopped(), older(await halted.records(), third.revision)]).toEqual([1, MANY])
+    const fourth = await halted.patch({ [STORE_KEY]: names(MANY, (i) => `again ${i}`) })
+    await halted.removed()
+    // The second change started the removing again by itself, for what both left behind
+    expect([stopped(), older(await halted.records(), fourth.revision), (await halted.records()).length]).toEqual([1, 0, MANY])
+    expect(await halted.t.run((ctx) => ctx.db.query('leftBehind').collect())).toEqual([])
+    expect(await halted.state()).toEqual({ [STORE_KEY]: names(MANY, (i) => `again ${i}`) })
+    // And a pass that comes round later finds nothing of either
+    await comeRound(halted.t, 10 * 60_000)
+    expect(await batches(halted.t)).toEqual(['failed', 'success', 'success', 'success', 'success', 'success'])
+  }, 120_000)
+
+  test('goes with a page that is deleted meanwhile, with all the page kept, and nothing is carried on for it afterwards', async () => {
+    /** Deletes the page as `it delete` does: its own record at once, and what hung off it a batch at a time. */
+    const deleted = async (t: T, page: Id<'artifacts'>) => {
+      await t.run((ctx) => ctx.db.delete(page))
+      await t.mutation(internal.retention.purgeArtifact, { artifactId: page })
+    }
+    const naming = (t: T, page: string) =>
+      t.run(async (ctx) => {
+        const out: string[] = []
+        for (const table of Object.keys(schema.tables) as (keyof typeof schema.tables)[])
+          if ((await ctx.db.query(table).collect()).some((row) => JSON.stringify(row).includes(page))) out.push(table)
+        return out
+      })
+    // With a batch of the removing still to come
+    const due = await withPage()
+    await due.patch({ [STORE_KEY]: names(MANY, (i) => i) })
+    await due.patch({ [STORE_KEY]: names(MANY, (i) => -1 - i) })
+    expect((await naming(due.t, due.page)).sort()).toEqual(['artifacts', 'leftBehind', 'rateLimits', 'revisions', 'states', 'stored'])
+    await deleted(due.t, due.page)
+    // The note that records were left behind went with the first batch of what hung off the page
+    expect(await due.t.run((ctx) => ctx.db.query('leftBehind').collect())).toEqual([])
+    await due.removed()
+    expect([await due.records(), await naming(due.t, due.page), await batches(due.t)]).toEqual([[], [], ['success']])
+
+    // And with the removing stopped by a batch that failed
+    const halted = await withPage()
+    await halted.patch({ [STORE_KEY]: names(MANY, (i) => i) })
+    const stopped = stoppedWhere((run) => run === 1)
+    await halted.patch({ [STORE_KEY]: names(MANY, (i) => -1 - i) })
+    await halted.removed()
+    expect([stopped(), (await halted.records()).length]).toEqual([1, 2 * MANY])
+    await deleted(halted.t, halted.page)
+    await halted.removed()
+    expect([await halted.records(), await naming(halted.t, halted.page)]).toEqual([[], []])
+    await comeRound(halted.t, 10 * 60_000)
+    expect([await halted.t.mutation(internal.state.carryOnForgetting, {}), await batches(halted.t)]).toEqual([0, ['failed']])
+  }, 120_000)
+
+  test('begins with the first change that reaches more than 2,000 of the records a page has, and that change writes all the page keeps', async () => {
+    const { t, patch, state, records, noted, removed } = await withPage()
+    const notes = () => t.run((ctx) => ctx.db.query('leftBehind').collect())
+    // One fewer than a page may keep
+    const all: Record<string, unknown> = names(LIMITS.storeKeys - 1, (i) => i)
+    const first = await patch({ [STORE_KEY]: all })
+    // Exactly 2,000 of them changed, and one added beside them, which is no record that was there: each is written where it is
+    const at = await patch({ [STORE_KEY]: { ...names(2000, (i) => -1 - i), added: true } })
+    Object.assign(
+      all,
+      names(2000, (i) => -1 - i),
+      { added: true },
+    )
+    expect(await state()).toEqual({ [STORE_KEY]: all })
+    const inPlace = await records()
+    expect([inPlace.length, inPlace.filter((r) => r.revision === at.revision).length, (await noted()).keptFrom, await notes(), await batches(t)]).toEqual([
+      LIMITS.storeKeys,
+      2001,
+      undefined,
+      [],
+      [],
+    ])
+    // 2,001 of them changed: every value the page keeps is written afresh, the 2,999 that did not change among them
+    const over = await patch({ [STORE_KEY]: names(2001, (i) => `over ${i}`) })
+    Object.assign(
+      all,
+      names(2001, (i) => `over ${i}`),
+    )
+    expect(await state()).toEqual({ [STORE_KEY]: all })
+    const afresh = await records()
+    expect([afresh.filter((r) => r.revision === over.revision).length, older(afresh, over.revision), (await noted()).keptFrom]).toEqual([
+      LIMITS.storeKeys,
+      LIMITS.storeKeys,
+      over.revision,
+    ])
+    expect((await notes()).map((n) => [n.artifactId, n.before, n.atOnce, n.turn])).toEqual([[afresh[0]!.artifactId, over.revision, 1000, 1]])
+    expect(over.revision).toBe(first.revision + 2)
+    await removed()
+    // Five batches of a thousand, and a sixth that finds none left
+    expect([(await records()).length, await notes(), await batches(t)]).toEqual([LIMITS.storeKeys, [], Array.from({ length: 6 }, () => 'success')])
+    expect(await state()).toEqual({ [STORE_KEY]: all })
+  }, 240_000)
 })

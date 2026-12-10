@@ -493,6 +493,24 @@ export default defineSchema({
     .index('by_artifact_gone', ['artifactId', 'gone', 'revision'])
     .index('by_artifact_revision', ['artifactId', 'revision']),
 
+  // What a change that wrote all a page keeps afresh left behind and is still to be removed: the
+  // records of the page's values from before the revision `before`, which is never later than
+  // the page's `keptFrom`. It is written in the same function as the change, so no record is
+  // left behind that is not noted here, and it goes with the last of them, or with the page.
+  // They are removed a batch at a time, each batch asking for the next. `atOnce` is how many
+  // records a batch removes, `nextAt` is when the next batch is due, by which one that never
+  // came is found, and `turn` counts the times the removing was started, so that a batch from
+  // before the last start does nothing.
+  leftBehind: defineTable({
+    artifactId: v.id('artifacts'),
+    before: v.number(),
+    atOnce: v.number(),
+    nextAt: v.number(),
+    turn: v.number(),
+  })
+    .index('by_artifact', ['artifactId'])
+    .index('by_next', ['nextAt']),
+
   // Something a person did on a page. Stored before anything tries to deliver it.
   actions: defineTable({
     userId: v.id('users'),
