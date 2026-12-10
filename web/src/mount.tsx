@@ -31,7 +31,7 @@ import {
 } from '@it/protocol'
 import { useConvex } from 'convex/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { attendance, SITE_TOUCH_MS, siteTouchedAt } from './attended'
+import { attendance, type Doc, SITE_TOUCH_MS, siteTouchedAt } from './attended'
 import { askTwice } from './backend'
 import { EmbedLayer } from './embeds'
 import {
@@ -268,6 +268,12 @@ export function Mount({
     // page, as the browser reports it, and not one on the site or before the page was shown
     const presence = attendance(() => frame.current)
     const { activation, inFrame, lastElsewhere, attended } = presence
+    /**
+     * The document the channel in use speaks for, as attended.ts counts them: the one that said
+     * hello for it, and, once the frame has loaded since and that document has answered that it is
+     * the one that loaded, the document that began at that load. Nothing while there is no channel.
+     */
+    let speaks: Doc | null = null
     const toPage = (to: MessagePort, message: SiteToPage) => to.postMessage(message)
     // The players and maps of the document the frame shows now, which go when it does
     const embeds = layer.current
@@ -751,6 +757,8 @@ export function Mount({
     const fromPage = async (from: MessagePort, message: PageToSite) => {
       // Only the channel of the document the frame shows now is heard: one whose document is gone was closed, and nothing on it is taken
       if (!message || typeof message !== 'object' || from !== port.current) return
+      // The document it speaks for, as the site counts them (attended.ts), whose the person's acting is
+      const doc = speaks
       if (embeds?.take(message)) return
       // Where the page wants the seat: only noted, and laid on the site's next frame (seat.ts). A
       // showing with no seat said nothing of one, and what a page says of it anyway goes nowhere
@@ -779,7 +787,7 @@ export function Mount({
         if (faulted.current === mount.version) return
         faulted.current = mount.version
         try {
-          const was = attended()
+          const was = attended(doc)
           await submit(
             convex,
             user,
@@ -866,7 +874,7 @@ export function Mount({
           if (e.name === MESSAGE) throw new Error(`A page may not send an action named ${MESSAGE}.`)
           // Said by the site, not the page: whether the person was at this page when it sent this.
           // A page can send actions with nobody touching it, and its agent should know which is which.
-          const was = attended()
+          const was = attended(doc)
           // The files it carries go beside it, and are said in what it carries by their numbers
           const files: Blob[] = []
           const envelope: Sent = {
@@ -992,8 +1000,9 @@ export function Mount({
      */
     const documentGone = () => {
       const was = port.current
-      // Nothing known of the person at it is the next document's
-      presence.forget()
+      // Nothing known of the person at it is the next document's, and nothing waiting on it is settled by the next
+      presence.begin()
+      speaks = null
       // What it opened with the microphone and the camera ends first, while the channel is still
       // open to say why to whatever holds it, and closes now, and not at a picture or a piece of
       // sound that a page which stopped taking them would never be sent.
@@ -1073,8 +1082,10 @@ export function Mount({
         // reported, and the address is opened then. Another click on the site meanwhile makes
         // it impossible to tell, and then it is not opened at all.
         const noted = siteTouchedAt()
+        // And only for the document that asked: one that has taken its place since asked nothing
+        const asker = presence.now()
         setTimeout(() => {
-          if (live && siteTouchedAt() === noted && activation?.isActive && inFrame()) open()
+          if (live && !asker.gone && siteTouchedAt() === noted && activation?.isActive && inFrame()) open()
         }, unsure)
         return
       }
@@ -1119,6 +1130,9 @@ export function Mount({
           if (asking.afterHello) {
             onItsLoad = true
             unclaimed = false
+            // The load was its own: what the site knows of the person at the document the frame
+            // shows now, which began at that load, is the channel's document's
+            speaks = presence.now()
             // The page's script holds what it asks of the microphone and the camera until the site
             // has counted its document's own load, which ends nothing it asks for from now on
             ;(e.source as Window).postMessage({ type: 'it:loaded' }, '*')
@@ -1152,6 +1166,7 @@ export function Mount({
         documentGone()
         const channel = new MessageChannel()
         port.current = channel.port1
+        speaks = presence.now()
         // Its load may have reached the site before its hello did
         onItsLoad = unclaimed
         unclaimed = false

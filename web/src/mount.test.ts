@@ -516,6 +516,39 @@ describe('the frame around a page', () => {
     }
   })
 
+  test('where the browser speaks of one frame, its word goes at each load of the frame, comes again for the channel once its document answers that the load was its own, and settles nothing for the document before', async () => {
+    const proto = MessageEvent.prototype as { userActivation?: unknown }
+    Object.defineProperty(proto, 'userActivation', { configurable: true, get: () => ({ isActive: true, hasBeenActive: true }) })
+    try {
+      const page = await show()
+      await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+      const port = page.ports()[0]!
+      await page.fromFrame({ type: 'it:touch' })
+      // The document's own load, which it answers for: the word from before it is forgotten
+      await page.loads()
+      await page.send(port, action('click-0040'), 400)
+      expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0040', attended: false })
+      // A word after it counts for the channel, which speaks for the document that loaded
+      await page.fromFrame({ type: 'it:touch' })
+      await page.send(port, action('click-0041'))
+      expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0041', attended: true })
+      // Another document, of which nothing is known, sends an action that waits for the frame's word;
+      // then the frame loads, and the document there answers nothing, and its word comes: the action
+      // is not the person's
+      await page.fromFrame({ type: 'it:hello', doc: 'doc-2' })
+      const next = page.ports().at(-1)!
+      next.onmessage = () => {}
+      next.postMessage(action('click-0042'))
+      await act(() => pause(5))
+      await page.loads(false)
+      await page.fromFrame({ type: 'it:touch' })
+      await arrived(() => submitted().some((e) => e.clientActionId === 'click-0042'))
+      expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0042', attended: false })
+    } finally {
+      delete proto.userActivation
+    }
+  })
+
   test('a click on the site itself is not taken for the person acting in the page', async () => {
     // The clock is the test's: a browser goes on saying that the person has just acted for some
     // seconds after a click, and the site waits those seconds out, so they are passed by hand
