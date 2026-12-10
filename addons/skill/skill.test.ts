@@ -461,6 +461,12 @@ describe('the agent skill', () => {
     // Its small page sends no files, which the site refuses
     expect(attention).toContain('It carries data, and no files.')
     expect(source('../../web/src/call.tsx')).toContain('The small page of a call sends no files.')
+    // The part on reading what arrives says the same of a call's answer, in the words the program gives it
+    expect(more.actions).toContain('`answer to your call`')
+    expect(more.actions).toContain('`[It] The small page of your call`')
+    expect(briefClick({ id: 'a1', artifact: 'q4', title: 'Q4', name: 'delete', payload: {}, at: 0, call: { sentence: 'May I?' } })).toContain(
+      'answer to your call',
+    )
     // What the command prints
     expect(main).toMatch(/return \{\n\s+call: begun\.call,[\s\S]{0,300}\n\s+replaced,/)
     expect(attention).toContain('prints the call\'s id as `call`, and `"replaced": true`')
