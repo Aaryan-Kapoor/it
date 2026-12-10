@@ -62,6 +62,7 @@ import {
   type Offered,
   RECEIPTS_MOST,
 } from './delivery-recovery'
+import { step } from './failing'
 import {
   APP_NAMES,
   api,
@@ -6445,6 +6446,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // no person ever ran a command, is counted like any other.
   begin()
   const usage = startSender()
+  // The service is up: whatever fails from here on fails while it runs
+  step('running')
   /** What is counted as this service starts, and once a day while it runs: that it runs, and what kind of machine this is. */
   const countMachine = () => {
     record('service.started', thisProgram())
