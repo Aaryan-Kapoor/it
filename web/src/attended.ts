@@ -8,14 +8,20 @@
 // which can say anything. What counts is what the browser itself says, and browsers say it in two
 // ways.
 //
-// Chromium says it of the frame itself. Every message the frame sends carries the browser's own
-// word on whether the person had just acted in that document (`MessageEvent.userActivation`,
-// which the in-page script asks for with `includeUserActivation`, and no script can set). A press
-// on the site, in another page's frame or in another call's does not make it true: the browser
-// gives the person's acting to the document acted in and to the documents around it, never to
-// one beside or inside it of another origin, and every page is of an origin of its own. So where
-// the browser says it with a message, that is all that is gone by: an action sent while it is true,
-// or within half a minute of a message on which it was, is the person's, at once and with no wait.
+// Chromium says it of the one document that sends a message: one posted with
+// `includeUserActivation` carries the browser's own word on whether the person had just acted in
+// the document that posted it (`MessageEvent.userActivation`), and no script can set it. A press on
+// the site, in another page's frame or in another call's does not make it true of a frame: the
+// browser gives the person's acting to the document acted in and to the documents around it, never
+// to one beside or inside it of another origin, and every page is of an origin of its own. A
+// channel can be handed from one document to another, though, and the browser speaks of whichever
+// sends on it. So the site believes that word only on a message whose source it has checked to be
+// the frame's own window: the in-page script posts `it:touch` there as the person presses, taps
+// or types, while the browser says the person has acted in its document (as a press in a frame
+// inside it makes it say), and just before it sends an action. Nothing that comes over a channel
+// says anything of the person. Where the browser says it so, that is all that is gone by: an action
+// sent within half a minute of such a word from the frame is the person's, one that comes before
+// the word waits a moment for it, and another document in the frame starts with nothing.
 //
 // Firefox and Safari say it only of the whole tab (`navigator.userActivation`): the person has
 // just clicked, tapped or typed somewhere in it, frames included. There the site goes by that and
@@ -57,8 +63,14 @@ export const siteTouchedAt = (): number => touched
 /** What the browser says of whether the person has just acted in the tab, where it says it. */
 export type Activation = { isActive: boolean }
 
-/** Whether this browser says, with each message a frame sends, whether the person had just acted in that frame. */
-export const FRAME_SAYS: boolean = typeof MessageEvent === 'function' && 'userActivation' in MessageEvent.prototype
+/** Whether this browser says, with a message a frame sends, whether the person had just acted in the document that sent it. */
+export const frameSays = (): boolean => typeof MessageEvent === 'function' && 'userActivation' in MessageEvent.prototype
+/**
+ * How long an action from a frame that has not yet been seen to be acted in waits for the frame's
+ * own word to arrive: the in-page script says it on the window just before it sends an action, and
+ * the browser does not keep the order of a window's messages and a channel's between them.
+ */
+export const TOLD_WAIT_MS = 250
 
 /** What the browser itself said, with this message, of the person acting in the document that sent it. */
 const saidWith = (e: MessageEvent | undefined): boolean => (e as { userActivation?: Activation | null } | undefined)?.userActivation?.isActive === true
@@ -101,14 +113,20 @@ export interface Attendance {
   inFrame(): boolean
   /** The last moment the browser may have begun saying "the person just acted" of something that was not in this frame. */
   lastElsewhere(): number
-  /** Takes what the browser said with a message from the frame's document, every message it sends over its channel. */
-  heard(e: MessageEvent): void
+  /**
+   * Takes what the browser said, with an `it:touch`, of the person acting in the document that
+   * sent it. Only a message whose source the caller has checked is the frame's own window: a
+   * channel can be handed to any document, and the browser speaks of whichever one sends on it.
+   */
+  told(e: MessageEvent): void
+  /** The frame shows another document now: nothing known of the person acting in the one before is the new one's. */
+  forget(): void
   /**
    * Whether the person was at the frame when it sent `e`, or something without a message, noted
    * at once: yes, no, or, where only the tab's word can be gone by and it is so soon after
    * something elsewhere that it cannot yet be told, a wait that then says which.
    */
-  attended(e?: MessageEvent): boolean | (() => Promise<boolean>)
+  attended(): boolean | (() => Promise<boolean>)
   /** The frame comes into view now: what the browser says of a press made before is not counted, and nothing done before in the frame is remembered. */
   anew(): void
   /** Stops looking. */
@@ -131,21 +149,42 @@ export function attendance(frame: () => HTMLIFrameElement | null): Attendance {
   const look = () => {
     if (inFrame() && (activation ? activation.isActive && Date.now() - lastElsewhere() > SITE_TOUCH_MS : true)) touchedAt = Date.now()
   }
-  const looking = FRAME_SAYS ? undefined : setInterval(look, 500)
-  const heard = (e: MessageEvent) => {
-    if (saidWith(e)) saidAt = Date.now()
+  const says = frameSays()
+  const looking = says ? undefined : setInterval(look, 500)
+  /** Waiting for the frame's own word, each told when it comes. */
+  const waiting = new Set<() => void>()
+  const told = (e: MessageEvent) => {
+    if (!saidWith(e)) return
+    saidAt = Date.now()
+    for (const fn of [...waiting]) fn()
   }
+  const fresh = () => showing() && saidAt > 0 && Date.now() - saidAt < ATTENDED_MS
   return {
     activation,
     inFrame,
     lastElsewhere,
-    heard,
+    told,
+    forget: () => {
+      saidAt = 0
+      touchedAt = 0
+    },
     // What matters is how things stood at that moment, so that is noted at once; where the person
     // goes while the answer is being waited for (back to the grid, to another tab) changes nothing.
-    attended: (e) => {
-      if (FRAME_SAYS) {
-        if (e) heard(e)
-        return showing() && saidAt > 0 && Date.now() - saidAt < ATTENDED_MS
+    attended: () => {
+      if (says) {
+        if (fresh()) return true
+        if (!showing()) return false
+        // The frame's word may still be on its way, a moment behind the action
+        return () =>
+          new Promise<boolean>((resolve) => {
+            const done = () => {
+              clearTimeout(timer)
+              waiting.delete(done)
+              resolve(fresh())
+            }
+            const timer = setTimeout(done, TOLD_WAIT_MS)
+            waiting.add(done)
+          })
       }
       look()
       if (!inFrame()) return false

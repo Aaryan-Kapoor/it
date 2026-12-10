@@ -238,16 +238,6 @@ function emit(): void {
 }
 
 /**
- * Where the browser can say so, each message to the site carries the browser's own word on
- * whether the person had just pressed, tapped or typed in this document when it was sent
- * (`includeUserActivation`, which Chromium has). No script can set that word, this one and the
- * page's own included, so the site goes by it in place of what it can only guess from the whole
- * tab. Elsewhere a message is sent as it is.
- */
-const STAMPED: StructuredSerializeOptions | undefined =
-  typeof MessageEvent === 'function' && 'userActivation' in MessageEvent.prototype ? ({ includeUserActivation: true } as StructuredSerializeOptions) : undefined
-
-/**
  * Hands one message to the site. A port sends a copy, and what cannot be copied (a function, an
  * element of the page) it refuses by throwing. Whoever asked is told so, as of any refusal, and
  * nothing else is held up by it: thrown on from here, it ended the sending of everything that
@@ -255,8 +245,7 @@ const STAMPED: StructuredSerializeOptions | undefined =
  */
 function post(to: MessagePort, message: PageToSite): void {
   try {
-    if (STAMPED) to.postMessage(message, STAMPED)
-    else to.postMessage(message)
+    to.postMessage(message)
   } catch {
     if (!('requestId' in message)) return
     const answer = waiting.get(message.requestId)
@@ -273,20 +262,35 @@ function post(to: MessagePort, message: PageToSite): void {
 }
 
 function send(message: PageToSite): void {
+  // The browser's word on the person goes on the window, a moment ahead of the action itself
+  if (message.type === 'it:action') touched(true)
   if (port) post(port, message)
   else unsent.push(message)
 }
 
-// Where the browser stamps a message so, the site is told as each press, tap or key here happens,
-// stamped by the browser: an action can follow the press that caused it by some seconds, after the
-// browser has stopped saying the person just acted, and the site counts a press for half a minute.
+// Where the browser can say so (`includeUserActivation`, which Chromium has), the site is told on
+// the window, with the browser's own word on whether the person had just pressed, tapped or typed
+// in this document, which no script can set: as each press, tap or key here happens; while the
+// browser says the person has acted here, which a press in a frame inside the page makes it say
+// too; and just before an action is sent. An action can follow the press that caused it by some
+// seconds, after the browser has stopped saying so, and the site counts a press for half a minute.
 // It is told only that one happened, at most four times a second, and nothing of what was pressed.
-if (STAMPED) {
-  let toldAt = 0
+// The site believes it only from this window: the channel can be handed to another document, and
+// the browser would speak of that one.
+const STAMPS: boolean = typeof MessageEvent === 'function' && 'userActivation' in MessageEvent.prototype
+let toldAt = 0
+function touched(soon = false): void {
+  if (!STAMPS || (!soon && Date.now() - toldAt < 250)) return
+  toldAt = Date.now()
+  try {
+    window.parent.postMessage({ type: 'it:touch' } satisfies PageToSite, { targetOrigin: config.app, includeUserActivation: true } as WindowPostMessageOptions)
+  } catch {
+    // A browser that takes no options here says nothing, and the site goes by what else it knows
+  }
+}
+if (STAMPS) {
   const acted = (e: Event) => {
-    if (!e.isTrusted || !port || Date.now() - toldAt < 250) return
-    toldAt = Date.now()
-    post(port, { type: 'it:touch' })
+    if (e.isTrusted) touched()
   }
   for (const kind of ['pointerdown', 'pointerup', 'keydown', 'touchend']) addEventListener(kind, acted, true)
 }

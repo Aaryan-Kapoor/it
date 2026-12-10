@@ -2002,9 +2002,11 @@ export type PageToSite =
    */
   | { type: 'it:key'; key: CallKey }
   /**
-   * The person pressed, tapped or typed in the page just now. Sent only where the browser stamps
-   * each message with its own word on that (`MessageEvent.userActivation`), and believed only for
-   * that word: the message itself proves nothing, since a page's script can send it too.
+   * The person may have pressed, tapped or typed in the page just now. Posted on the window, never
+   * on the channel, and only where the browser adds its own word on that to a message
+   * (`MessageEvent.userActivation`). The site believes that word alone, and only on a message whose
+   * source is the frame's own window: the message proves nothing, since a page's script can send it
+   * too, and a channel can be handed to another document, of which the browser would speak.
    */
   | { type: 'it:touch' }
 

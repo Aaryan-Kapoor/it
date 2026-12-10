@@ -748,11 +748,9 @@ export function Mount({
       if (wait < 0) remount()
       else later ??= setTimeout(remount, wait)
     }
-    const fromPage = async (from: MessagePort, message: PageToSite, event?: MessageEvent) => {
+    const fromPage = async (from: MessagePort, message: PageToSite) => {
       // Only the channel of the document the frame shows now is heard: one whose document is gone was closed, and nothing on it is taken
       if (!message || typeof message !== 'object' || from !== port.current) return
-      // Only what the browser said with it, which `heard` has taken
-      if (message.type === 'it:touch') return
       if (embeds?.take(message)) return
       // Where the page wants the seat: only noted, and laid on the site's next frame (seat.ts). A
       // showing with no seat said nothing of one, and what a page says of it anyway goes nowhere
@@ -781,7 +779,7 @@ export function Mount({
         if (faulted.current === mount.version) return
         faulted.current = mount.version
         try {
-          const was = attended(event)
+          const was = attended()
           await submit(
             convex,
             user,
@@ -868,7 +866,7 @@ export function Mount({
           if (e.name === MESSAGE) throw new Error(`A page may not send an action named ${MESSAGE}.`)
           // Said by the site, not the page: whether the person was at this page when it sent this.
           // A page can send actions with nobody touching it, and its agent should know which is which.
-          const was = attended(event)
+          const was = attended()
           // The files it carries go beside it, and are said in what it carries by their numbers
           const files: Blob[] = []
           const envelope: Sent = {
@@ -1052,6 +1050,8 @@ export function Mount({
       // Only this frame. What is in it has no origin to be known by: the window it came from is what tells
       if (!live || e.source !== frame.current?.contentWindow) return
       const type = (e.data as { type?: unknown } | null)?.type
+      // What the browser says of the person acting in the page, on a message from the frame's own window
+      if (type === 'it:touch') return presence.told(e)
       if (type === 'it:open') {
         // An address the page asks to have opened in a tab of its own: a link to an address only
         // the person's system can open, which a sandboxed frame cannot hand to it, or It.open.
@@ -1153,11 +1153,7 @@ export function Mount({
         // Its load may have reached the site before its hello did
         onItsLoad = unclaimed
         unclaimed = false
-        channel.port1.onmessage = (m) => {
-          // What the browser itself says with each message, of the person acting in the page
-          if (port.current === channel.port1) presence.heard(m)
-          void fromPage(channel.port1, m.data as PageToSite, m)
-        }
+        channel.port1.onmessage = (m) => void fromPage(channel.port1, m.data as PageToSite)
         // Sent to whatever document the page has put in its frame. The channel is for this one
         // showing, and gives a document there nothing the page did not already have.
         // With what the site does for a page beyond what every site has done: a page's script does none of these where a site does not say so, as one open since before It was updated does not

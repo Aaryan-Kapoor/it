@@ -230,6 +230,8 @@ export function CallFrame({
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return
       const said = e.data as { type?: unknown; doc?: unknown } | null
+      // What the browser says of the person acting in the small page, on a message from its own window
+      if (said?.type === 'it:touch') return presence.told(e)
       if (said?.type !== 'it:hello' || typeof said.doc !== 'string' || !said.doc || said.doc === doc) return
       doc = said.doc
       channel?.port1.close()
@@ -237,8 +239,6 @@ export function CallFrame({
       const mine = channel.port1
       const tell = (message: SiteToPage) => mine.postMessage(message)
       mine.onmessage = (m) => {
-        // What the browser itself says with the message, of the person acting in the small page
-        presence.heard(m)
         const asked = m.data as {
           type?: unknown
           requestId?: unknown
@@ -246,7 +246,6 @@ export function CallFrame({
           key?: unknown
           envelope?: { clientActionId?: unknown; name?: unknown; payload?: unknown }
         } | null
-        if (asked?.type === 'it:touch') return
         if (asked?.type === 'it:height') {
           const tall = frameHeight(asked.height)
           if (tall === null || tall === tallNow || !follows) return
@@ -266,7 +265,7 @@ export function CallFrame({
         if (asked?.type === 'it:key') {
           // Believed only where the person is at the small page, as attended.ts tells it: a small page
           // that took the keyboard by itself steps and closes nothing
-          if (!hushed.current && presence.attended(m) === true && CALL_KEYS.includes(asked.key as CallKey)) keyed.current?.(asked.key as CallKey)
+          if (!hushed.current && presence.attended() === true && CALL_KEYS.includes(asked.key as CallKey)) keyed.current?.(asked.key as CallKey)
           return
         }
         if (asked?.type === 'it:lapsed') {
@@ -291,7 +290,7 @@ export function CallFrame({
         if (sent.length >= ANSWERS_A_MINUTE) return refuse('This page is sending too much at once. Try again in a moment.')
         sent.push(now)
         // Said by the site, not the page: whether the person was at the small page when it sent this
-        const was = presence.attended(m)
+        const was = presence.attended()
         const e2 = asked.envelope ?? {}
         let sends: { name: string; payload: string }
         try {

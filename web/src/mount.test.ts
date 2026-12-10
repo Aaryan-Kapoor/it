@@ -486,6 +486,30 @@ describe('the frame around a page', () => {
     expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0011', attended: true })
   })
 
+  test('where the browser speaks of one frame, only a word from the frame’s own window counts', async () => {
+    // The browser's word, as Chromium adds it to a message: here every message says the person acted
+    const proto = MessageEvent.prototype as { userActivation?: unknown }
+    Object.defineProperty(proto, 'userActivation', { configurable: true, get: () => ({ isActive: true, hasBeenActive: true }) })
+    try {
+      const page = await show()
+      await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+      const port = page.ports()[0]!
+      // Nothing has come from the frame's own window: what comes on the channel says nothing of the person
+      await page.send(port, action('click-0030'), 400)
+      expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0030', attended: false })
+      // A word from another window is not the frame's
+      await page.fromFrame({ type: 'it:touch' }, 'null', window)
+      await page.send(port, action('click-0031'), 400)
+      expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0031', attended: false })
+      // From the frame's own window, it is
+      await page.fromFrame({ type: 'it:touch' })
+      await page.send(port, action('click-0032'))
+      expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0032', attended: true })
+    } finally {
+      delete proto.userActivation
+    }
+  })
+
   test('a click on the site itself is not taken for the person acting in the page', async () => {
     // The clock is the test's: a browser goes on saying that the person has just acted for some
     // seconds after a click, and the site waits those seconds out, so they are passed by hand

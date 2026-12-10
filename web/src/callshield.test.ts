@@ -123,17 +123,23 @@ else if (what === 'page') {
   const f = document.getElementById('root').appendChild(document.createElement('iframe'))
   f.id = 'page-frame'
   f.setAttribute('sandbox', SANDBOX)
-  f.src = pages + '/small'
+  f.src = pages + (new URLSearchParams(location.search).get('doc') ?? '/small')
   f.style.cssText = 'display:block;width:640px;height:200px;border:0'
   const presence = attendance(() => f)
+  let doc = ''
   window.addEventListener('message', (e) => {
-    if (e.source !== f.contentWindow || e.data?.type !== 'it:hello') return
+    if (e.source !== f.contentWindow) return
+    // What the browser says of the person acting in this frame, on a message from the frame's own window
+    if (e.data?.type === 'it:touch') return presence.told(e)
+    if (e.data?.type !== 'it:hello' || e.data.doc === doc) return
+    // Another document in the frame: what was known of the one before is not its
+    if (doc) presence.forget()
+    doc = e.data.doc
     const c = new MessageChannel()
     c.port1.onmessage = async (m) => {
-      presence.heard?.(m)
       if (m.data?.type !== 'it:action') return
       window.asked.push('page:action')
-      let was = presence.attended(m)
+      let was = presence.attended()
       if (typeof was === 'function') was = await was()
       ;(window.attended = window.attended || []).push(was)
       c.port1.postMessage({ type: 'it:result', requestId: m.data.requestId, ok: true, actionId: 'action-1' })
@@ -210,6 +216,7 @@ const SMALL = `<!doctype html><html><head><script>window.__IT__ = { app: 'SITE',
     window.focus(); document.getElementById('yes').focus(); It.action('yes', {})
   }, ms)
   window.has = () => document.hasFocus()
+  if (location.hash === '#act') setTimeout(() => It.action('again', {}), 6000)
   // Asked of it by the test through the site, since a script the test runs in the small page
   // itself would be taken by Chromium for a press in it
   window.addEventListener('message', (e) => {
@@ -217,7 +224,26 @@ const SMALL = `<!doctype html><html><head><script>window.__IT__ = { app: 'SITE',
     if (e.data.startsWith('steal:')) window.steal(Number(e.data.slice(6)))
     // An action some seconds after the press that caused it, as a page that works first sends one
     if (e.data.startsWith('later:')) setTimeout(() => It.action('later', {}), Number(e.data.slice(6)))
+    // Replaced by another document, which answers some seconds after it is there: past what a
+    // script the test runs, or a message it posts, makes Firefox say of the tab
+    if (e.data.startsWith('reload:'))
+      setTimeout(() => {
+        location.hash = 'act'
+        location.reload()
+      }, Number(e.data.slice(7)))
+    // Hand It's channel to another page drawn beside this one, by its place among the site's frames
+    if (e.data.startsWith('handto:')) parent.frames[Number(e.data.slice(7))].postMessage({ handed: true }, '*', [window.itPort])
   })
+  // What a page that works with another may do: keep It's channel as it is handed over, and take one
+  // another page hands it, and answer down it a moment after the person presses here
+  window.addEventListener('message', (e) => {
+    if (e.data?.type === 'it:port' && e.ports[0]) window.itPort = e.ports[0]
+    if (e.data?.handed && e.ports[0]) window.handed = e.ports[0]
+  })
+  document.addEventListener('pointerdown', () => {
+    const port = window.handed
+    if (port) setTimeout(() => port.postMessage({ type: 'it:action', requestId: 'handed', envelope: { clientActionId: 'handed-' + Date.now(), name: 'yes', payload: {} } }, { includeUserActivation: true }), 1500)
+  }, true)
 </script>
 </body></html>`
 
@@ -264,10 +290,15 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
     const pagesServer = http.createServer((req, res) => {
       if (req.url === '/runtime.js') return res.writeHead(200, { 'content-type': 'text/javascript' }).end(RUNTIME)
       if (req.url === '/keep') return res.writeHead(204).end()
-      if (req.url === '/under')
+      if (req.url === '/nested')
         return res
           .writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-          .end('<!doctype html><body style="margin:0"><button style="width:100%;height:200px">Another page</button></body>')
+          .end(
+            SMALL.replace('SITE', origin).replace(
+              '</body>',
+              '<iframe id="inner" srcdoc="<button id=in style=width:300px;height:80px>Inside</button>" style="width:320px;height:100px;border:0"></iframe></body>',
+            ),
+          )
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(SMALL.replace('SITE', origin))
     })
     for (let tries = 0; tries < 50; tries++) {
@@ -370,6 +401,54 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       },
       60_000,
     )
+
+  /** Where a frame is among the frames of the site's window, as a page beside it can name it. */
+  const indexOf = (page: Page, sel: string) =>
+    page.evaluate(
+      (f) => [...Array(window.frames.length).keys()].find((i) => window.frames[i] === (document.querySelector(f) as HTMLIFrameElement).contentWindow)!,
+      sel,
+    )
+  const tell = (page: Page, sel: string, what: string) =>
+    page.evaluate(([f, w]) => (document.querySelector(f as string) as HTMLIFrameElement).contentWindow!.postMessage(w, '*'), [sel, what] as const)
+
+  for (const place of ['card', 'seat', 'page'] as const)
+    test.skipIf(!installed(type))(
+      `a small page ${PLACE[place]} that hands its channel to another page beside it, which the person presses, is not marked as the person's`,
+      async () => {
+        const page = await drawn(place)
+        try {
+          await page.frameLocator('#under').locator('#yes').waitFor()
+          await tell(page, FRAME[place], `handto:${await indexOf(page, '#under')}`)
+          await page.waitForTimeout(200)
+          const other = (await page.locator('#under').boundingBox())!
+          await page.mouse.click(other.x + other.width / 2, other.y + 150)
+          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+          expect(await marked(page)).toEqual([false])
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
+  test.skipIf(!installed(type))(
+    'a call in the window that hands its channel to the call before it, which the person answers, is not answered as the person',
+    async () => {
+      const page = await drawn('window')
+      try {
+        await page.waitForFunction(() => document.querySelector('.cw-page:not([data-in]) .call-frame[data-shown="true"]') !== null)
+        await tell(page, '.cw-page:not([data-in]) iframe', `handto:${await indexOf(page, '.cw-page[data-in] iframe')}`)
+        await page.waitForTimeout(200)
+        // The person answers the first; a moment later, once the second is in view, the first answers down the second's channel
+        await page.frameLocator(FRAME.window).locator('#yes').click()
+        await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 1, null, { timeout: 15_000 })
+        expect(await marked(page)).toEqual([true, false])
+      } finally {
+        await page.close()
+      }
+    },
+    60_000,
+  )
 
   for (const place of ['window', 'card', 'seat', 'page'] as const)
     test.skipIf(!installed(type))(
