@@ -28,7 +28,7 @@ import {
   START,
 } from '@it/protocol'
 import { useConvex, useMutation } from 'convex/react'
-import { type CSSProperties, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { askTwice } from './backend'
 import { ago, api, backendNow, displayKey, refusal, useNow } from './lib'
 import { thisSession } from './outbox'
@@ -42,13 +42,61 @@ export const CALL_UNSEEN = 'This call is not in front of the person yet, so noth
 /** How long after the small page of a call was shown afresh, because its showing ran out, before it is shown afresh for that again. */
 const AFRESH_EVERY_MS = 60_000
 /**
- * How long after a call comes onto the screen, or takes another's place there, its small page
- * takes no press: a press aimed at what was there a moment before lands nowhere, and never on an
- * answer the person has not read.
+ * How long after a call comes onto the screen, takes another's place there, or moves or changes
+ * its size on the screen, its small page takes no press: a press aimed at what was there a moment
+ * before lands nowhere, and never on an answer the person has not read.
  */
 export const CALL_STILL_MS = 600
 /** How many actions the small page of a call may send in a minute: one answers it, and the rest are refused before the backend hears of them. */
 const ANSWERS_A_MINUTE = 12
+/**
+ * How often the frame follows what the small page says of its height: a small page that changes
+ * it more than `most` times within `withinMs` is followed no longer for the rest of that showing,
+ * and scrolls in the frame it has. Each change keeps the call from a press for `CALL_STILL_MS`,
+ * so a small page that changed its height without end would keep the person from answering it,
+ * or from anything of It's own that its frame moves.
+ */
+export const CALL_HEIGHTS = { most: 12, withinMs: 10_000 } as const
+
+/**
+ * Whether what `box` holds has stayed where it is on the screen and as large as it is, and has
+ * been drawn as `look` says for as long, for `CALL_STILL_MS`. `of` says what of its box is looked
+ * at, which is all of it unless the view says otherwise. Where it is and how large are looked
+ * at on every frame the browser draws, so whatever moves it is caught: a small page that says it
+ * is taller, a call that comes above it, the window being made smaller. While it is not still, the
+ * view lays a shield of the site's own over it, or has its small page take no press.
+ */
+export function useStill(box: RefObject<Element | null>, look: unknown, of: (r: DOMRect) => string = whole): boolean {
+  const [still, setStill] = useState(false)
+  const settling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const unsettle = useCallback(() => {
+    setStill(false)
+    clearTimeout(settling.current)
+    settling.current = setTimeout(() => setStill(true), CALL_STILL_MS)
+  }, [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: begun again each time it is drawn otherwise
+  useLayoutEffect(() => unsettle(), [look, unsettle])
+  useEffect(() => {
+    // Nothing yet at the first look, which is the drawing that began the first settling
+    let was: string | null = null
+    let frame = requestAnimationFrame(function looked() {
+      const r = box.current?.getBoundingClientRect()
+      const now = r ? of(r) : ''
+      if (now !== was) {
+        if (was !== null) unsettle()
+        was = now
+      }
+      frame = requestAnimationFrame(looked)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(settling.current)
+    }
+  }, [box, unsettle, of])
+  return still
+}
+/** Where a box is on the screen and how large, all of it. */
+const whole = (r: DOMRect): string => `${r.left} ${r.top} ${r.width} ${r.height}`
 
 const pages = () => `${location.protocol}//${location.hostname}:${contentPort(Number(location.port) || (location.protocol === 'https:' ? 443 : 80))}`
 
@@ -108,6 +156,8 @@ export function CallFrame({
   const [address, setAddress] = useState<string | null>(null)
   const [shown, setShown] = useState(false)
   const [height, setHeight] = useState<number | null>(null)
+  /** Whether the small page changed its height so often that the frame follows it no longer, and lets it scroll. */
+  const [unfollowed, setUnfollowed] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
   /** Counted up to have the small page shown afresh, when its showing ran out. */
   const [again, setAgain] = useState(0)
@@ -129,6 +179,7 @@ export function CallFrame({
     setAddress(null)
     setShown(false)
     setFailed(null)
+    setUnfollowed(false)
     askTwice(
       convex,
       async (calls) => {
@@ -162,6 +213,10 @@ export function CallFrame({
     let later: ReturnType<typeof setTimeout> | undefined
     /** When each of its last actions was sent, for how many it may send. */
     const sent: number[] = []
+    /** When the frame last took a new height from the small page, within `CALL_HEIGHTS.withinMs`, and the height it took. */
+    const resized: number[] = []
+    let tallNow: number | null = null
+    let follows = true
     /** Whether the person was at the small page when it sent an action: its frame had the keyboard, in a tab that was showing, and the browser says they have just acted. */
     const attended = () =>
       document.visibilityState === 'visible' &&
@@ -186,10 +241,18 @@ export function CallFrame({
         } | null
         if (asked?.type === 'it:height') {
           const tall = frameHeight(asked.height)
-          if (tall !== null) {
-            setHeight(tall)
-            heard.current?.(tall)
+          if (tall === null || tall === tallNow || !follows) return
+          // A small page that keeps changing its height is followed no longer in this showing
+          const now = Date.now()
+          while (resized.length && now - resized[0]! > CALL_HEIGHTS.withinMs) resized.shift()
+          if (tallNow !== null && resized.push(now) > CALL_HEIGHTS.most) {
+            follows = false
+            setUnfollowed(true)
+            return
           }
+          tallNow = tall
+          setHeight(tall)
+          heard.current?.(tall)
           return
         }
         if (asked?.type === 'it:key') {
@@ -272,7 +335,7 @@ export function CallFrame({
           allow="focus-without-user-activation 'none'"
           referrerPolicy="no-referrer"
           // The small page says how tall it is, and the frame is made that tall: nothing of it scrolls out of sight unsaid
-          scrolling={height !== null && (room !== undefined ? height > room : height >= limit) ? 'auto' : 'no'}
+          scrolling={unfollowed || (height !== null && (room !== undefined ? height > room : height >= limit)) ? 'auto' : 'no'}
         />
       )}
     </div>
@@ -288,18 +351,20 @@ export function CallFrame({
 export function CallCard({ call, shows = true, most, className }: { call: Call; shows?: boolean; most?: number; className?: string }) {
   const now = useNow(30_000)
   const [answered, setAnswered] = useState(false)
-  /** Whether it has only just come onto the screen, while which its small page takes no press. */
-  const [fresh, setFresh] = useState(true)
-  // Another call in this one's place is a new one, not yet answered, and has only just come
+  const box = useRef<HTMLElement>(null)
+  // Another call in this one's place is a new one, not yet answered
   // biome-ignore lint/correctness/useExhaustiveDependencies: the call's id is what it is reset for
-  useEffect(() => {
-    setAnswered(false)
-    setFresh(true)
-    const still = setTimeout(() => setFresh(false), CALL_STILL_MS)
-    return () => clearTimeout(still)
-  }, [call.id])
+  useEffect(() => setAnswered(false), [call.id])
+  /** Whether it has only just come onto the screen, or moved or changed its size there, while which its small page takes no press. */
+  const fresh = !useStill(box, call.id)
   return (
-    <section className={`call${className ? ` ${className}` : ''}`} aria-label="Needs you" data-answered={answered || undefined} data-fresh={fresh || undefined}>
+    <section
+      ref={box}
+      className={`call${className ? ` ${className}` : ''}`}
+      aria-label="Needs you"
+      data-answered={answered || undefined}
+      data-fresh={fresh || undefined}
+    >
       <div className="call-head">
         <i className="call-dot" aria-hidden="true" />
         <span className="call-sentence">{call.sentence}</span>

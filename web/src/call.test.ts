@@ -163,6 +163,26 @@ describe('the frame of a call', () => {
     expect(told).toEqual([180, 640, 64])
   })
 
+  test('follows a small page that keeps changing its height no longer, and lets it scroll in the height it has', async () => {
+    const { CALL_HEIGHTS } = await import('./call')
+    const told: number[] = []
+    await framed({ onHeight: (h: number) => void told.push(h) })
+    const { port } = await greeted()
+    // Its first height, and then as many changes as are followed within the while
+    await send(port, { type: 'it:height', height: 100 })
+    for (let n = 1; n <= CALL_HEIGHTS.most; n++) await send(port, { type: 'it:height', height: 100 + n * 10 })
+    // The same height again is no change
+    await send(port, { type: 'it:height', height: 100 + CALL_HEIGHTS.most * 10 })
+    expect(box().style.height).toBe(`${100 + CALL_HEIGHTS.most * 10}px`)
+    expect(frame().getAttribute('scrolling')).toBe('no')
+    // One change more, and the frame keeps the height it has, whatever the small page says after
+    await send(port, { type: 'it:height', height: 600 })
+    await send(port, { type: 'it:height', height: 50 })
+    expect(box().style.height).toBe(`${100 + CALL_HEIGHTS.most * 10}px`)
+    expect(frame().getAttribute('scrolling')).toBe('auto')
+    expect(told).toHaveLength(CALL_HEIGHTS.most + 1)
+  })
+
   test('sends what its small page sends as the call’s answer, with the site’s own word for whether anyone was there, and tells the small page what became of it', async () => {
     await framed()
     const { port } = await greeted()

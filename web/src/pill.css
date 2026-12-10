@@ -235,9 +235,20 @@
 /* ---------- the window of the calls that are open ---------- */
 
 .cw {
+  position: relative;
   display: flex;
   flex-direction: column;
   color: var(--fg);
+}
+/* The site's own cover while the window settles after it came, moved or grew: it takes every press
+   on the window, its head and its small page alike, so that none aimed at what was there a moment
+   before lands on either */
+.cw-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: transparent;
+  cursor: default;
 }
 .cw:focus-visible {
   outline: 0;

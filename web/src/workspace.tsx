@@ -11,7 +11,7 @@ import { Component, type ReactNode, type RefObject, useCallback, useEffect, useL
 import { AppMark, appChoiceName, appName } from './appmark'
 import { FilesSent } from './attach'
 import { copy } from './brand'
-import { type Call, CallCard, SeenCall, useSeen } from './call'
+import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { FIND_KEY } from './frame'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
@@ -154,6 +154,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   useLayoutEffect(() => {
     if (seatLook) spot.unsettle()
   }, [seatLook, spot])
+  // And the seat that grows or shrinks by itself, as one that floats does when the small page of a
+  // call in it says it is taller, settles too: what was under a pointer has moved. Its width, which
+  // follows its line of words from its right edge, moves nothing of its own that can be pressed
+  const seatBox = useRef<HTMLElement>(null)
+  const seatHeld = useStill(seatBox, null, seatEdges)
 
   useEffect(() => {
     if (w) document.title = `${w.title} · It`
@@ -465,7 +470,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
           pageTitle={page?.title ?? w.title}
           user={user}
           placement={placement}
-          settling={!seat.still}
+          settling={!seat.still || !seatHeld}
+          box={seatBox}
           appearing={phase === 'changing'}
           renaming={renaming}
           setRenaming={setRenaming}
@@ -475,6 +481,9 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     </main>
   )
 }
+
+/** What of the seat's box is looked at for whether it moved by itself: its height, and the edges it is laid from. */
+const seatEdges = (r: DOMRect): string => `${r.right} ${r.bottom} ${r.height}`
 
 // ══ Before the page ══
 

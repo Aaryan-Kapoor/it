@@ -15,7 +15,7 @@
 import { TAKES } from '@it/protocol'
 import { useQuery } from 'convex/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { CALL_STILL_MS, CallFrame } from './call'
+import { CallFrame, useStill } from './call'
 import {
   framedOf,
   hrefOf,
@@ -117,6 +117,9 @@ function useViewHeight(): number {
   )
 }
 
+/** What the window's cover does with a press: nothing, and the keyboard stays where it was. */
+const hold = (e: { preventDefault(): void }) => e.preventDefault()
+
 const typingIn = (el: Element | null): boolean => el?.closest('input, textarea, select, [contenteditable="true"]') != null
 
 /**
@@ -137,8 +140,6 @@ export function CallWindow({
   const [at, setAt] = useState<string>(() => queue[0]?.id ?? '')
   /** The call that was answered here, kept in view while the head says Sent, though it is open no more. */
   const [sent, setSent] = useState<OpenCall | null>(null)
-  /** Whether the call in view has only just come, while which its small page takes no press. */
-  const [fresh, setFresh] = useState(true)
   const [heights, setHeights] = useState<Record<string, number>>({})
   const viewHeight = useViewHeight()
   const box = useRef<HTMLElement>(null)
@@ -158,13 +159,10 @@ export function CallWindow({
   // The keys go into the window as it opens
   useLayoutEffect(() => box.current?.focus({ preventScroll: true }), [])
 
-  // A call that has only just come takes no press: one aimed at what was there a moment before lands nowhere
-  // biome-ignore lint/correctness/useExhaustiveDependencies: begun again for each call that comes into view
-  useEffect(() => {
-    setFresh(true)
-    const still = setTimeout(() => setFresh(false), CALL_STILL_MS)
-    return () => clearTimeout(still)
-  }, [at])
+  // A call that has only just come into view, and a window that has just moved or grown, takes no
+  // press: one aimed at what was there a moment before lands nowhere, on the small page or on
+  // anything of the site's own in the window
+  const fresh = !useStill(box, at)
 
   // The call in view ended from elsewhere, its agent having taken it back or another browser having
   // answered it: the next takes its place, at the same height, or the window closes
@@ -247,6 +245,8 @@ export function CallWindow({
   const open = (c: OpenCall) => navigate(hrefOf(c))
   return (
     <section ref={box} className="cw" tabIndex={-1} aria-label="Needs you" data-sent={answered || undefined} data-fresh={fresh || undefined}>
+      {/* The site's own cover while the window settles, over its head and its small page alike, which takes the press and leaves the keyboard where it was */}
+      {fresh && <div className="cw-shield" aria-hidden="true" onPointerDown={hold} onMouseDown={hold} />}
       <header className="cw-head">
         <button type="button" className="cw-name" title={shown.name} onClick={() => open(shown)}>
           <span>{shown.name}</span>

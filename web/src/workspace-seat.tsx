@@ -5,7 +5,7 @@
 
 import { TAKES } from '@it/protocol'
 import { useAction, useMutation, useQuery } from 'convex/react'
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, useAttach, useDraft } from './attach'
 import { copy, Mark } from './brand'
@@ -235,6 +235,8 @@ export interface SeatProps {
   placement: { placed: boolean; style: CSSProperties }
   /** Whether the seat is settling after a change of where or how it is drawn, while which it is shielded. */
   settling: boolean
+  /** Given the seat's own box, in whichever look, so that the view sees it move or change its size by itself, as a call's small page in it makes it. */
+  box?: RefObject<HTMLElement | null>
   /** The seat has just appeared, at the end of the change. */
   appearing: boolean
   /** Whether the workspace's name is being changed in the open seat. */
@@ -291,6 +293,7 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
   const kind = line.kind
   return (
     <section
+      ref={p.box}
       className={`ws-seat ws-seat--cap is-${kind}${p.appearing ? ' is-appearing' : ''}`}
       aria-label={`${p.app}, in this workspace`}
       {...shielded(p.settling)}
@@ -341,7 +344,7 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
 function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
   const last = [...p.conversation].reverse().find((m) => m.who === 'agent')
   return (
-    <section className="ws-seat ws-seat--placed" style={p.placement.style} aria-label={`${p.app}, in this workspace`} {...shielded(p.settling)}>
+    <section ref={p.box} className="ws-seat ws-seat--placed" style={p.placement.style} aria-label={`${p.app}, in this workspace`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
       {p.media}
       <div className="ws-dockbox">
@@ -382,7 +385,7 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
   }, [count])
   const mode = modeLabel(w.harness, w.mode)
   return (
-    <section className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${w.title}`} {...shielded(p.settling)}>
+    <section ref={p.box} className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${w.title}`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
       {p.media}
       <div className="ws-panel">
