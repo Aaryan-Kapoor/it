@@ -5336,6 +5336,34 @@ describe('whether a turn of a page’s conversation is running, as its machine s
     expect((await screen.browser.query(api.artifacts.get, { slug: 'plan' })).turn).toEqual({ since: began + 26_000, endedAt: null })
   })
 
+  test('the list of pages says the same of each page’s turn as the page does, with when its machine was heard from, so that a card can say its agent is at work', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    await publish(m, 'plan', { session: SESSION })
+    await publish(m, 'second', { session: SESSION })
+    await publish(m, 'other', { session: { harness: 'claude-code', id: 'sess-2' } })
+    await publish(m, 'nobodys')
+    const work = async () => Object.fromEntries((await alice.browser.query(api.artifacts.list, {})).map((p) => [p.slug, p.work]))
+    expect(Object.values(await work()).map((w) => w.turn)).toEqual([null, null, null, null])
+    const began = Date.now()
+    await m.as.mutation(api.turns.say, { for: SESSION, running: true })
+    const running = await work()
+    // Every page of that conversation, and of no other
+    expect([running.plan?.turn, running.second?.turn, running.other?.turn, running.nobodys?.turn]).toEqual([
+      { since: began, endedAt: null },
+      { since: began, endedAt: null },
+      null,
+      null,
+    ])
+    expect(running.plan).toEqual((({ turn, machineSeenAt, stoppedAt }) => ({ turn, machineSeenAt, stoppedAt }))(await alice.browser.query(api.artifacts.get, { slug: 'plan' })))
+    await vi.advanceTimersByTimeAsync(4000)
+    await m.as.mutation(api.turns.say, { for: SESSION, running: false })
+    expect((await work()).plan?.turn).toEqual({ since: began, endedAt: began + 4000 })
+    // What its agent said above a page is told with when, since that is no change to the page
+    expect((await alice.browser.query(api.artifacts.list, {})).find((p) => p.slug === 'plan')?.saidAt).toBeNull()
+  })
+
   test('a turn said to have ended that was never said to be running is nothing to keep', async () => {
     const t = backend()
     const alice = await person(t, 'alice')

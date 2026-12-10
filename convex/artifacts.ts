@@ -34,6 +34,17 @@ const card = (a: Doc<'artifacts'>, pending: number, machineName: string | null) 
   tour: a.tour?.name ?? null,
 })
 
+/** When a person last stopped a page's agent, by the page's own note of it and its machine's of its conversation, or null where nobody has. */
+const stoppedAt = (a: Doc<'artifacts'>, machine: Doc<'machines'> | null): number | null =>
+  Math.max(
+    a.stoppedThrough ?? 0,
+    (machine && !machine.revoked && a.session && (machine.stops ?? []).find((s) => s.harness === a.session?.harness && s.sessionId === a.session?.id)?.at) || 0,
+  ) || null
+
+/** When a page's machine was last heard from, or null when it has no connector, its connector said it was stopping, or it was revoked. */
+const machineSeenAt = (machine: Doc<'machines'> | null): number | null =>
+  machine !== null && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? machine.lastSeenAt : null
+
 async function resolve(ctx: QueryCtx, userId: Id<'users'>, ref: { slug?: string; artifactId?: Id<'artifacts'> }) {
   if (ref.artifactId) return ownArtifact(ctx, userId, ref.artifactId)
   if (ref.slug) return (await artifactBySlug(ctx, userId, ref.slug)) ?? fail('not_found', 'No such page.')
@@ -55,7 +66,10 @@ export const list = query({
         .order('desc')
         .take(QUOTA.artifacts + LIMITS.workspaces)
     ).filter((a) => a.currentVersion !== undefined && a.workspace === undefined)
-    const names = new Map<string, string | null>()
+    // The machine each page's conversation runs on, read once for each, for whether a turn of it is running
+    const machines = new Map<string, Doc<'machines'> | null>()
+    // The turn of each page's conversation, as its machine says of it, read once for each conversation
+    const turns = new Map<string, { since: number; endedAt: number | null } | null>()
     // The workspace each page's conversation runs, by the conversation, read once for each
     const workspaces = new Map<string, string | null>()
     // The calls that are open, read once: each page says the one made for it (attention.ts)
@@ -67,13 +81,25 @@ export const list = query({
       calls.set(c.artifactId, c)
     const cards = []
     for (const a of all) {
-      if (a.machineId && !names.has(a.machineId)) names.set(a.machineId, (await ctx.db.get(a.machineId))?.name ?? null)
+      if (a.machineId && !machines.has(a.machineId)) machines.set(a.machineId, await ctx.db.get(a.machineId))
+      const machine = a.machineId ? (machines.get(a.machineId) ?? null) : null
       const conversation = a.machineId && a.session ? JSON.stringify([a.machineId, a.session.harness, a.session.id]) : null
       if (conversation && !workspaces.has(conversation)) workspaces.set(conversation, await workspaceOfPage(ctx, a))
+      if (conversation && !turns.has(conversation)) turns.set(conversation, await turnOf(ctx, machine, a.session))
       cards.push({
-        ...card(a, a.waiting ?? 0, a.machineId ? (names.get(a.machineId) ?? null) : null),
+        ...card(a, a.waiting ?? 0, machine?.name ?? null),
         workspace: conversation ? (workspaces.get(conversation) ?? null) : null,
         call: calls.has(a._id) ? callSaid(calls.get(a._id)!) : null,
+        // What the grid's card goes by to say that the page's agent is at work, as the page's own
+        // bar does: the turn of its conversation, when its machine was last heard from, and when a
+        // person last stopped it
+        work: {
+          turn: conversation ? (turns.get(conversation) ?? null) : null,
+          machineSeenAt: machineSeenAt(machine),
+          stoppedAt: stoppedAt(a, machine),
+        },
+        // When its agent last said something above the page, which is no change to the page itself
+        saidAt: a.said?.at ?? null,
       })
     }
     return cards
@@ -200,19 +226,11 @@ export const get = query({
       // And when a person last stopped it, so that the page can say so of what was done before
       // then. The page keeps that moment itself, and goes on saying it when it has changed
       // conversation or machine since: what was dropped by the stop was stopped, and did not fail.
-      stoppedAt:
-        Math.max(
-          a.stoppedThrough ?? 0,
-          (machine &&
-            !machine.revoked &&
-            a.session &&
-            (machine.stops ?? []).find((s) => s.harness === a.session?.harness && s.sessionId === a.session?.id)?.at) ||
-            0,
-        ) || null,
+      stoppedAt: stoppedAt(a, machine),
       // When the machine whose agent made this page was last heard from, for the site to judge
       // whether it is there to hear a click. Null when it has no connector, its connector said
       // it was stopping, or it was revoked.
-      machineSeenAt: machine !== null && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? machine.lastSeenAt : null,
+      machineSeenAt: machineSeenAt(machine),
       // Its machine is there and hands nothing to an agent for now, and why: what is done on the
       // page waits for that to change, and neither opening the conversation nor reopening it helps
       addonRuntime: a.session && machine && !machine.revoked ? (machine.harnesses?.find((h) => h.id === a.session?.harness)?.runtime ?? null) : null,
