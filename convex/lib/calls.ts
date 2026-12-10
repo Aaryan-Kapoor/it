@@ -47,11 +47,18 @@ export async function endCall(
   log('attention.ended', { userId: c.userId, artifactId: c.artifactId, why, framed: c.html !== undefined })
 }
 
-/** Ends the call that is open for a page, where one is. Says whether one was. */
+/**
+ * Ends every call of a page: the one that is open, and one that was made with a small page which
+ * has not arrived, so that its finishing finds no call and opens nothing. Says whether there was
+ * one. A page has one of each at most, and a few are looked for.
+ */
 export async function endCallOn(ctx: MutationCtx, artifactId: Id<'artifacts'>, why: Parameters<typeof endCall>[2]): Promise<boolean> {
-  const c = await openCall(ctx, artifactId)
-  if (c) await endCall(ctx, c, why)
-  return c !== null
+  const calls = await ctx.db
+    .query('calls')
+    .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
+    .take(10)
+  for (const c of calls) await endCall(ctx, c, why)
+  return calls.length > 0
 }
 
 /**

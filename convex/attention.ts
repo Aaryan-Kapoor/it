@@ -4,7 +4,8 @@
 // none in a workspace, the workspace's own, kept on the workspace's own record as what it is
 // sent is. It is one sentence, and may carry a small page of the agent's own HTML. One call is
 // open for a page at a time: another takes its place, `it attention --off` takes it back, a
-// stop ends it, and so does the first action its small page sends.
+// stop ends it, and so does the first action its small page sends. A call that was made with a
+// small page which has not arrived ends in each of those ways too, and is then never opened.
 //
 // The small page is an agent's document, and is kept and served by what keeps and serves a page.
 // The machine declares it here (`call`), with its size and checksum; it is declared to the
@@ -281,16 +282,23 @@ export const finish = action({
   },
 })
 
-/** The agent takes back the call that is open for a page, or for its workspace (`it attention --off`). Answers whether one was open. */
+/**
+ * The agent takes back the call of a page, or of its workspace (`it attention --off`): the one
+ * that is open, and one whose small page has not arrived, which is then never opened. Answers
+ * whether there was one.
+ */
 export const off = mutation({
   args: whom,
   handler: async (ctx, said) => {
     const { user, machine } = await requireMachine(ctx)
     const { page } = await calledFor(ctx, user._id, machine, said)
-    const c = await openCall(ctx, page._id)
-    if (!c) return { withdrawn: false }
+    const calls = await ctx.db
+      .query('calls')
+      .withIndex('by_artifact', (q) => q.eq('artifactId', page._id))
+      .take(10)
+    if (!calls.length) return { withdrawn: false }
     await rateLimit(ctx, 'attentionCall', page._id)
-    await endCall(ctx, c, 'off')
+    for (const c of calls) await endCall(ctx, c, 'off')
     return { withdrawn: true }
   },
 })

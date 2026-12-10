@@ -285,6 +285,34 @@ describe('a call for a workspace', () => {
     expect(await code(f.answer(call.call))).toBe('ok')
   })
 
+  test('that was declared with a small page which has not arrived is taken back all the same, and its finishing then finds no call', async () => {
+    const f = await fixture()
+    const begun = await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE, html: HTML })
+    expect(await f.laptop.mutation(api.attention.off, { key: f.key })).toEqual({ withdrawn: true })
+    expect(await f.calls()).toEqual([])
+    expect(await code(f.laptop.action(api.attention.finish, { call: begun.call }))).toBe('not_found')
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toBeNull()
+    expect(await f.owner.query(api.attention.open, {})).toEqual([])
+    // The bytes that may still arrive under its grant are removed, now and again later
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    const prefix = `u/${f.ids.user}/${await f.ownRecord()}/c${begun.call}/`
+    expect(content.calls.filter((c) => c.op === 'delete' && c.body.prefix === prefix).length).toBeGreaterThanOrEqual(2)
+  })
+
+  test('that was declared and has not arrived is ended by Stop with the others, and its finishing then finds no call', async () => {
+    const f = await fixture()
+    const own = await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE, html: HTML })
+    const ofPage = await f.laptop.action(api.attention.call, { slug: 'plan', conversation: f.conversation, sentence: 'The plan is ready', html: HTML })
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    await f.owner.mutation(api.workspaces.message, { key: f.key, text: 'Wait', displayKey: DISPLAY, clientActionId: 'typed-00000001', replayUntil: until })
+    expect(await f.owner.mutation(api.workspaces.stop, { key: f.key })).toEqual({ stopping: true })
+    expect(await f.calls()).toEqual([])
+    expect(await code(f.laptop.action(api.attention.finish, { call: own.call }))).toBe('not_found')
+    expect(await code(f.laptop.action(api.attention.finish, { call: ofPage.call }))).toBe('not_found')
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toBeNull()
+    expect(await f.owner.query(api.attention.open, {})).toEqual([])
+  })
+
   test('is ended by Stop, with the calls of its conversation’s pages', async () => {
     const f = await fixture()
     await f.framed({ key: f.key })
@@ -389,6 +417,16 @@ describe('a call for a page', () => {
     expect(await f.calls()).toEqual([])
     // Its small page's bytes go with the page's own folder
     expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${f.ids.bills}/`)
+  })
+
+  test('that was declared with a small page which has not arrived ends when another conversation takes the page over, and its finishing then opens nothing', async () => {
+    const f = await fixture()
+    const begun = await f.laptop.action(api.attention.call, { slug: 'bills', sentence: SENTENCE, html: HTML })
+    await f.laptop.mutation(api.artifacts.take, { slug: 'bills', session: { harness: 'codex', id: 'thread-11' } })
+    expect(await f.calls()).toEqual([])
+    expect(await code(f.laptop.action(api.attention.finish, { call: begun.call }))).toBe('not_found')
+    expect(await f.owner.query(api.attention.open, {})).toEqual([])
+    expect((await f.owner.query(api.artifacts.get, { slug: 'bills' }))!.call).toBeNull()
   })
 
   test('is not shown on a display locked to another page', async () => {
