@@ -151,7 +151,7 @@ Sending anything over the network tells the receiver more than what is in the me
 
 ## What the receiver keeps
 
-The receiver at `itcan.do` keeps every event it is sent, for good: the event's name, its hour, its id, its properties, the hash that names the installation, and when it arrived. From the request it keeps two more things and nothing else: the version of It that the `user-agent` names, and the two-letter code of the country the request came from, which the host works out. The network address itself is not written down anywhere, in the events or beside them.
+The receiver at `itcan.do` keeps every event it is sent: the event's name, its hour, its id, its properties, the hash that names the installation, and when it arrived. It keeps them for good, except the three that are error reports, `service.crashed`, `service.lost` and `command.crashed`, which it deletes once they are 18 months old. From the request it keeps two more things and nothing else: the version of It that the `user-agent` names, and the two-letter code of the country the request came from, which the host works out. The network address itself is not written down anywhere, in the events or beside them.
 
 An event whose name or values are not in the table above is not kept. The privacy policy at `https://itcan.do/privacy` says the same, with who keeps it and how to ask about it.
 
