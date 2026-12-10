@@ -129,7 +129,7 @@ import {
   written,
 } from './lib'
 import { joinedBefore, login, runsItsOwn } from './login'
-import { newSession, runner, serveMcp, sessionNamed } from './mcp'
+import { newSession, runner, serveMcp, sessionFrom, sessionNamed } from './mcp'
 import { lenientAboutServiceMarks, nodeTooOld, quietAboutItsDatabase } from './node'
 import { failure, foldRepeats, forPerson } from './output'
 import { keepToOwner } from './owner'
@@ -3703,8 +3703,8 @@ This machine
   it skill                       Print the instructions an agent needs to use It.
   it mcp [--session <name>]      Serve these commands as MCP tools on standard input and
                                  output, for an agent that cannot run a command here.
-                                 --session names its conversation, so that its pages are
-                                 its own the next time it is started.
+                                 --session names its conversation. Without it, the
+                                 conversation is named after the agent app that starts it.
   it tour [show <name> | clear]  Print the tour an agent gives of It. With show, bring up one of
                                  its pages, or with show next the next one not yet seen, and
                                  with clear, remove them all.
@@ -3970,8 +3970,21 @@ async function main(given: string[]): Promise<void> {
       if (named !== undefined && !sessionNamed(named))
         throw new Problem('--session is a short name of letters, digits, dots, hyphens and underscores.', 'invalid', 'Usage: it mcp [--session <name>]')
       // Standard output is the protocol's alone from here on: every tool is a command of its own, which prints to the server and never to the client
+      // Where the person named none, it is the name the client gives for itself, so that an agent app's pages are its own the next time it starts the server, and a new one for each start where the client gives none
+      let session = named
       return new Promise<void>((done) => {
-        serveMcp({ input: process.stdin, output: process.stdout, version: VERSION, ...runner(named ?? newSession()), done })
+        const served = serveMcp({
+          input: process.stdin,
+          output: process.stdout,
+          version: VERSION,
+          ...runner(() => (session ??= newSession())),
+          client: (name) => {
+            session ??= sessionFrom(name)
+          },
+          done,
+        })
+        // An agent app that ends the server with a signal leaves no command of its running behind
+        for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => served.stop())
       })
     }
     case 'tour':
