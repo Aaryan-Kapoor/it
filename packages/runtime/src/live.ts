@@ -1,424 +1,205 @@
-// Changing a page where it stands, when its agent publishes it again.
+// What an open page keeps when its agent publishes it again.
 //
 // A page is a file its agent wrote, and the agent changes the page by changing the file. Loading
-// the new file afresh throws away everything the person had done that is in no state: what they
-// typed, what they ticked, where they had scrolled to, what the page's script holds in memory.
-// So where it can be done truthfully, the change is made to the document that is already open.
+// the new file where the old one was throws away everything the person had done that is in no
+// state: what they typed, what they ticked, where they had scrolled to, what the page's script
+// holds in memory. There are two ways here of not doing that.
 //
-// What is applied is the agent's edit and nothing else: the difference between the file the
-// document was loaded from and the file as it is now, worked out between the two files, and
-// then made to the open document. It is not the open document made equal to the new file. The
-// open document has been changed since it loaded, by the person and by the page's own script,
-// and none of that is in either file: a list the script drew, a class it set, a box the person
-// opened. What neither file says anything new about is left exactly as it is.
+// A change to the page's styles alone is made to the document that is open (`restyle`). Styles
+// are the one part of a page that can be exchanged under a script that is running without the
+// script being any the wiser: it ran against the elements and the words, and those are as they
+// were. It is not the page that decides its styles are all that changed, nor the page that moves
+// its showing on. The backend says which files differ, and the content service compares the two
+// versions of the document's own file, moves the showing on, and answers the backend with
+// nothing but the styles that differ (see `advance` there). The page is handed those. Its part
+// is to find them in itself, and to refuse where it cannot.
 //
-// It is done only where the result is what loading afresh would have given, as far as can be
-// told. A page's scripts ran once, against the document as it was, and are not run again: so
-// where a script differs between the two files, or a file changed that only a script could be
-// reading, nothing is touched and the site is told, and it shows the new version in a document
-// of its own (and carries over what it can: see `carried`). And where the edit touches part of
-// the file whose place in the open document cannot be found, because the script has since
-// removed or rebuilt it, nothing is touched either.
+// Anything else is a new document: an element more, another word, a script. The page's script
+// ran once, against the document as it was, and may have read any of it. So the site loads the
+// new version behind the one on the screen and puts it in front once it is ready, and what the
+// person had done to the old document is read from it as it leaves (`carried`) and put back in
+// the new one (`putBack`).
 
-const isElement = (n: Node): n is Element => n.nodeType === 1
-const isChars = (n: Node): n is CharacterData => n.nodeType === 3 || n.nodeType === 8
-const kids = (n: Node): Node[] => Array.from(n.childNodes)
+/** Said where a change was begun and could not be finished: the document is neither version, and has to be replaced. */
+export const HALF_DONE = 'the change could not be finished'
 
-/** A node written out. Two nodes that are written the same are the same node, as far as matching goes. */
-function said(n: Node): string {
-  return isElement(n) ? n.outerHTML : `${n.nodeType}:${(n as CharacterData).data ?? ''}`
-}
-
-/** Whether one node may be the other, changed: the same kind of thing, and not two elements the page names differently. */
-function mayBe(x: Node, y: Node): boolean {
-  if (x.nodeType !== y.nodeType) return false
-  if (!isElement(x) || !isElement(y)) return true
-  return x.nodeName === y.nodeName && !(x.id && y.id && x.id !== y.id)
-}
-
-/** The most two lists may hold between them for the longest run they share to be looked for in full. */
-const LCS_MOST = 400_000
-
-/**
- * Which node of `a` each node of `b` is, or -1 for one that is new. Elements the page names are
- * matched by name wherever they are, so that one that moved is known to have moved. Of the rest,
- * those that are the same written out are matched in order, and what lies between two such is
- * paired off in order where the kinds agree.
- */
-export function match(a: Node[], b: Node[]): Int32Array {
-  const of = new Int32Array(b.length).fill(-1)
-  const used = new Uint8Array(a.length)
-  const named = new Map<string, number>()
-  a.forEach((n, i) => {
-    if (isElement(n) && n.id) named.set(`${n.nodeName}#${n.id}`, i)
-  })
-  b.forEach((n, j) => {
-    const i = isElement(n) && n.id ? named.get(`${n.nodeName}#${n.id}`) : undefined
-    if (i === undefined || used[i]) return
-    of[j] = i
-    used[i] = 1
-  })
-  const ra: number[] = []
-  const rb: number[] = []
-  for (let i = 0; i < a.length; i++) if (!used[i]) ra.push(i)
-  for (let j = 0; j < b.length; j++) if (of[j] === -1) rb.push(j)
-  const sa = ra.map((i) => said(a[i]!))
-  const sb = rb.map((j) => said(b[j]!))
-  const pair = (x: number, y: number) => {
-    of[rb[y]!] = ra[x]!
-  }
-  /** Pairs off what lies between two matches, in order, where the kinds agree. */
-  const between = (x0: number, x1: number, y0: number, y1: number) => {
-    let x = x0
-    let y = y0
-    while (x < x1 && y < y1) {
-      if (mayBe(a[ra[x]!]!, b[rb[y]!]!)) {
-        pair(x++, y++)
-        continue
-      }
-      // One of the two is taken to be new, or gone: whichever leaves the other with a partner soonest
-      let ahead = -1
-      for (let k = y + 1; k < y1 && k <= y + 8; k++)
-        if (mayBe(a[ra[x]!]!, b[rb[k]!]!)) {
-          ahead = k
-          break
-        }
-      if (ahead !== -1) y = ahead
-      else x++
-    }
-  }
-  let lo = 0
-  while (lo < sa.length && lo < sb.length && sa[lo] === sb[lo]) {
-    pair(lo, lo)
-    lo++
-  }
-  let ha = sa.length
-  let hb = sb.length
-  while (ha > lo && hb > lo && sa[ha - 1] === sb[hb - 1]) pair(--ha, --hb)
-  const na = ha - lo
-  const nb = hb - lo
-  if (na === 0 || nb === 0) return of
-  if (na * nb > LCS_MOST) {
-    between(lo, ha, lo, hb)
-    return of
-  }
-  // The longest run the two share, by the lengths of the runs their endings share
-  const w = nb + 1
-  const run = new Uint32Array((na + 1) * w)
-  for (let x = na - 1; x >= 0; x--)
-    for (let y = nb - 1; y >= 0; y--)
-      run[x * w + y] = sa[lo + x] === sb[lo + y] ? run[(x + 1) * w + y + 1]! + 1 : Math.max(run[(x + 1) * w + y]!, run[x * w + y + 1]!)
-  let x = 0
-  let y = 0
-  let fromX = 0
-  let fromY = 0
-  while (x < na && y < nb) {
-    if (sa[lo + x] === sb[lo + y]) {
-      between(lo + fromX, lo + x, lo + fromY, lo + y)
-      pair(lo + x, lo + y)
-      x++
-      y++
-      fromX = x
-      fromY = y
-    } else if (run[(x + 1) * w + y]! >= run[x * w + y + 1]!) x++
-    else y++
-  }
-  between(lo + fromX, ha, lo + fromY, hb)
-  return of
-}
-
-/** What It itself put in the document, which is in neither file. */
-function ours(n: Node): boolean {
-  if (!isElement(n)) return false
-  if (n.localName === 'script') return (n.getAttribute('src') ?? '').startsWith('/__it/runtime.') || (n.textContent ?? '').startsWith('window.__IT__=')
-  return n.hasAttribute('data-it-swapping')
-}
-
-/** Elements whose inside is taken whole or not at all: it is not a tree of the document's own. */
-const WHOLE = new Set(['template', 'noscript', 'iframe', 'object'])
-/** The attributes that name a file the element shows, and the elements whose `href` is a link and not a file. */
-const NAMES_A_FILE = ['src', 'href', 'poster', 'data']
-const LINKS_ELSEWHERE = new Set(['a', 'area', 'base'])
-
-/** The path, within a version of the page, of each file the elements of a document name. `at` is the document's own path. */
-function filesNamed(doc: ParentNode, at: string, base: string): Map<string, { el: Element; attr: string }[]> {
-  const found = new Map<string, { el: Element; attr: string }[]>()
-  for (const el of doc.querySelectorAll('[src],[href],[poster],[data]')) {
-    if (LINKS_ELSEWHERE.has(el.localName)) continue
-    for (const attr of NAMES_A_FILE) {
-      const value = el.getAttribute(attr)
-      if (!value) continue
-      const path = pathIn(value, at, base)
-      if (path === null) continue
-      const list = found.get(path) ?? []
-      list.push({ el, attr })
-      found.set(path, list)
-    }
-  }
-  return found
-}
-
-/** A made-up place the page's files are read against, so that an address is known to be one of them by where it lands. */
-const PLACE = 'http://it.invalid/'
-/**
- * The path within the page that an address names, read from a document at `at`, or null for one
- * that names nothing of the page's. `base` is where the open document's own files begin, for an
- * address already written out in full.
- */
-function pathIn(address: string, at: string, base: string): string | null {
+/** How many rules a stylesheet with these words has, or null where the browser cannot say. */
+function rulesIn(doc: Document, words: string): number | null {
   try {
-    const u = new URL(address.startsWith(base) ? address.slice(base.length) : address, PLACE + at)
-    if (`${u.origin}/` !== PLACE) return null
-    return decodeURIComponent(u.pathname.slice(1))
+    const Sheet = (doc.defaultView as (Window & { CSSStyleSheet?: typeof CSSStyleSheet }) | null)?.CSSStyleSheet
+    if (!Sheet) return null
+    const sheet = new Sheet()
+    if (typeof sheet.replaceSync !== 'function') return null
+    sheet.replaceSync(words)
+    return sheet.cssRules.length
   } catch {
     return null
   }
 }
 
-export interface Change {
-  /** The open document's own path within the page, such as `index.html`. */
-  at: string
-  /** Where the open document's files begin: `/s/<token>/v/<version>/`. */
-  base: string
-  version: number
-  changed: string[]
-  removed: string[]
+/** Stylesheets put beside the page's own for as long as a newer one of those takes to arrive. They are none of the page's, and are not asked for again. */
+const bridges = new WeakSet<Element>()
+/** The version each of the page's stylesheets was last asked for again as. */
+const askedAs = new WeakMap<Element, number>()
+/** How many rules of a stylesheet's are its own words': one that brings another stylesheet in is not among those `rulesIn` counts. */
+function rulesHeld(sheet: CSSStyleSheet | null): number | null {
+  try {
+    if (!sheet) return null
+    return Array.from(sheet.cssRules).filter((rule) => (rule as { type?: number }).type !== 3 && rule.constructor?.name !== 'CSSImportRule').length
+  } catch {
+    return null
+  }
 }
 
 /**
- * Makes to the open document what changed between the file it was loaded from and the file as
- * it is now. Answers null when it is done, and otherwise why it was not, in which case the
- * document has not been touched.
+ * Makes the styles of an open document those of a newer version of its page: `styles` are the
+ * `<style>` elements of its file whose words differ, each as it was and as it is now, and
+ * `sheets` the stylesheet files that differ. Answers null when it is done, and otherwise why it
+ * was not, having changed nothing (but for `HALF_DONE`). With `only` set to `ask` it changes
+ * nothing either way. Where it is done, `loaded` is told once every stylesheet file asked for
+ * again has arrived, or that one of them did not: the document then has the styles it had of
+ * that file, and is to be replaced.
+ *
+ * A `<style>` is found by the words it had, and only where exactly one element holds exactly
+ * those words and no rule has been put into it since: one the page's script has rewritten is
+ * not written over. A stylesheet file is asked for again under an address of the new version's.
+ * It is asked for first by an element put beside the page's own, and the page's own element is
+ * given the new address once that has arrived, so that the page is never seen without its
+ * styles, and the element its script may hold is still the one in the document. One that does
+ * not arrive leaves the page with the stylesheet it had. Every stylesheet of the page's own is
+ * asked for again, since any of them may bring in one that changed. Where one changed that this
+ * document does not link, or the document holds another of the page's documents, which would go
+ * on showing the old one, it refuses.
  */
-export function change(live: Document, beforeText: string, afterText: string, how: Change): string | null {
-  const parser = new (live.defaultView as unknown as { DOMParser: typeof DOMParser }).DOMParser()
-  const before = parser.parseFromString(beforeText, 'text/html')
-  const after = parser.parseFromString(afterText, 'text/html')
-
-  // A script ran once, against the document as it was. One that differs is not run here
-  const scripts = (doc: Document) => Array.from(doc.querySelectorAll('script'), (s) => s.outerHTML)
-  const [was, now] = [scripts(before), scripts(after)]
-  if (was.length !== now.length || was.some((s, i) => s !== now[i])) return 'a script in the page changed'
-  if (before.querySelector('base') || after.querySelector('base')) return 'the page sets where its addresses begin'
-  // Every file that changed is accounted for: the document itself, another document of the
-  // page, or a file an element shows, which is shown again. A file only a script can be
-  // reading, such as data it fetched when it loaded, is not, and neither is a script
-  const named = filesNamed(after, how.at, how.base)
-  for (const path of [...how.changed, ...how.removed]) {
-    if (path === how.at || /\.html?$/i.test(path)) continue
-    const by = named.get(path)
-    if (by?.some(({ el }) => el.localName === 'script') || /\.(m?js|wasm)$/i.test(path)) return 'a script in the page changed'
-    if (!by && how.changed.includes(path)) return 'a file changed that only the page’s script could be reading'
+export function restyle(
+  live: Document,
+  styles: unknown,
+  sheets: string[],
+  how: { base: string; version: number },
+  only?: 'ask',
+  loaded?: (all: boolean) => void,
+): string | null {
+  const MOVED_ON = 'the page has changed its styles since it was loaded'
+  if (!Array.isArray(styles) || !styles.every((s) => Array.isArray(s) && s.length === 2 && typeof s[0] === 'string' && typeof s[1] === 'string'))
+    return 'the new styles could not be read'
+  const all = Array.from(live.querySelectorAll('style'))
+  const plan: [Element, string][] = []
+  for (const [was, now] of styles as [string, string][]) {
+    const found = all.filter((el) => el.textContent === was)
+    if (found.length !== 1 || plan.some(([el]) => el === found[0])) return MOVED_ON
+    const el = found[0] as HTMLStyleElement
+    // A rule the page's script put in is in the sheet and not in the words: writing the words again would lose it
+    const [written, held] = [rulesIn(live, was), rulesHeld(el.sheet)]
+    if (written !== null && held !== null && written !== held) return MOVED_ON
+    plan.push([el, now])
   }
-
-  // The node of the open document that each node of the file it was loaded from became, looked for only where it is needed
-  const became = new Map<Node, Node | null>([
-    [before, live],
-    [before.documentElement, live.documentElement],
-    [before.head, live.head],
-    [before.body, live.body],
-  ])
-  const liveOf = (o: Node): Node | null => {
-    const known = became.get(o)
-    if (known !== undefined) return known
-    const parent = o.parentNode
-    const there = parent ? liveOf(parent) : null
-    if (!parent || !there) {
-      became.set(o, null)
-      return null
-    }
-    const inFile = kids(parent)
-    const inPage = kids(there).filter((n) => !ours(n))
-    for (const n of inFile) if (!became.has(n)) became.set(n, null)
-    match(inFile, inPage).forEach((i, j) => {
-      if (i >= 0) became.set(inFile[i]!, inPage[j]!)
-    })
-    return became.get(o) ?? null
-  }
-
-  const ops: (() => void)[] = []
-  let missed: string | null = null
-  const miss = (what: string) => {
-    missed ??= `the page has changed ${what} since it loaded, which the new version changes too`
-  }
-  const move = (parent: Node, node: Node, ref: Node | null) => {
-    const keeping = (parent as { moveBefore?: (n: Node, r: Node | null) => void }).moveBefore
-    // Moved without being taken out, where the browser can: a frame in it is not loaded again, and it keeps the keyboard
-    if (typeof keeping === 'function' && node.parentNode === parent) {
+  const own: [HTMLLinkElement, URL][] = []
+  if (sheets.length) {
+    const linked = new Set<string>()
+    for (const link of Array.from(live.querySelectorAll<HTMLLinkElement>('link[href]'))) {
+      if (!/(^|\s)stylesheet(\s|$)/i.test(link.getAttribute('rel') ?? '') || bridges.has(link)) continue
       try {
-        keeping.call(parent, node, ref)
-        return
+        const at = new URL(link.getAttribute('href') as string, live.baseURI)
+        if (at.origin !== new URL(live.URL).origin || !at.pathname.startsWith(how.base)) continue
+        linked.add(decodeURIComponent(at.pathname.slice(how.base.length)))
+        own.push([link, at])
       } catch {}
     }
-    parent.insertBefore(node, ref)
+    if (!sheets.every((path) => linked.has(path))) return 'a stylesheet changed that the page does not link'
+    // Brought in by the words of a `<style>`, it is not asked for again by anything done here
+    if (all.some((el) => /@import/i.test(el.textContent ?? ''))) return 'a stylesheet changed that the page’s styles may bring in'
+    for (const el of Array.from(live.querySelectorAll('iframe,frame,object,embed'))) {
+      const address = el.getAttribute(el.localName === 'object' ? 'data' : 'src')
+      let theirs = el.hasAttribute('srcdoc')
+      try {
+        if (address) theirs ||= new URL(address, live.baseURI).origin === new URL(live.URL).origin
+      } catch {}
+      if (theirs) return 'a stylesheet changed, and the page holds another of its documents'
+    }
   }
-
-  const diff = (o: Element, n: Element): void => {
-    if (o.localName === 'script' || said(o) === said(n)) return
-    const set: [string, string | null][] = []
-    for (const { name, value } of Array.from(n.attributes)) if (o.getAttribute(name) !== value) set.push([name, value])
-    for (const { name } of Array.from(o.attributes)) if (!n.hasAttribute(name)) set.push([name, null])
-    if (set.length) {
-      const el = liveOf(o) as Element | null
-      if (!el) return void miss(`<${o.localName}>`)
-      ops.push(() => {
-        for (const [name, value] of set) {
-          if (value === null) el.removeAttribute(name)
-          else el.setAttribute(name, value)
-        }
-      })
-    }
-    if (WHOLE.has(o.localName)) {
-      if (o.innerHTML === n.innerHTML) return
-      const el = liveOf(o) as Element | null
-      if (!el) return void miss(`<${o.localName}>`)
-      ops.push(() => el.replaceWith(live.importNode(n, true)))
-      return
-    }
-    const a = kids(o)
-    const b = kids(n)
-    const of = match(a, b)
-    const kept = new Set<number>()
-    for (const i of of) if (i >= 0) kept.add(i)
-    // Where each node of the new file is in the open document: known now for what was there, and once it is put in for what is new
-    const placed: (Node | null)[] = new Array(b.length).fill(null)
-    let parent: Node | null | undefined
-    const holder = () => {
-      if (parent === undefined) parent = liveOf(o)
-      return parent
-    }
-    a.forEach((gone, i) => {
-      if (kept.has(i)) return
-      // What the page has taken away already is gone already
-      const node = liveOf(gone)
-      if (node) ops.push(() => node.parentNode?.removeChild(node))
-    })
-    let last = -1
-    let reordered = false
-    // Something new goes in beside what was there, so what was there is found first, while the page is still as it was
-    if (of.includes(-1) && holder())
-      b.forEach((_, j) => {
-        if (of[j]! >= 0) placed[j] = liveOf(a[of[j]!]!)
-      })
-    b.forEach((nc, j) => {
-      const i = of[j]!
-      if (i === -1) {
-        const into = holder()
-        if (!into) {
-          miss(`<${o.localName}>`)
-          return
-        }
-        ops.push(() => {
-          const node = live.importNode(nc, true)
-          placed[j] = node
-          for (let k = j + 1; k < b.length; k++) {
-            const next = of[k]! >= 0 ? placed[k] : null
-            if (next && next.parentNode === into) return void into.insertBefore(node, next)
-          }
-          for (let k = j - 1; k >= 0; k--) {
-            const prev = placed[k]
-            if (prev && prev.parentNode === into) return void into.insertBefore(node, prev.nextSibling)
-          }
-          into.appendChild(node)
-        })
-        return
-      }
-      if (i < last) reordered = true
-      last = Math.max(last, i)
-      const oc = a[i]!
-      if (isChars(oc) && isChars(nc)) {
-        if (oc.data === nc.data) return
-        const node = liveOf(oc) as CharacterData | null
-        if (!node) {
-          miss(`the words in <${o.localName}>`)
-          return
-        }
-        placed[j] = node
-        const text = nc.data
-        ops.push(() => {
-          node.data = text
-        })
-        return
-      }
-      if (reordered || said(oc) !== said(nc)) placed[j] = liveOf(oc)
-      if (isElement(oc) && isElement(nc)) diff(oc, nc)
-    })
-    if (!reordered) return
-    const into = holder()
-    if (!into) return void miss(`<${o.localName}>`)
-    // Every node that was there is found, so that the order they are put in is the file's
-    b.forEach((_, j) => {
-      if (of[j]! >= 0) placed[j] ??= liveOf(a[of[j]!]!)
-    })
-    ops.push(() => {
-      let prev: Node | null = null
-      for (const node of placed) {
-        if (!node || node.parentNode !== into) continue
-        if (prev && !(prev.compareDocumentPosition(node) & 4)) move(into, node, prev.nextSibling)
-        prev = node
-      }
-    })
-  }
-  diff(before.documentElement, after.documentElement)
-  if (missed) return missed
-
-  // Read before anything is changed: the elements of the open document that show a file which changed
-  const stale = new Map<Element, string[]>()
-  for (const [path, by] of filesNamed(live, how.at, how.base)) {
-    if (!how.changed.includes(path)) continue
-    for (const { el, attr } of by) if (!ours(el)) stale.set(el, [...(stale.get(el) ?? []), attr])
+  if (only === 'ask') return null
+  let [waiting, every] = [own.length, true]
+  const one = (arrived: boolean) => {
+    every &&= arrived
+    if (--waiting === 0) loaded?.(every)
   }
   try {
-    for (const op of ops) op()
-  } catch {
-    return 'the change could not be made to the page as it stands'
-  }
-  // An address the browser has loaded already is not asked for again under the same name, so a
-  // file that changed is asked for under a name of this version's. A stylesheet goes on applying
-  // until the new one has loaded in its place, so that the page is never seen without its styles
-  for (const [el, attrs] of stale) {
-    if (!el.isConnected) continue
-    for (const attr of attrs) {
-      const value = el.getAttribute(attr)
-      if (!value) continue
-      let next: string
-      try {
-        const u = new URL(value, live.baseURI)
-        u.searchParams.set('it', String(how.version))
-        next = u.pathname + u.search + u.hash
-      } catch {
+    for (const [el, now] of plan) el.textContent = now
+    for (const [link, at] of own) {
+      at.searchParams.set('it', String(how.version))
+      const address = at.pathname + at.search + at.hash
+      askedAs.set(link, how.version)
+      // One that is switched off shows nothing, and says nothing of having arrived: it is given its new address, and is not waited for
+      if (link.disabled) {
+        link.setAttribute('href', address)
+        one(true)
         continue
       }
-      if (el.localName === 'link' && /\bstylesheet\b/i.test(el.getAttribute('rel') ?? '')) {
-        const fresh = el.cloneNode(false) as Element
-        fresh.setAttribute(attr, next)
-        el.setAttribute('data-it-swapping', '')
-        const done = () => el.remove()
-        fresh.addEventListener('load', done)
-        fresh.addEventListener('error', done)
-        el.after(fresh)
-      } else el.setAttribute(attr, next)
+      const bridge = link.cloneNode(false) as HTMLLinkElement
+      bridge.removeAttribute('id')
+      bridge.setAttribute('href', address)
+      bridges.add(bridge)
+      bridge.addEventListener(
+        'load',
+        () => {
+          // Asked for again as a later version since, which sees to it, or no longer there, or switched off meanwhile
+          if (askedAs.get(link) !== how.version || !link.isConnected || link.disabled) {
+            if (askedAs.get(link) === how.version) link.setAttribute('href', address)
+            bridge.remove()
+            return one(true)
+          }
+          // The page's own element is given the address now that what is at it has arrived, and this one goes when that one shows it
+          const shown = (e: Event) => {
+            link.removeEventListener('load', shown)
+            link.removeEventListener('error', shown)
+            if (e.type === 'load') bridge.remove()
+            one(e.type === 'load')
+          }
+          link.addEventListener('load', shown)
+          link.addEventListener('error', shown)
+          link.setAttribute('href', address)
+        },
+        { once: true },
+      )
+      // One that does not arrive takes nothing's place: the page has the stylesheet it had
+      bridge.addEventListener(
+        'error',
+        () => {
+          bridge.remove()
+          one(false)
+        },
+        { once: true },
+      )
+      link.after(bridge)
     }
+  } catch {
+    return HALF_DONE
   }
+  if (own.length === 0) loaded?.(true)
   return null
 }
 
 // ---------- carrying over what is in no state ----------
 //
-// Where the page has to be loaded afresh after all, the site loads the new version behind the
-// one on the screen, and puts it in front once it is ready, so that nothing is seen to go away
-// and come back. What the person had done to the old document that the new one would not have
-// by itself is read from the old one as it leaves (`carried`), and put back in the new one
-// (`putBack`): what they typed and chose, what was open, where they had scrolled to, and where
-// the keyboard was. What the page's script held in memory is not something that can be carried.
+// Where the page is loaded afresh after all, the site loads the new version behind the one on
+// the screen, and puts it in front once it is ready, so that nothing is seen to go away and
+// come back. What the person had done to the old document that the new one would not have by
+// itself is read from the old one as it leaves (`carried`), and put back in the new one
+// (`putBack`): what they typed and chose, what they opened, where they had scrolled to, and
+// where the keyboard was. It is put back as a browser puts back a form when a page is gone back
+// to: the fields hold it again, and the page hears nothing of it. What the page's script held
+// in memory is not something that can be carried.
 
 export interface Carry {
-  v: 1
+  v: 3
   scroll: [number, number]
-  scrolls: [string, number, number][]
+  scrolls: [string, string, number, number][]
+  /** What was typed and chosen, each under the name its field is found again by (`fieldsOf`). */
   fields: [string, 'value' | 'checked' | 'selected', unknown][]
+  /** How many fields the document has of each name that is not the field's alone: one of them is found by its place among them, and only where there are still as many. */
+  counts: Record<string, number>
   open: [string, boolean][]
-  focus?: [string, number | null, number | null]
+  focus?: [string, string, number | null, number | null]
   media?: [string, number, boolean][]
 }
 
@@ -426,8 +207,53 @@ export interface Carry {
 const CARRIED_MOST = 400
 const CARRIED_TEXT = 64 * 1024
 const NOT_CARRIED = new Set(['file', 'password', 'hidden', 'button', 'submit', 'reset', 'image'])
+/** Fields that are not typed in: the keyboard is not put back on one, where the next key would press it. */
+const NOT_TYPED_IN = new Set([...NOT_CARRIED, 'checkbox', 'radio', 'range', 'color'])
+/** What a browser is told a field is for, where it is something that is typed once and not kept. */
+const SECRET = /password|one-time-code|cc-/i
 
-/** How an element is found again in another document of the same page: by its name, or by the way down to it from the nearest named element. */
+type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+const kindOf = (el: Field): string => (el.localName === 'input' ? (el as HTMLInputElement).type : el.localName)
+/** Fields that have taken a password, in the page's file or since: one is not carried though the page shows it as plain text now. */
+const tookPassword = new WeakSet<Element>()
+const secret = (el: Element): boolean =>
+  tookPassword.has(el) || (el as HTMLInputElement).type === 'password' || SECRET.test(el.getAttribute('autocomplete') ?? '')
+
+/**
+ * A document's fields, each under the name it is found again by in another document of the same
+ * page: the name the page gives it (`#id`), or failing that the name it is sent under, with its
+ * kind and its place among the fields of that name (`=`), or failing that its kind and its place
+ * among the fields with no name at all (`?`). `counts` says how many there are of each name that
+ * is found by place.
+ */
+function fieldsOf(doc: Document): { fields: Map<string, Field>; counts: Record<string, number> } {
+  const fields = new Map<string, Field>()
+  const counts: Record<string, number> = {}
+  const all = Array.from(doc.querySelectorAll<Field>('input,textarea,select'))
+  const ids = new Map<string, number>()
+  for (const el of doc.querySelectorAll('[id]')) ids.set(el.id, (ids.get(el.id) ?? 0) + 1)
+  for (const el of all) {
+    const kind = kindOf(el)
+    if (el.id && ids.get(el.id) === 1) {
+      fields.set(`#${el.id}`, el)
+      continue
+    }
+    const name = el.getAttribute('name') ?? ''
+    // A tick or a choice among several of one name is the one with its value
+    const group = name ? `=${kind}|${name}${kind === 'radio' || kind === 'checkbox' ? `|${el.getAttribute('value') ?? ''}` : ''}` : `?${kind}`
+    const k = counts[group] ?? 0
+    counts[group] = k + 1
+    fields.set(`${group}|${k}`, el)
+  }
+  return { fields, counts }
+}
+
+/**
+ * How an element that is no field is found again: by its name, or by the way down to it from the
+ * nearest named element. Each step says which of its kind the element is among its siblings,
+ * counted from both ends, so that it is found only where there are still as many of them: with
+ * one more put in before it, it would otherwise be taken for its neighbour.
+ */
 function wayTo(el: Element): string {
   const steps: string[] = []
   let at: Element | null = el
@@ -437,47 +263,87 @@ function wayTo(el: Element): string {
       steps.unshift(`#${escaped(at.id)}`)
       return steps.join('>')
     }
-    let nth = 1
-    for (let s = at.previousElementSibling; s; s = s.previousElementSibling) if (s.localName === at.localName) nth++
-    steps.unshift(`${at.localName}:nth-of-type(${nth})`)
+    let [before, after] = [1, 1]
+    for (let s = at.previousElementSibling; s; s = s.previousElementSibling) if (s.localName === at.localName) before++
+    for (let s = at.nextElementSibling; s; s = s.nextElementSibling) if (s.localName === at.localName) after++
+    steps.unshift(`${at.localName}:nth-of-type(${before}):nth-last-of-type(${after})`)
     at = at.parentElement
   }
   steps.unshift('body')
   return steps.join('>')
 }
 
+/** Which of a document's boxes were open when it loaded: one the person has since opened or shut is carried, and one that is as the file has it is not. */
+const loadedOpen = new WeakMap<Element, boolean>()
+export function noteAsLoaded(doc: Document): void {
+  for (const el of doc.querySelectorAll('details')) loadedOpen.set(el, el.open)
+  const noted = (within: ParentNode) => {
+    for (const el of within.querySelectorAll('input[type=password]')) tookPassword.add(el)
+  }
+  noted(doc)
+  // And the ones the page's script makes later, or turns into one: noted while they still say so
+  const Observer = (doc.defaultView as (Window & { MutationObserver?: typeof MutationObserver }) | null)?.MutationObserver
+  if (!Observer) return
+  new Observer((changes) => {
+    for (const change of changes) {
+      if (change.type === 'attributes') {
+        const el = change.target as Element
+        if (el.localName === 'input' && (change.oldValue?.toLowerCase() === 'password' || (el as HTMLInputElement).type === 'password')) tookPassword.add(el)
+      } else
+        for (const added of change.addedNodes) {
+          if (added.nodeType !== 1) continue
+          if ((added as Element).localName === 'input' && (added as HTMLInputElement).type === 'password') tookPassword.add(added as Element)
+          noted(added as Element)
+        }
+    }
+  }).observe(doc, { subtree: true, childList: true, attributes: true, attributeFilter: ['type'], attributeOldValue: true })
+}
+
 export function carried(doc: Document): Carry {
   const win = doc.defaultView as Window
-  const carry: Carry = { v: 1, scroll: [win.scrollX, win.scrollY], scrolls: [], fields: [], open: [] }
-  for (const el of doc.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input,textarea,select')) {
-    if (carry.fields.length >= CARRIED_MOST) break
+  const { fields, counts } = fieldsOf(doc)
+  const carry: Carry = { v: 3, scroll: [win.scrollX, win.scrollY], scrolls: [], fields: [], counts, open: [] }
+  const nameOf = new Map<Element, string>()
+  for (const [name, el] of fields) {
+    nameOf.set(el, name)
+    if (carry.fields.length >= CARRIED_MOST || secret(el)) continue
     if (el.localName === 'select') {
       const select = el as HTMLSelectElement
       const options = Array.from(select.options)
-      if (options.some((o) => o.selected !== o.defaultSelected))
-        carry.fields.push([wayTo(el), 'selected', options.filter((o) => o.selected).map((o) => o.value)])
+      // With none marked, a list that takes one choice starts at the first that can be chosen
+      const marked = options.some((o) => o.defaultSelected)
+      const first = options.find((o) => !o.disabled) ?? options[0]
+      const starts = (o: HTMLOptionElement) => (marked || select.multiple || select.size > 1 ? o.defaultSelected : o === first)
+      if (options.some((o) => o.selected !== starts(o))) carry.fields.push([name, 'selected', options.filter((o) => o.selected).map((o) => o.value)])
     } else if (el.localName === 'input' && (el.type === 'checkbox' || el.type === 'radio')) {
       const box = el as HTMLInputElement
-      if (box.checked !== box.defaultChecked) carry.fields.push([wayTo(el), 'checked', box.checked])
+      if (box.checked !== box.defaultChecked) carry.fields.push([name, 'checked', box.checked])
     } else if (!NOT_CARRIED.has(el.type)) {
       const field = el as HTMLInputElement | HTMLTextAreaElement
-      if (field.value !== field.defaultValue && field.value.length <= CARRIED_TEXT) carry.fields.push([wayTo(el), 'value', field.value])
+      if (field.value !== field.defaultValue && field.value.length <= CARRIED_TEXT) carry.fields.push([name, 'value', field.value])
     }
   }
-  for (const el of Array.from(doc.querySelectorAll<HTMLDetailsElement>('details')).slice(0, CARRIED_MOST)) carry.open.push([wayTo(el), el.open])
+  for (const el of Array.from(doc.querySelectorAll<HTMLDetailsElement>('details')).slice(0, CARRIED_MOST)) {
+    if (loadedOpen.get(el) !== el.open) carry.open.push([wayTo(el), el.open])
+  }
   for (const el of doc.querySelectorAll<HTMLElement>('body *')) {
     if (carry.scrolls.length >= CARRIED_MOST) break
-    if (el.scrollTop > 0 || el.scrollLeft > 0) carry.scrolls.push([wayTo(el), el.scrollLeft, el.scrollTop])
+    if (el.scrollTop > 0 || el.scrollLeft > 0) carry.scrolls.push([wayTo(el), el.localName, el.scrollLeft, el.scrollTop])
   }
+  // Where the keyboard is, if it is in this document at all: a field the person left for somewhere else is not gone back to
   const held = doc.activeElement
-  if (held && held !== doc.body && held !== doc.documentElement) {
+  const name = held ? nameOf.get(held) : undefined
+  if (held && name !== undefined && doc.hasFocus() && !NOT_TYPED_IN.has(kindOf(held as Field)) && held.localName !== 'select') {
     let from: number | null = null
     let to: number | null = null
     try {
-      from = (held as HTMLInputElement).selectionStart ?? null
-      to = (held as HTMLInputElement).selectionEnd ?? null
+      // How far along a secret the keyboard was says how long the secret is
+      if (!secret(held)) {
+        from = (held as HTMLInputElement).selectionStart ?? null
+        to = (held as HTMLInputElement).selectionEnd ?? null
+      }
     } catch {}
-    carry.focus = [wayTo(held), from, to]
+    carry.focus = [name, held.localName, from, to]
   }
   const media: [string, number, boolean][] = []
   for (const el of doc.querySelectorAll<HTMLMediaElement>('video,audio'))
@@ -486,50 +352,120 @@ export function carried(doc: Document): Carry {
   return carry
 }
 
-/** Puts back what was carried. Whatever of it has no place in this document is let go. */
+/** Documents the person has done something in since they were put in front: nothing more is put back in one, over what they did there. */
+const touched = new WeakSet<Document>()
+const watched = new WeakSet<Document>()
+function watch(doc: Document): void {
+  if (watched.has(doc)) return
+  watched.add(doc)
+  const kinds = ['pointerdown', 'keydown', 'wheel', 'touchstart']
+  const note = () => {
+    touched.add(doc)
+    for (const kind of kinds) doc.removeEventListener(kind, note, true)
+  }
+  for (const kind of kinds) doc.addEventListener(kind, note, { capture: true, passive: true })
+}
+
+/** What still waits to put the keyboard back, in a document that could not take it yet. */
+let holding: (() => void) | null = null
+/** How to take out again what was last put back in a document, wherever nothing has changed it since. */
+const undone = new WeakMap<Document, (() => void)[]>()
+
+/**
+ * Puts back what was carried. Whatever of it has no place in this document is let go. It is
+ * written to be given anything at all: what is carried comes from the document that was shown
+ * before, which may not be the page's agent's any more than this one is.
+ *
+ * It may be given more than once, each time with what the document before was carrying by then.
+ * What an earlier time put back is taken out first, so that something the person has since
+ * cleared, shut or left in the old document is not left behind in this one. Once the person has
+ * clicked, typed or scrolled in this document, nothing more is put back in it: what they do here
+ * is not written over by what they did in the one before.
+ */
 export function putBack(doc: Document, carry: unknown): void {
   const c = carry as Partial<Carry> | null
-  if (!c || typeof c !== 'object' || c.v !== 1) return
-  const win = doc.defaultView as Window & { Event: typeof Event }
-  const find = (way: unknown): Element | null => {
+  if (!c || typeof c !== 'object' || c.v !== 3) return
+  const win = doc.defaultView as Window
+  watch(doc)
+  if (touched.has(doc)) return
+  for (const back of (undone.get(doc) ?? []).reverse()) {
+    try {
+      back()
+    } catch {}
+  }
+  const undo: (() => void)[] = []
+  undone.set(doc, undo)
+  const { fields, counts } = fieldsOf(doc)
+  const find = (way: unknown, kind?: unknown): Element | null => {
     if (typeof way !== 'string' || way.length > 2000) return null
     try {
-      return doc.querySelector(way)
+      const el = doc.querySelector(way)
+      return el && (kind === undefined || el.localName === kind) ? el : null
     } catch {
       return null
     }
   }
-  const list = <T>(x: T[] | undefined): T[] => (Array.isArray(x) ? x.slice(0, CARRIED_MOST) : [])
-  for (const [way, open] of list(c.open)) {
-    const el = find(way)
-    if (el?.localName === 'details' && (el as HTMLDetailsElement).open !== open) (el as HTMLDetailsElement).open = open === true
+  const had = c.counts && typeof c.counts === 'object' ? c.counts : {}
+  /** The field of this document that a name is of: one found by its place only where there are as many of its name as there were. */
+  const field = (name: unknown): Field | null => {
+    if (typeof name !== 'string') return null
+    if (!name.startsWith('#')) {
+      const group = name.slice(0, name.lastIndexOf('|'))
+      if (!Object.hasOwn(had, group) || !Object.hasOwn(counts, group) || had[group] !== counts[group]) return null
+    }
+    return fields.get(name) ?? null
   }
-  for (const [way, kind, value] of list(c.fields)) {
-    const el = find(way) as HTMLInputElement | null
-    if (!el) continue
-    if (kind === 'checked' && el.localName === 'input' && (el.type === 'checkbox' || el.type === 'radio')) el.checked = value === true
-    else if (kind === 'selected' && el.localName === 'select' && Array.isArray(value)) {
-      for (const o of Array.from((el as unknown as HTMLSelectElement).options)) o.selected = value.includes(o.value)
+  const list = <T>(x: T[] | undefined): T[] => (Array.isArray(x) ? x.slice(0, CARRIED_MOST).filter(Array.isArray) : [])
+  for (const [way, open] of list(c.open)) {
+    const el = find(way, 'details') as HTMLDetailsElement | null
+    if (!el || el.open === (open === true)) continue
+    const [was, set] = [el.open, open === true]
+    el.open = set
+    undo.push(() => {
+      if (el.open === set) el.open = was
+    })
+  }
+  for (const [name, kind, value] of list(c.fields)) {
+    const el = field(name) as HTMLInputElement | null
+    if (!el || secret(el)) continue
+    if (kind === 'checked' && el.localName === 'input' && (el.type === 'checkbox' || el.type === 'radio')) {
+      const [was, set] = [el.checked, value === true]
+      el.checked = set
+      undo.push(() => {
+        if (el.checked === set) el.checked = was
+      })
+    } else if (kind === 'selected' && el.localName === 'select' && Array.isArray(value)) {
+      const options = Array.from((el as unknown as HTMLSelectElement).options)
+      const was = options.map((o) => o.selected)
+      for (const o of options) o.selected = value.includes(o.value)
+      const set = options.map((o) => o.selected)
+      undo.push(() => {
+        if (!options.every((o, i) => o.selected === set[i])) return
+        for (const [i, o] of options.entries()) o.selected = was[i] === true
+      })
     } else if (kind === 'value' && typeof value === 'string' && (el.localName === 'textarea' || (el.localName === 'input' && !NOT_CARRIED.has(el.type)))) {
-      if (el.value === value) continue
+      if (el.type === 'checkbox' || el.type === 'radio' || el.value === value) continue
+      const was = el.value
       el.value = value
-      // The page hears of what was typed as it would have had it been typed here: a field's
-      // letters are counted, filtered by and saved from this. A box ticked or a choice made is
-      // put back without a word, since a page may send what it hears of those to its agent
-      el.dispatchEvent(new win.Event('input', { bubbles: true }))
+      // What the field holds once it is set, which is not always what it was given
+      const set = el.value
+      undo.push(() => {
+        if (el.value === set) el.value = was
+      })
     }
   }
   for (const [way, at, paused] of list(c.media)) {
     const el = find(way) as HTMLMediaElement | null
     if (!el || typeof at !== 'number' || !(el.localName === 'video' || el.localName === 'audio')) continue
     try {
-      el.currentTime = at
-      if (paused === false) void el.play().catch(() => {})
+      if (Math.abs(el.currentTime - at) > 0.25) el.currentTime = at
+      if (paused === false && el.paused) void el.play().catch(() => {})
     } catch {}
   }
   const scroll = () => {
-    for (const [way, left, top] of list(c.scrolls)) {
-      const el = find(way)
+    if (touched.has(doc)) return
+    for (const [way, kind, left, top] of list(c.scrolls)) {
+      const el = find(way, kind)
       if (!el || typeof left !== 'number' || typeof top !== 'number') continue
       el.scrollLeft = left
       el.scrollTop = top
@@ -539,13 +475,38 @@ export function putBack(doc: Document, carry: unknown): void {
   scroll()
   // Pictures that load later make the page longer, and where it was scrolled to is further down than it could go before
   if (doc.readyState !== 'complete') win.addEventListener('load', scroll, { once: true })
+  holding?.()
   if (Array.isArray(c.focus)) {
-    const el = find(c.focus[0]) as HTMLInputElement | null
-    if (el && typeof el.focus === 'function') {
-      el.focus({ preventScroll: true })
-      try {
-        if (typeof c.focus[1] === 'number' && typeof c.focus[2] === 'number') el.setSelectionRange(c.focus[1], c.focus[2])
-      } catch {}
+    const [name, kind, from, to] = c.focus
+    // Only ever a field that is typed in, and one the page's own fields name: the next key the person presses lands here
+    const el = field(name) as HTMLInputElement | null
+    if (el && el.localName === kind && el.localName !== 'select' && !NOT_TYPED_IN.has(kindOf(el))) {
+      const hold = () => {
+        holding?.()
+        el.focus({ preventScroll: true })
+        try {
+          if (typeof from === 'number' && typeof to === 'number' && !secret(el)) el.setSelectionRange(from, to)
+        } catch {}
+      }
+      hold()
+      // Where the person has left the field in the old document by the next time, the keyboard is not left waiting in it here
+      undo.push(() => {
+        if (doc.activeElement === el) el.blur()
+      })
+      // A document made ready behind another cannot take the keyboard yet: it does as its window is given it,
+      // unless the person has by then put it somewhere themselves
+      if (doc.activeElement !== el) {
+        const stop = () => {
+          win.removeEventListener('focus', hold)
+          doc.removeEventListener('pointerdown', stop, true)
+          doc.removeEventListener('keydown', stop, true)
+          holding = null
+        }
+        holding = stop
+        win.addEventListener('focus', hold)
+        doc.addEventListener('pointerdown', stop, true)
+        doc.addEventListener('keydown', stop, true)
+      }
     }
   }
 }

@@ -21,7 +21,7 @@ import {
   STORE_KEY,
 } from '@it/protocol'
 import { embeds } from './embeds'
-import { carried, change, putBack } from './live'
+import { carried, noteAsLoaded, putBack, restyle } from './live'
 
 interface Config {
   app: string
@@ -393,69 +393,109 @@ function receive(message: SiteToPage): void {
 
 /** The version this document shows: the one it was loaded as, or the one it has become since. */
 let versionNow = config.version
-/** The file this document shows, as it was published, once it has been read: what the next version is compared with. */
-let source: string | null = null
 let advancing: Promise<unknown> = Promise.resolve()
 /** Where a document of a page is shown from: its showing and the version it was loaded as, and then its own path. */
 const SHOWN_FROM = /^(\/s\/[^/]+\/v\/[0-9]+\/)(.+)$/
+const loaded = (): Promise<void> =>
+  document.readyState === 'loading' ? new Promise((done) => document.addEventListener('DOMContentLoaded', () => done(), { once: true })) : Promise.resolve()
+// What the page's file has open, ticked and typed in, before the person changes any of it
+void loaded().then(() => noteAsLoaded(document))
 
 /**
  * Becomes the version the site names, where this document stands. Answers null when it has, and
  * otherwise why not, in which case the site shows the new version in a document of its own.
+ *
+ * Only a change to the page's styles is made here, and it is not this script that says the
+ * styles are all that changed, nor this script that moves its showing on. The backend offers
+ * only a version that differs in stylesheets and in at most one document, and the content
+ * service moves the showing on only where that document differs in nothing but the words of its
+ * `<style>` elements. Those are what this is handed. By then the addresses this document was
+ * loaded from give the new version's files, and it has the new styles once each stylesheet has
+ * been asked for again and has arrived.
  */
 async function advance(to: Extract<SiteToPage, { type: 'it:version' }>): Promise<string | null> {
-  if (document.readyState === 'loading') return 'the page is still loading'
+  await loaded()
   const from = SHOWN_FROM.exec(window.location.pathname)
-  if (!from) return 'the page is not shown from its own address'
-  // The file as it was published: asked for as a file and not as a document, it comes without It in it
-  const own = window.location.origin + window.location.pathname
-  const read = async () => {
-    const answer = await fetch(own, { cache: 'no-store' })
-    if (answer.status !== 200) throw new Error('unread')
-    return answer.text()
-  }
-  const before = source ?? (await read())
-  const moved = await fetch(keepAt.replace(/keep$/, `advance/${encodeURIComponent(to.ticket)}`), { cache: 'no-store' })
-  if (moved.status !== 204) return 'the showing could not be moved on'
-  const after = await read()
-  const names = (x: unknown) => (Array.isArray(x) ? x.filter((p): p is string => typeof p === 'string') : [])
-  const why = change(document, before, after, {
-    at: decodeURIComponent(from[2]!),
-    base: from[1]!,
-    version: to.version,
-    changed: names(to.changed),
-    removed: names(to.removed),
+  let at: string | null = null
+  try {
+    if (from) at = decodeURIComponent(from[2]!)
+  } catch {}
+  if (!from || at === null) return 'the page is not shown from its own address'
+  if (!Number.isInteger(to.version) || to.version <= versionNow) return 'the page is of that version or a later one'
+  const changed = Array.isArray(to.changed) ? to.changed.filter((p): p is string => typeof p === 'string') : []
+  const sheets = changed.filter((path) => /\.css$/i.test(path))
+  // Another of the page's documents: this one may hold it, and cannot change it
+  if (changed.some((path) => path !== at && !sheets.includes(path))) return 'another of the page’s documents changed'
+  const why = await new Promise<string | null>((done) => {
+    const cannot = restyle(document, to.styles, sheets, { base: from[1]!, version: to.version }, undefined, (all) =>
+      done(all ? null : 'a stylesheet of the new version did not arrive'),
+    )
+    if (cannot !== null) done(cannot)
   })
-  if (why !== null) return why
-  source = after
-  versionNow = to.version
-  // What the new markup binds to the state is filled, and the page draws itself over it
-  if (arrived) emit()
-  return null
+  if (why === null) versionNow = to.version
+  return why
 }
 
-/** Puts back what the document before this one was carrying, once this one has drawn itself, and says when it is to be seen. */
+/** How long a document made ready behind another waits for its pictures and its lettering before it says it is to be seen. */
+const ARRIVE_MS = 1200
+
+/** What the document before this one was carrying, the last it was heard from. */
+let brought: unknown = null
+let arriving = false
+/** Whether this document has said it is to be seen. */
+let toBeSeen = false
+
+/**
+ * Puts back what the document before this one was carrying, once this one has drawn itself, and
+ * says when it is to be seen. The site may bring what was carried a second time, with what the
+ * person did in the old document meanwhile: it is the last that is put back, and at once where
+ * this document has already said it is to be seen.
+ */
 function arrive(requestId: string, carry: unknown): void {
-  let waited = 0
+  const again = arriving
+  arriving = true
+  brought = carry
+  const put = () => {
+    try {
+      putBack(document, brought)
+    } catch {}
+  }
+  if (toBeSeen) {
+    put()
+    send({ type: 'it:settled', requestId })
+    return
+  }
+  let told = false
+  const tell = () => {
+    if (told) return
+    told = true
+    toBeSeen = true
+    // Once more, for what the page drew since: a field that was not there yet has its words now
+    put()
+    send({ type: 'it:settled', requestId })
+  }
+  // Already on its way to being seen: it says so to this asking too, when it is
+  if (again) return void whenSeen.push(tell)
+  whenSeen.push(tell)
+  const started = Date.now()
+  const all = () => {
+    for (const each of whenSeen.splice(0)) each()
+  }
   const settle = () => {
     // The page draws itself from its state, which comes a moment after its channel
-    if (!arrived && waited++ < 20) return void setTimeout(settle, 25)
-    try {
-      putBack(document, carry)
-    } catch {}
-    let told = false
-    const tell = () => {
-      if (told) return
-      told = true
-      send({ type: 'it:settled', requestId })
-    }
-    // Said once the browser has drawn it, or a moment later where it is not drawing
-    requestAnimationFrame(() => requestAnimationFrame(tell))
-    setTimeout(tell, 250)
+    if (!arrived && Date.now() - started < 500) return void setTimeout(settle, 25)
+    put()
+    // Said once the page has what it shows and the browser has drawn it, or a moment later where it has not by then
+    const drawn = () => requestAnimationFrame(() => requestAnimationFrame(all))
+    const whole =
+      document.readyState === 'complete' ? Promise.resolve() : new Promise<void>((done) => window.addEventListener('load', () => done(), { once: true }))
+    const lettered = (document as Document & { fonts?: { ready?: Promise<unknown> } }).fonts?.ready ?? Promise.resolve()
+    void Promise.all([whole, lettered]).then(drawn, drawn)
+    setTimeout(all, Math.max(250, ARRIVE_MS - (Date.now() - started)))
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => setTimeout(settle, 0), { once: true })
-  else settle()
+  void loaded().then(() => setTimeout(settle, 0))
 }
+const whenSeen: (() => void)[] = []
 
 // Whether the page's agent is at work, and where the things done on the page have got to, as the
 // site says to every page: whether a turn of the page's conversation is running, and whether each
@@ -738,7 +778,7 @@ window.addEventListener('message', (e) => {
 let doc = id()
 function hello(attempt = 0): void {
   if (port || attempt > 40) return
-  window.parent.postMessage({ type: 'it:hello', v: 1, doc } satisfies PageToSite, config.app)
+  window.parent.postMessage({ type: 'it:hello', v: 1, doc, live: true } satisfies PageToSite, config.app)
   setTimeout(() => hello(attempt + 1), 250)
 }
 

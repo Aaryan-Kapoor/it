@@ -23,7 +23,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
-import { Mount } from './mount'
+import { Mounts } from './mount'
 import { Bell, say } from './notifications'
 import {
   dismissMessage,
@@ -628,36 +628,6 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
         />
       )}
     </main>
-  )
-}
-
-/**
- * A page's showings on this screen. There is one, in front. When the page is published again,
- * the document in it is asked to become the new version where it stands, and nothing else
- * happens. Where it cannot, as when the page's script changed, a second showing of the new
- * version is made ready behind the first, which stays on the screen and in use meanwhile. Once
- * the second has loaded, been given what the first was carrying and drawn itself, the first is
- * taken away from in front of it: the person never sees the page go and come back.
- */
-function Mounts(props: Omit<Parameters<typeof Mount>[0], 'behind' | 'leaving' | 'carryFrom' | 'onSettled' | 'onStale'>) {
-  /** The showings, front first, each by a number of its own: a showing changes version without becoming another. */
-  const [layers, setLayers] = useState([0])
-  const made = useRef(1)
-  /** How the showing in front is asked what its document is carrying. */
-  const leaving = useRef<(() => Promise<unknown>) | null>(null)
-  return (
-    <div className="mounts">
-      {layers.map((layer, i) => (
-        <Mount
-          key={layer}
-          {...props}
-          behind={i > 0}
-          {...(i === 0
-            ? { leaving, onStale: () => setLayers((now) => (now.length === 1 ? [now[0] as number, made.current++] : now)) }
-            : { carryFrom: () => leaving.current?.() ?? Promise.resolve(null), onSettled: () => setLayers((now) => now.slice(-1)) })}
-        />
-      ))}
-    </div>
   )
 }
 

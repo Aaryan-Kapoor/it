@@ -2,10 +2,11 @@
 // site puts the ticket in the address of the frame it shows the page in, and the content
 // service trades it there for a path nobody can guess, under which that showing's files are
 // served. A ticket works once, so the address it was in opens nothing a second time.
-import { AUDIENCE } from '@it/protocol'
+import { AUDIENCE, contentType } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
-import { action, internalMutation, mutation } from './_generated/server'
+import type { Doc, Id } from './_generated/dataModel'
+import { action, internalMutation, mutation, type QueryCtx, query } from './_generated/server'
 import { prefixOf } from './artifacts'
 import { displayByKey, ownArtifact, requireBrowser, speaksFor } from './lib/authz'
 import { askingUntil, overClashes } from './lib/clash'
@@ -120,75 +121,174 @@ export const _take = internalMutation({
   },
 })
 
+/** Who published a version, as far as it matters to a document of the version before it: another's publish is never made to it. */
+const publisherOf = (by: Doc<'versions'>['by']): string => (by ? JSON.stringify([by.machineId, by.session ?? null, by.agent ?? null]) : '')
 /**
- * Moves a showing that is open on to the page's newest version, so that the document a person
- * is in the middle of using can be changed where it stands and need not be loaded again. The
- * mount stays the one it was, held to the same person, display and sign-out number as when its
- * ticket was given: what is checked of it is what `_take` checks, of a showing whose ticket has
- * been given already. It says which of the page's files differ between the two versions, by the
- * checksums each version was published with, so that the document touches those and no others.
+ * Whether a version is not known to come from whoever published another: a publish that takes the
+ * page over, or comes from another conversation, another agent, another machine or the tour. A
+ * page of the tour's and a page of an agent's own are never one another's either.
+ */
+const apart = (before: Doc<'versions'> | null, after: Doc<'versions'> | null): boolean =>
+  !before ||
+  !after ||
+  after.by?.take === true ||
+  publisherOf(before.by) !== publisherOf(after.by) ||
+  (before.tour?.identity ?? null) !== (after.tour?.identity ?? null)
+const versionOf = (ctx: QueryCtx, artifactId: Id<'artifacts'>, n: number) =>
+  ctx.db
+    .query('versions')
+    .withIndex('by_artifact_n', (q) => q.eq('artifactId', artifactId).eq('n', n))
+    .unique()
+const mountOf = (ctx: QueryCtx, mountId: string) =>
+  ctx.db
+    .query('mounts')
+    .withIndex('by_mount', (q) => q.eq('mountId', mountId))
+    .unique()
+
+/**
+ * Says how a showing that is open is to come to the page's newest version: by the document in it
+ * being given that version's styles where it stands, for which it answers with what the content
+ * service is asked (`ask`) and which of the page's files differ; or afresh (`fresh`), in a
+ * document of its own, with a word for why.
+ *
+ * A document stays only where the version after the one it shows differs from it in stylesheets
+ * and in at most one document, by the checksums each file was published with, and comes from
+ * whoever published the one shown. That document is named to the content service (`h`), which
+ * moves the showing on only where the two versions of it are the same but for the words of their
+ * `<style>` elements. A version that adds or removes a file, changes a script, a picture or
+ * anything else a script could be reading, or changes nothing at all, is shown afresh:
+ * publishing a page again as it is loads it again everywhere. So is one more than a version on
+ * from the one shown, and one that puts an earlier version back.
+ *
+ * The showing stays the one it was, held to the same person, display and sign-out number as when
+ * its ticket was given: what is checked of it is what `_take` checks, of a showing whose ticket
+ * has been given already. Nothing is written here.
  */
 export const _advance = internalMutation({
   args: { mountId: v.string() },
-  handler: async (ctx, { mountId }) => {
+  handler: async (
+    ctx,
+    { mountId },
+  ): Promise<
+    | { fresh: string }
+    | {
+        from: number
+        version: number
+        changed: string[]
+        ask: { mount: string; userId: string; displayId: string; epoch: number; from: string; prefix: string; h?: string }
+      }
+  > => {
     const c = await requireBrowser(ctx)
     const { user } = c
-    await rateLimit(ctx, 'mount', user._id)
-    const m = await ctx.db
-      .query('mounts')
-      .withIndex('by_mount', (q) => q.eq('mountId', mountId))
-      .unique()
-    if (!m || m.userId !== user._id || !m.ticketGiven || m.picture === true) fail('conflict', 'That showing cannot be moved on.')
+    await rateLimit(ctx, 'advance', user._id)
+    const m = await mountOf(ctx, mountId)
+    // Answered and not thrown, so that asking is counted against how often it may be asked, and
+    // with the same words whatever the reason, which is written down here alone
+    const refused = (reason: string) => {
+      log('advance.refused', { userId: user._id, reason })
+      return { fresh: 'this showing cannot be moved on' }
+    }
+    if (!m || m.userId !== user._id) return refused(!m ? 'no_such_showing' : 'not_theirs')
+    if (!m.ticketGiven || m.picture === true) return refused(m.picture === true ? 'picture' : 'not_opened')
     const display = await ctx.db.get(m.displayId)
-    if (!display || !speaksFor(c, display) || m.epoch !== display.epoch) fail('conflict', 'That showing cannot be moved on.')
-    if (display.lockedTo && display.lockedTo.artifactId !== m.artifactId) fail('conflict', 'That showing cannot be moved on.')
+    if (!display || !speaksFor(c, display)) return refused('another_display')
+    if (m.epoch !== display.epoch) return refused('signed_out_since')
+    if (display.lockedTo && display.lockedTo.artifactId !== m.artifactId) return refused('locked')
     const artifact = await ctx.db.get(m.artifactId)
-    if (!artifact || artifact.currentVersion === undefined) fail('conflict', 'That page is gone.')
-    const to = artifact.currentVersion
-    if (to === m.version) fail('conflict', 'That showing is of the newest version already.')
-    const filesOf = async (n: number) =>
-      (
-        await ctx.db
-          .query('versions')
-          .withIndex('by_artifact_n', (q) => q.eq('artifactId', m.artifactId).eq('n', n))
-          .unique()
-      )?.files
-    const [before, after] = [await filesOf(m.version), await filesOf(to)]
-    // A version whose files are no longer listed cannot be compared with, and the page is shown afresh instead
-    if (!before || !after) fail('conflict', 'That showing cannot be moved on.')
-    const was = new Map(before.map((f) => [f.path, f.sha256]))
-    const now = new Set(after.map((f) => f.path))
-    const changed = after.filter((f) => was.get(f.path) !== f.sha256).map((f) => f.path)
-    const removed = before.filter((f) => !now.has(f.path)).map((f) => f.path)
-    const from = m.version
-    await ctx.db.patch(m._id, { version: to })
-    log('mount.advanced', { userId: user._id, displayId: display._id, from, to, changed: changed.length, removed: removed.length })
+    if (!artifact || artifact.currentVersion === undefined) return refused('page_gone')
+    const [from, to] = [m.version, artifact.currentVersion]
+    if (to === from) return refused('newest_already')
+    const [before, after] = [await versionOf(ctx, m.artifactId, from), await versionOf(ctx, m.artifactId, to)]
+    const fresh = (why: string) => {
+      log('mount.fresh', { userId: user._id, displayId: display._id, from, to, why })
+      return { fresh: why }
+    }
+    // A version that is no longer listed cannot be compared with
+    if (!before || !after) return fresh('the version shown is no longer kept')
+    if (apart(before, after)) return fresh('it was published by another')
+    if (to < from) return fresh('an earlier version was put back')
+    // Each version is compared with the one before it and no other: a version in between may have been one that is shown afresh
+    if (to !== from + 1) return fresh('it was published more than once since')
+    const was = new Map(before.files.map((f) => [f.path, f.sha256]))
+    const now = new Set(after.files.map((f) => f.path))
+    const changed = after.files.filter((f) => was.get(f.path) !== f.sha256).map((f) => f.path)
+    if (changed.length === 0 && before.files.length === after.files.length) return fresh('it was published again as it is')
+    const documents = changed.filter((path) => contentType(path).startsWith('text/html'))
+    const styles = changed.every((path) => was.has(path) && (documents.includes(path) || /\.css$/i.test(path)))
+    if (!styles || before.files.some((f) => !now.has(f.path)) || documents.length > 1) return fresh('more than the page’s styles changed')
+    log('mount.advance', { userId: user._id, displayId: display._id, from, to, files: changed.length })
     return {
+      from,
       version: to,
       changed,
-      removed,
-      claims: {
-        m: mountId,
-        a: m.artifactId as string,
-        s: artifact.slug,
-        v: String(to),
-        // The version the showing is moved on from, which the content service holds it to
-        w: String(from),
-        u: user._id as string,
-        d: display._id as string,
-        e: display.epoch,
-        p: prefixOf(user._id, m.artifactId, to),
+      ask: {
+        mount: mountId,
+        userId: user._id as string,
+        displayId: display._id as string,
+        epoch: display.epoch,
+        // The version the showing is moved on from, which the content service holds it to, and the one it is moved on to
+        from: prefixOf(user._id, m.artifactId, from),
+        prefix: prefixOf(user._id, m.artifactId, to),
+        // The one document that differs, which the content service compares with the version of it before
+        ...(documents[0] === undefined ? {} : { h: documents[0] }),
       },
     }
   },
 })
 
-/** The ticket that moves an open showing on to the newest version, and what differs between the two. */
+/** Notes that the content service has moved a showing on, so that the showing is of that version here too. */
+export const _advanced = internalMutation({
+  args: { mountId: v.string(), from: v.number(), version: v.number() },
+  handler: async (ctx, { mountId, from, version }) => {
+    const m = await mountOf(ctx, mountId)
+    if (!m || m.version !== from) return null
+    await ctx.db.patch(m._id, { version })
+    log('mount.advanced', { userId: m.userId, displayId: m.displayId, from, to: version })
+    return null
+  },
+})
+
+/**
+ * Moves an open showing on to the page's newest version where its document can stay, and answers
+ * with that version, the files that differ, and the styles the document is to take (each as the
+ * words a `<style>` element had and the words it has now); or answers `fresh`, with why the
+ * version is to be shown in a document of its own.
+ *
+ * It is decided here and by the content service, which this asks, and never by the page: the
+ * page is told the outcome and holds nothing that moves a showing. By the time this answers
+ * with a version, the showing is of that version, whatever the page then does with the styles.
+ * Where the content service cannot be asked, the answer is `fresh`.
+ */
 export const advance = action({
   args: { mountId: v.string() },
-  handler: async (ctx, { mountId }): Promise<{ ticket: string; version: number; changed: string[]; removed: string[] }> => {
-    const { claims, ...moved } = await overClashes(() => ctx.runMutation(internal.mounts._advance, { mountId }))
-    return { ...moved, ticket: await mint(ctx, AUDIENCE.advance, mountId, claims, 60) }
+  handler: async (ctx, { mountId }): Promise<{ fresh: string } | { version: number; changed: string[]; styles: [string, string][] }> => {
+    const moved = await overClashes(() => ctx.runMutation(internal.mounts._advance, { mountId }))
+    if ('fresh' in moved) return moved
+    const said = await ctx.runAction(internal.content.advance, moved.ask)
+    if (!said.moved) return { fresh: said.why }
+    await overClashes(() => ctx.runMutation(internal.mounts._advanced, { mountId, from: moved.from, version: moved.version }))
+    return { version: moved.version, changed: moved.changed, styles: said.styles }
+  },
+})
+
+/**
+ * Whether what a person typed into one showing's document may be handed to another's: the two
+ * are this caller's showings of one page on one display, and the version in the second is the
+ * first's own, or comes from whoever published the first's. What was typed into one agent's
+ * page is never handed to a page another published in its place.
+ */
+export const handsOn = query({
+  args: { from: v.string(), to: v.string() },
+  handler: async (ctx, args): Promise<boolean> => {
+    const c = await requireBrowser(ctx)
+    const [from, to] = [await mountOf(ctx, args.from), await mountOf(ctx, args.to)]
+    if (!from || !to || from.userId !== c.user._id || to.userId !== c.user._id) return false
+    if (from.displayId !== to.displayId || from.artifactId !== to.artifactId || from.epoch !== to.epoch) return false
+    if (from.picture === true || to.picture === true || !from.ticketGiven) return false
+    const display = await ctx.db.get(from.displayId)
+    if (!display || !speaksFor(c, display) || display.epoch !== from.epoch) return false
+    if (from.version === to.version) return true
+    return !apart(await versionOf(ctx, from.artifactId, from.version), await versionOf(ctx, to.artifactId, to.version))
   },
 })
 

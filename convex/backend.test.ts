@@ -55,6 +55,8 @@ let content: {
   /** How many deletions it is next to answer as one that got nowhere: there is more, and nothing was removed. */
   stuckNext: number
   garbleNext: number
+  /** What it answers when asked to move a showing on. Left out, it moves it, and no `<style>` differs. */
+  advances?: (body: any) => unknown
 }
 /**
  * Stands in for the service where it sends notifications for the backend. It records what it
@@ -102,6 +104,10 @@ beforeEach(() => {
       if (content.garbleNext > 0 && op === 'delete') {
         content.garbleNext--
         return new Response('{"removed": 10, "mo', { status: 200 })
+      }
+      if (op === 'advance') {
+        const said = content.advances ? content.advances(body) : { moved: true, styles: [] }
+        return said instanceof Response ? said : new Response(JSON.stringify(said))
       }
       if (op === 'verify') return new Response(JSON.stringify({ ok: content.verifyOk, missing: content.verifyOk ? [] : ['index.html'] }))
       if (op === 'delete' && content.stuckNext > 0) {
@@ -4237,6 +4243,243 @@ describe('showing a page', () => {
     expect((await t.run((ctx) => ctx.db.query('mounts').collect())).map((r) => r.mountId)).toEqual([later.mountId])
   })
 
+  describe('an open showing, when its page is published again', () => {
+    const shaOf = (n: number) => n.toString(16).padStart(64, '0')
+    const files = (over: Record<string, number> = {}) =>
+      Object.entries({ 'index.html': 1, 'style.css': 2, ...over }).map(([path, n]) => ({ path, size: 100, sha256: shaOf(n) }))
+    /** Alice with a page of two files open on her display, its ticket given, and a way to publish it again. */
+    async function open(first: Record<string, unknown> = {}) {
+      const t = backend()
+      const alice = await person(t, 'alice')
+      const m = await machineOf(t, 'alice')
+      const p = await publish(m, 'plan', { files: files(), ...first })
+      const mount = await alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: displayKey('alice') })
+      await alice.browser.action(api.mounts.ticket, { mountId: mount.mountId })
+      const again = (over: Record<string, number> = {}, extra: Record<string, unknown> = {}) => publish(m, 'plan', { files: files(over), ...first, ...extra })
+      const advance = () => alice.browser.action(api.mounts.advance, { mountId: mount.mountId })
+      const row = () => t.run(async (ctx) => (await ctx.db.query('mounts').collect()).find((r) => r.mountId === mount.mountId)!)
+      /** The showing is of the newest version, as after it was moved on, or shown afresh, which leaves the same behind. */
+      const advanced = () =>
+        t.run(async (ctx) => {
+          const shown = (await ctx.db.query('mounts').collect()).find((r) => r.mountId === mount.mountId)!
+          await ctx.db.patch(shown._id, { version: (await ctx.db.get(shown.artifactId))!.currentVersion! })
+        })
+      /** Another showing of the page on the same display, of the version that is newest by then. */
+      const next = () => alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: displayKey('alice') })
+      const handsOn = (to: string) => alice.browser.query(api.mounts.handsOn, { from: mount.mountId, to })
+      return { t, alice, m, p, mount, again, advance, advanced, row, next, handsOn }
+    }
+
+    test('where only its styles may have changed the content service is asked to move it on, and it is of the new version once that has', async () => {
+      const { t, alice, p, mount, again, advance, row } = await open()
+      await again({ 'index.html': 3, 'style.css': 4 })
+      content.advances = () => ({ moved: true, styles: [['a{color:red}', 'a{color:blue}']] })
+      const before = content.calls.length
+      const moved = await advance()
+      expect(moved).toEqual({ version: 2, changed: expect.anything(), styles: [['a{color:red}', 'a{color:blue}']] })
+      if ('fresh' in moved) throw new Error(moved.fresh)
+      expect(moved.changed.sort()).toEqual(['index.html', 'style.css'])
+      // Asked of the content service, signed as everything asked of it is, and naming the showing, whose it is, both versions and the document that differs
+      const asked = content.calls.slice(before)
+      expect(asked.map((c) => c.op)).toEqual(['advance'])
+      const ask = asked[0]!.body
+      expect(ask).toEqual({
+        mount: mount.mountId,
+        userId: alice.user,
+        displayId: alice.display.id,
+        epoch: 0,
+        from: expect.stringMatching(/^u\/[^/]+\/[^/]+\/1\/$/),
+        prefix: expect.stringMatching(/^u\/[^/]+\/[^/]+\/2\/$/),
+        h: 'index.html',
+      })
+      expect(ask.from.split('/').slice(0, 3)).toEqual(ask.prefix.split('/').slice(0, 3))
+      expect(ask.prefix).toContain(p.artifactId)
+      const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
+      const { payload } = await jwtVerify(asked[0]!.token, jwks, { issuer: SITE, audience: 'it-control' })
+      expect(payload.sub).toBe('advance')
+      // The showing is of the new version from then on, and is not asked about again
+      expect((await row()).version).toBe(2)
+      expect(await advance()).toEqual({ fresh: 'this showing cannot be moved on' })
+      expect(content.calls.length).toBe(before + 1)
+      // With a stylesheet alone, no document is named: there is none to compare
+      await again({ 'index.html': 3, 'style.css': 5 })
+      content.advances = undefined
+      expect(await advance()).toEqual({ version: 3, changed: ['style.css'], styles: [] })
+      expect(content.calls.at(-1)!.body.h).toBeUndefined()
+      expect((await row()).version).toBe(3)
+    })
+
+    test('where the content service does not move it on, it is shown afresh and stays of the version it was', async () => {
+      const cases: [string, (body: unknown) => unknown, RegExp][] = [
+        ['the document differs in more than its styles', () => ({ moved: false, why: 'more_than_styles' }), /more than the page’s styles/],
+        ['the showing is not the one it knows', () => ({ moved: false, why: 'not_that_showing' }), /could not be moved on/],
+        ['it refuses what it was asked', () => new Response(null, { status: 400 }), /could not be moved on/],
+        ['it cannot be reached', () => new Response(null, { status: 503 }), /could not be moved on/],
+        ['it answers with something else', () => ({ ok: true }), /could not be moved on/],
+        ['it answers with styles that are none', () => ({ moved: true, styles: [['a', 1]] }), /could not be moved on/],
+        ['it answers with what cannot be read', () => new Response('{"moved": tr'), /could not be moved on/],
+      ]
+      for (const [what, answers, why] of cases) {
+        const s = await open()
+        await s.again({ 'index.html': 3 })
+        content.advances = answers
+        expect([what, await s.advance()]).toEqual([what, { fresh: expect.stringMatching(why) }])
+        expect([what, (await s.row()).version]).toEqual([what, 1])
+      }
+    })
+
+    test('it is to be shown afresh where more than its styles changed, and the content service is not asked', async () => {
+      const cases: [string, (s: Awaited<ReturnType<typeof open>>) => Promise<unknown>, RegExp][] = [
+        ['published again as it is', (s) => s.again(), /as it is/],
+        ['a script of the page changed', (s) => s.again({ 'app.js': 5 }), /more than the page’s styles/],
+        [
+          'a picture changed',
+          (s) =>
+            s
+              .again({ 'logo.svg': 5 })
+              .then(s.advanced)
+              .then(() => s.again({ 'logo.svg': 6 })),
+          /more than the page’s styles/,
+        ],
+        ['a stylesheet was added', (s) => s.again({ 'more.css': 5 }), /more than the page’s styles/],
+        ['a file was taken away', (s) => s.again({}, { files: files().filter((f) => f.path !== 'style.css') }), /more than the page’s styles/],
+        [
+          'two documents changed',
+          (s) =>
+            s
+              .again({ 'more.html': 5 })
+              .then(s.advanced)
+              .then(() => s.again({ 'index.html': 6, 'more.html': 7 })),
+          /more than the page’s styles/,
+        ],
+        ['it was published twice since', (s) => s.again({ 'style.css': 5 }).then(() => s.again({ 'style.css': 6 })), /more than once/],
+      ]
+      for (const [what, publishIt, why] of cases) {
+        const s = await open()
+        await publishIt(s)
+        const moved = await s.advance()
+        expect([what, moved]).toEqual([what, { fresh: expect.stringMatching(why) }])
+        expect([what, content.calls.filter((c) => c.op === 'advance')]).toEqual([what, []])
+      }
+      // An earlier version put back
+      const back = await open()
+      await back.again({ 'index.html': 3 })
+      await back.advanced()
+      await back.m.as.mutation(api.artifacts.rollback, { slug: 'plan', version: 1 })
+      expect(await back.advance()).toEqual({ fresh: expect.stringMatching(/earlier version/) })
+      expect((await back.row()).version).toBe(2)
+    })
+
+    test('where another may have published it, it is shown afresh, and nothing of the old document may be handed to the new', async () => {
+      const mine = { harness: 'claude-code', id: 'session-1' }
+      const cases: [string, (s: Awaited<ReturnType<typeof open>>) => Promise<unknown>][] = [
+        ['another conversation published it', (s) => s.again({ 'style.css': 3 }, { session: { harness: 'claude-code', id: 'session-2' }, take: true })],
+        ['another agent published it', (s) => s.again({ 'style.css': 3 }, { agent: 'someone-else' })],
+        [
+          'another agent published it twice',
+          (s) => s.again({ 'style.css': 3 }, { agent: 'someone-else' }).then(() => s.again({ 'style.css': 4 }, { agent: 'someone-else' })),
+        ],
+      ]
+      for (const [what, publishIt] of cases) {
+        const s = await open({ session: mine })
+        await publishIt(s)
+        expect([what, await s.advance()]).toEqual([what, { fresh: 'it was published by another' }])
+        expect([what, (await s.row()).version]).toEqual([what, 1])
+        expect([what, content.calls.filter((c) => c.op === 'advance')]).toEqual([what, []])
+        expect([what, await s.handsOn((await s.next()).mountId)]).toEqual([what, false])
+      }
+      // Another machine's publish
+      const s = await open()
+      const other = await machineOf(s.t, 'alice', 'server')
+      await publish(other, 'plan', { files: files({ 'style.css': 3 }) })
+      expect(await s.advance()).toEqual({ fresh: 'it was published by another' })
+      expect(await s.handsOn((await s.next()).mountId)).toBe(false)
+    })
+
+    test('what was typed into one showing is handed to another only of the same page, person and display, and from the same publisher', async () => {
+      const s = await open({ session: { harness: 'claude-code', id: 'session-1' } })
+      const { t, alice, mount, again, handsOn, next } = s
+      // The same version, as when a showing is made again for itself
+      expect(await handsOn((await next()).mountId)).toBe(true)
+      // A later version from the same conversation, however much of the page it changed, and an earlier one put back
+      await again({ 'app.js': 5 })
+      await again({ 'app.js': 6 })
+      const third = await next()
+      expect(await handsOn(third.mountId)).toBe(true)
+      expect(await alice.browser.query(api.mounts.handsOn, { from: third.mountId, to: mount.mountId })).toBe(false)
+      // No showing at all, a card's preview, and one on another display of hers
+      expect(await handsOn('f'.repeat(32))).toBe(false)
+      const preview = await alice.browser.mutation(api.mounts.create, { artifactId: s.p.artifactId, displayKey: displayKey('alice'), picture: true })
+      expect(await handsOn(preview.mountId)).toBe(false)
+      const tv = await paired(t, 'alice', 'screen', 'alice-tv-display-key-01')
+      const onTv = await tv.browser.mutation(api.mounts.create, { artifactId: s.p.artifactId, displayKey: 'alice-tv-display-key-01' })
+      expect(await handsOn(onTv.mountId)).toBe(false)
+      expect(await tv.browser.query(api.mounts.handsOn, { from: mount.mountId, to: onTv.mountId })).toBe(false)
+      // Another page of hers
+      const m = await machineOf(t, 'alice')
+      const elsewhere = await publish(m, 'other', { files: files() })
+      const there = await alice.browser.mutation(api.mounts.create, { artifactId: elsewhere.artifactId, displayKey: displayKey('alice') })
+      expect(await handsOn(there.mountId)).toBe(false)
+      // Another person, and nobody
+      const bob = await person(t, 'bob')
+      expect(await bob.browser.query(api.mounts.handsOn, { from: mount.mountId, to: third.mountId })).toBe(false)
+      expect(await code(t.query(api.mounts.handsOn, { from: mount.mountId, to: third.mountId }))).toBe('unauthenticated')
+      // Once another conversation has taken the page over, nothing is handed to its version
+      await again({ 'app.js': 7 }, { session: { harness: 'claude-code', id: 'session-2' }, take: true })
+      expect(await handsOn((await next()).mountId)).toBe(false)
+      expect(await handsOn(third.mountId)).toBe(true)
+      // Signed out since: nothing is handed on from what was shown before
+      await alice.browser.mutation(api.displays.signOut, { key: displayKey('alice') })
+      await settle(t)
+      expect(await handsOn(third.mountId)).toBe(false)
+    })
+
+    test('only the showing’s own person and display move it on, and only while it is theirs to show', async () => {
+      const { t, alice, p, mount, again, advance, row } = await open()
+      const no = { fresh: 'this showing cannot be moved on' }
+      // Of the newest version already
+      expect(await advance()).toEqual(no)
+      await again({ 'style.css': 3 })
+      expect(await alice.browser.action(api.mounts.advance, { mountId: 'f'.repeat(32) })).toEqual(no)
+      // Another person, another display of hers, and a machine: each is told the same, and no more
+      const bob = await person(t, 'bob')
+      expect(await bob.browser.action(api.mounts.advance, { mountId: mount.mountId })).toEqual(no)
+      const tv = await paired(t, 'alice', 'screen', 'alice-tv-display-key-01')
+      expect(await tv.browser.action(api.mounts.advance, { mountId: mount.mountId })).toEqual(no)
+      expect(await code(t.action(api.mounts.advance, { mountId: mount.mountId }))).toBe('unauthenticated')
+      // A showing whose ticket was never given
+      const unopened = await alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: displayKey('alice') })
+      expect(await alice.browser.action(api.mounts.advance, { mountId: unopened.mountId })).toEqual(no)
+      // For none of them was the content service asked, or the showing moved
+      expect(content.calls.filter((c) => c.op === 'advance')).toEqual([])
+      expect((await row()).version).toBe(1)
+      // No function a browser can call says a showing has moved on: it is noted by the backend alone, once the content service has moved it
+      const mounts = (await modules['./mounts.ts']!()) as Record<string, { isPublic?: boolean }>
+      expect(
+        Object.keys(mounts)
+          .filter((name) => mounts[name]?.isPublic === true)
+          .sort(),
+      ).toEqual(['advance', 'create', 'handsOn', 'ticket'])
+      expect(await advance()).toMatchObject({ version: 2 })
+      // Signed out since: nothing is moved on for what was shown before
+      await again({ 'style.css': 4 })
+      await alice.browser.mutation(api.displays.signOut, { key: displayKey('alice') })
+      await settle(t)
+      expect(await advance()).toEqual(no)
+      expect((await row()).version).toBe(2)
+    })
+
+    test('asking is counted, whatever the answer, and apart from opening a page: a page published many times over leaves opening one alone', async () => {
+      const { alice, p, advance } = await open()
+      // Asked of a showing that is not to be moved on at all, it is counted the same
+      let refused = 0
+      for (let i = 0; i < 130; i++) if ((await code(advance())) === 'rate_limited') refused++
+      expect(refused).toBeGreaterThan(0)
+      dropWhatAFailedCallScheduled()
+      expect(await code(alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: displayKey('alice') }))).toBe('ok')
+    })
+  })
+
   test('a mount left too long gives no ticket', async () => {
     const t = backend()
     const alice = await person(t, 'alice')
@@ -4517,6 +4760,7 @@ describe('displays and machines', () => {
         'artifacts.take.unowned',
         'turns.say',
         'machines.notLoaded',
+        'mounts.advance',
       ],
       now: expect.any(Number),
     })

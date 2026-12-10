@@ -68,6 +68,46 @@ export const stage = internalAction({
     return null
   },
 })
+/** How long the content service is given to move a showing on. It reads two documents of at most a few megabytes. */
+const ADVANCE_MS = 8_000
+/**
+ * Asks the content service to move an open showing on to the next version of its page, which it
+ * does only where the one document that differs (`h`) is the same in both versions but for the
+ * words of its `<style>` elements. Answers with those styles where it moved the showing, and
+ * with why where it did not. Where it cannot be asked, or does not answer in time, the showing is
+ * taken not to have moved: the version is then shown in a document of its own, which is always
+ * right.
+ */
+export const advance = internalAction({
+  args: {
+    mount: v.string(),
+    userId: v.string(),
+    displayId: v.string(),
+    epoch: v.number(),
+    from: v.string(),
+    prefix: v.string(),
+    h: v.optional(v.string()),
+  },
+  handler: async (ctx, args): Promise<{ moved: true; styles: [string, string][] } | { moved: false; why: string }> => {
+    const not = (why: string, reason: string) => {
+      log('content.advance_failed', { reason }, 'warn')
+      return { moved: false as const, why }
+    }
+    try {
+      const r = await control(ctx, 'advance', JSON.stringify(args), ADVANCE_MS)
+      if (!r.ok) return not('the showing could not be moved on', String(r.status))
+      const said = (await r.json()) as { moved?: unknown; styles?: unknown; why?: unknown }
+      if (said.moved !== true)
+        return { moved: false, why: said.why === 'more_than_styles' ? 'more than the page’s styles changed' : 'the showing could not be moved on' }
+      const styles = said.styles
+      if (!Array.isArray(styles) || !styles.every((s) => Array.isArray(s) && s.length === 2 && typeof s[0] === 'string' && typeof s[1] === 'string'))
+        return not('the showing could not be moved on', 'malformed')
+      return { moved: true, styles: styles as [string, string][] }
+    } catch (err) {
+      return not('the showing could not be moved on', kind(err))
+    }
+  },
+})
 /** What is said where the disk has no room for files: whoever asked is told, and nothing is asked again. */
 export const noRoom = (keepFree: number) =>
   new ConvexError({
