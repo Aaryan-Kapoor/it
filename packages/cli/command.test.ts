@@ -5870,7 +5870,7 @@ describe.skipIf(process.platform === 'win32')('what a person is told when someth
     const ran = await run(machine(), ['help'])
     // The real parser accepts the options the command's own usage lines advertise.
     for (const line of ran.out.split('\n')) {
-      const cmd = /^ {2}it ([a-z]+)\b/.exec(line)?.[1]
+      const cmd = /^ {2}it ([a-z]+(?:-[a-z]+)*)\b/.exec(line)?.[1]
       if (!cmd) continue
       const flags = [...line.matchAll(/--([a-z]+(?:-[a-z]+)*)/g)].flatMap((m) => (BOOLEAN.has(m[1]!) ? [m[0]] : [m[0], 'value']))
       const accepted = await run(machine(false), [cmd, ...flags, '--help'])
@@ -9209,5 +9209,20 @@ else { console.error('the stand-in does not know ' + said); process.exit(2) }
       `tells them this, word for word: “${T3_CODEX}” What showing that page printed under \`arrives\` says whether to end your turn then or to wait.`,
     )
     expect(held.next).not.toContain('Quit Codex')
+  })
+})
+
+describe('Bounded source command', () => {
+  test('The source command passes a bounded size and never requests a mount ticket.', async () => {
+    const m = machine()
+    const b = await backend(m, ({ path: fn }) => (fn === 'artifacts:source' ? { id: 'plan', version: 2, html: '<p>x</p>', bytes: 8, sha256: 'fixture' } : null))
+    try {
+      const result = await run(m, ['read-source', 'plan', '--max-bytes', '100'], b.env)
+      expect(result.code).toBe(0)
+      expect(JSON.parse(result.out).html).toBe('<p>x</p>')
+      expect(b.asked).toEqual([{ path: 'artifacts:source', args: { slug: 'plan', maxBytes: 100 } }])
+    } finally {
+      await b.close()
+    }
   })
 })

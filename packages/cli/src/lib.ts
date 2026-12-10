@@ -1881,7 +1881,7 @@ export function shellLearned(maxAgeMs = 5 * 60_000): Promise<void> {
 
 // The variable each app sets, by itself, for the commands its agent runs. In the order they are
 // guessed in when nothing better is known, which puts Claude Code last (see `sessionAsked`).
-const OWN_MARKS: [string, Harness][] = [
+export const OWN_MARKS: [string, Harness][] = [
   ['CODEX_THREAD_ID', 'codex'],
   ['OPENCLAW_SESSION_ID', 'openclaw'],
   ['HERMES_SESSION_ID', 'hermes'],

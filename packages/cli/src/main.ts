@@ -129,6 +129,7 @@ import {
   written,
 } from './lib'
 import { joinedBefore, login, runsItsOwn } from './login'
+import { newSession, runner, serveMcp, sessionFrom, sessionNamed } from './mcp'
 import { lenientAboutServiceMarks, nodeTooOld, quietAboutItsDatabase } from './node'
 import { failure, foldRepeats, forPerson } from './output'
 import { keepToOwner } from './owner'
@@ -752,6 +753,7 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   update: [1, 'update <id> (--file f | --dir d | --html "<…>" | pipe)'],
   list: [0, 'list'],
   read: [1, 'read <id>'],
+  'read-source': [1, 'read-source <id> [--max-bytes <n>]'],
   delete: [1, 'delete <id> [--status]'],
   rollback: [2, 'rollback <id> <version>'],
   patch: [2, PATCH_USAGE],
@@ -3665,6 +3667,7 @@ Pages
                                  Without --take, create makes nothing under an id that is
                                  another conversation's ${NOUN.one}, and says whose it is.
   it list | it read <id> | it rollback <id> <version>
+  it read-source <id> [--max-bytes <n>]   Read only published entry HTML, at most 65536 bytes.
   it delete <id> [--status]      Delete a page, or check its last deletion.
 
 State
@@ -3751,6 +3754,10 @@ This machine
                                  its folder with every page in it. It asks first, and --yes
                                  answers for you.
   it skill                       Print the instructions an agent needs to use It.
+  it mcp [--session <name>]      Serve these commands as MCP tools on standard input and
+                                 output, for an agent that cannot run a command here.
+                                 --session names its conversation. Without it, the
+                                 conversation is named after the agent app that starts it.
   it tour [show <name> | clear]  Print the tour an agent gives of It. With show, bring up one of
                                  its pages, or with show next the next one not yet seen, and
                                  with clear, remove them all. Run by a person at a terminal,
@@ -4012,6 +4019,30 @@ async function main(given: string[]): Promise<void> {
     case 'skill':
       written(process.stdout, SKILL)
       return
+    case 'mcp': {
+      if (a._.length) throw new Problem('`it mcp` takes no words after it.', 'invalid', 'Usage: it mcp [--session <name>]')
+      // The conversation the server's pages belong to: one for each time it is started, or the one the person names so that it is the same next time
+      const named = text(a, 'session')
+      if (named !== undefined && !sessionNamed(named))
+        throw new Problem('--session is a short name of letters, digits, dots, hyphens and underscores.', 'invalid', 'Usage: it mcp [--session <name>]')
+      // Standard output is the protocol's alone from here on: every tool is a command of its own, which prints to the server and never to the client
+      // Where the person named none, it is the name the client gives for itself, so that an agent app's pages are its own the next time it starts the server, and a new one for each start where the client gives none
+      let session = named
+      return new Promise<void>((done) => {
+        const served = serveMcp({
+          input: process.stdin,
+          output: process.stdout,
+          version: VERSION,
+          ...runner(() => (session ??= newSession())),
+          client: (name) => {
+            session ??= sessionFrom(name)
+          },
+          done,
+        })
+        // An agent app that ends the server with a signal leaves no command of its running behind
+        for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => served.stop())
+      })
+    }
     case 'tour':
       return tour(a, counted)
     case 'login': {
@@ -4197,6 +4228,12 @@ async function main(given: string[]): Promise<void> {
           ]),
         ),
       ])
+    }
+    case 'read-source': {
+      const slug = need(a._[0], 'which page', 'read-source <id> [--max-bytes <n>]')
+      return out(
+        await call('action', api.artifacts.source, { slug, ...(text(a, 'max-bytes') === undefined ? {} : { maxBytes: Number(text(a, 'max-bytes')) }) }),
+      )
     }
     case 'read': {
       const slug = need(a._[0], `which ${NOUN.one}`, 'read <id>')
