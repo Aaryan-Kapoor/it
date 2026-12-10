@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import http.server
 import importlib.util
+import itertools
 import json
 import os
 import pathlib
@@ -25,6 +26,7 @@ import threading
 import time
 import types
 import unittest
+import unittest.mock
 from urllib.parse import parse_qs, urlsplit
 
 # The CLI's packer copies every file under this folder into the program, so no compiled
@@ -106,7 +108,7 @@ class Record:
 
 
 class LaterRecord:
-    """What is left of SessionDB from Hermes 0.23.4 on: the methods Hermes's plugin guide lists,
+    """What is left of SessionDB from Hermes 0.23.3 on: the methods Hermes's plugin guide lists,
     and none that says which id a compressed conversation went on under (hermes_state.py, _SessionDB)."""
 
     def __init__(self, db_path=None, read_only=False):
@@ -127,7 +129,7 @@ PROFILE = pathlib.Path("/home/someone/.hermes")
 
 
 def storage_interface():
-    """Stands in for persistence_assembly.py, which is how a plugin reads Hermes's record from 0.23.4 on.
+    """Stands in for persistence_assembly.py, which is how a plugin reads Hermes's record from 0.23.3 on.
 
     Hermes's plugin guide gives `with open_persistence_reader(profile_scope().profile_dir) as store:`
     for a look that changes nothing. In it `store.lineage.tip(id)` is the id a compressed conversation
@@ -142,7 +144,8 @@ def storage_interface():
         assert target == PROFILE, "the record that is read is the one of the profile whose hook is running"
         yield types.SimpleNamespace(
             lineage=types.SimpleNamespace(tip=tip_of, current_segments=lambda ids: {session: transcript_of(session) for session in ids}),
-            sessions=types.SimpleNamespace(get=row_of),
+            # A row comes as a record with attributes (persistence/conversation/sessions.py, SessionRecord)
+            sessions=types.SimpleNamespace(get=lambda session: None if row_of(session) is None else types.SimpleNamespace(**row_of(session))),
         )
 
     module.open_persistence_reader = open_persistence_reader
@@ -418,6 +421,7 @@ class Hermes:
         """Hermes compresses a conversation, which goes on under a new id. Its record says which
         became which, and the terminal shows the new one. No hook says so."""
         compressed[old] = new
+        kept_by_hermes.add(new)
         if self._shown() is not None and self._shown().session_id == old:
             self._shown().session_id = new
 
@@ -1578,7 +1582,8 @@ class StartedAfreshInAGateway(Case):
         self.assertEqual(self.connector.asked(), [], "a closed conversation is not asked about under either id, so its clicks wait for it")
         self.assertEqual(hermes.tried, tried)
 
-    def test_opened_again_after_it_was_closed_it_listens_in_its_fresh_transcript_where_hermes_says_so(self):
+    def test_opened_again_after_it_was_closed_it_listens_in_its_fresh_transcript(self):
+        # A turn ran in the fresh transcript, and no reset ended it since, so Hermes's record says it is still there
         hermes = self.gateway()
         self.started_afresh_after_a_page(hermes)
         hermes.close(A)
@@ -1587,16 +1592,77 @@ class StartedAfreshInAGateway(Case):
         self.connector.offer(A, click("k1", "[It] for the page made before [action k1]"))
         self.connector.offer(B, click("k2", "[It] for the page made since [action k2]"))
         hermes.open(A)
+        self.assertTrue(until(lambda: self.connector.acks() == [("k2",)]))
+        self.a_while()
+        self.assertEqual(hermes.messages, [("[It] for the page made since [action k2]", "user", Gateway.name_of(A))])
+        self.assertNotIn(("hermes", A), self.connector.asked())
+
+    def test_opened_again_after_a_reset_with_no_turn_since_it_listens_where_hermes_says_so(self):
+        hermes = self.gateway()
+        self.started_afresh_after_a_page(hermes)
+        hermes.close(A)
+        hermes.reset(A, self.FRESH)  # in another program, which this gateway did not hear a turn of
+        self.a_while()
+        del self.connector.log[:]
+        self.connector.offer(B, click("k2", "[It] for the page made before the second reset [action k2]"))
+        self.connector.offer(self.FRESH, click("k3", "[It] for the page made since [action k3]"))
+        hermes.open(A)
         if self.reads_the_receipt():
-            self.assertTrue(until(lambda: self.connector.acks() == [("k2",)]), "Hermes's receipt says which transcript it is in, so it listens at once")
+            self.assertTrue(until(lambda: self.connector.acks() == [("k3",)]), "Hermes's receipt says which transcript it is in, so it listens at once")
         else:
             self.a_while()
             self.assertEqual(self.connector.acks(), [], "nothing this Hermes lets a plugin read says which transcript it is in, so it waits for a turn")
             hermes.turn(A, running=False)
-            self.assertTrue(until(lambda: self.connector.acks() == [("k2",)]))
+            self.assertTrue(until(lambda: self.connector.acks() == [("k3",)]))
         self.a_while()
+        self.assertEqual(hermes.messages, [("[It] for the page made since [action k3]", "user", Gateway.name_of(A))])
+
+    def test_started_afresh_twice_a_click_on_a_page_from_between_never_reaches_the_newest_transcript(self):
+        hermes = self.gateway()
+        self.started_afresh_after_a_page(hermes)
+        hermes.reset(A, self.FRESH)  # and nothing written since
+        hermes.open(A, platform="desktop")
+        del self.connector.log[:]
+        self.connector.offer(B, click("k2", "[It] for the page made before the second reset [action k2]"))
+        self.a_while()
+        self.assertEqual(hermes.messages, [], "the page belongs to the transcript the second reset ended")
+        self.connector.offer(self.FRESH, click("k3", "[It] for the page made since [action k3]"))
+        if not self.reads_the_receipt():
+            self.assertNotIn(("hermes", B), self.connector.asked())
+            hermes.turn(A, running=False)
+        self.assertTrue(until(lambda: self.connector.acks() == [("k3",)]))
+        self.assertEqual(hermes.messages, [("[It] for the page made since [action k3]", "user", Gateway.name_of(A))])
+
+    def test_a_click_on_a_page_from_before_a_reset_is_not_handed_into_the_fresh_transcript(self):
+        hermes = self.gateway()
+        hermes.open(A, reason="create")
+        hermes.turn(A, running=False)
+        self.assertTrue(until(lambda: ("hermes", A) in self.connector.asked()))
+        hermes.reset(A, B)  # which no hook says
+        self.connector.offer(A, click("k1", "[It] for the page made before [action k1]"))
+        self.a_while()
+        self.assertEqual(hermes.messages, [], "Hermes's record is read before a click is handed over")
+        del self.connector.log[:]
+        self.a_while()
+        self.assertEqual(self.connector.asked(), [], "and it is not asked about until a turn names its fresh transcript")
+        self.connector.offer(B, click("k2", "[It] for the page made since [action k2]"))
+        hermes.turn(A, running=False)
+        self.assertTrue(until(lambda: self.connector.acks() == [("k2",)]))
         self.assertEqual(hermes.messages, [("[It] for the page made since [action k2]", "user", Gateway.name_of(A))])
-        self.assertNotIn(("hermes", A), self.connector.asked())
+
+    def test_closed_right_after_it_was_started_afresh_it_is_not_asked_about(self):
+        hermes = self.gateway()
+        hermes.open(A, reason="create")
+        hermes.turn(A, running=False, compresses=self.FRESH)  # so that the transcript it is in is not the one it was opened by
+        self.assertTrue(until(lambda: ("hermes", self.FRESH) in self.connector.asked()))
+        hermes.reset(A, B)
+        hermes.close(A)  # Hermes finalizes the fresh transcript, which no hook named before
+        self.a_while()
+        del self.connector.log[:]
+        self.connector.offer(self.FRESH, click("k1"))
+        self.connector.offer(B, click("k2"))
+        self.a_while()
+        self.assertEqual(self.connector.asked(), [], "a closed conversation is not asked about under any of its transcripts")
 
     def test_started_afresh_with_no_turn_since_it_takes_no_click_from_before_into_the_fresh_transcript(self):
         hermes = self.gateway()
@@ -1655,6 +1721,198 @@ class StartedAfreshInAGateway(Case):
 
 
 class StartedAfreshInAGatewayOfHermes1(StartedAfreshInAGateway):
+    """The same, where Hermes keeps its record as 1.0.0 does, and its storage interface gives the
+    transcript the conversation's receipt names."""
+
+    RECORD = "1.0.0"
+
+
+class EveryHistoryInAGateway(Case):
+    """Every order of what can happen to one conversation that a gateway holds, up to a length.
+
+    A history is any sequence of five events: Hermes compresses the conversation, the person starts
+    it afresh in place (/new), a turn runs, another program opens it, and a program lets it go so
+    that Hermes finalises it. Compression and a reset fire no hook the add-on goes by. A page is
+    taken to have been made under every transcript the conversation has been in.
+
+    After every event the add-on's asking is run once, by hand and in this thread, against a
+    connector kept in memory that follows the ids it is told as the real one does, and a Hermes
+    that takes every message, so that every click the add-on would hand over is handed over. Each
+    history is run with a click waiting on every page after every event, and each history and
+    every shorter one with a click waiting only after its last event. Two things must hold after
+    every event:
+
+      1. A click on a page made under a transcript is handed over only while the conversation goes
+         on in that transcript or in one that Hermes compressed it into, and never into a transcript
+         that a reset started after it.
+      2. Once Hermes has finalised the conversation, nothing is asked for it under any of its
+         transcripts until it is opened again or has a turn.
+
+    Asking for a conversation's clicks has the connector set them aside for it, so after a turn
+    or an opening nothing is asked for under a transcript that a reset ended either: a click on a
+    page made there is left for It to deal with.
+
+    And, so that never listening does not pass: after a turn it listens in the transcript it is in;
+    after it is opened it does so too, where Hermes lets a plugin read the receipt (1.0.0) or the
+    conversation was never started afresh, or a turn has run since it last was (0.23.1). Where
+    0.23.1 cannot tell, it waits for the next turn.
+    """
+
+    EVENTS = ("compress", "reset", "turn", "open", "close")
+    LENGTH = 6
+
+    def setUp(self):
+        super().setUp()
+        # Nothing asks the connector on a thread of its own: each asking below is run by hand
+        patcher = unittest.mock.patch.object(addon._Bridge, "_begin", lambda bridge: None)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    class _Hermes(Gateway):
+        """A gateway that takes every message by the conversation's name, and notes the transcript it went into."""
+
+        def inject_message(self, content, role="user", *, session_key=None):
+            self.tried += 1
+            self.messages.append((content, session_key, Gateway.now(A)))
+            return True
+
+    class _Connector:
+        """The connector's side, kept in memory: the ids it was told lead each earlier one to the next (packages/cli/src/connector.ts, /session), and the clicks of every page are offered to whoever asks under the id they lead to."""
+
+        def __init__(self, pages):
+            self.pages = pages  # transcript -> click id, for this event
+            self.aliases = {}
+            self.asked = []
+
+        def follow(self, session):
+            for _ in range(10):
+                if session not in self.aliases:
+                    break
+                session = self.aliases[session]
+            return session
+
+        def ask(self, path, body=None):
+            if path == "/addon":
+                return {"ok": True}
+            if path == "/ack":
+                return {"ok": True}
+            if path == "/session":
+                session, was = body["session"], body.get("was")
+                self.aliases.pop(session, None)
+                if isinstance(was, str) and was and was != session:
+                    for earlier, later in list(self.aliases.items()):
+                        if later == was:
+                            self.aliases[earlier] = session
+                    self.aliases[was] = session
+                return {"ok": True}
+            if path.startswith("/clicks?"):
+                session = parse_qs(urlsplit(path).query)["session"][0]
+                self.asked.append(session)
+                return {"clicks": [{"id": id, "text": "[It] a page made under %s [action %s]" % (made, id)} for made, id in self.pages.items() if self.follow(made) == session]}
+            return None
+
+    def run_one(self, history, waiting):
+        """Runs one history, and returns what went wrong after which event, or None.
+
+        With `waiting`, a click waits on every page after every event, so that the add-on reads
+        Hermes's record before each one it would hand over. Without it, nothing waits until after
+        the last event, so that what the add-on asks for in between rests on the hooks alone.
+        """
+        kept_by_hermes.clear()
+        kept_by_hermes.add(A)
+        compressed.clear()
+        reset_to.clear()
+        ended_by_reset.clear()
+        hermes = self._Hermes()
+        addon.register(hermes)
+        bridge = hermes.unloads[0].__self__
+        connector = self._Connector({})
+        bridge._ask = connector.ask
+        segment = {A: 0}  # the transcripts the conversation has been in, and how many resets came before each
+        made = [0]
+        finalised = False  # Hermes finalised it, and it has been neither opened nor had a turn since
+        resets = 0
+        turned_since_reset = False
+
+        def fresh():
+            made[0] += 1
+            session = "20261002_1%05d_%06x" % (made[0], made[0])
+            kept_by_hermes.add(session)
+            return session
+
+        try:
+            for step, event in enumerate(history):
+                where = Gateway.now(A)
+                if event == "compress":
+                    later = fresh()
+                    hermes.compress(where, later)
+                    segment[later] = segment[where]
+                elif event == "reset":
+                    later = fresh()
+                    hermes.reset(A, later)
+                    segment[later] = segment[where] + 1
+                    resets += 1
+                    turned_since_reset = False
+                elif event == "turn":
+                    hermes.turn(A, running=False)
+                    finalised = False
+                    turned_since_reset = True
+                elif event == "open":
+                    hermes.open(A)
+                    finalised = False
+                elif event == "close":
+                    hermes.close(A)
+                    finalised = True
+                now = Gateway.now(A)
+                offered = waiting or step == len(history) - 1
+                connector.pages = {session: "%s-%d" % (session, step) for session in segment} if offered else {}
+                connector.asked = []
+                del hermes.messages[:]
+                for _ in range(3):  # enough for a conversation to follow a compression and then ask under its new id
+                    for talk in list(bridge._talks.values()):
+                        bridge._check(talk)
+                said = "after %s" % " ".join(history[: step + 1])
+                for content, key, into in hermes.messages:
+                    page = re.search(r"made under (\S+)", content).group(1)
+                    if key != Gateway.name_of(A) or segment.get(page) != segment[into]:
+                        return "%s: a click on a page made under %s went into %s" % (said, page, into)
+                if finalised and connector.asked:
+                    return "%s: it is still asked for under %s after Hermes finalised it" % (said, ", ".join(sorted(set(connector.asked))))
+                stale = sorted(session for session in set(connector.asked) if segment.get(session) != segment[now])
+                if event in ("turn", "open") and stale:
+                    return "%s: it is still asked for under %s, which a reset ended" % (said, ", ".join(stale))
+                listens = event == "turn" or (event == "open" and (self.RECORD == "1.0.0" or resets == 0 or turned_since_reset))
+                if not listens:
+                    continue
+                if offered and not any(into == now and re.search(r"made under %s " % now, content) for content, key, into in hermes.messages):
+                    return "%s: a click on a page made under %s, where it is now, was not handed over" % (said, now)
+                if not offered and now not in connector.asked:
+                    return "%s: it is not asked for under %s, where it is now" % (said, now)
+            return None
+        finally:
+            bridge.stop()
+
+    def check(self, histories, waiting):
+        wrong = []
+        count = 0
+        for history in histories:
+            count += 1
+            what = self.run_one(history, waiting)
+            if what:
+                wrong.append(what)
+        self.assertEqual(wrong[:10], [], "%d of %d histories went wrong" % (len(wrong), count))
+        return count
+
+    def test_every_history_keeps_both_promises_with_a_click_waiting_throughout(self):
+        count = self.check(itertools.product(self.EVENTS, repeat=self.LENGTH), waiting=True)
+        self.assertEqual(count, len(self.EVENTS) ** self.LENGTH)
+
+    def test_every_history_keeps_both_promises_with_a_click_waiting_only_at_its_end(self):
+        count = self.check((history for length in range(1, self.LENGTH + 1) for history in itertools.product(self.EVENTS, repeat=length)), waiting=False)
+        self.assertEqual(count, sum(len(self.EVENTS) ** length for length in range(1, self.LENGTH + 1)))
+
+
+class EveryHistoryInAGatewayOfHermes1(EveryHistoryInAGateway):
     """The same, where Hermes keeps its record as 1.0.0 does, and its storage interface gives the
     transcript the conversation's receipt names."""
 
