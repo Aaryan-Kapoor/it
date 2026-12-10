@@ -31,13 +31,19 @@ async function control(ctx: ActionCtx, op: string, body: string, ms = 25_000): P
     signal: AbortSignal.timeout(ms),
   })
 }
+/** The longest a check of a version's files is waited for: ten seconds less than the command that asked waits for its answer. */
+export const CHECK_MS = 80_000
 /**
  * How long a check of a version's files is waited for. The content service reads back every file
  * it did not see arrive itself, which it has not when it was started again in between, and a
  * slow disk reads a version of the largest at no more than 50 MB a second. It is never waited
- * for as long as the command that asked waits for its answer.
+ * for as long as the command that asked waits for its answer. An action that has spent some of
+ * that time before the check, asking again for a step the backend gave up on or turned away,
+ * says how much of it is left (`left`), and the check is waited for no longer than that, so
+ * that its answer still comes while the command waits. Never for less than a second.
  */
-const checkMs = (files: { size: number }[]) => Math.min(80_000, 25_000 + Math.ceil(files.reduce((n, f) => n + f.size, 0) / 50_000))
+export const checkMs = (files: { size: number }[], left: number = CHECK_MS) =>
+  Math.max(1000, Math.min(left, CHECK_MS, 25_000 + Math.ceil(files.reduce((n, f) => n + f.size, 0) / 50_000)))
 
 // ---------- asked directly ----------
 
@@ -78,9 +84,14 @@ export function isNoRoom(err: unknown): boolean {
 
 /** Asks the content service whether every file of a version arrived intact. */
 export const verify = internalAction({
-  args: { prefix: v.string(), files: v.array(fileEntry) },
-  handler: async (ctx, args): Promise<{ ok: boolean; missing: string[] }> => {
-    const r = await control(ctx, 'verify', JSON.stringify(args), checkMs(args.files))
+  args: {
+    prefix: v.string(),
+    files: v.array(fileEntry),
+    /** How much of the time a check may take the action that asks has left, where it has spent some of it already (see `checkMs`). */
+    left: v.optional(v.number()),
+  },
+  handler: async (ctx, { left, ...version }): Promise<{ ok: boolean; missing: string[] }> => {
+    const r = await control(ctx, 'verify', JSON.stringify(version), checkMs(version.files, left))
     if (!r.ok) log('content.verify_failed', { status: r.status }, 'error')
     if (!r.ok) throw new Error(`the content service could not verify: ${r.status}`)
     return (await r.json()) as { ok: boolean; missing: string[] }

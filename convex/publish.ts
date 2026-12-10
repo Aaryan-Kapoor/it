@@ -8,7 +8,7 @@ import type { Doc, Id } from './_generated/dataModel'
 import { type ActionCtx, action, internalMutation, internalQuery, type MutationCtx, mutation, type QueryCtx } from './_generated/server'
 import { prefixOf } from './artifacts'
 import { door, pagesBytes, site } from './config'
-import { isNoRoom, removeLater } from './content'
+import { CHECK_MS, isNoRoom, removeLater } from './content'
 import { artifactBySlug, ownArtifact, requireMachine } from './lib/authz'
 import { askingUntil, overClashes } from './lib/clash'
 import { fail } from './lib/errors'
@@ -702,6 +702,7 @@ async function linked(ctx: ActionCtx, slug: string): Promise<Linked> {
 export const finish = action({
   args: { artifactId: v.id('artifacts'), version: v.number() },
   handler: async (ctx, args): Promise<{ slug: string; version: number; url: string; elsewhere?: boolean; took?: boolean } & Linked> => {
+    const began = Date.now()
     const until = askingUntil()
     const gate = await overClashes(() => ctx.runMutation(internal.publish._gate, args), { until })
     if (gate.result) {
@@ -711,7 +712,11 @@ export const finish = action({
     const waiting = gate.waiting!
     let checked: { ok: boolean; missing: string[] }
     try {
-      checked = await ctx.runAction(internal.content.verify, waiting)
+      // What asking again for the step before it took comes out of the time the check may
+      // take: the command waits a minute and a half for all of this, and a check given its whole
+      // time after a step that was asked for most of a minute would answer once the command had
+      // stopped waiting. A check that is cut short for that is asked for again by the command.
+      checked = await ctx.runAction(internal.content.verify, { ...waiting, left: began + CHECK_MS - Date.now() })
     } catch (err) {
       log('publish.unavailable', { step: 'verify', artifactId: args.artifactId, version: args.version, kind: kind(err) }, 'error')
       throw new ConvexError({ code: 'unavailable', message: 'The upload could not be checked just now. Try again in a moment.' })

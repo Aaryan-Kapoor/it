@@ -8514,6 +8514,22 @@ describe('a step of publishing that the backend gave up on because another touch
     ).rejects.toBeInstanceOf(ConvexError)
     expect([asked, pauses]).toEqual([1, []])
   })
+
+  test('the check of a version’s files that follows such a step is waited for no longer than the command still waits, and as long as ever where no time was spent', async () => {
+    const { checkMs, CHECK_MS } = await import('./content')
+    const small = [{ size: 2_000_000 }]
+    const largest = [{ size: 3_000_000_000 }, { size: 2_000_000_000 }]
+    // With all of its time left, a check is given what its files' size asks for, and never more than ten seconds less than the command waits
+    expect([checkMs(small), checkMs(largest), CHECK_MS]).toEqual([25_040, 80_000, 80_000])
+    expect([checkMs(small, CHECK_MS), checkMs(largest, CHECK_MS - 3)]).toEqual([25_040, 79_997])
+    // A step before it that was asked for again for most of a minute leaves the check what is
+    // left of the command's wait, whatever its files' size would ask for
+    expect([checkMs(small, 20_000), checkMs(largest, 20_000)]).toEqual([20_000, 20_000])
+    // One that leaves more than the files need changes nothing
+    expect(checkMs(small, 60_000)).toBe(25_040)
+    // And with nothing left, or less, the check is still asked for, for a second
+    expect([checkMs(small, 0), checkMs(largest, -30_000)]).toEqual([1000, 1000])
+  })
 })
 
 describe('a function that an action or a route runs, given up on by the backend because another caller touched the same record', () => {
