@@ -133,8 +133,12 @@ async function setup() {
   }
   /** The clock of the machine the backend runs on is corrected. */
   const setClock = (by: number) => vi.setSystemTime(Date.now() + by)
-  /** A click as It before clicks had a place in the order kept it: waiting, with none. */
-  const legacyClick = (on: Id<'artifacts'>, at: number, of = SESSION) =>
+  /**
+   * A click as It before clicks had a place in the order kept it: waiting, with none. With
+   * `more`, what it differs in: when the person made it, where a browser held it before it
+   * arrived, what it carried, or whether the person was there.
+   */
+  const legacyClick = (on: Id<'artifacts'>, at: number, of = SESSION, more: { madeAt?: number; payload?: string; attended?: boolean } = {}) =>
     t.run(async (ctx) => {
       const a = (await ctx.db.get(on))!
       const id = await ctx.db.insert('actions', {
@@ -152,6 +156,7 @@ async function setup() {
         harness: of.harness,
         sessionId: of.id,
         seq: (a.actionSeq ?? 0) + 1,
+        ...more,
       })
       await ctx.db.patch(on, { waiting: (a.waiting ?? 0) + 1, actionSeq: (a.actionSeq ?? 0) + 1 })
       const tally = await ctx.db.query('tallies').first()
@@ -542,5 +547,146 @@ describe('clicks and stops kept before they had a place in the order', () => {
     for (const id of [...since, again]) expect(await row(id)).toMatchObject({ stoppedSequence: placed })
     expect(await stoppedOf([after])).toEqual([false])
     expect(await waitingOn(page)).toEqual([1, 1])
+  })
+})
+
+describe('what a stop took stands in front of nothing that is offered', () => {
+  // A click that a browser held arrived, and then the clock of the machine It ran on was set
+  // back and the person stopped the conversation: the click was made before the stop and carries
+  // a later time of arriving than the stop's. It before clicks had a place judged it by when it
+  // was made, so it went with the stop and was offered to nobody, and its steps, which went by
+  // when a click arrived, left it waiting.
+  test.each([8, 40])(
+    'what was made since a stop from before stops had a place is offered past %i clicks that a browser held from before it and that still wait',
+    async (many) => {
+      const { machine, page, click, row, stoppedOf, offered, legacyClick, legacyStop, steps, waitingOn } = await setup()
+      const stopped = Date.now() - 10 * MINUTE
+      const held: Id<'actions'>[] = []
+      for (let i = 0; i < many; i++) held.push(await legacyClick(page, stopped + MINUTE + i, SESSION, { madeAt: stopped - MINUTE + i }))
+      const since = await legacyClick(page, stopped + 2 * MINUTE)
+      await legacyStop(stopped)
+      // It is brought up to date with every step of that stop long over, and the person does one thing more
+      expect(await steps()).toBe(0)
+      const after = await click()
+      for (const id of held) expect(await row(id)).toMatchObject({ delivery: 'pending' })
+      // Both ways a conversation that may be reopened is offered clicks give what was made since, at the first asking
+      const now = await offered()
+      expect({ paged: now.paged, reopened: now.reopened }).toEqual({ paged: [since, after].sort(), reopened: [since, after].sort() })
+      // And what the stop took is given to nobody that asks for it by name: it is marked as stopped there
+      expect(await machine.mutation(api.delivery.claim, { ids: [...held, since, after], for: SESSION })).toEqual([since, after])
+      expect((await stoppedOf(held)).filter(Boolean)).toHaveLength(many)
+      expect(await waitingOn(page)).toEqual([2, 2])
+    },
+  )
+
+  test('the oldest thing a person did themselves is found past what such a stop took, beside the timer clicks of a page', async () => {
+    const { page, offered, legacyClick, legacyStop } = await setup()
+    const stopped = Date.now() - 10 * MINUTE
+    // What the stop took and its steps left: held clicks of the person's own, in both forms a click says that in
+    for (let i = 0; i < 3; i++) await legacyClick(page, stopped + MINUTE + i, SESSION, { madeAt: stopped - MINUTE + i, attended: true })
+    for (let i = 0; i < 3; i++) await legacyClick(page, stopped + MINUTE + 10 + i, SESSION, { madeAt: stopped - MINUTE + 10 + i })
+    // Made since: more timer clicks than one reopening carries, and then something the person did
+    const timers: Id<'actions'>[] = []
+    for (let i = 0; i < 12; i++) timers.push(await legacyClick(page, stopped + 2 * MINUTE + i, SESSION, { attended: false }))
+    const own = await legacyClick(page, stopped + 3 * MINUTE, SESSION, { attended: true })
+    await legacyStop(stopped)
+    // The oldest timer clicks, and with them the person's own, which passes the later timers
+    expect((await offered()).paged).toEqual([...timers.slice(0, 7), own].sort())
+  })
+
+  test('what was done after a stop is offered while the steps of that stop have not come to all it takes', async () => {
+    const { click, run, stop, stoppedOf, offered, steps, settle } = await setup()
+    const waiting: Id<'actions'>[] = []
+    for (let i = 0; i < 150; i++) {
+      await vi.advanceTimersByTimeAsync(2000)
+      waiting.push(await click())
+    }
+    await run()
+    await stop()
+    // The stop's own step took a hundred, and left fifty to a step that has not run
+    expect((await stoppedOf(waiting)).filter(Boolean)).toHaveLength(100)
+    expect(await steps()).toBe(1)
+    const after = await click()
+    const now = await offered()
+    expect((await stoppedOf(waiting)).filter(Boolean)).toHaveLength(100)
+    expect({ paged: now.paged, reopened: now.reopened }).toEqual({ paged: [after], reopened: [after] })
+    await settle()
+    expect((await stoppedOf(waiting)).filter(Boolean)).toHaveLength(150)
+    expect(await offered()).toMatchObject({ paged: [after], reopened: [after] })
+  })
+
+  test('a step of a stop from before stops had a place takes a click by when it was made, as that stop was judged: one a browser held from before it, and one from before It kept that by when it arrived', async () => {
+    const { t, machine, page, click, row, stoppedOf, settle, setClock, legacyClick, legacyStop, legacyStep, steps, waitingOn } = await setup()
+    const stopped = Date.now() - 10 * MINUTE
+    // Recorded first, a hundred from before It kept when a click was made, which arrived after the stop: as many as one step takes
+    const undatedSince: Id<'actions'>[] = []
+    for (let i = 0; i < 100; i++) undatedSince.push(await legacyClick(page, stopped + MINUTE + i, SESSION, { madeAt: undefined }))
+    const undatedBefore = await legacyClick(page, stopped - MINUTE, SESSION, { madeAt: undefined })
+    // Held in a browser from before the stop, and arrived with a later time than the stop's
+    const held = [
+      await legacyClick(page, stopped + MINUTE, SESSION, { madeAt: stopped - MINUTE }),
+      await legacyClick(page, stopped + MINUTE, SESSION, { madeAt: stopped }),
+    ]
+    // Addressed to nobody for the moment, which only its page finds
+    await t.run((ctx) => ctx.db.patch(held[1]!, { machineId: undefined }))
+    const since = [await legacyClick(page, stopped + MINUTE, SESSION, { madeAt: stopped + 1 }), await legacyClick(page, stopped + 2 * MINUTE)]
+    for (const id of [...undatedSince, undatedBefore]) expect(await row(id)).not.toHaveProperty('madeAt')
+    await legacyStop(stopped)
+    setClock(-HOUR)
+    const placed = await click()
+    expect((await row(placed)).madeAt).toBeLessThan(stopped)
+    await legacyStep(stopped)
+    await settle()
+    expect(await stoppedOf([undatedBefore, ...held])).toEqual([true, true, true])
+    expect((await stoppedOf([...undatedSince, ...since, placed])).filter(Boolean)).toEqual([])
+    expect(await waitingOn(page)).toEqual([103, 103])
+    // It read only what it took: one step, with nothing left for another
+    expect(await steps()).toBe(1)
+    // Each place that judges a click against that stop says the same of what is left
+    expect(await machine.mutation(api.delivery.claim, { ids: [...undatedSince.slice(0, 2), ...since, placed], for: SESSION })).toEqual([
+      ...undatedSince.slice(0, 2),
+      ...since,
+      placed,
+    ])
+  })
+
+  test('where such a stop took more than one asking may read, what was made since is offered once It has seen to the stops it kept from before, which it does once for each machine', async () => {
+    const { t, machineId, page, pageOf, offered, stoppedOf, settle, legacyClick, legacyStop, steps, waitingOn, run, stop, click, stopOf } = await setup()
+    const other = await pageOf('other', OTHER)
+    const stopped = Date.now() - 10 * MINUTE
+    // As large as clicks get, and more of them than a machine may read at one asking
+    const payload = JSON.stringify({ text: 'x'.repeat(30_000) })
+    const held: Id<'actions'>[] = []
+    for (let i = 0; i < 420; i++) held.push(await legacyClick(page, stopped + MINUTE + i, SESSION, { madeAt: stopped - HOUR + i, payload }))
+    const since = await legacyClick(page, stopped + 2 * MINUTE)
+    const elsewhere = await legacyClick(other, stopped + 2 * MINUTE, OTHER)
+    await legacyStop(stopped)
+    // One asking does not come to the end of them. Another conversation is offered its own all the same
+    expect(await offered()).toMatchObject({ paged: [], reopened: [] })
+    expect(await offered(OTHER)).toMatchObject({ paged: [elsewhere], reopened: [elsewhere] })
+    // It sees to the stops it kept from before stops had a place: what each took and left waiting goes, a hundred at a step
+    expect((await t.run((ctx) => ctx.db.get(machineId)))!.stopsCleared).toBeUndefined()
+    await t.mutation(internal.artifacts.clearOldStops, {})
+    await settle()
+    expect((await stoppedOf(held)).filter(Boolean)).toHaveLength(420)
+    expect(await stoppedOf([since, elsewhere])).toEqual([false, false])
+    expect(await waitingOn(page, other)).toEqual([1, 1, 2])
+    expect(await offered()).toMatchObject({ paged: [since], reopened: [since] })
+    expect((await t.run((ctx) => ctx.db.get(machineId)))!.stopsCleared).toBe(true)
+    // Once for each machine: asked again it finds none to see to, and a stop that has a place is never among them
+    const ran = await steps()
+    expect(ran).toBeGreaterThan(4)
+    await t.mutation(internal.artifacts.clearOldStops, {})
+    await settle()
+    expect(await steps()).toBe(ran)
+    await run()
+    await stop()
+    expect((await stopOf()).sequence).toBeDefined()
+    const after = await click()
+    await t.run((ctx) => ctx.db.patch(machineId, { stopsCleared: undefined }))
+    await t.mutation(internal.artifacts.clearOldStops, {})
+    await settle()
+    expect(await steps()).toBe(ran)
+    expect(await stoppedOf([after])).toEqual([false])
   })
 })
