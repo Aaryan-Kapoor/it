@@ -6044,6 +6044,12 @@ describe.skipIf(process.platform === 'win32')('a machine that It gives no token,
             [[503, {}], 'unavailable', 'It could not check this machine’s proof of who it is just now. Try again in a moment.'],
             // A refusal that is none of the ones It is known to make
             [[400, {}], 'error', 'It would not check this machine’s proof of who it is (400).'],
+            // The proof refused with nothing that can be read, with no reason, or with one this program does not know: nothing of having been revoked is said, which It did not say
+            ...[{}, 'not JSON at all', { reason: 'a-reason-of-a-later-it' }].map((said): [[number, unknown], string, string] => [
+              [401, said],
+              'refused',
+              'It refused this machine’s proof of who it is, and did not say why in words this program knows. Try again in a moment.',
+            ]),
             // And what is no token, though it was answered as one
             [[200, {}], 'error', 'It answered this machine’s proof with something that is no token.'],
             [[200, { token: 7, expires_in: 300 }], 'error', 'It answered this machine’s proof with something that is no token.'],

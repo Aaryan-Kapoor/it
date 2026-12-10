@@ -70,6 +70,8 @@ const stand = vi.hoisted(() => ({
   takes: true as boolean | undefined,
   /** Where a test holds It's door from answering until it lets it: the door answers once this is settled. */
   doorHeld: null as null | Promise<void>,
+  /** How the live connection tells the connector that It refused this machine as nobody, with the refusal: a test tells it so as the connection would. */
+  notKnown: null as null | ((why: unknown) => void),
   /** How far this machine's clock is ahead of It's, which says its time at its door. */
   fast: 0,
   /**
@@ -313,8 +315,9 @@ vi.mock('./src/lib', async (original) => {
       await stand.doorHeld
       return stand.takes === undefined ? undefined : { takes: stand.takes ? Object.values(TAKES) : [], now: Date.now() - stand.fast }
     },
-    live: () => ({
+    live: (onNotKnown?: (why: unknown) => void) => ({
       onUpdate: (fn: any, args: unknown, heard: (value: any) => void) => {
+        stand.notKnown = onNotKnown ?? null
         stand.watching.set(getFunctionName(fn), (value) => {
           const page = getFunctionName(fn) === 'delivery:inboxPage' && Array.isArray(value) ? { clicks: value, after: [] } : value
           // Pages in these delivery fixtures were published by a known app profile. The working folder may still be unknown.
@@ -407,6 +410,8 @@ async function pass(times = 1): Promise<void> {
 const before = { ...process.env }
 let home = ''
 let stop: (() => Promise<void>) | null = null
+/** The connector `start` started, which answers when it has stopped, with whether it stopped because its machine is not one of It's machines any more. */
+let ran: Promise<boolean> | null = null
 /** What the connector wrote to its log. */
 const said: string[] = []
 /** Codex and Pi as a look finds them when the person has connected both. */
@@ -446,6 +451,7 @@ async function start(
   else delete process.env.IT_CONNECTOR_PORT
   const had = { SIGTERM: new Set(process.listeners('SIGTERM')), SIGINT: new Set(process.listeners('SIGINT')) }
   const running = runConnector((line) => said.push(line), apps.addonsHeardMs ?? 0)
+  ran = running
   // It is up once it answers, watches the backend, and can be told to stop
   const stopper = () => process.listeners('SIGTERM').find((l) => !had.SIGTERM.has(l)) as ((signal: string) => void) | undefined
   await until(() => existsSync(infoFile()) && stand.watching.has('delivery:inboxPage') && stand.watching.has('machines:me') && stopper() !== undefined)
@@ -471,6 +477,14 @@ const codexKept = (n: number, ...marks: string[]) => {
   )
   writeFileSync(path.join(day, `rollout-2026-11-10T10-00-00-thread-${n}.jsonl`), `${lines.join('\n')}\n`)
 }
+/**
+ * What a call fails with where It itself said, asked for a token, that this machine is not one of
+ * its machines: that it was revoked, or that It holds no record of it. `token` marks it so.
+ */
+const saidGone = () => Object.assign(files.notKnown({ at: 'http://127.0.0.1:9' }), { gone: true })
+/** And what one fails with where It refused this machine as nobody and did not say that: here, for a key that is not the one It has for it. */
+const refusedOnly = () =>
+  new files.Problem('It did not take this machine’s proof of who it is: the key this machine holds is not the one It has for it.', 'unauthenticated')
 /** What It tells the connector the person has chosen on this machine. */
 const wants = (wanted: string[]) => stand.watching.get('machines:me')!({ wanted })
 /** The folders this test's connectors were started in. */
@@ -485,6 +499,7 @@ afterEach(async () => {
     for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true })
   }
   stop = null
+  ran = null
   vi.useRealTimers()
   stand.watching.clear()
   stand.asking.clear()
@@ -511,6 +526,7 @@ afterEach(async () => {
   stand.profiles = true
   stand.takes = true
   stand.doorHeld = null
+  stand.notKnown = null
   stand.fast = 0
   stand.answer = null
   stand.fetched = null
@@ -3103,6 +3119,113 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     stop = null
     expect(stand.calls.filter((c) => c.name === 'machines:stopping')).toHaveLength(1)
     expect(said.at(-1)).toBe('stopped')
+  })
+
+  test('a connector whose machine It no longer knows stops by itself, takes away what it wrote for the add-ons, and tells the service that ran it why it stopped (#426)', async () => {
+    // It refuses this machine a token, and says that it is revoked, as it does one that was revoked on the site
+    stand.answer = async (name) => {
+      if (name === 'machines:report') throw saidGone()
+    }
+    home = mkdtempSync(path.join(os.tmpdir(), 'it-connector-'))
+    made.push(home)
+    process.env.IT_HOME = home
+    const had = { SIGTERM: new Set(process.listeners('SIGTERM')), SIGINT: new Set(process.listeners('SIGINT')) }
+    try {
+      // Nobody asks it to stop: it ends by itself, and says that the machine is not one of It's machines any more
+      expect(await runConnector((line) => said.push(line), 0)).toBe(true)
+    } finally {
+      for (const sig of ['SIGTERM', 'SIGINT'] as const) for (const l of process.listeners(sig)) if (!had[sig].has(l)) process.removeListener(sig, l)
+    }
+    expect(said).toContain("this machine is not one of It's machines any more; stopping")
+    expect(said.at(-1)).toBe('stopped')
+    // It ended well, and left nothing by which an add-on would take it to be running
+    expect(process.exitCode).toBe(0)
+    expect(existsSync(infoFile())).toBe(false)
+    expect(existsSync(path.join(home, 'connector.lock'))).toBe(false)
+    expect(stand.calls.some((c) => c.name === 'machines:stopping')).toBe(false)
+  })
+
+  test('a connector that It refuses as nobody, without saying that its machine was revoked or that It holds no record of it, stops, and does not tell the service that its machine is gone', async () => {
+    // The key this machine holds is not the one It has for it, which is no word that the machine was revoked
+    stand.answer = async (name) => {
+      if (name === 'machines:report') throw refusedOnly()
+    }
+    home = mkdtempSync(path.join(os.tmpdir(), 'it-connector-'))
+    made.push(home)
+    process.env.IT_HOME = home
+    const had = { SIGTERM: new Set(process.listeners('SIGTERM')), SIGINT: new Set(process.listeners('SIGINT')) }
+    try {
+      // It can do nothing as this machine, so it stops by itself, and the service that ran it is not told to end
+      expect(await runConnector((line) => said.push(line), 0)).toBe(false)
+    } finally {
+      for (const sig of ['SIGTERM', 'SIGINT'] as const) for (const l of process.listeners(sig)) if (!had[sig].has(l)) process.removeListener(sig, l)
+    }
+    // It does not say what It did not say
+    expect(said).not.toContain("this machine is not one of It's machines any more; stopping")
+    expect(said).toContain('It would not take this machine for one of its machines, and did not say that it was revoked; stopping')
+    expect(said.at(-1)).toBe('stopped')
+    expect(process.exitCode).toBe(0)
+    expect(existsSync(infoFile())).toBe(false)
+  })
+
+  test('a reopened agent that does not stop when it is asked to is ended, with the command it left running, before a connector whose machine was revoked says that it has stopped for that (#426)', async () => {
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'it-codex-bin-'))
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-held-'))
+    made.push(bin, folder)
+    // The agent notes that it was asked to stop and works on, and so does a command of its own, which does not hear the asking at all
+    writeFileSync(
+      path.join(bin, 'codex'),
+      [
+        '#!/bin/sh',
+        `cat > ${bin}/given`,
+        `trap 'echo asked >> ${bin}/asked' TERM`,
+        `sh -c 'trap "" TERM; while :; do sleep 1; done' &`,
+        `echo $! > ${bin}/command`,
+        `echo $$ > ${bin}/agent`,
+        'while :; do sleep 1; done',
+        '',
+      ].join('\n'),
+      { mode: 0o755 },
+    )
+    process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+    const pidIn = (name: string) => (existsSync(path.join(bin, name)) ? Number(readFileSync(path.join(bin, name), 'utf8')) : 0)
+    const there = (pid: number) => pid > 0 && identity([pid]).has(pid)
+    try {
+      await start('socket', {}, () => noteConversation({ harness: 'codex', id: 'thread-1' }, folder))
+      stand.closed.add('thread-1')
+      stand.watching.get('machines:me')!({ wanted: ['codex'], wakes: [{ harness: 'codex', since: Date.now() - 60_000 }] })
+      offered(click(1))
+      await until(() => there(pidIn('agent')) && there(pidIn('command')), 30_000)
+      const [agent, command] = [pidIn('agent'), pidIn('command')]
+      // The machine is revoked while the agent works: It says so to the live connection, as it does when that asks for its next token
+      stand.notKnown!(saidGone())
+      // The connector stops by itself, and says that its machine is gone only once nothing it started is left
+      expect(await ran).toBe(true)
+      expect([there(agent), there(command)]).toEqual([false, false])
+      // The agent was asked first, and went on: it was ended for that, as a run that a person stops is
+      expect(existsSync(path.join(bin, 'asked'))).toBe(true)
+      expect(said).toContain("this machine is not one of It's machines any more; stopping")
+      expect(said.at(-1)).toBe('stopped')
+    } finally {
+      for (const pid of [pidIn('agent'), pidIn('command')]) if (there(pid)) process.kill(pid, 'SIGKILL')
+    }
+  }, 60_000)
+
+  test('a connector that was asked to stop does not say that its machine is gone', async () => {
+    stand.found = CONNECTED
+    home = mkdtempSync(path.join(os.tmpdir(), 'it-connector-'))
+    made.push(home)
+    process.env.IT_HOME = home
+    const had = { SIGTERM: new Set(process.listeners('SIGTERM')), SIGINT: new Set(process.listeners('SIGINT')) }
+    const running = runConnector((line) => said.push(line), 0)
+    const stopper = () => process.listeners('SIGTERM').find((l) => !had.SIGTERM.has(l)) as ((signal: string) => void) | undefined
+    try {
+      await until(() => existsSync(infoFile()) && stopper() !== undefined)
+      stopper()!('SIGTERM')
+      expect(await running).toBe(false)
+    } finally {
+      for (const sig of ['SIGTERM', 'SIGINT'] as const) for (const l of process.listeners(sig)) if (!had[sig].has(l)) process.removeListener(sig, l)
+    }
   })
 
   test('a click whose reopening failed is put in Codex’s queue at once when its conversation is opened, without waiting out the pause', async () => {
@@ -8076,6 +8199,25 @@ process.stdin.on('end', () => {
     await until(() => said.some((line) => line.includes('was stopped by the person')))
     await until(() => !existsSync(path.join(home, 'runs.json')))
     expect(said.some((line) => line.includes('could not be checked on or ended'))).toBe(false)
+  }, 180_000)
+
+  test('that is at work when its machine is revoked is ended with what it started before the connector says that it has stopped for that (#426)', async () => {
+    const at = installed('codex', 'wait')
+    await start('port', {}, () => noteConversation({ harness: 'codex', id: 'thread-1' }, at.folder))
+    stand.closed.add('thread-1')
+    me('codex')
+    offered(click(1))
+    await until(() => existsSync(at.pids(0)), 90_000)
+    const { own, left } = JSON.parse(readFileSync(at.pids(0), 'utf8')) as { own: number; left: number }
+    pids.push(own, left)
+    expect([alive(own), alive(left)]).toEqual([true, true])
+    // It says to the live connection that the machine is revoked, as it does when that asks for its next token
+    stand.notKnown!(saidGone())
+    // The connector says that its machine is gone only once the run's job has been ended and has answered for it
+    expect(await ran).toBe(true)
+    expect([alive(own), alive(left)]).toEqual([false, false])
+    expect(said).toContain("this machine is not one of It's machines any more; stopping")
+    expect(said.at(-1)).toBe('stopped')
   }, 180_000)
 
   test('that a connector which died left noted is found by its job when the next one starts, ended with what it started if it is there, and told that its turn was cut off', async () => {

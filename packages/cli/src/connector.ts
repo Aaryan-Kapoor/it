@@ -610,19 +610,26 @@ const lockLost = () => new Problem('Another connector has taken this folder’s 
  * it so gives up and says that one is already running. And the lock is looked at again before
  * anything is done as the folder's connector that another could not undo: before it listens,
  * and before it writes down where it listens.
+ *
+ * It runs until it is asked to stop or stops by itself, and says whether it stopped because
+ * this machine is not one of It's machines any more: it was revoked on the site, or everything
+ * It held was erased. It says so only on It's own word for it, which `token` marks (`gone`),
+ * and never for a refusal that does not say that. A service that is the connector alone has
+ * nothing left to run then, and ends, so it is said only once every run this connector started
+ * has been ended and answered for: see where it stops.
  */
 export async function runConnector(
   say: (line: string) => void,
   /** How long after it begins to listen it reopens nothing: `ADDONS_HEARD_MS`, which only a test that is about something else shortens. */
   addonsHeardMs = ADDONS_HEARD_MS,
-): Promise<void> {
+): Promise<boolean> {
   const other = await alreadyRunning()
   if (other) throw alreadyThere(other)
   const left = lockHolder()
   let mine = false
   const discovery = new ClaudeDiscovery()
   try {
-    await alone(
+    return await alone(
       'connector',
       () => {
         mine = true
@@ -746,7 +753,7 @@ const FITS_EVERY_MS = 60_000
 const REFUSED_EVERY_MS = 5_000
 
 /** Everything the connector does once the folder's lock is its own. */
-async function connecting(say: (line: string) => void, discovery: ClaudeDiscovery, addonsHeardMs: number): Promise<void> {
+async function connecting(say: (line: string) => void, discovery: ClaudeDiscovery, addonsHeardMs: number): Promise<boolean> {
   // Something that goes wrong again and again (the backend cannot be reached, say) is said once
   // every ten minutes for each thing it is about, however many other lines come in between
   const saidAt = new Map<string, number>()
@@ -2443,6 +2450,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    */
   const hookSeen = new Map<string, { tag: string; at: number }>()
   const reopenedNow = new Map<string, AbortController>()
+  /**
+   * Every run this connector has started that has not been answered for yet. A run is answered
+   * for once it has ended by itself, or once it was ended and nothing of it is left, or once
+   * the ending of it has said that it cannot tell what is left (`carryOn`, `endTree`).
+   */
+  const runsGoing = new Set<Promise<void>>()
   /** The name each of them has with It, by which It says which run a person stopped. */
   const runNames = new Map<string, string>()
   /** Whether this connector is stopping: what it reopened is then ended with it, and is not taken for something a person stopped. */
@@ -3093,8 +3106,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       saidLast.delete(key)
       // Whether an attempt ended without the system saying that all of it was gone: nothing more is started beside it
       let uncertain = false
-      const reopen = (how: Carrying) =>
-        carryOn(
+      const reopen = (how: Carrying) => {
+        const run = carryOn(
           how,
           cwd,
           { harness: now.harness, session: now.id, run: runId },
@@ -3141,6 +3154,15 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             },
           },
         )
+        // Kept until it is answered for, for a connector that must not say it has stopped before then
+        const answered = run.then(
+          () => {},
+          () => {},
+        )
+        runsGoing.add(answered)
+        void answered.then(() => runsGoing.delete(answered))
+        return run
+      }
       // A Claude Code run is noted as It's from now, before it starts, so that a turn begun in it
       // by anything it starts is not taken for anyone's choice of mode
       const runFrom = Date.now()
@@ -5051,10 +5073,28 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
 
   // ---- what It says ----
   let notOurs = false
-  /** It does not take this machine for one of the person's machines any more: it was revoked on the site, or everything It held was erased. Nothing more can be done from here, so the connector stops. */
-  const notOursNow = () => {
+  /**
+   * Whether It itself said that this machine is not one of its machines any more: that it was
+   * revoked on the site, or that It holds no record of it, as after everything was erased. A
+   * refusal as nobody that does not say so (a key that is not the one It has for this machine,
+   * a call refused though a fresh token was given) stops this connector all the same, and is
+   * not this.
+   */
+  let gone = false
+  /**
+   * It refused this machine as nobody, with `why`. Nothing more can be done from here as this
+   * machine, so the connector stops. Where the refusal is It's own word that the machine is not
+   * one of its machines any more, that is said, and is what `runConnector` answers.
+   */
+  const notOursNow = (why: unknown) => {
+    const saidSo = why instanceof Problem && why.gone === true
+    if (saidSo) gone = true
     if (notOurs) return
-    say("this machine is not one of It's machines any more; stopping")
+    say(
+      saidSo
+        ? "this machine is not one of It's machines any more; stopping"
+        : 'It would not take this machine for one of its machines, and did not say that it was revoked; stopping',
+    )
     notOurs = true
     eraseDeliveryRecovery()
     stopping?.(0)
@@ -5483,10 +5523,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           } else plainUntil = Date.now() + 10 * 60_000
         }
     })().catch((err) => {
-      // The bridge would give this machine no token, even a fresh one: it has been revoked.
-      // Found out here within half a minute, where the live connection would take until its own
+      // It refused this machine as nobody, even with a fresh token asked for: where the bridge
+      // would give it none and said that it was revoked, the refusal carries that word. Found
+      // out here within half a minute, where the live connection would take until its own
       // token ran out.
-      if ((err as { code?: string }).code === 'unauthenticated') notOursNow()
+      if ((err as { code?: string }).code === 'unauthenticated') notOursNow(err)
       else say(`report: ${why(err)}`)
     })
   }
@@ -5731,6 +5772,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   for (const key of reopenedNow.keys()) if (stoppedRun.get(key) === undefined || stoppedRun.get(key) !== runNames.get(key)) cutOff.add(key)
   keepCutOff()
   for (const run of reopenedNow.values()) run.abort()
+  // Every run that is being ended now, the ones from before this connector started that it was
+  // looking at again among them: each answers once nothing of it is left, or once the ending of
+  // it has said that it cannot tell, which is as long as that ending takes and no longer
+  // (`endTree`: some seven seconds on Linux and macOS, where what does not stop when asked is
+  // ended for it after five; on Windows as long as the run's keeper and its job take to end)
+  const runsEnded = Promise.allSettled([...runsGoing, ...[...settling.values()].map((s) => s.task)])
   // Held no more from this moment, before It is told so: an add-on that asks while the telling
   // is on its way is given nothing that is about to be somebody else's
   const givenBack = [...held].filter(([, h]) => !h.served).map(([id]) => id)
@@ -5757,10 +5804,23 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     rmSync(infoFile(), { force: true })
     if (info.socket) rmSync(info.socket, { force: true })
   }
+  // A connector that says its machine is gone ends a service that is the connector alone, and
+  // the program with it. The few seconds above are what the handing back was given, and are
+  // not what the runs are given: a run that does not stop when it is asked to is ended for it
+  // some seconds later, by this program, and would run on with nothing looking after it if the
+  // program had ended by then. So that is waited for here, for as long as the ending of a run
+  // takes. A connector that stops for anything else does not wait: asked to stop, it stops in
+  // the time whoever asked gives it, and its runs are noted for the connector that starts next;
+  // stopped by itself for another reason, its service runs on, and the endings with it.
+  // (Decided once, here: It's word arriving later than this is not answered with, and the
+  // service then waits as it does for any other connector that stopped by itself)
+  const saysGone = gone
+  if (saysGone) await runsEnded
   over = true
   await recovery.close()
   say('stopped')
   process.exitCode = code
+  return saysGone
 }
 
 /** The code that proves a message came from someone who knows the token, without the token being sent. */
