@@ -101,7 +101,7 @@ export function PairedBrowsers() {
           <li key={s.id} className="row">
             <span className="row-main">
               <span className="row-name">
-                {s.displays.length ? s.displays.map((d) => d.name).join(', ') : 'No display'}
+                {s.displays.length ? s.displays.map((d) => d.name).join(', ') : 'No screen'}
                 {s.mine && <span className="chip quiet">This browser</span>}
                 <span className="chip quiet">{s.role === 'owner' ? 'Yours' : 'Screen'}</span>
               </span>

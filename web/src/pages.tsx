@@ -236,7 +236,7 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                     aria-label="Delete"
                     onClick={(e) => {
                       const from = e.currentTarget
-                      if (confirm(`Delete “${p.title}”? It will leave every display.`)) act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
+                      if (confirm(`Delete “${p.title}”? It will leave every screen.`)) act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
                       else close(from)
                     }}
                   >
@@ -391,14 +391,14 @@ function Lock({ display, page, here }: { display: LockableDisplay; page: { id: s
         <button
           type="button"
           className="lock-mark"
-          title="This display keeps to this page, and agents show no other page here. Press to unlock it."
+          title="This screen keeps to this page, and agents show no other page here. Press to unlock it."
           onClick={() => void unlock({ displayId: display.id as Id<'displays'> }).catch(failed)}
         >
           <IconLock />
           <span>Locked here</span>
           <span className="lock-mark-how">Unlock</span>
         </button>
-        <button type="button" className="nav-action" title="This display’s settings" aria-label="This display’s settings" onClick={() => navigate('/settings')}>
+        <button type="button" className="nav-action" title="This screen’s settings" aria-label="This screen’s settings" onClick={() => navigate('/settings')}>
           <IconSettings />
         </button>
       </>
@@ -407,8 +407,8 @@ function Lock({ display, page, here }: { display: LockableDisplay; page: { id: s
     <button
       type="button"
       className="nav-action"
-      title="Lock this display to this page: it keeps to it, and agents show no other page here"
-      aria-label="Lock this display to this page"
+      title="Lock this screen to this page: it keeps to it, and agents show no other page here"
+      aria-label="Lock this screen to this page"
       onClick={() =>
         void lock({ displayId: display.id as Id<'displays'>, artifactId: page.id as Id<'artifacts'> }).then((r) => r.revoked || say(NOT_YET_REVOKED), failed)
       }

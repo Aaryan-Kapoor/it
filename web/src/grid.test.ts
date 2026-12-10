@@ -179,7 +179,7 @@ describe('the actions it opens', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     await press(more('Plan'))
     await press(action('Plan', 'Delete'))
-    expect(confirm).toHaveBeenCalledWith('Delete “Plan”? It will leave every display.')
+    expect(confirm).toHaveBeenCalledWith('Delete “Plan”? It will leave every screen.')
     expect(asked).toEqual([])
     expect(open('Plan')).toBe(false)
     confirm.mockReturnValue(true)

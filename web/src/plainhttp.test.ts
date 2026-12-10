@@ -497,8 +497,8 @@ describe('the whole site, paired, on plain http', () => {
     expect(host.querySelector('.toast-stack')?.textContent).toContain('Link copied')
 
     // This display, named
-    await press('Name this display')
-    await type(host.querySelector('input[aria-label="Name for this display"]'), 'Kitchen TV')
+    await press('Name this screen')
+    await type(host.querySelector('input[aria-label="Name for this screen"]'), 'Kitchen TV')
     await press('Save')
     expect(calls).toContain('displays:rename')
 

@@ -106,7 +106,7 @@ function DisplayItem({
           <input
             // biome-ignore lint/a11y/noAutofocus: opened by the person a moment ago
             autoFocus
-            aria-label="Display name"
+            aria-label="Screen name"
             placeholder="Kitchen TV"
             maxLength={60}
             value={name}
@@ -177,7 +177,7 @@ function DisplayItem({
           </label>
         )}
         {lockable && owner && pages && d.paired !== false && d.lockedTo !== undefined && (
-          <label className="switch lock-pick" title="Lock this display to a page: it keeps to that page, and agents show no other page there">
+          <label className="switch lock-pick" title="Lock this screen to a page: it keeps to that page, and agents show no other page there">
             <span>Locked to</span>
             <select
               value={d.lockedTo?.id ?? ''}
@@ -215,7 +215,7 @@ function DisplayItem({
               confirm(
                 [
                   here
-                    ? 'Forget this display? This browser is signed out, and has to be paired again before it can be used.'
+                    ? 'Forget this screen? This browser is signed out, and has to be paired again before it can be used.'
                     : `Forget “${d.name}”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used.`,
                   along,
                 ]
@@ -245,7 +245,7 @@ function LockedHere({
   const unlock = useMutation(api.displays.unlock)
   return (
     <p className="notice" role="status">
-      <span>This display is locked to “{lockedTo.title}”: it keeps to that page, and agents show no other page here.</span>
+      <span>This screen is locked to “{lockedTo.title}”: it keeps to that page, and agents show no other page here.</span>
       <button type="button" onClick={() => navigate(`/p/${encodeURIComponent(lockedTo.slug)}`)}>
         Back to the page
       </button>

@@ -313,7 +313,7 @@ function NotPaired() {
             </p>
           )
         )}
-        <p className="door-foot">A second screen is added from Displays, on a browser that is already paired.</p>
+        <p className="door-foot">A second screen is added from Screens, on a browser that is already paired.</p>
       </div>
     </main>
   )
@@ -370,7 +370,7 @@ function Paired() {
           startLeaving()
           // The refused key is let go of only once the browser is really signed out. If signing
           // out fails, the person is told, and the next visit meets the same refusal and tries again.
-          const failed = () => live && setState({ ready: false, error: 'This display was forgotten. Signing it out did not work; try again.' })
+          const failed = () => live && setState({ ready: false, error: 'This screen was forgotten. Signing it out did not work; try again.' })
           void Promise.race([endSession(), new Promise<boolean>((r) => setTimeout(() => r(false), 15_000))]).then(
             (out) =>
               out
@@ -422,7 +422,7 @@ function Paired() {
 function LockEnded({ onSeen }: { onSeen: () => void }) {
   return (
     <p className="notice" role="status">
-      <span>The page this display was locked to was deleted, so the display is not locked any more.</span>
+      <span>The page this screen was locked to was deleted, so the screen is not locked any more.</span>
       <button type="button" onClick={onSeen}>
         OK
       </button>
@@ -1217,7 +1217,7 @@ function Reminders({ display }: { display: DisplayView }) {
           <input
             // biome-ignore lint/a11y/noAutofocus: opened by the person a moment ago
             autoFocus
-            aria-label="Name for this display"
+            aria-label="Name for this screen"
             placeholder="Kitchen TV"
             maxLength={60}
             value={name}
@@ -1233,13 +1233,13 @@ function Reminders({ display }: { display: DisplayView }) {
         <button
           type="button"
           className={display.named ? 'chip' : 'chip ask'}
-          title={display.named ? 'Rename this display' : 'Agents send pages to a display by its name'}
+          title={display.named ? 'Rename this screen' : 'Agents send pages to a screen by its name'}
           onClick={() => {
             setName(display.named ? display.name : '')
             setEditing(true)
           }}
         >
-          {display.named ? display.name : 'Name this display'}
+          {display.named ? display.name : 'Name this screen'}
         </button>
       )}
       {/* Offered whenever notifications are off here and the person has not said no: also after the backend had to drop a subscription that stopped working */}

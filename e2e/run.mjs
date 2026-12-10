@@ -3697,7 +3697,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // The owner names the display under Settings, where what is this browser's is
   await page.goto(`${APP}/settings`)
   await thisScreen(page).getByRole('button', { name: 'Rename' }).click()
-  await page.getByLabel('Display name').fill(WALL)
+  await page.getByLabel('Screen name').fill(WALL)
   await page.getByRole('button', { name: 'Save' }).click()
   check(
     'the person names the display under Settings',
@@ -4261,7 +4261,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await storedFrom.evaluate(() => Promise.all(Array.from({ length: 50 }, (_, i) => It.store.set(`burst-${i}`, null))))
   await until(() => onTheOwners.evaluate(() => It.store.get('burst-49') === undefined), 5000)
   await two.page.goto(`${APP}/`)
-  await two.page.locator('.chip.ask', { hasText: 'Name this display' }).click()
+  await two.page.locator('.chip.ask', { hasText: 'Name this screen' }).click()
   await two.page.locator('.reminders input').fill(SCREEN)
   await two.page.locator('.reminders button[type=submit]').click()
   check('a screen gives itself a name', await until(async () => (await it(A, ['displays'])).some((d) => d.name === SCREEN && d.named)))
@@ -4351,7 +4351,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const byScript = await pairedByScript(forOwner)
   // It lets a screen and a machine in, which are no displays either
   const takenAlong = await letsIn(byScript, 'x1')
-  const unseen = pairedRows(page).filter({ hasText: 'No display' }).filter({ hasText: 'Yours' })
+  const unseen = pairedRows(page).filter({ hasText: 'No screen' }).filter({ hasText: 'Yours' })
   const unseenListed = await until(async () => (await unseen.count()) === 1)
   const itsRow = (await ask('query', 'sessions:list', {}, asOwner.token)).value?.find((s) => s.id === byScript.session)
   check(

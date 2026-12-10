@@ -98,7 +98,7 @@ describe('the paired browsers on the Screens tab', () => {
     expect(rows().map((li) => li.querySelector('.row-name')!.textContent)).toEqual([
       'LaptopThis browserYours',
       'Kitchen TV, Safari on iPadScreen',
-      'No displayYours',
+      'No screenYours',
     ])
     const said = rows().map((li) => li.querySelector('.row-sub')!.textContent)
     expect(said[0]).toContain('Paired 2 d ago with a code the machine “the laptop” asked for')

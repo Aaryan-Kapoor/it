@@ -119,7 +119,7 @@ describe('what each kind of session is offered', () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     const row = () => [...host.querySelectorAll('li')][1]!
-    const field = () => row().querySelector<HTMLInputElement>('input[aria-label="Display name"]')
+    const field = () => row().querySelector<HTMLInputElement>('input[aria-label="Screen name"]')
     const inRow = (label: string) => [...row().querySelectorAll('button')].find((b) => b.textContent === label)!
     for (const leave of ['Escape', 'Cancel', 'Save']) {
       await act(async () => inRow('Rename').click())
@@ -187,7 +187,7 @@ describe('what each kind of session is offered', () => {
     await forget(0)
     expect(asked).toEqual([
       'Forget “Kitchen TV”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used. 2 paired browsers and 1 machine came from it, and are ended with it. This browser is one of them.',
-      'Forget this display? This browser is signed out, and has to be paired again before it can be used.',
+      'Forget this screen? This browser is signed out, and has to be paired again before it can be used.',
     ])
     expect(calls).toEqual([])
   })
@@ -232,7 +232,7 @@ describe('what each kind of session is offered', () => {
     expect(host.textContent).toContain('Paired as a screen')
     for (const theOwners of ['Download my data', 'Erase everything', 'Forget', 'Add a screen']) expect(host.textContent).not.toContain(theOwners)
     await press('Rename')
-    await type(host.querySelector('input[aria-label="Display name"]') as HTMLInputElement, 'Kitchen TV')
+    await type(host.querySelector('input[aria-label="Screen name"]') as HTMLInputElement, 'Kitchen TV')
     await press('Save')
     await press('Sign out')
     expect(calls).toEqual([{ fn: 'displays:rename', args: { displayId: 'display-1', name: 'Kitchen TV' } }])
@@ -350,7 +350,7 @@ describe('locking a display to a page from the Screens tab', () => {
       })
     await choose(picks[0]!, 'page-1')
     // Locked, with what it had open elsewhere not stopped just yet: said in so many words
-    expect(host.textContent).toContain('A page this display had open elsewhere stops working as soon as It can reach')
+    expect(host.textContent).toContain('A page this screen had open elsewhere stops working as soon as It can reach')
     await choose(picks[1]!, '')
     expect(calls).toEqual([
       { fn: 'displays:lock', args: { displayId: 'display-1', artifactId: 'page-1' } },
@@ -369,7 +369,7 @@ describe('a name another display has', () => {
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: false, display: DISPLAYS[0]!, onSignOut: vi.fn() }))
     await press('Rename')
-    await type(host.querySelector('input[aria-label="Display name"]') as HTMLInputElement, ' Kitchen TV ')
+    await type(host.querySelector('input[aria-label="Screen name"]') as HTMLInputElement, ' Kitchen TV ')
     await press('Save')
     expect(host.textContent).toContain('Another screen is already called Kitchen TV. Pick another name.')
   })

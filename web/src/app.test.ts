@@ -184,7 +184,7 @@ describe('a browser that is not paired', () => {
     expect(host.textContent).toContain('Connect this browser')
     // On the machine It runs on, and on any other screen
     expect(host.querySelector('.copyable-text')!.textContent).toBe('it site')
-    expect(host.textContent).toContain('A second screen is added from Displays')
+    expect(host.textContent).toContain('A second screen is added from Screens')
     expect(host.querySelector('input[aria-label="Pairing code"]')).not.toBeNull()
     expect(names()).toEqual(['/session/token'])
   })
@@ -1125,7 +1125,7 @@ describe('a display locked to a page', () => {
     watched['artifacts:get'] = PAGE
     watched['displays:mine'] = locked
     await start('/p/plan')
-    const toSettings = () => host.querySelector<HTMLButtonElement>('header button[aria-label="This display’s settings"]')!
+    const toSettings = () => host.querySelector<HTMLButtonElement>('header button[aria-label="This screen’s settings"]')!
     expect(host.querySelector('header .lock-mark')!.textContent).toBe('Locked hereUnlock')
     await act(async () => {
       toSettings().click()
@@ -1150,7 +1150,7 @@ describe('a display locked to a page', () => {
       toSettings().click()
       await tick()
     })
-    expect(host.textContent).toContain('This display is locked to “Plan”')
+    expect(host.textContent).toContain('This screen is locked to “Plan”')
     await press('Back to the page')
     expect(location.pathname).toBe('/p/plan')
     await act(async () => {
@@ -1199,7 +1199,7 @@ describe('a display locked to a page', () => {
     watched['displays:mine'] = { ...DISPLAY, lockedTo: null, lockEnded: false }
     answers['displays:lock'] = () => ({ revoked: true })
     await start('/p/plan')
-    await act(async () => void host.querySelector<HTMLButtonElement>('header button[aria-label="Lock this display to this page"]')!.click())
+    await act(async () => void host.querySelector<HTMLButtonElement>('header button[aria-label="Lock this screen to this page"]')!.click())
     expect(asked.find((a) => a.what === 'displays:lock')!.args).toEqual({ displayId: 'display-1', artifactId: 'page-1' })
   })
 
@@ -1207,7 +1207,7 @@ describe('a display locked to a page', () => {
     cookie = CODES.ownercode00000000001!
     watched['displays:mine'] = { ...DISPLAY, lockedTo: null, lockEnded: true }
     await start('/')
-    expect(host.textContent).toContain('The page this display was locked to was deleted, so the display is not locked any more.')
+    expect(host.textContent).toContain('The page this screen was locked to was deleted, so the screen is not locked any more.')
     await press('OK')
     expect(names()).toContain('displays:lockEndedSeen')
   })
