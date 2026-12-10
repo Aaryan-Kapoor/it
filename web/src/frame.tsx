@@ -85,6 +85,20 @@ export function Frame({
     }
   }, [])
 
+  // Escape takes the words of the search away from anywhere under the bar, once nothing that is open has taken the key first:
+  // not a menu or a dialog, which close on it, and not a field, which keeps it
+  useEffect(() => {
+    if (!query) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (document.querySelector('[role="dialog"], [role="menu"]') || document.activeElement?.closest('input, textarea, select, [contenteditable="true"]'))
+        return
+      onQuery('')
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [query, onQuery])
+
   return (
     <div className="fr" data-at={here === '/' ? 'pages' : here.slice(1)}>
       <header className="fr-bar">

@@ -147,6 +147,30 @@ describe('the search', () => {
     expect(went).toEqual(['/'])
   })
 
+  test('Escape takes its words away from anywhere under the bar, but not while a field or a menu has the key', async () => {
+    const pressEscape = (on: EventTarget) =>
+      act(async () => {
+        on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+    await framed('/', 'lisbon')
+    const other = host.appendChild(document.createElement('textarea'))
+    other.focus()
+    await pressEscape(other)
+    expect(queries).toEqual([])
+    other.blur()
+    const open = host.appendChild(document.createElement('div'))
+    open.setAttribute('role', 'menu')
+    await pressEscape(document.body)
+    expect(queries).toEqual([])
+    open.remove()
+    await pressEscape(document.body)
+    expect(queries).toEqual([''])
+    // With no words there is nothing to take away
+    await framed('/', '')
+    await pressEscape(document.body)
+    expect(queries).toEqual([''])
+  })
+
   test('is given the keyboard when it is asked for, with what is in it chosen, and is open on a phone while it has the keyboard or holds words', async () => {
     await framed('/', 'lisbon')
     const find = host.querySelector('.fr-find') as HTMLElement

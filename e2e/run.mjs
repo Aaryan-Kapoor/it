@@ -3721,13 +3721,14 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const NOTE = `The deploy finished (${PRIVATE_MARK}${slug.slice(-5)})`
   await it(A, ['notify', NOTE, '--id', slug, '--button', 'Roll back=rollback', '--button', 'Fine=ok'])
   check('a notification appears as a toast', await until(() => page.locator('.toast', { hasText: NOTE }).isVisible()))
+  // The bell and its tray are in the bar over a page: the bar over the owner's pages has none.
+  // The page is gone to as a person goes, by its card and with no load, so that the toast is still there
+  await page.locator(`a.cover[href="/p/${slug}"]`).click()
+  check('and is counted on the bell in the bar over a page', await until(() => page.locator('.bell .notif-badge').isVisible()))
   await page.locator('.toast button', { hasText: 'Roll back' }).click()
   const pressed = await until(async () => (await it(A, ['actions', '--id', slug])).find((x) => x.action === 'rollback'))
   check('pressing its button comes back as an action on the page', Boolean(pressed), JSON.stringify(pressed))
   if (pressed) await it(A, ['ack', pressed.id, '--failed'])
-  // The bell and its tray are in the bar over a page: the bar over the owner's pages has none
-  await page.goto(`${APP}/p/${slug}`)
-  check('and is counted on the bell in the bar over a page', await until(() => page.locator('.bell .notif-badge').isVisible()))
   await page.locator('.bell').click()
   check('and it is kept in the tray, where it can be read again', await until(() => page.locator('.tray-panel', { hasText: NOTE }).isVisible()))
   await page.keyboard.press('Escape')
@@ -6040,7 +6041,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     }
   }
   await page.goto(`${APP}/pages`)
-  await awaited('the browser that was paired again was not shown its pages', () => page.locator('main.grid-view').isVisible(), 20_000)
+  await awaited('the browser that was paired again was not shown its pages', () => page.locator('main.gr-view').isVisible(), 20_000)
 
   // Signing out while the backend cannot be told. The display keeps a token for exactly this,
   // and presents it itself, by another road, as soon as it can.
