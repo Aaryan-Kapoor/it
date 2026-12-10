@@ -689,4 +689,36 @@ describe('what a stop took stands in front of nothing that is offered', () => {
     expect(await steps()).toBe(ran)
     expect(await stoppedOf([after])).toEqual([false])
   })
+
+  test('It sees to the stops of more machines than one step takes, each machine once', async () => {
+    const { t, user, page, row, settle, legacyClick } = await setup()
+    const stopped = Date.now() - 10 * MINUTE
+    // Eleven more machines of the person's, each with a stop from before stops had a place
+    const more: Id<'machines'>[] = []
+    for (let i = 0; i < 11; i++)
+      more.push(
+        await t.run((ctx) =>
+          ctx.db.insert('machines', {
+            userId: user,
+            name: `machine ${i}`,
+            publicKey: { kty: 'EC', crv: 'P-256', x: `x${i}`, y: 'y' },
+            revoked: false,
+            createdAt: Date.now(),
+            lastSeenAt: Date.now(),
+            stops: [{ harness: SESSION.harness, sessionId: SESSION.id, at: stopped }],
+          }),
+        ),
+      )
+    // On the last of them a click that a browser held from before its stop still waits, and one made since
+    const held = await legacyClick(page, stopped + MINUTE, SESSION, { madeAt: stopped - MINUTE })
+    const since = await legacyClick(page, stopped + 2 * MINUTE)
+    await t.run(async (ctx) => {
+      for (const id of [held, since]) await ctx.db.patch(id, { machineId: more.at(-1) })
+    })
+    await t.mutation(internal.artifacts.clearOldStops, {})
+    await settle()
+    expect((await t.run((ctx) => ctx.db.query('machines').collect())).map((m) => m.stopsCleared)).toEqual(Array.from({ length: 12 }, () => true))
+    expect(await row(held)).toMatchObject({ delivery: 'handed_off', route: 'stopped' })
+    expect(await row(since)).toMatchObject({ delivery: 'pending' })
+  })
 })
