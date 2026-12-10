@@ -42,7 +42,7 @@ import {
   withoutFiles,
 } from '@it/protocol'
 import { MORE, SKILL } from './addons.generated'
-import { type Args, commandLine, fileText, json, loose, need, nested, OPTIONS, optionsFor, outputArgs, parse, setValue, text } from './args'
+import { type Args, commandLine, fileText, helpWord, json, loose, need, nested, OPTIONS, optionsFor, outputArgs, parse, setValue, text } from './args'
 import {
   type Arrives,
   afterSetupForAgent,
@@ -799,7 +799,10 @@ const noSuchCommand = (cmd: string): Problem =>
 function noMore(cmd: string, a: Args): void {
   if (!Object.hasOwn(WORDS, cmd)) return
   const [most, usage] = WORDS[cmd]!
-  if (a._.length <= most) return
+  // A word for help after a value is a word like any other (see `parse`), and none of these commands takes it as a value
+  const stray = a._.findIndex(helpWord)
+  if (a._.length <= most && stray === -1) return
+  const extra = stray !== -1 && stray < most ? stray : most
   // A patch with more words after it, or a page made with --state and more words after its
   // title, is one whose JSON a shell split at a space, as Windows PowerShell 5.1 does to JSON
   // whose quotes were written \" and that has a space in a value
@@ -811,7 +814,9 @@ function noMore(cmd: string, a: Args): void {
         : cmd === 'tour' && a._[0] === 'answer'
           ? ` If your shell split the JSON at a space or at an apostrophe in it: ${PLAIN_ANSWER(a._[1] ?? '<action-id>')}`
           : ''
-  throw new Problem(`It does not know what to do with "${a._[most]}".`, 'invalid', `Usage: it ${usage}${split}`)
+  const word = a._[extra]!
+  const help = helpWord(word) ? ` To see the help, put ${word} straight after \`it ${cmd}\`.` : ''
+  throw new Problem(`It does not know what to do with "${word}".`, 'invalid', `Usage: it ${usage}${split}${help}`)
 }
 
 function object(value: unknown, what: string): Record<string, unknown> {
@@ -3827,7 +3832,7 @@ async function main(given: string[]): Promise<void> {
     throw new Problem('`it action` only reads actions. Use `it save <action-id> <file> [--number <n>]` to save a file.', 'invalid')
   if ((cmd === 'action' || cmd === 'save') && rest.includes('--'))
     throw new Problem('`it action` and `it save` do not take --. Use `it save <action-id> <file> [--number <n>]` to save a file.', 'invalid')
-  const a = parse(rest)
+  const a = parse(rest, cmd)
   optionsFor(cmd, a)
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h' || a.flags.help) {
     // An explicit opt-out must reach the background service even when this command only prints help.

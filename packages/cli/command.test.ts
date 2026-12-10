@@ -3041,14 +3041,93 @@ describe.skipIf(process.platform === 'win32')('-h after a command', () => {
     const m = machine(false)
     const help = await run(m, ['--help'])
     expect(help.out).toContain('it tour --guide')
-    for (const words of [['setup'], ['tour'], ['status'], ['tour', 'show'], ['create', 'A title']]) {
+    for (const words of [
+      [],
+      ['setup'],
+      ['tour'],
+      ['status'],
+      ['tour', 'show'],
+      ['tour', 'answer'],
+      ['patch'],
+      ['service', 'install'],
+      ['network', 'on'],
+      ['runs', 'clear'],
+      ['create', '--open'],
+    ]) {
       const long = await run(m, [...words, '--help'])
       const short = await run(m, [...words, '-h'])
       expect([short.code, short.out, short.err], words.join(' ')).toEqual([0, long.out, ''])
       expect(short.out).toBe(help.out)
     }
+    // Before a command's first value, with its values after it, it is still the help
+    expect((await run(m, ['patch', '-h', 'board', '{"a":1}'])).out).toBe(help.out)
     // After --, -h is a word like any other
     expect(error(await run(m, ['status', '--', '-h'])).message).toBe('It does not know what to do with "-h".')
+  })
+
+  test('after a value it is a word of that value, which a command that takes no more words refuses', async () => {
+    const m = machine(false)
+    for (const word of ['-h', '--help'])
+      for (const words of [
+        ['create', 'A title', word],
+        ['tour', 'show', 'menu', word],
+        ['open', 'board', word],
+        ['patch', 'board', word],
+        ['wait', '--timeout', '5', word],
+      ]) {
+        const ran = await run(m, words)
+        expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+        expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+        expect(error(ran).hint, words.join(' ')).toMatch(new RegExp(` To see the help, put ${word} straight after \`it ${words[0]}\`\\.$`))
+      }
+  })
+
+  test('a word for help that Windows PowerShell 5.1 split out of a value is part of the value: never the help, and never a success that changed nothing', async () => {
+    const m = machine()
+    const b = await backend(m, (asked) =>
+      asked.path === 'notifications:send'
+        ? { id: 'n1', displays: ['Desk'], displayIds: ['d'], notShown: [] }
+        : asked.path === 'state:patch'
+          ? { revision: 2 }
+          : null,
+    )
+    try {
+      const help = (await run(m, ['--help'])).out
+      for (const word of ['-h', '--help']) {
+        // `{"note": "press -h for help"}` in single quotes, as Windows PowerShell 5.1 hands it on:
+        // without its double quotes, and in words split where a space falls outside them
+        const split = ['{note: press', word, 'for', 'help}']
+        b.asked.length = 0
+        for (const [words, hint] of [
+          [['patch', 'board', ...split], 'If your shell split the JSON at a space, write it to a file and run `it patch board --file <path>`.'],
+          [['patch', 'board', ...split, '--if-revision', '3'], 'If your shell split the JSON at a space'],
+          [['create', 'Plan', '--html', '<p>hi</p>', '--state', ...split], 'give it with `--state-file <path>`.'],
+          [['create', '--state', ...split, 'Plan', '--html', '<p>hi</p>'], 'give it with `--state-file <path>`.'],
+          [['tour', 'answer', 'action-1', ...split], 'If your shell split the JSON at a space or at an apostrophe in it'],
+        ] as const) {
+          const ran = await run(m, [...words], b.env)
+          expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+          expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+          expect(error(ran).hint, words.join(' ')).toContain(hint)
+        }
+        // `it set board note '{"text": "press -h for help"}'`: the value is refused as JSON that lost its quotes
+        const set = await run(m, ['set', 'board', 'note', ...split], b.env)
+        expect([set.code, set.out]).toEqual([2, ''])
+        expect(error(set).message).toBe(
+          `The value {note: press ${word} for help} begins and ends as JSON does, but is not JSON and has no double quotes, as when a shell takes them out of an argument, which Windows PowerShell 5.1 does. Nothing was changed.`,
+        )
+        expect(b.asked).toEqual([])
+        // Text is taken as it was written: `it say board 'He said "press -h for help"'` and the same with `it notify`
+        const said = await run(m, ['say', 'board', 'He said press', word, 'for', 'help'], b.env)
+        expect([said.code, said.out === help]).toEqual([0, false])
+        expect(b.asked.find((x) => x.path === 'artifacts:say')?.args).toEqual({ slug: 'board', text: `He said press ${word} for help` })
+        const sent = await run(m, ['notify', 'He said press', word, 'for', 'help'], b.env)
+        expect([sent.code, sent.out === help]).toEqual([0, false])
+        expect(b.asked.find((x) => x.path === 'notifications:send')?.args).toEqual({ text: `He said press ${word} for help` })
+      }
+    } finally {
+      await b.close()
+    }
   })
 })
 
@@ -5868,12 +5947,13 @@ describe.skipIf(process.platform === 'win32')('what a person is told when someth
 
   test('the help says how It is set up, opened and run, and how another machine joins', async () => {
     const ran = await run(machine(), ['help'])
-    // The real parser accepts the options the command's own usage lines advertise.
+    // The real parser accepts the options the command's own usage lines advertise. --help is
+    // first, since after a value, a switch's among them, it is a word of that value
     for (const line of ran.out.split('\n')) {
       const cmd = /^ {2}it ([a-z]+)\b/.exec(line)?.[1]
       if (!cmd) continue
       const flags = [...line.matchAll(/--([a-z]+(?:-[a-z]+)*)/g)].flatMap((m) => (BOOLEAN.has(m[1]!) ? [m[0]] : [m[0], 'value']))
-      const accepted = await run(machine(false), [cmd, ...flags, '--help'])
+      const accepted = await run(machine(false), [cmd, '--help', ...flags])
       expect([cmd, flags, accepted.code, accepted.err]).toEqual([cmd, flags, 0, ''])
     }
     expect(ran.out).toMatch(/^ {2}it setup \[--all \| --only a,b \| --without a,b \| --none\] \[--name <name>\] \[--no-service\]$/m)
