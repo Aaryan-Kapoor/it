@@ -1860,18 +1860,10 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
     outboxBelongsTo('alice', 'session-1')
   })
   /**
-   * The site opened again in this browser, so many days on, in a fresh tab: what it sends of the
-   * clicks this browser kept, to a backend that gives a fresh deadline when asked and refuses one
-   * that has run out, as It does.
+   * A stand-in for the backend that gives a fresh deadline when asked, six days on, takes files,
+   * and refuses a click under a deadline that has run out, as It does.
    */
-  async function reopened(days: number) {
-    vi.setSystemTime(Date.now() + days * 86400_000)
-    for (const key of stored()) localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), held: Date.now() - 45_000 }))
-    const bytes = bytesKept()
-    vi.resetModules()
-    ;(await import('./kept')).keepBytesIn(bytes)
-    const later = await import('./outbox')
-    later.outboxBelongsTo('alice', 'session-1')
+  function strict() {
     const given: number[] = []
     const calls: { envelope: Sent; replayUntil?: number }[] = []
     const late = (args: { replayUntil?: number }) => args.replayUntil === undefined || args.replayUntil <= Date.now()
@@ -1889,6 +1881,22 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
       ),
       connectionState: () => ({ isWebSocketConnected: true }),
     } as never
+    return { client, given, calls }
+  }
+  /**
+   * The site opened again in this browser, so many days on, in a fresh tab: what it sends of the
+   * clicks this browser kept, to a backend that gives a fresh deadline when asked and refuses one
+   * that has run out, as It does.
+   */
+  async function reopened(days: number) {
+    vi.setSystemTime(Date.now() + days * 86400_000)
+    for (const key of stored()) localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)!), held: Date.now() - 45_000 }))
+    const bytes = bytesKept()
+    vi.resetModules()
+    ;(await import('./kept')).keepBytesIn(bytes)
+    const later = await import('./outbox')
+    later.outboxBelongsTo('alice', 'session-1')
+    const { client, given, calls } = strict()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     await later.drain(client, 'alice')
     const givenUp = later.givenUpFor('alice')
@@ -1964,6 +1972,92 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
       const again = await reopened(1)
       expect(again.calls.map((c) => [c.envelope.clientActionId, c.replayUntil])).toEqual([['click-dispatched', earlier]])
       expect(again.given).toEqual([])
+      expect(stored()).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('a click left behind as its tab is hidden, and judged only once the tab wakes from days frozen, is sent under a fresh deadline where the one asked for as it was judged has run out', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const before: ByteStore = bytesKept()
+    keepBytesIn(inMemory())
+    try {
+      const b = strict()
+      const files = judged(b.client, 'click-files-0003', { payload: '{"photo":{"file":1}}' }, [new Blob(['a photo'], { type: 'image/jpeg' })])
+      const large = judged(b.client, 'click-large-0003', { payload: '"'.repeat(31 * 1024) })
+      await settle()
+      const asked = [...b.given]
+      expect(asked).toHaveLength(2)
+      hidden()
+      expect(sent).toEqual([])
+      // The browser freezes the hidden tab before the judging is done, and wakes it six and a half days later, within the week a click is kept for
+      vi.setSystemTime(Date.now() + 6.5 * 86400_000)
+      files.decide(true)
+      large.decide(true)
+      expect(await files.sending).toEqual({ actionId: expect.any(String) })
+      expect(await large.sending).toEqual({ actionId: expect.any(String) })
+      expect(b.calls.map((c) => c.envelope.clientActionId).sort()).toEqual(['click-files-0003', 'click-large-0003'])
+      for (const c of b.calls) {
+        expect(asked).not.toContain(c.replayUntil)
+        expect(b.given).toContain(c.replayUntil)
+      }
+      expect(givenUpFor('alice')).toBeNull()
+      expect(stored()).toEqual([])
+    } finally {
+      keepBytesIn(before)
+      vi.useRealTimers()
+    }
+  })
+
+  test('nor is a click sent as its tab is hidden again after the tab wakes from days frozen, under the deadline asked for as it was judged, once that one has run out', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      // No token held as the tab is first hidden, so nothing goes then
+      held.token = null
+      const b = strict()
+      const one = judged(b.client, 'click-woken-0001')
+      await settle()
+      hidden()
+      expect(sent).toEqual([])
+      vi.setSystemTime(Date.now() + 6.5 * 86400_000)
+      held.token = 'a-token'
+      hidden()
+      expect(sent).toEqual([])
+      expect(kept('click-woken-0001')?.replayUntil).toBeUndefined()
+      // The tab sends it itself, under a fresh deadline
+      one.decide(true)
+      expect(await one.sending).toEqual({ actionId: expect.any(String) })
+      expect(b.given).toHaveLength(2)
+      expect(b.calls.map((c) => [c.envelope.clientActionId, c.replayUntil])).toEqual([['click-woken-0001', b.given[1]]])
+      expect(givenUpFor('alice')).toBeNull()
+      expect(stored()).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('a click already sent as its tab was hidden keeps the deadline it went under after the tab wakes from days frozen, though that one has little time left, and is given none other', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      let answer: (r: Response) => void = () => {}
+      vi.mocked(fetch).mockImplementationOnce((url, init) => {
+        sent.push({ url, init: init as RequestInit })
+        return new Promise<Response>((r) => (answer = r))
+      })
+      const b = strict()
+      const one = judged(b.client, 'click-frozen-001')
+      await settle()
+      const [deadline] = b.given
+      hidden()
+      expect(lastWords().map((w) => w.body.args.replayUntil)).toEqual([deadline])
+      expect(kept('click-frozen-001')?.replayUntil).toBe(deadline)
+      // Frozen until the deadline it went under has half an hour left, and It's answer to that request is lost
+      vi.setSystemTime(deadline! - 30 * 60_000)
+      answer(new Response('{}', { status: 502 }))
+      expect(await one.sending).toEqual({ actionId: expect.any(String) })
+      expect(b.calls.map((c) => [c.envelope.clientActionId, c.replayUntil])).toEqual([['click-frozen-001', deadline]])
+      expect(b.given).toEqual([deadline])
       expect(stored()).toEqual([])
     } finally {
       vi.useRealTimers()

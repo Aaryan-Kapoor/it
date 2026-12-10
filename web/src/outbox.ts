@@ -17,7 +17,7 @@ import { type ActionEnvelope, fileName, fileType, LIMITS, MESSAGE, sizeSaid, TAK
 import type { ConvexReactClient } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import { kept as kept_ } from './kept'
-import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, refusal, timesLetGo, whenLetGo } from './lib'
+import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, refusal, serverNow, timesLetGo, whenLetGo } from './lib'
 import { discardPending, hasPending, holdPending, watchPending } from './pending'
 import { heldToken } from './session'
 import { sha256Of } from './sha256'
@@ -336,11 +336,13 @@ async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: (
   // A legacy entry is never given a fresh deadline. The backend can confirm its old receipt,
   // but cannot safely treat an unknown old identity as a new click.
   if (e.format === 2 && e.replayUntil === undefined) {
-    // Asked for already while its page was judging it and held in this tab since, or asked for now
+    // Asked for already while its page was judging it and held in this tab since, while it has a
+    // while yet to run, or else asked for now: nothing has been sent under that one, so a tab that
+    // was frozen past it, or nearly, is given a fresh one
     const asked = early.get(e)
     if (asked) await asked.asking
     if (e.replayUntil === undefined) {
-      const grant = asked?.until === undefined ? grantFor(convex, key) : { until: asked.until }
+      const grant = asked?.until === undefined || !lastsAWhile(asked.until) ? grantFor(convex, key) : { until: asked.until }
       keepGrant(e, key, ('then' in grant ? await grant : grant).until, mine)
     }
   }
@@ -457,8 +459,15 @@ function grantEarly(convex: ConvexReactClient, e: Entry, key: string, mine: () =
  * site's other last words.
  */
 const AS_IT_CLOSES_BYTES = 48 * 1024
-/** How long a deadline this tab was given before must have yet to run for a click to be sent under it as the tab closes. */
+/**
+ * How long a deadline held in this tab's memory, and not yet sent under, must have yet to run for
+ * a click to be first sent under it, by the backend's clock as this tab knows it. One with less is
+ * passed over, since a tab may have been frozen for days since it was given, and It refuses a click
+ * whose deadline has run out by the time it arrives. A deadline a click has already been sent under
+ * is kept whatever it has left.
+ */
 const GRANT_LEFT_MS = 3600_000
+const lastsAWhile = (until: number): boolean => until > serverNow() + GRANT_LEFT_MS
 /**
  * The clicks this tab has kept and is still judging whether the person was at the page for (see
  * `submit`), by their names, each with the envelope it is to be sent with, whether it is still
@@ -485,8 +494,8 @@ type Accepted = { actionId: string }
  * kept until an answer is heard, by this tab or by the next to open the site, which sends it again
  * and hears that It has it.
  *
- * A click that has no deadline yet, carries files, waits its turn behind clicks It said came too
- * fast, or was made under another pairing than the one this tab has now is left as it was, with no
+ * A click that has no deadline yet with a while to run (`GRANT_LEFT_MS`), carries files, waits its
+ * turn behind clicks It said came too fast, or was made under another pairing than the one this tab has now is left as it was, with no
  * deadline kept with it, and goes as it would have gone before; so is one for which there is no
  * room left in the request.
  */
@@ -498,11 +507,10 @@ function sendAsItCloses(): void {
   for (const [key, one] of [...judging].sort(([, a], [, b]) => a.entry.at - b.entry.at)) {
     const e = one.entry
     if (!one.ours() || e.format !== 2 || e.session !== session || e.files?.length || lanes.has(laneOf(e.user, e.artifactId))) continue
-    // The deadline it was sent under before, or else the one asked for as it was judged, or else,
-    // where that has not come back yet, the latest this tab has under this session, while that
-    // has a while yet to run
+    // The deadline it was sent under before, or else the one asked for as it was judged, or else
+    // the latest this tab has under this session, each of these two only while it has a while yet to run
     const until =
-      e.replayUntil ?? early.get(e)?.until ?? (lastGrant?.session === session && lastGrant.until > Date.now() + GRANT_LEFT_MS ? lastGrant.until : undefined)
+      e.replayUntil ?? [early.get(e)?.until, lastGrant?.session === session ? lastGrant.until : undefined].find((u) => u !== undefined && lastsAWhile(u))
     if (until === undefined) continue
     const body = JSON.stringify({
       path: 'actions:submit',
