@@ -29,6 +29,18 @@ vi.mock('convex/react', () => ({
   useAction: (fn: unknown) => (args: unknown) => client.action(fn, args),
   useQuery: (fn: unknown) => watched[getFunctionName(fn as never)],
 }))
+/** Whether the stand-in browser can be sent notifications, and what turning them on and off was asked for. */
+let pushes: 'ready' | 'unsupported' = 'unsupported'
+const pushAsked: string[] = []
+vi.mock('./push', async (original) => ({
+  ...(await original<typeof import('./push')>()),
+  pushSupport: () => pushes,
+  turnOnPush: async () => {
+    pushAsked.push('on')
+    return 'on'
+  },
+  turnOffPush: async () => void pushAsked.push('off'),
+}))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 /** The stand-in browser itself, for giving the site another address to have been reached by. */
@@ -51,6 +63,8 @@ const type = (input: HTMLInputElement, value: string) =>
 
 beforeEach(() => {
   calls.length = 0
+  pushes = 'unsupported'
+  pushAsked.length = 0
   for (const name of Object.keys(answers)) delete answers[name]
   answers['sessions:inviteScreen'] = () => ({ code: CODE, expiresAt: Date.now() + 600_000 })
   watched = { 'displays:list': DISPLAYS, 'sessions:list': [], 'sessions:leftBehind': [] }
@@ -460,5 +474,115 @@ describe('downloading the records', () => {
     await press('Download my data')
     await act(async () => root.render(null))
     expect(signal!.aborted).toBe(true)
+  })
+})
+
+describe('the owner’s Settings, under the bar', () => {
+  const NOW = Date.now()
+  const studio = {
+    id: 'm1',
+    name: 'studio',
+    lastSeenAt: NOW,
+    connectorVersion: '0.2.0',
+    runsIt: true,
+    harnesses: [
+      { id: 'claude-code', version: '2.1.4', addon: 'connected' },
+      { id: 'codex', version: '0.167.0', addon: 'connected' },
+    ],
+    wanted: ['claude-code', 'codex'],
+    starts: ['claude-code', 'codex'],
+    folders: [{ path: '~/code/it', name: 'it', at: NOW }],
+    startModels: { 'claude-code': { models: [{ id: 'opus', label: 'Claude Opus 5.5' }], efforts: ['low', 'high'] } },
+  }
+  const mine = { id: 'display-1', name: 'Desk', named: true, lastSeenAt: NOW, push: false }
+  const settings = async (display = mine) => {
+    const { Settings } = await import('./settings')
+    watched['machines:list'] = [studio]
+    await show(createElement(Settings, { user: 'user-1', owner: true, display, onSignOut: () => {}, tabbed: true }))
+  }
+  const control = (name: string) => host.querySelector(`.starts [data-menu="${name}"]`) as HTMLButtonElement
+  const rows = () => [...document.querySelectorAll<HTMLElement>('.pop [data-row]')]
+  const switchOf = (name: string) =>
+    [...host.querySelectorAll('label.switch')].find((l) => l.querySelector('.row-name')?.textContent === name)?.querySelector('input') as
+      | HTMLInputElement
+      | undefined
+  const kept = () => JSON.parse(localStorage.getItem('it.start.choices') ?? '{}')
+
+  test('begins with what new pages start with: the composer’s own controls, which change what the composer remembers', async () => {
+    await settings()
+    const starts = host.querySelector('.starts') as HTMLElement
+    expect(host.querySelector('.list-view')!.firstElementChild).toBe(starts)
+    expect(starts.querySelector('.starts-name')!.textContent).toBe('New pages start with')
+    expect([...starts.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Model', 'How it asks', 'Machine', 'Folder'])
+    expect(control('model').textContent).toBe('Claude Code’s default')
+    await act(async () => control('model').click())
+    await act(async () =>
+      rows()
+        .find((r) => r.textContent === 'Opus 5.5')!
+        .click(),
+    )
+    expect(control('model').textContent).toBe('Opus 5.5')
+    // The keys are back on the control that opened the menu
+    expect(document.activeElement).toBe(control('model'))
+    await act(async () => control('asks').click())
+    expect(rows().map((r) => r.textContent)).toEqual(['Asks first', 'Don’t Ask', 'Asks to run', 'Auto', 'Never asks'])
+    await act(async () =>
+      rows()
+        .find((r) => r.textContent === 'Asks first')!
+        .click(),
+    )
+    await act(async () => control('folder').click())
+    await type(document.querySelector('.pop input') as HTMLInputElement, '/srv/site')
+    await act(async () =>
+      rows()
+        .find((r) => r.textContent === '/srv/site')!
+        .click(),
+    )
+    expect(kept()).toEqual({
+      machine: 'm1',
+      app: { m1: 'claude-code' },
+      model: { 'claude-code': 'opus' },
+      mode: { 'claude-code': 'default' },
+      folder: { m1: '/srv/site' },
+    })
+    // It names no screen: that is chosen for one start alone
+    expect(control('show')).toBeNull()
+  })
+
+  test('then three switches, each one line by its name, of which two are kept in this browser', async () => {
+    pushes = 'ready'
+    await settings()
+    expect([...host.querySelectorAll('.starts + .rows .row-name')].map((n) => n.textContent)).toEqual([
+      'Working and Needs you first',
+      'Stay on Pages when something starts',
+      'Notify when a page needs you',
+    ])
+    expect(switchOf('Stay on Pages when something starts')!.checked).toBe(true)
+    await act(async () => switchOf('Stay on Pages when something starts')!.click())
+    expect(localStorage.getItem('it.start.stay')).toBe('off')
+    expect(switchOf('Stay on Pages when something starts')!.checked).toBe(false)
+    await act(async () => switchOf('Working and Needs you first')!.click())
+    expect(localStorage.getItem('it.grid.liveFirst')).toBe('off')
+  })
+
+  test('the third is this browser’s notifications, which its own row no longer repeats', async () => {
+    pushes = 'ready'
+    await settings()
+    expect(switchOf('Notify when a page needs you')!.checked).toBe(false)
+    await act(async () => switchOf('Notify when a page needs you')!.click())
+    expect(pushAsked).toEqual(['on'])
+    expect([...host.querySelectorAll('label.switch')].map((l) => l.textContent)).not.toContain('Notifications')
+    await act(async () => root.unmount())
+    host.remove()
+    await settings({ ...mine, push: true })
+    expect(switchOf('Notify when a page needs you')!.checked).toBe(true)
+    await act(async () => switchOf('Notify when a page needs you')!.click())
+    expect(pushAsked).toEqual(['on', 'off'])
+  })
+
+  test('where the browser cannot be notified, that switch is not offered', async () => {
+    await settings()
+    expect(switchOf('Notify when a page needs you')).toBeUndefined()
+    expect(switchOf('Stay on Pages when something starts')).not.toBeUndefined()
   })
 })
