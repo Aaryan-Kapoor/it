@@ -340,9 +340,12 @@ class Hermes:
         self.tried = 0
         self.allowed = allowed
         self.takes = takes
+        self.refuses = set()  # hooks this Hermes will not take a callback for
         self._manager = types.SimpleNamespace(_cli_ref=terminal, has_tui_message_injector=False, has_gateway_message_injector=host)
 
     def register_hook(self, name, callback):
+        if name in self.refuses:
+            raise ValueError("this Hermes takes no callback for %s" % name)
         self.hooks.setdefault(name, []).append(callback)
 
     def on_unload(self, callback):
@@ -1574,6 +1577,62 @@ class AHermesWithoutTheHook(Case):
         self.connector.offer(A, click("k1"))
         self.assertTrue(until(lambda: self.connector.acks() == [("k1",)]))
         self.assertEqual(hermes.messages, [(TEXT, "user", Gateway.name_of(A))])
+
+
+class AHermesThatRefusesAHook(Case):
+    """Hermes rejects a plugin whose `register` raises, and drops what the plugin had registered
+    by then. Every released Hermes takes a callback for `on_session_open`; one that some day does
+    not leaves the add-on listening from a conversation's first turn, as an earlier Hermes does."""
+
+    NEEDED = ("pre_llm_call", "on_session_reset", "on_session_end", "on_session_finalize", "subagent_start")
+
+    @staticmethod
+    def asking():
+        """The threads of the add-on that are asking the connector now."""
+        return {thread for thread in threading.enumerate() if thread.name == "it-bridge" and thread.is_alive()}
+
+    def test_refused_the_hook_for_an_opened_conversation_it_loads_all_the_same_and_listens_from_the_first_turn(self):
+        before = self.asking()
+        hermes = Gateway()
+        hermes.refuses = {"on_session_open"}
+        self.load(hermes)
+        self.assertEqual(set(hermes.hooks), set(self.NEEDED))
+        self.assertEqual(len(hermes.unloads), 1, "Hermes can still stop it")
+        hermes.open(A)  # which this Hermes tells no plugin
+        self.connector.offer(A, click("k1"))
+        self.a_while()
+        self.assertEqual(self.connector.asked(), [])
+        hermes.turn(A, running=False)
+        self.assertTrue(until(lambda: self.connector.acks() == [("k1",)]))
+        self.assertEqual(hermes.messages, [(TEXT, "user", Gateway.name_of(A))])
+        self.assertEqual(len(self.asking() - before), 1, "one thread does the asking")
+
+    def test_nothing_is_left_running_where_hermes_refuses_a_hook_it_cannot_do_without(self):
+        for needed in self.NEEDED:
+            with self.subTest(refused=needed):
+                before = self.asking()
+                hermes = Gateway()
+                hermes.refuses = {needed}
+                with self.assertRaises(ValueError):
+                    addon.register(hermes)
+                # Hermes has rejected the add-on. One that kept a callback all the same, and calls it, starts nothing either
+                if "pre_llm_call" in hermes.hooks:
+                    hermes.turn(A, running=False)
+                self.assertTrue(until(lambda: not self.asking() - before, 2.0), "no thread of a rejected add-on goes on asking")
+                self.a_while()
+                self.assertFalse(hasattr(self.connector, "runtime"), "and the connector hears nothing of it")
+
+    def test_nothing_is_left_running_where_hermes_refuses_the_clean_up(self):
+        before = self.asking()
+        hermes = Gateway()
+
+        def refuses(callback):
+            raise TypeError("this Hermes takes no clean-up")
+
+        hermes.on_unload = refuses
+        with self.assertRaises(TypeError):
+            addon.register(hermes)
+        self.assertTrue(until(lambda: not self.asking() - before, 2.0))
 
 
 class OverAPort(Case):

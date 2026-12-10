@@ -547,6 +547,10 @@ class _Bridge:
         if len(self._talks) > MOST_TALKS:
             oldest = min(self._talks.values(), key=lambda t: t.seen)
             del self._talks[oldest.key]
+        self._begin()
+
+    def _begin(self):
+        """Starts the one thread that asks the connector, unless it runs already or the add-on was stopped. Called with the lock held."""
         if self._thread is None and not self._stop.is_set():
             # Started inside a context of its own, so that it never carries along the
             # bindings of whichever conversation's hook happened to start it
@@ -651,6 +655,10 @@ class _Bridge:
         return talk.running or time.monotonic() - talk.idle_since < SETTLE_SECONDS
 
     # ---------- asking, handing over, reporting ----------
+
+    def start(self):
+        with self._lock:
+            self._begin()
 
     def stop(self):
         self._stop.set()
@@ -802,18 +810,26 @@ def register(ctx):
     except Exception:
         pass
     bridge = _Bridge(ctx)
-    # Report the loaded host even before a turn. A Hermes whose gateway holds its conversations
-    # says when one is opened, from 0.23.1 on, and so do the TUI and the desktop app of a Hermes
-    # that holds them itself. The plain terminal of such a Hermes says so only of a conversation's
-    # first turn.
-    bridge._thread = threading.Thread(target=contextvars.Context().run, args=(bridge._run,), name="it-bridge", daemon=True)
-    bridge._thread.start()
-    ctx.register_hook("pre_llm_call", bridge.turn_started)
-    ctx.register_hook("on_session_reset", bridge.conversation_opened)
-    if _has_hook("on_session_open"):
-        ctx.register_hook("on_session_open", bridge.client_opened)
-    ctx.register_hook("on_session_end", bridge.turn_ended)
-    ctx.register_hook("on_session_finalize", bridge.conversation_closed)
-    ctx.register_hook("subagent_start", bridge.helper_started)
-    if callable(getattr(ctx, "on_unload", None)):
-        ctx.on_unload(bridge.stop)
+    try:
+        # Hermes is given the way to stop the asking before anything is asked. It rejects a
+        # plugin whose registering fails, and a rejected add-on must leave nothing running.
+        if callable(getattr(ctx, "on_unload", None)):
+            ctx.on_unload(bridge.stop)
+        ctx.register_hook("pre_llm_call", bridge.turn_started)
+        ctx.register_hook("on_session_reset", bridge.conversation_opened)
+        if _has_hook("on_session_open"):
+            try:
+                ctx.register_hook("on_session_open", bridge.client_opened)
+            except Exception:
+                pass  # a Hermes that will not take it: a conversation is asked about from its first turn, as in one without the hook
+        ctx.register_hook("on_session_end", bridge.turn_ended)
+        ctx.register_hook("on_session_finalize", bridge.conversation_closed)
+        ctx.register_hook("subagent_start", bridge.helper_started)
+        # Report the loaded host even before a turn. A Hermes whose gateway holds its
+        # conversations says when one is opened, from 0.23.1 on, and so do the TUI and the desktop
+        # app of a Hermes that holds them itself. The plain terminal of such a Hermes says so only
+        # of a conversation's first turn.
+        bridge.start()
+    except BaseException:
+        bridge.stop()  # a hook that Hermes kept and calls all the same starts nothing either
+        raise
