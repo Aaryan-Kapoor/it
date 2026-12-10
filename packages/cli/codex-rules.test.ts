@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, test } from 'vitest'
+import { codexRulesIn, decided } from './src/codex-rules'
 import { CODEX_ASKED, CODEX_RULE, CODEX_RULES, CODEX_SAVE_RULE } from './src/codex-settings'
 
 const rules = () => CODEX_RULES.split('\n').filter((line) => line && !line.startsWith('#'))
@@ -80,6 +81,82 @@ const DECIDED: [string, 'allow' | 'prompt' | undefined][] = [
   ['itx status', undefined],
 ]
 
+test.each(DECIDED)('It reads the file as Codex does: %s', (command, decision) => {
+  expect(decided(codexRulesIn(CODEX_RULES)!, command.split(' '))).toBe(decision)
+})
+
+// Each way of writing the rule that lets every `it` command out that Codex 0.174 accepts. It
+// must be read as that rule, or a person who has it is told that it is missing.
+const WRITTEN: [string, string][] = [
+  ['over several lines, with a trailing comma', 'prefix_rule(\n    pattern=["it"],\n    decision="allow",\n)\n'],
+  ['with its arguments the other way round', 'prefix_rule(decision="allow", pattern=["it"])\n'],
+  ['in single quotes', "prefix_rule(pattern=['it'], decision='allow')\n"],
+  ['with trailing commas in the list and the call', 'prefix_rule(pattern=["it",], decision="allow",)\n'],
+  [
+    'with a remark on the line before and after it, and one after it on its line',
+    '# Mine.\nprefix_rule(pattern=["it"], decision="allow")  # lets it out\n# The end.\n',
+  ],
+  ['with an indented remark and a line of spaces', '  # Mine.\n    \nprefix_rule(pattern=["it"], decision="allow")\n'],
+  ['with no decision, which Codex takes for allow', 'prefix_rule(pattern=["it"])\n'],
+  ['with its arguments in order and unnamed', 'prefix_rule(["it"], "allow")\n'],
+  ['among alternatives for the first word', 'prefix_rule(pattern=[["git", "it"]], decision="allow")\n'],
+  [
+    'with a justification and examples',
+    'prefix_rule(pattern=["it"], decision="allow", justification="It.", match=[["it", "status"], "it show x"], not_match=["git status"])\n',
+  ],
+  ['with Windows line endings', '# Mine.\r\nprefix_rule(pattern=["it"], decision="allow")\r\n'],
+  ['after another call on its line, set apart by a semicolon', 'prefix_rule(pattern=["git"]); prefix_rule(pattern=["it"])\n'],
+  ['with an escape in the word', 'prefix_rule(pattern=["\\x69t"], decision="allow")\n'],
+  ['with a line carried on by a backslash', 'prefix_rule(pattern=["it"], \\\n    decision="allow")\n'],
+  ['with no new line at the end', 'prefix_rule(pattern=["it"], decision="allow")'],
+  ['beside the rules It writes', CODEX_RULES],
+]
+test.each(WRITTEN)('the rule is read where it is written %s', (_, text) => {
+  expect(decided(codexRulesIn(text)!, ['it'])).toBe('allow')
+  expect(decided(codexRulesIn(text)!, ['it', 'status'])).toBe('allow')
+})
+
+// Files Codex accepts that do not let every `it` command out, with what Codex decides of `it` alone
+const NOT: [string, string, 'prompt' | 'forbidden' | undefined][] = [
+  ['a rule for one `it` command only', 'prefix_rule(pattern=["it", "status"], decision="allow")\n', undefined],
+  ['a rule for another command', 'prefix_rule(pattern=["itx"], decision="allow")\nprefix_rule(pattern=["git"])\n', undefined],
+  ['the rule as a remark', '# prefix_rule(pattern=["it"], decision="allow")\n', undefined],
+  ['a rule that asks first', 'prefix_rule(pattern=["it"], decision="prompt")\n', 'prompt'],
+  [
+    'the rule, and another that forbids, which Codex takes as the stricter',
+    `${CODEX_RULE}\nprefix_rule(\n  pattern=["it"],\n  decision="forbidden",\n)\n`,
+    'forbidden',
+  ],
+  ['nothing at all', '', undefined],
+]
+test.each(NOT)('no rule lets `it` out where the file has %s', (_, text, decision) => {
+  expect(codexRulesIn(text)).toBeDefined()
+  expect(decided(codexRulesIn(text)!, ['it'])).toBe(decision)
+})
+
+// Files this reader does not follow, which Codex either refuses (true) or reads by means the reader
+// does not have (false). Of none of them can It say whether the rule is there.
+const UNFOLLOWED: [string, string, boolean][] = [
+  ['an allow line that lacks its closing bracket, before the rule', `prefix_rule(pattern=["it"], decision="allow"\n${CODEX_RULES}`, true],
+  ['an allow line that lacks its closing bracket, at the end', `${CODEX_RULES}prefix_rule(pattern=["it"], decision="allow"\n`, true],
+  ['an indented call', '  prefix_rule(pattern=["it"], decision="allow")\n', true],
+  ['a tab', 'prefix_rule(pattern=["it"],\tdecision="allow")\n', true],
+  ['a decision Codex does not have', 'prefix_rule(pattern=["it"], decision="deny")\n', true],
+  ['an argument Codex does not have', 'prefix_rule(pattern=["it"], decision="allow", foo="x")\n', true],
+  ['an argument given twice', 'prefix_rule(pattern=["it"], pattern=["it"])\n', true],
+  ['an empty justification', 'prefix_rule(pattern=["it"], decision="allow", justification="")\n', true],
+  ['an example that the rule does not match', 'prefix_rule(pattern=["it"], decision="allow", match=["git status"])\n', true],
+  ['an empty pattern', 'prefix_rule(pattern=[], decision="allow")\n', true],
+  ['two calls on a line with nothing between them', 'prefix_rule(pattern=["git"]) prefix_rule(pattern=["it"])\n', true],
+  ['a mark at the start of the file that Codex does not read', '\uFEFFprefix_rule(pattern=["it"], decision="allow")\n', true],
+  ['a value kept under a name', 'P = ["it"]\nprefix_rule(pattern=P, decision="allow")\n', false],
+  ['words joined together', 'prefix_rule(pattern=["i" + "t"], decision="allow")\n', false],
+  ['a call of another kind', 'host_executable(name="it", paths=["/usr/bin/it"])\n', false],
+]
+test.each(UNFOLLOWED)('It cannot tell where the file has %s', (_, text) => {
+  expect(codexRulesIn(text)).toBeUndefined()
+})
+
 const found = spawnSync('codex', ['--version'], { encoding: 'utf8', shell: process.platform === 'win32' })
 const codex = found.status === 0 && /codex/i.test(found.stdout)
 
@@ -99,6 +176,29 @@ describe.skipIf(!codex)('what Codex makes of the file', () => {
   }
   test.each(DECIDED)('%s', (command, decision) => {
     expect(decide(command)).toBe(decision)
+  })
+  // The files above, given to Codex itself, so that what the reader is held to is what Codex does
+  const given = (text: string, command: string[]) => {
+    const other = path.join(dir, 'other.rules')
+    writeFileSync(other, text)
+    return spawnSync('codex', ['execpolicy', 'check', '--rules', other, ...command], {
+      encoding: 'utf8',
+      shell: process.platform === 'win32',
+      env: { ...process.env, HOME: dir, USERPROFILE: dir, CODEX_HOME: dir },
+    })
+  }
+  test.each(WRITTEN)('Codex reads the rule where it is written %s', (_, text) => {
+    const r = given(text, ['it', 'status'])
+    expect(r.status, r.stderr).toBe(0)
+    expect((JSON.parse(r.stdout) as { decision?: string }).decision).toBe('allow')
+  })
+  test.each(NOT)('Codex lets no `it` command out by a rule where the file has %s', (_, text, decision) => {
+    const r = given(text, ['it'])
+    expect(r.status, r.stderr).toBe(0)
+    expect((JSON.parse(r.stdout) as { decision?: string }).decision).toBe(decision)
+  })
+  test.each(UNFOLLOWED)('Codex refuses, or reads by means It does not follow, a file that has %s', (_, text, refused) => {
+    expect(given(text, ['it', 'status']).status !== 0).toBe(refused)
   })
 })
 
