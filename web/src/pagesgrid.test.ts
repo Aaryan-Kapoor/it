@@ -648,6 +648,23 @@ describe('the archived pages', () => {
     await click(filter('All'))
     expect(names()).toHaveLength(6)
   })
+
+  test('are still led to where nothing else is left: with every page archived, the way to them is under what is said to someone with no pages', async () => {
+    const OLD = ws('woldaaaaaaaaaaaaaaaa', 'A scoreboard for the quiz', { archivedAt: NOW - 3 * 24 * 60 * MIN })
+    data['workspaces:list'] = []
+    data['artifacts:list'] = []
+    data['workspaces:archived'] = { count: 1, workspaces: [OLD], next: null }
+    await draw()
+    expect(host.querySelector('.gr-head')).toBeNull()
+    const archived = host.querySelector('.gr-archived') as HTMLButtonElement
+    expect(archived.textContent).toBe('Archived')
+    await click(archived)
+    expect(names()).toEqual(['A scoreboard for the quiz'])
+    // And back, to what someone with no pages is shown, with the way to them still there
+    await click(host.querySelector('.gr-archived') as HTMLButtonElement)
+    expect(cards()).toHaveLength(0)
+    expect(host.querySelector('.gr-archived')).not.toBeNull()
+  })
 })
 
 describe('what starts an agent', () => {

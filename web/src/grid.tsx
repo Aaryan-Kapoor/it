@@ -334,19 +334,20 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
                 ))}
               </ul>
             )}
-            {(archivedCount > 0 || showing === 'archived') && !typed && (
-              <p className="gr-foot">
-                <button
-                  type="button"
-                  className="gr-archived"
-                  aria-pressed={showing === 'archived'}
-                  onClick={() => setShowing(showing === 'archived' ? 'all' : 'archived')}
-                >
-                  Archived
-                </button>
-              </p>
-            )}
           </>
+        )}
+        {/* The way to what was archived, which is there with nothing else left to show too */}
+        {(archivedCount > 0 || showing === 'archived') && !typed && (
+          <p className="gr-foot">
+            <button
+              type="button"
+              className="gr-archived"
+              aria-pressed={showing === 'archived'}
+              onClick={() => setShowing(showing === 'archived' ? 'all' : 'archived')}
+            >
+              Archived
+            </button>
+          </p>
         )}
       </div>
       {/* The pill floats over the grid's foot. What it says to someone who has started nothing is the grid's own to say */}
