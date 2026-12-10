@@ -41,7 +41,11 @@ A client that follows resources can subscribe to `it://page/<id>/actions` instea
 
 ## Connecting an agent
 
-Any app that starts an MCP server from a command can use It. Its configuration names the command and its words:
+Any app that starts an MCP server from a command can use It. It is given the command `it` and the words `mcp --session <name>`, with a name of its own for each app.
+
+Where the app does not find `it` on its PATH, give the whole path, `~/.it/bin/it` written out in full (on Windows, `%USERPROFILE%\.it\bin\it.exe`). An app started from the desktop rather than from a terminal often has a shorter PATH than your shell has, so the whole path is the safer one there.
+
+Most apps read a JSON file with the servers under `mcpServers`:
 
 ```json
 {
@@ -51,12 +55,76 @@ Any app that starts an MCP server from a command can use It. Its configuration n
 }
 ```
 
-Where the app does not find `it` on its PATH, give the whole path, `~/.it/bin/it` written out in full (on Windows, `%USERPROFILE%\.it\bin\it.exe`).
+| Agent app | Where that goes |
+|---|---|
+| Claude's desktop app, in a chat | Settings, Developer, "Edit Config", which opens `claude_desktop_config.json`. Quit the app and start it again |
+| Cursor | `~/.cursor/mcp.json`, or `.cursor/mcp.json` in one project |
+| Windsurf | `~/.codeium/windsurf/mcp_config.json` |
+| Cline | `cline_mcp_settings.json`, which its MCP Servers panel opens |
+| Gemini CLI | `~/.gemini/settings.json` |
+| GitHub Copilot's command line | `~/.copilot/mcp-config.json`, or `copilot mcp add it -- it mcp --session copilot` |
 
-`it mcp` has been run with the protocol's own TypeScript client, against the 2025-06-18 revision. It has not yet been run inside any agent app, so no app is listed here as proven.
+The others take the same command in a form of their own.
 
-An agent app with an add-on (Claude Code, Codex, OpenCode, Pi, Hermes) is better served by the add-on, which brings what you do on a page into the conversation by itself. [Agents](agents.md) says how to connect one.
+VS Code, for Copilot's chat, reads `.vscode/mcp.json` in a workspace, with the servers under `servers`:
+
+```json
+{
+  "servers": {
+    "it": { "type": "stdio", "command": "it", "args": ["mcp", "--session", "vscode"] }
+  }
+}
+```
+
+Zed reads `context_servers` in its settings file:
+
+```json
+{
+  "context_servers": {
+    "it": { "command": "it", "args": ["mcp", "--session", "zed"], "env": {} }
+  }
+}
+```
+
+Goose reads `extensions` in `~/.config/goose/config.yaml`:
+
+```yaml
+extensions:
+  it:
+    name: it
+    type: stdio
+    cmd: it
+    args: [mcp, --session, goose]
+    enabled: true
+```
+
+Three apps that It has an add-on for can be given the server too, each with a command of its own:
+
+```sh
+claude mcp add --scope user it -- it mcp --session claude-code
+codex mcp add it -- it mcp --session codex
+```
+
+OpenCode reads `mcp` in `opencode.json`, with the command and its words as one list:
+
+```json
+{
+  "mcp": {
+    "it": { "type": "local", "command": ["it", "mcp", "--session", "opencode"], "enabled": true }
+  }
+}
+```
+
+An app with an add-on (Claude Code, Codex, OpenCode, Pi, Hermes) is better served by the add-on alone, which brings what you do on a page into the conversation by itself. [Agents](agents.md) says how to connect one. The server's conversation is not the add-on's: a page made through the tools belongs to the name given with `--session`, and what you do on it waits for `it_wait`.
+
+### What has been tried
+
+`it mcp` has been run with the protocol's own TypeScript client, against the 2025-06-18 revision: it published a page, heard a click on it, answered on the page and marked the click as handled. Claude Code 2.1.341 started it from the command above and listed it as connected. Codex 0.174.0 took the command above into its configuration. No agent in any app has yet called one of its tools, and every other app here is given as its own documentation describes it, not as something tried. The server speaks the protocol's 2025-06-18, 2025-03-26 and 2024-11-05 revisions, and answers a client that asks for a newer one with 2025-06-18.
 
 ## Agents that run on someone else's computers
 
-ChatGPT's and Grok's connectors reach an MCP server only at a public HTTPS address, from their own computers. `it mcp` serves no such address: It answers this machine alone until you turn the network on, and nothing of It is on the internet. Those agents cannot use It through `it mcp` as it is.
+ChatGPT and Grok run on their makers' computers, and neither can start a command on yours.
+
+Grok's connectors reach an MCP server only at a public HTTPS address. `it mcp` serves no such address: It answers this machine alone until you turn the network on, and nothing of It is on the internet. Grok cannot use It through `it mcp` as it is.
+
+ChatGPT reaches an MCP server at a public HTTPS address, or through OpenAI's Secure MCP Tunnel, whose client runs on your machine and starts a command there. `it mcp` has not been run behind that tunnel. Behind it, each page an agent publishes and each thing you do on a page that the agent reads would pass through OpenAI's service on its way to ChatGPT. ChatGPT is told of an event by a call to an address of its own rather than by `notifications/resources/updated`, and `it mcp` makes no such call, so behind the tunnel an agent would hear what you do only by asking.
