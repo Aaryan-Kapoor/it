@@ -3517,7 +3517,7 @@ form.row-main {
   min-width: 0;
   max-width: 100%;
 }
-.row-actions .switch > span {
+.row-actions .switch {
   white-space: nowrap;
 }
 .row-value {
