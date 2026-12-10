@@ -1425,7 +1425,7 @@ main:has(.modal-overlay) {
 .lock-mark:hover {
   background: var(--interactive);
 }
-/* The page a display is locked to, chosen on the Displays page */
+/* The page a display is locked to, chosen on the Screens tab */
 .lock-pick select {
   max-width: 12rem;
   font: inherit;

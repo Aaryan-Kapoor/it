@@ -321,7 +321,7 @@ export const LIMITS = {
   displayName: 60,
   machineName: 80,
   versionsKept: 10,
-  /** What a person types on It's home to start an agent, in characters. What a start carries is still held to `actionPayloadBytes`, so a prompt of many characters that each take several bytes is refused sooner. */
+  /** What a person types in the composer to start an agent, in characters. What a start carries is still held to `actionPayloadBytes`, so a prompt of many characters that each take several bytes is refused sooner. */
   startPrompt: 16000,
   /** A workspace's name, in characters. */
   workspaceTitle: 200,

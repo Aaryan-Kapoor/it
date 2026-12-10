@@ -295,7 +295,7 @@ export function folderChoices(m: MachineRow | null, typed: string): { path: stri
     .filter((f) => !q || f.path.toLowerCase().includes(q) || f.name.toLowerCase().includes(q))
 }
 
-/** Whether what is typed in the folder picker is a path of its own, to be offered as the folder to use. */
+/** Whether what is typed in the folder's menu is a path of its own, to be offered as the folder to use. */
 export const looksLikePath = (typed: string): boolean => /^(~|\/|[A-Za-z]:[\\/]|\\\\)/.test(typed.trim())
 
 // ---------- the model and the effort ----------
@@ -328,7 +328,7 @@ const EFFORTS: Record<string, string> = { none: 'None', minimal: 'Minimal', low:
 /** An effort as a person reads it: the app's own word, written out. */
 export const effortLabel = (id: string): string => EFFORTS[id] ?? id.charAt(0).toUpperCase() + id.slice(1)
 
-/** A model's name made short for the chip, where the app's own name already stands beside it: "Opus 5.5" for "Claude Opus 5.5". */
+/** A model's name made short for the composer's control, where the app's mark already stands beside it: "Opus 5.5" for "Claude Opus 5.5". */
 export const modelShort = (label: string): string => label.replace(/^Claude /, '')
 
 // ---------- what this browser remembers ----------

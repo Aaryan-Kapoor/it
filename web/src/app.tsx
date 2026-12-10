@@ -883,7 +883,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       window.removeEventListener('pagehide', seen)
     }
   }, [framing, openWorkspace, openSlug, openFaceOf])
-  // The grid of pages answers at the address it always had, and is shown at the one it has now
+  // The grid of pages answers at `/pages` too, and is shown at `/`
   useEffect(() => {
     if (framing && path === '/pages') navigate('/', true)
   }, [framing, path])

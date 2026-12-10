@@ -21,7 +21,7 @@ export const FRAMED = ['/', '/pages', '/machines', '/displays', '/settings'] as 
 export type Framed = (typeof FRAMED)[number]
 export const isFramed = (path: string): path is Framed => (FRAMED as readonly string[]).includes(path)
 
-/** The tabs, in their order, each by its name. The screens are at the address the displays always had. */
+/** The tabs, in their order, each by its name. The screens are at `/displays`. */
 export const TABS: readonly { to: Framed; name: string }[] = [
   { to: '/', name: 'Pages' },
   { to: '/machines', name: 'Machines' },

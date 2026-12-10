@@ -1356,7 +1356,7 @@ try {
 
   // ------------------------------------------------------------------
   section('Showing')
-  // The pages are the owner's front screen, and the address they had before still leads to them
+  // The pages are the owner's front screen, and `/pages` leads to them as `/` does
   await page.goto(`${APP}/pages`)
   check('the site lists the page', await until(() => page.locator(`a.cover[href="/p/${slug}"]`).isVisible()))
   // Everything the first tab is answered from where pages are shown is noted, with the policy each answer carried
