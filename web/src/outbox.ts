@@ -13,11 +13,11 @@
 // whole: only then is the click itself sent, naming them. Each of those steps may be done
 // again, after a dropped connection, a closed tab or from another tab, and carries on from
 // where it stopped, so the click is still sent once.
-import { type ActionEnvelope, fileName, fileType, LIMITS, MESSAGE, sizeSaid, TAKES, UPLOAD } from '@it/protocol'
+import { type ActionEnvelope, type ClockReading, fileName, fileType, LIMITS, MESSAGE, sizeSaid, TAKES, UPLOAD } from '@it/protocol'
 import type { ConvexReactClient } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import { kept as kept_ } from './kept'
-import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, refusal, serverNow, timesLetGo, whenLetGo } from './lib'
+import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo } from './lib'
 import { discardPending, hasPending, holdPending, watchPending } from './pending'
 import { heldToken } from './session'
 import { sha256Of } from './sha256'
@@ -336,14 +336,14 @@ async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: (
   // A legacy entry is never given a fresh deadline. The backend can confirm its old receipt,
   // but cannot safely treat an unknown old identity as a new click.
   if (e.format === 2 && e.replayUntil === undefined) {
-    // Asked for already while its page was judging it and held in this tab since, while it has a
-    // while yet to run, or else asked for now: nothing has been sent under that one, so a tab that
-    // was frozen past it, or nearly, is given a fresh one
+    // Asked for already while its page was judging it and held in this tab since, where it was
+    // certainly asked for a short while ago (`askedLately`), or else asked for now: nothing has
+    // been sent under that one, so a tab that may have been frozen past it is given a fresh one
     const asked = early.get(e)
     if (asked) await asked.asking
     if (e.replayUntil === undefined) {
-      const grant = asked?.until === undefined || !lastsAWhile(asked.until) ? grantFor(convex, key) : { until: asked.until }
-      keepGrant(e, key, ('then' in grant ? await grant : grant).until, mine)
+      const grant = asked && askedLately(asked) ? { until: asked.until! } : grantFor(convex, key)
+      keepGrant(e, key, 'pending' in grant ? { until: (await grant.pending).until, asked: grant.asked } : grant, mine)
     }
   }
   if (!mine()) throw new Error('This browser’s pairing has ended.')
@@ -387,14 +387,23 @@ const replayOf = (e: Entry): { expectedSession?: string; replayUntil?: number } 
 })
 
 /**
- * The grant of a deadline until which a click may be sent again: the one this tab keeps in memory
- * for a click this browser would not store, or a new one asked of the backend.
+ * A deadline until which a click may be sent again, and, where this tab asked the backend for it,
+ * both of the tab's clocks as it asked: the backend gave it after that, so it has had no longer
+ * to run since then than those clocks say has passed.
  */
-function grantFor(convex: ConvexReactClient, key: string): { until: number } | Promise<{ until: number }> {
+type Grant = { until: number; asked?: ClockReading }
+/**
+ * The grant of a deadline until which a click may be sent again: the one this tab keeps in memory
+ * for a click this browser would not store, or a new one being asked of the backend, with both of
+ * the tab's clocks as it was asked.
+ */
+function grantFor(convex: ConvexReactClient, key: string): Grant | { pending: Promise<{ until: number }>; asked: ClockReading } {
   const saved = memoryGrants.get(key)
   if (!saved && localStorage.getItem(key) === null && memoryGrants.size >= MAX)
     throw new Error('Too many requests could not be saved. Keep this tab open and retry them before sending more.')
-  return saved?.session === session ? saved : convex.mutation(api.actions.replayGrant, {})
+  if (saved?.session === session) return { until: saved.until }
+  const asked = readClocks()
+  return { pending: convex.mutation(api.actions.replayGrant, {}), asked }
 }
 /**
  * Keeps a click's deadline with it immediately before the click is first sent under it, and never
@@ -405,9 +414,10 @@ function grantFor(convex: ConvexReactClient, key: string): { until: number } | P
  * that could not be saved at all keeps its grant only in this tab. A click given its deadline
  * meanwhile keeps that one, since it may already have been sent under it.
  */
-function keepGrant(e: Entry, key: string, until: number, mine: () => boolean): void {
+function keepGrant(e: Entry, key: string, grant: Grant, mine: () => boolean): void {
   if (!mine()) throw new Error('This browser’s pairing has ended.')
-  noteGrant(e, until)
+  noteGrant(e, grant)
+  const { until } = grant
   if (e.replayUntil !== undefined) return
   if (localStorage.getItem(key) === null) {
     if (!memoryGrants.has(key) && memoryGrants.size >= MAX)
@@ -423,32 +433,34 @@ function keepGrant(e: Entry, key: string, until: number, mine: () => boolean): v
   e.replayUntil = until
 }
 /**
- * The latest deadline this tab was given under the session it has now. A click that has none yet
- * as the tab closes may be sent under it: it was fixed when it was given, and is never later than
- * one the backend would give now, so It still keeps whatever it accepts under it for as long as the
+ * The deadline this tab last asked for and was given under the session it has now. A click that
+ * has none yet as the tab closes may be sent under it, where it was certainly asked for a short
+ * while ago (`askedLately`): it was fixed when it was given, and is never later than one the
+ * backend would give now, so It still keeps whatever it accepts under it for as long as the
  * deadline lasts.
  */
-let lastGrant: { session: string | null; until: number } | null = null
-/** Notes a deadline this tab was given for a click made under the session it has now, as the latest where it is. */
-function noteGrant(e: Entry, until: number): void {
-  if (session === e.session && (lastGrant?.session !== session || lastGrant.until < until)) lastGrant = { session, until }
+let lastGrant: { session: string | null; until: number; asked: ClockReading } | null = null
+/** Notes a deadline this tab asked for and was given for a click made under the session it has now, as the last where it is. */
+function noteGrant(e: Entry, { until, asked }: Grant): void {
+  if (asked && session === e.session && (lastGrant?.session !== session || lastGrant.asked.mono <= asked.mono)) lastGrant = { session, until, asked }
 }
 /**
  * The deadline asked for while a click's page judges it: the asking, which the sending after waits
  * for so as to ask no other, and the deadline once it has come back. It is held in this tab alone,
  * and goes with the click only as the click is first sent under it (`keepGrant`).
  */
-const early = new WeakMap<Entry, { asking: Promise<void>; until?: number }>()
+const early = new WeakMap<Entry, { asking: Promise<void>; until?: number; asked?: ClockReading }>()
 /** Asks for a click's deadline while its page judges it, so that it has one to be sent under if the tab closes before the judging is done. */
 function grantEarly(convex: ConvexReactClient, e: Entry, key: string, mine: () => boolean): void {
   if (e.format !== 2 || e.replayUntil !== undefined || early.has(e)) return
-  const asked: { asking: Promise<void>; until?: number } = { asking: Promise.resolve() }
+  const asked: { asking: Promise<void>; until?: number; asked?: ClockReading } = { asking: Promise.resolve() }
   asked.asking = (async () => {
-    const grant = grantFor(convex, key)
-    const { until } = 'then' in grant ? await grant : grant
+    const asking = grantFor(convex, key)
+    const grant = 'pending' in asking ? { until: (await asking.pending).until, asked: asking.asked } : asking
     if (!mine()) return
-    noteGrant(e, until)
-    asked.until = until
+    noteGrant(e, grant)
+    asked.until = grant.until
+    asked.asked = grant.asked
   })().catch(() => {})
   early.set(e, asked)
 }
@@ -460,14 +472,27 @@ function grantEarly(convex: ConvexReactClient, e: Entry, key: string, mine: () =
  */
 const AS_IT_CLOSES_BYTES = 48 * 1024
 /**
- * How long a deadline held in this tab's memory, and not yet sent under, must have yet to run for
- * a click to be first sent under it, by the backend's clock as this tab knows it. One with less is
- * passed over, since a tab may have been frozen for days since it was given, and It refuses a click
- * whose deadline has run out by the time it arrives. A deadline a click has already been sent under
- * is kept whatever it has left.
+ * How recently a deadline held in this tab's memory, and not yet sent under, must have been asked
+ * for, by both of the tab's clocks, for a click to be first sent under it; and how far those two may
+ * disagree on how long ago that was. It refuses a click whose deadline has run out by the time it
+ * arrives, and a deadline it gives has six days at least to run, but a browser may freeze a hidden
+ * tab for days, and the tab's idea of the backend's clock cannot be counted on after that: a
+ * heartbeat answered before the freeze may be taken in after it, and the browser's own clock may
+ * have been set back or on. So a held deadline is trusted only where the clock that only goes
+ * forward and the browser's own both say that little time has passed since it was asked for, as it
+ * was asked for before It gave it, and neither has gone back; in any doubt the tab asks for a fresh
+ * one as it sends the click itself, and leaves the click kept as the tab closes. A deadline a click
+ * has already been sent under is kept whatever it has left.
  */
-const GRANT_LEFT_MS = 3600_000
-const lastsAWhile = (until: number): boolean => until > serverNow() + GRANT_LEFT_MS
+const GRANT_FRESH_MS = 3600_000
+const CLOCKS_AGREE_MS = 60_000
+const askedLately = ({ until, asked }: { until?: number; asked?: ClockReading }): boolean => {
+  if (until === undefined || !asked) return false
+  const now = readClocks()
+  const mono = now.mono - asked.mono
+  const wall = now.wall - asked.wall
+  return mono >= 0 && wall >= 0 && mono <= GRANT_FRESH_MS && wall <= GRANT_FRESH_MS && Math.abs(wall - mono) <= CLOCKS_AGREE_MS
+}
 /**
  * The clicks this tab has kept and is still judging whether the person was at the page for (see
  * `submit`), by their names, each with the envelope it is to be sent with, whether it is still
@@ -494,10 +519,10 @@ type Accepted = { actionId: string }
  * kept until an answer is heard, by this tab or by the next to open the site, which sends it again
  * and hears that It has it.
  *
- * A click that has no deadline yet with a while to run (`GRANT_LEFT_MS`), carries files, waits its
- * turn behind clicks It said came too fast, or was made under another pairing than the one this tab has now is left as it was, with no
- * deadline kept with it, and goes as it would have gone before; so is one for which there is no
- * room left in the request.
+ * A click that has no deadline yet that was certainly asked for a short while ago (`askedLately`),
+ * carries files, waits its turn behind clicks It said came too fast, or was made under another
+ * pairing than the one this tab has now is left as it was, with no deadline kept with it, and goes
+ * as it would have gone before; so is one for which there is no room left in the request.
  */
 function sendAsItCloses(): void {
   if (!judging.size) return
@@ -508,9 +533,8 @@ function sendAsItCloses(): void {
     const e = one.entry
     if (!one.ours() || e.format !== 2 || e.session !== session || e.files?.length || lanes.has(laneOf(e.user, e.artifactId))) continue
     // The deadline it was sent under before, or else the one asked for as it was judged, or else
-    // the latest this tab has under this session, each of these two only while it has a while yet to run
-    const until =
-      e.replayUntil ?? [early.get(e)?.until, lastGrant?.session === session ? lastGrant.until : undefined].find((u) => u !== undefined && lastsAWhile(u))
+    // the last this tab asked for under this session, each of these two only where it was certainly asked for a short while ago
+    const until = e.replayUntil ?? [early.get(e), lastGrant?.session === session ? lastGrant : undefined].find((g) => g && askedLately(g))?.until
     if (until === undefined) continue
     const body = JSON.stringify({
       path: 'actions:submit',
@@ -527,7 +551,7 @@ function sendAsItCloses(): void {
     if (bytes > room) continue
     // Kept with it now that it goes, and only then: one left behind keeps none, and is given a fresh one when it is sent
     try {
-      keepGrant(e, key, until, one.ours)
+      keepGrant(e, key, { until }, one.ours)
     } catch {
       continue
     }

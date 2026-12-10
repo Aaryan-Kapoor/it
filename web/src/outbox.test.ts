@@ -3,7 +3,7 @@ import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { type ByteStore, kept as bytesKept, inMemory, keepBytesIn } from './kept'
-import { api, forgetAll, keepFor, letGoElsewhere } from './lib'
+import { api, forgetAll, keepFor, learnClock, letGoElsewhere, readClocks } from './lib'
 import {
   drain,
   dropOld,
@@ -2062,5 +2062,186 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  describe('a deadline held in the tab and not yet sent under is used only where every clock the tab has says it was asked for a short while ago', () => {
+    const DAY = 86400_000
+    /**
+     * The tab's two clocks under the test's hand, the one that only goes forward and the
+     * browser's own, beside the backend's, which each move on only as the test says; and a
+     * stand-in for the backend that gives a deadline six days on by its own clock, and refuses
+     * a click sent under one that has run out by it.
+     */
+    function clocks() {
+      vi.useFakeTimers({ toFake: ['Date'] })
+      let mono = 5_000_000
+      vi.spyOn(performance, 'now').mockImplementation(() => mono)
+      const backendAt = { now: Date.now() }
+      const given: number[] = []
+      const calls: { envelope: Sent; replayUntil?: number }[] = []
+      const late = (args: { replayUntil?: number }) => args.replayUntil === undefined || args.replayUntil <= backendAt.now
+      const client = {
+        mutation: vi.fn((fn: unknown, args: { envelope: Sent; replayUntil?: number }) => {
+          if (getFunctionName(fn as never) === 'actions:replayGrant') {
+            given.push(backendAt.now + 6 * DAY)
+            return Promise.resolve({ until: given.at(-1) })
+          }
+          calls.push(args)
+          return late(args) ? Promise.reject(refuse('conflict')) : Promise.resolve({ actionId: `a-${calls.length}` })
+        }),
+        connectionState: () => ({ isWebSocketConnected: true }),
+      } as never
+      /** Time passes: `real` by the backend's clock, and by each of the tab's as it says, or as much where it does not. */
+      const pass = (real: number, by: { mono?: number; wall?: number } = {}) => {
+        backendAt.now += real
+        mono += by.mono ?? real
+        vi.setSystemTime(Date.now() + (by.wall ?? real))
+      }
+      return { client, given, calls, pass, backendAt }
+    }
+    afterEach(() => {
+      // What the next test hears of the backend's clock is its own
+      learnClock(Date.now())
+      vi.useRealTimers()
+      vi.restoreAllMocks()
+    })
+
+    test('with no heartbeat heard yet, by a browser whose own clock is days behind the backend’s, a deadline asked for before the tab was frozen for days is not used, and the tab asks for a fresh one', async () => {
+      const c = clocks()
+      // This browser's own clock is six and a half days behind the backend's
+      vi.setSystemTime(c.backendAt.now - 6.5 * DAY)
+      held.token = null
+      const one = judged(c.client, 'click-nobeat-001')
+      await settle()
+      expect(c.given).toHaveLength(1)
+      hidden()
+      c.pass(6.5 * DAY)
+      held.token = 'a-token'
+      hidden()
+      closing()
+      expect(sent).toEqual([])
+      expect(kept('click-nobeat-001')?.replayUntil).toBeUndefined()
+      one.decide(true)
+      expect(await one.sending).toEqual({ actionId: expect.any(String) })
+      expect(c.given).toHaveLength(2)
+      expect(c.calls.map((x) => [x.envelope.clientActionId, x.replayUntil])).toEqual([['click-nobeat-001', c.given[1]]])
+      expect(givenUpFor('alice')).toBeNull()
+      expect(stored()).toEqual([])
+    })
+
+    test('a heartbeat answered before the tab was frozen and taken in after it woke days later does not let the tab send the click under the deadline it asked for before', async () => {
+      const c = clocks()
+      learnClock(c.backendAt.now, trip(100))
+      const one = judged(c.client, 'click-latebeat-1')
+      await settle()
+      const [asked] = c.given
+      // A heartbeat is answered, the tab is frozen before it takes the answer in, and it wakes six and a half days later, when it does
+      const beat = { sent: readClocks(), said: c.backendAt.now }
+      c.pass(6.5 * DAY)
+      learnClock(beat.said, { sent: beat.sent, back: readClocks() })
+      one.decide(true)
+      expect(await one.sending).toEqual({ actionId: expect.any(String) })
+      expect(c.calls.map((x) => [x.envelope.clientActionId, x.replayUntil])).toEqual([['click-latebeat-1', c.given[1]]])
+      expect(c.given[1]).not.toBe(asked)
+      expect(givenUpFor('alice')).toBeNull()
+      expect(stored()).toEqual([])
+    })
+
+    test('nor send it under that deadline as the tab is hidden or closed after it woke, but leaves it kept with none', async () => {
+      const c = clocks()
+      learnClock(c.backendAt.now, trip(100))
+      held.token = null
+      const one = judged(c.client, 'click-latebeat-2')
+      await settle()
+      hidden()
+      const beat = { sent: readClocks(), said: c.backendAt.now }
+      c.pass(6.5 * DAY)
+      learnClock(beat.said, { sent: beat.sent, back: readClocks() })
+      held.token = 'a-token'
+      hidden()
+      closing()
+      expect(sent).toEqual([])
+      expect(kept('click-latebeat-2')?.replayUntil).toBeUndefined()
+      one.decide(true)
+      expect(await one.sending).toEqual({ actionId: expect.any(String) })
+      expect(c.calls.map((x) => x.replayUntil)).toEqual([c.given[1]])
+    })
+
+    test('a browser clock set back while the tab was frozen for days does not make the deadline it asked for before look fresh, in either route', async () => {
+      const c = clocks()
+      learnClock(c.backendAt.now, trip(100))
+      held.token = null
+      const one = judged(c.client, 'click-setback-01')
+      await settle()
+      hidden()
+      // Six and a half days pass, by the backend's clock and the one that only goes forward, while the browser's own is put back by as much
+      c.pass(6.5 * DAY, { wall: 0 })
+      held.token = 'a-token'
+      hidden()
+      closing()
+      expect(sent).toEqual([])
+      expect(kept('click-setback-01')?.replayUntil).toBeUndefined()
+      one.decide(true)
+      expect(await one.sending).toEqual({ actionId: expect.any(String) })
+      expect(c.calls.map((x) => x.replayUntil)).toEqual([c.given[1]])
+    })
+
+    test('nor does a browser clock that was days ahead as the deadline was asked for, and a heartbeat was heard, and was put right while the tab was frozen', async () => {
+      const c = clocks()
+      // The browser's own clock is six and a half days ahead, and a heartbeat says so
+      vi.setSystemTime(c.backendAt.now + 6.5 * DAY)
+      learnClock(c.backendAt.now, trip(100))
+      held.token = null
+      const one = judged(c.client, 'click-ahead-0001')
+      await settle()
+      hidden()
+      // Frozen six and a half days, over which the browser's own clock is put right, so that it shows no time passed
+      c.pass(6.5 * DAY, { wall: 0 })
+      held.token = 'a-token'
+      hidden()
+      closing()
+      expect(sent).toEqual([])
+      expect(kept('click-ahead-0001')?.replayUntil).toBeUndefined()
+      one.decide(true)
+      expect(await one.sending).toEqual({ actionId: expect.any(String) })
+      expect(c.calls.map((x) => x.replayUntil)).toEqual([c.given[1]])
+    })
+
+    test('a browser clock set far ahead since the deadline was asked for, while the other clock says little time passed, is doubt enough to ask again', async () => {
+      const c = clocks()
+      learnClock(c.backendAt.now, trip(100))
+      const one = judged(c.client, 'click-forward-01')
+      await settle()
+      c.pass(0, { wall: 30 * DAY })
+      hidden()
+      expect(sent).toEqual([])
+      one.decide(true)
+      expect(await one.sending).toEqual({ actionId: expect.any(String) })
+      expect(c.given).toHaveLength(2)
+      expect(c.calls.map((x) => x.replayUntil)).toEqual([c.given[1]])
+    })
+
+    test('the deadline this tab was given last is used as it closes only where both clocks say it was asked for a short while ago', async () => {
+      const c = clocks()
+      expect(await submit(c.client, 'alice', 'page1', envelope('click-earlier-05'))).toEqual({ actionId: expect.any(String) })
+      const [deadline] = c.given
+      // Two hours on by every clock: still days to run, but asked for longer ago than the tab trusts
+      c.pass(2 * 3600_000)
+      judged(noDeadline(), 'click-nogrant-05')
+      await settle()
+      closing()
+      expect(sent).toEqual([])
+      // Asked for a few minutes ago by both, it is used, for the click still being judged from before as well
+      expect(await submit(c.client, 'alice', 'page1', envelope('click-earlier-06'))).toEqual({ actionId: expect.any(String) })
+      c.pass(5 * 60_000)
+      judged(noDeadline(), 'click-nogrant-06')
+      await settle()
+      closing()
+      expect(lastWords().map((w) => [(w.body.args.envelope as Sent).clientActionId, w.body.args.replayUntil])).toEqual([
+        ['click-nogrant-05', c.given[1]],
+        ['click-nogrant-06', c.given[1]],
+      ])
+      expect(c.given[1]).toBeGreaterThan(deadline!)
+    })
   })
 })
