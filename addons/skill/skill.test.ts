@@ -6,7 +6,8 @@ import { JSDOM } from 'jsdom'
 import { describe, expect, onTestFinished, test } from 'vitest'
 import { RUNTIME } from '../../packages/content/src/runtime.generated'
 import {
-  ANSWER,
+  ATTENTION,
+  attentionFault,
   briefClick,
   CHANNEL_VERSION,
   deepMerge,
@@ -27,7 +28,7 @@ const source = (file: string) => readFileSync(new URL(file, import.meta.url), 'u
 /** What an agent reads whole each time it uses It. */
 const short = source('./SKILL.md')
 /** The parts it leaves for when they are needed, each printed by `it help` and its name. */
-const PARTS = ['actions', 'page', 'showing', 'waiting', 'workspace']
+const PARTS = ['actions', 'attention', 'page', 'showing', 'waiting', 'workspace']
 const more = Object.fromEntries(PARTS.map((part) => [part, source(`./more/${part}.md`)]))
 /** Everything an agent can be told: most of what is held to the program here may stand in either. */
 const skill = [short, ...Object.values(more)].join('\n')
@@ -262,7 +263,7 @@ describe('the agent skill', () => {
     for (const part of PARTS) expect(short, part).toContain(`\`it help ${part}\``)
     // The program prints a part by its name, and its own help says which there are
     expect(main).toMatch(/cmd === 'help' && a\._\[0\] !== undefined && Object\.hasOwn\(MORE, a\._\[0\]\)/)
-    expect(help.replace(/\s+/g, ' ')).toContain('showing, page, waiting, actions or workspace')
+    expect(help.replace(/\s+/g, ' ')).toContain('showing, page, waiting, actions, workspace or attention')
     expect(source('../../packages/cli/addons.mjs')).toContain("readdirSync(path.join(root, 'skill/more'))")
   })
 
@@ -312,7 +313,7 @@ describe('the agent skill', () => {
         const flag = /^[[(]?(--[a-z-]+)/.exec(word)?.[1]
         if (flag) flags.set(words[1]!, (flags.get(words[1]!) ?? new Set()).add(flag))
       }
-    expect([...flags.keys()].sort()).toEqual(['ack', 'actions', 'ask', 'create', 'delete', 'notify', 'open', 'patch', 'save', 'set', 'update', 'wait'])
+    expect([...flags.keys()].sort()).toEqual(['ack', 'actions', 'attention', 'create', 'delete', 'notify', 'open', 'patch', 'save', 'set', 'update', 'wait'])
     for (const [command, taken] of flags) {
       // What the program's own help says of that command
       const said = help
@@ -344,7 +345,7 @@ describe('the agent skill', () => {
       'files',
       'harnesses',
       'connector',
-      'answeredByTheUser',
+      'answersYourCall',
     ]) {
       expect(skill, field).toContain(field)
       expect(commands, field).toMatch(new RegExp(`\\b${field}\\b`))
@@ -410,8 +411,6 @@ describe('the agent skill', () => {
     expect(workspace).toContain(`Anything longer than ${LIMITS.workspaceSaid.toLocaleString('en-US')} characters goes on the page.`)
     expect(LIMITS.workspaceDoings).toBe(5)
     expect(workspace).toContain('keeps the last five')
-    expect(LIMITS.askOptions).toBe(4)
-    expect(workspace).toContain('Give one to four answers')
     expect(source('../../packages/cli/src/start.ts')).toContain('STARTED_LIMITS = { quietMs: 60 * 60_000, mostMs: 8 * 60 * 60_000 }')
     expect(workspace).toContain('does nothing through `it` for an hour is ended, and so is any run after eight hours')
     // A name the person gave the workspace is not taken by the agent's
@@ -423,17 +422,62 @@ describe('the agent skill', () => {
     expect(more.page).toContain('## Where your seat goes')
   })
 
-  test('says that one answer has one place: a choice a page carries is asked only there, and `it ask` is for what has no place on a page', () => {
+  test('says that one answer has one place: a choice a page carries is made only there, and the small page of a call is for what has no place on a page', () => {
     // The owner's example, and the rule in the skill's own lines
-    expect(more.workspace).toContain('does not also ask "Which of the three should I build out?" with `it ask`')
-    expect(short).toContain('In a workspace, `it ask` is only for what has no place on a page, and never asks again a choice the page carries.')
+    expect(more.workspace).toContain('does not also ask "Which of the three should I build out?" in a call')
+    expect(short).toContain('`it attention` calls the user to it, and never asks again a choice the page carries.')
+    expect(more.attention).toContain(
+      'A choice your page carries is made on the page. The sentence of a call may point to it, and its small page never asks it again.',
+    )
     expect(short).not.toContain('There is no stock')
     // The note a started agent is given says the same
-    expect(describeStart({ prompt: 'p', workspace: 'wabcdefghijklmnop', folder: '/f', app: 'claude-code' })).toContain('One answer has one place')
-    // One question at a time, and a stop closes the one that is open
-    expect(more.workspace).toContain('One question is open at a time')
-    expect(source('../../convex/workspaces.ts')).toMatch(/if \(said\?\.ask\) await ctx\.db\.patch\(said\._id, \{ ask: undefined \}\)/)
-    expect(more.workspace).toContain('a question you had open is closed')
+    const note = describeStart({ prompt: 'p', workspace: 'wabcdefghijklmnop', folder: '/f', app: 'claude-code' })
+    expect(note).toContain('One answer has one place')
+    expect(note).toContain('`it attention --help`')
+    // One call at a time, and a stop ends the one that is open
+    expect(more.workspace).toContain('One call is open at a time')
+    expect(more.attention).toContain('One call is open for a page at a time.')
+    expect(source('../../convex/workspaces.ts')).toContain("await endCallOn(ctx, page._id, 'stopped')")
+    expect(source('../../convex/artifacts.ts')).toContain("for (const p of [a, ...pages]) await endCallOn(ctx, p._id, 'stopped')")
+    expect(more.workspace).toContain('a call you had open is ended')
+    // What is typed leaves a call open, as the backend has it
+    expect(more.workspace).toContain('What they type while your call is open leaves it open.')
+    expect(more.attention).toContain('What the user types to you leaves it open.')
+  })
+
+  test('says how to call for the user in the limits and the names the program keeps, with an example of a small page whose buttons answer the call', () => {
+    const attention = more.attention!
+    // The command, as its own help prints this very part
+    expect(main).toContain("const calling = cmd === 'attention' ? MORE.attention : undefined")
+    expect(LIMITS.attentionBytes).toBe(64 * 1024)
+    expect(attention).toContain('one file of at most 64 KB')
+    expect(LIMITS.attentionSentence).toBe(300)
+    expect(attention).toContain('one line of at most 300 characters')
+    expect(ATTENTION.file).toBe('index.html')
+    // A call with no small page ends when its page is opened, and one with a small page by its first answer
+    expect(attention).toContain('it ends when the user opens the page')
+    expect(attention).toContain("The first action it sends reaches you as an action of that page, marked as the call's answer, and ends the call.")
+    expect(source('../../convex/attention.ts')).toContain("await endCall(ctx, kept, 'answered')")
+    // Its small page sends no files, which the site refuses
+    expect(attention).toContain('It carries data, and no files.')
+    expect(source('../../web/src/call.tsx')).toContain('The small page of a call sends no files.')
+    // What the command prints
+    expect(main).toMatch(/return \{\n\s+call: begun\.call,[\s\S]{0,300}\n\s+replaced,/)
+    expect(attention).toContain('prints the call\'s id as `call`, and `"replaced": true`')
+    // The example is a fragment with two buttons, each of which sends an action through It
+    const example = /```\nit attention "([^"]+)" --html '([\s\S]*?)'\n```/.exec(attention)!
+    expect(attentionFault(example[1]!, Buffer.byteLength(example[2]!))).toBeNull()
+    const w = new JSDOM(`<!doctype html><body>${example[2]!.replace(/<script>[\s\S]*?<\/script>/, '')}</body>`, { runScripts: 'outside-only' }).window as any
+    onTestFinished(() => w.close())
+    const sent: string[] = []
+    w.It = { action: (name: string) => void sent.push(name) }
+    w.eval(/<script>([\s\S]*?)<\/script>/.exec(example[2]!)![1]!)
+    const buttons = [...w.document.querySelectorAll('button')]
+    expect(buttons.map((b: any) => b.textContent)).toEqual(['Delete them', 'Keep them'])
+    for (const b of buttons) b.click()
+    // A press that is on no button sends nothing
+    w.document.querySelector('p').click()
+    expect(sent).toEqual(['delete', 'keep'])
   })
 
   test('says what reaches a workspace’s agent in the words It gives it, files among them, and that what is typed reopens it whether or not Auto-wake is on', () => {
@@ -441,13 +485,13 @@ describe('the agent skill', () => {
     const base = { id: 'a1', artifact: '.wabcdefghijklmnop', title: '', at: 0, workspace: 'wabcdefghijklmnop' }
     const photo = { name: 'receipt.jpg', type: 'image/jpeg', bytes: 120_000 }
     const typed = { ...base, name: MESSAGE, payload: { text: 'Make it blue' } }
-    const answered = { ...base, name: ANSWER, payload: { ask: 'q1', question: 'May I write it?', value: 'yes', label: 'Write it' } }
+    const answered = { ...base, name: 'write', payload: {}, attended: true, call: { sentence: 'May I write it?' } }
     const said = [describeClick(typed), briefClick(typed), describeClick(answered), briefClick(answered)]
     const quoted = [
       '[It] The user typed this to you in It',
       '[It] typed to you in It: ',
-      '[It] The user answered the question you asked in It',
-      '[It] answered your question in It: ',
+      '[It] The small page of your call in It',
+      '[It] answer to your call in It: ',
     ]
     quoted.forEach((words, i) => {
       expect(said[i]!.startsWith(words)).toBe(true)
