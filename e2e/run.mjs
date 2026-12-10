@@ -6565,10 +6565,17 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
   else console.log('  skip  the connector of the machine that was enrolled anew: the quick run does not wait for a connector to look again')
   const three = began(await open('owner'))
+  // The first screen of an It that has never been used: no page, no tour that was had or
+  // declined (after which the screen is things to ask for, `.starters`), and none of the agent
+  // apps the erased It had connected, so that the screen leads with connecting one
   check(
     'and a browser paired after that finds nothing left of what was there',
     (await until(
-      async () => (await three.page.getByText('Say this to your agent').isVisible()) && (await three.page.locator('a.cover').count()) === 0,
+      async () =>
+        (await three.page.locator('main.hello').isVisible()) &&
+        (await three.page.locator('.hello-eyebrow').textContent()) === 'No agent app is connected yet' &&
+        (await three.page.locator('.starters').count()) === 0 &&
+        (await three.page.locator('a.cover').count()) === 0,
       60_000,
       1000,
     )) &&
@@ -6576,13 +6583,16 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       (await it(A, ['displays'])).length === 1,
     (await three.page.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 200),
   )
-  // An agent that waits to give the tour puts a button on that first screen, in place of the
-  // sentence to carry to it, and is the one that hears of the button being pressed
+  // An agent that waits to give the tour puts a button on that first screen, in place of how to
+  // connect an agent app, and is the one that hears of the button being pressed. The button is
+  // found on the first screen by what it says: the link there that connects an app looks the
+  // same, and the bar above has a button of that name that opens the tour's dialog
   // The tour is an agent's to give, from inside a conversation: its pages are that conversation's
   const touring = { extraEnv: { IT_HARNESS: 'pi', IT_SESSION: 'the-tour-conversation' } }
   const waitingToTour = it(A, ['tour', '--wait', '--timeout', '60'], { raw: true, ...touring })
-  const tourOffered = await until(() => three.page.locator('.hello-go').isVisible(), 30_000, 500)
-  if (tourOffered) await three.page.locator('.hello-go').click()
+  const takeTheTour = three.page.locator('main.hello').getByRole('button', { name: 'Take the tour', exact: true })
+  const tourOffered = await until(() => takeTheTour.isVisible(), 30_000, 500)
+  if (tourOffered) await takeTheTour.click()
   const tourGiven = await waitingToTour
   check(
     'an agent that waits to give the tour puts a button on the first screen, and is told when it is pressed, with the tour to give',

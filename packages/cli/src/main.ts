@@ -2270,6 +2270,22 @@ async function setupApps(a: Args, guided: boolean): Promise<HarnessStatus[]> {
   return found
 }
 
+/**
+ * How the end of a setup at a terminal says that no agent app is connected. Where apps It can
+ * connect were found and left unconnected, it names them and says how to connect them. Where
+ * none was found, it names the apps It looks for and says what to do, since an agent can use It
+ * only once it knows of it.
+ */
+function noAppConnected(usable: readonly { id: Harness }[]): string {
+  const other = 'Any other agent can use It with what `it skill` prints.'
+  if (usable.length) {
+    const names = [...new Set(usable.map((h) => KNOWN[h.id].label))]
+    return `No agent app is connected. ${listed(names)} ${names.length > 1 ? 'are' : 'is'} on this machine: \`it setup\` connects ${names.length > 1 ? 'them' : 'it'}. ${other}`
+  }
+  const looked = HARNESSES.filter(supported).map((id) => KNOWN[id].label)
+  return `No agent app is connected, because none that It connects to was found on this machine. It looks for ${listed(looked)}: install one, then run \`it setup\` again to connect it. ${other}`
+}
+
 /** Leads a person through setup, network access and pairing their first screen. */
 async function settingUpLed(a: Args, begunAlready = false) {
   // What the parts say in sentences is kept, and said at the end where the person has to act on it
@@ -2500,16 +2516,12 @@ async function settingUpLed(a: Args, begunAlready = false) {
       flow.line(`  1. Start it, and leave it running:      ${flow.green(`${it} serve`)}`)
       flow.line(`  2. In another terminal, open its site:  ${flow.green(`${it} site`)}`)
       flow.line()
-      flow.line(
-        on.length
-          ? `Then say this to your agent:  ${flow.green('Give me the It tour.')}`
-          : 'No agent app is connected: `it skill` prints what to give any agent, and `it setup` connects one later.',
-      )
+      flow.line(on.length ? `Then say this to your agent:  ${flow.green('Give me the It tour.')}` : noAppConnected(usable))
     } else if (on.length) {
       flow.line(`${flow.bold('It is ready.')} Say this to your agent:`)
       flow.line()
       flow.line(`  ${flow.green('Give me the It tour.')}`)
-    } else flow.line(`${flow.bold('It is ready.')} No agent app is connected: \`it skill\` prints what to give any agent, and \`it setup\` connects one later.`)
+    } else flow.line(`${flow.bold('It is ready.')} ${noAppConnected(usable)}`)
     flow.line()
     // The terminal the install script ran in was open before `it` was on its PATH, and a person
     // who types `it` there next is told that there is no such command. One who was told above
