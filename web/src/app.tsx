@@ -8,9 +8,10 @@ import { askTwice } from './backend'
 import { IconGuide, IconMore, Mark } from './brand'
 import { Copyable } from './dialog'
 import { Finder } from './finder'
+import { askForSearch, Frame, type Framed, isFramed } from './frame'
 import { leaveFullscreen } from './fullscreen'
-import { Glyph } from './glyphs'
-import { Frame, type Framed, isFramed } from './home'
+import { noteOpen, PagesGrid } from './grid'
+import { noteSeen, pageCard, workspaceCard } from './grid-data'
 import {
   api,
   backendTakes,
@@ -31,6 +32,7 @@ import {
   refusal,
   reloadWhenThere,
   renaming,
+  serverNow,
   setClockAsker,
   signOutConfirmed,
   signOutLater,
@@ -67,7 +69,6 @@ import { ServiceNotice } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession } from './session'
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
-import { Switcher } from './switcher'
 import { TourDialog, useTourOpens } from './welcome'
 import { WorkspaceView } from './workspace'
 
@@ -490,21 +491,23 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const [tour, setTour] = useState(false)
   const closeFinder = useCallback(() => setFinding(false), [])
   const closeTour = useCallback(() => setTour(false), [])
-  // The finder opens on its key from anywhere on the site but a dialog
+  // The owner's views are drawn under one bar, whose search finds a page from anywhere. A screen, and a display locked to a page, keep the bar and the finder they had
+  const framing = workspaces && owner && !display?.lockedTo
+  // The search's keys work from anywhere on the site but a dialog: under the owner's bar they put
+  // the keyboard in its search, from an opened page too, which goes back to the pages for it
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
-      // Not over a dialog, which keeps the keyboard to itself: Tab in the finder would go to the dialog under it
-      if (document.querySelector('[role="dialog"]')) {
-        e.preventDefault()
-        return
-      }
       e.preventDefault()
-      setFinding(true)
+      // Not over a dialog, which keeps the keyboard to itself: Tab in the finder would go to the dialog under it
+      if (document.querySelector('[role="dialog"]')) return
+      if (!framing) return setFinding(true)
+      if (!isFramed(location.pathname)) navigate('/')
+      askForSearch()
     }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
-  }, [])
+  }, [framing])
 
   // Presence, so a notification knows whether this display is open. The answer carries the
   // backend's clock, which is what "recent" is judged by everywhere on the site.
@@ -853,6 +856,35 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     [onPage],
   )
 
+  // The card that is open is noted for the grid: as seen, when it is opened and again when it is
+  // left, since what its agent did while the person looked at it they saw; and as the one the keys
+  // go back to. A page that is a workspace's face is that workspace's card too
+  const openWorkspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
+  const openSlug = openWorkspace ? undefined : safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
+  const openFaceOf = openSlug ? ((pages?.find((p) => p.slug === openSlug) as { workspace?: string | null } | undefined)?.workspace ?? undefined) : undefined
+  useEffect(() => {
+    if (!framing || !(openWorkspace || openSlug)) return
+    const cards = [
+      ...(openWorkspace ? [workspaceCard(openWorkspace)] : []),
+      ...(openSlug ? [pageCard(openSlug)] : []),
+      ...(openFaceOf ? [workspaceCard(openFaceOf)] : []),
+    ]
+    const seen = () => {
+      for (const card of cards) noteSeen(card, serverNow())
+    }
+    seen()
+    noteOpen(openWorkspace ? { workspace: openWorkspace } : { slug: openSlug })
+    window.addEventListener('pagehide', seen)
+    return () => {
+      seen()
+      window.removeEventListener('pagehide', seen)
+    }
+  }, [framing, openWorkspace, openSlug, openFaceOf])
+  // The grid of pages answers at the address it always had, and is shown at the one it has now
+  useEffect(() => {
+    if (framing && path === '/pages') navigate('/', true)
+  }, [framing, path])
+
   if (leaving) return <Splash note="Signing out…" />
   if (stillIn)
     return (
@@ -887,16 +919,17 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   // A workspace has the window to itself, as a page does
   const workspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
-  // The owner's home and the views it leads to are drawn beside one sidebar, which stays where it
-  // is from one to the next. A display locked to a page reaches only its settings, under the bar
-  const frameAt: Framed | null = workspaces && owner && lockedTo === undefined && isFramed(path) ? path : null
-  const framed = frameAt !== null
+  // The owner's pages and the views beside them are drawn under one bar, which stays where it is
+  // from one to the next. A display locked to a page reaches only its settings, under the bar it had
+  const frameAt: Framed | null = framing && isFramed(path) ? path : null
   const view = (
     <Guard key={path} shown={slug}>
       {workspace && isWorkspaceId(workspace) ? (
         <WorkspaceView workspaceKey={workspace} />
       ) : slug ? (
         <PageView slug={slug} user={user} owner={owner} display={display ?? null} />
+      ) : frameAt === '/' || frameAt === '/pages' ? (
+        <PagesGrid pages={pages} query={query} onQuery={setQuery} />
       ) : owner && path === '/machines' ? (
         <Machines />
       ) : owner && path === '/displays' ? (
@@ -914,7 +947,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               </span>
             </p>
           )}
-          <Grid pages={pages} owner={owner} query={query} onQuery={setQuery} framed={framed} />
+          <Grid pages={pages} owner={owner} query={query} onQuery={setQuery} />
         </>
       )}
     </Guard>
@@ -930,28 +963,18 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     </>
   )
   return (
-    <div className="shell" data-view={slug || workspace ? 'page' : framed ? 'home' : 'site'}>
+    <div className="shell" data-view={slug || workspace ? 'page' : frameAt ? 'frame' : 'site'}>
       {slug || workspace ? (
         <>
           {notices}
           <div className="page-container">{view}</div>
         </>
       ) : frameAt ? (
-        <div className="hm-wrap">
-          <Guard key="frame">
-            <Frame
-              at={frameAt}
-              count={pages?.length}
-              display={display ?? null}
-              notices={notices}
-              onFind={() => setFinding(true)}
-              onTour={() => setTour(true)}
-              onSignOut={signOut}
-            >
-              {view}
-            </Frame>
-          </Guard>
-        </div>
+        <Guard key="frame">
+          <Frame at={frameAt} query={query} onQuery={setQuery} notices={notices}>
+            {view}
+          </Frame>
+        </Guard>
       ) : (
         <Site>
           <TopBar
@@ -960,11 +983,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             locked={lockedTo !== undefined}
             count={pages?.length}
             onSignOut={signOut}
-            search={
-              path === (workspaces && owner ? '/pages' : '/') && (pages?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null
-            }
-            onGoTo={workspaces ? () => setFinding(true) : undefined}
-            sections={workspaces && owner}
+            search={path === '/' && (pages?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null}
             onTour={() => setTour(true)}
           />
           {notices}
@@ -972,10 +991,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
         </Site>
       )}
       {/* A display locked to a page is offered no other page to find */}
-      {finding &&
-        pages &&
-        lockedTo === undefined &&
-        (workspaces ? <Switcher owner={owner} pages={pages} onClose={closeFinder} startable={workspaces} /> : <Finder pages={pages} onClose={closeFinder} />)}
+      {finding && pages && lockedTo === undefined && !framing && <Finder pages={pages} onClose={closeFinder} />}
       {tour && <TourDialog onClose={closeTour} />}
       <Toasts />
     </div>
@@ -1014,15 +1030,9 @@ export function TopBar({
   search,
   onSignOut,
   onTour,
-  onGoTo,
-  sections = false,
 }: {
   display: DisplayView | null
   owner: boolean
-  /** Opens the quick switcher, where the bar offers it in place of the search. */
-  onGoTo?: () => void
-  /** Whether the site has its home of workspaces, with the pages at a section of their own. */
-  sections?: boolean
   /** Whether this display is locked to a page: the bar then offers no other part of the site. */
   locked?: boolean
   count: number | undefined
@@ -1046,7 +1056,7 @@ export function TopBar({
     document.addEventListener('mousedown', away)
     return () => document.removeEventListener('mousedown', away)
   }, [menu])
-  const tab = (href: string, label: string, n?: number) => (
+  const tab = (href: string, label: string) => (
     <a
       className="grid-chip"
       href={href}
@@ -1057,7 +1067,6 @@ export function TopBar({
       }}
     >
       {label}
-      {n !== undefined && <span className="grid-chip-n">{n}</span>}
     </a>
   )
   return (
@@ -1075,14 +1084,7 @@ export function TopBar({
         </a>
         {!locked && (
           <nav aria-label="Sections">
-            {sections ? (
-              <>
-                {tab('/', 'Home')}
-                {tab('/pages', NOUN.Many, count)}
-              </>
-            ) : (
-              tab('/', NOUN.Many)
-            )}
+            {tab('/', NOUN.Many)}
             {owner && tab('/machines', 'Machines')}
             {owner && tab('/displays', 'Displays')}
           </nav>
@@ -1107,13 +1109,6 @@ export function TopBar({
             ⌘K
           </button>
         </span>
-      )}
-      {onGoTo && !search && !locked && (
-        <button type="button" className="bar-goto" onClick={onGoTo} aria-label="Go to a workspace, page or screen">
-          <Glyph name="search" />
-          <span className="bar-goto-words">Go to a workspace, page or screen</span>
-          <span className="bar-goto-kbd">⌘K</span>
-        </button>
       )}
       <div className={`grid-meta${live ? ' online' : ''}`}>
         {newer(service?.version, version) && <Updated to={service?.version as string} />}

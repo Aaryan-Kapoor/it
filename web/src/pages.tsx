@@ -82,20 +82,7 @@ const SORTS: Record<Sort, (a: Card, b: Card) => number> = {
 const LIVE_MS = 60_000
 
 /** Every page there is. Pinning one and deleting one are the owner's to do, and a screen is not offered them. */
-export function Grid({
-  pages,
-  owner,
-  query,
-  onQuery,
-  framed = false,
-}: {
-  pages: Card[] | undefined
-  owner: boolean
-  query: string
-  onQuery: (q: string) => void
-  /** Whether the grid is drawn beside the owner's sidebar, with no bar over it: it then has its own heading and search, which the bar gives it elsewhere. */
-  framed?: boolean
-}) {
+export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefined; owner: boolean; query: string; onQuery: (q: string) => void }) {
   const now = useNow()
   const [sort, setSort] = useState<Sort>('newest')
   const [by, setBy] = useState<string | null>(null)
@@ -148,24 +135,7 @@ export function Grid({
   return (
     <main className="grid-view">
       {owner && <DeletionStatus />}
-      <div className={`grid-toolbar${framed ? ' grid-toolbar--framed' : ''}`}>
-        {framed && (
-          <div className="grid-toolbar-head">
-            <h2>{NOUN.Many}</h2>
-            <span className="grid-search-wrap grid-search-wrap--own">
-              <input
-                type="search"
-                className="grid-search"
-                placeholder={`Search ${NOUN.many}`}
-                aria-label={`Search ${NOUN.many}`}
-                spellCheck={false}
-                autoComplete="off"
-                value={query}
-                onChange={(e) => onQuery(e.target.value)}
-              />
-            </span>
-          </div>
-        )}
+      <div className="grid-toolbar">
         {/* biome-ignore lint/a11y/useSemanticElements: a row of toggles, which a fieldset would draw a box around */}
         <div className="grid-toolbar-left" role="group" aria-label="Filter by agent app">
           {agents.length > 1 &&

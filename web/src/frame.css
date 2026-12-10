@@ -1,0 +1,228 @@
+/* The owner's frame: one thin bar over every view, in the site's own tokens (styles.css). The bar
+   is the page's own tone with a hairline under it, the tab that is open is the one lit thing in
+   it, and the search is a step brighter than the page, as everything that is typed into is. */
+
+.fr {
+  --fr-fg-2: color-mix(in oklab, var(--fg) 70%, var(--bg));
+  --fr-fg-3: color-mix(in oklab, var(--fg) 58%, var(--bg));
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--fg);
+}
+/* The glow the site draws over its top is the old bar's, and no part of this one */
+.shell[data-view="frame"]::before {
+  display: none;
+}
+
+.fr-bar {
+  flex: none;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 54px;
+  padding: 0 14px 0 22px;
+  border-bottom: 1px solid var(--line);
+}
+.fr-mark {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  margin: 0 20px 0 -6px;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  color: var(--fg);
+  font-size: 22px;
+  text-decoration: none;
+}
+.fr-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.fr-tabs a {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-sm);
+  color: var(--fr-fg-2);
+  font-size: 13.5px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background 0.12s var(--ease-swift),
+    color 0.12s var(--ease-swift);
+}
+.fr-tabs a:hover {
+  color: var(--fg);
+}
+.fr-tabs a[aria-current="page"] {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+.fr-gap {
+  flex: 1;
+  min-width: 8px;
+}
+
+/* How things stand, said only when something is wrong */
+.fr-state {
+  margin-right: 8px;
+  padding: 0 10px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: none;
+  color: var(--fr-fg-2);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.fr-state--act {
+  background: var(--panel-2);
+  color: var(--fg);
+  cursor: pointer;
+}
+.fr-state--act:hover {
+  background: var(--chip-hover);
+}
+
+/* The search */
+.fr-find {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 320px;
+  height: 34px;
+  padding: 0 6px 0 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--interactive);
+  color: var(--fr-fg-2);
+  cursor: text;
+  transition: border-color 0.12s var(--ease-swift);
+}
+.fr-find:focus-within {
+  border-color: var(--line-strong);
+}
+.fr-find-ic {
+  flex: none;
+}
+.fr-find input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.fr-find input::placeholder {
+  color: var(--fr-fg-2);
+  opacity: 1;
+}
+.fr-find kbd {
+  flex: none;
+  display: grid;
+  place-items: center;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--fr-fg-2);
+  font: 10.5px / 1.5 var(--mono);
+  white-space: nowrap;
+}
+.fr-find-open {
+  display: none;
+}
+
+/* The view under the bar. A view of rows scrolls here; the grid of pages scrolls by itself, over what starts an agent */
+.fr-view {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+.fr-view::-webkit-scrollbar {
+  display: none;
+}
+.fr-view > .list-view {
+  padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+}
+
+/* A phone: the tabs are a row under the mark, and the search is a mark until it is asked for */
+@media (max-width: 720px) {
+  .fr-bar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 0 6px 0 16px;
+    row-gap: 0;
+  }
+  .fr-mark {
+    height: 50px;
+    margin-right: 0;
+  }
+  .fr-tabs {
+    order: 3;
+    flex: 0 0 calc(100% + 12px);
+    margin-left: -6px;
+    padding: 0 0 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .fr-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  .fr-tabs a {
+    height: 36px;
+    font-size: 14px;
+  }
+  .fr-state {
+    margin-right: 0;
+  }
+  .fr-find {
+    display: none;
+    position: absolute;
+    z-index: 2;
+    top: 8px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+  .fr-find[data-open] {
+    display: flex;
+  }
+  .fr-find input {
+    font-size: 16px;
+  }
+  .fr-find kbd {
+    display: none;
+  }
+  .fr-find-open {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: var(--r-md);
+    background: none;
+    color: var(--fr-fg-2);
+    cursor: pointer;
+  }
+  .fr-find[data-open] + .fr-find-open {
+    visibility: hidden;
+  }
+}

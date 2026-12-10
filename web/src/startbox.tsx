@@ -50,6 +50,7 @@ import {
 import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
 import { type StartGoing, startWith } from './startfiles'
 import { onStartFill, type StartFill, takeStartFiles, takeStartFill } from './startfill'
+import './home.css'
 
 /** What the box says while it is empty, which Tab takes. */
 export const EXAMPLE = 'Make me a dashboard for this project that I can leave open'
@@ -60,15 +61,15 @@ export const TRIES = [
   'Quiz me on Spanish verbs, and keep score',
 ]
 
-/** What the rest of the home may ask of the box. */
+/** What the view that draws the box may ask of it. */
 export interface StartBoxApi {
   focus(): void
 }
 
-/** Where words handed to the box from elsewhere wait for it, such as the switcher's "Start an agent with …". */
+/** Where words handed to the box from elsewhere wait for it, such as the words of a search that found nothing. */
 let handed: string | null = null
 const handedHearers = new Set<() => void>()
-/** Puts words in the home's box, which takes them as it is drawn, or at once where it is. Nothing is started by it. */
+/** Hands words to the box, which adds them to what it holds as it is drawn, or at once where it is. Nothing is started by it. */
 export function handToBox(words: string): void {
   handed = words
   for (const fn of handedHearers) fn()
@@ -76,7 +77,7 @@ export function handToBox(words: string): void {
 
 /** What gives the keyboard to the box that is drawn now, where one is. */
 const focusers = new Set<() => void>()
-/** Gives the keyboard to the home's box, where it is drawn. */
+/** Gives the keyboard to the box, where it is drawn. */
 export function focusBox(): void {
   for (const fn of focusers) fn()
 }
@@ -540,11 +541,12 @@ export function StartBox({
     take()
     return onStartFill(take)
   }, [])
-  // Words handed over from elsewhere are put in the box, and nothing is started by them
+  // Words handed over from elsewhere are added to what is in the box, and nothing is started by them
   useEffect(() => {
     const take = () => {
       if (handed === null) return
-      setText(handed)
+      const words = handed
+      setText((was) => (was.trim() ? `${was.replace(/\s*$/, '\n')}${words}` : words))
       handed = null
       requestAnimationFrame(() => field.current?.focus())
     }

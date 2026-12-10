@@ -61,6 +61,7 @@ const LINES = {
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   right: <path d="m9 6 6 6-6 6" />,
   left: <path d="M19 12H5M11 6l-6 6 6 6" />,
+  down: <path d="m6 9 6 6 6-6" />,
   up: <path d="M12 19V5M6 11l6-6 6 6" />,
   ret: <path d="M19.5 5.5v5a4 4 0 0 1-4 4h-11M8.5 10.5l-4 4 4 4" />,
   x: <path d="M18 6 6 18M6 6l12 12" />,

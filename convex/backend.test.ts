@@ -5356,7 +5356,9 @@ describe('whether a turn of a page’s conversation is running, as its machine s
       null,
       null,
     ])
-    expect(running.plan).toEqual((({ turn, machineSeenAt, stoppedAt }) => ({ turn, machineSeenAt, stoppedAt }))(await alice.browser.query(api.artifacts.get, { slug: 'plan' })))
+    expect(running.plan).toEqual(
+      (({ turn, machineSeenAt, stoppedAt }) => ({ turn, machineSeenAt, stoppedAt }))(await alice.browser.query(api.artifacts.get, { slug: 'plan' })),
+    )
     await vi.advanceTimersByTimeAsync(4000)
     await m.as.mutation(api.turns.say, { for: SESSION, running: false })
     expect((await work()).plan?.turn).toEqual({ since: began, endedAt: began + 4000 })

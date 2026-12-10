@@ -4,7 +4,6 @@
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { IconBell } from './brand'
-import { Glyph } from './glyphs'
 import { ago, api, displayKey, type Id, navigate, refusal, useNow } from './lib'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
@@ -204,8 +203,8 @@ export function Toasts() {
   )
 }
 
-/** The bell and its tray, with a count of what has not been seen on this display. `compact` is the bell of the bar over a page, and `side` the bell at the top of the home's sidebar. */
-export function Bell({ compact = false, side = false }: { compact?: boolean; side?: boolean }) {
+/** The bell and its tray, with a count of what has not been seen on this display. `compact` is the bell of the bar over a page. */
+export function Bell({ compact = false }: { compact?: boolean }) {
   const notes = useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined
   const seen = useMutation(api.notifications.seen)
   const dismiss = useMutation(api.notifications.dismiss)
@@ -239,21 +238,21 @@ export function Bell({ compact = false, side = false }: { compact?: boolean; sid
       <button
         ref={opener}
         type="button"
-        className={side ? 'hm-ib bell' : `icon bell notif-btn ${compact ? 'nav-action' : 'grid-icon-btn'}`}
+        className={`icon bell notif-btn ${compact ? 'nav-action' : 'grid-icon-btn'}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         title="Notifications"
         aria-label={unseen ? `Notifications, ${unseen} new` : 'Notifications'}
         onClick={() => setOpen(!open)}
       >
-        {side ? <Glyph name="bell" size={17} /> : <IconBell />}
-        {unseen > 0 && <span className={side ? 'hm-count count' : 'count notif-badge'}>{unseen > 9 ? '9+' : unseen}</span>}
+        <IconBell />
+        {unseen > 0 && <span className="count notif-badge">{unseen > 9 ? '9+' : unseen}</span>}
       </button>
       {open && (
         <div
           ref={panel}
           tabIndex={-1}
-          className={`tray-panel notif-panel${compact ? ' notif-panel--low' : ''}${side ? ' notif-panel--side' : ''}`}
+          className={`tray-panel notif-panel${compact ? ' notif-panel--low' : ''}`}
           role="dialog"
           aria-modal="true"
           aria-label="Notifications"

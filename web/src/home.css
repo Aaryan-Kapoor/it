@@ -5,11 +5,8 @@
    on a state. The frame's own tokens are the sidebar's and the home's: a view of the site drawn
    beside the sidebar keeps the site's own. */
 
-.hm-side,
-.hm-stage,
-.hm-tip,
-.sw-wrap,
-.notif-panel--side {
+.gr-start,
+.hm-tip {
   color-scheme: dark;
   --bg: #0a0a0a;
   --fg: #ffffff;
@@ -42,11 +39,8 @@
   --tip-line: rgba(255, 255, 255, 0.1);
 }
 @media (prefers-color-scheme: light) {
-  .hm-side,
-  .hm-stage,
-  .hm-tip,
-  .sw-wrap,
-  .notif-panel--side {
+  .gr-start,
+  .hm-tip {
     color-scheme: light;
     --bg: #f6f6f7;
     --fg: #0b0c0e;
@@ -90,33 +84,30 @@
   display: flex;
   flex-direction: column;
 }
-.hm-side,
-.hm-stage,
-.hm-tip,
-.sw-wrap {
+.gr-start,
+.hm-tip {
   font: 400 14px / 20px var(--hm-font);
   letter-spacing: -0.003em;
 }
-:where(.hm-side, .hm-stage, .sw-wrap) :is(button, input, textarea) {
+:where(.gr-start) :is(button, input, textarea) {
   font: inherit;
   color: inherit;
   letter-spacing: inherit;
 }
-:where(.hm-side, .hm-stage, .sw-wrap) button {
+:where(.gr-start) button {
   background: none;
   border: 0;
   cursor: pointer;
 }
-:where(.hm-side, .hm-stage) a {
+:where(.gr-start) a {
   text-decoration: none;
 }
-:where(.hm-side, .hm-stage) :focus-visible {
+:where(.gr-start) :focus-visible {
   outline: 2px solid var(--fg);
   outline-offset: 2px;
   border-radius: 8px;
 }
-:is(.hm-side, .hm-stage) kbd,
-.sw-wrap kbd {
+.gr-start kbd {
   font: 500 11px / 16px var(--hm-font);
   min-width: 18px;
   height: 18px;
@@ -130,8 +121,7 @@
   white-space: nowrap;
   letter-spacing: 0;
 }
-:is(.hm-side, .hm-stage) time,
-.sw-wrap time {
+.gr-start time {
   font-variant-numeric: tabular-nums;
 }
 .hm-ib.hm-only-phone {
