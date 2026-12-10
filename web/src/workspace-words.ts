@@ -673,7 +673,7 @@ export function menuFor(
   allowed: Allowed,
   /** What this browser and the backend can do: `pin` only where the backend pins (`TAKES.pins`). */
   can: { fullscreen: boolean; lock: boolean; screens: number; pin?: boolean },
-  /** What is in view beside the menu already, which it then does not repeat: Go to, and a name that renames when pressed. */
+  /** What is in view beside the menu already, which it then does not repeat: the search, and a name that renames when pressed. */
   inView: { goTo?: boolean; title?: boolean } = {},
 ): MenuItem[][] {
   const top: MenuItem[] = inView.goTo ? [] : ['all']

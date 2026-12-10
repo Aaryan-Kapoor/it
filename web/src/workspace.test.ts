@@ -259,7 +259,7 @@ describe('the seat', () => {
     expect(Object.values(allowedFor('owner')).every((v) => v === true)).toBe(true)
   })
 
-  test('its menu holds what the bar held, never Stop, and a screen is offered only what changes nothing', () => {
+  test('its menu holds what a page’s bar would, never Stop, and a screen is offered only what changes nothing', () => {
     const face = { slug: 'q4', title: 'Q4', version: 1 }
     const can = { fullscreen: true, lock: true, screens: 2 }
     expect(menuFor(ws({ face }), allowedFor('owner'), can)).toEqual([
@@ -366,7 +366,7 @@ describe('what is typed to a workspace', () => {
 })
 
 describe('one answer, one place', () => {
-  test('the menu leaves out what is in view beside it already: Go to in the corner, and a name that renames when pressed', () => {
+  test('the menu leaves out what is in view beside it already: the search in the corner, and a name that renames when pressed', () => {
     const face = { slug: 'q4', title: 'Q4', version: 1 }
     const can = { fullscreen: true, lock: false, screens: 1 }
     expect(menuFor(ws({ face }), allowedFor('owner'), can, { goTo: true, title: true })).toEqual([
