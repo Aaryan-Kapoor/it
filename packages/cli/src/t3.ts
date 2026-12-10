@@ -190,8 +190,9 @@ const LISTENING_MOST = 64
 
 /**
  * A moment by both of the machine's clocks: the one that only goes forward, and the calendar's.
- * Neither is enough alone. The calendar's is set back and forward. The one that only goes forward
- * stands still on Linux while the machine sleeps, and on Windows goes on through it.
+ * The first tells how long something lasted, which the calendar's cannot, since it is set back
+ * and forward. But on Linux it stands still while the machine sleeps, where only the calendar's
+ * shows that it slept, and on Windows it goes on through a sleep.
  */
 export interface Moment {
   ran: number
