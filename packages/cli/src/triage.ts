@@ -38,7 +38,7 @@ export interface Installation {
 
 /** What a person at a terminal is told: what triage is, and the one thing to say to their agent. */
 export const FOR_A_PERSON = [
-  '`it triage` is for when something in It does not work. Your own agent reads how It stands on this machine, tells you what it found and what it would change, and changes nothing until you say yes. Where It itself needs fixing, it drafts a report for It’s public repository, which is filed only once you have read all of it and said yes.',
+  '`it triage` is for when something in It does not work. Your own agent reads how It stands on this machine, tells you what it found and what it would change, and changes nothing until you say yes. Where It itself needs fixing, it drafts an issue for It’s public repository, which is filed only once you have read all of it and said yes.',
   '',
   'Say this to your agent: “Run `it triage` and follow what it prints.”',
   '',
