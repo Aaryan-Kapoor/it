@@ -4136,7 +4136,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // A screen's home is its pages, with nothing to start
   await two.page.goto(APP)
   offered.home =
-    (await until(() => two.page.locator('main.grid-view').isVisible())) && (await two.page.locator('.fr-bar, .gr-start').count()) === 0
+    (await until(() => two.page.locator('main.grid-view').isVisible())) && (await two.page.locator('.fr-bar, .pl').count()) === 0
       ? 'the pages'
       : 'something else'
   for (const managing of ['machines', 'displays']) {
@@ -6630,11 +6630,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     'when the tour’s pages are taken away at its end, the screen goes back to the pages, and with nothing begun it offers things to ask for',
     onTourMenu === true &&
       (await until(
-        // The pages, which with nothing begun offer a few things to ask an agent for, each to copy, over what starts an agent
+        // The pages, which with nothing begun offer a few things to ask an agent for, each to copy, under the pill that starts an agent
         async () =>
           new URL(three.page.url()).pathname === '/' &&
           (await three.page.locator('.starters-list li').count()) > 0 &&
-          (await three.page.locator('.gr-start .hm-composer').count()) === 1,
+          (await three.page.locator('.pl-dock .pl').count()) === 1,
         30_000,
         500,
       )) &&
@@ -7133,7 +7133,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   section('An agent started from It')
   // The person starts an agent from It's site, for Codex on a machine that joined. The start is
   // made through the backend as the site makes it, by the owner's own browser, and not through the
-  // site's start box: `startOne` is where the start box takes over once the site has it. Codex is
+  // site's composer: `startOne` is where the composer takes over once the site has it. Codex is
   // a stand-in that does what a started agent is told to do: it reads what It tells it on its
   // input, says what it is doing and what it has to say with `it doing` and `it say`, and makes its
   // workspace's page with `it create --open` (e2e/lib.mjs). Codex is not reopened here by
@@ -7166,7 +7166,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       chose === 'answered' && Boolean(canStart),
       `${chose} ${JSON.stringify((await machineNow())?.starts)} connector said: ${connectorW.log.slice(-600)}`,
     )
-    /** A start, as the site's start box makes it: on that machine, in Codex, in the folder, with what the person typed. */
+    /** A start, as the site's composer makes it: on that machine, in Codex, in the folder, with what the person typed. */
     const startOne = async (prompt) =>
       ask(
         'mutation',
@@ -7199,7 +7199,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       const said = await ask('query', 'workspaces:get', { key }, await ownerToken())
       return said.ok ? said.value : undefined
     }
-    // The first is sent with a file, as the start box sends one: asked for, the file put in place, and asked for again with it
+    // The first is sent with a file, as the composer sends one: asked for, the file put in place, and asked for again with it
     const withStart = fileOf('dates.txt', `the first week of May ${PRIVATE_MARK}`)
     const startId = `e2e-start-${randomBytes(6).toString('hex')}`
     const startArgs = {
@@ -7353,44 +7353,59 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       Boolean(working) && stopping.ok && stopping.value?.stopping === true && Boolean(stoppedNow),
       `${JSON.stringify({ working: Boolean(working), stopping, now: (await workspaceOf(longKey))?.status })} connector said: ${connectorW.log.slice(-600)}`,
     )
-    // The same, from a person's hands: the start box at the foot of the pages, the workspace it opens, the change
-    // into the page its agent makes, the seat over that page, an answer and a message given there,
-    // and Stop
+    // The same, from a person's hands: the pill at the foot of the pages, the composer it opens, the
+    // new card that comes up first, the workspace it opens, the change into the page its agent
+    // makes, the seat over that page, an answer and a message given there, and Stop
     const atHome = box.page
     const machineName = marked('e2e start box')
-    /** Starts an agent from the start box at the foot of the pages as a person does, and answers the workspace it opens, by its id. */
-    /** Chooses a file in the box a button opens a chooser for, as a person does. */
+    /** Chooses a file in the chooser a button opens, as a person does. */
     const attach = async (button, file) => {
       const [chooser] = await Promise.all([atHome.waitForEvent('filechooser', { timeout: 10_000 }), button.click()])
       await chooser.setFiles(file)
     }
+    /** Starts an agent from the pill at the foot of the pages as a person does, opens the card that comes up for it, and answers the workspace by its id. */
     const startFromSite = async (prompt, file) => {
       await atHome.goto(`${APP}/`)
-      const asking = atHome.getByLabel('What should the agent do?')
-      await awaited('the pages did not show the start box', () => asking.isVisible(), 20_000)
-      await asking.fill(prompt)
-      // With a file, attached in the start box itself
-      if (file) await attach(atHome.locator('.hm-composer [aria-label="Attach files or pictures"]').first(), file)
-      // Each part of the line under the box opens the one picker on its own half, where a choice is pressed
-      const chip = (name) => atHome.locator(`button[data-picker="${name}"]`)
-      const choose = async (name, text) => {
-        await chip(name).click()
-        await atHome
-          .locator('.hm-pk [role="option"]')
-          .filter({ has: atHome.locator('.hm-opt-l', { hasText: text }) })
+      const pill = atHome.locator('.pl-words')
+      await awaited('the pages did not show the pill', () => pill.isVisible(), 20_000)
+      // Pressed, the pill is the composer, with the keyboard in its words
+      await pill.click()
+      await atHome.locator('.cp-words').fill(prompt)
+      // Each choice is made in a menu, which a control of the composer opens over it
+      const menu = (name) => atHome.locator(`.cp [data-menu="${name}"]`)
+      const row = (text) =>
+        atHome
+          .locator('.pop [data-row]')
+          .filter({ has: atHome.locator('.pop-name', { hasText: text }) })
           .first()
-          .click()
+      // With a file, chosen from the plus
+      if (file) {
+        await menu('plus').click()
+        await attach(row(/^Files$/), file)
       }
-      // The machine, of the several that are the owner's: from its own part of the line where
-      // another machine could start an agent too, and otherwise from the folder's, whose half of
-      // the picker holds the machines. Then Codex there, and the folder, typed as a person types a path
-      await choose((await chip('machine').count()) ? 'machine' : 'folder', machineName)
-      await choose('app', /^Codex$/)
-      await chip('folder').click()
-      // What is typed as a path is offered as the folder, or finds the folder of that path the machine has used, and Enter takes it
-      await atHome.getByLabel('Search, or type a folder’s path').fill(folder)
-      await atHome.getByLabel('Search, or type a folder’s path').press('Enter')
-      await atHome.getByRole('button', { name: /^Start/ }).click()
+      // The machine, of the several that are the owner's. Then Codex there, by its own default, from the
+      // model's list of agent apps, and the folder, typed as a person types a path and taken with Enter
+      await menu('machine').click()
+      await row(machineName).click()
+      await menu('model').click()
+      await atHome.locator('.pop-side-b[aria-label="Codex"]').click()
+      await row(/^Codex’s default$/).click()
+      await menu('folder').click()
+      await atHome.locator('.pop').getByLabel('Path').fill(folder)
+      await atHome.locator('.pop').getByLabel('Path').press('Enter')
+      await atHome.getByRole('button', { name: 'Start', exact: true }).click()
+      // The person stays on the pages, where the new card comes up first with the keys on it, and from there it is opened
+      const first = atHome.locator('.gr-card').first()
+      const came = await until(
+        async () =>
+          (await atHome.locator('.cp').count()) === 0 &&
+          /^\/w\/w[a-z0-9]+$/.test((await first.getAttribute('href').catch(() => null)) ?? '') &&
+          (await first.evaluate((el) => el === document.activeElement).catch(() => false)),
+        20_000,
+        200,
+      )
+      if (!came) return undefined
+      await atHome.keyboard.press('Enter')
       await until(() => /\/w\/w[a-z0-9]+$/.test(atHome.url()), 20_000, 200)
       return /\/w\/(w[a-z0-9]+)$/.exec(atHome.url())?.[1]
     }
@@ -7411,13 +7426,13 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       : undefined
     const seated = intoPage ? await until(() => atHome.locator('.ws-seat').first().isVisible(), 20_000, 250) : undefined
     check(
-      'started from the start box at the foot of the pages, the agent opens the workspace at its own address, which changes into the page its agent made, with the seat over it',
+      'started from the pill at the foot of the pages, the agent’s card comes up first with the keys on it, and opened, its workspace changes into the page its agent made, with the seat over it',
       Boolean(siteKey) && Boolean(intoPage) && Boolean(seated) && (await workspaceOf(siteKey))?.face?.slug === `plan-${siteKey.slice(1, 13)}`,
       `${atHome.url().replace(/#.*/, '')} ${JSON.stringify((await workspaceOf(siteKey ?? ''))?.status)} says: ${(await atHome.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)}`,
     )
     const siteSaved = path.join(folder, `sent-with-the-start-${siteKey}.txt`)
     check(
-      'and the file attached in the start box was written out by its agent with `it save`',
+      'and the file attached in the composer was written out by its agent with `it save`',
       Boolean(siteKey) && existsSync(siteSaved) && readFileSync(siteSaved).equals(readFileSync(fromTheBox)),
       `saved: ${existsSync(siteSaved)}`,
     )
@@ -7516,7 +7531,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       Boolean(tapped) && Boolean(tapReached),
       `${existsSync(siteReopened) ? readFileSync(siteReopened, 'utf8').length : 0} characters given; connector said: ${connectorW.log.slice(-400)}`,
     )
-    /** Starts a long run from the start box, and says whether the workspace then offers Stop, and whether pressing it stops the run. */
+    /** Starts a long run from the pill, and says whether the workspace then offers Stop, and whether pressing it stops the run. */
     const stopFromSite = async (prompt) => {
       const key = await startFromSite(prompt)
       const working = key ? await until(async () => (await workspaceOf(key))?.status === 'working', 60_000, 500) : undefined
@@ -7538,7 +7553,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     }
     const longRun = await stopFromSite(marked('Plan it all, take your time, and ask nothing'))
     check(
-      'and a long run started from the start box is ended by the Stop the workspace offers, which says it stopped',
+      'and a long run started from the pill is ended by the Stop the workspace offers, which says it stopped',
       longRun.working && longRun.offered && longRun.stopped,
       JSON.stringify(longRun),
     )
