@@ -781,6 +781,17 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   save: [2, 'save <action-id> <file> [--number <n>]'],
   ack: [1, 'ack <action-id> [--failed]'],
 }
+const TOUR_ANSWER_USAGE = "tour answer <action-id> [- | '<json>' | --file <path>] [--wait | --no-wait] [--timeout <seconds>]"
+// The parts of a command that take a number of words of their own, counting the part's name:
+// with one count for the whole command, a word more than `tour clear` takes, given after --,
+// would let it remove the tour's pages. `tour next` refuses any word after it by itself
+const PART_WORDS: Record<string, Record<string, [most: number, usage: string]>> = {
+  tour: {
+    show: [2, 'tour show (<name> | next)'],
+    answer: [3, TOUR_ANSWER_USAGE],
+    clear: [1, 'tour clear'],
+  },
+}
 const RUNNING =
   '`it serve` runs It in this terminal, and `it service install | uninstall | status | logs` registers it to run in the background, takes it away, says how it is, or prints what it wrote down.'
 /**
@@ -815,7 +826,9 @@ const noSuchCommand = (cmd: string): Problem =>
  */
 function noMore(cmd: string, a: Args): void {
   if (!Object.hasOwn(WORDS, cmd)) return
-  const [most, usage] = WORDS[cmd]!
+  const parts = Object.hasOwn(PART_WORDS, cmd) ? PART_WORDS[cmd]! : {}
+  const part = a._[0]
+  const [most, usage] = part !== undefined && Object.hasOwn(parts, part) ? parts[part]! : WORDS[cmd]!
   // A word for help after a value is a word like any other (see `parse`), and none of these
   // commands takes it as a value. After --, every word is taken as written
   const stray = beforeDashes(a).findIndex(helpWord)
@@ -1298,7 +1311,7 @@ function pictureFolderFor(c: { session: { harness: string; id: string } | null }
 export const PLAIN_ANSWER = (id: string) =>
   `Give the JSON as one argument in single quotes, on one line, with every apostrophe in its words written as ’ or as \\u0027: \`it tour answer ${id} '{"say":"That’s it."}'\`. In PowerShell, write it the same way, with each apostrophe as two, ’ ‘ “ ” – — ― as \`\\u2019\`, \`\\u2018\`, \`\\u201c\`, \`\\u201d\`, \`\\u2013\`, \`\\u2014\` and \`\\u2015\`, and no \`--%\`: \`it tour answer ${id} '{"say":"That''s it."}'\`. Do not pipe it in there, which turns every letter outside ASCII into a question mark.`
 async function tourAnswer(a: Args, counted: (code?: string) => void) {
-  const USAGE = "tour answer <action-id> [- | '<json>' | --file <path>] [--wait | --no-wait] [--timeout <seconds>]"
+  const USAGE = TOUR_ANSWER_USAGE
   if (a._[0] === 'answer') {
     const id = need(a._[1], 'which action', USAGE)
     if (a.flags.wait === true && a.flags['no-wait'] === true)

@@ -728,7 +728,9 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
         [['open', 'plan', 'Kitchen'], 'Kitchen'],
         [['delete', 'plan', 'other'], 'other'],
         [['status', 'now'], 'now'],
-        [['tour', 'show', 'start', 'again', 'more'], 'more'],
+        [['tour', 'show', 'start', 'again', 'more'], 'again'],
+        [['tour', 'show', 'start', 'again'], 'again'],
+        [['tour', 'clear', 'all'], 'all'],
         [['tour', 'answer', 'action-1', '{"say":"two', 'words"}'], 'words"}'],
       ] as const) {
         const ran = await run(m, [...args], b.env)
@@ -3168,6 +3170,45 @@ describe.skipIf(process.platform === 'win32')('-h after a command', () => {
         expect([word, more.code, error(more).message]).toEqual([word, 2, `It does not know what to do with "${word}".`])
         expect(error(more).hint).not.toContain('To see the help')
       }
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('after -- a word more than a part of a command takes is refused, and the part does nothing', async () => {
+    const m = machine()
+    const b = await backend(m, () => null)
+    try {
+      for (const word of ['-h', '--help', '--help=false', 'extra'])
+        for (const [words, usage] of [
+          // `clear` removes the tour's pages and `show` publishes one: neither may run with a word it has no use for
+          [['tour', 'clear', '--', word], 'Usage: it tour clear'],
+          [['tour', '--', 'clear', word], 'Usage: it tour clear'],
+          [['tour', 'show', 'menu', '--', word], 'Usage: it tour show (<name> | next)'],
+          [['tour', 'show', 'next', '--', word], 'Usage: it tour show (<name> | next)'],
+          [['tour', 'show', '--', 'menu', word], 'Usage: it tour show (<name> | next)'],
+          [['tour', 'answer', 'a1', '{}', '--', word], 'Usage: it tour answer <action-id>'],
+          [['service', 'status', '--', word], 'Usage: it service install | uninstall | status | logs'],
+          [['runs', 'clear', '--', word], 'Usage: it runs [clear]'],
+          [['network', 'on', '--', word], 'Usage: it network [on | off | tailscale | internet]'],
+          [['https', 'off', '--', word], 'Usage: it https [on | off]'],
+          [['telemetry', 'off', '--', word], 'Usage: it telemetry [on | off]'],
+          [['updates', 'off', '--', word], 'Usage: it updates [on | off]'],
+        ] as const) {
+          b.asked.length = 0
+          const ran = await run(m, [...words], b.env)
+          expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+          expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+          expect(error(ran).hint, words.join(' ')).toMatch(new RegExp(`^${usage.replace(/[|()[\]]/g, '\\$&')}`))
+          expect(error(ran).hint, words.join(' ')).not.toContain('To see the help')
+          expect(b.asked, words.join(' ')).toEqual([])
+        }
+      // `it tour next` says so in its own words, and waits for nothing
+      for (const word of ['-h', '--help', 'extra']) {
+        const ran = await run(m, ['tour', 'next', '--', word], b.env)
+        expect([word, ran.code, ran.out, error(ran).message]).toEqual([word, 2, '', '`it tour next` takes nothing after it.'])
+      }
+      expect(b.asked).toEqual([])
     } finally {
       await b.close()
     }
