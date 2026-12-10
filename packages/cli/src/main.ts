@@ -2866,7 +2866,17 @@ async function settingUp(a: Args, joined: boolean) {
     // there to have asked, as when an upgrade runs setup by itself
     const byPerson = sessionAsked() === undefined && process.stdin.isTTY === true
     // and only the apps it names: one that `--only` or `--without` leaves as it is stays turned off
-    const outcomes = await reconcile(wanted, say, false, byPerson ? (choice?.named ?? wanted) : [])
+    // What connecting the apps says is said as it happens, and kept, so that nothing it said is said again below
+    const saidConnecting = new Set<string>()
+    const outcomes = await reconcile(
+      wanted,
+      (line) => {
+        saidConnecting.add(line)
+        say(line)
+      },
+      false,
+      byPerson ? (choice?.named ?? wanted) : [],
+    )
     woken ??= await chosen(wanted)
     const after = await detectAll()
     // The site is told what was found, and no more than that. Whether this machine can hear a
@@ -2916,7 +2926,7 @@ async function settingUp(a: Args, joined: boolean) {
     // Each is kept as well, with the app it is of, for the agent to pass on whole
     const notes: { id?: Harness; line: string }[] = []
     const note = (line: string, id?: Harness) => {
-      say(`\n${line}`)
+      if (!saidConnecting.has(line)) say(`\n${line}`)
       notes.push({ id, line })
     }
     const shut = codexShut(after, woken.includes('codex') ? await codexReopenedNow(after) : undefined)

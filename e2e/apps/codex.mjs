@@ -849,7 +849,9 @@ trust_level = "trusted"
       : 'with full access in Codex’s own settings and no rule for `it`, setup says nothing of a reopened conversation here, where its sandbox is given what `it` needs',
     again.code === 0 &&
       reopenedSaid === windows &&
-      (windows ? again.err.includes('prefix_rule(pattern=["it"], decision="allow")') : /your rules file was left unchanged/.test(again.err)),
+      (windows ? again.err.includes('prefix_rule(pattern=["it"], decision="allow")') : true) &&
+      // Said once, where connecting Codex says it, and not again among what is left to do
+      (again.err.match(/your rules file was left unchanged/g) ?? []).length === 1,
     again.err || again.out,
   )
   // Codex's own commands, which setup runs, leave Codex asking the internet about its plugins for
