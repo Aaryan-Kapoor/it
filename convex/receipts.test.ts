@@ -208,6 +208,82 @@ describe('receipts, by which each taking of a click is told from every other', (
     await expect(laptop.as.mutation(api.delivery.claim, { ids: [a], receipt: 'short' })).rejects.toThrow()
   })
 
+  test('a taking asked for again once a later taking has come and gone is not made afresh, and its late giving up sets nothing aside for a conversation that came back', async () => {
+    const { laptop, click, row, offered, expire } = await setup()
+    const id = await click()
+    // The first asking is slow on its way, the machine asks again under the same receipt, and that asking is the one answered
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [id], for: SESSION, receipt: R1 })).toEqual([id])
+    // Its hold runs out, the conversation is heard from again, and a second taking takes the click and gives it back
+    await expire()
+    expect(await laptop.as.mutation(api.delivery.unpark, { for: SESSION })).toBe(0)
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [id], for: SESSION, receipt: R2 })).toEqual([id])
+    await laptop.as.mutation(api.delivery.release, { id, receipt: R2 })
+    const after = await row(id)
+    expect(after).toMatchObject({ delivery: 'pending', claim: { receipt: R2 } })
+    // Only now does the first asking arrive. Its receipt is of a taking that is over: the click is free, and is not taken under it
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [id], for: SESSION, receipt: R1 })).toEqual([])
+    expect(await row(id)).toEqual(after)
+    // So the first taking's giving up, which was decided before the conversation came back, sets nothing aside
+    expect(await laptop.as.mutation(api.delivery.park, { id, receipt: R1, for: SESSION, all: true })).toBe('again')
+    expect(await row(id)).toEqual(after)
+    expect(await laptop.as.mutation(api.delivery.renew, { ids: [id], receipts: [{ id, receipt: R1 }] })).toEqual([])
+    expect(await offered()).toEqual([id])
+    // And the click is taken afresh under a receipt of its own, whose giving up does count
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [id], for: SESSION, receipt: R3 })).toEqual([id])
+    expect(await laptop.as.mutation(api.delivery.park, { id, receipt: R3, for: SESSION })).toBe(true)
+    expect(await row(id)).toMatchObject({ delivery: 'pending', parkedBy: laptop.id })
+  })
+
+  test('a taking asked for again once a later taking has come and gone cannot say that the click was handed over', async () => {
+    const { laptop, desktop, click, row, code, expire } = await setup()
+    const [id, elsewhere] = [await click(), await click()]
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [id, elsewhere], for: SESSION, receipt: R1 })).toEqual([id, elsewhere])
+    await expire()
+    // One is taken again on the same machine and given back, the other by another of the person's machines, whose hold runs out
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [id], for: SESSION, receipt: R2 })).toEqual([id])
+    await laptop.as.mutation(api.delivery.release, { id, receipt: R2 })
+    expect(await desktop.as.mutation(api.delivery.claim, { ids: [elsewhere], receipt: R3 })).toEqual([elsewhere])
+    await expire()
+    const after = [await row(id), await row(elsewhere)]
+    // The first asking arrives late, with both clicks free: neither is taken under it
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [id, elsewhere], for: SESSION, receipt: R1 })).toEqual([])
+    // So the word that the first taking handed them over, which is not true of the later ones, is refused
+    for (const late of [id, elsewhere])
+      expect(await code(laptop.as.mutation(api.delivery.handedOff, { id: late, route: 'addon', receipt: R1 }))).toBe('conflict')
+    expect([await row(id), await row(elsewhere)]).toEqual(after)
+    expect(after[0]).toMatchObject({ delivery: 'pending', claim: { receipt: R2 } })
+    expect(after[1]).toMatchObject({ delivery: 'pending', claim: { receipt: R3, machineId: desktop.id } })
+  })
+
+  test('a receipt stays spent across a taking made with none, on a click kept before spent receipts were, and for the last thirty-two takings of a click', async () => {
+    const { t, laptop, click, row, expire, legacyClick } = await setup()
+    const id = await click()
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [id], for: SESSION, receipt: R1 })).toEqual([id])
+    await expire()
+    // An It from before receipts takes it next, and gives it back
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [id], for: SESSION })).toEqual([id])
+    await laptop.as.mutation(api.delivery.release, { id })
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [id], for: SESSION, receipt: R1 })).toEqual([])
+    expect((await row(id)).claim?.receipt).toBeUndefined()
+    // A click whose last taking was kept before the receipts of earlier ones were: it is read as having none, and its own is spent once another takes it
+    const kept = await legacyClick()
+    await t.run((ctx) => ctx.db.patch(kept, { claim: { receipt: R1, session: SESSION, machineId: laptop.id, generation: 0 } }))
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [kept], for: SESSION, receipt: R2 })).toEqual([kept])
+    await laptop.as.mutation(api.delivery.release, { id: kept, receipt: R2 })
+    expect(await laptop.as.mutation(api.delivery.claim, { ids: [kept], for: SESSION, receipt: R1 })).toEqual([])
+    expect(await row(kept)).toMatchObject({ delivery: 'pending', claim: { receipt: R2 } })
+    // However often a click is taken, no more than the last thirty-two earlier receipts are kept with it, and each of those stays spent
+    const many = await click()
+    const nth = (n: number) => `receipt-of-taking-number-${String(n).padStart(4, '0')}`
+    for (let n = 0; n < 40; n++) {
+      expect(await laptop.as.mutation(api.delivery.claim, { ids: [many], for: SESSION, receipt: nth(n) })).toEqual([many])
+      await laptop.as.mutation(api.delivery.release, { id: many, receipt: nth(n) })
+    }
+    expect((await row(many)).claim).toMatchObject({ receipt: nth(39), earlier: Array.from({ length: 32 }, (_, n) => nth(n + 7)) })
+    for (let n = 7; n < 40; n++) expect(await laptop.as.mutation(api.delivery.claim, { ids: [many], for: SESSION, receipt: nth(n) })).toEqual([])
+    expect((await row(many)).claim?.receipt).toBe(nth(39))
+  })
+
   test('a late word of a taking says nothing of a click that went on to another conversation or another machine and was taken there', async () => {
     const { t, laptop, desktop, page, click, row, code, expire } = await setup()
     const [toOther, toDesktop] = [await click(), await click()]

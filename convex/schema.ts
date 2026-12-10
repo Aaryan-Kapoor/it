@@ -581,6 +581,11 @@ export default defineSchema({
      * be confirmed by its receipt until the click is taken again. A taking with no receipt was
      * made by an It from before receipts, and a click with none of this was last taken by
      * functions from before it was kept.
+     *
+     * `earlier` holds the receipts of the takings before the last, the newest of them last and
+     * at most thirty-two: a click is not taken again under a receipt that an earlier taking of
+     * it was made under, however late the asking arrives. None where the click was taken once,
+     * or was last taken by functions from before these were kept.
      */
     claim: v.optional(
       v.object({
@@ -588,6 +593,7 @@ export default defineSchema({
         session: v.union(session, v.null()),
         machineId: v.id('machines'),
         generation: v.optional(v.number()),
+        earlier: v.optional(v.array(v.string())),
       }),
     ),
     route: v.optional(v.string()),

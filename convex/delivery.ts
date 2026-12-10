@@ -678,6 +678,31 @@ const holds = (x: Doc<'actions'>, receipt: string, machine: Doc<'machines'>) => 
 /** Whether what a machine says of a click, by a receipt or by none, is said of the click's last taking. */
 const lastTaking = (x: Doc<'actions'>, receipt: string | undefined, machine: Doc<'machines'>) =>
   receipt === undefined ? unreceipted(x) : holds(x, receipt, machine)
+/**
+ * How many receipts of a click's earlier takings are kept with it. A machine gives up on a click
+ * after a handful of takings, and takes it again only once its conversation is heard from again
+ * or the person asks, so this is many times what comes between an asking and the same asking
+ * arriving late. Past it the oldest is let go of, so that a click's record stays small however
+ * often the click is taken.
+ */
+const EARLIER_MOST = 32
+/**
+ * Whether a receipt is spent on a click: an earlier taking of the click was made under it, and
+ * another taking has been made since. Such a receipt is never taken for a new one, however late
+ * an asking under it arrives: taken afresh under it, the click would be held by a taking whose
+ * every word, also the ones said before the takings between, counted again as the last one's.
+ */
+const spent = (x: Doc<'actions'>, receipt: string) => x.claim?.earlier?.includes(receipt) === true
+/**
+ * The receipts of a click's earlier takings as they stand once another taking is made: those
+ * kept so far and the one of the taking that was the last until now, where it had one, the
+ * newest of them last and no more than `EARLIER_MOST`. A click kept before these were has none yet.
+ */
+function earlierOnce(x: Doc<'actions'>): string[] {
+  const was = x.claim?.receipt
+  const kept = x.claim?.earlier ?? []
+  return was === undefined || kept.includes(was) ? kept : [...kept, was].slice(-EARLIER_MOST)
+}
 
 /** The record of when a conversation was last heard from again on a machine, where there is one. */
 const returnOf = (ctx: QueryCtx, machineId: Id<'machines'>, harness: string, sessionId: string) =>
@@ -702,6 +727,9 @@ async function generationOf(ctx: QueryCtx, machineId: Id<'machines'>, harness: s
  * The taking is known by the receipt the caller made for it. Asked again under the same
  * receipt, as after an answer that was lost, a click that taking still holds is held still. One
  * it no longer holds is not taken afresh under it: what was done under that receipt is over.
+ * That holds once another taking has been made since as well, and has itself come to an end:
+ * the click keeps the receipts of its earlier takings (`spent`), and an asking under one of
+ * them, which may arrive long after it was made, takes nothing.
  */
 export const claim = mutation({
   args: { ids: v.array(v.id('actions')), for: v.optional(session), receipt: v.optional(receiptOf) },
@@ -742,6 +770,9 @@ export const claim = mutation({
         held.push(id)
         continue
       }
+      // A receipt that an earlier taking of this click was made under, asked by again after a
+      // later taking: that taking is over, and the click is not taken under its receipt again
+      if (receipt !== undefined && spent(x, receipt)) continue
       const free = x.delivery === 'pending' || (x.delivery === 'leased' && (x.leaseExpiresAt ?? 0) < now)
       if (!free) continue
       // Stopped with its conversation, and not yet marked so: it is marked now, and not given out
@@ -749,6 +780,7 @@ export const claim = mutation({
         await dropStopped(ctx, x)
         continue
       }
+      const earlier = earlierOnce(x)
       await ctx.db.patch(id, {
         delivery: 'leased',
         leaseMachineId: machine._id,
@@ -759,6 +791,8 @@ export const claim = mutation({
           session: expected ?? null,
           machineId: machine._id,
           generation: await generation(expected?.harness ?? x.harness, expected?.id ?? x.sessionId),
+          // And the receipts of the takings before this one, by which an asking under one of them that arrives late is known
+          ...(earlier.length ? { earlier } : {}),
         },
       })
       held.push(id)
