@@ -72,11 +72,14 @@ export function Frame({
       if (!searchAsked) return
       searchAsked = false
       setOpen(true)
-      // Once the field is drawn open, on a phone
-      requestAnimationFrame(() => {
+      const take = () => {
         field.current?.focus()
         field.current?.select()
-      })
+      }
+      // At once where the field is there to take it, so that what is typed next is not lost, and
+      // again once the field is drawn open, on a phone
+      take()
+      requestAnimationFrame(take)
     }
     searchHearers.add(give)
     give()

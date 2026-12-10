@@ -177,8 +177,10 @@ describe('the search', () => {
     // It holds words, so a phone shows the field and not the mark
     expect(find.hasAttribute('data-open')).toBe(true)
     const { askForSearch } = await import('./frame')
+    await act(async () => askForSearch())
+    // At once, so that a letter typed straight after the keys lands in it
+    expect(document.activeElement).toBe(field())
     await act(async () => {
-      askForSearch()
       await new Promise((r) => requestAnimationFrame(r))
     })
     expect(document.activeElement).toBe(field())
