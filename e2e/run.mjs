@@ -93,6 +93,7 @@ import {
   refusedWith,
   screenCode,
   showingOf,
+  showsItsView,
   under,
 } from './site.mjs'
 
@@ -332,17 +333,20 @@ const closedUnder = (site, itsPages, because) => [
 ]
 
 /**
- * Whether a tab shows the site again: loaded, with something drawn, and no screen that says
- * that something went wrong, the site's whole or a view's. That is what a tab whose query of its
- * notifications the backend ran out of time on has to come back to by itself.
+ * Whether a tab shows again, ready to use, the view that belongs to it (`showsItsView`): the
+ * site with its bar, signed in and registered, or the page at its address in a frame the site
+ * has called shown. For a page, the frame also has to hold It's script for that very page, as
+ * `pageIn` asks. That is what a tab whose query of its notifications the backend ran out of time
+ * on has to come back to by itself, after the site has loaded itself again.
  */
-const siteBack = (tab) =>
-  tab
-    .evaluate(
-      () =>
-        document.readyState === 'complete' && (document.getElementById('root')?.childElementCount ?? 0) > 0 && !document.querySelector('main[role="alert"]'),
-    )
-    .catch(() => false)
+const siteBack = async (tab) => {
+  if ((await tab.evaluate(showsItsView).catch(() => false)) !== true) return false
+  const slug = /^\/p\/([^/]+)$/.exec(new URL(tab.url()).pathname)?.[1]
+  if (slug === undefined) return true
+  const frame = shownFrame(tab)
+  const id = await frame?.evaluate(() => (typeof window.It?.action === 'function' ? window.It.id : null)).catch(() => null)
+  return typeof id === 'string' && id === decodeURIComponent(slug)
+}
 
 // How much the stack's log held when this run began. The stack may have served runs before
 // this one, and what one of those left in it is not to stand in for what this one must have caused.

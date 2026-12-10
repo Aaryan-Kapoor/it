@@ -585,3 +585,71 @@ describe('what a browser may name a session for', () => {
     expect(held.refused(SITE, 401)).toBe(0)
   })
 })
+
+// Whether a tab shows the view that belongs to it, ready to use, which is what a tab whose query
+// failed has to come back to. The predicate runs in the browser, so it is run here as a browser
+// runs it, from its source, in small documents built as the site builds each screen
+describe('whether a tab shows the view that belongs to it', () => {
+  let JSDOM
+  beforeAll(async () => {
+    ;({ JSDOM } = await import('jsdom'))
+  })
+  const SPLASH = '<main class="splash" role="status"><span class="mark"><svg></svg></span></main>'
+  const CONNECTING = '<main class="splash" role="status"><span class="mark"><svg></svg></span><span class="muted">Connecting…</span></main>'
+  const WENT_WRONG =
+    '<main class="splash" role="alert"><span class="mark"><svg></svg></span><p class="muted">Something went wrong.</p><button type="button">Start again</button></main>'
+  /** The site with its bar, as an owner's browser and a screen both have it once registered, around one view. */
+  const SITE = (view) =>
+    `<div class="shell" data-view="site"><div class="site"><header class="bar grid-header"><div class="grid-brand"></div><nav><a>Pages</a></nav></header>${view}</div></div>`
+  const GRID = '<main class="grid-view"><a class="cover" href="/p/plan">Plan</a></main>'
+  /** A page shown in a tab of its own, with what its mount holds. */
+  const PAGE = (mount) =>
+    `<div class="shell" data-view="page"><div class="page-container"><main class="page-view"><header class="page-bar page-nav"><h1 class="page-title">Plan</h1></header><div class="mount">${mount}<div class="embeds"></div></div></main></div></div>`
+  const FRAME = (shown) => `<iframe title="Plan" src="about:blank" sandbox="allow-scripts" data-shown="${shown}"></iframe>`
+  const OPENING = `${FRAME(false)}<div class="mount-note" role="status">Opening…</div>`
+  const FAILED =
+    '<div class="mount-note" role="alert"><p class="mount-why">The page could not be reached.</p><p class="muted">It will try again by itself.</p><button type="button">Try again now</button></div>'
+  /** What the predicate answers in a tab at that address, showing that. */
+  const shows = (at, root) => {
+    const dom = new JSDOM(`<!doctype html><html><body><div id="root">${root}</div></body></html>`, {
+      url: `http://localhost:20000${at}`,
+      runScripts: 'outside-only',
+    })
+    try {
+      return dom.window.eval(`(${site.showsItsView.toString()})()`)
+    } finally {
+      dom.window.close()
+    }
+  }
+
+  test.each([
+    ['the owner’s site, or a screen’s, with its bar and its pages', '/', SITE(GRID)],
+    ['a part of the site other than the pages', '/displays', SITE('<main class="list-view"><ul></ul></main>')],
+    ['a page whose frame the site has called shown', '/p/plan', PAGE(FRAME(true))],
+  ])('is so for %s', (_what, at, root) => {
+    expect(shows(at, root)).toBe(true)
+  })
+
+  test.each([
+    ['nothing drawn yet', '/', ''],
+    ['the splash, while the site asks whether the browser is paired', '/', SPLASH],
+    ['“Connecting…”, while the browser signs in or registers as a display', '/', CONNECTING],
+    ['“Connecting…” in a tab that is to show a page', '/p/plan', CONNECTING],
+    ['the whole site saying that something went wrong', '/', WENT_WRONG],
+    ['the site with its bar and its view still loading', '/', SITE('<main class="grid-view" role="status"></main>')],
+    ['the site with its bar and its view saying that something went wrong', '/', SITE('<main class="empty" role="alert"><h2>That did not work</h2></main>')],
+    [
+      'a page whose own view is still loading',
+      '/p/plan',
+      '<div class="shell" data-view="page"><div class="page-container"><main class="page-view" role="status"></main></div></div>',
+    ],
+    ['a page whose frame is still opening', '/p/plan', PAGE(OPENING)],
+    ['a page whose frame is there and not yet called shown', '/p/plan', PAGE(FRAME(false))],
+    ['a page whose mount says that it could not be shown', '/p/plan', PAGE(FAILED)],
+    ['a page shown in a frame beside a note that it could not be', '/p/plan', PAGE(`${FRAME(true)}${FAILED}`)],
+    ['the site’s bar where a page is to be shown', '/p/plan', SITE(GRID)],
+    ['a page shown where the site is to be', '/', PAGE(FRAME(true))],
+  ])('is not so for %s', (_what, at, root) => {
+    expect(shows(at, root)).toBe(false)
+  })
+})

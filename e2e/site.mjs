@@ -625,6 +625,26 @@ export const paired = (page) =>
     .locator('header.bar')
     .isVisible()
     .catch(() => false)
+/**
+ * Whether a tab shows, ready to use, the view that belongs to it, by the same signs the run
+ * waits for elsewhere. A tab at a page's address shows that page: its mount has the one frame
+ * the site has called shown, which it does once It's script in the page has said hello, and no
+ * note that it is opening the page or could not. Any other tab shows the site with its bar,
+ * which the site draws for the owner's browser and for a screen alike, and only once the browser
+ * is signed in and registered as a display, and the view under the bar has loaded. Neither is so
+ * while the site shows its splash or "Connecting…", or says that something went wrong, the whole
+ * site or a view. It runs in the tab (`tab.evaluate(showsItsView)`), so it uses nothing from
+ * outside itself.
+ */
+export function showsItsView() {
+  const root = document.getElementById('root')
+  if (!root || root.querySelector('main[role="status"], main[role="alert"], main.splash')) return false
+  if (/^\/p\/[^/]+$/.test(location.pathname)) {
+    const mount = root.querySelector('.page-view .mount')
+    return Boolean(mount) && mount.querySelectorAll('iframe[data-shown="true"]').length === 1 && !mount.querySelector('.mount-note')
+  }
+  return Boolean(root.querySelector('header.bar')) && !root.querySelector('.page-view')
+}
 /** Waits for a tab to show the site as a paired browser sees it, and says what it shows when it does not. */
 async function untilPaired(page, how) {
   const end = Date.now() + 20_000
