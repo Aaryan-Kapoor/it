@@ -483,9 +483,7 @@ function LivePreviews() {
       <span className="row-main">
         <span className="row-name">Live previews</span>
         <span className="row-sub">
-          {named
-            ? 'How many cards on this screen show their page running. The rest show a picture. Each live preview takes some of this device’s memory.'
-            : 'How many cards on this screen show their page running. It’s backend functions are older, so at most nine do.'}
+          {named ? 'Each live preview takes some of this device’s memory.' : 'It’s backend functions are older, so at most nine cards show their page running.'}
         </span>
       </span>
       <span className="row-actions">
