@@ -93,9 +93,17 @@ const READ_MOST = 12 * 1024 * 1024
  */
 const CLICK_BESIDE = 2048
 const CLICK_MOST = LIMITS.actionPayloadBytes + CLICK_BESIDE
-/** What a click's record came to, as what it carried, the list of its files, and the most of everything else. */
+/**
+ * What a click's record came to, as what it carried, the list of its files, the receipts of its
+ * earlier takings where it keeps any, and the most of everything else. Those receipts are at
+ * most thirty-two short strings (`EARLIER_MOST`), a little over two kilobytes where each is as
+ * long as a receipt may be, and are counted once the click is read, out of what is left over.
+ */
 const carried = (bytes: TextEncoder, x: Doc<'actions'>) =>
-  bytes.encode(x.payload).length + (x.files ? bytes.encode(JSON.stringify(x.files)).length : 0) + CLICK_BESIDE
+  bytes.encode(x.payload).length +
+  (x.files ? bytes.encode(JSON.stringify(x.files)).length : 0) +
+  (x.claim?.earlier ? bytes.encode(JSON.stringify(x.claim.earlier)).length : 0) +
+  CLICK_BESIDE
 
 async function listeningRows(
   ctx: QueryCtx,
@@ -770,8 +778,8 @@ export const claim = mutation({
         held.push(id)
         continue
       }
-      // A receipt that an earlier taking of this click was made under, asked by again after a
-      // later taking: that taking is over, and the click is not taken under its receipt again
+      // A receipt that an earlier taking of this click was made under, asked under again after
+      // a later taking: that taking is over, and the click is not taken under its receipt again
       if (receipt !== undefined && spent(x, receipt)) continue
       const free = x.delivery === 'pending' || (x.delivery === 'leased' && (x.leaseExpiresAt ?? 0) < now)
       if (!free) continue
