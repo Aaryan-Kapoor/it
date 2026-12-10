@@ -936,7 +936,7 @@ async function factsHere(slug?: string, tour = false, unclaimedLeft?: 'unanswere
 /** What the connector says of the way to a conversation (`/route`), or null where it could not be asked or gave no answer that is one. */
 async function routeOf(session: { harness: string; id: string }): Promise<Route | null> {
   // The thread of T3 Code this command says it runs in, which T3 Code sets for the commands of the Claude Code and Codex it runs:
-  // the connector reads that thread first, and notes it only where T3 Code says it runs this conversation
+  // the connector reads that thread beside the running ones, and notes it only where T3 Code says it runs this conversation
   const claimed = process.env.T3CODE_THREAD_ID ?? ''
   const thread =
     (session.harness === 'claude-code' || session.harness === 'codex') && T3_THREAD_CLAIM.test(claimed) ? `&thread=${encodeURIComponent(claimed)}` : ''
