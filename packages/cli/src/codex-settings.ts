@@ -28,10 +28,17 @@
  * may not, and the network is only looked for, as something that also lets `it` through. On Windows, Codex's elevated sandbox
  * runs commands as accounts of its own, which It's folder is closed to, and there the network
  * lets nothing through: the rule is the one way.
+ *
+ * None of that is what a conversation runs with once It has reopened it. Auto-wake starts it in
+ * the mode chosen for Codex under Machines, and gives the sandbox of that mode on the command
+ * line, which wins over the settings: full access in a person's own settings is not carried into
+ * it. So whether `it` reaches It there is asked apart, of the mode (`codexReopenedLetsItOut`).
  */
-import { readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { WAKE_MODES } from '@it/protocol'
+import { CODEX_RULES_MOST, codexRulesIn, decided, type PrefixRule } from './codex-rules'
 
 /** The rule that lets `it`, and nothing else, run outside Codex's sandbox: one line of a file in Codex's `rules` folder. */
 export const CODEX_RULE = 'prefix_rule(pattern=["it"], decision="allow")'
@@ -111,6 +118,9 @@ const codexHome = () => process.env.CODEX_HOME || path.join(os.homedir(), '.code
 export const CODEX_RULE_FILE = process.env.CODEX_HOME
   ? path.join(path.resolve(process.env.CODEX_HOME), ...CODEX_RULES_REL.split('/'))
   : `~/.codex/${CODEX_RULES_REL}`
+/** A file in Codex's rules folder, or the folder itself where `file` is empty, as a person is shown it. */
+const rulesShown = (file: string) =>
+  process.env.CODEX_HOME ? path.join(path.resolve(process.env.CODEX_HOME), 'rules', file) : `~/.codex/rules${file ? `/${file}` : ''}`
 
 /** Codex's settings file as text, null when there is none, false when it could not be read. */
 export function codexConfig(home = codexHome()): string | null | false {
@@ -122,24 +132,64 @@ export function codexConfig(home = codexHome()): string | null | false {
 }
 
 /**
- * Whether a rule of the person's lets every `it` command out of Codex's sandbox. Codex reads
- * every file ending in `.rules` in its `rules` folder, and writes such rules itself when a
- * person answers "don't ask again": those name a command and its first words, as in
- * `["it", "status"]`, and only one that names `it` alone covers every `it` command.
+ * Where It cannot tell what Codex's rules say: a file in its rules folder, or the folder itself
+ * where `file` is empty, that could not be read (`unread`), or that holds something It does not
+ * follow (`unfollowed`), which may be something Codex itself refuses.
  */
-export function codexRuleLetsItOut(home = codexHome()): boolean {
+export type CodexRulesUnknown = { unknown: 'unread' | 'unfollowed'; file: string }
+/** What Codex's rules say of `it`: that one lets every `it` command out of its sandbox, that none does, or that It cannot tell. */
+export type CodexRule = boolean | CodexRulesUnknown
+
+/**
+ * Every rule in Codex's rules folder, or what keeps It from telling them. Codex reads every file
+ * ending in `.rules` there, and a file it cannot read whole is one it refuses. No folder is no rules.
+ */
+function codexRules(home: string): PrefixRule[] | CodexRulesUnknown {
+  const dir = path.join(home, 'rules')
+  let names: string[]
   try {
-    const dir = path.join(home, 'rules')
-    return readdirSync(dir)
-      .filter((name) => name.endsWith('.rules'))
-      .some((name) =>
-        readFileSync(path.join(dir, name), 'utf8')
-          .split('\n')
-          .some((line) => /^\s*prefix_rule\(\s*pattern\s*=\s*\[\s*["']it["']\s*\]\s*,\s*decision\s*=\s*["']allow["']/.test(line)),
-      )
-  } catch {
-    return false
+    names = readdirSync(dir)
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? [] : { unknown: 'unread', file: '' }
   }
+  const all: PrefixRule[] = []
+  for (const file of names.filter((name) => name.endsWith('.rules')).sort()) {
+    const rules = rulesOf(path.join(dir, file))
+    if (rules === null) continue
+    if (!Array.isArray(rules)) return { unknown: rules, file }
+    all.push(...rules)
+  }
+  return all
+}
+
+/**
+ * The rules of one file, null where it is not there, or why It cannot tell them. Only a file is
+ * read, and only one small enough for the reader to follow, so that nothing in the folder can keep
+ * setup waiting: a larger one is one It does not follow.
+ */
+function rulesOf(file: string): PrefixRule[] | CodexRulesUnknown['unknown'] | null {
+  let text: string
+  try {
+    const found = statSync(file)
+    if (!found.isFile()) return 'unread'
+    if (found.size > CODEX_RULES_MOST) return 'unfollowed'
+    text = readFileSync(file, 'utf8')
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'unread'
+  }
+  return codexRulesIn(text) ?? 'unfollowed'
+}
+
+/**
+ * Whether a rule of the person's lets every `it` command out of Codex's sandbox, or what keeps It
+ * from telling. Codex writes rules itself when a person answers "don't ask again": those name a
+ * command and its first words, as in `["it", "status"]`, and only one that names `it` alone covers
+ * every `it` command. Codex takes the strictest rule a command matches, in whichever file, so one
+ * that asks or forbids of `it` alone wins over one that allows.
+ */
+export function codexRuleLetsItOut(home = codexHome()): CodexRule {
+  const rules = codexRules(home)
+  return Array.isArray(rules) ? decided(rules, ['it']) === 'allow' : rules
 }
 
 const bare = (s: string) => s.replace(/^["']|["']$/g, '')
@@ -244,22 +294,59 @@ function codexFullAccess(config: string): boolean {
 
 /**
  * Whether Codex lets `it` reach It, as far as what is on this machine says: by a rule that lets
- * `it` out of the sandbox, or by a sandbox that has the network. False where plainly neither. A
- * sandbox that runs commands as accounts of its own is given the network to no end: `it` may not
- * read It's folder there.
+ * `it` out of the sandbox, or by a sandbox that has the network. False where plainly neither, and
+ * undefined where it turns on rules It cannot tell. A sandbox that runs commands as accounts of
+ * its own is given the network to no end: `it` may not read It's folder there.
  */
 export function codexLetsItOut(
   config: string | null | false = codexConfig(),
-  rule = codexRuleLetsItOut(),
+  rule: CodexRule = codexRuleLetsItOut(),
   platform: NodeJS.Platform = process.platform,
 ): boolean | undefined {
-  if (rule) return true
+  if (rule === true) return true
   const network = codexGivesNetwork(config)
-  if (network && config && codexRunsApart(config, platform) && !codexFullAccess(config)) return false
-  return network
+  const without = network && config && codexRunsApart(config, platform) && !codexFullAccess(config) ? false : network
+  return without === false && rule !== false ? undefined : without
+}
+
+/**
+ * Whether Codex lets `it` reach It in a conversation that It reopened, which runs in the mode
+ * chosen for Codex under Machines (`mode`, one of `WAKE_MODES`) and not as Codex's settings have
+ * it in a window: `carrying` gives the sandbox of the mode on the command line, which wins over
+ * them. So full access in the settings says nothing of it.
+ *
+ * - With a rule that lets `it` out of the sandbox, it does in every mode: a rule that allows
+ *   lets its command through whoever approves, and runs it as the person.
+ * - Full Access has no sandbox, and `it` runs there as it does in a terminal.
+ * - Approve for me and Ask for approval are the sandbox for a workspace, given the network and
+ *   It's folder to write in, which is what `it` needs. On Windows It's folder is not given, since
+ *   Codex leaves a folder it gave its sandbox open to every sandboxed command after it, and the
+ *   elevated sandbox there runs commands as accounts It's folder is closed to. Where Codex has no
+ *   sandbox set up there, every command no rule lets through would ask. So on Windows the rule is
+ *   the one way: without it `it` is refused where nobody approves, and under the reviewer each
+ *   `it` command waits on a model that may refuse it, which is nothing to count on.
+ * - Read Only is the read-only sandbox, which has no network on any system: the rule is the one
+ *   way there too. A mode with a name this It does not know is run as Read Only.
+ *
+ * Undefined where only the rule would let `it` out, and It cannot tell Codex's rules.
+ */
+export function codexReopenedLetsItOut(
+  mode: string,
+  rule: CodexRule = codexRuleLetsItOut(),
+  platform: NodeJS.Platform = process.platform,
+): boolean | undefined {
+  if (rule === true || mode === 'full-access') return true
+  const without = (mode === 'approve-for-me' || mode === 'ask') && platform !== 'win32'
+  // Where only a rule would let it out, and It cannot tell the rules, it cannot tell this either
+  return without || rule === false ? without : undefined
 }
 
 const WHY = 'Codex runs the commands its agent gives it in a sandbox that cannot reach It on this machine, so `it` is stopped there'
+/** The rules of the file It writes, set out as they are to be typed. */
+const RULES_SET_OUT = CODEX_RULES.split('\n')
+  .filter((line) => line.startsWith('prefix_rule'))
+  .map((line) => `    ${line}`)
+  .join('\n')
 
 /**
  * What a person is told where Codex, as it is set, keeps `it` from reaching It: in lines, with
@@ -270,11 +357,25 @@ const WHY = 'Codex runs the commands its agent gives it in a sandbox that cannot
  */
 export const CODEX_SHUT = `${WHY}.
 Run \`it setup\` again to install the complete protected rules in \`${CODEX_RULE_FILE}\`, then restart Codex. If you edited that file, keep your changes and add all these rules yourself:
-${CODEX_RULES.split('\n')
-  .filter((line) => line.startsWith('prefix_rule'))
-  .map((line) => `    ${line}`)
-  .join('\n')}
+${RULES_SET_OUT}
 These rules allow reads with \`it action\`, but \`it save\` and administrative commands ask first. Without the rules, Codex asks you to approve each \`it\` command.`
+
+/**
+ * What a person is told where Codex lets `it` through in its own window and would not in a
+ * conversation that It reopens, in the mode chosen for Codex under Machines: why the two differ,
+ * what becomes of `it` there, and the same rules. A reopened conversation is a Codex that has
+ * just started, which reads the rules as it does, so nothing needs starting again for it.
+ */
+const modeName = (mode: string) => WAKE_MODES.codex?.choices.find((choice) => choice.id === mode)?.label ?? mode
+export function codexShutReopened(mode: string): string {
+  const name = modeName(mode)
+  const stopped =
+    mode === 'approve-for-me' ? 'each `it` command there waits on Codex’s reviewer, which may refuse it' : '`it` is stopped there, with nobody to approve it'
+  return `Auto-wake is on for Codex, and a conversation that It reopens runs in ${name}, the mode chosen for Codex on the site’s Machines page, whatever access Codex has in its own window. In that mode on this machine \`it\` reaches It only through a rule that lets it out of Codex’s sandbox, and Codex’s rules folder has none, so ${stopped}.
+Run \`it setup\` again to install the complete protected rules in \`${CODEX_RULE_FILE}\`. If you edited that file, keep your changes and add all these rules yourself:
+${RULES_SET_OUT}
+These rules allow reads with \`it action\`, but \`it save\` and administrative commands ask first.`
+}
 
 /**
  * The same for an agent that was stopped there to pass on, in a sentence or two of its own
@@ -288,13 +389,67 @@ export const CODEX_SHUT_SAID = `${WHY}. Run \`it setup\` to install the complete
   .map((line) => `\`${line}\``)
   .join('; ')}. Reads with \`it action\` remain allowed; \`it save\` asks first.`
 
-/** A personal rules file is preserved, but must not be described as protected without the save rule. */
-export function codexRulesWarning(home = codexHome()): string | null {
-  try {
-    const text = readFileSync(path.join(home, ...CODEX_RULES_REL.split('/')), 'utf8')
-    if (text.split('\n').some((line) => line.trim() === CODEX_SAVE_RULE)) return null
-    return `Codex: your rules file was left unchanged. It needs the \`it save\` prompt rule before saving is protected: ${CODEX_SAVE_RULE}`
-  } catch {
-    return null
+/**
+ * What a person is told where whether \`it\` reaches It turns on a rule, and It cannot tell
+ * Codex's rules: which file, why, and what to do. \`reopened\` is the mode of a conversation It
+ * reopens where that is where it turns on the rule, and undefined where it is Codex's own window.
+ */
+export function codexRulesUnknown(rule: CodexRulesUnknown, reopened?: string): string {
+  const cause =
+    rule.unknown === 'unfollowed'
+      ? `It cannot follow how \`${rulesShown(rule.file)}\` is written`
+      : rule.file
+        ? `It could not read \`${rulesShown(rule.file)}\`, one of the files Codex takes its rules from`
+        : `It could not read Codex’s rules folder, \`${rulesShown('')}\``
+  const where = reopened
+    ? `a conversation that It reopens runs in ${modeName(reopened)}, the mode chosen for Codex on the site’s Machines page, where \`it\` reaches It only through such a rule`
+    : 'Codex runs the commands its agent gives it in a sandbox that cannot reach It on this machine without one'
+  const check =
+    rule.unknown === 'unfollowed'
+      ? 'It follows a rules file made only of `prefix_rule` calls whose values are written out, as below. Check that file'
+      : 'Make sure you can read it'
+  return `${cause}, so it cannot tell whether a rule in Codex’s rules folder lets \`it\` out of Codex’s sandbox, and ${where}.
+${check}, then run \`it status\` to look again. If no rule there lets \`it\` out, add all these rules to \`${CODEX_RULE_FILE}\`:
+${RULES_SET_OUT}
+These rules allow reads with \`it action\`, but \`it save\` and administrative commands ask first.`
+}
+
+/**
+ * What a person is told of Codex where it is connected and something would keep \`it\` from It, or
+ * null where nothing would: that Codex as it is set keeps it out, or, where it does not, that a
+ * conversation It reopens would, in the mode it runs in (\`reopened\`, given where Auto-wake is on
+ * for Codex on this machine), or that It cannot tell, where either turns on Codex's rules and It
+ * cannot read or follow them, or else what is missing from a rules file of the person's own.
+ */
+export function codexShutSaid(
+  reopened?: string | null,
+  config: string | null | false = codexConfig(),
+  rule: CodexRule = codexRuleLetsItOut(),
+  platform: NodeJS.Platform = process.platform,
+  home = codexHome(),
+): string | null {
+  if (codexLetsItOut(config, rule, platform) === false) return `Codex: ${CODEX_SHUT}`
+  if (reopened != null && codexReopenedLetsItOut(reopened, rule, platform) === false) return `Codex: ${codexShutReopened(reopened)}`
+  if (typeof rule === 'object') {
+    if (codexLetsItOut(config, false, platform) === false) return `Codex: ${codexRulesUnknown(rule)}`
+    if (reopened != null && codexReopenedLetsItOut(reopened, false, platform) === false) return `Codex: ${codexRulesUnknown(rule, reopened)}`
   }
+  return codexRulesWarning(home)
+}
+
+/**
+ * A personal rules file is preserved, but must not be described as protected unless Codex asks
+ * first of every \`it save\`, however the rule that has it do so is written. Where the file cannot
+ * be read or followed, that is what is said, since It cannot tell.
+ */
+export function codexRulesWarning(home = codexHome()): string | null {
+  const rules = rulesOf(path.join(home, ...CODEX_RULES_REL.split('/')))
+  if (rules === null) return null
+  if (rules === 'unread')
+    return `Codex: It could not read your rules file \`${CODEX_RULE_FILE}\`, so it cannot tell whether \`it save\` asks first. Make sure you can read it, and that it has the \`it save\` prompt rule: ${CODEX_SAVE_RULE}`
+  if (rules === 'unfollowed')
+    return `Codex: It cannot follow how your rules file \`${CODEX_RULE_FILE}\` is written, so it cannot tell whether \`it save\` asks first. It follows a rules file made only of \`prefix_rule\` calls whose values are written out. Check that file, and that it has the \`it save\` prompt rule: ${CODEX_SAVE_RULE}`
+  const save = decided(rules, ['it', 'save'])
+  if (save === 'prompt' || save === 'forbidden') return null
+  return `Codex: your rules file was left unchanged. It needs the \`it save\` prompt rule before saving is protected: ${CODEX_SAVE_RULE}`
 }
