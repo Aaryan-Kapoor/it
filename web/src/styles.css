@@ -2706,6 +2706,49 @@ span.card-fallback {
   opacity: 1;
 }
 
+/* The page itself, live over its picture while a mouse rests on the card. */
+.card-shot > .card-shot {
+  z-index: 3;
+}
+
+/* A still picture of the page, which fills the card from the page's top left corner. */
+.card-picture {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.18s var(--ease-swift);
+}
+.card-picture[data-shown="true"] {
+  opacity: 1;
+}
+
+/* Where a page is shown to have its picture drawn: a pixel of it in the window's corner, under
+   everything and seen by nobody. Off the screen altogether, a browser would not draw it. */
+.darkroom {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  contain: strict;
+}
+.darkroom-frame {
+  display: block;
+  max-width: none;
+  border: 0;
+  background: #fff;
+}
+
 .card-live,
 .card-badge {
   z-index: 4;

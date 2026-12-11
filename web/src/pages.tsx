@@ -41,6 +41,7 @@ import {
   watchOutbox,
 } from './outbox'
 import { holdPending } from './pending'
+import { Picture } from './picture'
 import { Preview } from './preview'
 import { progressFor } from './progress'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
@@ -89,6 +90,13 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
   const [menu, setMenu] = useState<string | null>(null)
   const organize = useMutation(api.artifacts.organize)
   const remove = useMutation(api.artifacts.remove)
+  const shots = useBackendTakes(TAKES.shots)
+  /** What a card shows until it has a picture of its page. */
+  const cover = (p: Card) => (
+    <span className="card-fallback card-fallback--bare" style={{ '--seed-h': hueOf(p.id) } as CSSProperties}>
+      <span className="card-fallback-kind">{agentName(p.agent) ?? NOUN.One}</span>
+    </span>
+  )
   // The agent apps that made these pages, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set((pages ?? []).map((p) => p.agent).filter((a): a is string => a !== null))].sort(), [pages])
   const filter = by !== null && agents.includes(by) ? by : null
@@ -184,17 +192,18 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                   navigate(`/p/${p.slug}`)
                 }}
               >
-                <Preview
-                  // A new version is a new showing, and so a new picture
-                  key={`${p.id}:${p.version}`}
-                  artifactId={p.id as Id<'artifacts'>}
-                  title={p.title}
-                  cover={
-                    <span className="card-fallback card-fallback--bare" style={{ '--seed-h': hueOf(p.id) } as CSSProperties}>
-                      <span className="card-fallback-kind">{agentName(p.agent) ?? NOUN.One}</span>
-                    </span>
-                  }
-                />
+                {/* A still picture of the page, where the backend keeps them; and otherwise the page itself, shown small */}
+                {shots && p.version !== null ? (
+                  <Picture key={`${p.id}:${p.version}`} artifactId={p.id as Id<'artifacts'>} version={p.version} title={p.title} cover={cover(p)} />
+                ) : (
+                  <Preview
+                    // A new version is a new showing, and so a new picture
+                    key={`${p.id}:${p.version}`}
+                    artifactId={p.id as Id<'artifacts'>}
+                    title={p.title}
+                    cover={cover(p)}
+                  />
+                )}
                 {now - p.updatedAt < LIVE_MS && <span className="card-live">live</span>}
                 {p.pending > 0 && (
                   <span className="badge card-badge" title="Waiting for your agent">
