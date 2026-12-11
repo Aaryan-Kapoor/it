@@ -4824,7 +4824,7 @@ a.hello-go {
   color: var(--fg-muted);
 }
 /* The way back into the tour, which is worth taking: a button of its own */
-.starters-foot button.link {
+.starters .starters-foot button.link {
   height: var(--ctl-h);
   padding: 0 14px;
   border: 1px solid var(--line-strong);
@@ -4833,7 +4833,7 @@ a.hello-go {
   font-size: var(--t-base);
   font-weight: 500;
 }
-.starters-foot button.link:hover:not(:disabled) {
+.starters .starters-foot button.link:hover:not(:disabled) {
   background: var(--control-hover);
 }
 
