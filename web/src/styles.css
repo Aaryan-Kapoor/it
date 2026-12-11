@@ -170,7 +170,7 @@
     --seg-on-line: rgba(0, 0, 0, 0.42);
     --highlight: rgba(255, 255, 255, 0);
     --scrim: rgba(24, 24, 27, 0.3);
-    --ring: rgba(0, 0, 0, 0.55);
+    --ring: rgba(0, 0, 0, 0.8);
 
     --ok: #0a7a4e;
     --wait: #a16207;
@@ -496,8 +496,8 @@ button.primary {
 }
 button.primary:disabled {
   opacity: 1;
-  background: var(--control);
-  border-color: var(--line-strong);
+  background: var(--panel-2);
+  border-color: transparent;
   color: var(--fg-faint);
   box-shadow: none;
 }
@@ -904,6 +904,26 @@ input[role="switch"]:disabled {
   flex: 1;
   min-width: 8px;
 }
+/* A screen has one section, its pages, and needs no row of tabs for it */
+.grid-brand nav:has(> .grid-chip:only-child) {
+  display: none;
+}
+/* The tour, by its name, where the bar has room */
+.grid-icon-btn.grid-tour {
+  width: auto;
+  gap: 6px;
+  padding: 0 11px 0 9px;
+  color: var(--fg);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.grid-icon-btn.grid-tour:hover {
+  background: var(--panel-2);
+}
+.grid-tour-word {
+  font-size: var(--t-sm);
+  font-weight: 500;
+}
 
 .grid-meta {
   display: flex;
@@ -1024,7 +1044,7 @@ input[role="switch"]:disabled {
   min-width: 0;
   height: 34px;
   background: var(--panel);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-control);
   border-radius: var(--r-sm);
   color: var(--fg);
   padding: 0 46px 0 33px;
@@ -1041,7 +1061,7 @@ input[role="switch"]:disabled {
   color: var(--fg-faint);
 }
 .grid-search:hover {
-  border-color: var(--line-strong);
+  border-color: color-mix(in oklab, var(--fg) 50%, transparent);
 }
 
 .grid-search:focus {
@@ -1096,10 +1116,7 @@ input[role="switch"]:disabled {
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
 }
-/* The agent apps to filter by: plain words, the chosen one lightly filled, lighter than the sections over the site */
-.grid-toolbar-left:has(.grid-chip) {
-  margin-left: -12px;
-}
+/* The agent apps to filter by: plain words, the chosen one lightly filled and outlined, lighter than the sections over the site */
 
 .grid-toolbar-left::-webkit-scrollbar {
   display: none;
@@ -1167,7 +1184,7 @@ input[role="switch"]:disabled {
 
 .grid-toolbar-left .grid-chip--active {
   background: var(--panel-2);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--seg-on-line);
 }
 /* Inside a row that scrolls sideways a ring outside a chip would be cut, so it is drawn inside */
 .grid-toolbar-left .grid-chip:focus-visible {
@@ -1533,6 +1550,21 @@ span.card-fallback {
   padding: 0;
 }
 
+.card-fallback--bare {
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 12%;
+  text-align: center;
+}
+.card-fallback-title {
+  font-family: var(--font-display);
+  font-size: clamp(14px, 6cqw, 22px);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
 .card-fallback-kind {
   position: relative;
   font-size: clamp(10px, 3.6cqw, 12px);
@@ -1764,6 +1796,9 @@ input.card-title::selection {
   color: var(--fg);
 }
 
+.card-sub > span {
+  white-space: nowrap;
+}
 .card-sub {
   font-size: var(--t-sm);
   color: var(--fg-muted);
@@ -2307,11 +2342,15 @@ input.card-title::selection {
     inset 0 1px 0 var(--highlight),
     var(--shadow-lift);
 }
-/* The bubble in the bar, while a line of its agent's is tucked into it */
-.page-nav:has(.page-talk--tucked) .talk-btn {
+/* The bubble in the bar, while a line of its agent's is tucked into it, and while it is open */
+.talk-btn {
   position: relative;
 }
-.page-nav:has(.page-talk--tucked) .talk-btn::after {
+.nav-action[aria-expanded="true"] {
+  background: var(--interactive);
+  color: var(--fg);
+}
+.talk-btn[data-waiting]::after {
   content: "";
   position: absolute;
   top: 3px;
@@ -2341,7 +2380,7 @@ input.card-title::selection {
 .page-talk-when {
   order: 1;
   font-size: var(--t-xs);
-  color: var(--fg-faint);
+  color: var(--fg-muted);
 }
 .page-talk-said .page-talk-text {
   order: 2;
@@ -2482,6 +2521,12 @@ input.card-title::selection {
   font-size: var(--t-xs);
   color: var(--fg-faint);
 }
+/* A message kept in this browser until It has it: the person's own, drawn as not yet gone */
+.page-talk-thread .page-talk-mine--held .page-talk-text {
+  background: transparent;
+  color: var(--fg);
+  box-shadow: inset 0 0 0 1px var(--line-control);
+}
 .page-talk-hint {
   margin: 0;
   font-size: var(--t-sm);
@@ -2499,9 +2544,9 @@ input.card-title::selection {
   flex: 1;
   min-width: 0;
   height: 40px;
-  padding: 0 14px;
+  padding: 0 12px;
   border: 1px solid var(--line-control);
-  border-radius: var(--r-pill);
+  border-radius: var(--r-md);
   background: var(--sunken);
   color: var(--fg);
   font: inherit;
@@ -2525,7 +2570,7 @@ input.card-title::selection {
   width: 40px;
   height: 40px;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--r-md);
   background: var(--fg);
   color: var(--bg);
   cursor: pointer;
@@ -3234,8 +3279,28 @@ main:has(.modal-overlay) {
   display: none;
 }
 
-.notif-item--done {
-  opacity: 0.5;
+.notif-x,
+.notif-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.notif-x:hover,
+.notif-close:hover {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+/* On a desktop the tray closes as a menu does; on a phone, where it is a sheet, from its head too */
+.notif-close {
+  display: none;
 }
 .notif-item-text {
   font-size: var(--t-base);
@@ -3272,6 +3337,10 @@ main:has(.modal-overlay) {
 }
 .note-text {
   overflow-wrap: anywhere;
+}
+.notif-item--done .note-text,
+.notif-item--done .notif-item-meta {
+  color: var(--fg-muted);
 }
 
 /* A notification in one row under its words where there is room: the agent's own buttons on
@@ -3391,7 +3460,7 @@ section.panel {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 10px;
-  padding: 14px 12px 14px 18px;
+  padding: 14px 18px;
   min-height: 60px;
 }
 .list-view .panel-head h3 {
@@ -3424,7 +3493,7 @@ section.panel {
   align-items: center;
   gap: 6px 16px;
   min-height: 60px;
-  padding: 12px 12px 12px 18px;
+  padding: 12px 18px;
 }
 .row + .row,
 .panel-head + .rows > .row:first-child,
@@ -3473,7 +3542,8 @@ form.row-main {
   gap: 6px 14px;
 }
 /* Words that can be pressed end where the row's other controls end */
-.row-actions > button.link:last-child {
+.row-actions > button.link:last-child,
+.panel-head > button.link:last-child {
   margin-right: -9px;
 }
 .row-value {
@@ -3487,9 +3557,7 @@ form.row-main {
   max-width: none;
   padding: 0;
   text-align: left;
-  font-family: var(--mono);
   font-size: var(--t-sm);
-  letter-spacing: 0;
 }
 .row-version {
   margin-left: 0;
@@ -3511,7 +3579,7 @@ form.row-main {
   flex: 1 0 100%;
   display: flex;
   flex-direction: column;
-  margin: 6px -12px -12px -18px;
+  margin: 6px -18px -12px;
 }
 .row-settings:empty {
   display: none;
@@ -3520,7 +3588,7 @@ form.row-main {
   justify-content: space-between;
   gap: 16px;
   min-height: 52px;
-  padding: 0 12px 0 18px;
+  padding: 0 18px;
   border-top: 1px solid var(--line-soft);
   font-size: var(--t-body);
   font-weight: 500;
@@ -3613,6 +3681,10 @@ form.row-main {
   display: grid;
   gap: 10px;
   margin: 4px 0 2px 48px;
+  padding: 0;
+}
+.checks .row-name {
+  font-weight: 600;
 }
 .wake-row {
   display: flex;
@@ -3624,7 +3696,7 @@ form.row-main {
 .wake-name {
   flex: none;
   font-size: var(--t-sm);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 22px;
   color: var(--fg);
 }
@@ -3953,7 +4025,8 @@ form.row-main {
   margin-bottom: 8px;
 }
 .pair-code {
-  font-size: 20px;
+  white-space: nowrap;
+  font-size: clamp(15px, 5vw, 20px);
   font-weight: 500;
   letter-spacing: 0.06em;
   text-align: center;
@@ -4138,9 +4211,52 @@ form.row-main {
   border-radius: var(--r-md);
   box-shadow: var(--shadow-raised);
 }
+/* A notice that something waits or has failed: a dot and a tint of its colour */
+.notice[data-tone] {
+  color: var(--fg);
+}
+.notice[data-tone]::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--wait);
+}
+.notice[data-tone="wait"] {
+  border-color: color-mix(in srgb, var(--wait) 45%, var(--line));
+  background: color-mix(in srgb, var(--wait) 8%, var(--surface));
+}
+.notice[data-tone="bad"] {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface));
+}
+.notice[data-tone="bad"]::before {
+  background: var(--danger);
+}
 /* A notice in a page of rows, such as a display's settings, lines up with the rows under it */
 .list-view > .notice {
   margin: 0;
+}
+.door-card .offer {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: center;
+  font-size: var(--t-body);
+  color: var(--fg);
+}
+.door-card .offer button {
+  height: 44px;
+}
+.door-instead {
+  align-self: center;
+  display: block;
+  margin: 0 auto;
 }
 .shell[data-view="page"] > .notice {
   flex-shrink: 0;
@@ -4317,6 +4433,10 @@ form.row-main {
   background: var(--bg);
 }
 
+.hello-say:not(.hello-say--quiet) .copyable-btn:focus-visible {
+  outline-color: var(--bg);
+  outline-offset: -4px;
+}
 .hello-say:not(.hello-say--quiet) .copyable-btn:hover {
   background: color-mix(in oklab, var(--bg) 84%, var(--fg));
 }
@@ -4330,7 +4450,7 @@ form.row-main {
   font-size: var(--t-base);
   color: var(--fg-muted);
   text-decoration: underline;
-  text-decoration-color: var(--line-strong);
+  text-decoration-color: var(--line-control);
   text-underline-offset: 3px;
 }
 
@@ -4452,6 +4572,10 @@ a.hello-go {
   padding-top: 3px;
 }
 .hello-step-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
   font-size: var(--t-lead);
   font-weight: 600;
   line-height: 22px;
@@ -4491,9 +4615,8 @@ a.hello-go {
   display: inline-flex;
   align-items: center;
   height: 20px;
-  margin-left: 10px;
   padding: 0 8px;
-  border-radius: var(--r-pill);
+  border-radius: var(--r-xs);
   background: var(--fg);
   color: var(--bg);
   font-size: var(--t-xs);
@@ -4504,6 +4627,9 @@ a.hello-go {
 .hello-step[data-state="next"] .hello-step-tag {
   background: var(--panel-2);
   color: var(--fg-muted);
+}
+.hello-step[data-recommended][data-state="now"] {
+  margin-top: 10px;
 }
 .hello-step[data-recommended][data-state="now"] .hello-step-body {
   margin: -10px 0 0;
@@ -4686,7 +4812,7 @@ a.hello-go {
   font-size: var(--t-base);
   color: var(--fg-muted);
   text-decoration: underline;
-  text-decoration-color: var(--line-strong);
+  text-decoration-color: var(--line-control);
   text-underline-offset: 3px;
 }
 .hello-setup .hello-skip:hover {
@@ -5211,6 +5337,12 @@ a.hello-go {
   background: var(--panel-2);
 }
 
+.hello-thing.hello-pause {
+  margin-left: auto;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg);
+}
 .hello-thing.on {
   background: var(--fg);
   box-shadow: none;
@@ -5529,6 +5661,14 @@ fieldset.media-bar {
     width: 32px;
     height: 32px;
   }
+  .grid-tour-word {
+    display: none;
+  }
+  .grid-icon-btn.grid-tour {
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+  }
   .grid-subtitle,
   .grid-meta-count,
   .grid-meta .reminders {
@@ -5616,16 +5756,18 @@ fieldset.media-bar {
     height: 44px;
   }
   .modal-actions .modal-sub {
-    text-align: center;
+    text-align: left;
   }
   .pair-way {
     padding: 0 6px;
   }
 
   .row {
-    padding: 14px 14px 14px 16px;
+    padding: 14px 16px;
   }
+  /* What can be done about a row goes under it, in every row alike */
   .row-actions {
+    flex-basis: 100%;
     justify-content: flex-start;
   }
   /* Words that can be pressed line up by their words, under the row's name */
@@ -5670,10 +5812,10 @@ fieldset.media-bar {
     margin-left: 48px;
   }
   .row-settings {
-    margin: 6px -14px -14px -16px;
+    margin: 6px -16px -14px;
   }
   .row-settings .switch {
-    padding: 0 14px 0 16px;
+    padding: 0 16px;
   }
   .wake {
     flex-basis: 100%;
@@ -5756,6 +5898,19 @@ fieldset.media-bar {
   .hello-step {
     padding-bottom: 14px;
   }
+  .notif-close {
+    display: grid;
+  }
+  .hello-loop {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hello-loop-part {
+    flex-direction: row;
+    align-items: center;
+  }
+  .hello-loop-part:not(:last-child)::after {
+    display: none;
+  }
   /* The sections share the width between them */
   .grid-brand nav .grid-chip {
     flex: 1 1 0;
@@ -5809,6 +5964,13 @@ fieldset.media-bar {
   }
 }
 
+/* On a short screen a dialog's foot goes with what scrolls, so that it hides none of it */
+@media (max-height: 700px) {
+  .modal-actions {
+    position: static;
+  }
+}
+
 /* A very wide screen has larger cards */
 @media (min-width: 1800px) {
   :root {
@@ -5839,8 +6001,40 @@ fieldset.media-bar {
     height: 36px;
   }
   .copyable-btn,
-  .card-action {
+  .card-action,
+  .page-talk-reply {
     height: 40px;
+  }
+  .page-talk-x,
+  .page-talk-close,
+  .notif-x,
+  .notif-close,
+  .toast-close {
+    width: 40px;
+    height: 40px;
+  }
+  /* The bar over a page keeps its look, and what is pressed in it is reached from a finger's width around it */
+  .nav-action,
+  .back-btn {
+    position: relative;
+  }
+  .nav-action::before,
+  .back-btn::before {
+    content: "";
+    position: absolute;
+    inset: -7px;
+  }
+  /* A field takes the size a phone does not zoom into as it is typed in */
+  :where(input:not([type="checkbox"], [type="radio"]), select, textarea),
+  .page-talk-box,
+  .grid-search {
+    font-size: 16px;
+  }
+  .hello-setup a,
+  .hello-setup .hello-skip {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
   }
   .card-action {
     width: 40px;
