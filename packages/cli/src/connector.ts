@@ -96,6 +96,7 @@ import {
   t3Send,
   t3Server,
   t3ThreadOf,
+  t3TurnRunning,
   wentUnanswered,
 } from './t3'
 import { keepPictureFor } from './tour-answer'
@@ -182,6 +183,9 @@ const TURN_RECORDS_MOST = 200 // how many ids It is told turns under at once, in
 const TURN_NAMES_MOST = 3 // how many of a conversation's ids It is told its turn under, where nothing was handed to it: its own and its latest earlier ones (TURNS_MOST in the backend leaves room for this many of each conversation listened for)
 const WAIT_MS = 5_000 // an `it wait` that said so this recently is still waiting
 const WAIT_AGAIN_MS = 120_000 // how long after an `it wait` ended its conversation, where it is one never heard from, is taken to be coming to wait again
+const T3_TURN_SETTLE_MS = 3_000 // how long after such a wait ended T3 Code is first taken at its word that the conversation's thread runs no turn
+const T3_TURN_AGAIN_MS = 1_500 // how often T3 Code is asked that, for as long as a click waits for the answer
+const T3_TURN_FRESH_MS = 5_000 // and for how long what it said holds
 const QUEUE_WAITS = [0, 10_000, 60_000, 600_000] // how long before each try at a harness's own queue; after the last, the click is left waiting
 const QUEUE_AT_ONCE = 3 // how many of a harness's queue commands run at the same time
 const RUNS_AT_ONCE = 3 // and how many conversations are reopened and running at the same time
@@ -844,17 +848,45 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // for a conversation with nothing to do, it went into Codex's own queue, which hands it
   // over only when the turn is done, behind the very turn that then waited for it for ever.
   // A conversation that is heard from needs none of this: what it is told by its add-on is
-  // not held up for a waiter that has gone.
+  // not held up for a waiter that has gone. Nor is one held in a thread of T3 Code that T3 Code
+  // says runs no turn (`t3Waited`).
   const waiters = new Map<string, { slug: string | null; sessions: Set<string>; seen: number; endedAt?: number }>()
   const waitedFor = (w: { slug: string | null; sessions: Set<string> }, click: Offered) =>
     w.slug === null ? click.session !== null && w.sessions.has(keyOf(click.session.harness, click.session.id)) : w.slug === click.artifact
   /** Whether this connector has heard, from its add-on, of the conversation a click is for. */
   const heardFrom = (click: Offered) => click.session !== null && sessions.has(follow(keyOf(click.session.harness, click.session.id)))
-  const awaited = (click: Offered, now: number) =>
-    [...waiters.values()].some(
-      // Waiting now; or, where the conversation is one never heard from, ended or gone quiet a little while ago
-      (w) => waitedFor(w, click) && (now - w.seen < WAIT_MS || (now - (w.endedAt ?? w.seen) < WAIT_AGAIN_MS && !heardFrom(click))),
-    )
+  /**
+   * What T3 Code said last of whether a thread is running a turn, by the thread, with when it was
+   * asked (`t3Waited`), and the threads it is being asked of this moment.
+   */
+  const t3Turns = new Map<string, { asked: number; running: boolean | undefined }>()
+  const t3TurnsAsking = new Set<string>()
+  /**
+   * Whether T3 Code said a moment ago that a thread runs no turn, having been asked a few seconds
+   * at least after `since`. A turn that T3 Code begins by itself as a wait ends, as it does to
+   * tell its agent that a command it left running has ended, has begun by then.
+   */
+  const t3Idle = (thread: string, since: number, now: number) => {
+    const said = t3Turns.get(thread)
+    return said?.running === false && said.asked >= since + T3_TURN_SETTLE_MS && now - said.asked < T3_TURN_FRESH_MS
+  }
+  /** Whether an `it wait` of the click's conversation, or of its page, is waiting this moment. */
+  const waitingNow = (click: Offered, now: number) => [...waiters.values()].some((w) => waitedFor(w, click) && now - w.seen < WAIT_MS)
+  /**
+   * Whether a click is left for an `it wait`: one that is waiting now, or, where the conversation
+   * is one never heard from, one that ended or went quiet a little while ago, whose agent may be
+   * about to wait again. That last is not so where the click is about to go to a thread of T3
+   * Code (`thread`) that T3 Code said, since the wait ended, runs no turn (`t3Idle`). The agent
+   * that waited is not about to wait again there: it waits in a turn, and T3 Code starts one for
+   * the click.
+   */
+  const awaited = (click: Offered, now: number, thread?: string) =>
+    [...waiters.values()].some((w) => {
+      if (!waitedFor(w, click)) return false
+      if (now - w.seen < WAIT_MS) return true
+      const last = w.endedAt ?? w.seen
+      return now - last < WAIT_AGAIN_MS && !heardFrom(click) && !(thread !== undefined && t3Idle(thread, last, now))
+    })
   const held = new Map<string, Held>()
   /** Handed to an agent, and not yet confirmed to It: confirmed again and again until it is. */
   const toConfirm = new Map<string, string>()
@@ -1670,6 +1702,42 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         soon(again)
       })
     return stillAsking()
+  }
+  /**
+   * The thread of T3 Code that a click left for an `it wait` that has ended goes to after all: the
+   * thread its conversation is held in, once T3 Code has said, since that wait ended, that the
+   * thread runs no turn (`awaited`). Until then T3 Code is asked, every second and a half for as
+   * long as the click is left for the wait, and the click stays where it is. Nothing either where
+   * a wait is waiting this moment, where the conversation is held in no thread It knows of, or
+   * where its clicks do not go through T3 Code.
+   */
+  const t3Waited = (click: Offered, now: number): string | undefined => {
+    if (!click.session || waitingNow(click, now) || !throughT3(click.session.harness) || t3ThreadsHeld()) return undefined
+    const key = follow(keyOf(click.session.harness, click.session.id))
+    const known = t3Known.get(key)
+    const thread = known !== undefined && known !== 'asking' && known.thread ? known.thread : notedThread(key)
+    if (thread === undefined) return undefined
+    if (!awaited(click, now, thread)) return thread
+    askTurn(thread)
+    return undefined
+  }
+  /** Asks T3 Code whether a thread runs a turn, unless it is being asked or was asked a moment ago, and looks at the clicks again once it has said. */
+  const askTurn = (thread: string) => {
+    const asked = Date.now()
+    const said = t3Turns.get(thread)
+    if (t3TurnsAsking.has(thread) || (said && asked - said.asked < T3_TURN_AGAIN_MS)) return
+    if (!t3Seen || asked - t3Seen.at > 5000) t3Seen = { at: asked, server: t3Server() }
+    const server = t3Seen.server
+    if (!server) return
+    t3TurnsAsking.add(thread)
+    if (t3Turns.size > 1000) t3Turns.clear()
+    void t3TurnRunning(server, thread)
+      .catch(() => undefined)
+      .then((running) => {
+        t3TurnsAsking.delete(thread)
+        t3Turns.set(thread, { asked, running })
+        soon(10)
+      })
   }
   /**
    * How long a question about a conversation's way waits for T3 Code to say whether one of its
@@ -3661,7 +3729,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // command may run in), its agent may have begun to wait for it with `it wait`. The agent
       // is then blocked on the click, and Codex's queue would only hand it over once that turn
       // is done: so it is left where the waiter takes it.
-      if (awaited(click, Date.now())) return
+      if (awaited(click, Date.now(), t3?.thread)) return
       // Nor is the app's command run once the app is not connected any more: the person may have
       // disconnected it while the click stood in line. T3 Code's server, which runs no command of
       // the app's, is asked only that the app is still chosen.
@@ -3697,7 +3765,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (
         closing ||
         unfitting ||
-        awaited(click, Date.now()) ||
+        awaited(click, Date.now(), t3?.thread) ||
         !stillFor() ||
         (reopening && !wakes(harness, click.at)) ||
         (reopening && t3Unsure(click, key)) ||
@@ -3724,7 +3792,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
               !rode.has(c.id) &&
               (t3 !== undefined || wakes(harness, c.at)) &&
               (t3 === undefined || (t3Unanswered.get(click.id)?.ids.includes(c.id) ?? !t3Unanswered.has(c.id))) &&
-              !awaited(c, Date.now()),
+              !awaited(c, Date.now(), t3?.thread),
           )
           .sort((a, b) => a.at - b.at)
         const most = Math.min(
@@ -3790,7 +3858,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         // A waiter may have begun while the hold was being made good, as one may while it is
         // first asked for: what goes into Codex's queue now would stand behind the very turn
         // that is waiting for it, so it is given back for the waiter to take
-        if (!reopening && awaited(click, Date.now())) {
+        if (!reopening && awaited(click, Date.now(), t3?.thread)) {
           await giveBack()
           journal('released', click.id)
           await release(click.id).catch(() => {})
@@ -4384,7 +4452,13 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           toConfirm.set(click.id, 'queue')
           continue
         }
-        if (!click.session || awaited(click, now)) continue
+        if (!click.session) continue
+        // Left for an `it wait`, unless it goes to a thread of T3 Code that runs no turn: then it goes there, or nowhere
+        let toThread: string | undefined
+        if (awaited(click, now)) {
+          toThread = t3Waited(click, now)
+          if (toThread === undefined) continue
+        }
         // A click for an app that is not connected is left where it is, for the person and `it wait`
         if (!chosen(click.session.harness)) continue
         const key = follow(keyOf(click.session.harness, click.session.id))
@@ -4444,6 +4518,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
                 return !heldForT3
               },
             })
+        // Left for an `it wait` that has ended, but for its thread of T3 Code: it goes nowhere else.
+        // Codex's queue would keep it behind the turn that is about to wait for it, and a
+        // conversation reopened for it would run beside that turn
+        if (toThread !== undefined && !(way === 't3' && typeof thread === 'object' && thread.thread === toThread)) continue
         // A Codex that has the conversation open, and whose last turn the person interrupted,
         // keeps what its queue is given until their next message there, and no hook of that
         // turn is still to come. Put in the queue, the click would be said to be with the
