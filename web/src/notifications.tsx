@@ -71,7 +71,8 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
               key={b.action}
               type="button"
               // The agent's first answer is the one it offers first, and is drawn as the one to press
-              className={`toast-btn${i === 0 ? ' toast-btn--first' : ''}${n.answer === b.action ? ' toast-btn--chosen' : ''}`}
+              // Once answered, only the answer given stands out
+              className={`toast-btn${i === 0 && n.answer === null ? ' toast-btn--first' : ''}${n.answer === b.action ? ' toast-btn--chosen' : ''}`}
               aria-pressed={n.answer === b.action}
               disabled={n.answer !== null || sending !== null}
               onClick={(e) => {
@@ -146,7 +147,7 @@ export function Toasts() {
     return () => timers.forEach(clearTimeout)
   }, [passing])
 
-  if (!fresh.length && !own.length) return null
+  // The region is there while nothing is in it, so that what comes into it is said: one made with its words already in it is often not
   return (
     <div className="toasts toast-stack" aria-live="polite">
       {own.map((s) => (
