@@ -3866,8 +3866,8 @@ This machine
   it tour next                   Wait for the next thing done on the tour's first page.
   it triage [--guide]            When something in It does not work: run by an agent, print a
                                  guide to finding out why with the person, with the facts of
-                                 this installation filled in. Run at a terminal, say what to
-                                 tell your agent. --print prints the guide there too.
+                                 this installation filled in. Typed at a terminal, say what to
+                                 tell your agent. --guide prints the guide there too.
   it telemetry [on | off]        Say whether It reports usage counts, or turn that on or off.
                                  It reports them until it is turned off.
   it upgrade [--check]           Put the newest It in place of this one, and start it again where
