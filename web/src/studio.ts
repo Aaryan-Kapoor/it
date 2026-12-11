@@ -140,6 +140,8 @@ export interface Studio {
   /** The grid is hidden under a page opened from it, or shown again. */
   gridHidden(hidden: boolean): void
   isHidden(): boolean
+  /** A page is being made ready as its card is pressed, or no longer is: nothing is drawn out of sight meanwhile. */
+  quiet(now: boolean): void
   /** The card has begun to show its page live, and goes on until the page's picture is drawn on its canvas. */
   holdLive(artifactId: Id<'artifacts'>): void
   /** Keeps the picture that a page shown live on its card drew of itself. */
@@ -178,6 +180,8 @@ function make(convex: ConvexReactClient): Studio {
   let started = false
   /** Whether the grid is hidden under a page opened from it: it is kept as it is, and nothing on it is drawn or shown live. */
   let hidden = false
+  /** Whether a page is being made ready as its card is pressed, while which nothing is drawn out of sight. */
+  let quieted = false
   let startedAt = 0
   /** Whether the browser has said which cards are on the screen. */
   let looked = false
@@ -350,7 +354,7 @@ function make(convex: ConvexReactClient): Studio {
     // Nothing is drawn out of sight while a page is open: a page shown out of sight can hold
     // most of the few connections a browser makes to the pages' port, and the open page's own
     // files would wait behind it
-    if (!index || !complete || hidden || document.visibilityState !== 'visible' || now < pausedUntil) return
+    if (!index || !complete || hidden || quieted || document.visibilityState !== 'visible' || now < pausedUntil) return
     const onGrid = cards.size > 0 && !hidden
     // Nothing is drawn out of sight until it is known which cards are on the screen, which show their page live instead, or a moment after the site has begun where there is no grid
     if (onGrid ? !looked : now - startedAt < SETTLE_MS) {
@@ -753,6 +757,12 @@ function make(convex: ConvexReactClient): Studio {
       schedule()
     },
     isHidden: () => hidden,
+    quiet(now) {
+      if (quieted === now) return
+      quieted = now
+      if (now) for (const stop of [...stops.values()]) stop()
+      schedule()
+    },
     holdLive(artifactId) {
       live.add(artifactId)
     },

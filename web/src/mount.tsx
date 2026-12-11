@@ -209,7 +209,8 @@ export function Mount({
   progress,
   onFault,
   version,
-  behind = false,
+  behind: behindAnother = false,
+  prepared = false,
   leaving,
   carryFrom,
   onSettled,
@@ -230,6 +231,12 @@ export function Mount({
   version?: number | null
   /** The showing is being made ready behind the one on the screen, to take its place: it says nothing of itself to anyone until it is in front. */
   behind?: boolean
+  /**
+   * The showing is made ready as the person presses the page's card, before they have opened it.
+   * It is held as a showing made ready behind another is, and is counted as a page shown once it
+   * is opened.
+   */
+  prepared?: boolean
   /** Given how to ask the document in this showing what it is carrying, for the showing that takes its place. */
   leaving?: { current: ((to: string) => Promise<unknown>) | null }
   /** Asks the showing this one takes the place of what its document was carrying, for this showing, which is named: this one's document is given it once it has said hello. */
@@ -250,6 +257,11 @@ export function Mount({
   /** The page's own script failed, with what it failed with; and again once its agent has been told. */
   onFault?: (message: string, agentTold: boolean) => void
 }) {
+  const behind = behindAnother || prepared
+  const isPrepared = useRef(prepared)
+  isPrepared.current = prepared
+  /** A showing made ahead and not yet counted as shown: it is, once it is opened. */
+  const openedLater = useRef<string | null>(null)
   const convex = useConvex()
   const frame = useRef<HTMLIFrameElement>(null)
   /** The layer over the page's frame that players and maps from the providers on It's list are hosted in. */
@@ -315,6 +327,10 @@ export function Mount({
   const wasBehind = useRef(behind)
   useEffect(() => {
     if (behind) return
+    // A showing made ready before the page was opened is counted as shown now that it is
+    const later = openedLater.current
+    openedLater.current = null
+    if (later) void convex.mutation(api.mounts.opened, { mountId: later }).catch(() => {})
     // From here on what the document asks is taken as it comes, after what it asked while behind
     isBehind.current = false
     comeInFront.current?.()
@@ -325,7 +341,7 @@ export function Mount({
     keyboard.current = false
     // The document in it puts the keyboard where it was, as its window is given it
     frame.current?.focus()
-  }, [behind, keyboard])
+  }, [behind, keyboard, convex])
   /** The version of the page whose agent this showing has told that its script failed: it is told once for a version. */
   const faulted = useRef<number | null>(null)
   const liveState = useLiveState(artifactId)
@@ -366,14 +382,17 @@ export function Mount({
         if (ready) {
           const m = await ready.catch(() => null)
           if (m && live) {
-            void calls.mutation(api.mounts.opened, { mountId: m.mountId }).catch(() => {})
+            if (isPrepared.current) openedLater.current = m.mountId
+            else void calls.mutation(api.mounts.opened, { mountId: m.mountId }).catch(() => {})
             return { address: `${pages()}/open/${m.ticket}`, mountId: m.mountId, version: m.version }
           }
         }
         if (backendTakes(TAKES.showAtOnce)) {
-          const m = await calls.action(api.mounts.show, { artifactId, displayKey: displayKey() })
+          const ahead = isPrepared.current
+          const m = await calls.action(api.mounts.show, { artifactId, displayKey: displayKey(), ...(ahead ? { ahead: true } : {}) })
           made = true
           if (!live) return null
+          if (ahead) openedLater.current = m.mountId
           return { address: `${pages()}/open/${m.ticket}`, mountId: m.mountId, version: m.version }
         }
         const m = await calls.mutation(api.mounts.create, { artifactId, displayKey: displayKey() })

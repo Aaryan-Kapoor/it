@@ -54,6 +54,7 @@ import {
 } from './outbox'
 import { holdPending } from './pending'
 import { Picture } from './picture'
+import { prepare } from './prepared'
 import { Preview } from './preview'
 import { progressFor } from './progress'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
@@ -265,7 +266,13 @@ export const Grid = memo(function Grid({
                   resting.current = setTimeout(() => showAhead(convex, p.id as Id<'artifacts'>), REST_AHEAD_MS)
                 }}
                 onPointerLeave={() => clearTimeout(resting.current)}
-                onPointerDown={() => showAhead(convex, p.id as Id<'artifacts'>)}
+                onPointerDown={(e) => {
+                  showAhead(convex, p.id as Id<'artifacts'>)
+                  // A mouse or a pen pressed on the card, which the click that opens the page
+                  // follows: the page is made ready now, held, so that the click only shows it. A
+                  // finger put down on a phone is as often a scroll, and makes nothing ready
+                  if (e.button === 0 && e.pointerType !== 'touch' && p.version !== null) prepare(p.slug)
+                }}
                 onClick={(e) => {
                   e.preventDefault()
                   navigate(`/p/${p.slug}`)
@@ -510,6 +517,7 @@ export function PageView({
   owner,
   display = null,
   listed,
+  prepared = false,
 }: {
   slug: string
   user: string
@@ -517,6 +525,8 @@ export function PageView({
   display?: LockableDisplay | null
   /** The page as the grid lists it, from which it is shown at once, while the rest of what is said of it is on its way. */
   listed?: Card
+  /** Made ready, out of sight, as its card is pressed, before it is opened (`prepared.ts`): nothing of it is said to anyone until it is. */
+  prepared?: boolean
 }) {
   const { service } = useSession()
   const asked = useQuery(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
@@ -533,8 +543,8 @@ export function PageView({
   const page = ready ? asked : early
   const now = useNow()
   useEffect(() => {
-    if (ready) wasShown.add(slug)
-  }, [ready, slug])
+    if (ready && !prepared) wasShown.add(slug)
+  }, [ready, slug, prepared])
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
   /** Whether the box to type to the page's agent in is open, and the button that opens it. */
@@ -555,11 +565,12 @@ export function PageView({
   const progress = ready && page ? progressFor(recent, unreachable ? undefined : work, now, (page as { listening?: Listening }).listening) : null
   const progressSaid = progress ? JSON.stringify(progress) : null
   useEffect(() => {
-    if (page) document.title = `${page.title} · It`
+    if (!page || prepared) return
+    document.title = `${page.title} · It`
     return () => {
       document.title = 'It'
     }
-  }, [page])
+  }, [page, prepared])
   // A display locked to this page keeps to it: there is no way back from it while it is locked
   const lockedHere = display?.lockedTo?.slug === slug
   // Offered only where the backend has the lock: one whose functions are older has none
@@ -568,7 +579,7 @@ export function PageView({
   // something open over the page, the notifications among them, it closes that and no more, and
   // in fullscreen it leaves fullscreen and no more
   useEffect(() => {
-    if (lockedHere) return
+    if (lockedHere || prepared) return
     const key = (e: KeyboardEvent) =>
       e.key === 'Escape' &&
       !e.defaultPrevented &&
@@ -577,7 +588,7 @@ export function PageView({
       navigate('/')
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
-  }, [lockedHere])
+  }, [lockedHere, prepared])
   if (!page) return <main className="page-view" role="status" />
   return (
     <main className="page-view">
@@ -734,6 +745,7 @@ export function PageView({
           title={page.title}
           user={user}
           madeBy={{ agent: agentName(page.agent), machine: page.machine, owner: ownerOf(page) }}
+          prepared={prepared}
           progress={progressSaid}
           // Said of the version that failed, and of no other: a new version is a new page
           onFault={(message, agentTold) => setFault({ of: `${page.id}:${page.version}`, message, agentTold })}

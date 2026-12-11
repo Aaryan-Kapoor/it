@@ -2642,6 +2642,16 @@ li.card {
   list-style: none;
 }
 
+/* A page made ready as its card is pressed: there, and seen by nobody. Nothing in it is drawn at
+   all, which its frame, said to be visible once its page says hello, cannot undo. */
+.page-container[data-hidden] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  visibility: hidden;
+  content-visibility: hidden;
+}
+
 /* The site kept, as the person left it, under a page opened from it. */
 .site[data-hidden] {
   position: absolute;

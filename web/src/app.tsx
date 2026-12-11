@@ -58,6 +58,7 @@ import {
 } from './outbox'
 import { Grid, type GridPlace, PageView, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
+import { forget, usePrepared } from './prepared'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
 import { ReloadNotice } from './reload'
@@ -482,6 +483,19 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   }, [shots, convex, pages, display?.lockedTo])
   // The grid is hidden under a page opened from it, and nothing on it is drawn or shown live meanwhile
   const pageOpen = path.startsWith('/p/')
+  const prepared = usePrepared()
+  // A page opened from its card is no longer one made ready: leaving it lets it go
+  const openSlug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
+  const lastOpen = useRef(openSlug)
+  useEffect(() => {
+    const was = lastOpen.current
+    lastOpen.current = openSlug
+    if (was !== undefined && was !== openSlug) forget(was)
+  }, [openSlug])
+  // Nor is anything drawn out of sight while a page is being made ready: it would share the browser's work with it
+  useEffect(() => {
+    if (shots) studio(convex).quiet(prepared !== null)
+  }, [shots, convex, prepared])
   useEffect(() => {
     if (shots) studio(convex).gridHidden(pageOpen)
   }, [shots, convex, pageOpen])
@@ -882,9 +896,14 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // hidden and out of reach, so that going back to it is only showing it again
   const sitePath = slug ? lastSitePath.current : path
   const keepGrid = Boolean(slug) && sitePath === '/' && lockedTo === undefined
-  const page = slug && (
-    <Guard key={path} shown={slug}>
-      <PageView slug={slug} user={user} owner={owner} display={display ?? null} listed={pages?.find((p) => p.slug === slug)} />
+  // The page layer holds the page that is open, or, while the grid is shown, the page made ready
+  // as its card is pressed, out of sight, which the click that opens it then only shows
+  const readied = !slug && path === '/' && prepared !== null && lockedTo === undefined ? prepared : null
+  const layerSlug = slug ?? readied
+  const layerHidden = !slug
+  const page = layerSlug && (
+    <Guard key={layerSlug} shown={layerSlug}>
+      <PageView slug={layerSlug} user={user} owner={owner} display={display ?? null} listed={pages?.find((p) => p.slug === layerSlug)} prepared={layerHidden} />
     </Guard>
   )
   const view = (
@@ -923,11 +942,11 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   )
   return (
     <div className="shell" data-view={slug ? 'page' : 'site'}>
-      {slug && (
-        <>
-          {notices}
-          <div className="page-container">{page}</div>
-        </>
+      {slug && notices}
+      {page && (
+        <div className="page-container" data-hidden={layerHidden || undefined} inert={layerHidden} aria-hidden={layerHidden || undefined}>
+          {page}
+        </div>
       )}
       {(!slug || keepGrid) && (
         <Site hidden={Boolean(slug)}>
