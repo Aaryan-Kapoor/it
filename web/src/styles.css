@@ -6377,18 +6377,14 @@ fieldset.media-bar {
 }
 
 /* On a phone: the code field on the door takes the card's whole width, under its step's number
-   rather than beside it, so that a whole code can be seen as it is typed; the ways to add a
-   machine or a display keep one height whichever is chosen, so that the tabs do not move under
-   the finger that chose; and the loop's words are a size down, to fit its narrow stops */
+   rather than beside it, so that a whole code can be seen as it is typed; and the loop's words
+   are a size down, to fit its narrow stops */
 @media (max-width: 400px) {
   .door-step .inline {
     margin-left: -38px;
   }
 }
 @media (max-width: 560px) {
-  .modal-panel.pairing {
-    min-height: min(80dvh, 680px);
-  }
   .hello-loop-part {
     font-size: var(--t-xs);
   }
