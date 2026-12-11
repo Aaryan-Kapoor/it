@@ -17,7 +17,7 @@ When something does not work and the reason is not plain, your own agent can loo
 
 The agent finds out how things stand without changing anything, tells you what it found in plain words, and proposes a fix. Anything that changes your machine, such as starting the background service again, `it upgrade`, connecting an add-on again or changing a setting, it does only once you have said yes. Where It itself has to change, it first looks for an issue on It's repository that already says so. Otherwise it drafts one, with the path of your home folder, your names and anything that looks like a credential taken out, shows you the whole text, and files it only once you say yes: with `gh`, where that is signed in, or else as a link that opens the issue filled in, for you to file yourself. The agent files nothing without your yes, and `it triage` itself sends nothing anywhere.
 
-Run at a terminal, `it triage` says this in a few sentences, with the words to say to your agent. `it triage --print` prints the guide there as well, to paste into any agent, and `it triage --json` prints the facts alone. It works where It is not running and where it is not set up, since that is when it is needed.
+Run at a terminal, `it triage` says this in a few sentences, with the words to say to your agent. `it triage --guide` prints the guide there as well, to paste into any agent, and `it triage --json` prints the facts alone. It works where It is not running and where it is not set up, since that is when it is needed.
 
 A command that ends with a problem It did not foresee, one whose code is `error`, names `it triage` after what it says, and so do `it status` and `it service logs` where a start of the background service failed.
 
