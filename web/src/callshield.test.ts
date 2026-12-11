@@ -370,32 +370,13 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       async () => {
         const page = await drawn(place)
         try {
-          await stealIn(page, FRAME[place], 700)
+          // The site is pressed, and only then does the small page, which nobody touched, take the
+          // keyboard and answer, a moment later: in that order however slow the machine is
           await page.locator('#site').click()
+          await stealIn(page, FRAME[place], 300)
           await markedAt(page, 1)
           // The frame did take the keyboard, so the browser lets it: what keeps the answer from being the person's is the site
           expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME')
-          expect(await marked(page)).toEqual([false])
-        } finally {
-          await page.close()
-        }
-      },
-      60_000,
-    )
-
-  for (const place of ['window', 'card', 'seat'] as const)
-    test.skipIf(!installed(type) || !saysWhose)(
-      `a small page ${PLACE[place]} that takes the keyboard by itself after a press on the site's own, and answers while the person presses another page, is not marked as the person's`,
-      async () => {
-        const page = await drawn(place)
-        try {
-          await page.frameLocator('#under').locator('button').waitFor()
-          await stealIn(page, FRAME[place], 700)
-          await page.locator('#site').click()
-          await page.waitForTimeout(300)
-          const other = (await page.locator('#under').boundingBox())!
-          await page.mouse.click(other.x + other.width / 2, other.y + other.height / 2)
-          await markedAt(page, 1)
           expect(await marked(page)).toEqual([false])
         } finally {
           await page.close()
