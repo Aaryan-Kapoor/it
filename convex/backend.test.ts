@@ -4382,7 +4382,7 @@ describe('showing a page', () => {
     })
 
     test('a picture is another person’s to nobody, and goes, file and all, with its page', async () => {
-      const { t, alice, p, keep, index, sizes } = await drawn()
+      const { t, alice, p, keep, index, files, sizes } = await drawn()
       await keep()
       const [entry] = (await index())!
       const bob = await person(t, 'bob')
@@ -4392,8 +4392,10 @@ describe('showing a page', () => {
         await code(bob.browser.query(api.pictures.files, { displayKey: displayKey('bob'), files: new Array(PICTURE.filesAtOnce + 1).fill(entry!.file) })),
       ).toBe('invalid')
       await alice.browser.mutation(api.artifacts.remove, { artifactId: p.artifactId })
-      await settle(t)
+      // Gone with the page itself, before any cleanup that follows: no screen is told of it or given it
       expect([await t.run((ctx) => ctx.db.query('pictures').collect()), await sizes()]).toEqual([[], []])
+      expect(await files([entry!.file])).toEqual([])
+      await settle(t)
     })
 
     test('the backend names keeping pictures among the later forms of a call it takes', async () => {

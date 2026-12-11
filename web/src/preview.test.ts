@@ -239,3 +239,45 @@ test('a picture whose showing is over again soon after it was shown afresh is no
   await act(() => vi.advanceTimersByTimeAsync(120_000))
   expect(made()).toBe(3)
 })
+
+test('a page asked to draw itself is heard once, for the request it was asked, and every other answer it sends is let go of', async () => {
+  vi.useFakeTimers()
+  await backendNames(true)
+  const live = state as unknown as Record<string, unknown>
+  Object.assign(live, { whole: true, state: '{"n":1}' })
+  const draws = { drawn: vi.fn(), failed: vi.fn() }
+  const { Preview } = await import('./preview')
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+  await act(async () => {
+    root.render(createElement(Preview, { artifactId: 'page0' as never, title: 'Page 0', cover: null, draws }))
+    await vi.advanceTimersByTimeAsync(20)
+  })
+  await arrived(() => frames().length === 1)
+  const frame = frames()[0]!
+  const inside = frame.contentWindow as Window
+  const given: MessagePort[] = []
+  inside.postMessage = ((_data: unknown, _to: string, ports: MessagePort[] = []) => void given.push(...ports)) as never
+  await act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:hello', doc: 'doc-1', shoots: true }, origin: 'null', source: inside }))
+    await vi.advanceTimersByTimeAsync(20)
+  })
+  const port = given[0]!
+  const asks: { type: string; requestId?: string }[] = []
+  port.onmessage = (m) => asks.push(m.data)
+  await arrived(() => asks.some((a) => a.type === 'it:shoot'))
+  const asked = asks.find((a) => a.type === 'it:shoot')!.requestId!
+  // The answer to what was asked, then the same answer again, answers under no name and under others, many times over
+  port.postMessage({ type: 'it:shot', requestId: asked, ok: false })
+  for (let i = 0; i < 50; i++) {
+    port.postMessage({ type: 'it:shot', requestId: asked, ok: false })
+    port.postMessage({ type: 'it:shot', requestId: '', ok: false })
+    port.postMessage({ type: 'it:shot', requestId: `other-${i}`, ok: false })
+  }
+  await act(async () => {
+    for (let i = 0; i < 20; i++) await turn()
+  })
+  expect([draws.failed.mock.calls.length, draws.drawn.mock.calls.length]).toEqual([1, 0])
+  delete live.whole
+  delete live.state
+})

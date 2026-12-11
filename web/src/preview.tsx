@@ -146,11 +146,16 @@ export function Preview({ artifactId, title, cover, draws }: { artifactId: Id<'a
         const shot = m.data as PageToSite | null
         if (shot?.type === 'it:shot') {
           const at = showing.current
-          if (shot.requestId !== shotAsked.current || !drawsNow.current || !at) return
+          // Taken once, for the picture asked for and still awaited: any other is let go of unread
+          const draws = drawsNow.current
+          const picture = shot.ok && typeof ImageBitmap !== 'undefined' && shot.picture instanceof ImageBitmap ? shot.picture : null
+          if (shotAsked.current === '' || shot.requestId !== shotAsked.current || !draws || !at) {
+            picture?.close()
+            return
+          }
           shotAsked.current = ''
-          if (shot.ok && typeof ImageBitmap !== 'undefined' && shot.picture instanceof ImageBitmap)
-            drawsNow.current.drawn(at.mountId, at.version, shotRevision.current, shot.picture)
-          else drawsNow.current.failed()
+          if (picture) draws.drawn(at.mountId, at.version, shotRevision.current, picture)
+          else draws.failed()
           return
         }
         if (asked?.type !== 'it:action' && asked?.type !== 'it:store') return

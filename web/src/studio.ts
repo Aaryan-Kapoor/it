@@ -397,6 +397,7 @@ function make(convex: ConvexReactClient): Studio {
         stops.set(p.id, () => reject(new Error('stopped')))
         const requestId = random()
         let answered = ''
+        let taken = false
         const mine = document.createElement('iframe')
         frame = mine
         mine.className = 'darkroom-frame'
@@ -418,8 +419,12 @@ function make(convex: ConvexReactClient): Studio {
           const port = channel.port1
           port.onmessage = (m) => {
             const asked = m.data as PageToSite | null
-            if (asked?.type === 'it:shot' && asked.requestId === requestId) {
-              if (asked.ok && typeof ImageBitmap !== 'undefined' && asked.picture instanceof ImageBitmap) resolve(asked.picture)
+            if (asked?.type === 'it:shot') {
+              const picture = asked.ok && typeof ImageBitmap !== 'undefined' && asked.picture instanceof ImageBitmap ? asked.picture : null
+              // Taken once, for the picture asked for: any other is let go of unread
+              if (asked.requestId !== requestId || taken) return picture?.close()
+              taken = true
+              if (picture) resolve(picture)
               else reject(new Error('none'))
               return
             }
