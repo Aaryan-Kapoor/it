@@ -488,6 +488,7 @@ button {
   background: var(--overlay);
   color: var(--fg);
 }
+
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
@@ -1425,7 +1426,7 @@ main:has(.modal-overlay) {
 .lock-mark:hover {
   background: var(--interactive);
 }
-/* The page a display is locked to, chosen on the Screens tab */
+/* The page a display is locked to, chosen on the Displays page */
 .lock-pick select {
   max-width: 12rem;
   font: inherit;
@@ -3412,12 +3413,6 @@ span.card-fallback {
   line-height: 1.18;
 }
 
-/* The button that adds one more to a list, under the list and at its right */
-.list-add {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: -12px;
-}
 /* A switch that is the whole of its row: what it switches at the left, the switch at the right */
 .switch--row {
   flex: 1;
@@ -3532,17 +3527,10 @@ form.row-main {
   padding: 0;
   color: var(--fg-muted);
 }
-/* What a row offers goes onto further lines where the row is too narrow for it, as on a phone, so that nothing of it is cut off */
 .row-actions {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
-  min-width: 0;
-  max-width: 100%;
-}
-.row-actions .switch {
-  white-space: nowrap;
+  gap: 6px;
 }
 .row-value {
   font-family: var(--mono);

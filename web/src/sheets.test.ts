@@ -25,6 +25,7 @@ const UNSTYLED = new Set([
   'card-meta',
   'check-name',
   'checks',
+  'count',
   'cover',
   'hello-did',
   'hello-say--dialog',

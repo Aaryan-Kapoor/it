@@ -19,7 +19,7 @@ import {
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Copyable, Dialog } from './dialog'
-import { ageSaid, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
+import { ago, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
 import { NoAddress, OtherAddresses, useWhere } from './network'
 import { RevokeMachine } from './paired'
 
@@ -121,6 +121,12 @@ export function Machines() {
   if (machines === undefined) return <main className="list-view" role="status" />
   return (
     <main className="list-view">
+      <header className="list-head">
+        <h2>Machines</h2>
+        <button type="button" className="primary" onClick={() => setAdding(true)}>
+          Add a machine
+        </button>
+      </header>
       {machines.length === 0 && (
         <div className="panel panel-pad">
           <p className="modal-lede">No machine is connected. Run this where It runs:</p>
@@ -130,11 +136,6 @@ export function Machines() {
       {machines.map((m) => (
         <MachineCard key={m.id} m={m} now={now} host={machines.find((x) => x.runsIt)?.connectorVersion ?? null} />
       ))}
-      <p className="list-add">
-        <button type="button" className="primary" onClick={() => setAdding(true)}>
-          Add a machine
-        </button>
-      </p>
       {adding && <AddMachine onClose={done} />}
     </main>
   )
@@ -438,13 +439,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
           </form>
         )}
         <span className="status" data-tone={online && !m.paused ? 'ok' : 'wait'}>
-          {online
-            ? m.paused
-              ? 'Online, paused'
-              : 'Online'
-            : m.connectorVersion === null
-              ? 'Connector not running'
-              : `Last seen ${ageSaid(m.lastSeenAt, now)}`}
+          {online ? (m.paused ? 'Online, paused' : 'Online') : m.connectorVersion === null ? 'Connector not running' : `Last seen ${ago(m.lastSeenAt, now)}`}
         </span>
         {/* Which of several machines It is on: revoking that one ends every paired browser, and two machines may go by one name */}
         {m.runsIt && <span className="status">It runs on this machine</span>}
