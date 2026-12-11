@@ -8,5 +8,7 @@ crons.interval('requeue expired leases', { minutes: 1 }, internal.delivery.reap,
 crons.interval('date old clicks', { minutes: 1 }, internal.delivery.dateOld, {})
 // A message to the content service whose retry was lost is started again
 crons.interval('retry content jobs', { minutes: 5 }, internal.content.kick, {})
+// The removing of what a change to thousands of a page's values left behind is carried on where a batch of it never came
+crons.interval('carry on removing what a change left behind', { minutes: 5 }, internal.state.carryOnForgetting, {})
 crons.interval('sweep old records', { hours: 1 }, internal.retention.sweep, {})
 export default crons
