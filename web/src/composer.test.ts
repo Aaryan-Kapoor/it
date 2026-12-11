@@ -1,8 +1,10 @@
-// The pill and the composer in a stand-in browser with a stand-in backend. The pill at rest is one
-// button that says "Make something new" or the draft that was left. Open, it is the composer:
-// Enter starts with the choices as they stand, Shift and Enter is a new line, Ctrl and Enter starts
-// and asks for the page to be opened, and Escape closes a menu first and then the composer, which
-// keeps the draft. Every choice is made in a menu, which offers only what can be started and says
+// The pill and the composer in a stand-in browser with a stand-in backend. The pill at rest says
+// "Make something new" or the draft that was left, with the plus that attaches files, the counts of
+// what needs the person and what is at work, what a start would run with, and the key that opens
+// it; it changes shape into the composer and back. Open, it is the composer: Enter starts with the
+// choices as they stand, Shift and Enter is a new line, Ctrl and Enter starts and asks for the page
+// to be opened, Tab goes round what is in it, and Escape closes a menu first and then the
+// composer, which keeps the draft. Every choice is made in a menu, which offers only what can be started and says
 // of the rest what is true of it at its row's edge. A model whose app is on another machine moves
 // the run there and says so with a way back. Every choice but the screen is remembered. Files go
 // with a start in the backend's five steps under one start id, long pasted text becomes a file, a
@@ -97,7 +99,7 @@ const SCREENS = [
 let root: Root
 let host: HTMLElement
 const started: [string, boolean][] = []
-async function shown(machines: unknown[] = [machine], screens: unknown[] = SCREENS) {
+async function shown(machines: unknown[] = [machine], screens: unknown[] = SCREENS, more: { working?: number; onWorking?: () => void } = {}) {
   const { Pill } = await import('./pill')
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
@@ -107,6 +109,7 @@ async function shown(machines: unknown[] = [machine], screens: unknown[] = SCREE
         machines: machines as never,
         screens: screens as never,
         now: Date.now(),
+        ...more,
         onStarted: (key, open) => void started.push([key, open]),
       }),
     ),
@@ -115,6 +118,9 @@ async function shown(machines: unknown[] = [machine], screens: unknown[] = SCREE
 const settle = (ms = 30) => act(async () => new Promise((r) => setTimeout(r, ms)))
 const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click())
 const rest = () => host.querySelector('.pl-words') as HTMLButtonElement | null
+/** The words the pill says at rest, as they are drawn, and its name as the keyboard and a reader of the screen have it. */
+const restSays = () => host.querySelector('.pl-say')?.textContent ?? null
+const restName = () => rest()?.getAttribute('aria-label') ?? null
 const composer = () => host.querySelector('.cp') as HTMLElement | null
 const area = () => host.querySelector('.cp-words') as HTMLTextAreaElement
 const open = async () => {
@@ -190,19 +196,82 @@ afterEach(() => {
 })
 
 describe('the pill at rest', () => {
-  test('is one button that says what it is for, and holds nothing else', async () => {
+  test('says what it is for, with the plus that attaches files, what a start would run with, and the key that opens it', async () => {
     await shown()
     const pill = host.querySelector('.pl') as HTMLElement
     expect(pill.dataset.shape).toBe('rest')
-    expect([...pill.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Make something new'])
+    expect([...pill.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Attach files', 'Make something new'])
+    expect(restSays()).toBe('Make something new')
+    const who = host.querySelector('.pl-who')!
+    expect(who.textContent).toBe('Claude Code · studio')
+    expect(rest()!.getAttribute('aria-describedby')).toBe(who.id)
+    expect(host.querySelector('.pl-key')!.textContent).toBe('/')
     expect(composer()).toBeNull()
     expect(host.querySelector('.pl-veil')).toBeNull()
   })
 
-  test('holds nothing at its right end while no page needs the person', async () => {
+  test('counts nothing while no page needs the person and none is at work, and what is at work shows those pages', async () => {
     await shown()
-    expect([...host.querySelectorAll('.pl button')].map((b) => b.textContent)).toEqual(['Make something new'])
-    expect(host.querySelector('.pl-end')).toBeNull()
+    expect(host.querySelector('.pl-live')).toBeNull()
+    act(() => root.unmount())
+    host.remove()
+    const shows = vi.fn()
+    await shown([machine], SCREENS, { working: 2, onWorking: shows })
+    const working = host.querySelector('.pl-working') as HTMLButtonElement
+    expect(working.textContent).toBe('2 working')
+    expect(working.getAttribute('aria-label')).toBe('2 working. Show them')
+    await click(working)
+    expect(shows).toHaveBeenCalledOnce()
+    expect(composer()).toBeNull()
+  })
+
+  test('the plus at rest opens the composer and the browser’s chooser of files at once', async () => {
+    await shown()
+    const chooser = host.querySelector('input[type="file"]') as HTMLInputElement
+    const pressed = vi.spyOn(chooser, 'click')
+    await click(host.querySelector('.pl-add'))
+    expect(pressed).toHaveBeenCalledOnce()
+    expect(composer()).not.toBeNull()
+    expect(document.activeElement).toBe(area())
+  })
+
+  test('with a backend that takes no files it has no plus, and says nothing of dropping one', async () => {
+    takes = false
+    await shown()
+    expect(host.querySelector('.pl-add')).toBeNull()
+    expect(host.querySelector('input[type="file"]')).toBeNull()
+  })
+
+  test('its words change now and then, by turns, and never while a draft is there or the system asks for stillness', async () => {
+    vi.useFakeTimers()
+    try {
+      await shown()
+      const now = () => host.querySelector('.pl-say > span') as HTMLElement
+      expect(restSays()).toBe('Make something new')
+      await act(async () => void vi.advanceTimersByTime(4600))
+      expect(now().dataset.turning).toBe('out')
+      await act(async () => void vi.advanceTimersByTime(460))
+      expect(restSays()).toBe('Fix it, plan it, write it, watch it')
+      await act(async () => void vi.advanceTimersByTime(4600 + 460))
+      expect(restSays()).toBe('Drop a file here to start from it')
+      await act(async () => void vi.advanceTimersByTime(4600 + 460))
+      expect(restSays()).toBe('Make something new')
+      // Its name stays what it is for, whatever it says
+      expect(restName()).toBe('Make something new')
+    } finally {
+      vi.useRealTimers()
+    }
+    act(() => root.unmount())
+    host.remove()
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), addEventListener() {}, removeEventListener() {} }))
+    vi.useFakeTimers()
+    try {
+      await shown()
+      await act(async () => void vi.advanceTimersByTime(20_000))
+      expect(restSays()).toBe('Make something new')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   test('pressed, it becomes the composer in its own place, with the keyboard in the words and what is behind it dimmed', async () => {
@@ -222,8 +291,9 @@ describe('the pill at rest', () => {
     await type('Lay out three looks\nfor the home page')
     await key(area(), 'Escape')
     expect(composer()).toBeNull()
-    expect(rest()!.textContent).toBe('Lay out three looks for the home page')
-    expect(rest()!.dataset.draft).toBe('')
+    expect(restSays()).toBe('DraftLay out three looks for the home page')
+    expect(restName()).toBe('Draft: Lay out three looks for the home page')
+    expect(host.querySelector('.pl-say [data-draft]')).not.toBeNull()
     await settle()
     expect(document.activeElement).toBe(rest())
     await open()
@@ -232,7 +302,7 @@ describe('the pill at rest', () => {
     act(() => root.unmount())
     host.remove()
     await shown()
-    expect(rest()!.textContent).toBe('Lay out three looks for the home page')
+    expect(restName()).toBe('Draft: Lay out three looks for the home page')
   })
 
   test('lets go of the draft when this browser lets go of what it keeps for the person', async () => {
@@ -242,7 +312,7 @@ describe('the pill at rest', () => {
     await type('Something of my own')
     await key(area(), 'Escape')
     await act(async () => forgetAll('user-1'))
-    expect(rest()!.textContent).toBe('Make something new')
+    expect(restSays()).toBe('Make something new')
   })
 
   test('asked from elsewhere on Pages, it opens with the letter that was typed, or with words added to the draft on a line of their own', async () => {
@@ -253,6 +323,129 @@ describe('the pill at rest', () => {
     await act(async () => openPill({ words: 'a chessboard' }))
     expect(area().value).toBe('m\na chessboard')
     expect(starts()).toHaveLength(0)
+  })
+})
+
+describe('how it moves', () => {
+  /** Draws the pill at the size each shape has, as a browser would, and records what is animated on it. */
+  function drawn(sizes: Record<string, [number, number]> = { rest: [700, 58], composer: [820, 227], room: [1120, 786], window: [760, 358] }) {
+    const animated: { el: Element; frames: Keyframe[]; options: KeyframeAnimationOptions }[] = []
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+    proto.animate = function (this: Element, frames: Keyframe[], options: KeyframeAnimationOptions) {
+      animated.push({ el: this, frames, options })
+      return { id: '', cancel() {}, set onfinish(_: unknown) {} }
+    }
+    proto.getAnimations = () => []
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const [w, h] = this.classList.contains('pl') ? (sizes[this.dataset.shape ?? ''] ?? [0, 0]) : [0, 0]
+      return new DOMRect(0, 0, w, h)
+    })
+    return animated
+  }
+  afterEach(() => {
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+    delete proto.animate
+    delete proto.getAnimations
+    vi.restoreAllMocks()
+  })
+  const morphs = (animated: ReturnType<typeof drawn>) =>
+    animated
+      .filter((a) => a.el.classList.contains('pl') && 'height' in (a.frames[0] ?? {}))
+      .map((a) => [a.frames[0]!.width, a.frames[0]!.height, a.frames[1]!.width, a.frames[1]!.height])
+
+  test('the pill grows into the composer and shrinks back into itself, over 360 ms as the prototype eases it', async () => {
+    const animated = drawn()
+    await shown()
+    await open()
+    expect(morphs(animated)).toEqual([['700px', '58px', '820px', '227px']])
+    expect(animated[0]!.options).toEqual({ duration: 360, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
+    await click(host.querySelector('[aria-label="More room"]'))
+    await click(host.querySelector('[aria-label="Less room"]'))
+    await key(area(), 'Escape')
+    expect(morphs(animated)).toEqual([
+      ['700px', '58px', '820px', '227px'],
+      ['820px', '227px', '1120px', '786px'],
+      ['1120px', '786px', '820px', '227px'],
+      ['820px', '227px', '700px', '58px'],
+    ])
+    expect((host.querySelector('.pl') as HTMLElement).dataset.shape).toBe('rest')
+  })
+
+  test('what is typed as it grows lands in the words, from the first key', async () => {
+    drawn()
+    await shown()
+    const { openPill } = await import('./pill')
+    await act(async () => openPill({ typed: 'p' }))
+    // The change of shape has only begun: the keys are in the words already
+    expect(document.activeElement).toBe(area())
+    await type('plan it')
+    expect(area().value).toBe('plan it')
+  })
+
+  test('the dim comes and goes, and is gone a quarter of a second after the composer closed', async () => {
+    drawn()
+    await shown()
+    await open()
+    expect(host.querySelector('.pl-veil')!.hasAttribute('data-going')).toBe(false)
+    await key(area(), 'Escape')
+    expect(host.querySelector('.pl-veil')!.hasAttribute('data-going')).toBe(true)
+    // As it goes it takes a press and does nothing with it
+    await click(host.querySelector('.pl-veil'))
+    expect(composer()).toBeNull()
+    await settle(300)
+    expect(host.querySelector('.pl-veil')).toBeNull()
+  })
+
+  test('where the system asks for stillness, nothing changes shape, the dim goes at once and nothing shakes', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce'), addEventListener() {}, removeEventListener() {} }))
+    const animated = drawn()
+    await shown()
+    await open()
+    await key(area(), 'Enter')
+    await key(area(), 'Escape')
+    expect(animated).toEqual([])
+    expect(host.querySelector('.pl-veil')).toBeNull()
+    expect((host.querySelector('.pl') as HTMLElement).dataset.shape).toBe('rest')
+  })
+
+  test('Enter with nothing written shakes the pill and starts nothing', async () => {
+    const animated = drawn()
+    await shown()
+    await open()
+    await key(area(), 'Enter')
+    await click(host.querySelector('.cp-send'))
+    const shakes = animated.filter((a) => String(a.frames[1]?.transform).startsWith('translateX'))
+    expect(shakes).toHaveLength(2)
+    expect(starts()).toHaveLength(0)
+  })
+
+  test('each menu opens 8 pixels above the control that opened it, or under it where there is no room above', async () => {
+    drawn()
+    const tall = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!
+    const wide = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 200 })
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get: () => 280 })
+    try {
+      await shown()
+      await open()
+      const at = (el: Element | null, x: number, y: number, w: number) =>
+        vi.spyOn(el as HTMLElement, 'getBoundingClientRect').mockReturnValue(new DOMRect(x, y, w, 36))
+      at(control('asks'), 500, 700, 120)
+      await click(control('asks'))
+      expect([pop()!.style.left, pop()!.style.top]).toEqual(['500px', `${700 - 200 - 8}px`])
+      await key(document.activeElement!, 'Escape')
+      // The screen's menu is placed by the right edge of its control
+      at(control('show'), 900, 700, 100)
+      await click(control('show'))
+      expect([pop()!.style.left, pop()!.style.top]).toEqual([`${1000 - 280}px`, '492px'])
+      await key(document.activeElement!, 'Escape')
+      at(control('machine'), 40, 100, 80)
+      await click(control('machine'))
+      expect([pop()!.style.left, pop()!.style.top]).toEqual(['40px', `${100 + 36 + 6}px`])
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', tall)
+      Object.defineProperty(HTMLElement.prototype, 'offsetWidth', wide)
+    }
   })
 })
 
@@ -277,7 +470,7 @@ describe('the composer’s keys', () => {
     for (const unsaid of ['via', 'model', 'effort', 'showOn']) expect(starts()[0]!.args[unsaid]).toBeUndefined()
     expect(started).toEqual([['wabcdefghijklmnop', false]])
     expect(composer()).toBeNull()
-    expect(rest()!.textContent).toBe('Make something new')
+    expect(restSays()).toBe('Make something new')
   })
 
   test('Shift and Enter is a new line, Ctrl or ⌘ and Enter starts and asks for the page to be opened, and nothing typed starts nothing', async () => {
@@ -316,10 +509,45 @@ describe('the composer’s keys', () => {
     const second = await key(area(), 'Escape')
     expect(second.defaultPrevented).toBe(true)
     expect(composer()).toBeNull()
-    expect(rest()!.textContent).toBe('Make me a dashboard')
+    expect(restName()).toBe('Draft: Make me a dashboard')
     // A third is no longer the pill's: it is left for the search, or for nothing
     const third = await key(rest()!, 'Escape')
     expect(third.defaultPrevented).toBe(false)
+  })
+
+  test('Tab and Shift and Tab go round what is in the composer, and never to the page behind it', async () => {
+    const behind = document.body.appendChild(document.createElement('button'))
+    try {
+      await shown()
+      await open()
+      const all = [...composer()!.querySelectorAll<HTMLElement>('button, textarea')]
+      const first = all[0]!
+      const last = all.at(-1)!
+      expect(first.getAttribute('aria-label')).toBe('More room')
+      expect(last.getAttribute('aria-label')).toBe('Show on')
+      act(() => last.focus())
+      const out = await key(last, 'Tab')
+      expect(out.defaultPrevented).toBe(true)
+      expect(document.activeElement).toBe(first)
+      await key(first, 'Tab', { shiftKey: true })
+      expect(document.activeElement).toBe(last)
+      act(() => area().focus())
+      await key(area(), 'Tab')
+      expect(document.activeElement).toBe(all[all.indexOf(area()) + 1])
+      expect(document.activeElement).not.toBe(behind)
+    } finally {
+      behind.remove()
+    }
+  })
+
+  test('More room is kept from one opening to the next', async () => {
+    await shown()
+    await open()
+    await click(host.querySelector('[aria-label="More room"]'))
+    await key(area(), 'Escape')
+    await open()
+    expect((host.querySelector('.pl') as HTMLElement).dataset.shape).toBe('room')
+    await click(host.querySelector('[aria-label="Less room"]'))
   })
 
   test('the marks at its corner give it more room and close it', async () => {
@@ -430,10 +658,12 @@ describe('the model', () => {
     expect(document.activeElement).toBe(area())
     await click(control('model'))
     await click([...pop()!.querySelectorAll('.pop-seg button')].find((b) => b.textContent === 'Max'))
-    // An effort leaves the menu open, and pressed again goes back to the app's own
-    expect(pop()).not.toBeNull()
+    // An effort closes the menu as a model does, with the keys back in the words, and pressed again goes back to the app's own
+    expect(pop()).toBeNull()
+    expect(document.activeElement).toBe(area())
     expect(control('model')!.textContent).toBe('Sonnet 5.5Max')
     // Codex has its own, and coming back to Claude Code brings its choice back
+    await click(control('model'))
     await click(side('Codex'))
     expect(rows().map((r) => r.textContent)).toEqual(['Codex’s default', 'GPT-6.2-Sol'])
     await click(row('Codex’s default'))
@@ -778,7 +1008,6 @@ describe('what is remembered', () => {
     await click(row('GPT-6.2-Sol'))
     await click(control('model'))
     await click([...pop()!.querySelectorAll('.pop-seg button')].find((b) => b.textContent === 'High'))
-    await key(document.activeElement!, 'Escape')
     await click(control('asks'))
     await click(row('Asks to run'))
     await click(control('folder'))
@@ -801,11 +1030,13 @@ describe('what goes with it', () => {
     await open()
     await click(control('plus'))
     expect(rows().map((r) => r.textContent)).toEqual(['Files'])
-    const chooser = host.querySelector('.cp input[type="file"]') as HTMLInputElement
+    const chooser = host.querySelector('input[type="file"]') as HTMLInputElement
     const pressed = vi.spyOn(chooser, 'click')
     await click(row('Files'))
     expect(pressed).toHaveBeenCalledOnce()
     expect(pop()).toBeNull()
+    // The keys are back in the words before the chooser opens, so that what is typed after it goes there
+    expect(document.activeElement).toBe(area())
   })
 
   test('files dropped anywhere on Pages are attached, as chips over the words, and open the composer', async () => {
@@ -986,7 +1217,7 @@ describe('a start', () => {
     await settle()
     expect(starts()).toHaveLength(1)
     expect(started).toEqual([['wabcdefghijklmnop', false]])
-    expect(rest()!.textContent).toBe('And then the November detail')
+    expect(restName()).toBe('Draft: And then the November detail')
     await open()
     expect(chips()).toEqual(['november.csv'])
   })
@@ -1011,7 +1242,7 @@ describe('a start', () => {
     await type('Show the Q4 numbers')
     await key(area(), 'Enter')
     await key(area(), 'Escape')
-    expect(rest()!.textContent).toBe('Show the Q4 numbers')
+    expect(restName()).toBe('Draft: Show the Q4 numbers')
     // The composer drawn afresh knows the start is on its way, and sends the kept words no second time
     await open()
     expect(composer()!.hasAttribute('data-busy')).toBe(true)
@@ -1023,7 +1254,7 @@ describe('a start', () => {
     expect(starts()).toHaveLength(1)
     expect(started).toEqual([['wabcdefghijklmnop', false]])
     expect(composer()).toBeNull()
-    expect(rest()!.textContent).toBe('Make something new')
+    expect(restSays()).toBe('Make something new')
   })
 
   test('answered after the composer was closed and something else written, it leaves those words and the composer as they are, and what is sent next is another start', async () => {
@@ -1059,7 +1290,7 @@ describe('a start', () => {
     await act(async () => held.refuse(new ConvexError({ code: 'unavailable', message: 'That machine is off.', off: true })))
     await settle()
     expect(started).toEqual([])
-    expect(rest()!.textContent).toBe('Show the Q4 numbers')
+    expect(restName()).toBe('Draft: Show the Q4 numbers')
     await open()
     expect(composer()!.hasAttribute('data-busy')).toBe(false)
     expect(host.querySelector('.cp [role="alert"]')!.textContent).toBe('studio is off. Start It there, or choose another machine.')

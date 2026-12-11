@@ -1,14 +1,14 @@
-// What a control of the composer opens: on a desk a menu above the composer, on the left edge of
-// the control that opened it, so that it never covers what was written; on a phone a sheet from
-// the foot of the screen, with a handle. Its rows are large enough to choose comfortably, and it
-// has no heading. The arrows move among its rows, Enter chooses, and Escape closes it and gives
-// the keyboard back to whoever opened it. A press anywhere else closes it. On a phone a sheet
-// takes the keyboard's place: nothing in it asks for the keyboard as it opens, a field in it that
-// is being typed in gives it the whole height, and the window's change of size when a keyboard
-// comes or goes closes nothing.
+// What a control of the composer opens: on a desk a menu 8 pixels above the control that opened
+// it, on its left edge, or under it where there is no room above or where it is asked to be; on a
+// phone a sheet from the foot of the screen, with a handle. Its rows are large enough to choose
+// comfortably, and it has no heading. The arrows move among its rows, Enter chooses, and Escape
+// closes it and gives the keyboard back to whoever opened it. Tab goes round what is in it. A
+// press anywhere else closes it. On a phone a sheet takes the keyboard's place: nothing in it asks
+// for the keyboard as it opens, a field in it that is being typed in gives it the whole height,
+// and the window's change of size when a keyboard comes or goes closes nothing.
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { Glyph } from './glyphs'
+import { Glyph, type GlyphName } from './glyphs'
 
 const phoneQuery = '(max-width: 720px)'
 /** Whether the window is a phone's now. */
@@ -30,20 +30,22 @@ export const pressClosedMenu = (): boolean => performance.now() - shutAt < 400
 
 /** How far a sheet's handle is drawn down before the sheet closes. */
 const DRAG_SHUTS = 36
-/** The room kept between a menu and the edge of the window, and between a menu and what it sits over. */
+/** The room kept between a menu and the edge of the window, and between a menu and its control. */
 const EDGE = 8
 
 export interface PopProps {
   /** The control that opened it, which it is placed by, and which gets the keyboard back. */
   anchor: HTMLElement | null
-  /** What it sits above on a desk, so that it clears it: the composer. Without it, it opens under its control. */
-  over?: HTMLElement | null
+  /** Placed under its control on a desk, where it is wanted there. */
+  below?: boolean
   /** Placed by its control's right edge. */
   right?: boolean
   label: string
   className?: string
   /** Told when it closes, and whether the keyboard should go back to where it came from. */
   onClose: (refocus: boolean) => void
+  /** Hears a key pressed in it before it does, and may take it. */
+  onKey?: (e: KeyboardEvent) => void
   children: ReactNode
 }
 
@@ -54,7 +56,7 @@ const focusable = (el: HTMLElement | null): HTMLElement[] =>
     (x) => x.tabIndex !== -1 || x.tagName === 'INPUT',
   )
 
-export function Pop({ anchor, over, right, label, className = '', onClose, children }: PopProps) {
+export function Pop({ anchor, below, right, label, className = '', onClose, onKey, children }: PopProps) {
   const phone = usePhone()
   const box = useRef<HTMLDivElement>(null)
   /** Whether a field of a sheet is being typed in, which gives the sheet the whole height. */
@@ -70,12 +72,10 @@ export function Pop({ anchor, over, right, label, className = '', onClose, child
       const r = anchor.getBoundingClientRect()
       const w = m.offsetWidth
       const h = m.offsetHeight
-      const host = over?.getBoundingClientRect()
-      // Above what it sits over; where there is no room there, above its control; and under its control where it is asked to be, or nothing else fits
-      let top = host ? host.top - h - EDGE : r.bottom + 6
-      if (host && top < EDGE) top = r.top - h - EDGE
-      if (top < EDGE) top = Math.min(r.bottom + 6, innerHeight - h - EDGE)
-      m.style.left = `${Math.max(EDGE, Math.min(innerWidth - w - EDGE, right ? r.right - w + 13 : r.left))}px`
+      // Just above its control, or under it where it is asked to be or there is no room above
+      let top = below ? r.bottom + 6 : r.top - h - EDGE
+      if (top < EDGE || top + h > innerHeight - EDGE) top = below ? r.top - h - EDGE : Math.min(r.bottom + 6, innerHeight - h - EDGE)
+      m.style.left = `${Math.max(EDGE, Math.min(innerWidth - w - EDGE, right ? r.right - w : r.left))}px`
       m.style.top = `${Math.max(EDGE, top)}px`
     }
     place()
@@ -87,7 +87,7 @@ export function Pop({ anchor, over, right, label, className = '', onClose, child
       watch.disconnect()
       window.removeEventListener('resize', place)
     }
-  }, [anchor, over, right, phone])
+  }, [anchor, below, right, phone])
 
   // On a phone the composer rides over the sheet, so the sheet says how tall it is
   useLayoutEffect(() => {
@@ -135,6 +135,8 @@ export function Pop({ anchor, over, right, label, className = '', onClose, child
 
   const keys = (e: KeyboardEvent) => {
     const m = box.current
+    onKey?.(e)
+    if (e.defaultPrevented) return
     if (e.key === 'Escape') {
       e.preventDefault()
       e.stopPropagation()
@@ -226,6 +228,8 @@ export interface PopRow {
   danger?: boolean
   /** Drawn in the monospaced face, as a path is. */
   mono?: boolean
+  /** A line picture before its name, where the menu's rows have one each: its check is then at the row's end. */
+  glyph?: GlyphName
   run: () => void
 }
 
@@ -249,13 +253,20 @@ export function PopRows({ rows }: { rows: readonly PopRow[] }) {
           'data-danger': r.danger ? '' : undefined,
           onClick: () => !r.off && r.run(),
         }
+        const tick = (
+          <span key="tick" className="pop-tick">
+            {r.chosen && <Glyph name="check" size={16} />}
+          </span>
+        )
         return choice ? (
           <button key={r.key} {...common} role="menuitemradio" aria-checked={r.chosen === true}>
-            <span className="pop-tick">{r.chosen && <Glyph name="check" size={16} />}</span>
+            {r.glyph ? <Glyph name={r.glyph} size={16} className="pop-glyph" /> : tick}
             {inner}
+            {r.glyph && tick}
           </button>
         ) : (
           <button key={r.key} {...common} role="menuitem">
+            {r.glyph && <Glyph name={r.glyph} size={16} className="pop-glyph" />}
             {inner}
           </button>
         )

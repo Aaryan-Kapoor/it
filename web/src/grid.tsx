@@ -46,6 +46,7 @@ import {
 } from './grid-data'
 import { ago, api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow } from './menu'
+import { flightFor } from './morph'
 import { say } from './notifications'
 import { agentName, DeletionStatus, hueOf } from './pages'
 import { openPill, Pill } from './pill'
@@ -171,10 +172,13 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
 
   // What was just started is the first card, and the keys are on it as soon as the grid has it
   const freshThere = fresh !== null && shown.some((c) => c.key === fresh)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!fresh || !freshThere) return
     grid.current?.closest('.site')?.scrollTo?.({ top: 0 })
-    cardEl(grid.current, fresh)?.focus({ preventScroll: true })
+    const card = cardEl(grid.current, fresh)
+    // The glass the start left where its composer was flies to the card, which then comes in
+    if (card && fresh.startsWith('w:')) flightFor(fresh.slice(2))?.land(card)
+    card?.focus({ preventScroll: true })
     setFresh(null)
   }, [fresh, freshThere])
 
@@ -473,7 +477,19 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
       {/* It is there with nothing else left to show too, under what is said to someone with no pages */}
       {all.length === 0 && showing !== 'archived' && !typed && archivedCount > 0 && <ArchivedWay showing={showing} onShow={setShowing} />}
       {/* The pill floats over the grid's foot. What it says to someone who has started nothing is the grid's own to say */}
-      {machines && <Pill machines={machines} screens={screens} now={now} onStarted={started} />}
+      {machines && (
+        <Pill
+          machines={machines}
+          screens={screens}
+          now={now}
+          working={all.filter((c) => inFilter(c, 'working')).length}
+          onWorking={() => {
+            setShowing('working')
+            grid.current?.closest('.site')?.scrollTo?.({ top: 0 })
+          }}
+          onStarted={started}
+        />
+      )}
       {cardMenu && menuCard && <Menu label={menuCard.title} at={cardMenu.at} onClose={closeCardMenu} rows={rowsFor(menuCard)} />}
     </>
   )

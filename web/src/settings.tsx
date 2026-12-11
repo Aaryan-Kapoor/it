@@ -606,7 +606,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
       <Glyph name="down" size={15} className="cp-down" />
     </button>
   )
-  const props = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, onClose: close }
+  const props = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, below: true, onClose: close }
   return (
     <section className="starts">
       <p className="starts-name">New pages start with</p>

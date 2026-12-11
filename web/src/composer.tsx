@@ -1,29 +1,21 @@
 // The composer: what the person writes for an agent to do, what goes with it, and every choice a
 // start is made with. The words have the room. At their corner are two marks, more room and
 // close. Under the words, in the box, is one row: the plus, the model with its effort, how it
-// asks, and send. Under the box is a thin row: the machine, the folder, and the screen it is shown
-// on. What is attached sits as chips over the words. Enter starts, Shift and Enter is a new line,
-// and Ctrl or ⌘ and Enter starts and opens the new page. A start that is refused says why here,
-// and the composer stays open with the words. The start that is on its way is kept apart from
-// the composer that sent it, which is drawn afresh each time it opens: closed and opened again
-// before the answer, it is the same start still on its way, and never a second one.
+// asks, and send. Under the box is a thin row: the machine and the folder it runs in, and the
+// screen it is shown on. What is attached sits as chips over the words. Enter starts, Shift and
+// Enter is a new line, and Ctrl or ⌘ and Enter starts and opens the new page; Enter with nothing
+// written shakes the pill. Tab goes round what is in the composer while it is open. A start that
+// is refused says why here, and the composer stays open with the words. The start that is on its
+// way is kept apart from the composer that sent it, which is drawn afresh each time it opens:
+// closed and opened again before the answer, it is the same start still on its way, and never a
+// second one.
 import { TAKES } from '@it/protocol'
 import { useConvex } from 'convex/react'
-import {
-  type ClipboardEvent,
-  type KeyboardEvent,
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { type Picked, Thumb, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
 import { folderShort, PASTE_AS_FILE, screenChoices } from './composer-data'
-import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, PlusMenu, ShowMenu } from './composer-menus'
+import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, PlusMenu, ShowMenu } from './composer-menus'
 import { Glyph } from './glyphs'
 import { displayKey, type Id, refusal, useBackendTakes, whenLetGo } from './lib'
 import { usePhone } from './pop'
@@ -95,9 +87,9 @@ export interface ComposerProps {
   onBig: (big: boolean) => void
   /** A menu to open as it is drawn, and why it was opened filled in, said until it starts. */
   opened: { pick?: MenuName; note?: string } | null
-  /** The pill, which the menus sit above. */
-  shell: RefObject<HTMLElement | null>
   onClose: () => void
+  /** Told when Enter or send is pressed with nothing written, which starts nothing. */
+  onNope: () => void
   /** Told once a start is made: the page it made, whether the person asked for it to be opened, and what it had sent, which is then let go of. */
   onStarted: (key: string, open: boolean, sent: Sent) => void
 }
@@ -116,8 +108,8 @@ export function Composer({
   big,
   onBig,
   opened,
-  shell,
   onClose,
+  onNope,
   onStarted,
 }: ComposerProps) {
   const convex = useConvex()
@@ -128,6 +120,7 @@ export function Composer({
   const { busy, going, said: refused } = useSyncExternalStore(hearSending, () => sending)
   const [filled, setFilled] = useState<string | null>(opened?.note ?? null)
   const field = useRef<HTMLTextAreaElement>(null)
+  const box = useRef<HTMLDivElement>(null)
   const anchors = useRef<Partial<Record<MenuName, HTMLElement | null>>>({})
   /** Whether this composer is the one that is open, which one that sent a start may no longer be when the start is answered. */
   const alive = useRef(true)
@@ -177,7 +170,8 @@ export function Composer({
   // ---------- starting ----------
   const go = async (open: boolean) => {
     // One start at a time, whichever composer sent the one that is on its way
-    if (sending.busy || !typed) return
+    if (sending.busy) return
+    if (!typed) return onNope()
     // What is in the way is shown where it is chosen
     if (!c.machine || !c.online) return setMenu('machine')
     if (!c.app) return setMenu('model')
@@ -274,7 +268,7 @@ export function Composer({
       onClick={() => toggle(name)}
     >
       {inner}
-      {name !== 'plus' && <Glyph name="down" size={15} className="cp-down" />}
+      {name !== 'plus' && <Glyph name="down" size={13} className="cp-down" />}
     </button>
   )
   const notice = c.notice && (
@@ -285,30 +279,42 @@ export function Composer({
       </button>
     </span>
   )
-  const menuProps = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, over: shell.current, onClose: closeMenu }
+  const menuProps = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, onClose: closeMenu }
 
   return (
     <div
+      ref={box}
       className="cp"
       role="dialog"
+      aria-modal="true"
       aria-label="Make something new"
       data-big={big ? '' : undefined}
       data-files={takesFiles && att.files.length ? '' : undefined}
       data-busy={busy ? '' : undefined}
       onKeyDown={(e) => {
-        if (e.key !== 'Escape' || e.defaultPrevented) return
-        e.preventDefault()
-        onClose()
+        if (e.defaultPrevented) return
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          onClose()
+        } else if (e.key === 'Tab') {
+          // The keys go round what is in the composer, and never to the page behind it
+          const all = [...(box.current?.querySelectorAll<HTMLElement>('button:not([disabled]), textarea, input:not([type="file"])') ?? [])]
+          const at = all.indexOf(document.activeElement as HTMLElement)
+          const to = all[(at + (e.shiftKey ? all.length - 1 : 1) + all.length) % all.length]
+          if (!to) return
+          e.preventDefault()
+          to.focus()
+        }
       }}
     >
       <div className="cp-marks">
         {!phone && (
           <button type="button" className="cp-mark" aria-label={big ? 'Less room' : 'More room'} aria-pressed={big} onClick={() => onBig(!big)}>
-            <Glyph name={big ? 'shrink' : 'expand'} size={19} />
+            <Glyph name={big ? 'shrink' : 'expand'} size={15} />
           </button>
         )}
-        <button type="button" className="cp-mark cp-shut" aria-label="Close" onClick={onClose}>
-          <Glyph name="x" size={24} />
+        <button type="button" className="cp-mark" aria-label="Close" onClick={onClose}>
+          <Glyph name="x" size={15} />
         </button>
       </div>
       <div className="cp-atts">
@@ -352,7 +358,18 @@ export function Composer({
       <div className="cp-row">
         {takesFiles && control('plus', 'cp-plus', 'Add', <Glyph name="plus" size={18} />)}
         {control('model', 'cp-b', 'Model', <ModelSaid c={c} />, { lit: c.lit === 'model' })}
-        {c.asking && control('asks', 'cp-b cp-asks', 'How it asks', <span>{c.asking.name}</span>, { danger: c.asking.never })}
+        {c.asking && <span className="cp-sep" />}
+        {c.asking &&
+          control(
+            'asks',
+            'cp-b cp-asks',
+            'How it asks',
+            <>
+              <Glyph name={askGlyph(c.asking)} size={15} />
+              {!phone && <span>{c.asking.name}</span>}
+            </>,
+            { danger: c.asking.never },
+          )}
         <span className="cp-grow" />
         <button
           type="button"
@@ -378,6 +395,7 @@ export function Composer({
       )}
       {phone && notice && <div className="cp-note-row">{notice}</div>}
       <div className="cp-where">
+        {!phone && <Glyph name="server" size={14} className="cp-wg" />}
         {control('machine', 'cp-w', 'Machine', machineSaid(c, now), { lit: c.lit === 'machine' })}
         {control(
           'folder',
@@ -391,18 +409,18 @@ export function Composer({
         <span className="cp-grow" />
         {takesShow && (
           <span className="cp-show">
+            {!phone && <Glyph name="display" size={14} className="cp-wg" />}
             <span className="cp-label">Show on</span>
             {control('show', 'cp-w', 'Show on', shown?.name ?? 'this screen', { other: showId !== null })}
           </span>
         )}
       </div>
-      {takesFiles && att.chooser}
       {menu === 'model' && <ModelMenu {...menuProps} />}
       {menu === 'asks' && <AsksMenu {...menuProps} />}
       {menu === 'machine' && <MachineMenu {...menuProps} />}
       {menu === 'folder' && <FolderMenu {...menuProps} />}
-      {menu === 'show' && <ShowMenu screens={screens} show={showId} onShow={onShow} anchor={menuProps.anchor} over={menuProps.over} onClose={closeMenu} />}
-      {menu === 'plus' && <PlusMenu onFiles={att.choose} anchor={menuProps.anchor} over={menuProps.over} onClose={closeMenu} />}
+      {menu === 'show' && <ShowMenu screens={screens} show={showId} onShow={onShow} anchor={menuProps.anchor} onClose={closeMenu} />}
+      {menu === 'plus' && <PlusMenu onFiles={att.choose} anchor={menuProps.anchor} onClose={closeMenu} />}
     </div>
   )
 }

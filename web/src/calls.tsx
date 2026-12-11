@@ -9,9 +9,10 @@
 // once, each in the one frame the person then sees it in: a call is shown once, and one that is
 // not in view takes no press and answers nothing. The window only ever grows.
 //
-// An answer says Sent for most of a second and brings the next call. Later puts a call at the
-// back of the queue, in this browser alone. Nothing behind the window is dimmed, and Escape
-// closes it with every call still counted.
+// The pill grows into the window, and the window grows again as it learns how tall its tallest
+// call is. An answer says Sent for most of a second and brings the next call, and the keys stay in
+// the window as it does. Later puts a call at the back of the queue, in this browser alone.
+// Nothing behind the window is dimmed, and Escape closes it with every call still counted.
 import { TAKES } from '@it/protocol'
 import { useQuery } from 'convex/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -35,6 +36,7 @@ import {
 } from './calls-data'
 import { Glyph } from './glyphs'
 import { api, navigate, useBackendTakes, whenLetGo } from './lib'
+import { type Look, lookOf, morph } from './morph'
 import { useSession } from './session'
 
 /** How long the head says Sent before the next call takes the place of the one that was answered. */
@@ -96,10 +98,12 @@ export function useQueue(on = true): { queue: OpenCall[]; later: string[]; putOf
 /** The count at the pill's end: how many pages need the person, which opens the window. */
 export function CallCount({ n, onOpen, ref }: { n: number; onOpen: () => void; ref?: React.Ref<HTMLButtonElement> }) {
   return (
-    <button ref={ref} type="button" className="pl-need" aria-expanded={false} onClick={onOpen}>
+    <button ref={ref} type="button" className="pl-n pl-need" aria-expanded={false} aria-label={needSaid(n)} onClick={onOpen}>
       <i aria-hidden="true" />
-      <b>{needSaid(n)}</b>
-      <Glyph name="right" size={13} />
+      <b>
+        {n}
+        <span>{needSaid(n).slice(String(n).length)}</span>
+      </b>
     </button>
   )
 }
@@ -141,6 +145,7 @@ export function CallWindow({
   /** The call that was answered here, kept in view while the head says Sent, though it is open no more. */
   const [sent, setSent] = useState<OpenCall | null>(null)
   const [heights, setHeights] = useState<Record<string, number>>({})
+  const tell = useCallback((id: string, tall: number) => setHeights((was) => (was[id] === tall ? was : { ...was, [id]: tall })), [])
   const viewHeight = useViewHeight()
   const box = useRef<HTMLElement>(null)
   const sentence = useRef<HTMLDivElement>(null)
@@ -162,6 +167,22 @@ export function CallWindow({
   const held = useRef(0)
   held.current = tallestOf(Object.values(heights), held.current)
   const room = roomFor(held.current, viewHeight)
+
+  // The pill grows with the window, from how it looked as it is drawn anew
+  const roomWas = useRef(room)
+  const looked = useRef<Look | null>(null)
+  if (roomWas.current === room) looked.current = null
+  else if (!looked.current) {
+    const el = box.current?.closest('.pl')
+    if (el) looked.current = lookOf(el)
+  }
+  useLayoutEffect(() => {
+    if (roomWas.current === room) return
+    roomWas.current = room
+    const el = box.current?.closest<HTMLElement>('.pl')
+    if (el && looked.current) morph(el, looked.current)
+    looked.current = null
+  }, [room])
 
   // A call that has only just come into view, and a window that has just moved or grown, takes no
   // press. A height a small page says is applied and covered in one step, so that no frame is drawn
@@ -236,9 +257,18 @@ export function CallWindow({
   const plain = shown && !shown.framed ? shown.id : null
   useLayoutEffect(() => {
     if (!plain) return
-    const tall = sentence.current?.offsetHeight || SENTENCE_ROOM
-    setHeights((was) => (was[plain] === tall ? was : { ...was, [plain]: tall }))
-  }, [plain])
+    tell(plain, sentence.current?.offsetHeight || SENTENCE_ROOM)
+  }, [plain, tell])
+
+  // The keys stay in the window as one call takes another's place: where they were in a small page
+  // that is now out of sight or gone, or nowhere, they go to the window
+  const inView = shown?.id
+  // biome-ignore lint/correctness/useExhaustiveDependencies: looked at each time another call is in view, or one is answered
+  useLayoutEffect(() => {
+    const el = document.activeElement
+    const lost = !el || el === document.body || (box.current?.contains(el) && el.closest('.cw-page') !== null && el.closest('.cw-page[data-in]') === null)
+    if (lost) box.current?.focus({ preventScroll: true })
+  }, [inView, sent])
 
   if (!shown) return null
   const place = queue.findIndex((c) => c.id === shown.id)
@@ -293,7 +323,7 @@ export function CallWindow({
                 onAnswered={() => setSent(c)}
                 // An arrow or Escape pressed in the small page, which it left alone, does what it does in the window
                 onKey={(key) => (key === 'Escape' ? close(true) : step(key === 'ArrowRight' ? 1 : -1))}
-                onHeight={(tall) => setHeights((was) => (was[id] === tall ? was : { ...was, [id]: tall }))}
+                onHeight={(tall) => tell(id, tall)}
               />
             </div>
           )

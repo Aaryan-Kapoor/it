@@ -837,7 +837,16 @@ describe('what starts an agent', () => {
     const dock = host.querySelector('.pl-dock') as HTMLElement
     expect(dock.closest('main')).toBeNull()
     expect(dock.previousElementSibling?.matches('main.grid-view')).toBe(true)
-    expect(dock.querySelector('.pl')!.textContent).toBe('Make something new')
+    expect(dock.querySelector('.pl-say')!.textContent).toBe('Make something new')
+  })
+
+  test('counts at the pill’s end the cards at work, and that count shows them', async () => {
+    await draw()
+    const working = host.querySelector('.pl-working') as HTMLElement
+    expect(working.textContent).toBe('2 working')
+    await click(working)
+    expect(filter('Working').getAttribute('aria-pressed')).toBe('true')
+    expect(names()).toEqual(['Test run time', 'Release notes for version 50'])
   })
 
   test('with no pages and no workspaces there are no filters, and the pill is still there', async () => {

@@ -185,8 +185,10 @@ afterEach(() => {
 describe('the count at the pill’s end', () => {
   test('says how many pages need the person, in a second button after the pill’s own', async () => {
     await drawn()
-    expect([...host.querySelectorAll('.pl button')].map((b) => b.textContent)).toEqual(['Make something new', '3 need you'])
-    expect(count()!.closest('.pl-end')).not.toBeNull()
+    const buttons = [...host.querySelectorAll('.pl button')]
+    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Attach files', 'Make something new', '3 need you'])
+    expect(count()!.textContent).toBe('3 need you')
+    expect(count()!.closest('.pl-live')).not.toBeNull()
     // Reached by Tab after the pill’s words: it follows them in the document, and neither is taken out of the order
     expect(count()!.tabIndex).toBe(0)
     expect(host.querySelector<HTMLElement>('.pl-words')!.tabIndex).toBe(0)
@@ -426,6 +428,21 @@ describe('answering', () => {
     await nowOpen(THREE().filter((c) => c.id !== 'c'))
     await after(900)
     expect([name(), place()]).toEqual(['Page a', '1 of 2'])
+  })
+
+  test('the keys stay in the window as the next call takes the place of the one answered', async () => {
+    await drawn()
+    await opened()
+    expect(document.activeElement).toBe(win())
+    const port = await tall('a', 200)
+    // The person answers in the small page, where the keys then are
+    act(() => frameOf('a')!.focus())
+    expect(document.activeElement).toBe(frameOf('a'))
+    await send(port, answer())
+    await nowOpen(THREE().filter((c) => c.id !== 'a'))
+    await after(900)
+    expect(name()).toBe('Page b')
+    expect(document.activeElement).toBe(win())
   })
 
   test('with none left the window closes into the pill, which counts nothing', async () => {
@@ -669,6 +686,39 @@ describe('the keys, and where they are', () => {
   })
 })
 
+describe('how the window moves', () => {
+  afterEach(() => {
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+    delete proto.animate
+    delete proto.getAnimations
+    vi.restoreAllMocks()
+  })
+  test('the pill grows into the window, grows again as its tallest call is known, and shrinks back into itself', async () => {
+    const grown: string[] = []
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+    proto.animate = function (this: Element, frames: Keyframe[]) {
+      if (this.classList.contains('pl') && frames[0]?.height) grown.push(`${frames[0].width} ${frames[0].height} to ${frames[1]!.width} ${frames[1]!.height}`)
+      return { id: '', cancel() {} }
+    }
+    proto.getAnimations = () => []
+    // The pill is as tall as what it holds: at rest its row, and as the window its head and its body
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (!this.classList.contains('pl')) return new DOMRect(0, 0, 0, 0)
+      const body = this.querySelector<HTMLElement>('.cw-body')
+      return this.dataset.shape === 'window' ? new DOMRect(0, 0, 760, 46 + Number.parseFloat(body?.style.height ?? '0')) : new DOMRect(0, 0, 700, 58)
+    })
+    await drawn()
+    await opened()
+    await tall('a', 300)
+    await press('Escape')
+    expect(grown).toEqual([
+      `700px 58px to 760px ${46 + CALL_FRAME.minHeight}px`,
+      `760px ${46 + CALL_FRAME.minHeight}px to 760px 346px`,
+      '760px 346px to 700px 58px',
+    ])
+  })
+})
+
 describe('the composer and the window', () => {
   test('are never both open: opening the composer closes the window, and the window opens over a draft that is kept', async () => {
     const { openPill } = await import('./pill')
@@ -683,12 +733,12 @@ describe('the composer and the window', () => {
     // Escape closes the composer and keeps the draft, and the count is there again beside it
     await press('Escape', words)
     expect(pill().dataset.shape).toBe('rest')
-    expect(host.querySelector('.pl-words')!.textContent).toBe('h')
+    expect(host.querySelector('.pl-words')!.getAttribute('aria-label')).toBe('Draft: h')
     await opened()
     expect(host.querySelector('.cp')).toBeNull()
     expect(document.querySelector('.pl-veil')).toBeNull()
     await press('Escape')
-    expect(host.querySelector('.pl-words')!.textContent).toBe('h')
+    expect(host.querySelector('.pl-words')!.getAttribute('aria-label')).toBe('Draft: h')
     expect(count()!.textContent).toBe('3 need you')
   })
 })
