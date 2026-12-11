@@ -610,9 +610,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                             ? 'On, waiting for the add-on to be repaired'
                             : wakes && h.runtime?.idle === false
                               ? 'On, waiting while this app is open'
-                              : wakes
-                                ? 'Runs here with nobody watching when you use a page whose conversation is closed.'
-                                : 'When on, runs here with nobody watching when you use a page whose conversation is closed.'}
+                              : `Opens ${LABEL[h.id] ?? h.id} here, with nobody watching, when you use a page whose conversation is closed.`}
                         </span>
                       </label>
                       {modes && (
@@ -636,7 +634,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                               }}
                             >
                               {!chosenHere && (
-                                <option value="">{`Starting value: ${modes.choices.find((c) => c.id === modes.default)?.label ?? modes.default}`}</option>
+                                <option value="">{`${modes.choices.find((c) => c.id === modes.default)?.label ?? modes.default} (default)`}</option>
                               )}
                               {modes.choices.map((c) => (
                                 <option key={c.id} value={c.id}>

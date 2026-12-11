@@ -52,7 +52,7 @@ export function OtherAddresses({ where }: { where: Where }) {
   if (where.all.length < 2 || where.address === null) return null
   return (
     <label className="pair-other">
-      <span>Cannot open it? Try another address</span>
+      <span>Not reachable from there? Try another address</span>
       <select value={where.address} onChange={(e) => where.choose(e.target.value)}>
         {where.all.map((address) => (
           <option key={address} value={address}>

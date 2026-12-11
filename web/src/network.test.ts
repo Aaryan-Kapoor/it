@@ -161,7 +161,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(text('.pair-address')).toBe(`${LAN}/pair#${CODE}`)
     const first = host.querySelector('.qr path')!.getAttribute('d')
     expect([...host.querySelectorAll('option')].map((o) => o.textContent)).toEqual([LAN, WIRE, SIX])
-    expect(host.textContent).toContain('Cannot open it? Try another address')
+    expect(host.textContent).toContain('Not reachable from there? Try another address')
     await choose(SIX)
     expect(text('.pair-address')).toBe(`${SIX}/pair#${CODE}`)
     expect(host.querySelector('.qr path')!.getAttribute('d')).not.toBe(first)
