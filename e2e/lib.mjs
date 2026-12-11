@@ -582,7 +582,8 @@ const namesOf = (command) => (process.platform === 'win32' ? ['', '.cmd', '.exe'
  * before it answers, and for half a minute at most: a program that asks an app something is
  * kept at that step for as long as a test needs it there.
  */
-const STAND_IN = String.raw`import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+const STAND_IN = String.raw`import { execFileSync } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -593,6 +594,41 @@ const hold = process.env.E2E_APPS_HOLD
 for (let waited = 0; hold && waited < 600 && existsSync(hold); waited++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
 if (app !== 'codex') process.exit(1)
 if (args[0] === '--version') console.log('codex-cli 0.160.0')
+// Started by It for a workspace, where the run says how It's command is run: it does what a
+// started agent is told to. It reads what It told it on its input, keeps that where the run reads
+// it, and then, as the conversation its id makes, says what it is doing, says something to the
+// person, makes its workspace's page and opens it, and calls for the person with a small page
+// of two answers, for what has no place on its page, unless told to ask nothing. Told to take its time, it then works on until it is stopped.
+if (args[0] === 'exec' && args[1] !== 'resume' && process.env.IT_WORKSPACE && process.env.E2E_AGENT_IT) {
+  const workspace = process.env.IT_WORKSPACE
+  const told = readFileSync(0, 'utf8')
+  writeFileSync(path.join(here, 'told-' + workspace + '.txt'), told)
+  const [program, ...before] = JSON.parse(process.env.E2E_AGENT_IT)
+  const env = { ...process.env, CODEX_THREAD_ID: 'thread-' + workspace }
+  const it = (words) => execFileSync(program, [...before, ...words], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  // A file sent with what was asked is written out, as the note says how
+  const sent = /\x60it save (\S+) <file>/.exec(told)
+  if (sent) it(['save', sent[1], 'sent-with-the-start-' + workspace + '.txt'])
+  it(['doing', 'Reading what you asked'])
+  it(['say', 'Here is a first plan'])
+  it(['create', 'The plan', '--id', 'plan-' + workspace.slice(1, 13), '--html', '<main><div data-it-agent></div><h1>A plan</h1><button id="pick" onclick="It.action(\'pick\', { week: \'may\' })">Pick May</button></main>', '--open'])
+  if (!told.includes('ask nothing')) it(['attention', 'Which week suits you?', '--html', '<p>Pick a week.</p><button onclick="It.action(\'may\', { label: \'In May\' })">In May</button> <button onclick="It.action(\'june\', { label: \'In June\' })">In June</button>'])
+  if (told.includes('take your time')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300_000)
+  process.exit(0)
+}
+// Reopened for a conversation: what it was given is kept, by the conversation's id
+if (args[0] === 'exec' && args[1] === 'resume') {
+  const thread = args[args.length - 2]
+  const given = readFileSync(0, 'utf8')
+  if (/^[A-Za-z0-9_-]+$/.test(thread ?? '')) writeFileSync(path.join(here, 'reopened-' + thread + '.txt'), given)
+  // And a file sent with what was typed is written out, where It's command is there to do it
+  const sent = /\x60it save (\S+) <file>/.exec(given)
+  if (sent && process.env.E2E_AGENT_IT) {
+    const [program, ...before] = JSON.parse(process.env.E2E_AGENT_IT)
+    execFileSync(program, [...before, 'save', sent[1], 'sent-with-a-message-' + sent[1] + '.txt'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  }
+  process.exit(0)
+}
 if (args[0] !== 'plugin') process.exit(0)
 const kept = path.join(process.env.CODEX_HOME ?? here, 'stand-in.json')
 let has = { from: null, added: false }
@@ -606,10 +642,19 @@ const keep = (next) => {
 const [, what, how, where] = args
 if (what === 'marketplace' && how === 'add') keep({ from: where, added: false })
 else if (what === 'marketplace' && how === 'remove') keep({ from: null, added: false })
+else if (what === 'marketplace' && how === 'list') console.log(JSON.stringify({ marketplaces: has.from ? [{ name: 'it', root: has.from }] : [] }))
+// Asked for JSON, as It asks before it changes anything, it says what Codex says: the plugin it has, from where Codex keeps it
+else if (what === 'list' && args.includes('--json'))
+  console.log(
+    JSON.stringify({
+      installed: has.from && has.added ? [{ pluginId: 'it-bridge@it', enabled: true, source: { source: 'local', path: path.join(has.from, 'plugins', 'it-bridge') } }] : [],
+      available: [],
+    }),
+  )
 else if (what === 'add' && !has.from) process.exit(1)
 else if (what === 'add') keep({ ...has, added: true })
 else if (what === 'remove') keep({ ...has, added: false })
-else if (what === 'list') console.log(has.from ? 'it-bridge@it  ' + (has.added ? 'installed, enabled' : 'not installed') + '  0.1.0  ' + has.from : 'No plugins.')
+else if (what === 'list') console.log(has.from ? 'it-bridge@it  ' + (has.added ? 'installed, enabled' : 'not installed') + '  0.1.0  ' + path.join(has.from, 'plugins', 'it-bridge') : 'No plugins.')
 `
 /** The command script npm 7 and later writes for Codex on Windows, as it writes it. */
 const NPM_CODEX_SHIM = [

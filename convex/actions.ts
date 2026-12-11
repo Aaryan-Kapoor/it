@@ -1,4 +1,4 @@
-import { LIMITS, MESSAGE, PROTOCOL_VERSION, parseJson, QUOTA, RETENTION } from '@it/protocol'
+import { LIMITS, MESSAGE, PROTOCOL_VERSION, parseJson, QUOTA, RETENTION, START } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
@@ -10,6 +10,7 @@ import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { bump, tally } from './lib/tally'
+import { byPerson, offeredUnder, workspaceOfPage } from './lib/workspace'
 
 const DAY = 86_400_000
 /**
@@ -58,6 +59,12 @@ export async function record(
     attachment?: Id<'attachments'>
     /** When it was made, where that was before now (see `madeAt`). */
     madeAt?: number
+    /** The workspace whose own record this is recorded on, as only the workspaces' own functions say (workspaces.ts). */
+    workspace?: Id<'workspaces'>
+    /** Typed above a page by a paired screen's browser, and not the owner's: never the person's words to a workspace (`byPerson`). */
+    screenTyped?: boolean
+    /** The call it answers, where the small page of a call sent it, as only the calls' own function says (attention.ts). */
+    call?: { id: string; sentence: string }
   },
 ): Promise<{ actionId: Id<'actions'>; duplicate: boolean }> {
   if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(input.clientActionId)) fail('invalid', 'That is not an action id.')
@@ -66,6 +73,11 @@ export async function record(
   // The name what a person typed above a page is kept under is the site's own. A page that
   // sends an action of that name is refused: its agent would read the page's words as the person's
   if (input.name === MESSAGE && !input.typed) fail('invalid', `A page may not send an action named ${MESSAGE}.`)
+  // So is the name a workspace is begun under, which only the site's composer records
+  if (input.name === START && input.workspace === undefined) fail('invalid', `A page may not send an action named ${START}.`)
+  // A workspace's own record takes what that workspace is sent and nothing else, and what a
+  // workspace is sent goes on its own record alone
+  if (artifact.workspace !== input.workspace) fail('not_found', 'No such page.')
   const bytes = new TextEncoder().encode(input.payload).length
   if (bytes > LIMITS.actionPayloadBytes) fail('limit', `An action carries at most ${LIMITS.actionPayloadBytes / 1024} KB.`)
   if (parseJson(input.payload) === undefined) fail('invalid', 'What an action carries must be JSON.')
@@ -102,7 +114,7 @@ export async function record(
   }
   // It goes to the machine that owns the page, unless that machine has been revoked: then it
   // waits where any of the person's machines can pick it up
-  const to = await destination(ctx, artifact._id)
+  const to = await destination(ctx, { artifactId: artifact._id, attended: input.attended, screenTyped: input.screenTyped })
   // The title the page had at the version the person acted on is kept with the click: by the
   // time it is delivered the page may have another, and that version may be gone
   const title =
@@ -134,12 +146,14 @@ export async function record(
     baseStateRevision: input.baseStateRevision,
     title,
     attended: input.attended,
+    ...(input.screenTyped ? { screenTyped: true } : {}),
     createdAt: now,
     madeAt: Math.min(input.madeAt ?? now, now),
     delivery: 'pending',
     seq,
     ...to,
     ...(attachment ? { attachment: attachment._id, files: attachment.files } : {}),
+    ...(input.call ? { call: input.call } : {}),
   })
   if (attachment) await ctx.db.patch(attachment._id, { actionId })
   await ctx.db.patch(artifact._id, { waiting: (artifact.waiting ?? 0) + 1, actionSeq: seq })
@@ -200,23 +214,38 @@ export async function dropStopped(ctx: MutationCtx, x: Doc<'actions'>): Promise<
   await noLongerWaiting(ctx, x)
 }
 
-/** Where a click on a page should go now: the machine and conversation that own the page at this moment. */
-export async function destination(ctx: QueryCtx, artifactId: Id<'artifacts'>) {
-  const artifact = await ctx.db.get(artifactId)
+/**
+ * Where a click on a page should go now: the machine and conversation that own the page at this
+ * moment, and the workspace it is offered under for that (`offeredUnder`). This is the one place
+ * a click's address is worked out, so that every way a click is put back to waiting or sent on to
+ * another conversation addresses all of it afresh, the workspace with the rest.
+ */
+export async function destination(ctx: QueryCtx, x: { artifactId: Id<'artifacts'>; attended?: boolean; screenTyped?: boolean }) {
+  const artifact = await ctx.db.get(x.artifactId)
   const owner = artifact?.machineId ? await ctx.db.get(artifact.machineId) : null
-  return { machineId: owner && !owner.revoked ? owner._id : undefined, harness: artifact?.session?.harness, sessionId: artifact?.session?.id }
+  return {
+    machineId: owner && !owner.revoked ? owner._id : undefined,
+    harness: artifact?.session?.harness,
+    sessionId: artifact?.session?.id,
+    workspaceId: await offeredUnder(ctx, artifact, byPerson(x)),
+  }
 }
 
 /**
  * A page changed hands (its machine was revoked, or another conversation took it over). The
  * clicks already waiting on it go where the page went, a batch at a time, so they are offered
  * to the conversation that now owns the page and not left addressed to one that will never ask.
+ * Run too where the conversation a page belongs to came to be a workspace's, or stopped being one,
+ * so that each click is offered under the workspace it now belongs to (`offeredUnder`).
  */
 export const readdress = internalMutation({
   args: { artifactId: v.id('artifacts'), cursor: v.optional(v.union(v.string(), v.null())) },
   handler: async (ctx, { artifactId, cursor }) => {
     if (!(await ctx.db.get(artifactId))) return null
-    const to = await destination(ctx, artifactId)
+    // Where each goes, with the workspace it is offered under: that of the conversation the page
+    // belongs to now for what the person did on it, and none where that conversation is no workspace's
+    const forPerson = await destination(ctx, { artifactId, attended: true })
+    const forPage = await destination(ctx, { artifactId, attended: false })
     // The database's own paging, which never skips a record, however many share a moment.
     // Clicks that are out on a lease are sent on their way when the lease ends (see delivery.ts).
     const batch = await ctx.db
@@ -233,9 +262,11 @@ export const readdress = internalMutation({
       // A click its old machine had set aside is the new owner's to try afresh
       // A click set aside for the very conversation that still owns the page stays so. One set
       // aside for an earlier owner, on another machine or the same one, is the new owner's to try.
+      const to = byPerson(x) ? forPerson : forPage
       const aside = x.parkedBy !== undefined && x.parkedBy === to.machineId && x.harness === to.harness && x.sessionId === to.sessionId
       if (!aside && (x.machineId !== to.machineId || x.harness !== to.harness || x.sessionId !== to.sessionId || x.parkedBy))
         await ctx.db.patch(x._id, { ...to, parkedBy: undefined })
+      else if (x.workspaceId !== to.workspaceId) await ctx.db.patch(x._id, { workspaceId: to.workspaceId })
     }
     if (!batch.isDone) await ctx.scheduler.runAfter(0, internal.actions.readdress, { artifactId, cursor: batch.continueCursor })
     return null
@@ -278,7 +309,10 @@ export const retryRest = internalMutation({
 
 /** Gives one batch of what waits on a page and was set aside back to whoever owns the page, marked with when that was asked. */
 async function bringBack(ctx: MutationCtx, artifactId: Id<'artifacts'>, at: number, cursor: string | null): Promise<number> {
-  const to = await destination(ctx, artifactId)
+  const forPerson = await destination(ctx, { artifactId, attended: true })
+  const forPage = await destination(ctx, { artifactId, attended: false })
+  // Its machine and conversation, which are the same whoever did what waits there
+  const to = forPerson
   const batch = await ctx.db
     .query('actions')
     .withIndex('by_artifact_delivery', (q) => q.eq('artifactId', artifactId).eq('delivery', 'pending'))
@@ -291,7 +325,7 @@ async function bringBack(ctx: MutationCtx, artifactId: Id<'artifacts'>, at: numb
       await dropStopped(ctx, x)
       continue
     }
-    await ctx.db.patch(x._id, { ...to, parkedBy: undefined, retriedAt: at })
+    await ctx.db.patch(x._id, { ...(byPerson(x) ? forPerson : forPage), parkedBy: undefined, retriedAt: at })
     n++
   }
   // Why the page's conversation could not be reopened is the machine's word on the tries that
@@ -407,6 +441,10 @@ export const message = mutation({
   handler: async (ctx, { artifactId, displayKey, clientActionId, text, replayUntil, expectedSession, madeAt: said, madeWithin }) => {
     const c = await requireBrowser(ctx, expectedSession)
     const artifact = await ownArtifact(ctx, c.user._id, artifactId)
+    // Only the owner's own browsers type to a workspace's agent, here as in the workspace itself:
+    // a page of a workspace's conversation, whenever it was made, takes words from no screen
+    const screen = c.session.role !== 'owner'
+    if (screen && (await workspaceOfPage(ctx, artifact)) !== null) fail('forbidden', 'Only a browser paired with `it site` can type to a workspace’s agent.')
     const typed = text.trim()
     if (!typed) fail('invalid', 'There is nothing to send.')
     if (typed.length > LIMITS.messageText) fail('limit', `A message is at most ${LIMITS.messageText} characters.`)
@@ -422,6 +460,7 @@ export const message = mutation({
       // Typed on the site itself, where no page's script can type
       attended: true,
       typed: true,
+      ...(screen ? { screenTyped: true } : {}),
       madeAt: madeAt(c, said, madeWithin),
     })
     // Counted: that something was typed to an agent above a page, and from what kind of screen. Never the words

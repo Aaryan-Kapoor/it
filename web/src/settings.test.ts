@@ -29,6 +29,18 @@ vi.mock('convex/react', () => ({
   useAction: (fn: unknown) => (args: unknown) => client.action(fn, args),
   useQuery: (fn: unknown) => watched[getFunctionName(fn as never)],
 }))
+/** Whether the stand-in browser can be sent notifications, and what turning them on and off was asked for. */
+let pushes: 'ready' | 'unsupported' = 'unsupported'
+const pushAsked: string[] = []
+vi.mock('./push', async (original) => ({
+  ...(await original<typeof import('./push')>()),
+  pushSupport: () => pushes,
+  turnOnPush: async () => {
+    pushAsked.push('on')
+    return 'on'
+  },
+  turnOffPush: async () => void pushAsked.push('off'),
+}))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 /** The stand-in browser itself, for giving the site another address to have been reached by. */
@@ -51,6 +63,8 @@ const type = (input: HTMLInputElement, value: string) =>
 
 beforeEach(() => {
   calls.length = 0
+  pushes = 'unsupported'
+  pushAsked.length = 0
   for (const name of Object.keys(answers)) delete answers[name]
   answers['sessions:inviteScreen'] = () => ({ code: CODE, expiresAt: Date.now() + 600_000 })
   watched = { 'displays:list': DISPLAYS, 'sessions:list': [], 'sessions:leftBehind': [] }
@@ -134,6 +148,17 @@ describe('what each kind of session is offered', () => {
     ])
     // It can still be named and forgotten
     expect([...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')][1]!.textContent).toContain('RenameForget')
+  })
+
+  test('another display says how long ago it was last open', async () => {
+    watched['displays:list'] = [
+      { ...DISPLAYS[0]!, paired: true },
+      { ...DISPLAYS[1]!, paired: true, lastSeenAt: Date.now() - 6 * 60_000 },
+    ]
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    const said = [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')].map((li) => li.querySelector('.row-sub')!.textContent)
+    expect(said).toEqual(['Open now', 'Last open 6 min ago'])
   })
 
   test('before a display is forgotten, the owner is told what goes with the pairing of the browser it is', async () => {
@@ -251,6 +276,9 @@ describe('live previews on this screen', () => {
     expect(host.textContent).toContain('at most nine do')
     await act(async () => learnTakes(['mounts.picture']))
     expect(host.textContent).not.toContain('at most nine do')
+    expect(host.textContent).toContain(
+      'How many cards on this screen show their page running. The rest show a picture. Each live preview takes some of this device’s memory.',
+    )
     learnTakes([])
   })
 })
@@ -460,5 +488,179 @@ describe('downloading the records', () => {
     await press('Download my data')
     await act(async () => root.render(null))
     expect(signal!.aborted).toBe(true)
+  })
+})
+
+describe('the owner’s Settings, where agents are started from Pages', () => {
+  const NOW = Date.now()
+  const studio = {
+    id: 'm1',
+    name: 'studio',
+    lastSeenAt: NOW,
+    connectorVersion: '0.2.0',
+    runsIt: true,
+    harnesses: [
+      { id: 'claude-code', version: '2.1.4', addon: 'connected' },
+      { id: 'codex', version: '0.167.0', addon: 'connected' },
+    ],
+    wanted: ['claude-code', 'codex'],
+    starts: ['claude-code', 'codex'],
+    folders: [{ path: '~/code/it', name: 'it', at: NOW }],
+    startModels: { 'claude-code': { models: [{ id: 'opus', label: 'Claude Opus 5.5' }], efforts: ['low', 'high'] } },
+  }
+  const mine = { id: 'display-1', name: 'Desk', named: true, lastSeenAt: NOW, push: false }
+  const settings = async (display = mine) => {
+    const { Settings } = await import('./settings')
+    watched['machines:list'] = [studio]
+    await show(createElement(Settings, { user: 'user-1', owner: true, display, onSignOut: () => {}, starting: true }))
+  }
+  const control = (name: string) => host.querySelector(`.starts [data-menu="${name}"]`) as HTMLButtonElement
+  const rows = () => [...document.querySelectorAll<HTMLElement>('.pop [data-row]')]
+  const switchOf = (name: string) =>
+    [...host.querySelectorAll('label.switch')].find((l) => l.querySelector('.row-name')?.textContent === name)?.querySelector('input') as
+      | HTMLInputElement
+      | undefined
+  const kept = () => JSON.parse(localStorage.getItem('it.start.choices') ?? '{}')
+
+  test('begins, under its heading, with what new pages start with: the composer’s own controls, which change what the composer remembers', async () => {
+    await settings()
+    const starts = host.querySelector('.starts') as HTMLElement
+    expect(host.querySelector('.list-view > .list-head h2')!.textContent).toBe('Settings')
+    expect(host.querySelector('.list-view > .list-head')!.nextElementSibling).toBe(starts)
+    expect(starts.querySelector('.starts-name')!.textContent).toBe('New pages start with')
+    expect([...starts.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Model', 'How it asks', 'Machine', 'Folder'])
+    expect(control('model').textContent).toBe('Claude Code’s default')
+    await act(async () => control('model').click())
+    await act(async () =>
+      rows()
+        .find((r) => r.textContent === 'Opus 5.5')!
+        .click(),
+    )
+    expect(control('model').textContent).toBe('Opus 5.5')
+    // The keys are back on the control that opened the menu
+    expect(document.activeElement).toBe(control('model'))
+    await act(async () => control('asks').click())
+    expect(rows().map((r) => r.textContent)).toEqual(['Asks first', 'Don’t Ask', 'Asks to run', 'Auto', 'Never asks'])
+    await act(async () =>
+      rows()
+        .find((r) => r.textContent === 'Asks first')!
+        .click(),
+    )
+    await act(async () => control('folder').click())
+    await type(document.querySelector('.pop input') as HTMLInputElement, '/srv/site')
+    await act(async () =>
+      rows()
+        .find((r) => r.textContent === '/srv/site')!
+        .click(),
+    )
+    expect(kept()).toEqual({
+      machine: 'm1',
+      app: { m1: 'claude-code' },
+      model: { 'claude-code': 'opus' },
+      mode: { 'claude-code': 'default' },
+      folder: { m1: '/srv/site' },
+    })
+    // It names no screen: that is chosen for one start alone
+    expect(control('show')).toBeNull()
+  })
+
+  test('then three switches, each one line by its name, of which two are kept in this browser', async () => {
+    pushes = 'ready'
+    await settings()
+    expect([...host.querySelectorAll('.starts + .rows .row-name')].map((n) => n.textContent)).toEqual([
+      'Working and Needs you first',
+      'Stay on Pages when something starts',
+      'Notify when a page needs you',
+    ])
+    expect(switchOf('Stay on Pages when something starts')!.checked).toBe(true)
+    await act(async () => switchOf('Stay on Pages when something starts')!.click())
+    expect(localStorage.getItem('it.start.stay')).toBe('off')
+    expect(switchOf('Stay on Pages when something starts')!.checked).toBe(false)
+    await act(async () => switchOf('Working and Needs you first')!.click())
+    expect(localStorage.getItem('it.grid.liveFirst')).toBe('off')
+  })
+
+  test('in a browser that lets the site keep nothing, Settings is drawn all the same, and the two switches stand as they do where nothing was chosen', async () => {
+    const real = Object.getOwnPropertyDescriptor(window, 'localStorage')!
+    // As a browser with its storage blocked answers: reaching for it is refused
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('The operation is insecure.', 'SecurityError')
+      },
+    })
+    try {
+      await settings()
+      expect(switchOf('Working and Needs you first')!.checked).toBe(true)
+      expect(switchOf('Stay on Pages when something starts')!.checked).toBe(true)
+      // A choice made there holds for as long as Settings is open
+      await act(async () => switchOf('Working and Needs you first')!.click())
+      await act(async () => switchOf('Stay on Pages when something starts')!.click())
+      expect(switchOf('Working and Needs you first')!.checked).toBe(false)
+      expect(switchOf('Stay on Pages when something starts')!.checked).toBe(false)
+    } finally {
+      Object.defineProperty(window, 'localStorage', real)
+    }
+  })
+
+  test('where the browser reads what it keeps and will not write, a switch still changes when it is pressed', async () => {
+    await settings()
+    const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError')
+    })
+    try {
+      await act(async () => switchOf('Working and Needs you first')!.click())
+      await act(async () => switchOf('Stay on Pages when something starts')!.click())
+    } finally {
+      refuse.mockRestore()
+    }
+    expect(switchOf('Working and Needs you first')!.checked).toBe(false)
+    expect(switchOf('Stay on Pages when something starts')!.checked).toBe(false)
+    expect(localStorage.getItem('it.grid.liveFirst')).toBeNull()
+  })
+
+  test('the third is this browser’s notifications, which its row under This browser turns on and off as well', async () => {
+    pushes = 'ready'
+    await settings()
+    expect(switchOf('Notify when a page needs you')!.checked).toBe(false)
+    await act(async () => switchOf('Notify when a page needs you')!.click())
+    expect(pushAsked).toEqual(['on'])
+    expect([...host.querySelectorAll('label.switch')].map((l) => l.textContent)).toContain('Notifications')
+    await act(async () => root.unmount())
+    host.remove()
+    await settings({ ...mine, push: true })
+    expect(switchOf('Notify when a page needs you')!.checked).toBe(true)
+    await act(async () => switchOf('Notify when a page needs you')!.click())
+    expect(pushAsked).toEqual(['on', 'off'])
+  })
+
+  test('where the browser cannot be notified, that switch is not offered', async () => {
+    await settings()
+    expect(switchOf('Notify when a page needs you')).toBeUndefined()
+    expect(switchOf('Stay on Pages when something starts')).not.toBeUndefined()
+  })
+})
+
+describe('Settings where agents are not started from Pages', () => {
+  test('has its heading, and neither what new pages start with nor the switches for Pages', async () => {
+    const { Settings } = await import('./settings')
+    const mine = { id: 'display-1', name: 'Desk', named: true, lastSeenAt: Date.now(), push: false }
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: mine, onSignOut: () => {} }))
+    expect(host.querySelector('.list-head h2')!.textContent).toBe('Settings')
+    expect(host.querySelector('.starts')).toBeNull()
+    expect(host.textContent).not.toContain('Working and Needs you first')
+    // The tour is offered from the bar, and not here
+    expect(host.textContent).not.toContain('Take the tour')
+  })
+})
+
+describe('the Displays page', () => {
+  test('is headed Displays, with Add a display at the heading’s right', async () => {
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    const head = host.querySelector('.list-view > .list-head') as HTMLElement
+    expect(head.querySelector('h2')!.textContent).toBe('Displays')
+    expect(head.querySelector('button.primary')!.textContent).toBe('Add a display')
+    expect(host.querySelector('.list-view')!.firstElementChild).toBe(head)
   })
 })

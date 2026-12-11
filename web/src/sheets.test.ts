@@ -1,0 +1,87 @@
+// That what the site draws is styled wherever it is drawn: every class a component names has a rule
+// in some stylesheet, and the rules every view leans on are not kept to one view.
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { describe, expect, test } from 'vitest'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const files = (dir: string): string[] =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]))
+const all = files(here)
+const sheets = all.filter((f) => f.endsWith('.css')).map((f) => ({ file: path.basename(f), text: readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '') }))
+const styled = new Set(sheets.flatMap((s) => [...s.text.matchAll(/\.(-?[a-zA-Z_][\w-]*)/g)].map((m) => m[1])))
+
+/**
+ * Classes a component names that carry no style of their own: tests, the end-to-end suite and
+ * scripts find things by them, or a rule styles what is inside them by another name. A class is
+ * added here only when that is so, never to quiet this test about one whose rule went missing.
+ */
+const UNSTYLED = new Set([
+  'badge',
+  'bar',
+  'bell',
+  'caption',
+  'card-meta',
+  'check-name',
+  'cp-label',
+  'checks',
+  'count',
+  'cover',
+  'hello-did',
+  'hello-say--dialog',
+  'icon',
+  'install',
+  'join',
+  'newer',
+  'note',
+  'note-buttons',
+  'page-bar',
+  'page-meta',
+  'page-nav-meta-part',
+  'page-title',
+  'toasts',
+  'tray',
+  'tray-head',
+  'tray-note',
+  'tray-panel',
+  'wake-mode-say',
+  'wake-modes-name',
+])
+
+/** Every whole class a component names in its markup, by the file it is named in; the parts of a name that is put together as the page runs are left out. */
+function named(): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>()
+  for (const f of all.filter((f) => f.endsWith('.tsx') && !f.includes('.test.'))) {
+    const source = readFileSync(f, 'utf8')
+    for (const m of source.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\}|\{'([^']*)'\})/g)) {
+      const text = (m[1] ?? m[2] ?? m[3] ?? '').replace(/\$\{[^}]*\}/g, ' ')
+      for (const name of text.split(/\s+/)) {
+        if (!/^[a-z][\w-]*[a-z0-9]$/.test(name)) continue
+        if (!out.has(name)) out.set(name, new Set())
+        out.get(name)!.add(path.basename(f))
+      }
+    }
+  }
+  return out
+}
+
+describe('the site’s stylesheets', () => {
+  test('every class a component names is styled by some stylesheet, but for the few that only name a thing', () => {
+    const unstyled = [...named()].filter(([name]) => !styled.has(name) && !UNSTYLED.has(name)).map(([name, in_]) => `${name} (${[...in_].join(', ')})`)
+    expect(unstyled).toEqual([])
+  })
+
+  test('the classes kept as names alone are still named somewhere, so the list does not outlive them', () => {
+    const names = named()
+    expect([...UNSTYLED].filter((name) => !names.has(name))).toEqual([])
+  })
+
+  test('an icon and an agent app’s mark are blocks of their own size in every view, by a rule that no view keeps to itself', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const rule = /(?:^|\n)\.amark,\s*\n\.glyph \{([^}]*)\}/.exec(shared)
+    expect(rule, 'styles.css has the rule for .amark and .glyph').not.toBeNull()
+    expect(rule![1]).toContain('display: block')
+    expect(rule![1]).toContain('flex: none')
+  })
+})

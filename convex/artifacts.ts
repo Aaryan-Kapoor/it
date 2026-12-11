@@ -1,15 +1,17 @@
-import { CODEX_MIN_VERSION, LIMITS, newer, QUOTA, WAKES, wakesOn } from '@it/protocol'
+import { CODEX_MIN_VERSION, HARNESSES, LIMITS, newer, QUOTA, WAKES, wakesOn } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
 import { removeLater } from './content'
 import { artifactBySlug, ownArtifact, requireBrowser, requireCaller, requireMachine, requireMachineOrOwner, requireOwner } from './lib/authz'
+import { callSaid, endCallOn, MOST_OPEN, openCall } from './lib/calls'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
 import { log } from './lib/log'
 import { bump } from './lib/tally'
+import { followPage, workspaceOf, workspaceOfPage } from './lib/workspace'
 import { session } from './schema'
 import { turnOf } from './turns'
 
@@ -32,6 +34,17 @@ const card = (a: Doc<'artifacts'>, pending: number, machineName: string | null) 
   tour: a.tour?.name ?? null,
 })
 
+/** When a person last stopped a page's agent, by the page's own note of it and its machine's of its conversation, or null where nobody has. */
+const stoppedAt = (a: Doc<'artifacts'>, machine: Doc<'machines'> | null): number | null =>
+  Math.max(
+    a.stoppedThrough ?? 0,
+    (machine && !machine.revoked && a.session && (machine.stops ?? []).find((s) => s.harness === a.session?.harness && s.sessionId === a.session?.id)?.at) || 0,
+  ) || null
+
+/** When a page's machine was last heard from, or null when it has no connector, its connector said it was stopping, or it was revoked. */
+const machineSeenAt = (machine: Doc<'machines'> | null): number | null =>
+  machine !== null && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? machine.lastSeenAt : null
+
 async function resolve(ctx: QueryCtx, userId: Id<'users'>, ref: { slug?: string; artifactId?: Id<'artifacts'> }) {
   if (ref.artifactId) return ownArtifact(ctx, userId, ref.artifactId)
   if (ref.slug) return (await artifactBySlug(ctx, userId, ref.slug)) ?? fail('not_found', 'No such page.')
@@ -45,16 +58,54 @@ export const list = query({
   args: {},
   handler: async (ctx) => {
     const { user } = await requireCaller(ctx)
-    const all = await ctx.db
-      .query('artifacts')
-      .withIndex('by_user_updated', (q) => q.eq('userId', user._id))
-      .order('desc')
-      .take(QUOTA.artifacts)
-    const names = new Map<string, string | null>()
+    // As many as there may be of both pages and workspaces' own records, which are read with them and are no pages
+    const all = (
+      await ctx.db
+        .query('artifacts')
+        .withIndex('by_user_updated', (q) => q.eq('userId', user._id))
+        .order('desc')
+        .take(QUOTA.artifacts + LIMITS.workspaces)
+    ).filter((a) => a.currentVersion !== undefined && a.workspace === undefined)
+    // The machine each page's conversation runs on, read once for each, for whether a turn of it is running
+    const machines = new Map<string, Doc<'machines'> | null>()
+    // The turn of each page's conversation, as its machine says of it, read once for each conversation
+    const turns = new Map<string, { since: number; endedAt: number | null } | null>()
+    // The workspace each page's conversation runs, by the conversation, read once for each
+    const workspaces = new Map<string, Doc<'workspaces'> | null>()
+    // The calls that are open, every one of them, read once: each page says the one made for it (attention.ts)
+    const calls = new Map<string, Doc<'calls'>>()
+    for (const c of await ctx.db
+      .query('calls')
+      .withIndex('by_user_open', (q) => q.eq('userId', user._id).eq('open', true))
+      .take(MOST_OPEN))
+      calls.set(c.artifactId, c)
+    const cards = []
     for (const a of all) {
-      if (a.machineId && !names.has(a.machineId)) names.set(a.machineId, (await ctx.db.get(a.machineId))?.name ?? null)
+      if (a.machineId && !machines.has(a.machineId)) machines.set(a.machineId, await ctx.db.get(a.machineId))
+      const machine = a.machineId ? (machines.get(a.machineId) ?? null) : null
+      const conversation = a.machineId && a.session ? JSON.stringify([a.machineId, a.session.harness, a.session.id]) : null
+      if (conversation && !workspaces.has(conversation)) workspaces.set(conversation, await workspaceOf(ctx, a.machineId!, a.session!.harness, a.session!.id))
+      const workspace = conversation ? (workspaces.get(conversation) ?? null) : null
+      if (conversation && !turns.has(conversation)) turns.set(conversation, await turnOf(ctx, machine, a.session))
+      cards.push({
+        ...card(a, a.waiting ?? 0, machine?.name ?? null),
+        workspace: workspace?.key ?? null,
+        // Whether it is the page its workspace shows: another of its pages is shown as itself
+        ...(workspace?.face === a._id ? { face: true } : {}),
+        call: calls.has(a._id) ? callSaid(calls.get(a._id)!) : null,
+        // What the grid's card goes by to say that the page's agent is at work, as the page's own
+        // bar does: the turn of its conversation, when its machine was last heard from, and when a
+        // person last stopped it
+        work: {
+          turn: conversation ? (turns.get(conversation) ?? null) : null,
+          machineSeenAt: machineSeenAt(machine),
+          stoppedAt: stoppedAt(a, machine),
+        },
+        // When its agent last said something above the page, which is no change to the page itself
+        saidAt: a.said?.at ?? null,
+      })
     }
-    return all.filter((a) => a.currentVersion !== undefined).map((a) => card(a, a.waiting ?? 0, a.machineId ? (names.get(a.machineId) ?? null) : null))
+    return cards
   },
 })
 
@@ -90,7 +141,7 @@ export const notLoaded = query({
             .query('artifacts')
             .withIndex('by_user_conversation', (q) => q.eq('userId', user._id).eq('session.harness', c.harness).eq('session.id', c.sessionId))
             .take(QUOTA.artifacts)
-        ).filter((a) => a.machineId === machine._id)
+        ).filter((a) => a.machineId === machine._id && a.workspace === undefined)
         if (!pages.length) continue
         pages.sort((x, y) => y.updatedAt - x.updatedAt)
         // With when its machine was last heard from, for the site to let it go once the machine is quiet
@@ -178,19 +229,11 @@ export const get = query({
       // And when a person last stopped it, so that the page can say so of what was done before
       // then. The page keeps that moment itself, and goes on saying it when it has changed
       // conversation or machine since: what was dropped by the stop was stopped, and did not fail.
-      stoppedAt:
-        Math.max(
-          a.stoppedThrough ?? 0,
-          (machine &&
-            !machine.revoked &&
-            a.session &&
-            (machine.stops ?? []).find((s) => s.harness === a.session?.harness && s.sessionId === a.session?.id)?.at) ||
-            0,
-        ) || null,
+      stoppedAt: stoppedAt(a, machine),
       // When the machine whose agent made this page was last heard from, for the site to judge
       // whether it is there to hear a click. Null when it has no connector, its connector said
       // it was stopping, or it was revoked.
-      machineSeenAt: machine !== null && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? machine.lastSeenAt : null,
+      machineSeenAt: machineSeenAt(machine),
       // Its machine is there and hands nothing to an agent for now, and why: what is done on the
       // page waits for that to change, and neither opening the conversation nor reopening it helps
       addonRuntime: a.session && machine && !machine.revoked ? (machine.harnesses?.find((h) => h.id === a.session?.harness)?.runtime ?? null) : null,
@@ -198,6 +241,10 @@ export const get = query({
       // The machine it was made on is no longer one of the person's. What is done on it reaches
       // its conversation only where that is open on one of their machines.
       machineGone: a.machineId !== undefined && (machine === null || machine.revoked),
+      // The workspace the page's conversation runs, by its id, where it was started from It
+      workspace: await workspaceOfPage(ctx, a),
+      // The call its agent has open for it, where it has one (attention.ts)
+      call: await openCall(ctx, a._id).then((c) => (c ? callSaid(c) : null)),
       stateRevision: state?.revision ?? 0,
       versions: versions.map((x) => ({ n: x.n, bytes: x.bytes, files: x.files.length, status: x.status, createdAt: x.createdAt })),
     }
@@ -309,6 +356,10 @@ export async function takePage(
 /** Gives a page to a conversation, with the clicks already waiting on it. */
 async function handTo(ctx: MutationCtx, a: Doc<'artifacts'>, machine: Doc<'machines'>, to: { harness: string; id: string }, agent: string | undefined) {
   await ctx.db.patch(a._id, { machineId: machine._id, session: to, agent })
+  // A call the conversation it had before made for it is not the new one's to be answered
+  if (a.workspace === undefined) await endCallOn(ctx, a._id, 'handed')
+  // A workspace's own record goes only where its conversation carries on (`carryOn`), and the workspace with it
+  await followPage(ctx, a, { machineId: machine._id, session: to })
   // Clicks already waiting on the page go where the page went
   await ctx.scheduler.runAfter(0, internal.actions.readdress, { artifactId: a._id })
 }
@@ -327,7 +378,18 @@ export const carryOn = mutation({
   handler: async (ctx, { from, to }) => {
     const { user, machine } = await requireMachine(ctx)
     for (const s of [from, to]) if (s.harness.length > 40 || s.id.length > 200) fail('invalid', 'That is not a session.')
+    // Only an agent app's conversations carry on as others: a workspace's own record that It has
+    // not yet bound to a conversation is bound only by `workspaces.bind`, with its checks
+    for (const s of [from, to]) if (!(HARNESSES as readonly string[]).includes(s.harness)) fail('invalid', 'That is not a session.')
     if (from.harness === to.harness && from.id === to.id) return { moved: 0 }
+    // A workspace's conversation carries on only into one that no other workspace runs in, as
+    // binding refuses it: nothing moves, and both stay as they were
+    const moving = await workspaceOf(ctx, machine._id, from.harness, from.id)
+    const there = await workspaceOf(ctx, machine._id, to.harness, to.id)
+    if (moving && there && there._id !== moving._id) {
+      log('workspace.follow_refused', { workspaceId: moving._id, machineId: machine._id, reason: 'taken' }, 'warn')
+      fail('conflict', 'That conversation is another workspace.', { taken: true })
+    }
     const pages = (
       await ctx.db
         .query('artifacts')
@@ -404,7 +466,7 @@ function failed(machine: Doc<'machines'> | null, a: Doc<'artifacts'>): { at: num
 }
 
 /** How many stopped conversations a machine remembers: the last few, which is as many as anyone stops in a day. */
-const STOPS_KEPT = 40
+export const STOPS_KEPT = 40
 
 /**
  * Stops the agent that It reopened for a page: the machine running it is told, and ends it.
@@ -424,52 +486,64 @@ export const stop = mutation({
     if (expectedRun === undefined) fail('conflict', 'Reload It before stopping this agent, so the request names the run you saw.', { reload: true })
     if (run.identity !== expectedRun) return { stopping: false }
     if (run.stopping) return { stopping: true }
-    const is = (r: { harness: string; sessionId: string }) => r.harness === a.session?.harness && r.sessionId === a.session?.id
-    const stopped = (machine.runs ?? []).find(is)
-    await ctx.db.patch(machine._id, {
-      runs: (machine.runs ?? []).map((r) => (is(r) ? { ...r, stop: true } : r)),
-      // Kept with the run's name, so that the machine is told of it whenever it says that run is over, however often it says so
-      stops: [
-        ...(machine.stops ?? []).filter((r) => !is(r)),
-        { harness: a.session!.harness, sessionId: a.session!.id, at: Date.now(), ...(stopped?.run ? { run: stopped.run } : {}) },
-      ].slice(-STOPS_KEPT),
-    })
-    // What was still waiting for that conversation goes with the stop: the person stopped the
-    // agent, and did not mean it to take up, an hour later, what they had done before that.
-    // Left waiting, each such thing was counted on the page for a month with no way to clear
-    // it, and was handed over all the same the next time its conversation was opened.
-    // Whether nobody has them yet or the machine has them in hand: while a conversation runs
-    // because It reopened it, everything of its that a machine holds is held for that very
-    // run, as what it was started with or as what its add-on is about to be given. Both are
-    // what the person is stopping. Left out, what the add-on held came back with the next click.
-    // A page may have hundreds waiting, and one step drops so many: the rest follow in steps of
-    // their own, up to the moment of the stop and no later, so that what the person does on the
-    // page after stopping is kept.
-    const at = Date.now()
-    // A conversation may have made several pages, and it is the conversation that is stopped:
-    // what waits on any of them goes. Each page keeps the moment for good: what was done on it
-    // up to now is delivered to nobody, also where the page changes hands before the steps
-    // below have come to all of it.
-    const pages = (
-      await ctx.db
-        .query('artifacts')
-        .withIndex('by_machine', (q) => q.eq('machineId', machine._id))
-        .collect()
-    ).filter((p) => p._id !== a._id && p.session !== undefined && is({ harness: p.session.harness, sessionId: p.session.id }))
-    for (const p of [a, ...pages]) await ctx.db.patch(p._id, { stoppedThrough: at })
-    const dropped = await dropWaiting(ctx, user._id, machine._id, a.session!, at, a._id)
-    if (dropped.more)
-      await ctx.scheduler.runAfter(0, internal.artifacts.dropRest, { userId: user._id, machineId: machine._id, session: a.session!, at, artifactId: a._id })
-    // And what waits on each of its other pages, read by the page in a step of its own: a click
-    // there may be addressed to nobody for the moment, and is then found no other way
-    for (const p of pages)
-      if ((p.waiting ?? 0) > 0)
-        await ctx.scheduler.runAfter(0, internal.artifacts.dropRest, { userId: user._id, machineId: machine._id, session: a.session!, at, artifactId: p._id })
-    const waiting = { length: dropped.count }
-    log('run.stop_asked', { userId: user._id, artifactId, dropped: waiting.length })
+    const dropped = await stopConversation(ctx, user._id, machine, a)
+    log('run.stop_asked', { userId: user._id, artifactId, dropped })
     return { stopping: true }
   },
 })
+
+/**
+ * Stops a page's conversation on its machine, which must have one: the run It holds of it, where
+ * there is one, is told to end, and what waits for the conversation from before now goes with
+ * the stop, on that page and on every other page of the conversation's. Answers how many waiting
+ * clicks the first step dropped. Shared by Stop above a page and Stop in a workspace, whose own
+ * record is addressed to its conversation as a page is.
+ */
+export async function stopConversation(ctx: MutationCtx, userId: Id<'users'>, machine: Doc<'machines'>, a: Doc<'artifacts'>): Promise<number> {
+  const is = (r: { harness: string; sessionId: string }) => r.harness === a.session?.harness && r.sessionId === a.session?.id
+  const stopped = (machine.runs ?? []).find(is)
+  await ctx.db.patch(machine._id, {
+    runs: (machine.runs ?? []).map((r) => (is(r) ? { ...r, stop: true } : r)),
+    // Kept with the run's name, so that the machine is told of it whenever it says that run is over, however often it says so
+    stops: [
+      ...(machine.stops ?? []).filter((r) => !is(r)),
+      { harness: a.session!.harness, sessionId: a.session!.id, at: Date.now(), ...(stopped?.run ? { run: stopped.run } : {}) },
+    ].slice(-STOPS_KEPT),
+  })
+  // What was still waiting for that conversation goes with the stop: the person stopped the
+  // agent, and did not mean it to take up, an hour later, what they had done before that.
+  // Left waiting, each such thing was counted on the page for a month with no way to clear
+  // it, and was handed over all the same the next time its conversation was opened.
+  // Whether nobody has them yet or the machine has them in hand: while a conversation runs
+  // because It reopened it, everything of its that a machine holds is held for that very
+  // run, as what it was started with or as what its add-on is about to be given. Both are
+  // what the person is stopping. Left out, what the add-on held came back with the next click.
+  // A page may have hundreds waiting, and one step drops so many: the rest follow in steps of
+  // their own, up to the moment of the stop and no later, so that what the person does on the
+  // page after stopping is kept.
+  const at = Date.now()
+  // A conversation may have made several pages, and it is the conversation that is stopped:
+  // what waits on any of them goes. Each page keeps the moment for good: what was done on it
+  // up to now is delivered to nobody, also where the page changes hands before the steps
+  // below have come to all of it.
+  const pages = (
+    await ctx.db
+      .query('artifacts')
+      .withIndex('by_machine', (q) => q.eq('machineId', machine._id))
+      .collect()
+  ).filter((p) => p._id !== a._id && p.session !== undefined && is({ harness: p.session.harness, sessionId: p.session.id }))
+  for (const p of [a, ...pages]) await ctx.db.patch(p._id, { stoppedThrough: at })
+  // A call the conversation had open, for any of its pages or for the workspace it is, is about what the stop ends
+  for (const p of [a, ...pages]) await endCallOn(ctx, p._id, 'stopped')
+  const dropped = await dropWaiting(ctx, userId, machine._id, a.session!, at, a._id)
+  if (dropped.more) await ctx.scheduler.runAfter(0, internal.artifacts.dropRest, { userId, machineId: machine._id, session: a.session!, at, artifactId: a._id })
+  // And what waits on each of its other pages, read by the page in a step of its own: a click
+  // there may be addressed to nobody for the moment, and is then found no other way
+  for (const p of pages)
+    if ((p.waiting ?? 0) > 0)
+      await ctx.scheduler.runAfter(0, internal.artifacts.dropRest, { userId, machineId: machine._id, session: a.session!, at, artifactId: p._id })
+  return dropped.count
+}
 
 /**
  * How many waiting clicks one step drops, of every way a click can be waiting taken together.

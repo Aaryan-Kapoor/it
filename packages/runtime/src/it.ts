@@ -21,7 +21,10 @@ import {
   STORE_KEY,
 } from '@it/protocol'
 import { embeds } from './embeds'
+import { tallness } from './height'
+import { keysLeft } from './keys'
 import { carried, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
+import { seat } from './seat'
 
 interface Config {
   app: string
@@ -243,7 +246,9 @@ function emit(): void {
  */
 function post(to: MessagePort, message: PageToSite): void {
   try {
-    to.postMessage(message)
+    if (message.type === 'it:action' && answersOnWindow())
+      window.parent.postMessage(message, { targetOrigin: config.app, includeUserActivation: true } as WindowPostMessageOptions)
+    else to.postMessage(message)
   } catch {
     if (!('requestId' in message)) return
     const answer = waiting.get(message.requestId)
@@ -263,6 +268,17 @@ function send(message: PageToSite): void {
   if (port) post(port, message)
   else unsent.push(message)
 }
+
+// The small page of a call sends its answer on its window, where the browser can add its own word
+// on whether the person had just pressed, tapped or typed in this document, which no script can
+// set (`includeUserActivation`, which Chromium has), and the site takes the answer as the person's
+// only by that word. It goes only while the site has given this document a channel that says it
+// frames a call, and what the site says of it comes back over that channel, as for any action.
+// Everywhere else, and in any other page, an action goes over the channel.
+const STAMPS: boolean = typeof MessageEvent === 'function' && 'userActivation' in MessageEvent.prototype
+/** Whether the site frames this document as the small page of a call, as the channel in use says. */
+let framesCall = false
+const answersOnWindow = () => STAMPS && framesCall
 
 // The site ends what a document asked of the microphone or the camera at the first load of the
 // page's frame after it was asked for, since it cannot tell a document's own load from the next
@@ -333,6 +349,7 @@ function withKept(s: State, kept: State): State {
 
 function receive(message: SiteToPage): void {
   if (players.received(message)) return
+  if (agentSeat.received(message)) return
   if (message.type === 'it:state') {
     sent = isObject(message.state) ? message.state : {}
     revision = message.revision
@@ -688,6 +705,19 @@ function store(key: string, value: unknown): Promise<unknown> {
 // Players and maps from the providers on It's list, which the site hosts over the page where the
 // site says that it does (embeds.ts)
 const players = embeds(send, id)
+// Where the page wants the seat of its workspace's agent, told to a site that draws one (seat.ts).
+// Nothing of it is held for a channel to come: where the seat goes is told afresh over each
+const agentSeat = seat((message) => {
+  if (port) post(port, message)
+})
+// How tall this document is, told to a site that frames it as the small page of a call (height.ts)
+const tall = tallness((message) => {
+  if (port) post(port, message)
+})
+// The keys the small page of a call leaves alone, told to a site that goes from one call to the next by them (keys.ts)
+const keysOfCall = keysLeft((message) => {
+  if (port) post(port, message)
+})
 
 /** What a page is told of a value it kept with a site that takes one at a time, which was on its way when its channel to the site was lost. */
 const LOST = 'The page lost its channel to It for a moment, so this may not have been kept. Keep it again.'
@@ -705,7 +735,11 @@ function lost(): void {
   port.onmessage = null
   port.close()
   port = null
+  framesCall = false
   players.lost()
+  agentSeat.lost()
+  tall.lost()
+  keysOfCall.lost()
   // What was asked of the microphone or the camera and not answered is held again, before what
   // was held still, and sent over the next channel once the site has counted this document's
   // load there: the site ended whatever it had begun for it as it let the channel go
@@ -757,6 +791,7 @@ window.addEventListener('message', (e) => {
   if (type !== 'it:port' || !e.ports[0] || port) return
   port = e.ports[0]
   channel = typeof e.data.v === 'number' ? e.data.v : 0
+  framesCall = e.data.call === true
   siteDoes = {
     media: e.data.media === true,
     sound: e.data.sound === true,
@@ -772,6 +807,9 @@ window.addEventListener('message', (e) => {
     else post(port, m)
   }
   players.hosted(e.data.embeds === true)
+  agentSeat.opened(e.data.seat === true)
+  tall.opened(e.data.call === true)
+  keysOfCall.opened(e.data.call === true)
   sendHeld()
   flush()
 })
@@ -2577,6 +2615,15 @@ const api = {
   get isFullscreen() {
     return itsFullscreen ? itsElement() !== null : browsersFullscreen() !== null
   },
+  /**
+   * Whether It draws the seat of this page's agent over the page now, as it does where the page is
+   * shown in its workspace. While it does, the page's `<html>` carries `data-it-seat`.
+   */
+  get seat() {
+    return agentSeat.shown
+  },
+  /** Calls `fn(shown)` whenever `It.seat` changes, and at once where it is true. Returns how to stop hearing. */
+  onSeat: agentSeat.onSeat,
 }
 
 Object.defineProperty(window, 'It', { value: api, writable: false })

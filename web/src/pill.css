@@ -1,0 +1,1434 @@
+/* The pill, the composer and the window it grows into, and the menus the composer opens, in the
+   site's own tokens (styles.css). The pill is glass over the pages: a dark ground that lets a
+   little of them through, a hairline edge with a highlight along its top, and a deep shadow. Depth
+   is tone: a menu is the darkest surface, the composer a step lighter, and its thin row a step
+   lighter again. Amber is what needs the person, green what is at work, and red only a mode that
+   never asks. What moves, moves only where the person's system does not ask for stillness. */
+
+.pl-dock,
+.pl-fly {
+  --pl-glass: rgba(10, 10, 10, 0.78);
+  --pl-glass-open: rgba(9, 9, 9, 0.95);
+  --pl-shadow:
+    0 1px 1px rgba(0, 0, 0, 0.4), 0 18px 50px -12px rgba(0, 0, 0, 0.9), 0 50px 120px -40px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+@media (prefers-color-scheme: light) {
+  .pl-dock,
+  .pl-fly {
+    --pl-glass: rgba(255, 255, 255, 0.82);
+    --pl-glass-open: rgba(255, 255, 255, 0.97);
+    --pl-shadow:
+      0 1px 2px rgba(16, 18, 22, 0.08), 0 16px 44px -14px rgba(16, 18, 22, 0.3), 0 50px 110px -40px rgba(16, 18, 22, 0.3),
+      inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  }
+}
+
+/* ---------- the pill, where it floats, and the dim behind the composer ---------- */
+
+.pl-dock {
+  position: absolute;
+  z-index: 60;
+  left: 0;
+  right: 0;
+  bottom: 22px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 14px;
+  pointer-events: none;
+}
+.pl-dock[data-shape="room"] {
+  top: 32px;
+}
+.pl {
+  position: relative;
+  width: min(700px, 100%);
+  border: 1px solid var(--line-strong);
+  border-radius: 28px;
+  background: var(--pl-glass);
+  -webkit-backdrop-filter: blur(26px) saturate(1.6);
+  backdrop-filter: blur(26px) saturate(1.6);
+  box-shadow: var(--pl-shadow);
+  overflow: hidden;
+  pointer-events: auto;
+}
+.pl:not([data-shape="rest"]) {
+  width: min(820px, 100%);
+  border-radius: 22px;
+  background: var(--pl-glass-open);
+}
+.pl[data-shape="window"] {
+  width: min(760px, 100%);
+  border-radius: 24px;
+}
+.pl[data-shape="room"] {
+  width: min(1120px, 100%);
+  height: 100%;
+}
+.pl[data-shape="rest"]:hover,
+.pl[data-drop] {
+  border-color: color-mix(in oklab, var(--fg) 36%, transparent);
+  transform: translateY(-2px);
+}
+.pl[data-drop] {
+  transform: translateY(-3px) scale(1.015);
+}
+.pl[data-shape="rest"]:has(.pl-words:focus-visible) {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+/* The dim behind the composer takes a press for as long as it can be seen, and as it goes does
+   nothing with it, so that the second press of a double one never lands on what is behind it */
+.pl-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: var(--scrim);
+  -webkit-backdrop-filter: blur(1px);
+  backdrop-filter: blur(1px);
+}
+/* The glass a start leaves where its composer was, on its way to the new card */
+.pl-fly {
+  position: fixed;
+  z-index: 70;
+  border: 1px solid var(--line-strong);
+  border-radius: 24px;
+  background: var(--pl-glass);
+  pointer-events: none;
+}
+
+/* ---------- at rest: the plus, the words, the counts, what a start runs with, and the key ---------- */
+
+.pl-rest {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 12px 0 10px;
+}
+.pl-rest:not(:has(.pl-add)) {
+  padding-left: 22px;
+}
+/* The whole pill opens the composer: what is drawn over it lets a press through, but its own buttons */
+.pl-words {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  cursor: pointer;
+}
+.pl-words:focus-visible {
+  outline: 0;
+}
+.pl-rest > :not(.pl-words) {
+  position: relative;
+  z-index: 1;
+}
+.pl-say,
+.pl-who,
+.pl-key {
+  pointer-events: none;
+}
+.pl-add {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--panel-2);
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.pl-add:hover {
+  background: color-mix(in oklab, var(--fg) 16%, transparent);
+  color: var(--fg);
+}
+.pl-say {
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-size: 15px;
+  line-height: 22.5px;
+}
+.pl-say > span {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pl-say > [data-turning="out"] {
+  transform: translateY(-100%);
+  opacity: 0;
+}
+.pl-say > [data-turning="in"] {
+  transform: translateY(100%);
+  opacity: 0;
+  transition: none;
+}
+.pl-say > [data-draft] {
+  color: var(--fg);
+}
+.pl-say small {
+  margin-right: 8px;
+  color: var(--fg-faint);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.pl-live {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+/* A count: what needs the person, in amber, which opens the window of the calls; and what is at work, in green */
+.pl-n {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pl-n b {
+  font-weight: 400;
+}
+.pl-n span {
+  font-weight: 450;
+}
+.pl-n i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.pl-working i {
+  background: var(--ok);
+}
+.pl-need i {
+  background: var(--wait);
+}
+.pl-who {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 260px;
+  padding-left: 12px;
+  border-left: 1px solid var(--line);
+  color: var(--fg-faint);
+  font-size: 12.5px;
+  line-height: 18.75px;
+  white-space: nowrap;
+}
+.pl-who > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pl-key {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--fg-muted);
+  font: 10.5px / 1 var(--font);
+}
+/* An agent app's mark, in its small box */
+.cp-mk {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  background: var(--panel-2);
+  color: var(--fg);
+}
+
+/* ---------- the composer ---------- */
+
+.cp {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 110px);
+  color: var(--fg);
+}
+.cp-marks {
+  position: absolute;
+  z-index: 2;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 8px;
+}
+.cp-mark,
+.cp-plus {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.cp-plus {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+}
+
+/* What is attached, as chips over the words */
+.cp-atts {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 14px;
+  padding: 14px 80px 0 16px;
+}
+.cp-att {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  max-width: 250px;
+  padding: 0 6px 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 12.5px;
+  overflow: hidden;
+}
+.cp-att-pic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 27px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--fg-muted);
+  overflow: hidden;
+}
+.cp-att-pic[data-file] {
+  width: 27px;
+}
+.cp-att-pic canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.cp-att b {
+  min-width: 0;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cp-att-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--fg-faint);
+  cursor: pointer;
+}
+.cp-att-edit,
+.cp-said button,
+.cp-note button {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cp-att-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--fg);
+}
+.cp-words {
+  flex: none;
+  display: block;
+  width: 100%;
+  min-height: 92px;
+  padding: 18px 80px 6px 20px;
+  border: 0;
+  outline: 0;
+  background: none;
+  resize: none;
+  color: var(--fg);
+  font-size: 17px;
+  line-height: 25.5px;
+  letter-spacing: -0.008em;
+}
+.cp-words:focus-visible {
+  outline: 0;
+}
+.cp-words::placeholder {
+  color: var(--fg-faint);
+}
+
+/* In the box, under the words: the plus, the model with its effort, how it asks, and send */
+.cp-row {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 10px 10px;
+}
+.cp-b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--fg-muted);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 20.25px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cp-b b {
+  min-width: 0;
+  color: var(--fg);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cp-eff::before {
+  content: "·";
+  margin-right: 6px;
+  color: var(--fg-ghost);
+}
+.cp-b.cp-asks[data-danger] {
+  color: var(--danger);
+}
+.cp-down {
+  flex: none;
+  opacity: 0.5;
+}
+.cp-state {
+  color: var(--fg-muted);
+}
+.cp-sep {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--line);
+}
+.cp-grow {
+  flex: 1;
+  min-width: 8px;
+}
+.cp-send {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--fg);
+  color: var(--bg);
+  opacity: 0.3;
+  cursor: default;
+}
+.cp-send[data-ready] {
+  opacity: 1;
+  cursor: pointer;
+}
+.cp[data-busy] .cp-send {
+  opacity: 0.55;
+}
+
+/* What the composer says where something is in the way */
+.cp-said {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 0 20px 13px 24px;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 19px;
+}
+.cp-said i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  transform: translateY(-1px);
+}
+.cp-said[data-tone="wait"] i {
+  background: var(--fg-faint);
+}
+
+/* Under the box, a thin row a step lighter: where it runs, and the screen it is shown on */
+.cp-where {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 46px;
+  padding: 8px 14px 9px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--fg-faint);
+  font-size: 12.5px;
+  line-height: 18.75px;
+  white-space: nowrap;
+}
+.cp-wg {
+  flex: none;
+  margin-right: 4px;
+}
+.cp-w {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 28px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 19.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.cp-w[data-other] {
+  font-weight: 650;
+}
+.cp-w--path {
+  max-width: 340px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+/* A long path is cut from its left, so that the folder's own name stays */
+.cp-path {
+  min-width: 0;
+  direction: rtl;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cp-show,
+.cp-note {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.cp-note {
+  gap: 8px;
+  margin-left: 10px;
+  color: var(--fg-muted);
+}
+
+/* What answers the pointer does so only where there is one: a finger leaves nothing lit behind it */
+@media (hover: hover) {
+  .pl-n:hover,
+  .cp-mark:hover,
+  .cp-att-x:hover,
+  .cp-said button:hover,
+  .cp-note button:hover,
+  .cw-pager button:not([aria-disabled="true"]):hover,
+  .cw-later:hover {
+    background: var(--panel-2);
+    color: var(--fg);
+  }
+  .cp-b:hover,
+  .cp-plus:hover,
+  .cp-w:hover {
+    background: var(--panel-2);
+    color: var(--fg);
+  }
+}
+.cp-b[aria-expanded="true"],
+.cp-b[data-lit],
+.cp-plus[aria-expanded="true"],
+.cp-w[aria-expanded="true"],
+.cp-w[data-lit] {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+
+/* More room: the box is a large sheet, with what is attached shown large at its side */
+.cp[data-big] {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto auto auto / minmax(0, 1fr);
+  height: 100%;
+  max-height: none;
+}
+.cp[data-big][data-files] {
+  grid-template-columns: minmax(0, 1fr) 248px;
+}
+.cp[data-big] .cp-words {
+  grid-area: 1 / 1;
+  height: 100%;
+}
+.cp[data-big] .cp-row,
+.cp[data-big] .cp-said,
+.cp[data-big] .cp-where {
+  grid-column: 1 / -1;
+}
+.cp[data-big] .cp-atts {
+  display: none;
+}
+.cp[data-big][data-files] .cp-atts {
+  grid-area: 1 / 2;
+  display: flex;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  gap: 10px;
+  padding: 54px 16px 14px 8px;
+  overflow-y: auto;
+}
+.cp[data-big] .cp-att {
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  height: auto;
+  max-width: none;
+  padding: 6px 6px 9px;
+}
+.cp[data-big] .cp-att-pic {
+  width: auto;
+  height: auto;
+  aspect-ratio: 16 / 10;
+}
+.cp[data-big] .cp-att-pic[data-file] {
+  aspect-ratio: auto;
+  height: 54px;
+}
+.cp[data-big] .cp-att b {
+  padding: 0 4px;
+}
+.cp[data-big] .cp-att-x {
+  position: absolute;
+  top: 11px;
+  right: 11px;
+  background: var(--chip-bg);
+  color: var(--chip-fg);
+}
+.cp[data-big] .cp-att-edit {
+  align-self: flex-start;
+  margin-left: 4px;
+}
+
+/* ---------- the window of the calls that are open ---------- */
+
+.cw {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  color: var(--fg);
+}
+.cw:focus-visible {
+  outline: 0;
+}
+/* The site's own cover while the window settles after it came, moved or grew: it takes every press
+   on the window, its head and its small page alike, so that none aimed at what was there a moment
+   before lands on either */
+.cw-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  cursor: default;
+}
+/* The thin head, which is the site's own: the page's name, the place in the queue, and Later */
+.cw-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 44px;
+  padding: 0 8px 0 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 19.5px;
+  white-space: nowrap;
+}
+.cw-name {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.cw-name span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cw-name:hover span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.cw-sent,
+.cw-pager {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--fg-muted);
+}
+.cw-pager {
+  gap: 1px;
+  font-variant-numeric: tabular-nums;
+}
+.cw-gap {
+  flex: 1;
+}
+.cw-place {
+  padding: 0 8px;
+}
+.cw-pager button,
+.cw-later {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+/* An arrow that leads nowhere is dim */
+.cw-pager button[aria-disabled="true"] {
+  cursor: default;
+}
+.cw-pager [aria-disabled="true"] svg {
+  opacity: 0.28;
+}
+.cw-later {
+  width: auto;
+  padding: 0 10px;
+  color: var(--fg);
+  font: inherit;
+}
+/* Under the head, the small page of the call in view, on its agent's own ground, which comes in
+   as the page draws it: nothing of the site's is painted under it first. The others that are
+   framed lie under it, out of sight and out of reach, so that the window knows the tallest */
+.cw-body {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+}
+.cw-page {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+.cw-page[data-in] {
+  visibility: visible;
+  pointer-events: auto;
+}
+.cw-page .call-frame {
+  height: 100%;
+  background: none;
+  box-shadow: none;
+  transition: none;
+}
+.cw-page .call-page {
+  background: #fff;
+}
+.cw-page .call-failed {
+  padding: 22px 24px;
+}
+/* One that has only just come takes no press yet, and one that was answered takes none again */
+.cw[data-fresh] .cw-page,
+.cw[data-sent] .cw-page {
+  pointer-events: none;
+}
+.cw[data-sent] .cw-body {
+  opacity: 0.35;
+}
+/* A call that is its sentence alone: its sentence, plainly, and the way to its page */
+.cw-plain {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 22px 24px 24px;
+}
+.cw-plain p {
+  margin: 0;
+  font-size: 17px;
+  line-height: 25.5px;
+  overflow-wrap: anywhere;
+}
+.cw-open {
+  height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--fg);
+  color: var(--bg);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* ---------- a menu ---------- */
+
+.pop {
+  position: fixed;
+  z-index: 90;
+  min-width: 280px;
+  max-width: min(380px, calc(100vw - 20px));
+  max-height: min(440px, 62vh);
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--overlay);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg);
+  outline: 0;
+  overflow-y: auto;
+}
+.pop--asks {
+  width: 380px;
+}
+.pop-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--fg-muted);
+  font-size: 14.5px;
+  line-height: 21.75px;
+  text-align: left;
+  cursor: pointer;
+}
+.pop--asks .pop-row {
+  min-height: 52px;
+}
+.pop-row[aria-checked="true"] {
+  color: var(--fg);
+}
+.pop-row:hover,
+.pop-row:focus-visible {
+  outline: 0;
+  background: var(--panel-2);
+  color: var(--fg);
+}
+.pop-row[aria-disabled="true"] {
+  background: none;
+  color: var(--fg-muted);
+  opacity: 0.45;
+  cursor: default;
+}
+.pop-tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  color: var(--fg);
+}
+.pop-glyph {
+  flex: none;
+  color: var(--fg-muted);
+}
+.pop-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pop-row[data-danger] .pop-name,
+.pop-row[data-danger] .pop-glyph {
+  color: var(--danger);
+}
+.pop-mono {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.pop-name.pop-mono {
+  direction: rtl;
+  text-align: left;
+}
+/* What is true of a row, at its edge */
+.pop-row small {
+  flex: none;
+  max-width: 55%;
+  color: var(--fg-faint);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pop-field {
+  display: block;
+  width: 100%;
+  height: 40px;
+  margin: 0 0 4px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline: 0;
+  background: var(--interactive);
+  color: var(--fg);
+  font-size: 14px;
+}
+.pop-field.pop-mono {
+  font-size: 13px;
+}
+.pop-field::placeholder {
+  color: var(--fg-faint);
+}
+.pop-field:focus-visible {
+  outline: 0;
+  border-color: var(--line-strong);
+}
+/* The switch that runs the app as a T3 Code thread, under the machines */
+.pop-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+  padding: 10px 6px 2px 12px;
+  border-top: 1px solid var(--line);
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.pop-switch button {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--panel-2);
+  cursor: pointer;
+}
+.pop-switch button::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--fg-muted);
+}
+.pop-switch button[aria-checked="true"] {
+  background: var(--fg);
+}
+.pop-switch button[aria-checked="true"]::after {
+  background: var(--bg);
+  transform: translateX(16px);
+}
+.pop-switch button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* The model: the agent apps at its side, and the models of the one in view with their efforts */
+.pop--model {
+  display: grid;
+  grid-template-columns: 170px 360px;
+  max-width: calc(100vw - 20px);
+  padding: 0;
+  overflow: hidden;
+}
+.pop-side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  border-right: 1px solid var(--line);
+  background: var(--panel);
+}
+.pop-side-b {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--fg-muted);
+  font-size: 13.5px;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pop-side-b > span:not(.cp-mk) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pop-side-b:hover,
+.pop-side-b[aria-pressed="true"] {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+.pop-side-b[aria-pressed="true"] {
+  font-weight: 600;
+}
+.pop-side-b[aria-disabled="true"] {
+  background: none;
+  opacity: 0.45;
+  cursor: default;
+}
+.pop-side-b small {
+  flex: none;
+  margin-left: auto;
+  color: var(--fg-faint);
+  font-size: 12px;
+  font-weight: 400;
+}
+.pop-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 8px;
+}
+/* The search, with its mark inside the field */
+.pop-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  color: var(--fg-faint);
+}
+.pop-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+}
+.pop-search input::placeholder {
+  color: var(--fg-faint);
+}
+.pop-search input:focus-visible {
+  outline: 0;
+}
+.pop-search:focus-within {
+  border-color: var(--line-strong);
+}
+.pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 180px;
+  max-height: 270px;
+  overflow-y: auto;
+}
+.pop-mrow {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.pop-mrow .pop-row {
+  flex: 1;
+  min-width: 0;
+}
+.pop-star {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--fg-ghost);
+  cursor: pointer;
+}
+.pop-star:hover {
+  color: var(--fg-muted);
+}
+.pop-star[aria-pressed="true"] {
+  color: var(--wait);
+}
+.pop-star[aria-pressed="true"] .glyph {
+  fill: currentColor;
+}
+.pop-none {
+  padding: 20px 12px 20px 38px;
+  color: var(--fg-faint);
+  font-size: 13px;
+}
+.pop-effort {
+  flex: none;
+  margin-top: 6px;
+  padding: 10px 0 2px;
+  border-top: 1px solid var(--line);
+}
+.pop-seg {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--panel-2);
+}
+.pop-seg button {
+  flex: 1 1 auto;
+  height: 40px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--fg-muted);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pop-seg button:hover {
+  color: var(--fg);
+}
+.pop-seg button[aria-pressed="true"] {
+  background: var(--fg);
+  color: var(--bg);
+  font-weight: 600;
+}
+
+/* ---------- Settings: what new pages start with ---------- */
+
+.starts {
+  margin: 0 0 6px;
+}
+.starts-name {
+  margin: 0 0 8px;
+  color: var(--fg-muted);
+  font-size: 13px;
+}
+.starts-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 78px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+.starts-row .cp-w {
+  height: 36px;
+}
+
+/* ---------- how it moves ---------- */
+
+@media (prefers-reduced-motion: no-preference) {
+  .pl {
+    transition:
+      transform 0.28s var(--ease-out),
+      border-color 0.2s var(--ease-swift),
+      box-shadow 0.28s var(--ease-out);
+  }
+  .pl-veil {
+    animation: pl-in 0.26s var(--ease-swift) both;
+  }
+  .pl-veil[data-going] {
+    animation: pl-out 0.26s var(--ease-swift) both;
+  }
+  /* What the composer holds comes in as the pill grows; the window of the calls is there at once */
+  .cp {
+    animation: pl-in 0.3s 0.08s var(--ease-out) both;
+  }
+  .pl-say > span {
+    transition:
+      transform 0.45s var(--ease-out),
+      opacity 0.45s var(--ease-out);
+  }
+  .pl-add,
+  .cp-b,
+  .cp-send,
+  .pop-switch button::after {
+    transition:
+      background 0.15s var(--ease-swift),
+      color 0.15s var(--ease-swift),
+      opacity 0.15s var(--ease-swift),
+      transform 0.15s var(--ease-swift);
+  }
+  .pop {
+    animation: pop-in 0.16s var(--ease-out) both;
+  }
+  .pop--sheet {
+    animation: sheet-in 0.2s var(--ease-out) both;
+  }
+}
+/* Where stillness is asked for the site makes every transition all but instant, which would still
+   draw one frame of the pill's old size around what it holds now: it changes in one frame instead */
+@media (prefers-reduced-motion: reduce) {
+  .pl,
+  .cp-b,
+  .cp-send {
+    transition-property: none;
+  }
+}
+@keyframes pl-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pl-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
+
+/* ---------- a phone ---------- */
+
+@media (max-width: 720px) {
+  .pl-dock {
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    padding: 0 10px;
+  }
+  /* The composer sits on the keyboard, and where a sheet has taken the keyboard's place, a little over the sheet */
+  .pl-dock:not([data-shape="rest"]) {
+    bottom: calc(8px + max(env(safe-area-inset-bottom, 0px), var(--kb, 0px)));
+  }
+  :root[data-sheet="open"] .pl-dock:not([data-shape="rest"]) {
+    bottom: calc(8px + var(--sheet-h, 0px));
+  }
+  :root[data-sheet="typing"] .pl-dock:not([data-shape="rest"]) {
+    visibility: hidden;
+  }
+  /* At rest: the plus, the words and the counts, each a dot and its number */
+  .pl-who,
+  .pl-key,
+  .pl-n span {
+    display: none;
+  }
+  .pl-live {
+    gap: 0;
+  }
+  .pl-n {
+    height: 44px;
+    padding: 0 10px;
+  }
+  /* The window's head in one row: the name, the place in the queue with arrows a finger finds, and Later */
+  .cw-head {
+    gap: 4px;
+    height: 53px;
+    padding: 0 4px 0 12px;
+  }
+  .cw-place {
+    padding: 0;
+  }
+  .cw-pager button,
+  .cw-later,
+  .cw-open {
+    min-width: 44px;
+    height: 44px;
+  }
+  .cw-plain {
+    padding: 20px 18px 22px;
+  }
+  .cp {
+    max-height: calc(100dvh - 16px - var(--kb, 0px));
+  }
+  .cp-marks {
+    top: 4px;
+    right: 4px;
+  }
+  .cp-mark,
+  .cp-plus,
+  .cp-send {
+    width: 44px;
+    height: 44px;
+  }
+  .cp-atts {
+    padding: 14px 56px 0 12px;
+  }
+  .cp-words {
+    min-height: 112px;
+    padding: 16px 56px 8px 12px;
+  }
+  .cp-row {
+    padding: 6px 12px 8px;
+  }
+  .cp-b {
+    gap: 5px;
+    height: 44px;
+    padding: 0 8px;
+  }
+  .cp-said {
+    padding: 0 14px 10px 16px;
+  }
+  .cp-note-row {
+    display: flex;
+    padding: 0 6px 8px 4px;
+  }
+  .cp-where {
+    min-height: 49px;
+    padding: 2px 6px 2px 4px;
+  }
+  .cp-w {
+    height: 44px;
+    font-size: 14px;
+  }
+  .cp-w--path {
+    font-size: 12.5px;
+  }
+  .cp-path {
+    direction: ltr;
+  }
+
+  /* A sheet, from the foot of the screen, with its handle */
+  .pop-ground {
+    position: fixed;
+    inset: 0;
+    z-index: 89;
+    background: rgba(0, 0, 0, 0.45);
+  }
+  .pop--sheet {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    max-height: 72dvh;
+    padding: 0 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    border-width: 1px 1px 0;
+    border-radius: 22px 22px 0 0;
+  }
+  /* While a field in it is typed in, it takes the whole height */
+  .pop--sheet[data-typing] {
+    top: 8px;
+    max-height: none;
+  }
+  .pop-handle {
+    display: grid;
+    place-items: center;
+    height: 24px;
+    touch-action: none;
+  }
+  .pop-handle::before {
+    content: "";
+    width: 38px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--line-strong);
+  }
+  .pop--sheet .pop-row,
+  .pop--sheet .pop-seg button {
+    min-height: 48px;
+  }
+  .pop--sheet.pop--model {
+    display: flex;
+    flex-direction: column;
+    padding: 0 0 calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+  .pop--sheet .pop-side {
+    flex: none;
+    flex-direction: row;
+    gap: 4px;
+    padding: 4px 10px 8px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    background: none;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .pop--sheet .pop-side-b,
+  .pop--sheet .pop-star {
+    min-width: 44px;
+    height: 44px;
+  }
+  .pop--sheet .pop-side-b small {
+    margin-left: 6px;
+  }
+  .pop--sheet .pop-list {
+    max-height: 40dvh;
+  }
+  /* Typed in, the search has the sheet: the apps at its head give their room to what is found */
+  .pop--sheet[data-typing] .pop-side {
+    display: none;
+  }
+  .pop--sheet[data-typing] .pop-main,
+  .pop--sheet[data-typing] .pop-list {
+    flex: 1;
+    max-height: none;
+  }
+}

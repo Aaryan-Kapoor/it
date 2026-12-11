@@ -1,0 +1,792 @@
+// The calls in the pill, in a stand-in browser with a stand-in backend. The pill counts the calls
+// that are open, as a second button at its end. The count pressed, the pill grows into a window
+// that shows them one after another, the one that has waited longest first, each in the frame its
+// small page is shown in. The window is as tall as its tallest call and never shrinks while it is
+// open; an answer says Sent and brings the next call; Later puts a call at the back, in this
+// browser alone; the arrows stop at the ends; a call that ends from elsewhere gives way to the
+// next; a call that is its sentence alone shows its sentence and the way to its page; a call
+// that has only just come takes no press; Escape closes the window, with every call still
+// counted and the keys back on the count; nothing behind it is dimmed; and the composer and the
+// window are never both open. And the bar of an opened page says how many other pages need the
+// person, and leads to the first.
+import { CALL_FRAME } from '@it/protocol'
+import { getFunctionName } from 'convex/server'
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import type { OpenCall } from './calls-data'
+
+const NOW = Date.now()
+/** What the site asked of the backend, each with what it was asked with. */
+const asked: { fn: string; args: Record<string, any> }[] = []
+const client = {
+  connectionState: () => ({ isWebSocketConnected: true }),
+  query: vi.fn(async () => undefined),
+  mutation: vi.fn(async (fn: unknown, args: Record<string, any>) => {
+    const name = getFunctionName(fn as never)
+    asked.push({ fn: name, args })
+    if (name === 'attention:answer') return { actionId: 'action-1' }
+    return { mountId: `mount-of-${args.call}`, version: 3 }
+  }),
+  action: vi.fn(async (fn: unknown, args: { mountId: string }) => {
+    asked.push({ fn: getFunctionName(fn as never), args })
+    return { ticket: `ticket-for-${args.mountId}` }
+  }),
+}
+/** The calls the backend says are open, and whether it has said. */
+let calls: OpenCall[] | undefined
+const queried: { name: string; args: unknown }[] = []
+vi.mock('convex/react', () => ({
+  useConvex: () => client,
+  useMutation: (fn: unknown) => (args: Record<string, any>) => client.mutation(fn, args),
+  useQuery: (fn: unknown, args: unknown) => {
+    const name = getFunctionName(fn as never)
+    queried.push({ name, args })
+    return args === 'skip' || name !== 'attention:open' ? undefined : calls
+  },
+}))
+const went: string[] = []
+let takes = true
+vi.mock('./lib', async (original) => ({
+  ...(await original<typeof import('./lib')>()),
+  displayKey: () => 'a-display-key-000001',
+  useBackendTakes: () => takes,
+  backendTakes: () => takes,
+  navigate: (to: string) => void went.push(to),
+}))
+let role: 'owner' | 'screen' = 'owner'
+vi.mock('./session', async (original) => ({ ...(await original<typeof import('./session')>()), useSession: () => ({ role }) }))
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const machine = {
+  id: 'm1',
+  name: 'studio',
+  lastSeenAt: NOW,
+  connectorVersion: '0.2.0',
+  runsIt: true,
+  harnesses: [{ id: 'claude-code', version: '2.1.4', addon: 'connected' }],
+  wanted: ['claude-code'],
+  starts: ['claude-code'],
+  folders: [{ path: '~/code', name: 'code', at: NOW }],
+}
+const call = (id: string, at: number, over: Partial<OpenCall> = {}): OpenCall => ({
+  id,
+  at,
+  sentence: `The sentence of ${id}.`,
+  framed: true,
+  name: `Page ${id}`,
+  page: { slug: id, title: `Page ${id}` },
+  workspace: null,
+  ...over,
+})
+/** Three calls, each with a small page: the first has waited longest. */
+const THREE = () => [call('b', NOW - 2000), call('a', NOW - 3000), call('c', NOW - 1000)]
+
+let root: Root
+let host: HTMLElement
+const turn = () => new Promise<void>((r) => setTimeout(r, 1))
+const after = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)))
+async function arrived(what: () => boolean): Promise<void> {
+  for (let turns = 0; !what(); turns++) {
+    if (turns > 1500) throw new Error('what the test waited for did not arrive')
+    await act(turn)
+  }
+}
+/** The pill, drawn on Pages, with the calls the backend says are open. */
+async function drawn() {
+  const { Pill } = await import('./pill')
+  host ??= document.body.appendChild(document.createElement('div'))
+  root ??= createRoot(host)
+  await act(async () => root.render(createElement(Pill, { machines: [machine] as never, screens: [], now: Date.now(), onStarted: () => {} })))
+}
+/** What the backend says is open changes, and the pill is drawn again with it, as a live query draws it. */
+async function nowOpen(next: OpenCall[]) {
+  calls = next
+  await drawn()
+}
+const pill = () => host.querySelector('.pl') as HTMLElement
+const count = () => host.querySelector<HTMLButtonElement>('.pl-need')
+const win = () => host.querySelector<HTMLElement>('.cw')
+const name = () => win()?.querySelector('.cw-name')?.textContent ?? null
+const place = () => win()?.querySelector('.cw-place')?.textContent ?? null
+const later = () => win()?.querySelector<HTMLButtonElement>('.cw-later') ?? null
+const arrows = () => [...(win()?.querySelectorAll<HTMLButtonElement>('.cw-pager button') ?? [])]
+const body = () => win()!.querySelector('.cw-body') as HTMLElement
+/** The frames of the window, by the call each is of, as its showing was asked for. */
+const frameOf = (id: string) =>
+  [...host.querySelectorAll<HTMLIFrameElement>('.cw-page iframe')].find((f) => f.src.endsWith(`/open/ticket-for-mount-of-${id}`)) ?? null
+const inView = () => host.querySelector<HTMLIFrameElement>('.cw-page[data-in] iframe')
+async function opened() {
+  await act(async () => count()!.click())
+  await arrived(() => win() !== null)
+}
+/** The small page in a frame says hello, and is given its channel. */
+async function greeted(frame: HTMLIFrameElement): Promise<MessagePort> {
+  const given: MessagePort[] = []
+  const inside = frame.contentWindow as Window
+  inside.postMessage = ((_data: unknown, _to: string, ports: MessagePort[] = []) => void given.push(ports[0]!)) as never
+  await act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:hello', v: 1, doc: `doc-${Math.random()}` }, origin: 'null', source: inside }))
+    await turn()
+  })
+  return given[0]!
+}
+const send = async (port: MessagePort, message: unknown) => {
+  await act(async () => {
+    port.postMessage(message)
+    await turn()
+    await turn()
+  })
+}
+function heard(port: MessagePort): Record<string, any>[] {
+  const got: Record<string, any>[] = []
+  port.onmessage = (m) => void got.push(m.data)
+  return got
+}
+/** The small page of a call, framed and given its channel, says how tall it is. */
+async function tall(id: string, height: number): Promise<MessagePort> {
+  await arrived(() => frameOf(id) !== null)
+  const port = await greeted(frameOf(id)!)
+  await send(port, { type: 'it:height', height })
+  return port
+}
+const answer = (n = 1) => ({
+  type: 'it:action',
+  requestId: `r-${n}`,
+  envelope: { v: 1, clientActionId: `click-0000000${n}`, name: 'yes', payload: {}, contentVersion: 1 },
+})
+const press = async (key: string, on: EventTarget = document.activeElement ?? document.body) => {
+  const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+  await act(async () => void on.dispatchEvent(e))
+  return e
+}
+const shows = () => asked.filter((a) => a.fn === 'attention:show').map((a) => a.args.call)
+
+beforeEach(() => {
+  asked.length = 0
+  queried.length = 0
+  went.length = 0
+  calls = THREE()
+  takes = true
+  role = 'owner'
+  localStorage.clear()
+  sessionStorage.clear()
+  localStorage.setItem('it.display', 'a-display-key-000001')
+  Object.defineProperty(window, 'innerHeight', { value: 900, configurable: true })
+  vi.resetModules()
+})
+afterEach(() => {
+  act(() => root?.unmount())
+  host?.remove()
+  root = undefined as never
+  host = undefined as never
+})
+
+describe('the count at the pill’s end', () => {
+  test('says how many pages need the person, in a second button after the pill’s own', async () => {
+    await drawn()
+    const buttons = [...host.querySelectorAll('.pl button')]
+    expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Attach files', 'Make something new', '3 need you'])
+    expect(count()!.textContent).toBe('3 need you')
+    expect(count()!.closest('.pl-live')).not.toBeNull()
+    // Reached by Tab after the pill’s words: it follows them in the document, and neither is taken out of the order
+    expect(count()!.tabIndex).toBe(0)
+    expect(host.querySelector<HTMLElement>('.pl-words')!.tabIndex).toBe(0)
+    await nowOpen([call('a', NOW)])
+    expect(count()!.textContent).toBe('1 needs you')
+  })
+
+  test('is not there while no page needs the person, or before the backend has said', async () => {
+    calls = []
+    await drawn()
+    expect(count()).toBeNull()
+    await nowOpen(undefined as never)
+    expect(count()).toBeNull()
+  })
+
+  test('asks nothing of a backend that takes no calls', async () => {
+    takes = false
+    await drawn()
+    expect(queried.filter((q) => q.name === 'attention:open').every((q) => q.args === 'skip')).toBe(true)
+    expect(count()).toBeNull()
+  })
+})
+
+describe('the window the pill grows into', () => {
+  test('shows the call that has waited longest first, under a head with its page’s name, its place in the queue and Later', async () => {
+    await drawn()
+    await opened()
+    expect(pill().dataset.shape).toBe('window')
+    expect(name()).toBe('Page a')
+    expect(place()).toBe('1 of 3')
+    expect(later()!.textContent).toBe('Later')
+    // The count gave way to the window, and nothing behind is dimmed
+    expect(count()).toBeNull()
+    expect(document.querySelector('.pl-veil')).toBeNull()
+  })
+
+  test('frames each small page once, as a showing of its call, and only the one in view can be seen or reached', async () => {
+    await drawn()
+    await opened()
+    await arrived(() => host.querySelectorAll('.cw-page iframe').length === 3)
+    expect(shows().sort()).toEqual(['a', 'b', 'c'])
+    expect(inView()).toBe(frameOf('a'))
+    for (const id of ['b', 'c']) {
+      const page = frameOf(id)!.closest('.cw-page') as HTMLElement
+      expect(page.dataset.in).toBeUndefined()
+      expect(page.getAttribute('aria-hidden')).toBe('true')
+      expect(page.hasAttribute('inert')).toBe(true)
+    }
+    // Going to another shows the frame that is there, and asks for no showing again
+    await press('ArrowRight')
+    expect(inView()).toBe(frameOf('b'))
+    expect(shows().length).toBe(3)
+  })
+
+  test('a small page that is not in view answers nothing, and the one in view does', async () => {
+    await drawn()
+    await opened()
+    const hidden = await tall('b', 100)
+    const got = heard(hidden)
+    await send(hidden, answer(1))
+    expect(asked.filter((a) => a.fn === 'attention:answer')).toEqual([])
+    expect(got[0]).toMatchObject({ type: 'it:result', ok: false })
+    expect(name()).toBe('Page a')
+    const seen = await tall('a', 100)
+    await send(seen, answer(2))
+    expect(asked.filter((a) => a.fn === 'attention:answer').map((a) => a.args.call)).toEqual(['a'])
+  })
+
+  test('with one call it has no place in a queue to say, and no arrows', async () => {
+    calls = [call('a', NOW)]
+    await drawn()
+    await opened()
+    expect(place()).toBeNull()
+    expect(arrows()).toEqual([])
+    expect(later()).not.toBeNull()
+  })
+
+  test('the page’s name opens the page, and a workspace’s call opens the workspace', async () => {
+    calls = [call('a', NOW - 10), call('w', NOW, { workspace: 'wkey0000', name: 'A workspace' })]
+    await drawn()
+    await opened()
+    await act(async () => win()!.querySelector<HTMLButtonElement>('.cw-name')!.click())
+    expect(went).toEqual(['/p/a'])
+    await press('ArrowRight')
+    expect(name()).toBe('A workspace')
+    await act(async () => win()!.querySelector<HTMLButtonElement>('.cw-name')!.click())
+    expect(went).toEqual(['/p/a', '/w/wkey0000'])
+  })
+})
+
+describe('the height of the window', () => {
+  test('is that of its tallest call, whichever is in view, as each small page says how tall it is', async () => {
+    await drawn()
+    await opened()
+    expect(body().style.height).toBe(`${CALL_FRAME.minHeight}px`)
+    await tall('a', 180)
+    expect(body().style.height).toBe('180px')
+    // One that is not in view is measured too
+    await tall('c', 313)
+    expect(body().style.height).toBe('313px')
+    await tall('b', 240)
+    expect(body().style.height).toBe('313px')
+    // The frame in view is given the whole room, on its agent’s own ground
+    expect((inView()!.closest('.call-frame') as HTMLElement).style.height).toBe('313px')
+    await press('ArrowRight')
+    await press('ArrowRight')
+    expect(name()).toBe('Page c')
+    expect(body().style.height).toBe('313px')
+  })
+
+  test('never shrinks while the window is open, though the tallest call has gone', async () => {
+    await drawn()
+    await opened()
+    await tall('a', 180)
+    await tall('c', 313)
+    await nowOpen(THREE().filter((c) => c.id !== 'c'))
+    expect(place()).toBe('1 of 2')
+    expect(body().style.height).toBe('313px')
+  })
+
+  test('is held to 62% of the view, and the small page then scrolls in its frame', async () => {
+    Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true })
+    await drawn()
+    await opened()
+    await tall('a', 500)
+    expect(body().style.height).toBe('372px')
+    expect(inView()!.getAttribute('scrolling')).toBe('auto')
+    // A taller view gives it more, up to how tall it is
+    Object.defineProperty(window, 'innerHeight', { value: 1000, configurable: true })
+    await act(async () => void window.dispatchEvent(new Event('resize')))
+    expect(body().style.height).toBe('500px')
+    expect(inView()!.getAttribute('scrolling')).toBe('no')
+  })
+
+  test('is measured afresh the next time the window is opened', async () => {
+    await drawn()
+    await opened()
+    await tall('a', 300)
+    await press('Escape')
+    await opened()
+    expect(body().style.height).toBe(`${CALL_FRAME.minHeight}px`)
+  })
+})
+
+describe('the arrows', () => {
+  test('go from one call to the next and stop at the ends, dim where they lead nowhere', async () => {
+    await drawn()
+    await opened()
+    const [before, next] = arrows()
+    expect(before!.getAttribute('aria-label')).toBe('The one before')
+    expect(next!.getAttribute('aria-label')).toBe('The next')
+    expect(before!.getAttribute('aria-disabled')).toBe('true')
+    expect(next!.getAttribute('aria-disabled')).toBe('false')
+    await act(async () => before!.click())
+    expect(place()).toBe('1 of 3')
+    await act(async () => next!.click())
+    expect([name(), place()]).toEqual(['Page b', '2 of 3'])
+    expect(arrows().map((b) => b.getAttribute('aria-disabled'))).toEqual(['false', 'false'])
+    await act(async () => arrows()[1]!.click())
+    expect([name(), place()]).toEqual(['Page c', '3 of 3'])
+    expect(arrows().map((b) => b.getAttribute('aria-disabled'))).toEqual(['false', 'true'])
+    await act(async () => arrows()[1]!.click())
+    expect(place()).toBe('3 of 3')
+  })
+
+  test('the arrow keys do the same while the keys are in the window, and are left alone on a card of the grid', async () => {
+    await drawn()
+    await opened()
+    await press('ArrowLeft')
+    expect(place()).toBe('1 of 3')
+    expect((await press('ArrowRight')).defaultPrevented).toBe(true)
+    await press('ArrowRight')
+    await press('ArrowRight')
+    expect(place()).toBe('3 of 3')
+    await press('ArrowLeft')
+    expect(place()).toBe('2 of 3')
+    // The keys are on something else under the bar: the arrows are its own
+    const card = document.body.appendChild(document.createElement('a'))
+    card.href = '/p/x'
+    card.focus()
+    expect((await press('ArrowRight')).defaultPrevented).toBe(false)
+    expect(place()).toBe('2 of 3')
+    card.remove()
+  })
+
+  test('an arrow or Escape that the small page left alone is taken only while the keyboard is in its frame', async () => {
+    await drawn()
+    await opened()
+    const port = await tall('a', 200)
+    // The keyboard is in the window’s head, so no key was pressed in the small page
+    await send(port, { type: 'it:key', key: 'ArrowRight' })
+    expect(place()).toBe('1 of 3')
+    await act(async () => inView()!.focus())
+    await send(port, { type: 'it:key', key: 'Enter' })
+    expect(place()).toBe('1 of 3')
+    await send(port, { type: 'it:key', key: 'ArrowRight' })
+    expect(place()).toBe('2 of 3')
+    const second = await tall('b', 200)
+    await act(async () => inView()!.focus())
+    await send(second, { type: 'it:key', key: 'Escape' })
+    expect(win()).toBeNull()
+    expect(document.activeElement).toBe(count())
+  })
+})
+
+describe('answering', () => {
+  test('says Sent for most of a second, with the small page dimmed and Later and the arrows hidden, and then brings the next call', async () => {
+    await drawn()
+    await opened()
+    const port = await tall('a', 200)
+    await send(port, answer())
+    expect(win()!.dataset.sent).toBe('true')
+    expect(win()!.querySelector('.cw-sent')!.textContent).toBe('Sent')
+    expect(name()).toBe('Page a')
+    expect(later()).toBeNull()
+    expect(arrows()).toEqual([])
+    // The call is open no more, and stays in view until Sent has been said
+    await nowOpen(THREE().filter((c) => c.id !== 'a'))
+    expect(name()).toBe('Page a')
+    expect(win()!.dataset.sent).toBe('true')
+    await after(500)
+    expect(name()).toBe('Page a')
+    await after(400)
+    expect(win()!.dataset.sent).toBeUndefined()
+    expect([name(), place()]).toEqual(['Page b', '1 of 2'])
+    expect(later()).not.toBeNull()
+    expect(frameOf('a')).toBeNull()
+  })
+
+  test('the call after an answer is the first of the queue, wherever in it the answered one was', async () => {
+    await drawn()
+    await opened()
+    await press('ArrowRight')
+    await press('ArrowRight')
+    const port = await tall('c', 200)
+    await send(port, answer())
+    await nowOpen(THREE().filter((c) => c.id !== 'c'))
+    await after(900)
+    expect([name(), place()]).toEqual(['Page a', '1 of 2'])
+  })
+
+  test('the keys stay in the window as the next call takes the place of the one answered', async () => {
+    await drawn()
+    await opened()
+    expect(document.activeElement).toBe(win())
+    const port = await tall('a', 200)
+    // The person answers in the small page, where the keys then are
+    act(() => frameOf('a')!.focus())
+    expect(document.activeElement).toBe(frameOf('a'))
+    await send(port, answer())
+    await nowOpen(THREE().filter((c) => c.id !== 'a'))
+    await after(900)
+    expect(name()).toBe('Page b')
+    expect(document.activeElement).toBe(win())
+  })
+
+  test('with none left the window closes into the pill, which counts nothing', async () => {
+    calls = [call('a', NOW)]
+    await drawn()
+    await opened()
+    const port = await tall('a', 200)
+    await send(port, answer())
+    await nowOpen([])
+    expect(win()).not.toBeNull()
+    await after(900)
+    expect(win()).toBeNull()
+    expect(pill().dataset.shape).toBe('rest')
+    expect(count()).toBeNull()
+  })
+
+  test('once every other call was put off, the window closes after an answer and they stay counted', async () => {
+    calls = [call('a', NOW - 10), call('b', NOW)]
+    await drawn()
+    await opened()
+    await act(async () => later()!.click())
+    expect(name()).toBe('Page b')
+    const port = await tall('b', 200)
+    await send(port, answer())
+    await nowOpen([call('a', NOW - 10)])
+    await after(900)
+    expect(win()).toBeNull()
+    expect(count()!.textContent).toBe('1 needs you')
+  })
+})
+
+describe('a call that takes another’s place', () => {
+  test('takes no press for the first moments, and the window does not either as it opens', async () => {
+    const { CALL_STILL_MS } = await import('./call')
+    await drawn()
+    await opened()
+    expect(win()!.dataset.fresh).toBe('true')
+    await after(CALL_STILL_MS + 60)
+    expect(win()!.dataset.fresh).toBeUndefined()
+    await press('ArrowRight')
+    expect(win()!.dataset.fresh).toBe('true')
+    await after(CALL_STILL_MS - 250)
+    expect(win()!.dataset.fresh).toBe('true')
+    await after(320)
+    expect(win()!.dataset.fresh).toBeUndefined()
+  })
+
+  test('the one that comes after an answer takes none either', async () => {
+    const { CALL_STILL_MS } = await import('./call')
+    await drawn()
+    await opened()
+    await after(CALL_STILL_MS + 60)
+    const port = await tall('a', 200)
+    await send(port, answer())
+    await nowOpen(THREE().filter((c) => c.id !== 'a'))
+    await arrived(() => name() === 'Page b')
+    expect(win()!.dataset.fresh).toBe('true')
+    await after(CALL_STILL_MS + 60)
+    expect(win()!.dataset.fresh).toBeUndefined()
+  })
+})
+
+describe('a call that ends from elsewhere', () => {
+  test('gives way to the next while it is in view, at the same height and with nothing said of an answer', async () => {
+    await drawn()
+    await opened()
+    await tall('a', 180)
+    await tall('b', 260)
+    // Its agent took it back, or another browser answered it
+    await nowOpen(THREE().filter((c) => c.id !== 'a'))
+    expect([name(), place()]).toEqual(['Page b', '1 of 2'])
+    expect(win()!.querySelector('.cw-sent')).toBeNull()
+    expect(body().style.height).toBe('260px')
+    expect(win()!.dataset.fresh).toBe('true')
+    expect(frameOf('a')).toBeNull()
+  })
+
+  test('one that is not in view goes from the queue, and the one in view stays', async () => {
+    await drawn()
+    await opened()
+    await nowOpen(THREE().filter((c) => c.id !== 'c'))
+    expect([name(), place()]).toEqual(['Page a', '1 of 2'])
+  })
+
+  test('the last one ending closes the window', async () => {
+    calls = [call('a', NOW)]
+    await drawn()
+    await opened()
+    await nowOpen([])
+    expect(win()).toBeNull()
+    expect(count()).toBeNull()
+  })
+
+  test('a call that comes while the window is open joins the queue, and the one in view stays', async () => {
+    await drawn()
+    await opened()
+    await nowOpen([...THREE(), call('d', NOW)])
+    expect([name(), place()]).toEqual(['Page a', '1 of 4'])
+    await arrived(() => frameOf('d') !== null)
+  })
+})
+
+describe('Later', () => {
+  test('puts the call at the back and shows the next, in this browser alone', async () => {
+    await drawn()
+    await opened()
+    const before = asked.length
+    await act(async () => later()!.click())
+    expect([name(), place()]).toEqual(['Page b', '1 of 3'])
+    expect(JSON.parse(localStorage.getItem('it.calls.later')!)).toEqual(['a'])
+    // Nothing was asked of the backend for it
+    expect(asked.slice(before).filter((a) => !['attention:show', 'mounts:ticket'].includes(a.fn))).toEqual([])
+    await press('ArrowRight')
+    await press('ArrowRight')
+    expect([name(), place()]).toEqual(['Page a', '3 of 3'])
+  })
+
+  test('with none left that was not put off, the window closes, and every call is still counted', async () => {
+    calls = [call('a', NOW - 10), call('b', NOW)]
+    await drawn()
+    await opened()
+    await act(async () => later()!.click())
+    expect(name()).toBe('Page b')
+    await act(async () => later()!.click())
+    expect(win()).toBeNull()
+    expect(count()!.textContent).toBe('2 need you')
+    // Opened again, the one put off first is first
+    await opened()
+    expect([name(), place()]).toEqual(['Page a', '1 of 2'])
+  })
+
+  test('what was put off before is last when the pill is next drawn', async () => {
+    localStorage.setItem('it.calls.later', JSON.stringify(['a']))
+    await drawn()
+    await opened()
+    expect([name(), place()]).toEqual(['Page b', '1 of 3'])
+  })
+})
+
+describe('a call that is its sentence alone', () => {
+  const plain = () => [call('s', NOW - 10, { framed: false, sentence: 'The numbers are ready to check.' }), call('a', NOW)]
+
+  test('shows its sentence plainly, with the way to its page, and frames nothing for it', async () => {
+    calls = plain()
+    await drawn()
+    await opened()
+    expect(name()).toBe('Page s')
+    expect(win()!.querySelector('.cw-plain p')!.textContent).toBe('The numbers are ready to check.')
+    expect(win()!.querySelector('.cw-open')!.textContent).toBe('Open the page')
+    expect(host.querySelector('.cw-page[data-in]')).toBeNull()
+    await arrived(() => shows().length === 1)
+    expect(shows()).toEqual(['a'])
+  })
+
+  test('is ended by opening its page, which the window leads to and does not do itself', async () => {
+    calls = plain()
+    await drawn()
+    await opened()
+    await act(async () => win()!.querySelector<HTMLButtonElement>('.cw-open')!.click())
+    expect(went).toEqual(['/p/s'])
+    expect(asked.filter((a) => a.fn === 'attention:seen' || a.fn === 'attention:answer')).toEqual([])
+  })
+
+  test('has room to be read in, and is put off and stepped past as any call is', async () => {
+    calls = plain()
+    await drawn()
+    await opened()
+    expect(Number.parseInt(body().style.height, 10)).toBeGreaterThanOrEqual(120)
+    await press('ArrowRight')
+    expect(name()).toBe('Page a')
+    expect(win()!.querySelector('.cw-plain')).toBeNull()
+    await press('ArrowLeft')
+    await act(async () => later()!.click())
+    expect([name(), place()]).toEqual(['Page a', '1 of 2'])
+  })
+})
+
+describe('the keys, and where they are', () => {
+  test('go into the window as it opens, and back to the count when Escape closes it, with every call still counted', async () => {
+    await drawn()
+    await act(async () => count()!.focus())
+    await opened()
+    expect(document.activeElement).toBe(win())
+    const pressed = await press('Escape')
+    // The key was taken: a search that has words keeps them
+    expect(pressed.defaultPrevented).toBe(true)
+    expect(win()).toBeNull()
+    expect(pill().dataset.shape).toBe('rest')
+    expect(count()!.textContent).toBe('3 need you')
+    expect(document.activeElement).toBe(count())
+  })
+
+  test('Escape closes it from wherever under the bar the keys are, but not from a field, which keeps the key', async () => {
+    await drawn()
+    await opened()
+    const field = document.body.appendChild(document.createElement('input'))
+    field.focus()
+    expect((await press('Escape')).defaultPrevented).toBe(false)
+    expect(win()).not.toBeNull()
+    field.remove()
+    await act(async () => (document.activeElement as HTMLElement | null)?.blur())
+    await press('Escape', document.body)
+    expect(win()).toBeNull()
+  })
+
+  test('a menu that is open closes first', async () => {
+    await drawn()
+    await opened()
+    const menu = document.body.appendChild(document.createElement('div'))
+    menu.setAttribute('role', 'menu')
+    await press('Escape')
+    expect(win()).not.toBeNull()
+    menu.remove()
+    await press('Escape')
+    expect(win()).toBeNull()
+  })
+
+  test('stay on the arrow that was pressed, also where it now leads nowhere', async () => {
+    calls = [call('a', NOW - 10), call('b', NOW)]
+    await drawn()
+    await opened()
+    const next = arrows()[1]!
+    next.focus()
+    await act(async () => next.click())
+    expect(place()).toBe('2 of 2')
+    expect(document.activeElement).toBe(arrows()[1])
+    expect(arrows()[1]!.disabled).toBe(false)
+  })
+
+  test('a screen reader hears how many need the person and which call is in view, and that an answer was sent', async () => {
+    await drawn()
+    await opened()
+    const status = () => win()!.querySelector('[role="status"]')!.textContent
+    expect(win()!.getAttribute('aria-label')).toBe('Needs you')
+    expect(status()).toBe('3 need you. 1 of 3: Page a. The sentence of a.')
+    await press('ArrowRight')
+    expect(status()).toBe('3 need you. 2 of 3: Page b. The sentence of b.')
+    const port = await tall('b', 200)
+    await send(port, answer())
+    expect(status()).toBe('Sent')
+  })
+})
+
+describe('how the window moves', () => {
+  afterEach(() => {
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+    delete proto.animate
+    delete proto.getAnimations
+    vi.restoreAllMocks()
+  })
+  test('the pill grows into the window, grows again as its tallest call is known, and shrinks back into itself', async () => {
+    const grown: string[] = []
+    const proto = HTMLElement.prototype as unknown as Record<string, unknown>
+    proto.animate = function (this: Element, frames: Keyframe[]) {
+      if (this.classList.contains('pl') && frames[0]?.height) grown.push(`${frames[0].width} ${frames[0].height} to ${frames[1]!.width} ${frames[1]!.height}`)
+      return { id: '', cancel() {} }
+    }
+    proto.getAnimations = () => []
+    // The pill is as tall as what it holds: at rest its row, and as the window its head and its body
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (!this.classList.contains('pl')) return new DOMRect(0, 0, 0, 0)
+      const body = this.querySelector<HTMLElement>('.cw-body')
+      return this.dataset.shape === 'window' ? new DOMRect(0, 0, 760, 46 + Number.parseFloat(body?.style.height ?? '0')) : new DOMRect(0, 0, 700, 58)
+    })
+    await drawn()
+    await opened()
+    await tall('a', 300)
+    await press('Escape')
+    expect(grown).toEqual([
+      `700px 58px to 760px ${46 + CALL_FRAME.minHeight}px`,
+      `760px ${46 + CALL_FRAME.minHeight}px to 760px 346px`,
+      '760px 346px to 700px 58px',
+    ])
+  })
+})
+
+describe('the composer and the window', () => {
+  test('are never both open: opening the composer closes the window, and the window opens over a draft that is kept', async () => {
+    const { openPill } = await import('./pill')
+    await drawn()
+    await opened()
+    await act(async () => openPill({ typed: 'h' }))
+    expect(win()).toBeNull()
+    expect(pill().dataset.shape).toBe('composer')
+    expect(document.querySelector('.pl-veil')).not.toBeNull()
+    const words = host.querySelector<HTMLTextAreaElement>('.cp-words')!
+    expect(words.value).toBe('h')
+    // Escape closes the composer and keeps the draft, and the count is there again beside it
+    await press('Escape', words)
+    expect(pill().dataset.shape).toBe('rest')
+    expect(host.querySelector('.pl-words')!.getAttribute('aria-label')).toBe('Draft: h')
+    await opened()
+    expect(host.querySelector('.cp')).toBeNull()
+    expect(document.querySelector('.pl-veil')).toBeNull()
+    await press('Escape')
+    expect(host.querySelector('.pl-words')!.getAttribute('aria-label')).toBe('Draft: h')
+    expect(count()!.textContent).toBe('3 need you')
+  })
+})
+
+describe('the bar of an opened page', () => {
+  async function bar(mine: (c: OpenCall) => boolean) {
+    const { OthersNeed } = await import('./calls')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(OthersNeed, { mine })))
+    return host.querySelector<HTMLButtonElement>('.need-others')
+  }
+
+  test('says how many pages need the person on a page that has no call, and leads to the one that has waited longest', async () => {
+    const said = await bar((c) => c.page?.slug === 'here')
+    expect(said!.getAttribute('aria-label')).toBe('3 need you')
+    expect(said!.textContent).toBe('3need you')
+    await act(async () => said!.click())
+    expect(went).toEqual(['/p/a'])
+  })
+
+  test('says how many more do on a page that has a call itself, and does not count its own', async () => {
+    calls = [call('here', NOW - 5000), call('w', NOW, { workspace: 'wkey0000' })]
+    const said = await bar((c) => c.page?.slug === 'here')
+    expect(said!.getAttribute('aria-label')).toBe('1 more needs you')
+    // The number by itself is what a phone shows beside the dot
+    expect(said!.querySelector('b')!.textContent).toBe('1')
+    await act(async () => said!.click())
+    expect(went).toEqual(['/w/wkey0000'])
+  })
+
+  test('in a workspace’s view, counts the call of a page its conversation made and it does not show, which names no workspace, and leads to that page itself', async () => {
+    calls = [call('face', NOW, { workspace: 'wkey0000' }), call('older', NOW - 5000)]
+    const said = await bar((c) => c.workspace === 'wkey0000')
+    expect(said!.getAttribute('aria-label')).toBe('1 more needs you')
+    await act(async () => said!.click())
+    expect(went).toEqual(['/p/older'])
+  })
+
+  test('says nothing where no other page needs the person, and nothing on a screen, which is told of no calls', async () => {
+    calls = [call('here', NOW)]
+    expect(await bar((c) => c.page?.slug === 'here')).toBeNull()
+    act(() => root.unmount())
+    host.remove()
+    calls = THREE()
+    role = 'screen'
+    queried.length = 0
+    expect(await bar(() => false)).toBeNull()
+    expect(queried.filter((q) => q.name === 'attention:open').every((q) => q.args === 'skip')).toBe(true)
+  })
+})

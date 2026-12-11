@@ -470,18 +470,26 @@ describe('what a program a run starts is given', () => {
       // Nothing is added from a place that was never named
       expect(asked('codex', 'plugin', 'add', 'it-bridge@it')).toBe('failed (1)')
       asked('codex', 'plugin', 'marketplace', 'add', from)
-      expect(asked('codex', 'plugin', 'list', '--marketplace', 'it')).toBe(`it-bridge@it  not installed  0.1.0  ${from}`)
+      // Codex names the plugin's own folder inside the marketplace it took it from
+      const plugin = path.join(from, 'plugins', 'it-bridge')
+      expect(asked('codex', 'plugin', 'list', '--marketplace', 'it')).toBe(`it-bridge@it  not installed  0.1.0  ${plugin}`)
       asked('codex', 'plugin', 'add', 'it-bridge@it')
-      expect(asked('codex', 'plugin', 'list', '--marketplace', 'it')).toBe(`it-bridge@it  installed, enabled  0.1.0  ${from}`)
+      expect(asked('codex', 'plugin', 'list', '--marketplace', 'it')).toBe(`it-bridge@it  installed, enabled  0.1.0  ${plugin}`)
+      // And asked for JSON, as It asks before it changes anything, it answers in Codex's shapes
+      expect(JSON.parse(asked('codex', 'plugin', 'marketplace', 'list', '--json'))).toEqual({ marketplaces: [{ name: 'it', root: from }] })
+      expect(JSON.parse(asked('codex', 'plugin', 'list', '--marketplace', 'it', '--json'))).toEqual({
+        installed: [{ pluginId: 'it-bridge@it', enabled: true, source: { source: 'local', path: plugin } }],
+        available: [],
+      })
       expect(asked('codex', 'queue', '--thread=a-conversation', '--message=two words')).toBe('')
       asked('codex', 'plugin', 'remove', 'it-bridge@it')
-      expect(asked('codex', 'plugin', 'list', '--marketplace', 'it')).toBe(`it-bridge@it  not installed  0.1.0  ${from}`)
+      expect(asked('codex', 'plugin', 'list', '--marketplace', 'it')).toBe(`it-bridge@it  not installed  0.1.0  ${plugin}`)
       asked('codex', 'plugin', 'marketplace', 'remove', 'it')
       expect(asked('codex', 'plugin', 'list', '--marketplace', 'it')).toBe('No plugins.')
       // What it was given is kept in the made-up folder for Codex's settings, and nowhere else
       expect(JSON.parse(readFileSync(path.join(apps, 'codex', 'stand-in.json'), 'utf8'))).toEqual({ from: null, added: false })
       const calls = appCalls()
-      expect(calls).toHaveLength(14)
+      expect(calls).toHaveLength(16)
       expect(calls.slice(0, 2)).toEqual([
         { app: 'claude', args: ['--version'] },
         { app: 'claude', args: ['plugin', 'list', '--json'] },

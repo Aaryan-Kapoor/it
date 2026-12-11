@@ -1,0 +1,305 @@
+// What the composer offers, worked out from what the backend gave and apart from how anything is
+// drawn: how each app's modes are named, which agent apps can be started and where, the models of
+// each and the ones the person keeps as favourites, the machines and what is true of each, the
+// screens a start can be shown on, and what this browser remembers beside the choices themselves.
+// It leans on what `start-data.ts` already works out: which app can be started
+// on which machine, and why not.
+import { startModes } from '@it/protocol'
+import { appName } from './appmark'
+import { type AppChoice, appChoices, effortsFor, type MachineRow, machineOnline, modelShort, modelsOffered, type ScreenRow, shortPath } from './start-data'
+
+// ---------- how it asks ----------
+
+/** One way an agent may be started to ask, by the name the composer gives it. */
+export interface Asking {
+  id: string
+  name: string
+  /** Whether it runs anything without asking, which is said in red. */
+  never: boolean
+}
+
+/**
+ * The three names the composer has for a mode, for each app's mode that is that thing: one that
+ * asks before it edits or runs anything, one that edits on its own and asks before it runs a
+ * command, and one that never asks. A mode that is none of the three keeps the app's own name.
+ */
+const ASKS: Record<string, Record<string, string>> = {
+  'claude-code': { default: 'Asks first', acceptEdits: 'Asks to run', bypassPermissions: 'Never asks' },
+  codex: { 'read-only': 'Asks first', ask: 'Asks to run', 'full-access': 'Never asks' },
+}
+
+/** The mode of each app that T3 Code has nothing as narrow as, so that a thread is never launched in it. */
+const NOT_IN_T3: Record<string, readonly string[]> = { codex: ['read-only'] }
+
+/**
+ * The modes a start of this app may be made in, from the one that asks most to the one that never
+ * asks. They are the app's own modes (`startModes`), and none is a mode that only plans.
+ */
+export function askings(harness: string, via: string | null = null): Asking[] {
+  const out = [...startModes(harness)]
+    .reverse()
+    .filter((c) => !(via === 't3' && NOT_IN_T3[harness]?.includes(c.id)))
+    .map((c) => ({ id: c.id, name: ASKS[harness]?.[c.id] ?? c.label, never: ASKS[harness]?.[c.id] === 'Never asks' }))
+  // The one that asks first leads, before a mode of the app's own that allows as little
+  const first = out.findIndex((a) => a.name === 'Asks first')
+  if (first > 0) out.unshift(...out.splice(first, 1))
+  return out
+}
+
+/** A mode by the composer's name for it, or nothing where the app has no such mode. */
+export const askingOf = (harness: string, id: string | null, via: string | null = null): Asking | null => askings(harness, via).find((a) => a.id === id) ?? null
+
+// ---------- which app, where ----------
+
+/** The ways one app can be started on one machine now: by its own command, and as a T3 Code thread. */
+export function routesOn(m: MachineRow | null, harness: string): { own: AppChoice | null; t3: AppChoice | null } {
+  const all = m ? appChoices(m).filter((a) => a.harness === harness) : []
+  return { own: all.find((a) => a.via === null && a.startable) ?? null, t3: all.find((a) => a.via === 't3' && a.startable) ?? null }
+}
+
+/** Whether an app can be started on a machine at all. */
+export const startableOn = (m: MachineRow | null, harness: string): boolean => {
+  const r = routesOn(m, harness)
+  return Boolean(r.own || r.t3)
+}
+
+/**
+ * The way an app is started on a machine: as a T3 Code thread where that was wanted and the
+ * machine can, by the app's own command where it can, and else as a thread where only that is there.
+ */
+export function routeFor(m: MachineRow | null, harness: string, wantT3: boolean): AppChoice | null {
+  const r = routesOn(m, harness)
+  return (wantT3 ? r.t3 : null) ?? r.own ?? r.t3
+}
+
+/** The few words a choice that cannot be started says at its row's edge. */
+export function appState(a: AppChoice): string {
+  if (a.word === 'Version too old') return 'too old'
+  if (a.word === 'Needs your approval') return 'needs approval'
+  if (a.word === 'Found, not connected') return 'not connected'
+  if (a.word === 'Connecting…') return 'connecting'
+  if (a.word === 'Update It there') return 'update It'
+  if (a.word === 'Not started from It') return 'not from It'
+  return a.word.charAt(0).toLowerCase() + a.word.slice(1)
+}
+
+/** One agent app in the model menu's side list. */
+export interface AppRow {
+  harness: string
+  name: string
+  /** Whether it can be started on the machine that is chosen. */
+  here: boolean
+  /** The machine it would be started on, where that is not the chosen one. */
+  elsewhere: MachineRow | null
+  /** Why it cannot be started, where it cannot: a state for its row's edge. */
+  state: string | null
+}
+
+/**
+ * The agent apps of the side list: those of the chosen machine first, as it lists them, each that
+ * cannot be started there with its state, and then those that only another machine, which is on,
+ * can start. An app that the chosen machine cannot start and another can is that other machine's.
+ */
+export function appRows(machines: readonly MachineRow[], machine: MachineRow | null, now: number): AppRow[] {
+  const others = machines.filter((m) => m.id !== machine?.id && machineOnline(m, now))
+  const elsewhere = (harness: string) => others.find((m) => startableOn(m, harness)) ?? null
+  const rows: AppRow[] = []
+  const seen = new Set<string>()
+  for (const a of machine ? appChoices(machine) : []) {
+    if (seen.has(a.harness)) continue
+    seen.add(a.harness)
+    const here = startableOn(machine, a.harness)
+    const other = here ? null : elsewhere(a.harness)
+    rows.push({ harness: a.harness, name: appName(a.harness), here, elsewhere: other, state: here || other ? null : appState(a) })
+  }
+  for (const m of others)
+    for (const a of appChoices(m)) {
+      if (seen.has(a.harness) || !a.startable) continue
+      seen.add(a.harness)
+      rows.push({ harness: a.harness, name: appName(a.harness), here: false, elsewhere: m, state: null })
+    }
+  return rows
+}
+
+// ---------- the models ----------
+
+/** One model in the menu: the app's own default, which has no id, or one the machine offers. */
+export interface ModelRow {
+  harness: string
+  /** The model as the app's own command takes it, or nothing for the app's default. */
+  id: string
+  name: string
+}
+
+/** The name of an app's own default, which is whatever the app is set to use on its machine. */
+export const defaultName = (harness: string): string => `${appName(harness)}’s default`
+
+/**
+ * The models of one app, as the machine it would be started on offers them for the way it would
+ * be started there: its default first, and then each model by its short name.
+ */
+export function modelRows(row: AppRow, machine: MachineRow | null, wantT3: boolean): ModelRow[] {
+  const m = row.here ? machine : row.elsewhere
+  const route = routeFor(m, row.harness, wantT3)
+  const offered = route ? modelsOffered(m, row.harness, route.via) : null
+  return [
+    { harness: row.harness, id: '', name: defaultName(row.harness) },
+    ...(offered?.models ?? []).map((x) => ({ harness: row.harness, id: x.id, name: modelShort(x.label) })),
+  ]
+}
+
+/** The models that match what is typed, across every app that can be started, by the model's name or its app's. */
+export function modelsFound(rows: readonly AppRow[], machine: MachineRow | null, wantT3: boolean, typed: string): ModelRow[] {
+  const q = typed.trim().toLowerCase()
+  return rows
+    .filter((r) => r.here || r.elsewhere)
+    .flatMap((r) => modelRows(r, machine, wantT3).filter((x) => x.name.toLowerCase().includes(q) || r.name.toLowerCase().includes(q)))
+}
+
+/** The efforts a model offers, where it offers any. */
+export function effortsOf(m: MachineRow | null, app: AppChoice | null, model: string | null): string[] {
+  if (!app) return []
+  const offered = modelsOffered(m, app.harness, app.via)
+  return effortsFor(offered, offered?.models.find((x) => x.id === model) ?? null)
+}
+
+// ---------- the favourites ----------
+
+/** Where this browser keeps the models the person starred, each as its app and the model. */
+export const FAVOURITES_KEPT = 'it.start.favourites'
+const favKey = (harness: string, id: string): string => `${harness}:${id}`
+
+/** The models starred in this browser, in the order they were starred. */
+export function favourites(store: Pick<Storage, 'getItem'> | null = safeStore()): string[] {
+  try {
+    const kept = JSON.parse(store?.getItem(FAVOURITES_KEPT) ?? '[]') as unknown
+    return Array.isArray(kept) ? kept.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+export const isFavourite = (all: readonly string[], x: { harness: string; id: string }): boolean => all.includes(favKey(x.harness, x.id))
+/** Stars a model, or takes its star away, and answers the favourites as they are then. */
+export function toggleFavourite(x: { harness: string; id: string }, store: Pick<Storage, 'getItem' | 'setItem'> | null = safeStore()): string[] {
+  const all = favourites(store)
+  const key = favKey(x.harness, x.id)
+  const next = all.includes(key) ? all.filter((k) => k !== key) : [...all, key]
+  try {
+    store?.setItem(FAVOURITES_KEPT, JSON.stringify(next))
+  } catch {
+    // A browser that keeps nothing has no favourites after a reload
+  }
+  return next
+}
+/** The starred models that can be started now, in the order they were starred. */
+export function favouriteRows(all: readonly string[], rows: readonly AppRow[], machine: MachineRow | null, wantT3: boolean): ModelRow[] {
+  const offered = rows.filter((r) => r.here || r.elsewhere).flatMap((r) => modelRows(r, machine, wantT3))
+  return all.flatMap((key) => offered.filter((x) => favKey(x.harness, x.id) === key))
+}
+
+// ---------- the machines ----------
+
+/** One machine in its menu. */
+export interface MachineChoice {
+  id: string
+  name: string
+  /** Whether a start can be made on it. */
+  usable: boolean
+  /** What is true of it that the person should know before choosing it: a state for its row's edge. */
+  state: string | null
+}
+
+/** A machine's state where no start can be made on it now. */
+export function machineState(m: MachineRow, now: number): string | null {
+  if (machineOnline(m, now)) return null
+  return m.off ? 'off' : m.paused ? 'paused' : 'offline'
+}
+
+/**
+ * The machines, each with what is true of it: one that is not there to take a start, one with no
+ * agent app to start, and one that lacks the chosen app, which can be chosen all the same and
+ * starts another app.
+ */
+export function machineChoices(machines: readonly MachineRow[], harness: string | null, now: number): MachineChoice[] {
+  return machines.map((m) => {
+    const down = machineState(m, now)
+    const any = appChoices(m).some((a) => a.startable)
+    return {
+      id: m.id,
+      name: m.name,
+      usable: !down && any,
+      state: down ?? (!any ? 'no agent app' : harness && !startableOn(m, harness) ? `no ${appName(harness)}` : null),
+    }
+  })
+}
+
+// ---------- the folders ----------
+
+/** A folder as the thin row says it on a phone: its last part after a mark that more came before it. */
+export function folderShort(path: string): string {
+  const { name, rest } = shortPath(path)
+  return rest ? `…/${name}` : name
+}
+
+// ---------- the screens ----------
+
+/** One screen a start can be shown on. `id` is nothing for the screen the composer is on. */
+export interface ScreenChoice {
+  id: string | null
+  name: string
+  usable: boolean
+  state: string | null
+}
+
+/** The screen the composer is on, and the person's other screens by name, each that cannot be shown on with why. */
+export function screenChoices(screens: readonly ScreenRow[]): ScreenChoice[] {
+  return [
+    { id: null, name: 'this screen', usable: true, state: null },
+    ...screens
+      .filter((s) => !s.here)
+      .map((s) => {
+        const state = s.lockedTo ? 'locked' : s.paired ? null : 'not paired'
+        return { id: s.id, name: s.name, usable: state === null, state }
+      }),
+  ]
+}
+
+// ---------- what this browser remembers beside the choices ----------
+
+/** Where this browser keeps whether the person stays on Pages when something starts: absent or `on` is staying. */
+export const STAY_KEPT = 'it.start.stay'
+export const stayKept = (store: Pick<Storage, 'getItem'> | null = safeStore()): boolean => {
+  try {
+    return store?.getItem(STAY_KEPT) !== 'off'
+  } catch {
+    return true
+  }
+}
+export function keepStay(stay: boolean, store: Pick<Storage, 'setItem'> | null = safeStore()): void {
+  try {
+    store?.setItem(STAY_KEPT, stay ? 'on' : 'off')
+  } catch {
+    // A browser that keeps nothing stays on Pages
+  }
+}
+
+/** The pages started in this tab on which the person stayed on Pages, each by its workspace's id. */
+const stayed = new Set<string>()
+/** Notes that the person started this page and stayed on Pages. */
+export const noteStayed = (key: string): void => void stayed.add(key)
+/**
+ * Whether the person stayed on Pages when they started this page here. Its agent bringing its page
+ * up is then no reason to take them from where they are: its card shows the page.
+ */
+export const stayedOn = (key: string): boolean => stayed.has(key)
+
+function safeStore(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage
+  } catch {
+    return null
+  }
+}
+
+/** How many characters of pasted text become a file of their own. */
+export const PASTE_AS_FILE = 1500

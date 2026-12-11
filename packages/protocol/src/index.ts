@@ -85,6 +85,50 @@ export const TAKES = {
   /** Machine reports of open conversations missing the add-on. */
   notLoadedReports: 'machines.notLoaded',
   /**
+   * Workspaces: an agent started from the site (`workspaces.start`), the `it` command binding its
+   * conversation and speaking for it, the starts and what is typed to a workspace offered in the
+   * inbox (`workspaces` on `delivery.inboxPage`), and a machine saying what it can start (`starts`
+   * on `machines.report`). The site offers a start, and a command binds, only where it is named.
+   */
+  workspaces: 'workspaces.start',
+  /**
+   * What came with workspaces after their start: pinning a workspace (`workspaces.pin`), its
+   * agent's last few lines of what it is doing, the times of its start's steps, and where each
+   * of the person's messages has got to. The site pins only where it is named.
+   */
+  pins: 'workspaces.pin',
+  /**
+   * An agent calling for the person, for a page or for its workspace (`attention.call`,
+   * `attention.finish`, `attention.off`), and the site showing a call and sending its answer
+   * (`attention.open`, `attention.show`, `attention.answer`, `attention.seen`). The CLI offers
+   * `it attention`, and the site shows a call, only where it is named.
+   */
+  attention: 'attention.call',
+  /**
+   * What each display shows now, how large its window is, and whether it is awake, for the
+   * site's list of screens (`displays.screens`), and a display's tabs saying how large their window is
+   * (`viewport` on `displays.report`). The site sends the size, and asks for the screens, only
+   * where it is named.
+   */
+  screens: 'displays.screens',
+  /** The owner's browser bringing a page up on a display of theirs (`displays.showOn`), as an agent does with `it open`. */
+  showOn: 'displays.showOn',
+  /** The person's archived workspaces, read a page at a time with how many there are (`workspaces.archived`). The site shows Archived only where it is named. */
+  archived: 'workspaces.archived',
+  /** The whole of what the person asked when they started a workspace, read by itself (`workspaces.prompt`), for starting it again. */
+  startPrompt: 'workspaces.prompt',
+  /**
+   * The screen a workspace is to appear on, chosen with its start (`showOn` on `workspaces.start`)
+   * or afterwards (`workspaces.showOn`), which is asked to show the workspace's page once it has one.
+   */
+  startShowOn: 'workspaces.showOn',
+  /**
+   * Files sent with a start and with what is typed to a workspace, as a page's action carries them:
+   * `files` and `attachment` on `workspaces.start`, `workspace` on `files.prepare`, and
+   * `attachment` on `workspaces.message`. The site offers to drop files there only where it is named.
+   */
+  workspaceFiles: 'workspaces.files',
+  /**
    * A showing that is open moved on to the page's newest version, so that the document in it is
    * changed where it stands and not loaded again. The site asks for it only where the backend
    * names it: on older functions a page that is published again is shown afresh, as it was.
@@ -290,6 +334,31 @@ export const LIMITS = {
   displayName: 60,
   machineName: 80,
   versionsKept: 10,
+  /** What a person types in the composer to start an agent, in characters. What a start carries is still held to `actionPayloadBytes`, so a prompt of many characters that each take several bytes is refused sooner. */
+  startPrompt: 16000,
+  /** A workspace's name, in characters. */
+  workspaceTitle: 200,
+  /** What a workspace's agent says with `it say`, in characters. */
+  workspaceSaid: 2000,
+  /** The line a workspace's agent gives of what it is doing now, with `it doing`, in characters. */
+  workspaceDoing: 200,
+  /** How many of a workspace's messages are kept, the newest. */
+  workspaceMessages: 200,
+  /** How many workspaces one person may have, archived ones among them. */
+  workspaces: 500,
+  /** A folder on a machine, as a start names it and as a machine reports it, in characters. */
+  folderPath: 1024,
+  /** How many folders a machine's report of where its conversations ran may name. */
+  machineFolders: 40,
+  /** How many models a machine may offer for one way of starting, and how many efforts. */
+  startModels: 40,
+  startEfforts: 10,
+  /** How many of the lines a workspace's agent gave of what it is doing are kept, the newest. */
+  workspaceDoings: 5,
+  /** The sentence of a call an agent makes with `it attention`, in characters, on one line. */
+  attentionSentence: 300,
+  /** The small page a call may carry, as HTML, in bytes. */
+  attentionBytes: 64 * 1024,
 } as const
 
 /**
@@ -702,6 +771,370 @@ export const WAKE_BACK_MS = 24 * 60 * 60_000
 /** How many clicks one reopening carries at most: everything waiting for the conversation goes in one message, up to this many. */
 export const WAKE_MOST = 8
 
+// ---------- workspaces: an agent started from It ----------
+
+/**
+ * A workspace's id, as the backend makes it: `w` and then lower-case letters and digits. It
+ * names a workspace in the site's address (`/w/<id>`), and is given to the agent app It starts
+ * as `IT_WORKSPACE`. It only selects: it is no credential.
+ */
+export const WORKSPACE_ID = /^w[a-z0-9]{16,32}$/
+export const isWorkspaceId = (s: unknown): s is string => typeof s === 'string' && WORKSPACE_ID.test(s)
+/**
+ * The name of the action that begins a workspace: the person's prompt, with where and how the
+ * agent app is to be started. Only the site's composer records one, by a function nothing in a
+ * page can reach, and a page that sends an action of this name is refused, as with `MESSAGE`.
+ */
+export const START = 'it:start'
+/**
+ * How a workspace is begun for each agent app that can be: by the app's own command on the
+ * machine, in the folder. A conversation that T3 Code is to hold is begun as a thread of T3 Code
+ * instead (`START_VIAS`). OpenClaw, whose conversations live in its running gateway, has no such
+ * command, and is not started from It.
+ */
+export const STARTS: Readonly<Partial<Record<Harness, 'command' | 'gateway'>>> = {
+  'claude-code': 'command',
+  codex: 'command',
+  pi: 'command',
+  opencode: 'command',
+  hermes: 'command',
+}
+/** The other ways a workspace may be begun, beside an app's own: as a thread of T3 Code, which then runs Claude Code or Codex. */
+export const START_VIAS = { t3: { how: 'thread', harnesses: ['claude-code', 'codex'] } } as const satisfies Record<
+  string,
+  { how: 'thread'; harnesses: readonly Harness[] }
+>
+export type StartVia = keyof typeof START_VIAS
+/**
+ * How a start of this app, by this way, is made: `command`, `gateway` or `thread`, or null where
+ * there is no such way. A machine names the starts it can make by their routes (`startRoute`).
+ */
+export function startHow(harness: string, via?: string | null): 'command' | 'gateway' | 'thread' | null {
+  if (via === undefined || via === null) return (STARTS as Record<string, 'command' | 'gateway'>)[harness] ?? null
+  const way = (START_VIAS as Record<string, { how: 'thread'; harnesses: readonly string[] }>)[via]
+  return way?.harnesses.includes(harness) ? way.how : null
+}
+/** What a machine calls a start it can make, in its report: the app's name, or the way and the app's name, as `t3:codex`. */
+export const startRoute = (harness: string, via?: string | null): string => (via ? `${via}:${harness}` : harness)
+/**
+ * The modes a start of this app may name: the modes a reopened conversation may be given
+ * (`WAKE_MODES`), but the conversation's own, which a new conversation does not have. Empty for
+ * an app that has no choice, which is started as it starts by itself.
+ */
+export function startModes(harness: string): readonly WakeModeChoice[] {
+  return (WAKE_MODES[harness as Harness]?.choices ?? []).filter((c) => c.id !== CONVERSATIONS_OWN)
+}
+/** The mode a start runs in where none was named: the app's default, or null for an app that has no choice. */
+export const startModeOf = (harness: string, mode?: string | null): string | null => mode ?? WAKE_MODES[harness as Harness]?.default ?? null
+
+/**
+ * A model a start may choose, as a machine offers it: `id` is what the app's own command takes,
+ * and `label` what a person reads. `efforts` are those this model takes, where they are fewer
+ * than the efforts of its way of starting, as with some of Codex's models.
+ */
+export interface StartModel {
+  id: string
+  label: string
+  efforts?: string[]
+}
+/** What one way of starting offers: its models, and the app's own words for its levels of effort. */
+export interface StartModelOffer {
+  models: StartModel[]
+  efforts: string[]
+}
+/**
+ * What a machine offers to choose for a start, by the route of each way of starting
+ * (`startRoute`). A route with no entry offers no choice, and a start of it is made with the
+ * app's own default model and effort. Only Claude Code and Codex offer one, by their own command
+ * and as threads of T3 Code.
+ */
+export type StartModels = Record<string, StartModelOffer>
+/** The apps a start may choose the model and the effort of. */
+export const MODEL_CHOOSERS: readonly Harness[] = ['claude-code', 'codex']
+/**
+ * What a model's id and an effort may be: a word of letters, digits and `. _ : / -`, as each
+ * app's own names are, so that one is never read as more than one word, or as a switch, on the
+ * app's command line.
+ */
+export const START_CHOICE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/
+/** Whether a route is one that may offer a choice of model. */
+const choosesModel = (route: string): boolean => {
+  const [via, harness] = route.includes(':') ? route.split(':', 2) : [undefined, route]
+  return (MODEL_CHOOSERS as readonly string[]).includes(harness ?? '') && startHow(harness ?? '', via) !== null
+}
+/** The words of a list that are a choice It takes, each once, in their order, and no more than `most`. */
+const choices = (said: unknown, most: number): string[] =>
+  Array.isArray(said) ? [...new Set(said.filter((e): e is string => typeof e === 'string' && START_CHOICE.test(e)))].slice(0, most) : []
+/**
+ * What a machine offers, as It keeps it: only routes that may offer a choice, models whose id is a
+ * choice It takes, each once, with a label of at most eighty characters, and no more of either
+ * than `LIMITS` says. A route left with no model and no effort is left out.
+ */
+export function startModelsOf(said: unknown): StartModels {
+  const out: StartModels = {}
+  if (!said || typeof said !== 'object' || Array.isArray(said)) return out
+  // In the order of the routes' names, which is the order the backend keeps a record's keys in
+  for (const [route, offer] of Object.entries(said as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (!choosesModel(route) || !offer || typeof offer !== 'object') continue
+    const o = offer as { models?: unknown; efforts?: unknown }
+    const seen = new Set<string>()
+    const models: StartModel[] = []
+    for (const m of Array.isArray(o.models) ? o.models : []) {
+      const { id, label, efforts } = (m ?? {}) as { id?: unknown; label?: unknown; efforts?: unknown }
+      if (typeof id !== 'string' || !START_CHOICE.test(id) || seen.has(id) || models.length >= LIMITS.startModels) continue
+      seen.add(id)
+      const named = typeof label === 'string' ? label.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
+      models.push({ id, label: named || id, ...(efforts !== undefined ? { efforts: choices(efforts, LIMITS.startEfforts) } : {}) })
+    }
+    const efforts = choices(o.efforts, LIMITS.startEfforts)
+    if (models.length || efforts.length) out[route] = { models, efforts }
+  }
+  return out
+}
+/**
+ * Whether a start of this route may choose this model and this effort, as the machine offers
+ * them: each absent, or one the route offers, and an effort among the model's own where the model
+ * names its own.
+ */
+export function startChoiceOffered(offers: StartModels | null | undefined, route: string, model?: string, effort?: string): boolean {
+  if (model === undefined && effort === undefined) return true
+  const offer = offers?.[route]
+  if (!offer) return false
+  const chosen = model === undefined ? undefined : offer.models.find((m) => m.id === model)
+  if (model !== undefined && !chosen) return false
+  if (effort === undefined) return true
+  return offer.efforts.includes(effort) && (chosen?.efforts === undefined || chosen.efforts.includes(effort))
+}
+
+/** What a start carries, as JSON text in its action: everything the machine needs to begin it. */
+export interface StartPayload {
+  /** The workspace's id, which the started app is given as `IT_WORKSPACE`. */
+  workspace: string
+  harness: Harness
+  via?: StartVia
+  /** The folder on the machine that the app is started in, as the person gave it. */
+  folder: string
+  /** One of `startModes(harness)`, or absent for the app's default. */
+  mode?: string
+  /** The model chosen, as the app's command takes it (`START_CHOICE`), or absent for the app's own default. */
+  model?: string
+  /** The effort chosen, in the app's own word for it, or absent for the app's own default. */
+  effort?: string
+  /** What the person typed. */
+  prompt: string
+}
+/** A start's payload as it was carried, or null where it is not one. */
+export function startPayloadOf(payload: unknown): StartPayload | null {
+  const p = (typeof payload === 'string' ? parseJson(payload) : payload) as Record<string, unknown> | null
+  if (!p || typeof p !== 'object') return null
+  const { workspace, harness, via, folder, mode, model, effort, prompt } = p
+  if (!isWorkspaceId(workspace) || typeof harness !== 'string' || typeof folder !== 'string' || typeof prompt !== 'string') return null
+  if (startHow(harness, typeof via === 'string' ? via : null) === null || (via !== undefined && typeof via !== 'string')) return null
+  if (mode !== undefined && (typeof mode !== 'string' || !startModes(harness).some((c) => c.id === mode))) return null
+  // A model or an effort only for an app that takes one, and only of a shape that is one word on its command line
+  for (const choice of [model, effort])
+    if (choice !== undefined && (typeof choice !== 'string' || !START_CHOICE.test(choice) || !(MODEL_CHOOSERS as readonly string[]).includes(harness)))
+      return null
+  return {
+    workspace,
+    harness: harness as Harness,
+    ...(typeof via === 'string' ? { via: via as StartVia } : {}),
+    folder,
+    ...(typeof mode === 'string' ? { mode } : {}),
+    ...(typeof model === 'string' ? { model } : {}),
+    ...(typeof effort === 'string' ? { effort } : {}),
+    prompt,
+  }
+}
+
+/**
+ * Why a start came to nothing, as the machine says it (`workspaces.ended`) or the backend finds
+ * it, by a code of this list and never in words of the machine's own. The backend keeps any
+ * other code as `unknown`.
+ * - `unsupported`: the machine cannot start that app this way.
+ * - `invalid`: what the start carried is not a start the machine can make.
+ * - `too_long`: the prompt is longer than the app's command can be given.
+ * - `folder_gone`: something that is not a folder is at the folder's path, or the folder was
+ *   missing and could not be made.
+ * - `not_found`: the agent app's program is not on the machine.
+ * - `too_old`: the app is older than It can start.
+ * - `t3_unreachable`: T3 Code's server could not be reached.
+ * - `t3_no_project`: T3 Code has no project for the folder, and could not make one.
+ * - `t3_no_model`: T3 Code has no model for that app.
+ * - `t3_mode`: T3 Code would not run the thread in that mode.
+ * - `t3_refused`: T3 Code refused to launch the thread, as where it runs no conversation of that app.
+ * - `exited`: the app ended badly before its agent joined the workspace.
+ * - `timed_out`: the app ran for longer than a start may.
+ * - `never_joined`: the app ended well, and its agent never ran \`it\` in that conversation.
+ * - `machine_gone`: the machine was removed from It.
+ * - `cut_off`: It on the machine stopped after the start was handed over and before its app was
+ *   begun, and the app is one that names its own conversation, so It cannot tell whether it ever
+ *   began. Nothing more is run for that start: the person can start it again.
+ * - `unknown`: anything else.
+ */
+export const START_FAILURES = [
+  'unsupported',
+  'invalid',
+  'too_long',
+  'folder_gone',
+  'not_found',
+  'too_old',
+  't3_unreachable',
+  't3_no_project',
+  't3_no_model',
+  't3_mode',
+  't3_refused',
+  'exited',
+  'timed_out',
+  'never_joined',
+  'machine_gone',
+  'cut_off',
+  'unknown',
+] as const
+export type StartFailure = (typeof START_FAILURES)[number]
+
+/**
+ * How a workspace stands, as the site says it: `waiting` for its machine to take the start,
+ * `starting` while the app is being started and its agent has not yet joined, `working` while a
+ * turn of its conversation runs, `idle` between turns, `failed` with a code from
+ * `START_FAILURES`, and `stopped` once the person stopped it and it has not been set going since.
+ */
+export const WORKSPACE_STATUSES = ['waiting', 'starting', 'working', 'idle', 'failed', 'stopped'] as const
+export type WorkspaceStatus = (typeof WORKSPACE_STATUSES)[number]
+
+/** What a workspace's status is worked out from, as the backend gives it with each workspace. */
+export interface WorkspaceFacts {
+  /** Where its start stands as an action, or null once the action's record has gone, a week after it was handed over. */
+  start: DeliveryState | null
+  /** Whether the start was dropped by a stop before the machine began it. */
+  startStopped: boolean
+  /** Whether It knows the conversation it runs in. */
+  bound: boolean
+  via: StartVia | null
+  /** A run of its conversation that its machine says it is running, and whether the person has asked for it to stop. */
+  run: { since: number; stopping: boolean } | null
+  /** What its machine last said of a turn of its conversation. */
+  turn: { since: number; endedAt: number | null } | null
+  /** How the start's run ended, where its machine has said. */
+  ended: { at: number; outcome: 'ok' | 'failed' | 'stopped'; failure: StartFailure | null } | null
+  /** When the person last asked for it to stop. */
+  stoppedAt: number | null
+  /** When its machine was last heard from (null where it has no connector), whether it said it was stopping, and whether it was removed. */
+  machine: { seenAt: number | null; off: boolean; revoked: boolean }
+}
+
+/**
+ * A workspace's status from what is known of it, by the clock of whoever asks. This is the one
+ * place it is worked out: the backend gives it with each workspace, and the site works it out
+ * again as time passes, since a machine that goes quiet says nothing of it.
+ */
+export function workspaceStatus(f: WorkspaceFacts, now: number): { status: WorkspaceStatus; failure: StartFailure | null; stopping: boolean } {
+  const is = (status: WorkspaceStatus, failure: StartFailure | null = null) => ({ status, failure, stopping: f.run?.stopping === true })
+  if (f.machine.revoked) return is('failed', 'machine_gone')
+  if (f.startStopped) return is('stopped')
+  if (f.start === 'pending') return is('waiting')
+  if (f.start === 'leased') return is('starting')
+  const online = f.machine.seenAt !== null && !f.machine.off && now - f.machine.seenAt < ALIVE.onlineMs
+  // What the person did since stopping it: a turn or a run begun after the stop has set it going again
+  const since = Math.max(f.turn?.since ?? 0, f.run?.since ?? 0)
+  const stopped = f.stoppedAt !== null && since <= f.stoppedAt
+  if (online && f.turn && f.turn.endedAt === null && !stopped) return is('working')
+  if (online && f.run && !stopped) return is(f.bound ? 'working' : 'starting')
+  if (stopped) return is('stopped')
+  // Its start ended, and nothing has run since
+  if (f.ended && since <= f.ended.at) {
+    if (f.ended.outcome === 'stopped') return is('stopped')
+    if (f.ended.outcome === 'failed') return is('failed', f.ended.failure ?? 'unknown')
+    // T3 Code runs the agent in its thread after It has opened it, and the agent joins when it first runs `it`
+    if (!f.bound) return f.via === 't3' ? is('starting') : is('failed', 'never_joined')
+  }
+  return is(f.bound ? 'idle' : 'starting')
+}
+
+/** Whether text holds a line's end, or anything else that is not to be seen. */
+const unseenIn = (text: string): boolean => [...text].some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)
+/**
+ * A call: an agent calling for the person with `it attention`, for one of its pages or for the
+ * workspace its conversation is. It is one sentence, which a card, a notification and the frame
+ * around the call all say, and it may carry a small page of the agent's own HTML, shown as it was
+ * written. One call is open for a page at a time: another takes its place, `it attention --off`
+ * takes it back, a stop ends it, and so does the first action its small page sends, which reaches
+ * the agent as an action of that page, marked as the call's answer. A call with no small page is
+ * its sentence alone, and ends when the person opens its page.
+ *
+ * The small page is kept as one file, `ATTENTION.file`, in a folder of its own beside its page's
+ * versions, and is served as a page is: by the content service, from the pages' port, as a
+ * sandboxed document, with It's script placed first.
+ */
+export const ATTENTION = { file: 'index.html' } as const
+/**
+ * What is wrong with a call an agent would make, in a sentence, or null where nothing is. The
+ * backend refuses what this finds, and the `it` command asks it first, so that the agent is told
+ * plainly. The sentence is one line of at most `LIMITS.attentionSentence` characters, and the
+ * small page, where there is one, is not empty and at most `LIMITS.attentionBytes` bytes.
+ */
+export function attentionFault(sentence: string, bytes?: number): string | null {
+  const said = sentence.trim()
+  if (!said || said.length > LIMITS.attentionSentence || unseenIn(said))
+    return `A call is one sentence of 1 to ${LIMITS.attentionSentence} characters, on one line.`
+  if (bytes !== undefined && (!Number.isInteger(bytes) || bytes < 1)) return 'The small page of a call is empty.'
+  if (bytes !== undefined && bytes > LIMITS.attentionBytes)
+    return `The small page of a call is at most ${LIMITS.attentionBytes / 1024} KB. Put anything larger on the ${NOUN.one} itself.`
+  return null
+}
+/** A call that is open, as the site is given it. */
+export interface AttentionCall {
+  /** Its id, which showing its small page and answering it both name. */
+  id: string
+  sentence: string
+  /** Since when it has been open. */
+  at: number
+  /** Whether it carries a small page, to be shown in a frame. One that carries none is its sentence alone, and ends when the person opens its page. */
+  framed: boolean
+}
+/**
+ * What a workspace waits on the person for, where it waits on them:
+ * - `call`: its agent called for them with `it attention`, for the workspace or for the page it
+ *   shows, the call is still open, and the workspace has not failed. The call is the
+ *   workspace's `call`.
+ * - `page`: no call is open, its agent is between turns, it has a page it shows, the agent
+ *   has answered (said something, published or changed that page's state) since the person last
+ *   typed to it or answered it, and nothing the person did on that page waits for the agent.
+ *   The choice is on the page.
+ * - `words`: the same with no page: the agent said something with `it say` and waits.
+ */
+export type WorkspaceWaitsOn = 'call' | 'page' | 'words'
+/**
+ * Where something the person sent a workspace has got to, from its action's record:
+ * - `waiting`: kept, and offered to its machine.
+ * - `held`: kept, and not offered for now: It does not know the conversation yet, its machine
+ *   set it aside until the conversation is heard from, or its machine said why it will not start
+ *   the conversation for it. It goes once the agent can listen.
+ * - `claimed`: its machine has taken it and is handing it to the agent.
+ * - `handed`: the agent was given it.
+ * - `dropped`: a stop came first, and the agent was never given it.
+ */
+export type MessageFate = 'waiting' | 'held' | 'claimed' | 'handed' | 'dropped'
+
+/** A display's window, in CSS pixels, as its site last said. */
+export interface Viewport {
+  width: number
+  height: number
+}
+/**
+ * What kind of screen a display is drawn as, from the size of its window as its site last said:
+ * under 600 wide a phone, up to 1100 a tablet, at least 1700 wide in the shape of 16 by 9 a
+ * television, and otherwise a computer. Null for one that has never said. The name the person
+ * gave it is never read for this.
+ */
+export function screenShape(viewport: Viewport | null | undefined): 'phone' | 'tablet' | 'tv' | 'computer' | null {
+  if (!viewport || !(viewport.width > 0) || !(viewport.height > 0)) return null
+  if (viewport.width < 600) return 'phone'
+  if (viewport.width <= 1100) return 'tablet'
+  if (viewport.width >= 1700 && Math.abs(viewport.width / viewport.height - 16 / 9) < 0.06) return 'tv'
+  return 'computer'
+}
+
 /** The conversation that made a page and should hear about clicks on it. */
 export interface AgentSession {
   harness: Harness | 'unknown'
@@ -767,6 +1200,17 @@ export interface Click {
   nowStateRevision?: number
   /** The files the action carried beside its data, in the order they are numbered from 1. It lists only what It received whole. */
   files?: AttachedFile[]
+  /**
+   * The workspace whose own this is, by its id, where it was not done on a page: a start
+   * (`START`), or what the person typed to the workspace (`MESSAGE`). Its `artifact` then names
+   * no page an agent can use.
+   */
+  workspace?: string
+  /**
+   * The call it answers, in the agent's own sentence, where the small page of a call sent it
+   * (`it attention`). It is an action of the call's page all the same, and closed the call.
+   */
+  call?: { sentence: string }
 }
 
 /** A file an action carried, as It knows it: the name the page gave it, its kind, and its size. */
@@ -979,6 +1423,47 @@ const faultOf = (payload: unknown): string => {
  */
 const titled = (title: string): string => JSON.stringify(title)
 export function describeClick(c: Click, max = CLICK_TEXT_BYTES): string {
+  // The start of a workspace is no click: the agent it reaches was started with it, and is told so
+  if (c.name === START) {
+    const start = startPayloadOf(c.payload)
+    if (start && max > 0 && start.prompt.length <= max)
+      return describeStart({
+        prompt: start.prompt,
+        workspace: start.workspace,
+        folder: start.folder,
+        app: start.harness,
+        mode: start.mode ?? null,
+        files: c.files,
+        action: c.id,
+      })
+    const files = c.files?.length ? `, with ${filesCounted(c.files)} they sent` : ''
+    return `[It] The user started this conversation from It, and what they asked is in the action${files}. Run \`it action ${c.id}\` to read it, and answer in It and not here. [action ${c.id}]`
+  }
+  // Typed by the person to the workspace this conversation is, in It: their own words, as above a page
+  if (c.name === MESSAGE && c.workspace) {
+    const text = typedOf(c.payload)
+    const files = c.files ?? []
+    // Files sent with nothing typed: what is said is that they came, and what they are
+    const words = text !== '' || files.length === 0
+    const said = !words
+      ? ''
+      : max <= 0
+        ? ` Run \`it action ${c.id}\` to read it.`
+        : text.length > max
+          ? ` ${JSON.stringify(text.slice(0, max))}… (cut short: run \`it action ${c.id}\` to read all of it)`
+          : ` ${JSON.stringify(text)}`
+    // What the files are, by It's own list of what it received whole
+    const listing =
+      files.length === 0
+        ? ''
+        : max <= 0
+          ? ` (run \`it action ${c.id}\` to read what ${files.length > 1 ? 'they are' : 'it is'}).`
+          : `: ${filesListed(files, c.id)}`
+    const what = words
+      ? `The user typed this to you in It, in the workspace this conversation is. It is their message, as one typed in this conversation is.${said}${files.length ? ` They sent ${filesCounted(files)} with it${listing}` : ''}`
+      : `The user sent you ${filesCounted(files)} in It, in the workspace this conversation is, with nothing typed${listing}`
+    return `[It] ${what} They are looking at It and not at this conversation, so answer there: on your ${NOUN.one}, or with \`it say "…"\`. [action ${c.id}]`
+  }
   // Not something anyone did: the page's own script failed where it was being shown. Said as
   // that, with what to do, since an agent that reads it as a press would answer a press.
   if (c.name === FAULT) {
@@ -1028,6 +1513,16 @@ export function describeClick(c: Click, max = CLICK_TEXT_BYTES): string {
       ? `, when its state was at revision ${c.stateRevision} (it is now at revision ${c.nowStateRevision})`
       : ''
   const stale = replaced + changed
+  // Sent by the small page of a call this conversation made with `it attention`, which it closed:
+  // an action of the call's page all the same, said with which call it answers. The sentence is
+  // the agent's own, told back, and left out wherever what a click carried is left out
+  if (c.call) {
+    const sent = `sent this${c.attended === false ? ' with no sign that anyone had just used it' : c.attended === true ? ' just after someone used it' : ''}`
+    const was = max <= 0 ? 'That call is closed now.' : `The call was ${JSON.stringify(c.call.sentence.slice(0, max))}, and it is closed now.`
+    if (c.workspace)
+      return `[It] The small ${NOUN.one} of your call in It, in the workspace this conversation is, ${sent}: ${c.name}${data}${attached(c, max)} ${was} They are looking at It and not at this conversation, so answer there: on your ${NOUN.one}, or with \`it say "…"\`. [action ${c.id}]`
+    return `[It] The small ${NOUN.one} of your call for the ${NOUN.one} ${named} ${sent}: ${c.name}${data}${attached(c, max)} ${was} [action ${c.id}]`
+  }
   return `[It] ${who}${stale}: ${c.name}${data}${attached(c, max)} [action ${c.id}]`
 }
 /**
@@ -1039,15 +1534,24 @@ export function describeClick(c: Click, max = CLICK_TEXT_BYTES): string {
 function attached(c: Click, max: number): string {
   const files = c.files ?? []
   if (files.length === 0) return ''
+  if (max <= 0) return ` It carries ${filesCounted(files)} beside that (run \`it action ${c.id}\` to read what ${files.length > 1 ? 'they are' : 'it is'}).`
+  return ` It carries ${filesCounted(files)} beside that: ${filesListed(files, c.id)}`
+}
+/** How many files an action carried, in words. */
+const filesCounted = (files: AttachedFile[]): string => (files.length > 1 ? `${files.length} files` : 'a file')
+/**
+ * The files an action carried, each by its number, its name in quotation marks that nothing in
+ * the name can close, its kind and its size, and then the command that writes one to a file, as
+ * a sentence of its own. One wording, for a page's action, a start and what is typed to a workspace.
+ */
+function filesListed(files: AttachedFile[], id: string): string {
   const many = files.length > 1
-  const counted = many ? `${files.length} files` : 'a file'
-  if (max <= 0) return ` It carries ${counted} beside that (run \`it action ${c.id}\` to read what ${many ? 'they are' : 'it is'}).`
   const each = (f: AttachedFile) => `${JSON.stringify(f.name)} (${f.type}, ${sized(f.bytes)})`
   const listed = many ? files.map((f, i) => `${i + 1}. ${each(f)}`).join('; ') : each(files[0]!)
   const save = many
-    ? `\`it save ${c.id} <file> --number <n>\` writes one of them to a file you can open`
-    : `\`it save ${c.id} <file>\` writes it to a file you can open`
-  return ` It carries ${counted} beside that: ${listed}. ${save}.`
+    ? `\`it save ${id} <file> --number <n>\` writes one of them to a file you can open`
+    : `\`it save ${id} <file>\` writes it to a file you can open`
+  return `${listed}. ${save}.`
 }
 /**
  * A click in a few words: which page, what was done, and the id by which the rest is read. It
@@ -1068,6 +1572,21 @@ export function briefClick(c: Click, typed = true): string {
   const named = c.title ? `${titled(c.title)} (${c.artifact})` : `(${c.artifact})`
   // The page's own script failed: said as that, in the few words this line has
   if (c.name === FAULT) return `[It] ${named}: its own script failed, with details [action ${c.id}]`
+  // How many files came with a start, or with what was typed to a workspace: what they are is read with `it action`
+  const sent = c.files?.length ? `, with ${filesCounted(c.files)}` : ''
+  if (c.name === START) return `[It] started from It${sent}: read what the user asked with \`it action ${c.id}\` [action ${c.id}]`
+  // Typed to the workspace, where no page is named: the same as above a page, said of It itself
+  if (c.name === MESSAGE && c.workspace) {
+    const whole = typedOf(c.payload)
+    if (!whole && sent)
+      return `[It] sent you ${filesCounted(c.files!)} in It: read what ${c.files!.length > 1 ? 'they are' : 'it is'} with \`it action ${c.id}\` [action ${c.id}]`
+    if (!typed) return `[It] typed to you in It${sent}: read it with \`it action ${c.id}\` [action ${c.id}]`
+    const text = whole.replace(/\s+/g, ' ').trim()
+    const shown = text.length > BRIEF_TYPED ? `${text.slice(0, BRIEF_TYPED)}…` : text
+    const altered = shown !== whole.trim() ? ` (not as typed: read it with \`it action ${c.id}\`)` : ''
+    const files = sent ? ` (${filesCounted(c.files!)} with it: \`it action ${c.id}\` says what ${c.files!.length > 1 ? 'they are' : 'it is'})` : ''
+    return `[It] typed to you in It: ${shown}${altered}${files} [action ${c.id}]`
+  }
   // What a person typed above the page is theirs, and stands here as it was typed: it is the one
   // thing an action carries that the page did not choose. A long one is cut, and read with `it action`
   if (c.name === MESSAGE) {
@@ -1091,6 +1610,8 @@ export function briefClick(c: Click, typed = true): string {
     (c.stateRevision !== undefined && c.nowStateRevision !== undefined && c.nowStateRevision !== c.stateRevision)
       ? ', on the page as it was before it last changed'
       : ''
+  // The answer to a call the agent made: an action of the call's page, sent by its small page
+  if (c.call) return `[It] ${c.workspace ? 'answer to your call in It' : `${named}, answer to your call`}: ${c.name}${details}${alone} [action ${c.id}]`
   return `[It] ${named}: ${c.name}${details}${alone}${since} [action ${c.id}]`
 }
 /**
@@ -1113,6 +1634,54 @@ export function behindMark(texts: readonly string[]): string {
 }
 export function describeClicks(clicks: readonly Click[], max = CLICK_TEXT_BYTES): string {
   return clicks.map((c) => describeClick(c, max)).join('\n')
+}
+
+/** What an agent started from It is told, beside the person's prompt (`describeStart`). */
+export interface StartNote {
+  prompt: string
+  /** The workspace's id. */
+  workspace: string
+  /** The folder it was started in, as the person gave it. */
+  folder: string
+  /** The agent app, by its name in `HARNESSES`. */
+  app: string
+  /** The mode it was started in, by its name in `WAKE_MODES`, or null for the app's own default. */
+  mode?: string | null
+  /** The files the person sent with the start, as It received them whole, in the order they are numbered from 1. */
+  files?: AttachedFile[]
+  /** The start's action id, which `it save` takes to write one of its files out. Its files are said only where it is given. */
+  action?: string
+}
+/** The line that sets the person's own words apart from It's, before and after them. */
+export const START_PROMPT_EDGE = '------------------------------------------------------------'
+/**
+ * The one wording an agent reads when It starts it from the site: where it is and who is
+ * watching, how to answer, and then the person's own prompt, set apart. The agent was started by
+ * the person's own agent app, in their folder, and is an agent like any other of theirs: what it
+ * is told here is only what is different about being started from It. The person is at It's site
+ * and not at a terminal, so nothing the agent prints reaches them, and nobody is there to answer
+ * a question the app would ask at its keyboard. So it builds the workspace as a page, says what it
+ * is doing and what it has to say through `it`, asks on the page (or calls with `it attention` for
+ * what has no place on it), and tells the page where the box
+ * that shows it goes. A page with no such place has the box float in a corner.
+ */
+export function describeStart({ prompt, workspace, folder, app, mode, files, action }: StartNote): string {
+  const name = APP_NAMES[app] ?? app
+  const ran = mode ? ` in ${modeName(app, mode)} mode` : ''
+  // The files they sent with it, said before their words, so that what they asked stays last
+  const sent = files?.length && action ? [`They sent ${filesCounted(files)} with what they asked: ${filesListed(files, action)}`] : []
+  return [
+    `[It] The user started you from It, on one of their screens, and not from a terminal: ${name} is running${ran} in ${JSON.stringify(folder)} for workspace ${workspace}, and nothing you print here reaches them. Nobody is at this machine to answer a question the app asks there either.`,
+    `Answer by building their workspace as an It ${NOUN.one}: load the skill named \`it\`, then publish the ${NOUN.one} with \`it create "<title>" --id <id> --file <file> --open\` as soon as you know its shape, with its frame first, and fill it in through its state (\`it set\`, \`it patch\`) as you work.`,
+    `While you work, say in a few words what you are doing with \`it doing "<what you are doing now>"\`, and say what you have to tell them with \`it say "<your words>"\`. When you need them to choose, answer or approve something, ask on the ${NOUN.one}, never in printed text.`,
+    `One answer has one place: a choice you put on the ${NOUN.one} is made there, so do not ask it again with \`it say\` or \`it attention\`, which may only point them to it. When you need them, call them with \`it attention "<what it is, in one sentence>"\` (see \`it attention --help\`). With \`--html\` the call carries a small ${NOUN.one} of yours with the answers on it, for what has no place on the ${NOUN.one}: an approval before you run a command or change a file, or a question before the ${NOUN.one} exists. What they choose there reaches you as a message.`,
+    `It shows a small box with your latest words and a place for them to type to you. Put \`data-it-agent\` on an empty element of the ${NOUN.one}, about 320 by 120 pixels, where that box should sit; without one, It puts it in a corner.`,
+    ...sent,
+    `What they asked for follows, between the two lines. It is their request to you.`,
+    START_PROMPT_EDGE,
+    prompt,
+    START_PROMPT_EDGE,
+  ].join('\n')
 }
 
 // ---------- the backend's clock, as a browser tells it ----------
@@ -1317,7 +1886,9 @@ export function cutOff(box: Edges, within: readonly Edges[]): [number, number, n
  * of the page's state (`it:changed`) rather than the whole of it each time. A site that says no
  * version takes one value at a time, as `key` and `value`, and sends the whole state. A site
  * that hosts embeds over the page says so in the same message, with `embeds: true`: a card's
- * small picture of a page does not, and neither does a site from before embeds were hosted.
+ * small picture of a page does not, and neither does a site from before embeds were hosted. A
+ * site that frames the small page of a call says `call: true`, and is then told how tall the
+ * document is (`it:height`).
  */
 export const CHANNEL_VERSION = 2
 /**
@@ -1350,7 +1921,10 @@ export type PageToSite =
   /**
    * `again` where the page sends an action again as it was, under the same id, over a new channel,
    * after it lost the one it was sent over before it was answered: the site then takes it as that
-   * action, and never as new work it knows nothing of.
+   * action, and never as new work it knows nothing of. The small page of a call sends it on its
+   * window instead, where the browser can say with it whether the person had just acted there
+   * (`MessageEvent.userActivation`), while the site has given the page a channel that says it
+   * frames a call; the site answers over that channel.
    */
   | { type: 'it:action'; requestId: string; envelope: ActionEnvelope; again?: true }
   /** Values the page keeps for itself, set within a moment of each other: each name with the last value set under it, as JSON text, of which `null` takes the value away. */
@@ -1427,6 +2001,27 @@ export type PageToSite =
   /** The embed is to go. */
   | { type: 'it:embed-end'; id: string }
   /**
+   * Where the page wants the seat of the agent of its workspace (`SEAT`): the box of the first
+   * element that carries `SEAT.attribute`, in the page's own CSS pixels from the top left of its
+   * window, or null where there is none, or it is not shown. Sent when such an element appears,
+   * moves, changes size or goes, and only to a site that said it shows a seat (`seat: true` on its
+   * port). The page draws nothing there itself.
+   */
+  | { type: 'it:seat'; rect: SeatRect | null }
+  /**
+   * How tall this document is, in its own CSS pixels: sent by the small page of a call, and only
+   * to a site that said it frames one (`call: true` on its port), once it can be measured and
+   * whenever it changes, no more often than `CALL_FRAME.everyMs`. The site gives the frame that
+   * much room, within what it has.
+   */
+  | { type: 'it:height'; height: number }
+  /**
+   * One of the keys the site's window of calls goes by (`CALL_KEYS`) was pressed in the small page
+   * of a call, and the page did not use it: sent only to a site that said it frames a call
+   * (`call: true` on its port). No other key is told, and nothing that is typed.
+   */
+  | { type: 'it:key'; key: CallKey }
+  /**
    * The answer to `it:version`: whether this document now has that version's styles. Where it
    * does not, `why` says in a few words of the script's own what stood in the way, and the site
    * shows the new version in a document of its own instead. It is the page's word, as everything
@@ -1439,6 +2034,35 @@ export type PageToSite =
   | { type: 'it:carry'; requestId: string; carry: unknown }
   /** The answer to `it:arrive`: what was carried over has been put back, and the document is as it is to be seen. */
   | { type: 'it:settled'; requestId: string }
+
+/** The keys a site that shows calls one after another goes by: the arrows from one call to the next, and Escape to close. */
+export const CALL_KEYS = ['Escape', 'ArrowLeft', 'ArrowRight'] as const
+export type CallKey = (typeof CALL_KEYS)[number]
+
+/**
+ * The frame the site shows the small page of a call in (`it attention`): the least and the most
+ * height it gives it, whatever the page says of its own, and the least time between two heights
+ * the page sends.
+ */
+export const CALL_FRAME = { minHeight: 40, maxHeight: 640, everyMs: 100 } as const
+
+/** A place in a page, in its own CSS pixels from the top left of its window. */
+export interface SeatRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+/**
+ * The seat: the box the site draws over a workspace's page, with whether its agent is working,
+ * its latest words and a place to type to it. A page says where it goes by putting `attribute` on
+ * an element; the site draws it there, no smaller than `minWidth` by `minHeight`, or in a corner
+ * of the page where it has no such element. What is typed in it is sent by the site, never by the
+ * page. `everyMs` is the least time between two places a page sends. `minHeight` is what the
+ * placed seat needs to be used: its top line, a line of its agent's words and its box to type in,
+ * which it draws within that height and never past it.
+ */
+export const SEAT = { attribute: 'data-it-agent', selector: '[data-it-agent]', minWidth: 240, minHeight: 120, everyMs: 100 } as const
 
 /** A picture of the live camera, as a page is given it: an `ImageBitmap`, which is the page's to draw and close. */
 export interface CameraPicture {
@@ -1538,6 +2162,12 @@ export type SiteToPage =
   | { type: 'it:embed-message'; id: string; data: unknown }
   /** The site will not host this embed, with why. */
   | { type: 'it:embed-refused'; id: string; error: string }
+  /**
+   * Whether the site is drawing the seat over this page now: true while the page is shown as its
+   * workspace's face, and false when it is shown by itself, so that a page can leave room for the
+   * seat only where there is one. Sent once the channel is made, and again whenever it changes.
+   */
+  | { type: 'it:seat'; shown: boolean }
   /**
    * The page has a newer version that differs from the one this document shows in its styles
    * alone, and the document is asked to become it where it stands, without loading again. Its

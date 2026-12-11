@@ -15,6 +15,7 @@ import {
   NOUN,
   placeCursor,
   QUEUES,
+  START,
   WAKE_BACK_MS,
   WAKE_MOST,
   WAKES,
@@ -28,6 +29,11 @@ import { destination, dropStopped, madeOf, noLongerWaiting, stoppedSince } from 
 import { artifactBySlug, requireMachine } from './lib/authz'
 import { fail } from './lib/errors'
 import { log } from './lib/log'
+import { byPerson, keyOfPage, UNBOUND } from './lib/workspace'
+
+/** How many workspaces one asking for the inbox looks at. */
+const WORKSPACES_AT_ONCE = 8
+
 import { session } from './schema'
 import { revisionNow } from './state'
 
@@ -35,11 +41,20 @@ async function asClicks(ctx: QueryCtx, rows: Doc<'actions'>[]) {
   const pages = new Map<string, Doc<'artifacts'> | null>()
   // Which revision each page's state is at now: a small record of its own, never the state
   const revisions = new Map<string, number>()
+  const workspaces = new Map<string, Doc<'workspaces'> | null>()
   const out = []
   for (const x of rows) {
     if (!pages.has(x.artifactId)) pages.set(x.artifactId, await ctx.db.get(x.artifactId))
     const a = pages.get(x.artifactId)
     if (!a) continue
+    // Done by the person on a page of a workspace's conversation, which is still the conversation
+    // it is addressed to: its conversation is reopened for it as for what is typed to the workspace
+    let ws: Doc<'workspaces'> | null = null
+    if (x.workspaceId !== undefined && a.workspace === undefined && byPerson(x)) {
+      if (!workspaces.has(x.workspaceId)) workspaces.set(x.workspaceId, await ctx.db.get(x.workspaceId))
+      ws = workspaces.get(x.workspaceId) ?? null
+    }
+    const inWorkspace = ws && ws.machineId === x.machineId && ws.harness === x.harness && ws.conversation === x.sessionId ? ws.key : null
     // What the person acted on may have been replaced since: a click made while a display was
     // out of reach arrives later, and an agent that has published again, or changed the page's
     // state, in between must be told which version and which state it answers. The title is the
@@ -58,7 +73,14 @@ async function asClicks(ctx: QueryCtx, rows: Doc<'actions'>[]) {
       // When the person made it, which for a click that waited in a browser is before It received it
       at: madeOf(x),
       attended: x.attended ?? null,
-      session: x.harness && x.sessionId ? { harness: x.harness, id: x.sessionId } : null,
+      session: x.harness && x.sessionId && x.harness !== UNBOUND ? { harness: x.harness, id: x.sessionId } : null,
+      // A workspace's start, or what the person typed to it, by the workspace's id: done in It and not on a page
+      ...(keyOfPage(a) !== null ? { workspace: keyOfPage(a)! } : {}),
+      // Sent by the small page of a call, which it answered and closed, in the agent's own sentence
+      ...(x.call ? { call: { sentence: x.call.sentence } } : {}),
+      // Done by the person on a page of that workspace's: for the connector, which reopens the
+      // workspace's conversation for it whether or not Auto-wake is on, and never for the agent
+      ...(inWorkspace !== null ? { inWorkspace } : {}),
       version: x.contentVersion,
       ...(x.baseStateRevision === undefined ? {} : { stateRevision: x.baseStateRevision }),
       // Only when it is another version, or another revision: what the person acted on has changed since
@@ -330,8 +352,18 @@ export const inboxPage = query({
      * one refuses it.
      */
     held: v.optional(v.array(v.object({ harness: v.string(), id: v.string(), since: v.number() }))),
+    /**
+     * Asked by a connector that starts workspaces, where the backend names `TAKES.workspaces`:
+     * the starts this machine is to make, and what the person typed to a workspace begun here,
+     * answered in it, or did on one of its pages, whether or not its conversation is open and
+     * whether or not Auto-wake is on, since the person is working in it in It. What a page of it,
+     * or the small page of one of its calls, sent with no sign of anyone at it is not among these
+     * (`offeredUnder`). `after` is the id of the last workspace the previous asking came to, or
+     * empty to begin at the first, and the answer says where this one ended.
+     */
+    workspaces: v.optional(v.object({ after: v.string() })),
   },
-  handler: async (ctx, { listening, queues, after, held }) => {
+  handler: async (ctx, { listening, queues, after, held, workspaces }) => {
     const { user, machine } = await requireMachine(ctx)
     let left = READ_MOST
     const bytes = new TextEncoder()
@@ -343,6 +375,40 @@ export const inboxPage = query({
     const here = new Set(listening.map((s) => `${s.harness}:${s.id}`))
     const named = [...listening, ...(held ?? []).filter((s) => !here.has(`${s.harness}:${s.id}`))]
     const rows = await listeningRows(ctx, user, machine, named, read)
+    // A few workspaces at each asking, and the next few at the next, each with as much as one
+    // reopening carries. A start goes by itself, before anything typed to its workspace. What
+    // was typed before It knew the workspace's conversation waits for that, and is not offered.
+    let workspacesAfter = ''
+    if (workspaces) {
+      let cursor = workspaces.after
+      for (let n = 0; n < WORKSPACES_AT_ONCE; n++) {
+        if (rows.length + WAKE_MOST > 150 || left < 2 * (WAKE_MOST + 1) * CLICK_MOST) break
+        const head = await ctx.db
+          .query('actions')
+          .withIndex('by_machine_workspace', (q) =>
+            q
+              .eq('machineId', machine._id)
+              .eq('delivery', 'pending')
+              .gt('workspaceId', cursor as Id<'workspaces'>),
+          )
+          .first()
+        if (!head?.workspaceId) {
+          cursor = ''
+          break
+        }
+        read([head])
+        cursor = head.workspaceId
+        const its = read(
+          await ctx.db
+            .query('actions')
+            .withIndex('by_machine_workspace', (q) => q.eq('machineId', machine._id).eq('delivery', 'pending').eq('workspaceId', head.workspaceId))
+            .take(WAKE_MOST),
+        )
+        if (its[0]?.name === START) rows.push(its[0])
+        else rows.push(...its.filter((x) => x.harness !== UNBOUND && x.name !== START))
+      }
+      workspacesAfter = cursor
+    }
     const next: { harness: string; id: string }[] = []
     const asked = [...new Set(queues ?? [])].filter((h) => ([...QUEUES, ...WAKES] as readonly string[]).includes(h)).slice(0, 8)
     for (const [nth, harness] of asked.entries()) {
@@ -420,6 +486,7 @@ export const inboxPage = query({
         rows.filter((x) => !seen.has(x._id) && seen.add(x._id)),
       ),
       after: next,
+      ...(workspaces ? { workspaces: { after: workspacesAfter } } : {}),
     }
   },
 })
@@ -672,7 +739,7 @@ export const claim = mutation({
         // with when it was made: a page can change hands a moment before its waiting clicks
         // are addressed afresh. A page whose machine is gone may be taken by any of the
         // person's machines, for the conversation it belongs to.
-        const to = await destination(ctx, x.artifactId)
+        const to = await destination(ctx, x)
         if ((to.machineId !== undefined && to.machineId !== machine._id) || to.harness !== expected.harness || to.sessionId !== expected.id) continue
       }
       const free = x.delivery === 'pending' || (x.delivery === 'leased' && (x.leaseExpiresAt ?? 0) < now)
@@ -684,6 +751,11 @@ export const claim = mutation({
       }
       await ctx.db.patch(id, { delivery: 'leased', leaseMachineId: machine._id, leaseExpiresAt: now + LEASE_MS })
       held.push(id)
+      // A workspace's start taken by its machine for the first time: one of the steps the workspace shows, with its time
+      if (x.name === START && x.workspaceId) {
+        const ws = await ctx.db.get(x.workspaceId)
+        if (ws && ws.claimedAt === undefined) await ctx.db.patch(ws._id, { claimedAt: now })
+      }
       // A page whose machine is gone, taken for the conversation it belongs to, is this
       // machine's from now on: its conversation is here. Left with the machine that is gone, it
       // would be heard only while that conversation happened to be open, and could never be
@@ -755,7 +827,7 @@ export const lost = query({
  * hands since.
  */
 async function backToWaiting(ctx: QueryCtx, x: Doc<'actions'>) {
-  const to = await destination(ctx, x.artifactId)
+  const to = await destination(ctx, x)
   const stillAside = x.parkedBy !== undefined && to.machineId === x.parkedBy && to.harness === x.harness && to.sessionId === x.sessionId
   return {
     delivery: 'pending' as const,
@@ -852,7 +924,7 @@ export const recover = query({
         rows.push({ id, click: null })
         continue
       }
-      const to = await destination(ctx, x.artifactId)
+      const to = await destination(ctx, x)
       const [click] = to.machineId !== undefined && to.machineId !== machine._id ? [] : await asClicks(ctx, [{ ...x, ...to }])
       rows.push({ id, click: click ?? null })
     }
@@ -920,10 +992,10 @@ export const park = mutation({
     }
     // The page may have changed hands while this machine was trying. Then the click is not
     // set aside at all: it goes to whoever owns the page now, who has not tried it yet.
-    const to = await destination(ctx, x.artifactId)
+    const to = await destination(ctx, x)
     const moved = to.machineId !== machine._id || to.harness !== x.harness || to.sessionId !== x.sessionId
     await ctx.db.patch(id, {
-      ...(moved ? { ...to, parkedBy: undefined } : { machineId: undefined, parkedBy: machine._id }),
+      ...(moved ? { ...to, parkedBy: undefined } : { machineId: undefined, parkedBy: machine._id, workspaceId: to.workspaceId }),
       delivery: 'pending',
       leaseMachineId: undefined,
       leaseExpiresAt: undefined,
@@ -1064,9 +1136,9 @@ export const parkRest = internalMutation({
       if (decidedAt !== undefined && other.retriedAt !== undefined && other.retriedAt >= decidedAt) continue
       // Only what is still for that conversation on that machine: a page that has changed
       // hands since has had its clicks addressed afresh, and they are gone from this list
-      const to = await destination(ctx, other.artifactId)
+      const to = await destination(ctx, other)
       if (to.machineId === machineId && to.harness === harness && to.sessionId === sessionId)
-        await ctx.db.patch(other._id, { machineId: undefined, parkedBy: machineId })
+        await ctx.db.patch(other._id, { machineId: undefined, parkedBy: machineId, workspaceId: to.workspaceId })
       else await ctx.db.patch(other._id, { ...to, parkedBy: undefined })
     }
     const last = rest.at(-1)

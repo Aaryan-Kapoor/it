@@ -1,7 +1,7 @@
 // What a page's bar says of the last thing the person did, in a stand-in browser with a stand-in
 // backend. What it must get right: it speaks of the click just made the moment it is made, and
 // never goes on saying what became of the one before.
-import { CODEX_INTERRUPTED, T3_CHECKING } from '@it/protocol'
+import { CODEX_INTERRUPTED, T3_CHECKING, TAKES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { act, createElement } from 'react'
@@ -31,7 +31,10 @@ const inventoryAsked = vi.fn()
 let connected: boolean
 let functions: 'current' | 'retained' | undefined
 const pageQueries: unknown[] = []
-vi.mock('./session', () => ({ useSession: () => ({ service: functions ? { functions } : undefined }) }))
+/** The calls the backend says are open, where a test has any, and whose browser this is. */
+let openCalls: unknown[] | undefined
+let role: 'owner' | 'screen' | undefined
+vi.mock('./session', () => ({ useSession: () => ({ service: functions ? { functions } : undefined, role }) }))
 const told = new Set<() => void>()
 /** What the backend answers each click with, in the order they were sent: nothing, until the test lets it. */
 const answers: ((said: { actionId: string }) => void)[] = []
@@ -72,7 +75,7 @@ vi.mock('convex/react', () => ({
     if (name === 'artifacts:get') pageQueries.push(args)
     queries.push({ name, args })
     if (name === 'machines:list' && args !== 'skip') inventoryAsked()
-    return args === 'skip' ? undefined : { 'artifacts:get': PAGE, 'actions:forArtifact': recent, 'machines:list': machines }[name]
+    return args === 'skip' ? undefined : { 'artifacts:get': PAGE, 'actions:forArtifact': recent, 'machines:list': machines, 'attention:open': openCalls }[name]
   },
 }))
 // The frame a page is shown in has tests of its own
@@ -778,6 +781,41 @@ describe('what the page’s bar says of the last thing the person did', () => {
       [`${OFF} It can be turned on under Machines, in a browser paired as yours`, false],
     ])
     Object.assign(PAGE, { wake: null, pending: 0 })
+  })
+
+  test('on a workspace’s page, what is done reopens its conversation whatever Auto-wake is set to, and nothing is said of Auto-wake', async () => {
+    const { ActionStatus, retryAsked } = await import('./pages')
+    recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null }]
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () =>
+      root.render(
+        createElement(ActionStatus, {
+          artifactId: 'artifact-1' as never,
+          user: 'user-1',
+          machine: 'the laptop',
+          machineSeenAt: NOW,
+          machineGone: false,
+          machinePaused: null,
+          addonRuntime: null,
+          pending: 1,
+          wakes: { machineId: 'machine-1', harness: 'claude-code', on: false },
+          mayWake: true,
+          mayRetry: false,
+          harness: 'claude-code',
+          agent: 'Claude Code',
+          stoppedAt: null,
+          wakeFailed: null,
+          answeredAt: null,
+          turn: null,
+          slug: 'plan',
+          workspace: true,
+        }),
+      ),
+    )
+    expect(said()).toBe('Sent. It reopens Claude Code’s conversation for this, as it does for what you type')
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Wake it')).toBe(false)
+    expect(retryAsked('Claude Code', 'the laptop', true)).not.toContain('Auto-wake')
   })
 
   test('a click for an agent app that is not connected on its machine is said to wait for that, and to wake it is not offered: reopening its conversation would not hand the click over', async () => {
@@ -1619,6 +1657,55 @@ test.each([undefined, 'retained', 'current'] as const)('the page uses only argum
   functions = state
   await shown()
   expect(pageQueries.at(-1)).toEqual(state === 'current' ? { slug: 'plan', history: false } : { slug: 'plan' })
+})
+
+describe('the other pages that need the person, in a page’s bar', () => {
+  const call = (slug: string, at: number, workspace: string | null = null) => ({
+    id: `call-${slug}`,
+    sentence: `The sentence of ${slug}.`,
+    at,
+    framed: true,
+    name: slug,
+    page: { slug, title: slug },
+    workspace,
+  })
+  const others = () => host.querySelector<HTMLButtonElement>('.page-nav .need-others')
+  async function withCalls(calls: unknown[], who: 'owner' | 'screen' = 'owner') {
+    const { learnTakes } = await import('./lib')
+    learnTakes([TAKES.attention])
+    openCalls = calls
+    role = who
+    await shown(who === 'owner')
+  }
+  afterEach(() => {
+    openCalls = undefined
+    role = undefined
+    history.replaceState(null, '', '/')
+  })
+
+  test('are counted before the bar’s own buttons, and the count leads to the one that has waited longest', async () => {
+    await withCalls([call('later', NOW - 1000), call('first', NOW - 9000, 'wkey0000')])
+    expect(others()!.getAttribute('aria-label')).toBe('2 need you')
+    expect(others()!.nextElementSibling!.className).toBe('page-nav-actions')
+    await act(async () => others()!.click())
+    expect(location.pathname).toBe('/w/wkey0000')
+  })
+
+  test('are counted as more on a page that has a call itself, which is not counted', async () => {
+    await withCalls([call('plan', NOW - 9000), call('other', NOW - 1000)])
+    expect(others()!.getAttribute('aria-label')).toBe('1 more needs you')
+    await act(async () => others()!.click())
+    expect(location.pathname).toBe('/p/other')
+  })
+
+  test('are not said where this page alone needs the person, or to a screen', async () => {
+    await withCalls([call('plan', NOW)])
+    expect(others()).toBeNull()
+    act(() => root.unmount())
+    host.remove()
+    await withCalls([call('other', NOW)], 'screen')
+    expect(others()).toBeNull()
+  })
 })
 
 describe('Escape on a page', () => {

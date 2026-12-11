@@ -1,0 +1,422 @@
+// What the grid of pages works out from what the backend gives: one card for each workspace and
+// each page that is no workspace's face, how each card stands and what it says of that, what came
+// of a card since the person last opened it, the filters, the order and how it is held, and where
+// the arrows lead among the cards.
+import { ALIVE, type WorkspaceFacts } from '@it/protocol'
+import { describe, expect, test } from 'vitest'
+import {
+  arranged,
+  type Box,
+  cardsOf,
+  findable,
+  found,
+  type GridCard,
+  inFilter,
+  liveFirstKept,
+  noteSeen,
+  type PageCardRow,
+  pageCard,
+  type SeenKept,
+  seenAt,
+  seenKept,
+  sorted,
+  stepFrom,
+  type WorkspaceCardRow,
+  workspaceCard,
+} from './grid-data'
+import type { ScreenRow } from './start-data'
+
+const NOW = new Date(2026, 11, 5, 18, 42).getTime()
+const MIN = 60_000
+const HOUR = 60 * MIN
+const DAY = 24 * HOUR
+
+const facts = (over: Partial<WorkspaceFacts> = {}): WorkspaceFacts => ({
+  start: 'handed_off',
+  startStopped: false,
+  bound: true,
+  via: null,
+  run: null,
+  turn: null,
+  ended: null,
+  stoppedAt: null,
+  machine: { seenAt: NOW - 5_000, off: false, revoked: false },
+  ...over,
+})
+const ws = (key: string, over: Partial<WorkspaceCardRow> = {}): WorkspaceCardRow => ({
+  key,
+  title: `Workspace ${key}`,
+  harness: 'claude-code',
+  via: null,
+  machine: { id: 'm1', name: 'studio' },
+  folder: 'it',
+  status: 'idle',
+  failure: null,
+  stopping: false,
+  facts: facts(),
+  said: null,
+  doing: null,
+  doings: [],
+  face: null,
+  call: null,
+  pinned: false,
+  createdAt: NOW - 60 * MIN,
+  updatedAt: NOW - 30 * MIN,
+  archivedAt: null,
+  ...over,
+})
+const page = (slug: string, over: Partial<PageCardRow> = {}): PageCardRow => ({
+  id: `id-${slug}`,
+  slug,
+  title: `Page ${slug}`,
+  version: 1,
+  updatedAt: NOW - 20 * MIN,
+  agent: 'codex',
+  machine: 'laptop',
+  pending: 0,
+  pinned: false,
+  session: { harness: 'codex', id: `s-${slug}` },
+  call: null,
+  work: { turn: null, machineSeenAt: NOW - 5_000, stoppedAt: null },
+  saidAt: null,
+  ...over,
+})
+const screen = (over: Partial<ScreenRow>): ScreenRow => ({
+  id: 'd1',
+  name: 'TV',
+  here: false,
+  kind: 'tv',
+  viewport: null,
+  paired: true,
+  lastSeenAt: NOW,
+  awakeUntil: NOW + MIN,
+  shows: null,
+  lockedTo: null,
+  ...over,
+})
+/** Everything from before an hour ago counts as seen, and nothing was opened since. */
+const SEEN: SeenKept = { since: NOW - HOUR, at: {} }
+const working = facts({ turn: { since: NOW - 3 * MIN, endedAt: null } })
+const call = { id: 'c1', sentence: 'Two openings are on the page. Choose one.', at: NOW - 4 * MIN, framed: true }
+const cards = (pages: PageCardRow[], workspaces: WorkspaceCardRow[], seen = SEEN, screens: ScreenRow[] = []) => cardsOf(pages, workspaces, screens, NOW, seen)
+const byKey = (all: GridCard[]) => Object.fromEntries(all.map((c) => [c.key, c]))
+
+describe('the cards', () => {
+  test('there is one card for every workspace and for every page that is not a workspace’s face', () => {
+    const all = cards(
+      [page('plan'), page('other', { pending: 3 }), page('draft', { version: null }), page('putting-up', { version: null, workspace: 'wb' })],
+      [ws('wa', { face: { slug: 'plan', title: 'Page plan', version: 1 } }), ws('wb'), ws('wold', { archivedAt: NOW - DAY })],
+    )
+    // The workspace whose face is `plan` is that page's one card. A page with nothing published is a
+    // card of its own, drawn as its stand-in, but where it is a workspace's, whose card stands for it;
+    // an archived workspace is no card
+    expect(all.map((c) => c.key).sort()).toEqual(['p:draft', 'p:other', 'w:wa', 'w:wb'])
+    const c = byKey(all)
+    expect(c['w:wa']).toMatchObject({
+      href: '/w/wa',
+      id: 'wa',
+      app: 'Claude Code',
+      agent: 'claude-code',
+      picture: { id: 'id-plan', title: 'Page plan', version: 1 },
+      words: [],
+    })
+    expect(c['p:other']).toMatchObject({
+      href: '/p/other',
+      id: 'other',
+      app: 'Codex',
+      agent: 'codex',
+      picture: { id: 'id-other', version: 1 },
+      pending: 3,
+      harness: 'codex',
+      machine: 'laptop',
+    })
+    expect(c['p:draft']).toMatchObject({ picture: { id: 'id-draft', version: null } })
+    expect([workspaceCard('wa'), pageCard('other')]).toEqual(['w:wa', 'p:other'])
+  })
+
+  test('a workspace with no page yet shows its agent’s latest words, the newest last', () => {
+    const [c] = cards(
+      [],
+      [
+        ws('wa', {
+          facts: working,
+          doings: [
+            { text: 'Reading the 38 changes', at: NOW - 3 * MIN },
+            { text: 'Writing “What is new”', at: NOW - MIN },
+          ],
+          said: { text: 'Grouping them: what is new, what is fixed.', at: NOW - 2 * MIN },
+        }),
+      ],
+    )
+    expect(c?.words).toEqual(['Reading the 38 changes', 'Grouping them: what is new, what is fixed.', 'Writing “What is new”'])
+    expect(c?.picture).toBeNull()
+  })
+
+  test('a card that needs the person says its call in the agent’s own sentence, for a workspace and for a page', () => {
+    const c = byKey(
+      cards([page('outage', { call }), page('face')], [ws('wa', { call, face: { slug: 'face', title: 'Face', version: 2 } }), ws('wb', { call })]),
+    )
+    for (const key of ['p:outage', 'w:wa', 'w:wb']) expect(c[key]).toMatchObject({ state: 'needs', sentence: call.sentence, mark: null, unseen: false })
+  })
+
+  test('a card whose agent is at work says what it is doing where it has a page, and only Working where it has none or is a page of its own', () => {
+    const c = byKey(
+      cards(
+        [page('runs'), page('alone', { work: { turn: { since: NOW - MIN, endedAt: null }, machineSeenAt: NOW - 5_000, stoppedAt: null } })],
+        [
+          ws('wa', { facts: working, face: { slug: 'runs', title: 'Runs', version: 1 }, doing: { text: 'finding what got slower', at: NOW - 10_000 } }),
+          ws('wb', { facts: working, doing: { text: 'Reading what you asked', at: NOW - 10_000 } }),
+          ws('wc', { facts: working, face: null }),
+        ],
+      ),
+    )
+    expect(c['w:wa']).toMatchObject({ state: 'working', sentence: 'finding what got slower', mark: null })
+    // Before it has a page its words are the picture, and the corner says that it is at work
+    expect(c['w:wb']).toMatchObject({ state: 'working', sentence: null, mark: 'Working' })
+    expect(c['w:wc']).toMatchObject({ state: 'working', sentence: null, mark: 'Working' })
+    expect(c['p:alone']).toMatchObject({ state: 'working', sentence: null, mark: 'Working' })
+  })
+
+  test('a page’s agent is at work only while its machine is there to say so, and not past a stop', () => {
+    const turn = { since: NOW - MIN, endedAt: null }
+    const state = (work: PageCardRow['work']) => cards([page('p', { work })], [])[0]?.state
+    expect(state({ turn, machineSeenAt: NOW - 5_000, stoppedAt: null })).toBe('working')
+    expect(state({ turn, machineSeenAt: NOW - ALIVE.onlineMs - 1000, stoppedAt: null })).toBe('rest')
+    expect(state({ turn, machineSeenAt: NOW - 5_000, stoppedAt: NOW })).toBe('rest')
+    expect(state({ turn: { since: NOW - MIN, endedAt: NOW - 1000 }, machineSeenAt: NOW - 5_000, stoppedAt: null })).toBe('rest')
+    // A backend that says nothing of a page's work says nothing of it here
+    expect(state(undefined)).toBe('rest')
+  })
+
+  test('a start that failed and a workspace that was stopped say so in the corner, and neither needs the person', () => {
+    const c = byKey(
+      cards(
+        [],
+        [
+          ws('wfail', { status: 'failed', facts: facts({ bound: false, ended: { at: NOW - 5 * MIN, outcome: 'failed', failure: 'exited' } }) }),
+          ws('wstop', { facts: facts({ stoppedAt: NOW - MIN }) }),
+        ],
+      ),
+    )
+    expect(c['w:wfail']).toMatchObject({ state: 'rest', mark: 'Could not start' })
+    expect(c['w:wstop']).toMatchObject({ state: 'rest', mark: 'Stopped' })
+  })
+
+  test('the line under a card names the other screen that shows it, or that it is to be shown on', () => {
+    const tv = screen({ id: 'd-tv', name: 'TV' })
+    const here = screen({ id: 'd-here', name: 'Desk', here: true, shows: { slug: 'plan', title: 'Plan', workspace: null } })
+    const c = byKey(
+      cardsOf(
+        [page('plan'), page('wall')],
+        [ws('wa', { showOn: 'd-tv' }), ws('wb', { showOn: 'd-here' })],
+        [here, { ...tv, shows: { slug: 'wall', title: 'Wall', workspace: null } }],
+        NOW,
+        SEEN,
+      ),
+    )
+    expect(c['w:wa']?.screen).toBe('TV')
+    expect(c['p:wall']?.screen).toBe('TV')
+    // This screen is no other screen
+    expect(c['p:plan']?.screen).toBeNull()
+    expect(c['w:wb']?.screen).toBeNull()
+  })
+})
+
+describe('what came of a card since it was last opened', () => {
+  test('a card is marked when it finished, said something or changed its page after the person last had it open', () => {
+    const fresh = byKey(
+      cards(
+        [page('new', { updatedAt: NOW - 5 * MIN }), page('old', { updatedAt: NOW - 2 * HOUR }), page('said', { updatedAt: NOW - 2 * HOUR, saidAt: NOW - MIN })],
+        [
+          ws('wdone', {
+            milestones: {
+              asked: NOW - 30 * MIN,
+              claimed: null,
+              began: null,
+              bound: null,
+              heard: null,
+              ended: { at: NOW - 6 * MIN, outcome: 'ok', failure: null, code: 0 },
+            },
+          }),
+          ws('wsaid', { said: { text: 'The plan is on the page.', at: NOW - 2 * MIN } }),
+          ws('wquiet'),
+        ],
+      ),
+    )
+    expect(Object.fromEntries(Object.entries(fresh).map(([k, c]) => [k, c.unseen]))).toEqual({
+      'p:new': true,
+      'p:old': false,
+      'p:said': true,
+      'w:wdone': true,
+      'w:wsaid': true,
+      'w:wquiet': false,
+    })
+    // Opened since, nothing is new about them
+    const opened: SeenKept = { since: NOW - HOUR, at: { 'p:new': NOW - MIN, 'w:wsaid': NOW - MIN } }
+    const after = byKey(
+      cards([page('new', { updatedAt: NOW - 5 * MIN })], [ws('wsaid', { said: { text: 'The plan is on the page.', at: NOW - 2 * MIN } })], opened),
+    )
+    expect([after['p:new']?.unseen, after['w:wsaid']?.unseen]).toEqual([false, false])
+  })
+
+  test('a card at work or one that needs the person carries its own chip, and no dot', () => {
+    const c = byKey(cards([page('p', { updatedAt: NOW - MIN, call })], [ws('wa', { facts: working, said: { text: 'On it.', at: NOW - MIN } })]))
+    expect([c['p:p']?.unseen, c['w:wa']?.unseen]).toEqual([false, false])
+  })
+
+  test('a browser begins to keep what was opened when the grid is first drawn in it, so that nothing from before is marked', () => {
+    const held = new Map<string, string>()
+    const store = { getItem: (k: string) => held.get(k) ?? null, setItem: (k: string, v: string) => void held.set(k, v) }
+    const first = seenKept(NOW, store)
+    expect(first).toEqual({ since: NOW, at: {} })
+    // Kept: asked again later, it is still since then
+    expect(seenKept(NOW + HOUR, store).since).toBe(NOW)
+    expect(seenAt(first, 'p:x')).toBe(NOW)
+    const noted = noteSeen('p:x', NOW + MIN, store)
+    expect(seenAt(noted, 'p:x')).toBe(NOW + MIN)
+    expect(seenAt(seenKept(NOW + HOUR, store), 'p:x')).toBe(NOW + MIN)
+    // An earlier moment noted later moves nothing back
+    expect(seenAt(noteSeen('p:x', NOW, store), 'p:x')).toBe(NOW + MIN)
+    // A browser that keeps nothing marks nothing, and does not fail
+    expect(seenKept(NOW, null)).toEqual({ since: NOW, at: {} })
+    expect(() => noteSeen('p:y', NOW, null)).not.toThrow()
+  })
+})
+
+describe('the filters and the search', () => {
+  const all = cards(
+    [page('needs', { call }), page('pinned', { pinned: true, updatedAt: NOW - 2 * HOUR }), page('fresh', { updatedAt: NOW - MIN })],
+    [ws('wwork', { facts: working, title: 'Release notes' }), ws('wrest', { machine: { id: 'm2', name: 'tower' }, via: 't3' })],
+  )
+  const keys = (f: Parameters<typeof inFilter>[1]) =>
+    all
+      .filter((c) => inFilter(c, f))
+      .map((c) => c.key)
+      .sort()
+
+  test('each filter holds the cards in its state, and Finished the cards something came of', () => {
+    expect(keys('all')).toHaveLength(5)
+    expect(keys('working')).toEqual(['w:wwork'])
+    expect(keys('needs')).toEqual(['p:needs'])
+    expect(keys('finished')).toEqual(['p:fresh'])
+    expect(keys('pinned')).toEqual(['p:pinned'])
+  })
+
+  test('the search finds a card by its name, its id, its agent app or its machine, in any letter case', () => {
+    const hits = (typed: string) =>
+      all
+        .filter((c) => found(c, typed))
+        .map((c) => c.key)
+        .sort()
+    expect(hits('release')).toEqual(['w:wwork'])
+    expect(hits('TOWER')).toEqual(['w:wrest'])
+    expect(hits('codex')).toEqual(['p:fresh', 'p:needs', 'p:pinned'])
+    expect(hits('  ')).toHaveLength(5)
+    expect(hits('a chessboard')).toEqual([])
+    // By its id, as a page is: its slug, or a workspace's key
+    expect(hits('needs')).toEqual(['p:needs'])
+    expect(hits('wrest')).toEqual(['w:wrest'])
+  })
+})
+
+describe('the order', () => {
+  const a = page('a', { title: 'Alpha', updatedAt: NOW - 50 * MIN })
+  const b = page('b', { title: 'Bravo', updatedAt: NOW - 10 * MIN, pinned: true })
+  const c = page('c', { title: 'Charlie', updatedAt: NOW - 30 * MIN, call })
+  const w = ws('w', { title: 'Delta', facts: working, updatedAt: NOW - 40 * MIN })
+  const e = page('e', { title: 'Echo', updatedAt: NOW - 5 * MIN })
+  const all = cards([a, b, c, e], [w])
+  const titles = (list: GridCard[]) => list.map((x) => x.title)
+
+  test('the pinned lead in every order, and with Working and Needs you first, among them and among the rest the cards that need the person come first, then those at work, then the others, each in the chosen order', () => {
+    expect(titles(sorted(all, 'newest', true))).toEqual(['Bravo', 'Charlie', 'Delta', 'Echo', 'Alpha'])
+    expect(titles(sorted(all, 'oldest', true))).toEqual(['Bravo', 'Charlie', 'Delta', 'Alpha', 'Echo'])
+    expect(titles(sorted(all, 'az', true))).toEqual(['Bravo', 'Charlie', 'Delta', 'Alpha', 'Echo'])
+    expect(titles(sorted(all, 'za', true))).toEqual(['Bravo', 'Charlie', 'Delta', 'Echo', 'Alpha'])
+    // A pinned card that needs the person leads the pinned
+    const pinnedCall = cards([a, b, { ...c, pinned: true }, e], [w])
+    expect(titles(sorted(pinnedCall, 'newest', true))).toEqual(['Charlie', 'Bravo', 'Delta', 'Echo', 'Alpha'])
+  })
+
+  test('with that switched off, the pinned lead and every card is in the chosen order alone', () => {
+    expect(titles(sorted(all, 'newest', false))).toEqual(['Bravo', 'Echo', 'Charlie', 'Delta', 'Alpha'])
+    expect(titles(sorted(all, 'oldest', false))).toEqual(['Bravo', 'Alpha', 'Delta', 'Charlie', 'Echo'])
+    expect(titles(sorted(all, 'az', false))).toEqual(['Bravo', 'Alpha', 'Charlie', 'Delta', 'Echo'])
+    expect(titles(sorted(all, 'za', false))).toEqual(['Bravo', 'Echo', 'Delta', 'Charlie', 'Alpha'])
+  })
+
+  test('once drawn, a card stays where it is when its agent finishes, and a new card goes first after the pinned without moving another', () => {
+    const drawn = arranged(all, null, 'newest', true)
+    expect(titles(drawn.cards)).toEqual(['Bravo', 'Charlie', 'Delta', 'Echo', 'Alpha'])
+    // The workspace finishes and the call is answered: sorted afresh they would move, and held they do not
+    const later = cards([a, b, { ...c, call: null }, e], [{ ...w, facts: facts(), updatedAt: NOW }])
+    expect(titles(sorted(later, 'newest', true))).toEqual(['Bravo', 'Delta', 'Echo', 'Charlie', 'Alpha'])
+    const held = arranged(later, drawn.order, 'newest', true)
+    expect(titles(held.cards)).toEqual(['Bravo', 'Charlie', 'Delta', 'Echo', 'Alpha'])
+    // A card that was not there goes first among the rest, the pinned still lead, and the others keep their places
+    const more = arranged([...later, ...cards([page('f', { title: 'Foxtrot' })], [])], held.order, 'newest', true)
+    expect(titles(more.cards)).toEqual(['Bravo', 'Foxtrot', 'Charlie', 'Delta', 'Echo', 'Alpha'])
+    // A new pinned card goes first of all
+    const pinnedToo = arranged([...later, ...cards([page('g', { title: 'Golf', pinned: true })], [])], held.order, 'newest', true)
+    expect(titles(pinnedToo.cards)).toEqual(['Golf', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Alpha'])
+    // One that left, as a card leaves a filter, has its place again when it is back
+    const without = arranged(
+      later.filter((x) => x.title !== 'Bravo'),
+      more.order,
+      'newest',
+      true,
+    )
+    expect(titles(without.cards)).toEqual(['Charlie', 'Delta', 'Echo', 'Alpha'])
+    expect(titles(arranged(later, without.order, 'newest', true).cards)).toEqual(['Bravo', 'Charlie', 'Delta', 'Echo', 'Alpha'])
+  })
+
+  test('what this browser kept of the switch is read as it was kept, and anything else is the default', () => {
+    expect([liveFirstKept(null), liveFirstKept('on'), liveFirstKept('off')]).toEqual([true, true, false])
+  })
+})
+
+describe('the arrows among the cards', () => {
+  // Four columns of three rows, the last row with two cards
+  const boxes: Box[] = Array.from({ length: 10 }, (_, i) => ({ left: 40 + (i % 4) * 340, top: 120 + Math.floor(i / 4) * 280, width: 320, height: 250 }))
+
+  test('left and right go to the card before and after, and stop at the ends', () => {
+    expect(stepFrom(boxes, 5, 'ArrowRight')).toBe(6)
+    expect(stepFrom(boxes, 5, 'ArrowLeft')).toBe(4)
+    // From the end of a row, right goes on to the next row
+    expect(stepFrom(boxes, 3, 'ArrowRight')).toBe(4)
+    expect(stepFrom(boxes, 0, 'ArrowLeft')).toBeNull()
+    expect(stepFrom(boxes, 9, 'ArrowRight')).toBeNull()
+  })
+
+  test('up and down go to the card of the next row that is nearest above or below', () => {
+    expect(stepFrom(boxes, 1, 'ArrowDown')).toBe(5)
+    expect(stepFrom(boxes, 5, 'ArrowUp')).toBe(1)
+    expect(stepFrom(boxes, 5, 'ArrowDown')).toBe(9)
+    // Where the row below is short, the nearest card of it
+    expect(stepFrom(boxes, 7, 'ArrowDown')).toBe(9)
+    expect(stepFrom(boxes, 2, 'ArrowUp')).toBeNull()
+    expect(stepFrom(boxes, 8, 'ArrowDown')).toBeNull()
+  })
+})
+
+describe('what the finder lists and the bar counts', () => {
+  test('every workspace that is not archived, opening as itself, and every page that is no workspace’s face', () => {
+    const listed = findable(
+      [page('plan', { updatedAt: NOW - 2 * MIN }), page('other'), page('putting-up', { version: null, workspace: 'wb' })],
+      [
+        ws('wa', { title: 'Kitchen', face: { slug: 'plan', title: 'Page plan', version: 1 }, updatedAt: NOW - 30 * MIN }),
+        ws('wb', { title: 'Notes', via: 't3' }),
+        ws('wold', { archivedAt: NOW - DAY }),
+      ],
+    )
+    expect(listed.map((x) => [x.title, x.href]).sort()).toEqual([
+      ['Kitchen', '/w/wa'],
+      ['Notes', '/w/wb'],
+      ['Page other', '/p/other'],
+    ])
+    // A workspace is as new as its page
+    expect(listed.find((x) => x.slug === 'wa')).toMatchObject({ agent: 'claude-code', updatedAt: NOW - 2 * MIN })
+    // Without workspaces it is every page
+    expect(findable([page('plan'), page('draft', { version: null })], undefined).map((x) => x.href)).toEqual(['/p/plan', '/p/draft'])
+  })
+})

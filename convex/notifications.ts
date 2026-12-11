@@ -1,7 +1,7 @@
 // A notification is the agent speaking to the person outside any one page. It is stored, so it
 // survives a reload; it shows as a toast and in a tray; and when the display it is meant for
 // does not have the site open, it goes out as a web push (push.ts).
-import { LIMITS, MESSAGE, QUOTA } from '@it/protocol'
+import { LIMITS, MESSAGE, QUOTA, START } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
@@ -46,6 +46,8 @@ export const send = mutation({
         // Pressing a button records an action of its name, and this name is kept for what a
         // person types above a page: a press would be refused, with the button still offered
         if (b.action === MESSAGE) fail('invalid', `A button may not send an action named ${MESSAGE}, which is what a person types above a page.`)
+        // Nor the name a workspace's start goes under, which a press would be refused as well
+        if (b.action === START) fail('invalid', `A button may not send an action named ${b.action}, which only It's site records.`)
       }
     }
     // To the display named, by its name or its id, to every display agents may use, or else to

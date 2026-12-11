@@ -1675,6 +1675,7 @@ iframe.page-frame.is-loaded {
 }
 
 .notif-item {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -2886,6 +2887,173 @@ span.card-fallback {
   }
 }
 
+/* A call its agent made for the person (`it attention`): a thin head of the site's own with the
+   call's sentence, and under it the small page in its frame, on the agent's own ground */
+.call {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--interactive);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--wait) 40%, var(--line)),
+    var(--shadow-card);
+}
+.call-head {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding: 10px 13px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.call-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  align-self: center;
+  background: var(--wait);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wait) 24%, transparent);
+}
+.call-sentence {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.call-since {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--fg-faint);
+  font-variant-numeric: tabular-nums;
+}
+.call[data-answered] .call-since {
+  color: var(--ok);
+}
+.call-frame {
+  /* A document's own ground, until the small page draws its own, with the site's line over it */
+  background: #fff;
+  box-shadow: 0 -1px 0 var(--line);
+  transition: height 0.18s var(--ease-out);
+}
+.call-page {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  opacity: 0;
+  transition: opacity 0.2s var(--ease-out);
+}
+.call-frame[data-shown="true"] .call-page {
+  opacity: 1;
+}
+.call[data-answered] .call-frame {
+  opacity: 0.5;
+  pointer-events: none;
+}
+/* One that has only just come onto the screen takes no press yet */
+.call[data-fresh] .call-frame {
+  pointer-events: none;
+}
+.call-elsewhere,
+.call-failed {
+  padding: 0 13px 11px;
+  font-size: 12.5px;
+  color: var(--fg-muted);
+}
+.call-seen {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 8px 8px 13px;
+  border-radius: 12px;
+  font-size: 13px;
+  background: var(--interactive);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.call-seen span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.call-away {
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--fg-faint);
+}
+.call-away:hover {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+/* In the bar of an opened page: how many other pages need the person, which leads to the first */
+.need-others {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wait) 64%, transparent);
+  color: var(--fg);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 18.75px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .need-others:hover {
+    background: var(--interactive);
+  }
+}
+.need-others:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+  border-radius: 7px;
+}
+.need-others i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--wait);
+}
+.need-others b {
+  font-weight: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.need-others span {
+  margin-left: -3px;
+}
+/* Where there is little room, and on a phone, it is the dot and the number */
+.need-others--small span {
+  display: none;
+}
+@media (max-width: 720px) {
+  .need-others span {
+    display: none;
+  }
+}
+
+/* Under the bar above a page */
+.page-call,
+.page-view > .call-seen {
+  margin: 8px 12px;
+  flex: none;
+}
+
 /* What the page's agent said above the page, and the box to type to it in: a strip under the bar */
 .page-talk {
   flex: none;
@@ -3156,9 +3324,29 @@ span.card-fallback {
 .toast[data-link="true"] {
   cursor: pointer;
 }
+/* The site's own cover over a notification that has only just come or moved, which takes a press until it has stayed where it is for a moment */
+.note-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  background: transparent;
+  cursor: default;
+}
 .toast--own {
   padding: 10px 15px;
   width: auto;
+}
+/* Words with one thing to do about them, such as Undo: the button sits after the words, on one line where it fits */
+.toast--act {
+  flex-direction: row;
+  align-items: center;
+  gap: 14px;
+  padding: 7px 7px 7px 15px;
+}
+.toast-own-act {
+  flex: none;
+  padding: 5px 12px;
 }
 .shell[data-view="page"] .toast-stack {
   top: calc(var(--nav-h) + 10px + env(safe-area-inset-top, 0px));
@@ -3223,6 +3411,13 @@ span.card-fallback {
   font-weight: 620;
   letter-spacing: -0.024em;
   line-height: 1.18;
+}
+
+/* A switch that is the whole of its row: what it switches at the left, the switch at the right */
+.switch--row {
+  flex: 1;
+  justify-content: space-between;
+  color: var(--fg);
 }
 
 .list-view section {
@@ -4286,4 +4481,147 @@ fieldset.media-bar {
     content: attr(data-short);
     font-size: 12px;
   }
+}
+
+/* ══ Files sent with what the person types: chips in a box, tiles in the conversation ══ */
+
+.att-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.att-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  height: 46px;
+  max-width: 280px;
+  padding: 0 8px 0 6px;
+  border-radius: 12px;
+  background: var(--panel-2);
+  font-size: 12.5px;
+  overflow: hidden;
+  animation: pill-in 0.28s var(--ease-out) both;
+}
+.att-chip--compact {
+  height: 38px;
+  max-width: 220px;
+  border-radius: 10px;
+  gap: 7px;
+}
+.att-th {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+.att-chip--compact .att-th {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+.att-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.att-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.3;
+}
+.att-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.att-text small {
+  color: var(--fg-faint);
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.att-x {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin-left: 2px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  color: var(--fg-faint);
+  transition:
+    color 0.12s var(--ease-swift),
+    background 0.12s var(--ease-swift);
+}
+.att-x:hover {
+  color: var(--fg);
+  background: var(--interactive);
+}
+.att-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+}
+.att-bar i {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+  transition: width 0.2s var(--ease-swift);
+}
+.att-drop {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--interactive) 88%, transparent);
+  font-size: 15px;
+  font-weight: 550;
+  pointer-events: none;
+}
+.att-sent {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.att-sent-one {
+  width: 64px;
+  height: 44px;
+  border-radius: 8px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--panel-2);
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+.att-ending {
+  font-weight: 500;
+}
+
+/* ══ Shared by every view ══ */
+
+/* An icon and an agent app's mark are blocks of their own size, in a row or out of one, wherever they are drawn */
+.amark,
+.glyph {
+  display: block;
+  flex: none;
 }

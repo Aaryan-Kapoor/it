@@ -1,0 +1,536 @@
+// A call: an agent calling for the person with `it attention`, as the site shows one.
+//
+// A call is one sentence, and may carry a small page of the agent's own. The small page is an
+// agent's document, held to all a page is held to: it is shown from the pages' port, in a frame
+// of its own with a ticket of its own, sandboxed, and it reaches the site only over the channel
+// the site hands it. The site believes one thing it says: that it wants to send an action. The
+// site sends that for it as the call's answer, which ends the call, and gives the frame the
+// height the small page says it has, within bounds of the site's own. Where calls are shown one
+// after another, it also takes from the small page that an arrow or Escape was pressed in it and
+// left alone, while the keyboard is in its frame, and does with the key what it does with its
+// own. Nothing else is taken from it: it keeps nothing, opens no device and hosts no player.
+//
+// A call with no small page is its sentence alone, and ends when the person opens its page in a
+// browser of their own (`useSeen`).
+import {
+  type AttentionCall,
+  CALL_FRAME,
+  CALL_KEYS,
+  type CallKey,
+  CHANNEL_VERSION,
+  contentPort,
+  jsonText,
+  LIMITS,
+  MESSAGE,
+  PROTOCOL_VERSION,
+  SANDBOX,
+  type SiteToPage,
+  START,
+} from '@it/protocol'
+import { useConvex, useMutation } from 'convex/react'
+import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
+import { actedIn, attendance, frameSays } from './attended'
+import { askTwice } from './backend'
+import { ageSaid, api, backendNow, displayKey, refusal, useNow } from './lib'
+import { thisSession } from './outbox'
+
+export type Call = AttentionCall
+
+/** What became of a call's answer, as its small page is told. */
+type Outcome = { ok: true; actionId: string } | { ok: false; error: string }
+/** What a call's small page sends the site, as far as the site reads it before it is checked. */
+type Asked = { type?: unknown; requestId?: unknown; envelope?: { clientActionId?: unknown; name?: unknown; payload?: unknown } }
+
+/** What is said when the small page of a call sends its answer after the call was closed. */
+export const CALL_CLOSED = 'That call is no longer open.'
+/** What is said when the small page of a call sends its answer while it is framed out of the person's sight. */
+export const CALL_UNSEEN = 'This call is not in front of the person yet, so nothing it sends is taken for an answer.'
+/** How long after the small page of a call was shown afresh, because its showing ran out, before it is shown afresh for that again. */
+const AFRESH_EVERY_MS = 60_000
+/**
+ * How long after a call comes onto the screen, takes another's place there, or moves or changes
+ * its size on the screen, its small page takes no press: a press aimed at what was there a moment
+ * before lands nowhere, and never on an answer the person has not read.
+ */
+export const CALL_STILL_MS = 600
+/** How many actions the small page of a call may send in a minute: one answers it, and the rest are refused before the backend hears of them. */
+const ANSWERS_A_MINUTE = 12
+/**
+ * How often the frame follows what the small page says of its height: a small page that changes
+ * it more than `most` times within `withinMs` is followed no longer for the rest of that showing,
+ * and scrolls in the frame it has. Each change keeps the call from a press for `CALL_STILL_MS`,
+ * so a small page that changed its height without end would keep the person from answering it,
+ * or from anything of It's own that its frame moves.
+ */
+export const CALL_HEIGHTS = { most: 12, withinMs: 10_000 } as const
+
+/**
+ * Whether what `box` holds has stayed where it is on the screen and as large as it is, and has
+ * been drawn as `look` says for as long, for `CALL_STILL_MS`. `of` says what of its box is looked
+ * at, which is all of it unless the view says otherwise. Where it is and how large are looked
+ * at on every frame the browser draws, so whatever moves it is caught: a small page that says it
+ * is taller, a call that comes above it, the window being made smaller. What the view itself
+ * changes, it says in `look`: a change there takes the stillness away before that drawing is
+ * painted, and not on the frame after. While it is not still, the view lays a shield of the
+ * site's own over it, or has its small page take no press. The box is whatever element `box`
+ * holds at each look, which may come to be drawn, or be drawn anew, after this began: whichever it
+ * is, its size and its holder's are watched from the moment it is there, and one that is no longer
+ * held is watched no longer.
+ */
+export function useStill(box: RefObject<Element | null>, look: unknown, of: (r: DOMRect) => string = whole): boolean {
+  const [still, setStill] = useState(false)
+  const settling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  /** Watches the element `box` holds now, where it is not the one watched already. */
+  const watch = useRef<() => void>(() => {})
+  const unsettle = useCallback(() => {
+    setStill(false)
+    clearTimeout(settling.current)
+    settling.current = setTimeout(() => setStill(true), CALL_STILL_MS)
+  }, [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: begun again each time it is drawn otherwise
+  useLayoutEffect(() => unsettle(), [look, unsettle])
+  // Each time the view is drawn, as soon as it is drawn: the element may have come or been replaced
+  useLayoutEffect(() => watch.current())
+  useEffect(() => {
+    // Nothing yet at the first look, which is the drawing that began the first settling
+    let was: string | null = null
+    // Looked at before the browser paints a frame, on each frame, and as soon as it has laid out a
+    // change of size, and the cover is put on at once, in that same frame
+    const look = () => {
+      follow()
+      const r = box.current?.getBoundingClientRect()
+      const at = r ? of(r) : ''
+      if (at === was) return
+      const before = was
+      was = at
+      if (before !== null) flushSync(unsettle)
+    }
+    // Its own size, and the size of what holds it, which changes as anything beside it grows
+    const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(look) : null
+    let watched: Element | null = null
+    let holder: Element | null = null
+    const follow = () => {
+      const el = box.current
+      if (!sized || (el === watched && (el?.parentElement ?? null) === holder)) return
+      if (watched) sized.unobserve(watched)
+      if (holder) sized.unobserve(holder)
+      watched = el
+      holder = el?.parentElement ?? null
+      if (watched) sized.observe(watched)
+      if (holder) sized.observe(holder)
+    }
+    watch.current = follow
+    follow()
+    let frame = requestAnimationFrame(function looked() {
+      look()
+      frame = requestAnimationFrame(looked)
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      sized?.disconnect()
+      watch.current = () => {}
+      clearTimeout(settling.current)
+    }
+  }, [box, unsettle, of])
+  return still
+}
+/** Where a box is on the screen and how large, all of it. */
+const whole = (r: DOMRect): string => `${r.left} ${r.top} ${r.width} ${r.height}`
+
+const pages = () => `${location.protocol}//${location.hostname}:${contentPort(Number(location.port) || (location.protocol === 'https:' ? 443 : 80))}`
+
+/** The height the frame is given for what the small page says of its own: a whole number of pixels within the site's bounds, or nothing for what is no height. */
+export function frameHeight(said: unknown, most: number = CALL_FRAME.maxHeight): number | null {
+  if (typeof said !== 'number' || !Number.isFinite(said) || said <= 0) return null
+  return Math.max(CALL_FRAME.minHeight, Math.min(Math.ceil(said), Math.max(CALL_FRAME.minHeight, Math.floor(most))))
+}
+
+/**
+ * What the small page of a call may send as the call's answer, as the site sends it on: its name,
+ * and what it carries as JSON text. Refused, in words for the page, where the name is one the
+ * site itself records under, where what it carries is no JSON or too much, and where it carries a
+ * file: a call's answer is data, and files are sent from the page the call is for.
+ */
+export function answerOf(envelope: { name?: unknown; payload?: unknown }): { name: string; payload: string } {
+  const name = typeof envelope.name === 'string' ? envelope.name : ''
+  if (name === MESSAGE || name === START) throw new Error(`A page may not send an action named ${name}.`)
+  const files: Blob[] = []
+  const payload = jsonText(envelope.payload, LIMITS.actionPayloadBytes, files)
+  if (files.length) throw new Error('The small page of a call sends no files. Send them from the page the call is for.')
+  return { name, payload }
+}
+
+/**
+ * The small page of a call, in its frame. `most` is the most height the frame is given, where
+ * the place it is shown in has less room than a call may take. `room` is the height the frame is
+ * given whatever its page says of its own, where the place it is shown in keeps one height: a
+ * page taller than that scrolls in it. `onAnswered` is told once the call's answer has been
+ * accepted, and `onHeight` how tall the small page says it is, held to what a call's frame may
+ * be, each time it says so. While `quiet`, the small page is framed and measured and nothing it
+ * sends is taken for the call's answer: it is not the one the person is looking at. `onKey` is
+ * told of an arrow or Escape that was pressed in the small page and that the page did not use,
+ * while the keyboard is in its frame.
+ */
+export function CallFrame({
+  call,
+  title,
+  most,
+  room,
+  quiet = false,
+  onAnswered,
+  onHeight,
+  onKey,
+}: {
+  call: Call
+  title: string
+  most?: number
+  room?: number
+  quiet?: boolean
+  onAnswered?: () => void
+  onHeight?: (height: number) => void
+  onKey?: (key: CallKey) => void
+}) {
+  const convex = useConvex()
+  const frame = useRef<HTMLIFrameElement>(null)
+  const [address, setAddress] = useState<string | null>(null)
+  const [shown, setShown] = useState(false)
+  const [height, setHeight] = useState<number | null>(null)
+  /** Whether the small page changed its height so often that the frame follows it no longer, and lets it scroll. */
+  const [unfollowed, setUnfollowed] = useState(false)
+  const [failed, setFailed] = useState<string | null>(null)
+  /** Counted up to have the small page shown afresh, when its showing ran out. */
+  const [again, setAgain] = useState(0)
+  const lapsedAt = useRef(0)
+  const answered = useRef(onAnswered)
+  answered.current = onAnswered
+  const heard = useRef(onHeight)
+  heard.current = onHeight
+  const hushed = useRef(quiet)
+  hushed.current = quiet
+  const keyed = useRef(onKey)
+  keyed.current = onKey
+  /** When the small page last came into view while the browser said the person had just acted. */
+  const cameInView = useRef(0)
+  const limit = most ?? CALL_FRAME.maxHeight
+
+  // A showing of the call's small page, as a page's is asked for: a mount, and its one ticket
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `again` is counted up to have the small page shown afresh, and is read by nothing
+  useEffect(() => {
+    let live = true
+    setAddress(null)
+    setShown(false)
+    setFailed(null)
+    setUnfollowed(false)
+    askTwice(
+      convex,
+      async (calls) => {
+        const m = await calls.mutation(api.attention.show, { call: call.id, displayKey: displayKey() })
+        if (!live) return null
+        const { ticket } = await calls.action(api.mounts.ticket, { mountId: m.mountId })
+        return `${pages()}/open/${ticket}`
+      },
+      () => live,
+    ).then(
+      (at) => live && at && setAddress(at),
+      (err) => {
+        if (!live) return
+        // One that was closed meanwhile goes from the screen by itself, as the call does: nothing is said of it
+        if ((refusal(err) as { closed?: boolean }).closed) return
+        setFailed(refusal(err).message)
+      },
+    )
+    return () => {
+      live = false
+    }
+  }, [convex, call.id, again])
+
+  // The small page's own script says hello, and is given a channel that says the site frames a
+  // call. Over it the site takes its height, its keys and, where the browser does not say whose an
+  // answer is, its answer, and refuses whatever else it asks. A channel is for the one document that
+  // said hello for it, and is closed at the next load of the frame, whichever document that is: one
+  // that is still there says hello again and is given another, and one that has gone is spoken for
+  // by nobody, wherever its end of the channel is now
+  useEffect(() => {
+    if (!address) return
+    let live = true
+    let channel: MessageChannel | null = null
+    /** Tells the document that has the channel now. */
+    let tell: ((message: SiteToPage) => void) | null = null
+    let doc = ''
+    let later: ReturnType<typeof setTimeout> | undefined
+    /** When each of its last actions was sent, for how many it may send. */
+    const sent: number[] = []
+    /** When the frame last took a new height from the small page, within `CALL_HEIGHTS.withinMs`, and the height it took. */
+    const resized: number[] = []
+    let tallNow: number | null = null
+    let follows = true
+    /**
+     * What became of each answer sent in this showing, by the id the small page gave it: one that
+     * was on its way as its channel was closed is sent again over the next, and is told what became
+     * of the first, and never sent twice.
+     */
+    const answers = new Map<string, Promise<Outcome>>()
+    // Whether the person was at the small page when it sent its answer (attended.ts). Where the
+    // browser says it of the message itself, as Chromium does, that word on the answer alone; and
+    // elsewhere as a page's action is judged, but for a press made before the small page came into view
+    const says = frameSays()
+    const presence = attendance(
+      () => frame.current,
+      () => cameInView.current,
+    )
+    /** Takes an answer the small page sent, judged as `was` says, and tells it over `reply` what became of it. */
+    const answer = (asked: Asked, was: boolean | (() => Promise<boolean>), reply: (message: SiteToPage) => void) => {
+      const requestId = typeof asked.requestId === 'string' ? asked.requestId.slice(0, 100) : ''
+      const refuse = (error: string) => reply({ type: 'it:result', requestId, ok: false, error })
+      const e2 = asked.envelope ?? {}
+      const clientActionId = typeof e2.clientActionId === 'string' ? e2.clientActionId : ''
+      const answering = (outcome: Outcome) =>
+        outcome.ok ? reply({ type: 'it:result', requestId, ok: true, actionId: outcome.actionId }) : refuse(outcome.error)
+      // An answer that was on its way when the channel it came over was closed, sent again: it is
+      // told what became of it, and is not sent again
+      const before = clientActionId ? answers.get(clientActionId) : undefined
+      if (before) return void before.then((outcome) => live && answering(outcome))
+      // One that is framed where the person cannot see it answers nothing
+      if (hushed.current) return refuse(CALL_UNSEEN)
+      const now = Date.now()
+      while (sent.length && now - sent[0]! > 60_000) sent.shift()
+      if (sent.length >= ANSWERS_A_MINUTE) return refuse('This page is sending too much at once. Try again in a moment.')
+      sent.push(now)
+      let sends: { name: string; payload: string }
+      try {
+        sends = answerOf(e2)
+      } catch (err) {
+        return refuse(err instanceof Error ? err.message.slice(0, 500) : 'That cannot be sent.')
+      }
+      const made = backendNow()
+      // Said by the site, not the page: whether the person was at the small page when it sent this
+      const send = (attended: boolean): Promise<Outcome> =>
+        convex
+          .mutation(api.attention.answer, {
+            call: call.id,
+            displayKey: displayKey(),
+            expectedSession: thisSession(),
+            ...(made ? { madeAt: made.at, madeWithin: made.within } : {}),
+            envelope: { v: PROTOCOL_VERSION, clientActionId, ...sends, attended },
+          })
+          .then(
+            ({ actionId }) => {
+              if (live) answered.current?.()
+              return { ok: true as const, actionId }
+            },
+            (err) => ({ ok: false as const, error: (refusal(err) as { closed?: boolean }).closed ? CALL_CLOSED : refusal(err).message }),
+          )
+      // So soon after a press elsewhere that it cannot yet be told whose this is: sent once it can,
+      // and only while the small page is still the one in front of the person
+      const outcome: Promise<Outcome> =
+        typeof was !== 'function'
+          ? send(was)
+          : was().then((sure) =>
+              !live ? { ok: false as const, error: CALL_CLOSED } : hushed.current ? { ok: false as const, error: CALL_UNSEEN } : send(sure),
+            )
+      if (clientActionId) answers.set(clientActionId, outcome)
+      void outcome.then((r) => live && answering(r))
+    }
+    const onMessage = (e: MessageEvent) => {
+      if (e.source !== frame.current?.contentWindow) return
+      const said = e.data as (Asked & { doc?: unknown }) | null
+      // The answer, where the browser says whose it is: on the small page's own window, with that
+      // word, and taken only while a document of the frame has a channel to be told over
+      if (said?.type === 'it:action') {
+        if (says && tell) answer(said, actedIn(e, frame.current), tell)
+        return
+      }
+      if (said?.type !== 'it:hello' || typeof said.doc !== 'string' || !said.doc || said.doc === doc) return
+      doc = said.doc
+      channel?.port1.close()
+      channel = new MessageChannel()
+      const mine = channel.port1
+      const told = (message: SiteToPage) => mine.postMessage(message)
+      tell = told
+      mine.onmessage = (m) => {
+        const asked = m.data as (Asked & { height?: unknown; key?: unknown }) | null
+        if (asked?.type === 'it:height') {
+          const tall = frameHeight(asked.height)
+          if (tall === null || tall === tallNow || !follows) return
+          // A small page that keeps changing its height is followed no longer in this showing
+          const now = Date.now()
+          while (resized.length && now - resized[0]! > CALL_HEIGHTS.withinMs) resized.shift()
+          if (tallNow !== null && resized.push(now) > CALL_HEIGHTS.most) {
+            follows = false
+            setUnfollowed(true)
+            return
+          }
+          tallNow = tall
+          setHeight(tall)
+          heard.current?.(tall)
+          return
+        }
+        if (asked?.type === 'it:key') {
+          // Taken while the keyboard is in the small page, in a tab that is showing, and its call is
+          // the one in view: at most it goes to the call beside it, or closes the window
+          const key = asked.key as CallKey
+          if (!hushed.current && CALL_KEYS.includes(key) && presence.inFrame()) keyed.current?.(key)
+          return
+        }
+        if (asked?.type === 'it:lapsed') {
+          // One that ran out so soon after the last was begun is shown afresh when that while has passed
+          const afresh = () => {
+            lapsedAt.current = Date.now()
+            setAgain((n) => n + 1)
+          }
+          const wait = Math.min(lapsedAt.current + AFRESH_EVERY_MS - Date.now(), AFRESH_EVERY_MS)
+          if (wait < 0) afresh()
+          else later ??= setTimeout(afresh, wait)
+          return
+        }
+        if (asked?.type === 'it:store') {
+          const requestId = typeof asked.requestId === 'string' ? asked.requestId.slice(0, 100) : ''
+          return told({ type: 'it:result', requestId, ok: false, error: 'The small page of a call keeps nothing. Keep it on the page the call is for.' })
+        }
+        if (asked?.type !== 'it:action') return
+        // Where the browser says whose an answer is, it says it on the window alone: what comes
+        // over the channel, which a small page can hand to another document, is nobody's press
+        answer(asked, says ? false : presence.attended(), told)
+      }
+      ;(e.source as Window).postMessage({ type: 'it:port', v: CHANNEL_VERSION, call: true }, '*', [channel.port2])
+      setShown(true)
+    }
+    window.addEventListener('message', onMessage)
+    // A document has loaded in the frame: the one the channel was made for, or another that took its
+    // place unseen, and the site cannot tell which in time. The channel is closed either way, and the
+    // document there is told so: It's script in one that is still there says hello again, under a
+    // new name, and sends again over the next channel what was on its way
+    const shown = frame.current
+    const loaded = () => {
+      if (!channel) return
+      channel.port1.close()
+      channel = null
+      tell = null
+      shown?.contentWindow?.postMessage({ type: 'it:gone' }, '*')
+    }
+    shown?.addEventListener('load', loaded)
+    return () => {
+      live = false
+      window.removeEventListener('message', onMessage)
+      shown?.removeEventListener('load', loaded)
+      clearTimeout(later)
+      channel?.port1.close()
+      presence.stop()
+    }
+  }, [address, convex, call.id])
+  // Coming into view, as the next call in the window does just after the person answered the one
+  // before, while the browser still says the person had just acted: that press was not in this one
+  useEffect(() => {
+    if (!quiet && (navigator as { userActivation?: { isActive: boolean } }).userActivation?.isActive) cameInView.current = Date.now()
+  }, [quiet])
+
+  if (failed) return <p className="call-failed">{failed}</p>
+  const given = room ?? Math.min(height ?? CALL_FRAME.minHeight, Math.max(CALL_FRAME.minHeight, limit))
+  const style: CSSProperties = { height: given }
+  return (
+    <div className="call-frame" style={style} data-shown={shown}>
+      {address && (
+        <iframe
+          ref={frame}
+          className="call-page"
+          title={title}
+          src={address}
+          sandbox={SANDBOX}
+          allow="focus-without-user-activation 'none'"
+          referrerPolicy="no-referrer"
+          // The small page says how tall it is, and the frame is made that tall: nothing of it scrolls out of sight unsaid
+          scrolling={unfollowed || (height !== null && (room !== undefined ? height > room : height >= limit)) ? 'auto' : 'no'}
+        />
+      )}
+    </div>
+  )
+}
+
+/**
+ * A call as it is shown where its page or its workspace is open: a thin head of the site's own,
+ * with the call's sentence and since when, and under it the small page in its frame, as its
+ * agent wrote it, or nothing where the call is its sentence alone. `shows` is false where this
+ * browser is not shown the small page, as a screen is not shown a workspace's own call.
+ */
+export function CallCard({ call, shows = true, most, className }: { call: Call; shows?: boolean; most?: number; className?: string }) {
+  const now = useNow(30_000)
+  const [answered, setAnswered] = useState(false)
+  /** How tall its small page last said it is, which changes the card's size as it is drawn. */
+  const [tall, setTall] = useState(0)
+  const box = useRef<HTMLElement>(null)
+  // Another call in this one's place is a new one, not yet answered
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the call's id is what it is reset for
+  useEffect(() => setAnswered(false), [call.id])
+  /** Whether it has only just come onto the screen, or moved or changed its size there, while which its small page takes no press. */
+  // A height its small page says is applied and covered in one step, so that no frame is drawn in
+  // which the card has its new size and no cover yet
+  const fresh = !useStill(box, `${call.id} ${tall}`)
+  return (
+    <section
+      ref={box}
+      className={`call${className ? ` ${className}` : ''}`}
+      aria-label="Needs you"
+      data-answered={answered || undefined}
+      data-fresh={fresh || undefined}
+    >
+      <div className="call-head">
+        <i className="call-dot" aria-hidden="true" />
+        <span className="call-sentence">{call.sentence}</span>
+        <span className="call-since">{answered ? 'Sent' : ageSaid(call.at, now)}</span>
+      </div>
+      {call.framed &&
+        (shows ? (
+          <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} />
+        ) : (
+          <p className="call-elsewhere">Answer on your phone or at your desk.</p>
+        ))}
+    </section>
+  )
+}
+
+/**
+ * A call that is its sentence alone ends when the person opens its page: this tells It so, once
+ * for each such call, from the owner's own browser, while the tab is showing. The sentence it
+ * ended is kept here for as long as the view is open, so that the person who came for it can
+ * still read it, until they put it away or another call takes its place.
+ */
+export function useSeen(call: Call | null | undefined, owner: boolean): { kept: Call | null; putAway: () => void } {
+  const seen = useMutation(api.attention.seen)
+  const [kept, setKept] = useState<Call | null>(null)
+  const told = useRef('')
+  useEffect(() => {
+    if (!call) return
+    // A call with a small page takes the place of a sentence that was kept
+    if (call.framed) return setKept(null)
+    if (!owner || told.current === call.id) return
+    const tell = () => {
+      if (document.visibilityState !== 'visible' || told.current === call.id) return
+      told.current = call.id
+      setKept(call)
+      seen({ call: call.id, expectedSession: thisSession() }).catch(() => {
+        // Not told: it is told again when the view is next shown
+        told.current = ''
+      })
+    }
+    tell()
+    document.addEventListener('visibilitychange', tell)
+    return () => document.removeEventListener('visibilitychange', tell)
+  }, [call, owner, seen])
+  return { kept, putAway: () => setKept(null) }
+}
+
+/** A call that was its sentence alone, which ended when the person opened this view: its sentence, in sight until it is put away. */
+export function SeenCall({ call, onPutAway }: { call: Call; onPutAway: () => void }) {
+  return (
+    <p className="call-seen" role="status">
+      <i className="call-dot" aria-hidden="true" />
+      <span>{call.sentence}</span>
+      <button type="button" className="call-away" aria-label="Put this away" onClick={onPutAway}>
+        <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2">
+          <path d="M18 6 6 18M6 6l12 12" />
+        </svg>
+      </button>
+    </p>
+  )
+}

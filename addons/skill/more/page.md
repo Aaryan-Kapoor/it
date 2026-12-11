@@ -283,6 +283,12 @@ It.onProgress(({ actions }) => {
 })
 ```
 
+## Where your seat goes
+
+When your page is shown in a workspace, as it is when the person started you from It, It draws your seat over the page: a small box with whether you are working, your latest words and a place to type to you. Say where it goes with an empty element that carries `data-it-agent`, sized by the page, such as `<div data-it-agent style="width: 360px; height: 140px"></div>`. It draws the seat exactly over that element, so leave it empty and put nothing under it. Give it at least 240 by 120 pixels. With no such element, or one that is hidden, scrolled out of sight or has less than 240 by 120 of it in view, the seat floats in the page's bottom right corner, so keep anything that must be clicked out of that corner. Of several, the seat goes to the first in the page that is in view with room for it. Put it where it stays still, such as a column or a fixed corner of its own: the seat follows a box that moves a moment behind it, and takes no click for a moment after each move. A box that moves more than twelve times in ten seconds is followed no longer, and the seat floats in the corner until the page is shown again.
+
+It draws the seat only where the page is shown in its workspace. While it does, `It.seat` is `true`, `It.onSeat(fn)` calls `fn(shown)` whenever that changes, and the page's `<html>` carries `data-it-seat`. So leave room for the seat only where there is one: `[data-it-agent] { display: none } html[data-it-seat] [data-it-agent] { display: block }`.
+
 ## Going fullscreen
 
 It's bar has a fullscreen button above every page, so a page needs none of its own. Where one helps, as on a slideshow, call `It.fullscreen()` from a click, and `It.exitFullscreen()` to leave. It is It that goes fullscreen, with its bar still above the page, and the page has the rest of the screen. `It.isFullscreen` says whether It is fullscreen, and the page hears `fullscreenchange` whenever that changes, whether by its own button, by It's or by Escape.

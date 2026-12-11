@@ -9,12 +9,14 @@ import type { Doc, Id } from './_generated/dataModel'
 import { action, internalMutation, mutation, type QueryCtx, query } from './_generated/server'
 import { prefixOf } from './artifacts'
 import { displayByKey, ownArtifact, requireBrowser, speaksFor } from './lib/authz'
+import { callPrefix } from './lib/calls'
 import { askingUntil, overClashes } from './lib/clash'
 import { counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { mint } from './lib/signing'
+import { keyOfPage } from './lib/workspace'
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 
@@ -107,16 +109,32 @@ export const _take = internalMutation({
     }
     const artifact = await ctx.db.get(m.artifactId)
     if (!artifact) fail('conflict', 'That page is gone.')
+    // A showing of the small page of a call is given its ticket only while that call is open, and
+    // only the owner's own browsers are given one of a workspace's own call (attention.ts). Its
+    // ticket names the call's folder, where a page's names a version's, and the page the call is
+    // for, which is what It is in the small page: the workspace's id, for a workspace's own call
+    let call: string | undefined
+    if (m.call !== undefined) {
+      const kept = await ctx.db
+        .query('calls')
+        .withIndex('by_user_key', (q) => q.eq('userId', user._id).eq('key', m.call!))
+        .unique()
+      if (!kept?.open || !kept.html || kept.artifactId !== m.artifactId || (artifact.workspace !== undefined && c.session.role !== 'owner')) {
+        log('ticket.not_given', { userId: user._id, displayId: display._id, reason: 'call_closed' }, 'warn')
+        fail('conflict', 'No ticket is available for that.')
+      }
+      call = kept.key
+    }
     await ctx.db.patch(m._id, { ticketGiven: true })
     return {
       m: mountId,
       a: m.artifactId as string,
-      s: artifact.slug,
+      s: keyOfPage(artifact) ?? artifact.slug,
       v: String(m.version),
       u: user._id as string,
       d: display._id as string,
       e: display.epoch,
-      p: prefixOf(user._id, m.artifactId, m.version),
+      p: call === undefined ? prefixOf(user._id, m.artifactId, m.version) : callPrefix(user._id, m.artifactId, call),
     }
   },
 })

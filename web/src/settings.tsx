@@ -5,10 +5,15 @@ import { TAKES } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import qrcode from 'qrcode-generator'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { version } from '../package.json'
 import { About } from './about'
+import { useChoices } from './composer-choices'
+import { keepStay, stayKept } from './composer-data'
+import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid } from './composer-menus'
 import { Dialog } from './dialog'
+import { Glyph } from './glyphs'
+import { keepLiveFirst, liveFirstNow } from './grid-data'
 import {
   ago,
   api,
@@ -31,6 +36,8 @@ import { thisPairing } from './outbox'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
 import { pushSupport, turnOffPush, turnOnPush } from './push'
 import { MediaGrants } from './recording'
+import type { MachineRow } from './start-data'
+import './pill.css'
 import { current, signOut as endSession, recheck, spaced } from './session'
 import { choosePreviews, PREVIEW_CHOICES, type PreviewChoice, usePreviewChoice } from './slots'
 
@@ -497,10 +504,159 @@ function LivePreviews() {
   )
 }
 
+/** One switch on a line of its own, by its name. */
+function SwitchRow({ name, on, onChange, title }: { name: string; on: boolean; onChange: () => void; title?: string }) {
+  return (
+    <li className="row">
+      <label className="switch switch--row" title={title}>
+        <span className="row-name">{name}</span>
+        <input type="checkbox" role="switch" aria-checked={on} checked={on} onChange={onChange} />
+      </label>
+    </li>
+  )
+}
+
+/**
+ * What the person chose for Pages, at the top of the owner's Settings: whether the cards whose
+ * agent is at work and the cards that need the person come before the rest, whether the person
+ * stays on Pages when something starts, and whether this browser is notified when a page needs
+ * them. The first two are kept in this browser, and read by Pages when it is next drawn; in a
+ * browser that keeps nothing they hold for as long as Settings is open. The third is this
+ * display's notifications, as its row under This browser and on the Displays page have them.
+ */
+function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: Promise<unknown>) => Promise<void> }) {
+  const convex = useConvex()
+  const [first, setFirst] = useState(() => liveFirstNow())
+  const [stay, setStay] = useState(() => stayKept())
+  const support = pushSupport()
+  return (
+    <ul className="rows panel">
+      <SwitchRow
+        name="Working and Needs you first"
+        on={first}
+        onChange={() => {
+          keepLiveFirst(!first)
+          setFirst(!first)
+        }}
+      />
+      <SwitchRow
+        name="Stay on Pages when something starts"
+        on={stay}
+        onChange={() => {
+          keepStay(!stay)
+          setStay(!stay)
+        }}
+      />
+      {display && support !== 'unsupported' && (
+        <SwitchRow
+          name="Notify when a page needs you"
+          on={display.push}
+          title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : undefined}
+          onChange={() => {
+            // Turned off for the session that asked, and for no later one
+            const began = thisPairing()
+            void act(
+              display.push
+                ? turnOffPush(convex, () => thisPairing() === began)
+                : turnOnPush(convex).then((r) => (r === 'on' ? undefined : Promise.reject(new Error(r)))),
+            )
+          }}
+        />
+      )}
+    </ul>
+  )
+}
+
+/**
+ * What new pages start with, at the top of the owner's Settings: the composer's own controls for
+ * what is remembered from one start to the next, which are the model with its effort, how it
+ * asks, the machine and the folder. They change the same remembered choices the composer does.
+ */
+function StartsWith() {
+  const machines = useQuery(api.machines.list, {}) as MachineRow[] | undefined
+  const now = useNow(5_000)
+  if (!machines?.length) return null
+  return <StartsRow machines={machines} now={now} />
+}
+function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
+  const c = useChoices(machines, now)
+  const [menu, setMenu] = useState<MenuName | null>(null)
+  const anchors = useRef<Partial<Record<MenuName, HTMLElement | null>>>({})
+  const close = (refocus: boolean) => {
+    const was = menu
+    setMenu(null)
+    if (refocus && was) anchors.current[was]?.focus()
+  }
+  const control = (name: MenuName, className: string, label: string, inner: ReactNode, more: { lit?: boolean; danger?: boolean } = {}) => (
+    <button
+      type="button"
+      className={className}
+      ref={(el) => {
+        anchors.current[name] = el
+      }}
+      data-menu={name}
+      aria-haspopup="menu"
+      aria-expanded={menu === name}
+      aria-label={label}
+      data-lit={more.lit ? '' : undefined}
+      data-danger={more.danger ? '' : undefined}
+      onClick={() => setMenu((was) => (was === name ? null : name))}
+    >
+      {inner}
+      <Glyph name="down" size={15} className="cp-down" />
+    </button>
+  )
+  const props = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, below: true, onClose: close }
+  return (
+    <section className="starts">
+      <p className="starts-name">New pages start with</p>
+      <div className="starts-row">
+        {control('model', 'cp-b', 'Model', <ModelSaid c={c} />, { lit: c.lit === 'model' })}
+        {c.asking && control('asks', 'cp-b cp-asks', 'How it asks', <span>{c.asking.name}</span>, { danger: c.asking.never })}
+        {c.notice && (
+          <span className="cp-note" role="status">
+            <span>{c.notice.text}</span>
+            <button type="button" onClick={c.notice.undo}>
+              Undo
+            </button>
+          </span>
+        )}
+        <span className="cp-grow" />
+        {control('machine', 'cp-w', 'Machine', machineSaid(c, now), { lit: c.lit === 'machine' })}
+        {control(
+          'folder',
+          'cp-w cp-w--path',
+          'Folder',
+          <span className="cp-path" title={c.folder || undefined}>
+            <bdi>{c.folder || 'no folder'}</bdi>
+          </span>,
+        )}
+      </div>
+      {menu === 'model' && <ModelMenu {...props} />}
+      {menu === 'asks' && <AsksMenu {...props} />}
+      {menu === 'machine' && <MachineMenu {...props} />}
+      {menu === 'folder' && <FolderMenu {...props} />}
+    </section>
+  )
+}
+
 /** What the person types to confirm, which is also the word the backend asks for with a request of that weight. */
 const PHRASE = 'erase everything'
 
-export function Settings({ user, owner, display, onSignOut }: { user: string; owner: boolean; display: DisplayRow | null; onSignOut: () => void }) {
+export function Settings({
+  user,
+  owner,
+  display,
+  onSignOut,
+  starting = false,
+}: {
+  user: string
+  owner: boolean
+  display: DisplayRow | null
+  onSignOut: () => void
+  /** Whether the owner starts agents from Pages here, which has settings of its own at the top. */
+  starting?: boolean
+}) {
   const requestDeletion = useMutation(api.account.requestDeletion)
   const now = useNow()
   const [rowError, act] = useAct()
@@ -588,6 +744,8 @@ export function Settings({ user, owner, display, onSignOut }: { user: string; ow
       <header className="list-head">
         <h2>Settings</h2>
       </header>
+      {starting && owner && <StartsWith />}
+      {starting && <PagesChoices display={display} act={act} />}
       {/* A display locked to a page leads back to it from here, and to nowhere else, and is unlocked here */}
       {display?.lockedTo && <LockedHere display={display} lockedTo={display.lockedTo} act={act} />}
       {rowError && (

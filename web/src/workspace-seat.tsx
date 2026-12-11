@@ -1,0 +1,1172 @@
+// The seat: the small box over a workspace's page where its agent is. Collapsed, a capsule that
+// says what the agent is doing, with Stop while it works; open, a panel with the conversation
+// and a box to type in; placed, drawn where the page asked for it. Its menu holds what the bar
+// above a page held. What is typed in it is sent by the site, never by the page.
+
+import { TAKES } from '@it/protocol'
+import { useAction, useMutation, useQuery } from 'convex/react'
+import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
+import { AppMark, appChoiceName, appName } from './appmark'
+import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, useAttach, useDraft } from './attach'
+import { copy, Mark } from './brand'
+import { type Call, CallCard, SeenCall } from './call'
+import { OthersNeed } from './calls'
+import { FIND_KEY } from './finder'
+import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
+import { ageSaid, api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
+import { Bell, say } from './notifications'
+import { Preview } from './preview'
+import { MediaAllowed, MediaBar } from './recording'
+import { planFor, previewChoice, type Slots, slots } from './slots'
+import {
+  type Allowed,
+  clockOf,
+  deliverySaid,
+  foldedSteps,
+  folderSaid,
+  type MenuItem,
+  menuFor,
+  modeLabel,
+  resumeCommand,
+  type Said,
+  type SeatLine,
+  shortened,
+  type Tone,
+  type Workspace,
+} from './workspace-words'
+
+// ══ Icons, in the stroke the site's own are drawn in ══
+const stroke = (w: number, children: ReactNode) => (
+  <svg
+    viewBox="0 0 24 24"
+    width={w}
+    height={w}
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    strokeWidth="2"
+  >
+    {children}
+  </svg>
+)
+export const I = {
+  back: (w = 15) => stroke(w, <path d="M15 5l-7 7 7 7" />),
+  more: (w = 16) => (
+    <svg viewBox="0 0 24 24" width={w} height={w} fill="currentColor" aria-hidden="true">
+      <circle cx="5" cy="12" r="1.7" />
+      <circle cx="12" cy="12" r="1.7" />
+      <circle cx="19" cy="12" r="1.7" />
+    </svg>
+  ),
+  search: (w = 16) =>
+    stroke(
+      w,
+      <>
+        <circle cx="11" cy="11" r="6.5" />
+        <path d="m20 20-4.2-4.2" />
+      </>,
+    ),
+  stop: (w = 9) => (
+    <svg viewBox="0 0 24 24" width={w} height={w} aria-hidden="true">
+      <rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor" />
+    </svg>
+  ),
+  send: (w = 15) =>
+    stroke(
+      w,
+      <>
+        <path d="M12 19V5" />
+        <path d="m6 11 6-6 6 6" />
+      </>,
+    ),
+  expand: (w = 14) => stroke(w, <path d="m7 14 5-5 5 5" />),
+  collapse: (w = 14) => stroke(w, <path d="m7 10 5 5 5-5" />),
+  check: (w = 12) => stroke(w, <path d="m5 12.5 4.5 4.5L19 7.5" />),
+  x: (w = 13) => stroke(w, <path d="M18 6 6 18M6 6l12 12" />),
+  chev: (w = 10) => stroke(w, <path d="m6 9 6 6 6-6" />),
+  right: (w = 11) => stroke(w, <path d="m9 6 6 6-6 6" />),
+  link: (w = 14) =>
+    stroke(
+      w,
+      <>
+        <path d="M10 13a5 5 0 0 0 7.1.1l2.9-2.9a5 5 0 0 0-7.1-7.1L11.3 4.7" />
+        <path d="M14 11a5 5 0 0 0-7.1-.1L4 13.8a5 5 0 0 0 7.1 7.1l1.5-1.5" />
+      </>,
+    ),
+  full: (w = 14) => stroke(w, <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />),
+  leave: (w = 14) => stroke(w, <path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" />),
+  term: (w = 14) =>
+    stroke(
+      w,
+      <>
+        <rect x="2.5" y="4" width="19" height="16" rx="2.5" />
+        <path d="m7 10 3 2.5L7 15M12.5 15.5h4.5" />
+      </>,
+    ),
+  pencil: (w = 14) =>
+    stroke(
+      w,
+      <>
+        <path d="M4 20h4L19.5 8.5a2.8 2.8 0 0 0-4-4L4 16Z" />
+        <path d="m13.5 6.5 4 4" />
+      </>,
+    ),
+  archive: (w = 14) =>
+    stroke(
+      w,
+      <>
+        <rect x="3" y="4" width="18" height="5" rx="1.5" />
+        <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" />
+      </>,
+    ),
+  grid: (w = 14) =>
+    stroke(
+      w,
+      <>
+        <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
+        <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
+        <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
+        <rect x="13.5" y="13.5" width="7" height="7" rx="1.5" />
+      </>,
+    ),
+  screen: (w = 14) =>
+    stroke(
+      w,
+      <>
+        <rect x="2.5" y="4" width="19" height="13" rx="2" />
+        <path d="M9 21h6" />
+      </>,
+    ),
+  pin: (w = 14) =>
+    stroke(
+      w,
+      <>
+        <path d="M12 17v5" />
+        <path d="M9 3h6l-1 6 3 3v2H7v-2l3-3z" />
+      </>,
+    ),
+  lock: (w = 14) =>
+    stroke(
+      w,
+      <>
+        <rect x="4.5" y="10.5" width="15" height="10" rx="2" />
+        <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
+      </>,
+    ),
+}
+
+/** Goes to Pages with the keys in its search, as ⌘K does anywhere on the site. */
+export const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))
+
+/** The It mark as the seat's first button, which goes to Pages. */
+export function PagesMark({ className }: { className: string }) {
+  return (
+    <a
+      className={className}
+      href="/"
+      title="Pages (esc twice)"
+      aria-label="Pages"
+      onClick={(e) => {
+        e.preventDefault()
+        navigate('/')
+      }}
+    >
+      <Mark />
+    </a>
+  )
+}
+
+/** The app's mark with the state's dot on its corner. */
+export function Who({ w, tone, size = 16 }: { w: Pick<Workspace, 'harness' | 'via'>; tone: Tone; size?: number }) {
+  return (
+    <span className="ws-who" title={appName(w.harness)}>
+      <AppMark harness={w.harness} size={size} />
+      <span className="ws-sdot" data-s={tone} />
+    </span>
+  )
+}
+
+/** A line of the agent's that changes in place: each new one comes in as a new element, so that it moves in. */
+export function Line({ text, className }: { text: string; className?: string }) {
+  return (
+    <span key={text} className={`ws-line-in ${className ?? ''}`}>
+      {text}
+    </span>
+  )
+}
+
+/** What the seat is given. */
+export interface SeatProps {
+  w: Workspace
+  tone: Tone
+  line: SeatLine
+  /** The clock of the agent's run, where one is going. */
+  clock: string | null
+  /** Whether there is something to stop: a run or a turn going on, or a start on its way, whatever the line says. */
+  working: boolean
+  allowed: Allowed
+  conversation: Said[]
+  doings: { text: string; at: number }[]
+  open: boolean
+  onOpen: (open: boolean) => void
+  onSend: (text: string, files: File[]) => Promise<boolean>
+  onStop: () => void
+  stopAsked: boolean
+  /** Starts a start that failed again, where that can be done. */
+  onRetry: (() => void) | null
+  /** Whether a start again is on its way, while which it is not asked for again. */
+  retrying: boolean
+  /** A call that was its sentence alone and ended when this view was opened, kept in sight until it is put away. */
+  seenCall: Call | null
+  onPutAway: () => void
+  menu: MenuProps
+  /** The page's own notices, which the bar above a page said: its script's fault, clicks refused, and what became of a click. */
+  notices: ReactNode
+  /** Whether there is a notice that asks something of the person. */
+  alert: string | null
+  /** The page's id, for the microphone and the camera, which are said in the seat where nothing on the page can cover them. */
+  pageId: string | null
+  pageTitle: string
+  user: string
+  /** Where the page asked for the seat to be, where it did. */
+  placement: { placed: boolean; style: CSSProperties }
+  /** Whether the seat is settling after a change of where or how it is drawn, while which it is shielded. */
+  settling: boolean
+  /** Given the seat's own box, in whichever look, so that the view sees it move or change its size by itself, as a call's small page in it makes it. */
+  box?: RefObject<HTMLElement | null>
+  /** The seat has just appeared, at the end of the change. */
+  appearing: boolean
+  /** Whether the workspace's name is being changed in the open seat. */
+  renaming: boolean
+  setRenaming: (on: boolean) => void
+  now: number
+}
+
+/** What a settling seat swallows, before anything of its own or the page's hears it: every press, and every key that is not typing. */
+const swallow = (e: { preventDefault(): void; stopPropagation(): void }) => {
+  e.preventDefault()
+  e.stopPropagation()
+}
+/**
+ * A key, or what it puts in, on a text box of the seat's own that has the keyboard: the person is
+ * typing there, and nothing that moved is under it. A seat grows as what is typed wraps, and
+ * settles then, and what is typed is never dropped for that.
+ */
+const swallowKey = (e: { target: EventTarget | null; preventDefault(): void; stopPropagation(): void }) => {
+  const t = e.target
+  if (t instanceof HTMLElement && t === document.activeElement && t.matches('textarea, input, [contenteditable=""], [contenteditable="true"]')) return
+  swallow(e)
+}
+/**
+ * What a seat's section is given to be shielded while it settles: every press on it, and on what
+ * hangs from it such as its menu, is swallowed before it reaches a control, and so is every key
+ * but those typed into a text box of its own that has the keyboard. The keyboard stays where it was.
+ */
+function shielded(settling: boolean) {
+  if (!settling) return { 'data-settling': undefined }
+  return {
+    'data-settling': true,
+    onPointerDownCapture: swallow,
+    onMouseDownCapture: swallow,
+    onClickCapture: swallow,
+    onDoubleClickCapture: swallow,
+    onContextMenuCapture: swallow,
+    onKeyDownCapture: swallowKey,
+    onKeyUpCapture: swallowKey,
+    onBeforeInputCapture: swallowKey,
+    onPasteCapture: swallowKey,
+    onDropCapture: swallow,
+  }
+}
+/** The site's own cover over a settling seat, which takes every press where the seat is drawn, so that none reaches the seat or passes to the page. */
+const Shield = ({ on }: { on: boolean }) => (on ? <div className="ws-shield" aria-hidden="true" /> : null)
+
+/** The seat, in whichever look the state and the page call for. */
+export function Seat(p: SeatProps) {
+  const app = appName(p.w.harness)
+  const media = p.pageId ? (
+    <div className="ws-media">
+      <MediaBar page={p.pageId} />
+    </div>
+  ) : null
+  if (p.open) return <SeatPanel {...p} app={app} media={media} />
+  // A call that carries a small page is shown with it, which the page's own place for the seat has no room for
+  if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} media={media} />
+  return <SeatCapsule {...p} app={app} media={media} />
+}
+
+function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
+  const { line } = p
+  const kind = line.kind
+  return (
+    <section
+      ref={p.box}
+      className={`ws-seat ws-seat--cap is-${kind}${p.appearing ? ' is-appearing' : ''}`}
+      aria-label={`${p.app}, in this workspace`}
+      {...shielded(p.settling)}
+    >
+      <Shield on={p.settling} />
+      {p.media}
+      {p.w.call?.framed && <CallCard call={p.w.call} shows={p.allowed.answer} most={360} className="ws-cap-call" />}
+      <div className="ws-cap">
+        <PagesMark className="ws-cap-home" />
+        <span className="ws-sepv" />
+        <Who w={p.w} tone={p.tone} />
+        <span className="ws-cap-line" role="status" aria-live="polite">
+          {/* A call's sentence is said once: in the head over its small page where it has one, and here where it has none */}
+          <Line text={p.w.call?.framed ? 'Needs you' : line.text} className="ws-cap-main" />
+          {line.after && <small> · {line.after}</small>}
+        </span>
+        {p.clock && <span className="ws-clock">{p.clock}</span>}
+        {p.working && p.allowed.stop && (
+          <button type="button" className="ws-b ws-stopx" title="Stop (⌘.)" aria-label={`Stop ${p.app}`} disabled={p.stopAsked} onClick={p.onStop}>
+            {I.stop(10)}
+          </button>
+        )}
+        {kind === 'failed' && p.allowed.retry && p.onRetry && (
+          <button type="button" className="ws-retry" disabled={p.retrying} onClick={p.onRetry}>
+            Try again
+          </button>
+        )}
+        {/* The other pages that need the person, as the dot and their number, which lead to the first of them */}
+        <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
+        <MoreButton menu={p.menu} />
+        {/* One way to open the seat: where a notice asks something of the person, Open carries its mark and says it */}
+        <button
+          type="button"
+          className={`ws-b${p.alert ? ' has-alert' : ''}`}
+          title={p.alert ?? 'Open'}
+          aria-label={p.alert ? `Open the conversation. ${p.alert}` : 'Open the conversation'}
+          aria-expanded={false}
+          onClick={() => p.onOpen(true)}
+        >
+          {I.expand()}
+        </button>
+        {kind === 'working' && <span className="ws-prog" aria-hidden="true" />}
+      </div>
+    </section>
+  )
+}
+
+function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
+  const last = [...p.conversation].reverse().find((m) => m.who === 'agent')
+  return (
+    <section ref={p.box} className="ws-seat ws-seat--placed" style={p.placement.style} aria-label={`${p.app}, in this workspace`} {...shielded(p.settling)}>
+      <Shield on={p.settling} />
+      {p.media}
+      <div className="ws-dockbox">
+        <div className="ws-dockbox-top">
+          <PagesMark className="ws-dockbox-home" />
+          <Who w={p.w} tone={p.tone} size={14} />
+          <b role="status">
+            <Line text={p.line.text} />
+          </b>
+          {p.clock && <span className="ws-clock">{p.clock}</span>}
+          {p.working && p.allowed.stop && (
+            <button type="button" className="ws-b ws-b--sm ws-stopx" title="Stop (⌘.)" aria-label={`Stop ${p.app}`} disabled={p.stopAsked} onClick={p.onStop}>
+              {I.stop(9)}
+            </button>
+          )}
+          <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
+          <button type="button" className="ws-b ws-b--sm" title="Open" aria-label="Open the conversation" onClick={() => p.onOpen(true)}>
+            {I.expand(13)}
+          </button>
+          <MoreButton menu={p.menu} small />
+        </div>
+        {last && <p className="ws-dockbox-said">{last.text}</p>}
+        {p.allowed.type && <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} compact />}
+      </div>
+    </section>
+  )
+}
+
+function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
+  const { w, line } = p
+  const body = useRef<HTMLDivElement>(null)
+  // It starts at the bottom, where the newest is, and stays there as more comes
+  const count = p.conversation.length
+  useEffect(() => {
+    void count
+    const b = body.current
+    if (b) b.scrollTop = b.scrollHeight
+  }, [count])
+  const mode = modeLabel(w.harness, w.mode)
+  return (
+    <section ref={p.box} className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${w.title}`} {...shielded(p.settling)}>
+      <Shield on={p.settling} />
+      {p.media}
+      <div className="ws-panel">
+        <div className="ws-p-head">
+          <PagesMark className="ws-p-home" />
+          <div className="ws-p-title">
+            {p.renaming ? (
+              <Rename
+                title={w.title}
+                onDone={(t) => {
+                  p.setRenaming(false)
+                  if (t !== null) p.menu.onRename(t)
+                }}
+              />
+            ) : (
+              <b>
+                {p.allowed.rename ? (
+                  <button type="button" className="ws-title-btn" title="Rename" onClick={() => p.setRenaming(true)}>
+                    {w.title}
+                  </button>
+                ) : (
+                  w.title
+                )}
+              </b>
+            )}
+            <small>
+              <AppMark harness={w.harness} via={w.via} size={11} />
+              {[appChoiceName(w.harness, w.via), w.machine.name, folderSaid(w.folder), mode].filter(Boolean).join(' · ')}
+            </small>
+          </div>
+          <MediaAllowedSlot user={p.user} page={p.pageId} title={p.pageTitle} />
+          <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
+          <span className="ws-bell">
+            <Bell compact />
+          </span>
+          <MoreButton menu={p.menu} inView={{ title: p.allowed.rename }} />
+          <button type="button" className="ws-b" title="Close (esc)" aria-label="Close" onClick={() => p.onOpen(false)}>
+            {I.collapse()}
+          </button>
+        </div>
+        <StateStrip {...p} />
+        {p.notices}
+        <div className="ws-p-body" ref={body}>
+          <Talk conversation={p.conversation} doings={p.doings} app={p.app} now={p.now} />
+          {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-m-call" />}
+          {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
+          {line.kind === 'failed' && p.allowed.retry && p.onRetry && (
+            <div className="ws-p-fail">
+              <span>
+                {line.text} · {line.after}
+              </span>
+              <button type="button" className="ws-p-fail-try" disabled={p.retrying} onClick={p.onRetry}>
+                Try again
+              </button>
+            </div>
+          )}
+        </div>
+        {p.allowed.type ? (
+          <div className="ws-p-foot">
+            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} autoFocus />
+            <div className="ws-p-hint">
+              <span>
+                <span className="kbd">⏎</span> send
+              </span>
+              <span>
+                <span className="kbd">esc</span> close
+              </span>
+              <span className="ws-p-hint-far">It reaches {p.app} whenever it can listen</span>
+            </div>
+          </div>
+        ) : (
+          <p className="ws-p-screen">This screen shows the workspace. You type to {p.app} from your own browsers.</p>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function MediaAllowedSlot({ user, page, title }: { user: string; page: string | null; title: string }) {
+  return page ? (
+    <span className="ws-media-allowed">
+      <MediaAllowed user={user} page={page} title={title} />
+    </span>
+  ) : null
+}
+
+/** The open seat's strip that says how the agent stands now. */
+function StateStrip(p: SeatProps & { app: string }) {
+  const { line } = p
+  if (line.kind === 'working')
+    return (
+      <div className="ws-p-state">
+        <span className="ws-sdot" data-s="working" />
+        <span className="ws-p-state-t" role="status">
+          <Line text={line.text} />
+        </span>
+        {p.clock && <span className="ws-clock">{p.clock}</span>}
+        {p.allowed.stop && (
+          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title="Stop (⌘.)">
+            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping…' : 'Stop'}
+          </button>
+        )}
+        <span className="ws-prog" aria-hidden="true" />
+      </div>
+    )
+  if (line.kind === 'needs' || line.kind === 'call') {
+    const since = line.kind === 'call' ? (p.w.call?.at ?? p.w.updatedAt) : (p.w.said?.at ?? p.w.updatedAt)
+    return (
+      <div className="ws-p-state">
+        <span className="ws-sdot" data-s="needs" />
+        <span className="ws-p-state-t">{line.kind === 'call' ? 'Needs you' : 'Waiting for you on the page'}</span>
+        <span className="ws-clock">{ageSaid(since, p.now)}</span>
+        {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
+        {p.working && p.allowed.stop && (
+          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title="Stop (⌘.)">
+            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping…' : 'Stop'}
+          </button>
+        )}
+      </div>
+    )
+  }
+  if (line.kind === 'failed')
+    return (
+      <div className="ws-p-state is-failed">
+        <span className="ws-sdot" data-s="failed" />
+        <span className="ws-p-state-t">
+          {line.text} · <small>{line.after}</small>
+        </span>
+      </div>
+    )
+  return (
+    <div className="ws-p-state">
+      <span className="ws-sdot" data-s={p.tone} />
+      <span className="ws-p-state-t">{line.kind === 'stopped' ? 'Stopped' : `${p.app} has finished its turn`}</span>
+      {p.w.said && <span className="ws-clock">{ageSaid(p.w.said.at, p.now)}</span>}
+    </div>
+  )
+}
+
+/** The conversation in the open seat: the person's words with where each has got to, the agent's words, and its lines of what it was doing folded between them. */
+function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings: { text: string; at: number }[]; app: string; now: number }) {
+  const rows: ReactNode[] = []
+  for (let i = 0; i < conversation.length; i++) {
+    const m = conversation[i]!
+    const next = conversation[i + 1]
+    rows.push(
+      m.who === 'person' ? (
+        <div key={m.id} className="ws-m-you">
+          {m.text}
+          <FilesSent files={m.files} className="ws-m-files" />
+          <small>
+            {timeOf(m.at)}
+            {m.delivery && (
+              <span className={`ws-delivery is-${m.delivery.is}`}>
+                {' · '}
+                {deliverySaid(m.delivery, app)}
+              </span>
+            )}
+          </small>
+        </div>
+      ) : (
+        <div key={m.id} className="ws-m-agent">
+          {m.text}
+          <small>{timeOf(m.at)}</small>
+        </div>
+      ),
+    )
+    // The lines it said it was doing after this message and before the next, folded into one row that opens to list them
+    const between = doings.filter((d) => d.at >= m.at && (!next || d.at < next.at))
+    if (m.who === 'person' && between.length) rows.push(<Steps key={`steps-${m.id}`} lines={between} />)
+  }
+  void now
+  return <>{rows}</>
+}
+
+function Steps({ lines }: { lines: { text: string; at: number }[] }) {
+  return (
+    <details className="ws-m-trace">
+      <summary>
+        {I.check(11)} {foldedSteps(lines)} {I.chev()}
+      </summary>
+      {lines.map((l) => (
+        <div key={`${l.at}:${l.text}`}>
+          {I.check(10)}
+          <span>{l.text}</span>
+        </div>
+      ))}
+    </details>
+  )
+}
+
+const timeOf = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()
+
+/**
+ * A box to type to the agent in: one line that grows, sent with Enter, a new line with Shift and
+ * Enter. Where the backend takes files with what is typed, files and pictures go with it too:
+ * dropped onto the box, pasted, or chosen, shown above the line until they are sent. What is in
+ * it is the workspace's draft (`useDraft`), which every box of the workspace shares, so that it
+ * outlives the box. Compact, as the placed seat draws it, the files are said in a word beside the
+ * line, so that the box never grows past the room the page gave the seat.
+ */
+export function TypeBox({
+  app,
+  draftKey,
+  onSend,
+  placeholder,
+  compact = false,
+  autoFocus = false,
+  className,
+  children,
+  focusKey,
+}: {
+  app: string
+  /** The workspace whose draft this box shows. */
+  draftKey: string
+  onSend: (text: string, files: File[]) => Promise<boolean>
+  placeholder?: string
+  compact?: boolean
+  autoFocus?: boolean
+  className?: string
+  /** What goes between the box and its send button: Stop, before the page. */
+  children?: ReactNode
+  /** Changes when something outside asks for the box to have the keyboard. */
+  focusKey?: number
+}) {
+  const takesFiles = useBackendTakes(TAKES.workspaceFiles)
+  const [draft, change] = useDraft(draftKey)
+  const text = draft.text
+  const setText = (t: string) => change((d) => ({ ...d, text: t }))
+  const [sending, setSending] = useState(false)
+  const [refused, setRefused] = useState<string | null>(null)
+  const att = useAttach(setRefused, [draft.files, (fn) => change((d) => ({ ...d, files: fn(d.files) }))])
+  const box = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => {
+    if (autoFocus || focusKey) box.current?.focus()
+  }, [autoFocus, focusKey])
+  // It grows with what is typed, to a few lines, and to two in the placed seat's room
+  useEffect(() => {
+    const b = box.current
+    if (!b) return
+    void text
+    b.style.height = 'auto'
+    b.style.height = `${Math.min(b.scrollHeight, compact ? 54 : 140)}px`
+  }, [text, compact])
+  const something = text.trim() !== '' || att.files.length > 0
+  /** Sends these words and files. Where they cannot be sent, they are put back only into an empty box, and kept beside it otherwise. */
+  const sendThese = async (words: string, files: Picked[]) => {
+    setSending(true)
+    setRefused(null)
+    const giveBack = () =>
+      changeDraft(draftKey, (d) => (!d.text.trim() && !d.files.length ? { ...d, text: words, files, failed: null } : { ...d, failed: { text: words, files } }))
+    try {
+      if (
+        !(await onSend(
+          words,
+          files.map((p) => p.file),
+        ))
+      )
+        giveBack()
+    } catch (err) {
+      giveBack()
+      say(refusal(err).message, 'error')
+    } finally {
+      setSending(false)
+    }
+  }
+  const send = async () => {
+    if (!something || sending) return
+    const words = text
+    const files = att.files
+    change((d) => ({ ...d, text: '', files: [], failed: null }))
+    await sendThese(words, files)
+  }
+  const failed = draft.failed
+  return (
+    <form
+      className={`${className ?? `ws-p-box${compact ? ' ws-p-box--compact' : ''}`}${att.dropping ? ' is-drop' : ''}`}
+      onSubmit={(e) => {
+        e.preventDefault()
+        void send()
+      }}
+      {...(takesFiles ? att.dropProps : {})}
+    >
+      {takesFiles && <DropHint shown={att.dropping} text={`Drop to send with what you tell ${app}`} />}
+      {failed && !compact && (
+        <div className="ws-box-failed" role="alert">
+          <span>Not sent: “{failed.text.trim() || `${failed.files.length} ${failed.files.length === 1 ? 'file' : 'files'}`}”</span>
+          <button
+            type="button"
+            className="ws-box-again"
+            disabled={sending}
+            onClick={() => {
+              changeDraft(draftKey, (d) => ({ ...d, failed: null }))
+              void sendThese(failed.text, failed.files)
+            }}
+          >
+            Send again
+          </button>
+          <button
+            type="button"
+            className="ws-box-again"
+            aria-label="Let it go"
+            title="Let it go"
+            onClick={() => changeDraft(draftKey, (d) => ({ ...d, failed: null }))}
+          >
+            {I.x(11)}
+          </button>
+        </div>
+      )}
+      {takesFiles && !compact && (att.files.length > 0 || refused) && (
+        <div className="ws-box-files">
+          <FileChips files={att.files} onRemove={att.remove} compact />
+          {refused && (
+            <p className="ws-box-refused" role="alert">
+              {refused}
+            </p>
+          )}
+        </div>
+      )}
+      {takesFiles && !compact && <AttachButton className="ws-tool" onClick={att.choose} />}
+      {takesFiles && att.chooser}
+      <textarea
+        ref={box}
+        rows={1}
+        aria-label={`Tell ${app} something`}
+        placeholder={placeholder ?? `Tell ${app} something…`}
+        value={text}
+        maxLength={4000}
+        onChange={(e) => setText(e.target.value)}
+        onPaste={takesFiles ? att.onPaste : undefined}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            e.preventDefault()
+            void send()
+          }
+        }}
+      />
+      {compact && (att.files.length > 0 || failed) && (
+        <span
+          className={`ws-box-count${failed ? ' is-failed' : ''}`}
+          title={failed ? 'Something was not sent. Open the conversation to send it again.' : undefined}
+        >
+          {failed ? 'Not sent' : `${att.files.length} ${att.files.length === 1 ? 'file' : 'files'}`}
+        </span>
+      )}
+      {children}
+      <button type="submit" className="ws-send" disabled={sending || !something} aria-label="Send" title="Send (enter)">
+        {I.send(compact ? 13 : 15)}
+      </button>
+    </form>
+  )
+}
+
+/** Changing the workspace's name in place: Enter keeps it, Escape leaves it as it was. */
+export function Rename({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
+  const [text, setText] = useState(title)
+  return (
+    <input
+      className="ws-rename"
+      aria-label="The workspace’s name"
+      // biome-ignore lint/a11y/noAutofocus: it opens because the person asked to rename, and is where they type
+      autoFocus
+      value={text}
+      maxLength={200}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => onDone(text.trim() && text.trim() !== title ? text.trim() : null)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') onDone(text.trim() && text.trim() !== title ? text.trim() : null)
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          e.nativeEvent.stopImmediatePropagation()
+          onDone(null)
+        }
+      }}
+    />
+  )
+}
+
+// ══ The menu ══
+
+/** What the menu is given. */
+export interface MenuProps {
+  w: Workspace
+  allowed: Allowed
+  open: boolean
+  onOpen: (open: boolean) => void
+  onRename: (title: string) => void
+  onRenameAsked: () => void
+  onArchive: () => void
+  /** Brings an archived workspace back among the person's workspaces. */
+  onUnarchive: () => void
+  onPin: () => void
+  /** The page the workspace shows, by its id, which a screen is locked to. */
+  faceId: string | null
+  /** This display, where it is registered, and the page it is locked to. */
+  display: { id: string; lockedTo: { slug: string } | null } | null
+  system: string | null
+  /** The conversation's id, where it is known here. */
+  conversation: string | null
+}
+
+/** What is in view beside a menu already, which the menu does not repeat. */
+type InView = { goTo?: boolean; title?: boolean }
+
+/** The three dots, and the menu they open. */
+function MoreButton({ menu, small = false, inView }: { menu: MenuProps; small?: boolean; inView?: InView }) {
+  return (
+    <span className="ws-more">
+      <button
+        type="button"
+        className={`ws-b${small ? ' ws-b--sm' : ''}`}
+        title="More"
+        aria-label="More"
+        aria-haspopup="menu"
+        aria-expanded={menu.open}
+        onClick={() => menu.onOpen(!menu.open)}
+      >
+        {I.more()}
+      </button>
+      <SeatMenu {...menu} inView={inView} />
+    </span>
+  )
+}
+
+/** The menu: all workspaces, show on a screen, fullscreen, copy link, continue in a terminal, lock this screen, rename and archive. There is no Stop in it. */
+export function SeatMenu(m: MenuProps & { inView?: InView }) {
+  const box = useRef<HTMLDivElement>(null)
+  const [sub, setSub] = useState<'show' | 'terminal' | null>(null)
+  const fullscreen = useFullscreen()
+  const takesLock = useBackendTakes(TAKES.displayLock)
+  const takesScreenList = useBackendTakes(TAKES.screens)
+  const takesShowOn = useBackendTakes(TAKES.showOn)
+  const takesPins = useBackendTakes(TAKES.pins)
+  const takesScreens = takesScreenList && takesShowOn
+  const screens = useQuery(api.displays.screens, m.open && m.allowed.send && takesScreens ? { key: displayKey() } : 'skip') as Screen[] | undefined
+  const showOn = useMutation(api.displays.showOn)
+  // The pages the screens show, by their address, for the live picture of each in the list
+  const pages = useQuery(api.artifacts.list, m.open && sub === 'show' ? {} : 'skip') as
+    | { id: string; slug: string; title: string; version: number | null }[]
+    | undefined
+  const pageOf = (slug: string | undefined) => (slug ? pages?.find((p) => p.slug === slug) : undefined)
+  const lock = useAction(api.displays.lock)
+  const unlock = useMutation(api.displays.unlock)
+  const { onOpen, open } = m
+  useEffect(() => {
+    if (!open) return setSub(null)
+    const away = (e: PointerEvent) => {
+      if (!(e.target instanceof Element && e.target.closest('.ws-menu, .ws-more, .ws-corner-more'))) onOpen(false)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      onOpen(false)
+    }
+    document.addEventListener('pointerdown', away)
+    document.addEventListener('keydown', key, true)
+    // The keyboard goes into the menu as it opens
+    requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus())
+    return () => {
+      document.removeEventListener('pointerdown', away)
+      document.removeEventListener('keydown', key, true)
+    }
+  }, [open, onOpen])
+  if (!m.open) return null
+  const others = (screens ?? []).filter((d) => d.paired && !d.here)
+  const groups = menuFor(
+    m.w,
+    m.allowed,
+    {
+      fullscreen: fullscreenAvailable(),
+      lock: takesLock && m.display !== null,
+      screens: m.allowed.send && takesScreens ? Math.max(others.length, screens === undefined ? 1 : 0) : 0,
+      pin: takesPins,
+    },
+    m.inView,
+  )
+  const command = resumeCommand(m.w.harness, m.w.via, m.conversation, m.w.folderPath, m.system)
+  const app = appName(m.w.harness)
+  const lockedHere = m.display?.lockedTo !== null && m.display?.lockedTo !== undefined && m.display.lockedTo.slug === m.w.face?.slug
+  const done = (said?: string) => {
+    m.onOpen(false)
+    if (said) say(said)
+  }
+  const item = (it: MenuItem): ReactNode => {
+    switch (it) {
+      case 'all':
+        return (
+          <Row
+            key={it}
+            icon={I.grid()}
+            keys={FIND_KEY.startsWith('⌘') ? ['⌘', 'K'] : ['Ctrl', 'K']}
+            onClick={() => {
+              done()
+              openSearch()
+            }}
+          >
+            Search pages
+          </Row>
+        )
+      case 'show':
+        return (
+          <Row key={it} icon={I.screen()} on={sub === 'show'} more onClick={() => setSub(sub === 'show' ? null : 'show')}>
+            Show on a screen
+          </Row>
+        )
+      case 'fullscreen':
+        return (
+          <Row
+            key={it}
+            icon={fullscreen ? I.leave() : I.full()}
+            keys={['F']}
+            onClick={() => {
+              done()
+              if (fullscreen) leaveFullscreen().catch(() => say('This browser did not leave fullscreen.', 'error'))
+              else enterFullscreen().catch(() => say('This browser did not go fullscreen.', 'error'))
+            }}
+          >
+            {fullscreen ? 'Leave fullscreen' : 'Fullscreen'}
+          </Row>
+        )
+      case 'link':
+        return (
+          <Row key={it} icon={I.link()} onClick={async () => done((await copy(`${location.origin}/w/${m.w.key}`)) ? 'Link copied' : 'Copy failed')}>
+            Copy link
+          </Row>
+        )
+      case 'terminal':
+        return (
+          <div key={it}>
+            <Row icon={I.term()} on={sub === 'terminal'} more onClick={() => setSub(sub === 'terminal' ? null : 'terminal')}>
+              Continue in a terminal
+            </Row>
+            {sub === 'terminal' && (
+              <div className="ws-term-box">
+                {command ? (
+                  <>
+                    <div className="ws-term">
+                      <span>$</span> {shortened(command)}
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="ws-mi ws-mi--boxed"
+                      onClick={async () => done((await copy(command)) ? 'Command copied' : 'Copy failed')}
+                    >
+                      {I.link(13)}
+                      <span>Copy the command</span>
+                    </button>
+                    <p className="ws-term-note">
+                      Run it in a terminal on {m.w.machine.name ?? 'its machine'}. The conversation goes on there, and this workspace keeps showing what it
+                      says.
+                    </p>
+                  </>
+                ) : (
+                  <p className="ws-term-note">
+                    {m.w.via === 't3'
+                      ? `A T3 Code thread holds this conversation. Open the thread in T3 Code on ${m.w.machine.name ?? 'its machine'} to go on with it there.`
+                      : `${app} has not begun its conversation yet, so there is nothing to continue. Once it has, its command is here.`}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )
+      case 'lock':
+        return (
+          <Row
+            key={it}
+            icon={I.lock()}
+            onClick={() => {
+              done()
+              const display = m.display
+              if (!display || !m.faceId) return
+              if (lockedHere) void unlock({ displayId: display.id as Id<'displays'> }).catch((err) => say(refusal(err).message))
+              else
+                void lock({ displayId: display.id as Id<'displays'>, artifactId: m.faceId as Id<'artifacts'> }).then(
+                  (r) => r.revoked || say(NOT_YET_REVOKED),
+                  (err) => say(refusal(err).message),
+                )
+            }}
+          >
+            {lockedHere ? 'Unlock this screen' : 'Lock this screen to the page'}
+          </Row>
+        )
+      case 'rename':
+        return (
+          <Row
+            key={it}
+            icon={I.pencil()}
+            onClick={() => {
+              done()
+              m.onRenameAsked()
+            }}
+          >
+            Rename
+          </Row>
+        )
+      case 'pin':
+        return (
+          <Row
+            key={it}
+            icon={I.pin()}
+            onClick={() => {
+              done()
+              m.onPin()
+            }}
+          >
+            {m.w.pinned ? 'Unpin' : 'Pin to the top'}
+          </Row>
+        )
+      case 'unarchive':
+        return (
+          <Row
+            key={it}
+            icon={I.archive()}
+            onClick={() => {
+              done()
+              m.onUnarchive()
+            }}
+          >
+            Bring back
+          </Row>
+        )
+      case 'archive':
+        return (
+          <Row
+            key={it}
+            icon={I.archive()}
+            onClick={() => {
+              done()
+              m.onArchive()
+            }}
+          >
+            Archive
+          </Row>
+        )
+    }
+  }
+  return (
+    <div className="ws-menu" role="menu" aria-label="Workspace" ref={box}>
+      {sub === 'show' && (
+        <div className="ws-sub-screens">
+          <span className="ws-eyebrow">Show it on</span>
+          {screens === undefined && <p className="ws-term-note">Looking for your screens…</p>}
+          {screens !== undefined && others.length === 0 && <p className="ws-term-note">You have no other screen. Pair one under Screens.</p>}
+          {others.map((d) => {
+            const awake = d.awakeUntil !== null && d.awakeUntil > Date.now()
+            const here = (d.shows ?? d.asked)?.slug === m.w.face?.slug
+            return (
+              <button
+                key={d.id}
+                type="button"
+                role="menuitem"
+                className="ws-scr"
+                onClick={() => {
+                  done()
+                  if (!m.w.face) return
+                  void showOn({ displayId: d.id as Id<'displays'>, slug: m.w.face.slug }).then(
+                    () => say(awake ? `${m.w.title} is on ${d.name}.` : `${m.w.title} shows on ${d.name} the next time it wakes.`),
+                    (err) =>
+                      say(refusal(err).code === 'conflict' ? `${d.name} is locked to another page. Unlock it there first.` : refusal(err).message, 'error'),
+                  )
+                }}
+              >
+                <span className="ws-scr-mini" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
+                  <ScreenPic shows={d.shows ?? d.asked} page={pageOf((d.shows ?? d.asked)?.slug)} />
+                </span>
+                <span>
+                  <b>{d.name}</b>
+                  <small>
+                    {here
+                      ? 'Showing it now'
+                      : d.lockedTo
+                        ? `Locked to ${d.lockedTo.title}; unlock it there first`
+                        : !awake
+                          ? 'Asleep; it shows the next time it wakes'
+                          : d.shows
+                            ? `Showing ${d.shows.title}`
+                            : d.asked
+                              ? `Shows ${d.asked.title} when it opens It`
+                              : 'Showing nothing'}
+                  </small>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {groups.map((g, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: at most two groups, in a fixed order
+        <div key={i}>
+          {i > 0 && <div className="ws-msep" />}
+          {g.map(item)}
+        </div>
+      ))}
+    </div>
+  )
+}
+
+let screenPool: Slots | undefined
+/** The live pictures of what the person's screens show, in the menu: a few at once, as many as the person's own setting for live pictures allows. */
+const screenSlots = (): Slots => {
+  screenPool ??= slots((onScreen) => {
+    const p = planFor(previewChoice(), true, onScreen)
+    return { most: Math.min(6, p.most), loading: Math.min(3, p.loading), keptAway: 1 }
+  })
+  return screenPool
+}
+
+/** What a screen shows, drawn small in its outline: the page itself while it has its turn, over its name. */
+function ScreenPic({
+  shows,
+  page,
+}: {
+  shows: { slug: string; title: string } | null
+  page: { id: string; title: string; version: number | null } | undefined
+}) {
+  if (!shows) return null
+  const name = <span className="ws-scr-shows">{shows.title}</span>
+  if (!page) return name
+  return (
+    <span className="ws-scr-pic">
+      <Preview key={`${page.id}:${page.version}`} artifactId={page.id as Id<'artifacts'>} title={page.title} cover={name} pool={screenSlots} />
+    </span>
+  )
+}
+
+/** One of the person's screens, as the menu shows it. */
+interface Screen {
+  id: string
+  name: string
+  here: boolean
+  kind: 'phone' | 'tablet' | 'tv' | 'computer' | null
+  paired: boolean
+  awakeUntil: number | null
+  shows: { slug: string; title: string } | null
+  /** What it was asked to show and has not said it shows yet. */
+  asked: { slug: string; title: string } | null
+  lockedTo: { slug: string; title: string } | null
+}
+
+function Row({
+  icon,
+  keys,
+  more,
+  on,
+  onClick,
+  children,
+}: {
+  icon: ReactNode
+  keys?: string[]
+  more?: boolean
+  on?: boolean
+  onClick: () => void
+  children: ReactNode
+}) {
+  return (
+    <button type="button" role="menuitem" className={`ws-mi${on ? ' is-on' : ''}`} onClick={onClick} aria-expanded={more ? Boolean(on) : undefined}>
+      {icon}
+      <span>{children}</span>
+      <span className="ws-mi-k">
+        {keys?.map((k) => (
+          <span key={k} className="kbd">
+            {k}
+          </span>
+        ))}
+        {more && I.right()}
+      </span>
+    </button>
+  )
+}
+
+/** The clock of a run, as the seat says it. */
+export const seatClock = (since: number | null, now: number): string | null => (since === null ? null : clockOf(now - since))

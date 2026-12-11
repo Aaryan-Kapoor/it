@@ -597,7 +597,7 @@ describe('the frame around a page', () => {
     expect(opened.length).toBe(5)
     // Nobody clicked in the page: once the site's click has worn off the browser says nobody has just acted, and nothing is opened
     active = false
-    await passes(1100)
+    await passes(1600)
     expect(opened.length).toBe(5)
     // The person really does click in the page a moment after a click on the site: the browser is
     // still reporting that once the site's has worn off, and the address is opened then
@@ -606,7 +606,7 @@ describe('the frame around a page', () => {
     await asks('https://elsewhere.test/g')
     await passes(4000)
     expect(opened.length).toBe(5)
-    await passes(1100)
+    await passes(1600)
     expect(opened.at(-1)).toEqual(['https://elsewhere.test/g', '_blank', 'noopener,noreferrer'])
     // Another click on the site meanwhile makes it impossible to tell, and nothing is opened
     await passes(6000)
@@ -614,10 +614,10 @@ describe('the frame around a page', () => {
     await asks('https://elsewhere.test/h')
     await passes(2000)
     window.dispatchEvent(new Event('pointerdown'))
-    await passes(3100)
+    await passes(4100)
     expect(opened.length).toBe(6)
     // Long after any click on the site, a click in the page opens the address at once
-    await passes(6000)
+    await passes(7000)
     await asks('https://elsewhere.test/i')
     expect(opened.at(-1)).toEqual(['https://elsewhere.test/i', '_blank', 'noopener,noreferrer'])
     // Nor while the frame does not have the keyboard, however the browser says the person has just acted
@@ -1002,7 +1002,7 @@ describe('fullscreen, which a page asks the site for', () => {
     window.dispatchEvent(new Event('pointerdown'))
     expect(page.ask({ type: 'it:fullscreen', requestId: 'f-1', on: true })).toEqual([])
     // The browser stops saying so of the site's click within a few seconds, and goes on saying it of a later click in the page
-    later += 5100
+    later += 5600
     expect(page.ask({ type: 'it:fullscreen', requestId: 'f-2', on: true })).toEqual(['enter'])
     await act(() => tick())
     expect(page.heard.filter((m) => m.type === 'it:result')).toEqual([
@@ -3675,5 +3675,94 @@ describe('what is open or asked for a page, when the page changes hands or is ta
       await act(async () => root.render(createElement('p')))
       expect(tracks.map((t) => t.stopped)).toEqual([true])
     })
+  })
+})
+
+describe('the seat of a workspace’s agent, over a page shown in its workspace', () => {
+  /** Shows the page as its workspace does, with a seat whose frames the test runs, and gives back the seat with the frame. */
+  async function inWorkspace() {
+    const { Mount } = await import('./mount')
+    const { SeatSpot } = await import('./seat')
+    const { outboxBelongsTo } = await import('./outbox')
+    outboxBelongsTo('alice')
+    const frames: (() => void)[] = []
+    const measured = { frame: { left: 0, top: 0, width: 1000, height: 700 }, scaleX: 1, scaleY: 1, holder: { width: 1000, height: 700 } }
+    const seat = new SeatSpot({ measure: () => measured, frames: { next: (fn) => frames.push(fn), cancel: () => {} } })
+    const draw = () => {
+      for (const fn of frames.splice(0)) fn()
+    }
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => {
+      root.render(createElement(Mount, { artifactId: 'page1' as never, title: 'Plan', user: 'alice', seat }))
+      await tick()
+    })
+    return { page: framed(), seat, draw }
+  }
+  const seatSaid = (heard: any[]) => heard.filter((m) => m.type === 'it:seat')
+
+  test('the page’s channel says the site draws a seat, and the page is told at once that it is shown', async () => {
+    const { page } = await inWorkspace()
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(page.posted.find((p) => p.data.type === 'it:port')?.data).toMatchObject({ type: 'it:port', seat: true })
+    const heard = await page.send(page.ports()[0]!, { type: 'it:seat', rect: null })
+    expect(seatSaid(heard)).toEqual([{ type: 'it:seat', shown: true }])
+  })
+
+  test('where the page wants the seat reaches the seat over the page’s own channel, and from no other', async () => {
+    const { page, seat, draw } = await inWorkspace()
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    await page.send(page.ports()[0]!, { type: 'it:seat', rect: { x: 10, y: 20, width: 300, height: 140 } })
+    draw()
+    expect(seat.place()).toMatchObject({ placed: true, style: { transform: 'translate(10px, 20px)', width: 300, height: 140 } })
+    // Said on the window rather than the channel, it is nothing
+    await page.fromFrame({ type: 'it:seat', rect: { x: 500, y: 500, width: 300, height: 140 } })
+    draw()
+    expect(seat.place().style.transform).toBe('translate(10px, 20px)')
+  })
+
+  test('the seat floats once the document that said where it goes is gone, until the next says', async () => {
+    const { page, seat, draw } = await inWorkspace()
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    await page.send(page.ports()[0]!, { type: 'it:seat', rect: { x: 10, y: 20, width: 300, height: 140 } })
+    draw()
+    expect(seat.place().placed).toBe(true)
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-2' })
+    draw()
+    expect(seat.place().placed).toBe(false)
+    // What the old document's channel says now is not heard
+    await page.send(page.ports()[0]!, { type: 'it:seat', rect: { x: 10, y: 20, width: 300, height: 140 } })
+    draw()
+    expect(seat.place().placed).toBe(false)
+    await page.send(page.ports()[1]!, { type: 'it:seat', rect: { x: 40, y: 20, width: 300, height: 140 } })
+    draw()
+    expect(seat.place()).toMatchObject({ placed: true, style: { transform: 'translate(40px, 20px)' } })
+  })
+
+  test('the page is told when the view stops drawing the seat, and when it draws it again', async () => {
+    const { page, seat } = await inWorkspace()
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    const port = page.ports()[0]!
+    const heard: any[] = []
+    port.onmessage = (m) => heard.push(m.data)
+    await act(async () => {
+      seat.show(false)
+      seat.show(true)
+      await pause(40)
+    })
+    expect(seatSaid(heard)).toEqual([
+      { type: 'it:seat', shown: true },
+      { type: 'it:seat', shown: false },
+      { type: 'it:seat', shown: true },
+    ])
+  })
+
+  test('a page shown by itself is told nothing of a seat, and what it says of one goes nowhere', async () => {
+    const page = await show()
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(page.posted.find((p) => p.data.type === 'it:port')?.data).not.toHaveProperty('seat')
+    const heard = await page.send(page.ports()[0]!, { type: 'it:seat', rect: { x: 10, y: 20, width: 300, height: 140 } })
+    expect(seatSaid(heard)).toEqual([])
+    expect(heard.filter((m) => m.type === 'it:result')).toEqual([])
   })
 })
