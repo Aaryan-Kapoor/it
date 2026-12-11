@@ -40,14 +40,110 @@ const THINGS: { key: string; name: string; say: string }[] = [
  * each of a few ways It is used, in words a person would say. They are not the film's things,
  * which show what a page can be: these are what a day's work asks for.
  */
-export const STARTERS: { use: string; say: string }[] = [
-  { use: 'To leave up', say: 'Make me a dashboard for this project that I can leave open, and keep it up to date as you work' },
-  { use: 'Before a change', say: 'Show me the plan first, and let me approve it before you touch anything' },
-  { use: 'While I am away', say: 'When you need a decision, ask me on my phone and wait for my answer' },
-  { use: 'To read', say: 'Put what you found in a report I can read and comment on' },
-  { use: 'To decide', say: 'Lay out the options side by side and let me pick one' },
-  { use: 'To think', say: 'Open a whiteboard so I can sketch what I mean' },
+export const STARTERS: { use: string; say: string; look: Look }[] = [
+  { use: 'To leave up', say: 'Make me a dashboard for this project that I can leave open, and keep it up to date as you work', look: 'dashboard' },
+  { use: 'Before a change', say: 'Show me the plan first, and let me approve it before you touch anything', look: 'plan' },
+  { use: 'While I am away', say: 'When you need a decision, ask me on my phone and wait for my answer', look: 'phone' },
+  { use: 'To read', say: 'Put what you found in a report I can read and comment on', look: 'report' },
+  { use: 'To decide', say: 'Lay out the options side by side and let me pick one', look: 'options' },
+  { use: 'To think', say: 'Open a whiteboard so I can sketch what I mean', look: 'whiteboard' },
 ]
+
+/** The kinds of page the ideas to ask for lead to, each drawn small on its card. */
+type Look = 'dashboard' | 'plan' | 'phone' | 'report' | 'options' | 'whiteboard'
+
+/**
+ * A small drawing of the page an idea leads to, so that what an agent would put on the screen is
+ * seen before the words are read: It is for pages, and an idea for one is best shown as one. It is
+ * a picture only, and says nothing to whoever hears the screen read, since the words under it do.
+ */
+function StarterLook({ look }: { look: Look }) {
+  const bars = [38, 52, 46, 64, 58, 76, 70, 88]
+  return (
+    <div className={`look look--${look}`} aria-hidden="true">
+      {look === 'dashboard' && (
+        <>
+          <div className="look-row">
+            <span className="look-stat">
+              <i />
+              <b className="look-figure">48k</b>
+            </span>
+            <span className="look-stat">
+              <i />
+              <b className="look-figure">1,284</b>
+            </span>
+            <span className="look-stat">
+              <i />
+              <b className="look-figure">37</b>
+            </span>
+          </div>
+          <div className="look-chart">
+            {bars.map((h) => (
+              <span key={h} style={{ height: `${h}%` }} />
+            ))}
+          </div>
+        </>
+      )}
+      {look === 'plan' && (
+        <>
+          <span className="look-title" />
+          {[0, 1, 2].map((n) => (
+            <span key={n} className="look-item">
+              <i className="look-num">{n + 1}</i>
+              <span className="look-line" style={{ width: `${[72, 58, 66][n]}%` }} />
+            </span>
+          ))}
+          <span className="look-buttons">
+            <span className="look-btn look-btn--go">Approve</span>
+            <span className="look-btn">Change</span>
+          </span>
+        </>
+      )}
+      {look === 'phone' && (
+        <span className="look-phone">
+          <span className="look-ask">Ship to production?</span>
+          <span className="look-buttons">
+            <span className="look-btn look-btn--go">Yes</span>
+            <span className="look-btn">Not yet</span>
+          </span>
+        </span>
+      )}
+      {look === 'report' && (
+        <>
+          <span className="look-doc">
+            <span className="look-title" />
+            {[92, 84, 88, 60].map((w) => (
+              <span key={w} className="look-line" style={{ width: `${w}%` }} />
+            ))}
+            <span className="look-mark" />
+          </span>
+          <span className="look-comment">Why this one?</span>
+        </>
+      )}
+      {look === 'options' && (
+        <div className="look-row">
+          {['A', 'B', 'C'].map((o) => (
+            <span key={o} className={o === 'B' ? 'look-option look-option--on' : 'look-option'}>
+              <b className="look-figure">{o}</b>
+              <span className="look-line" />
+              <span className="look-line" style={{ width: '60%' }} />
+            </span>
+          ))}
+        </div>
+      )}
+      {look === 'whiteboard' && (
+        <>
+          <svg className="look-sketch" viewBox="0 0 200 100" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M18 70 C 40 20, 70 20, 92 58 S 140 90, 170 34" />
+            <path d="M120 22 l 22 0 l 0 18 l -22 0 z" />
+            <circle cx="46" cy="78" r="9" />
+          </svg>
+          <span className="look-sticky">idea</span>
+        </>
+      )}
+    </div>
+  )
+}
 
 /** How things stand with the tour, as the backend keeps it. Times are the backend's own. */
 interface Tour {
@@ -428,6 +524,7 @@ export function Starters({ owner, notice }: { owner: boolean; notice?: ReactNode
         <ul className="starters-list">
           {STARTERS.map((s) => (
             <li key={s.say} className="starter">
+              <StarterLook look={s.look} />
               <span className="starter-use">{s.use}</span>
               <Copyable text={s.say} />
             </li>

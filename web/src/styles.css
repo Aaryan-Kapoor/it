@@ -4779,6 +4779,234 @@ a.hello-go {
     inset 0 1px 0 var(--highlight),
     var(--shadow-card);
 }
+/* The small drawing on each idea's card: the page it leads to, in the site's own surfaces, with the
+   touch of colour a page of that kind would have */
+.look {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  aspect-ratio: 16 / 9;
+  margin-bottom: 4px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  overflow: hidden;
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--fg-muted);
+}
+.look-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.look-stat,
+.look-chart,
+.look-doc,
+.look-option {
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.look-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 7px;
+}
+.look-stat i {
+  width: 60%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--fg-ghost);
+}
+.look-figure {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+}
+.look-chart {
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  padding: 8px 8px 0;
+}
+.look-chart span {
+  flex: 1;
+  border-radius: 3px 3px 0 0;
+  background: linear-gradient(#60a5fa, #2563eb);
+}
+.look-title {
+  display: block;
+  width: 46%;
+  height: 7px;
+  border-radius: 3px;
+  background: var(--fg-muted);
+}
+.look-line {
+  display: block;
+  width: 80%;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--fg-ghost);
+}
+.look-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.look-num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--panel-2);
+  color: var(--fg-muted);
+  font-size: 8px;
+  font-style: normal;
+  font-weight: 600;
+}
+.look-buttons {
+  display: flex;
+  gap: 5px;
+  margin-top: auto;
+}
+.look-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg);
+  font-size: 9px;
+  font-weight: 600;
+}
+.look-btn--go {
+  background: #16a34a;
+  box-shadow: none;
+  color: #ffffff;
+}
+/* A question on a phone, with two answers */
+.look--phone {
+  align-items: center;
+  justify-content: flex-end;
+  padding-bottom: 0;
+}
+.look-phone {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  width: 46%;
+  height: 92%;
+  padding: 10px 9px;
+  border-radius: 14px 14px 0 0;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--line-strong);
+}
+.look-phone .look-buttons {
+  margin-top: 0;
+}
+.look-ask {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--fg);
+}
+/* A report with a line marked and a comment beside it */
+.look--report {
+  flex-direction: row;
+  gap: 8px;
+}
+.look-doc {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px;
+}
+.look-mark {
+  position: absolute;
+  top: 37px;
+  left: 9px;
+  width: 52%;
+  height: 7px;
+  border-radius: 2px;
+  background: rgba(250, 204, 21, 0.5);
+}
+.look-comment {
+  align-self: flex-start;
+  margin-top: 26px;
+  padding: 6px 8px;
+  border-radius: 8px 8px 8px 2px;
+  background: #fde047;
+  color: #1c1917;
+  font-size: 9px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* Three options side by side, the chosen one outlined */
+.look--options .look-row {
+  flex: 1;
+}
+.look-option {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+}
+.look-option .look-line {
+  width: 90%;
+}
+.look-option--on {
+  box-shadow: inset 0 0 0 2px #3b82f6;
+}
+/* A whiteboard: dots, a few strokes, and a sticky note */
+.look--whiteboard {
+  background-image: radial-gradient(var(--fg-ghost) 1px, transparent 1.2px);
+  background-size: 12px 12px;
+}
+.look-sketch {
+  position: absolute;
+  inset: 12px;
+  width: calc(100% - 24px);
+  height: calc(100% - 24px);
+  fill: none;
+  stroke: #e76f51;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.look-sketch path {
+  vector-effect: non-scaling-stroke;
+}
+.look-sketch path + path {
+  stroke: #3b82f6;
+}
+.look-sketch circle {
+  stroke: #16a34a;
+  vector-effect: non-scaling-stroke;
+}
+.look-sticky {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  padding: 7px 9px;
+  background: #fde68a;
+  color: #1c1917;
+  font-size: 9px;
+  font-weight: 600;
+  transform: rotate(-4deg);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+}
 .starter-use {
   align-self: flex-start;
   display: inline-flex;
