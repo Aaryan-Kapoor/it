@@ -183,7 +183,7 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     machines = [connected()]
     await shown()
     expect(options('Codex')).toEqual([
-      ['', 'Starting value: Approve for me'],
+      ['', 'Approve for me (default)'],
       ['full-access', 'Full Access (recommended)'],
       ['approve-for-me', 'Approve for me'],
       ['ask', 'Ask for approval'],
@@ -221,7 +221,7 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     machines = [connected()]
     await shown()
     expect(options('Claude Code')).toEqual([
-      ['', 'Starting value: Auto'],
+      ['', 'Auto (default)'],
       ['bypassPermissions', 'Bypass Permissions (recommended)'],
       ['auto', 'Auto'],
       ['acceptEdits', 'Accept edits'],
