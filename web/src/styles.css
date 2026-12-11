@@ -116,7 +116,9 @@
   --t-xs: 11.5px;
   --t-sm: 12.5px;
   --t-base: 13.5px;
+  --t-body: 14px;
   --t-md: 15px;
+  --t-lead: 16px;
   --t-lg: 17px;
   --t-xl: 22px;
 
@@ -204,7 +206,7 @@ body {
   color: var(--fg);
   font-family: var(--font);
   font-weight: 400;
-  font-size: 14px;
+  font-size: var(--t-body);
   line-height: 1.5;
   letter-spacing: -0.006em;
   overflow: hidden;
@@ -695,7 +697,7 @@ input[role="switch"]:disabled {
   border-radius: var(--r-pill);
   background: transparent;
   color: var(--fg-muted);
-  font-size: 12px;
+  font-size: var(--t-sm);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -720,7 +722,7 @@ input[role="switch"]:disabled {
   justify-content: center;
   border-color: transparent;
   color: var(--fg-faint);
-  font-size: 15px;
+  font-size: var(--t-md);
 }
 .chip.x:hover {
   background: var(--panel-2);
@@ -756,7 +758,7 @@ input[role="switch"]:disabled {
   background: none;
   border-radius: 0;
   color: var(--fg);
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   line-height: 1.65;
   /* A command is as long as its address and its code make it: it goes onto a second line, where code elsewhere is kept on one */
   white-space: pre-wrap;
@@ -766,7 +768,7 @@ input[role="switch"]:disabled {
 .copyable-prompt {
   flex: none;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   line-height: 1.65;
   color: var(--fg-faint);
   user-select: none;
@@ -782,7 +784,7 @@ input[role="switch"]:disabled {
   border-radius: var(--r-xs);
   background: transparent;
   color: var(--fg-muted);
-  font-size: 12px;
+  font-size: var(--t-sm);
   font-weight: 500;
   cursor: pointer;
   transition:
@@ -814,7 +816,7 @@ input[role="switch"]:disabled {
 .copyable-title {
   flex: 1;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--t-sm);
   font-weight: 500;
   color: var(--fg-muted);
 }
@@ -900,7 +902,7 @@ input[role="switch"]:disabled {
   display: flex;
   align-items: center;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--t-sm);
   color: var(--fg-muted);
   white-space: nowrap;
 }
@@ -1053,7 +1055,7 @@ input[role="switch"]:disabled {
   background: var(--surface);
   color: var(--fg-muted);
   font-family: var(--font);
-  font-size: 11px;
+  font-size: var(--t-xs);
   font-weight: 500;
   line-height: 1;
   padding: 0 6px;
@@ -1535,7 +1537,7 @@ span.card-fallback {
   align-items: center;
   gap: 5px;
   height: 22px;
-  font-size: 11px;
+  font-size: var(--t-xs);
   font-weight: 600;
   white-space: nowrap;
   color: var(--chip-fg);
@@ -1601,7 +1603,7 @@ span.card-fallback {
   border-radius: var(--r-pill);
   background: var(--danger-solid);
   color: #fff;
-  font-size: 11px;
+  font-size: var(--t-xs);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 22px;
@@ -1710,7 +1712,7 @@ span.card-fallback {
 }
 
 .card-title {
-  font-size: 14px;
+  font-size: var(--t-body);
   font-weight: 600;
   letter-spacing: -0.014em;
   color: var(--fg);
@@ -1750,7 +1752,7 @@ input.card-title::selection {
 }
 
 .card-sub {
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   color: var(--fg-muted);
   line-height: 1.4;
   white-space: nowrap;
@@ -2236,7 +2238,7 @@ input.card-title::selection {
   background: transparent;
   color: var(--fg-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: var(--t-sm);
   white-space: nowrap;
   cursor: pointer;
 }
@@ -2592,13 +2594,13 @@ main:has(.modal-overlay) {
 }
 
 .modal-lede {
-  font-size: 14px;
+  font-size: var(--t-body);
   color: var(--fg-muted);
   line-height: 1.55;
   margin: 0 0 18px;
 }
 .modal-lede code {
-  font-size: 12px;
+  font-size: var(--t-sm);
 }
 
 .modal-prompt {
@@ -2607,7 +2609,7 @@ main:has(.modal-overlay) {
   border-radius: var(--r-md);
   padding: 14px 16px;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   line-height: 1.6;
   color: var(--fg);
   white-space: pre-wrap;
@@ -2624,7 +2626,7 @@ main:has(.modal-overlay) {
 
 .modal-mono {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: var(--t-xs);
   color: var(--fg-muted);
   background: var(--panel-2);
   border-radius: 4px;
@@ -2762,7 +2764,7 @@ main:has(.modal-overlay) {
   border: 0;
   outline: none;
   color: var(--fg);
-  font-size: 16px;
+  font-size: var(--t-lead);
   letter-spacing: -0.012em;
   caret-color: var(--fg);
 }
@@ -2804,7 +2806,7 @@ main:has(.modal-overlay) {
 }
 
 .finder-result-sub {
-  font-size: 12px;
+  font-size: var(--t-sm);
   color: var(--fg-muted);
 }
 
@@ -2820,7 +2822,7 @@ main:has(.modal-overlay) {
   padding: 9px 16px;
   display: flex;
   gap: 18px;
-  font-size: 11.5px;
+  font-size: var(--t-xs);
   color: var(--fg-faint);
   background: var(--panel);
 }
@@ -3017,7 +3019,7 @@ main:has(.modal-overlay) {
 }
 .notif-clear {
   font: inherit;
-  font-size: 12px;
+  font-size: var(--t-sm);
 }
 
 .notif-item {
@@ -3056,16 +3058,16 @@ main:has(.modal-overlay) {
   overflow-wrap: anywhere;
 }
 .notif-item-meta {
-  font-size: 12px;
+  font-size: var(--t-sm);
   color: var(--fg-faint);
 }
 .notif-item-answer {
-  font-size: 12px;
+  font-size: var(--t-sm);
   color: var(--fg-muted);
 }
 .notif-note {
   padding: 0 10px 10px;
-  font-size: 12px;
+  font-size: var(--t-sm);
   color: var(--fg-muted);
 }
 .notif-empty {
@@ -3095,7 +3097,7 @@ main:has(.modal-overlay) {
 .note-answered {
   display: block;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: var(--t-sm);
   color: var(--fg-muted);
 }
 
@@ -3236,7 +3238,7 @@ form.row-main {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 8px;
-  font-size: 14px;
+  font-size: var(--t-body);
   font-weight: 500;
   letter-spacing: -0.012em;
   overflow-wrap: anywhere;
@@ -3267,7 +3269,7 @@ form.row-main {
 }
 .row-version {
   margin-left: 0;
-  font-size: 11.5px;
+  font-size: var(--t-xs);
   font-weight: 400;
   color: var(--fg-faint);
 }
@@ -3295,7 +3297,7 @@ form.row-main {
   gap: 16px;
   min-height: 46px;
   border-top: 1px solid var(--line-soft);
-  font-size: 14px;
+  font-size: var(--t-body);
   font-weight: 500;
   letter-spacing: -0.012em;
   color: var(--fg);
@@ -3332,12 +3334,12 @@ form.row-main {
   margin-bottom: 4px;
 }
 .turn-on-why code {
-  font-size: 11.5px;
+  font-size: var(--t-xs);
 }
 /* Drawn as a button, since it is the one thing to do about the line above it */
 .row .turn-on button.link {
   height: 28px;
-  font-size: 12px;
+  font-size: var(--t-sm);
   color: var(--fg);
   border: 1px solid var(--line-strong);
   background: var(--control);
@@ -3366,7 +3368,7 @@ form.row-main {
   border: 0;
   border-radius: var(--r-xs);
   background: var(--panel-2);
-  font-size: 11.5px;
+  font-size: var(--t-xs);
   font-weight: 500;
   letter-spacing: 0;
   color: var(--fg-muted);
@@ -3527,7 +3529,7 @@ form.row-main {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 18px;
-  font-size: 12px;
+  font-size: var(--t-sm);
   color: var(--fg-faint);
   padding: 4px 2px 8px;
 }
@@ -3595,7 +3597,7 @@ form.row-main {
 .net-way b,
 .link-way b {
   display: block;
-  font-size: 14px;
+  font-size: var(--t-body);
   font-weight: 600;
   letter-spacing: -0.012em;
 }
@@ -3609,7 +3611,7 @@ form.row-main {
 }
 .link-way small.mono {
   color: var(--fg);
-  font-size: 12px;
+  font-size: var(--t-sm);
   overflow-wrap: anywhere;
 }
 .net-way:has(input:disabled) {
@@ -3690,7 +3692,7 @@ form.row-main {
   margin-top: 16px;
 }
 .pair-step > p {
-  font-size: 14px;
+  font-size: var(--t-body);
   line-height: 1.55;
   color: var(--fg-muted);
 }
@@ -3712,7 +3714,7 @@ form.row-main {
 }
 .pair-address {
   margin-bottom: 14px;
-  font-size: 12px;
+  font-size: var(--t-sm);
   line-height: 1.5;
   color: var(--fg-muted);
   text-align: center;
@@ -3742,7 +3744,7 @@ form.row-main {
   flex-direction: column;
   gap: 6px;
   margin: 16px 0 0;
-  font-size: 12px;
+  font-size: var(--t-sm);
   color: var(--fg-muted);
 }
 .modal-panel .pair-other select {
@@ -3828,7 +3830,7 @@ form.row-main {
   place-items: center;
   border-radius: 50%;
   background: var(--panel-2);
-  font-size: 12px;
+  font-size: var(--t-sm);
   font-weight: 600;
   color: var(--fg-muted);
 }
@@ -3840,7 +3842,7 @@ form.row-main {
   gap: 10px;
 }
 .door-step h2 {
-  font-size: 14px;
+  font-size: var(--t-body);
   font-weight: 600;
   line-height: 24px;
   letter-spacing: -0.012em;
@@ -3855,7 +3857,7 @@ form.row-main {
 .door-step .inline input {
   flex: 1 0 100%;
   height: 40px;
-  font-size: 13px;
+  font-size: var(--t-base);
 }
 .door-card > .error {
   margin-top: 14px;
@@ -3864,7 +3866,7 @@ form.row-main {
   margin-top: 24px;
   padding-top: 16px;
   border-top: 1px solid var(--line-soft);
-  font-size: 12px;
+  font-size: var(--t-sm);
   color: var(--fg-muted);
   text-align: center;
 }
@@ -3913,7 +3915,7 @@ form.row-main {
 /* A Claude Code conversation that cannot hear its pages: said plainly, so that the person sees it before using the page */
 .notice.reload {
   color: var(--fg);
-  font-size: 14px;
+  font-size: var(--t-body);
   border-color: color-mix(in srgb, var(--wait) 50%, var(--line));
   background: color-mix(in srgb, var(--wait) 10%, var(--surface));
 }
@@ -3979,7 +3981,7 @@ form.row-main {
   align-items: center;
   gap: 8px;
   height: 28px;
-  font-size: 12px;
+  font-size: var(--t-sm);
   font-weight: 500;
   color: var(--fg-muted);
   background: var(--panel);
@@ -4035,7 +4037,7 @@ form.row-main {
 }
 
 .hello-label {
-  font-size: 12px;
+  font-size: var(--t-sm);
   font-weight: 600;
   color: var(--fg-muted);
 }
@@ -4047,7 +4049,7 @@ form.row-main {
 
 .hello-say .copyable-text {
   font-family: var(--font);
-  font-size: 14px;
+  font-size: var(--t-body);
   color: var(--fg-muted);
   /* A sentence to say and not a command: only one of them is on the screen at a time, so it keeps to one line */
   white-space: nowrap;
@@ -4062,7 +4064,7 @@ form.row-main {
 }
 
 .hello-say:not(.hello-say--quiet) .copyable-text {
-  font-size: 16px;
+  font-size: var(--t-lead);
   font-weight: 600;
   letter-spacing: -0.012em;
   color: var(--bg);
@@ -4109,7 +4111,7 @@ form.row-main {
   background: var(--fg);
   color: var(--bg);
   font: inherit;
-  font-size: 16px;
+  font-size: var(--t-lead);
   line-height: 1.3;
   font-weight: 600;
   letter-spacing: -0.012em;
@@ -4139,7 +4141,7 @@ a.hello-go {
   gap: 10px;
   margin: 0;
   min-height: 48px;
-  font-size: 16px;
+  font-size: var(--t-lead);
   font-weight: 500;
   color: var(--fg);
 }
@@ -4187,7 +4189,7 @@ a.hello-go {
   border-radius: 50%;
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line-control);
-  font-size: 13px;
+  font-size: var(--t-base);
   font-weight: 600;
   color: var(--fg-muted);
 }
@@ -4211,7 +4213,7 @@ a.hello-go {
   padding-top: 3px;
 }
 .hello-step-title {
-  font-size: 16px;
+  font-size: var(--t-lead);
   font-weight: 600;
   line-height: 22px;
   letter-spacing: -0.014em;
@@ -4222,7 +4224,7 @@ a.hello-go {
 }
 .hello-step-said {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--t-body);
   line-height: 1.5;
   color: var(--fg-muted);
 }
@@ -4237,11 +4239,11 @@ a.hello-go {
 .hello-step .hello-go {
   min-height: 44px;
   padding: 10px 18px;
-  font-size: 15px;
+  font-size: var(--t-md);
 }
 .hello-step .hello-connect,
 .hello-step .hello-hint {
-  font-size: 13.5px;
+  font-size: var(--t-base);
 }
 /* The apps found on the machine, each a small tag, over the button that connects them */
 .hello-apps {
@@ -4257,7 +4259,7 @@ a.hello-go {
   padding: 0 10px;
   border-radius: var(--r-sm);
   background: var(--panel-2);
-  font-size: 13px;
+  font-size: var(--t-base);
   font-weight: 500;
   color: var(--fg);
 }
@@ -4316,7 +4318,7 @@ a.hello-go {
 }
 .starters-lede {
   max-width: 54ch;
-  font-size: 15.5px;
+  font-size: var(--t-md);
   line-height: 1.55;
   color: var(--fg-muted);
 }
@@ -4340,7 +4342,7 @@ a.hello-go {
 }
 .starters .starters-list .copyable-text {
   font-family: var(--font);
-  font-size: 14.5px;
+  font-size: var(--t-body);
   color: var(--fg);
   white-space: normal;
 }
@@ -4357,7 +4359,7 @@ a.hello-go {
 .hello-counts {
   margin: 0;
   max-width: 44ch;
-  font-size: 12px;
+  font-size: var(--t-sm);
   line-height: 1.55;
   color: var(--fg-faint);
 }
@@ -4436,7 +4438,7 @@ a.hello-go {
   border-radius: 12px;
   background: rgba(12, 12, 12, 0.88);
   color: #ffffff;
-  font-size: 13.5px;
+  font-size: var(--t-base);
   line-height: 1.35;
   opacity: 0;
   transform: translateY(8px);
@@ -4453,7 +4455,7 @@ a.hello-go {
 .hello-log p span {
   flex: none;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: var(--t-sm);
   color: rgba(255, 255, 255, 0.5);
 }
 
@@ -4825,7 +4827,7 @@ fieldset.media-bar {
   .grid-search {
     height: 38px;
     padding-right: 12px;
-    font-size: 15px;
+    font-size: var(--t-md);
   }
   .grid-kbd {
     display: none;
@@ -4835,10 +4837,10 @@ fieldset.media-bar {
   }
   /* Under the picture, the title on one line and who made it on up to two, rather than both cut short */
   .card-title {
-    font-size: 13.5px;
+    font-size: var(--t-base);
   }
   .card-sub {
-    font-size: 12px;
+    font-size: var(--t-sm);
   }
   .list-view {
     padding-top: 20px;
