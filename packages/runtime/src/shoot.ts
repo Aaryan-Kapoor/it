@@ -17,7 +17,25 @@ export default async function shoot(width: number, height: number): Promise<Imag
   await within(document.fonts.ready, FONTS_MS)
   await new Promise((done) => setTimeout(done, STILL_MS))
   const across = Math.max(1, window.innerWidth)
-  const drawn = await snapdom.toCanvas(document.documentElement, { scale: width / across, dpr: 1, embedFonts: true, fast: true })
+  const down = Math.max(1, window.innerHeight)
+  // Only what is on the first screen is drawn: the picture shows no more, and copying every
+  // element of a long page is what makes drawing it slow, which holds up every other page the
+  // browser shows in the same process meanwhile. What lies wholly below or beside the screen is
+  // left as an empty space of its size, so that nothing above it moves
+  const onFirstScreen = (node: Node): boolean => {
+    if (!(node instanceof Element)) return true
+    const r = node.getBoundingClientRect()
+    if (r.width === 0 && r.height === 0) return true
+    return r.top < down && r.left < across
+  }
+  const drawn = await snapdom.toCanvas(document.documentElement, {
+    scale: width / across,
+    dpr: 1,
+    embedFonts: true,
+    fast: true,
+    filter: onFirstScreen,
+    filterMode: 'hide',
+  })
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height

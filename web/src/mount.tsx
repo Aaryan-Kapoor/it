@@ -30,7 +30,7 @@ import {
   TAKES,
   WHO_MS,
 } from '@it/protocol'
-import { useConvex } from 'convex/react'
+import { type ConvexReactClient, useConvex } from 'convex/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { askTwice } from './backend'
 import { EmbedLayer } from './embeds'
@@ -172,6 +172,33 @@ export interface MadeBy {
   machine: string | null
   /** The conversation that has the page now (media.ts `ownerOf`). */
   owner: string
+}
+
+/** How long a showing made ahead is kept for the page to be opened in: well within its ticket's minute. */
+const AHEAD_MS = 30_000
+type Ahead = { mountId: string; version: number; ticket: string }
+/** The one showing made ahead, for the page whose card the pointer last rested on. */
+let ahead: { artifactId: string; key: string; at: number; made: Promise<Ahead> } | null = null
+
+/**
+ * Makes a showing of a page ahead, as the person's pointer rests on its card or a finger first
+ * touches it, so that the page is shown the moment it is opened. One at a time, and only where
+ * the backend names it; a showing that cannot be had ahead is simply made when the page opens.
+ */
+export function showAhead(convex: ConvexReactClient, artifactId: Id<'artifacts'>): void {
+  if (!backendTakes(TAKES.showAtOnce)) return
+  const key = displayKey()
+  if (ahead?.artifactId === artifactId && ahead.key === key && Date.now() - ahead.at < AHEAD_MS) return
+  const made = convex.action(api.mounts.show, { artifactId, displayKey: key, ahead: true })
+  made.catch(() => {})
+  ahead = { artifactId, key, at: Date.now(), made }
+}
+/** The showing made ahead for this page on this display, taken once, where it is still fresh. */
+function takeAhead(artifactId: Id<'artifacts'>): Promise<Ahead> | null {
+  const was = ahead
+  if (!was || was.artifactId !== artifactId || was.key !== displayKey() || Date.now() - was.at >= AHEAD_MS) return null
+  ahead = null
+  return was.made
 }
 
 export function Mount({
@@ -334,6 +361,21 @@ export function Mount({
       convex,
       async (calls) => {
         made = false
+        // A showing made while the person's pointer rested on the page's card is taken as it is, and counted as shown now
+        const ready = backendTakes(TAKES.showAtOnce) ? takeAhead(artifactId) : null
+        if (ready) {
+          const m = await ready.catch(() => null)
+          if (m && live) {
+            void calls.mutation(api.mounts.opened, { mountId: m.mountId }).catch(() => {})
+            return { address: `${pages()}/open/${m.ticket}`, mountId: m.mountId, version: m.version }
+          }
+        }
+        if (backendTakes(TAKES.showAtOnce)) {
+          const m = await calls.action(api.mounts.show, { artifactId, displayKey: displayKey() })
+          made = true
+          if (!live) return null
+          return { address: `${pages()}/open/${m.ticket}`, mountId: m.mountId, version: m.version }
+        }
         const m = await calls.mutation(api.mounts.create, { artifactId, displayKey: displayKey() })
         made = true
         if (!live) return null

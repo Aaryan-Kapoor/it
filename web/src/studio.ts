@@ -25,7 +25,9 @@ const AT_ONCE = { grid: 3, away: 1 }
 /** How wide and high a page is laid out to be drawn: out of sight, and live on its card. */
 export const SHOWN = { width: PICTURE.width * 2, height: PICTURE.height * 2 }
 /** How long a page shown out of sight may take from being asked for to its picture. */
-const WHOLE_MS = 25_000
+const WHOLE_MS = 12_000
+/** How long a page no picture could be made of is left before it is tried again, at the same version. */
+const MISSED_MS = 86_400_000
 /** How long a picture is kept as it is after it was made, though the page's state has changed since. */
 const AFRESH_MS = 60_000
 /** How long after the site has begun pictures are made where the grid is not open. */
@@ -108,6 +110,9 @@ export interface Studio {
   attach(box: HTMLElement, artifactId: Id<'artifacts'>): () => void
   /** Whether a card shows its page live for now, to have its picture drawn from it: it is on the screen, and there is no picture of the page at all. */
   wantsLive(artifactId: Id<'artifacts'>): boolean
+  /** The grid is hidden under a page opened from it, or shown again. */
+  gridHidden(hidden: boolean): void
+  isHidden(): boolean
   /** The card has begun to show its page live, and goes on until the page's picture is drawn on its canvas. */
   holdLive(artifactId: Id<'artifacts'>): void
   /** Keeps the picture that a page shown live on its card drew of itself. */
@@ -131,6 +136,10 @@ function make(convex: ConvexReactClient): Studio {
   const failed = new Map<string, number>()
   /** Pages being drawn out of sight now, and pages shown live on their card until their picture is drawn. */
   const shooting = new Set<string>()
+  /** The versions of pages no picture could be made of, as the backend says, and when. */
+  const misses = new Map<string, { version: number; at: number }>()
+  /** How each page being drawn out of sight now is let go of before it is done. */
+  const stops = new Map<string, () => void>()
   const live = new Set<string>()
   /** The state's revision of the pages on the screen, as the backend last said. */
   const revisions = new Map<string, number>()
@@ -140,6 +149,8 @@ function make(convex: ConvexReactClient): Studio {
   let scrolledAt = 0
   let pausedUntil = 0
   let started = false
+  /** Whether the grid is hidden under a page opened from it: it is kept as it is, and nothing on it is drawn or shown live. */
+  let hidden = false
   let startedAt = 0
   /** Whether the browser has said which cards are on the screen. */
   let looked = false
@@ -292,6 +303,7 @@ function make(convex: ConvexReactClient): Studio {
     return r === undefined || r <= e.revision || Date.now() - e.at < AFRESH_MS
   }
   const wantsLive = (artifactId: string): boolean => {
+    if (hidden) return false
     if (live.has(artifactId)) return true
     const card = cards.get(artifactId)
     const p = pages.get(artifactId)
@@ -302,8 +314,11 @@ function make(convex: ConvexReactClient): Studio {
 
   function shootSome(order: string[]): void {
     const now = Date.now()
-    if (!index || !complete || document.visibilityState !== 'visible' || now < pausedUntil) return
-    const onGrid = cards.size > 0
+    // Nothing is drawn out of sight while a page is open: a page shown out of sight can hold
+    // most of the few connections a browser makes to the pages' port, and the open page's own
+    // files would wait behind it
+    if (!index || !complete || hidden || document.visibilityState !== 'visible' || now < pausedUntil) return
+    const onGrid = cards.size > 0 && !hidden
     // Nothing is drawn out of sight until it is known which cards are on the screen, which show their page live instead, or a moment after the site has begun where there is no grid
     if (onGrid ? !looked : now - startedAt < SETTLE_MS) {
       clearTimeout(later)
@@ -320,6 +335,8 @@ function make(convex: ConvexReactClient): Studio {
       if (shooting.size >= most) return
       const p = pages.get(id)
       if (!p || p.version === null || current(p) || shooting.has(id) || live.has(id) || failed.get(id) === p.version || wantsLive(id)) continue
+      const miss = misses.get(id)
+      if (miss && miss.version === p.version && now - miss.at < MISSED_MS) continue
       void shoot(p)
     }
   }
@@ -365,15 +382,19 @@ function make(convex: ConvexReactClient): Studio {
     let channel: MessageChannel | null = null
     let onMessage: ((e: MessageEvent) => void) | null = null
     let over: ReturnType<typeof setTimeout> | undefined
+    let shown: string | null = null
     try {
       const made = await askTwice(convex, async (calls) => {
         const m = await calls.mutation(api.mounts.create, { artifactId, displayKey: displayKey(), picture: true })
         const { ticket } = await calls.action(api.mounts.ticket, { mountId: m.mountId })
         return { address: `${pagesAt()}/open/${ticket}`, mountId: m.mountId, version: m.version }
       })
+      shown = made.mountId
       const state = await stateOf(artifactId)
       const picture = await new Promise<ImageBitmap>((resolve, reject) => {
         over = setTimeout(() => reject(new Error('slow')), WHOLE_MS)
+        // Let go of at once when a page is opened, which is to have the browser's connections to itself
+        stops.set(p.id, () => reject(new Error('stopped')))
         const requestId = random()
         let answered = ''
         const mine = document.createElement('iframe')
@@ -425,13 +446,18 @@ function make(convex: ConvexReactClient): Studio {
     } catch (err) {
       const said = refusal(err) as { code: string; retryAfterMs?: unknown }
       if (said.code === 'rate_limited') pausedUntil = Math.max(pausedUntil, Date.now() + (typeof said.retryAfterMs === 'number' ? said.retryAfterMs : 1000))
-      else if (p.version !== null) failed.set(p.id, p.version)
+      else if (p.version !== null && !(err instanceof Error && err.message === 'stopped')) {
+        failed.set(p.id, p.version)
+        // Said to every screen, which then leaves the page as it is until it is published again or a day has passed
+        if (shown) void convex.mutation(api.pictures.missed, { mountId: shown }).catch(() => {})
+      }
     } finally {
       clearTimeout(over)
       if (onMessage) window.removeEventListener('message', onMessage)
       ;(channel as MessageChannel | null)?.port1.close()
       ;(frame as HTMLIFrameElement | null)?.remove()
       shooting.delete(p.id)
+      stops.delete(p.id)
       schedule()
     }
   }
@@ -511,14 +537,19 @@ function make(convex: ConvexReactClient): Studio {
     startedAt = Date.now()
     const w = convex.watchQuery(api.pictures.index, { displayKey: displayKey() })
     const read = () => {
-      let got: Entry[] | null | undefined
+      let answer: { pictures: Entry[]; misses: { artifactId: string; version: number; at: number }[] } | null | undefined
       try {
-        got = w.localQueryResult() as Entry[] | null | undefined
+        answer = w.localQueryResult() as typeof answer
       } catch {
         // Nothing is had for now, and the cards keep what they show
         return
       }
-      if (got === undefined) return
+      if (answer === undefined) return
+      if (answer !== null) {
+        misses.clear()
+        for (const m of answer.misses) misses.set(m.artifactId, m)
+      }
+      const got = answer?.pictures ?? null
       if (got === null) {
         // A display that is given no pictures, as one that is locked, makes none and shows none
         index = null
@@ -547,7 +578,9 @@ function make(convex: ConvexReactClient): Studio {
         if (complete && !index) return
         for (const { bytes, ...e } of got) {
           files.set(e.file, new Blob([bytes], { type: e.type }))
-          if (!complete) (index ??= new Map()).set(e.artifactId, e)
+          if (complete) continue
+          index ??= new Map()
+          index.set(e.artifactId, e)
         }
         schedule()
       },
@@ -564,7 +597,7 @@ function make(convex: ConvexReactClient): Studio {
       scheduled = false
       const order = nearestFirst()
       // While a page is open its grid keeps the canvases exactly as the reader left them.
-      if (cards.size) {
+      if (cards.size && !hidden) {
         fetchFiles(order)
         paint(order)
       }
@@ -610,6 +643,17 @@ function make(convex: ConvexReactClient): Studio {
       }
     },
     wantsLive,
+    gridHidden(now) {
+      if (hidden === now) return
+      hidden = now
+      if (now) {
+        live.clear()
+        for (const stop of [...stops.values()]) stop()
+      }
+      told()
+      schedule()
+    },
+    isHidden: () => hidden,
     holdLive(artifactId) {
       live.add(artifactId)
     },

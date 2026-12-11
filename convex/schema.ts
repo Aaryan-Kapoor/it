@@ -601,6 +601,8 @@ export default defineSchema({
     epoch: v.number(),
     /** A card's live preview on the grid, and not the page opened. It goes with the daily cleanup like every other mount. */
     picture: v.optional(v.literal(true)),
+    /** Made while the person's pointer rested on the page's card, and not yet opened: not yet counted as a page shown. */
+    ahead: v.optional(v.literal(true)),
   })
     .index('by_mount', ['mountId'])
     .index('by_created', ['createdAt'])
@@ -626,6 +628,11 @@ export default defineSchema({
     // Whose they are, for a screen's grid and for erasing everything
     .index('by_user', ['userId']),
   pictureFiles: defineTable({ userId: v.id('users'), bytes: v.bytes() }).index('by_user', ['userId']),
+  // A version of a page no picture could be made of, and when that was last found: no screen
+  // tries again until the page is published again or a day has passed
+  pictureMisses: defineTable({ userId: v.id('users'), artifactId: v.id('artifacts'), version: v.number(), at: v.number() })
+    .index('by_artifact', ['artifactId'])
+    .index('by_user', ['userId']),
 
   notifications: defineTable({
     userId: v.id('users'),

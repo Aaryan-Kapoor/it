@@ -2642,6 +2642,14 @@ li.card {
   list-style: none;
 }
 
+/* The site kept, as the person left it, under a page opened from it. */
+.site[data-hidden] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 .card-frame-box {
   position: relative;
 }

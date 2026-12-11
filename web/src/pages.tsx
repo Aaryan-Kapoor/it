@@ -23,7 +23,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
-import { Mounts } from './mount'
+import { Mounts, showAhead } from './mount'
 import { Bell, say } from './notifications'
 import {
   dismissMessage,
@@ -78,6 +78,9 @@ const SORTS: Record<Sort, (a: Card, b: Card) => number> = {
   za: (a, b) => b.title.localeCompare(a.title),
 }
 
+/** How long the pointer rests on a card before its page's showing is made ahead. */
+const REST_AHEAD_MS = 90
+
 /** A page changed this lately is marked as live on its card. */
 const LIVE_MS = 60_000
 
@@ -123,6 +126,9 @@ export function Grid({
   const organize = useMutation(api.artifacts.organize)
   const remove = useMutation(api.artifacts.remove)
   const shots = useBackendTakes(TAKES.shots)
+  const convex = useConvex()
+  const resting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(resting.current), [])
   /** What a card shows until it has a picture of its page. */
   const cover = (p: Card) => (
     <span className="card-fallback card-fallback--bare" style={{ '--seed-h': hueOf(p.id) } as CSSProperties}>
@@ -227,6 +233,14 @@ export function Grid({
                 href={`/p/${p.slug}`}
                 className="cover card-preview"
                 aria-label={p.title}
+                // The page's showing is made while the pointer rests on its card, or as a finger first touches it, so that it opens at once
+                onPointerEnter={(e) => {
+                  if (e.pointerType !== 'mouse') return
+                  clearTimeout(resting.current)
+                  resting.current = setTimeout(() => showAhead(convex, p.id as Id<'artifacts'>), REST_AHEAD_MS)
+                }}
+                onPointerLeave={() => clearTimeout(resting.current)}
+                onPointerDown={() => showAhead(convex, p.id as Id<'artifacts'>)}
                 onClick={(e) => {
                   e.preventDefault()
                   navigate(`/p/${p.slug}`)

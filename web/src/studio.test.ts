@@ -17,7 +17,7 @@ test('a picture is decoded once, stays sharp away from the grid, and is ready on
   const page = { id, version: 1, updatedAt: 0, pinned: false }
   const entry = { artifactId: id, version: 1, revision: 0, at: 0, type: 'image/webp', file: 'first' }
   const client = {
-    watchQuery: () => ({ onUpdate: vi.fn(), localQueryResult: () => [entry] }),
+    watchQuery: () => ({ onUpdate: vi.fn(), localQueryResult: () => ({ pictures: [entry], misses: [] }) }),
     query: vi.fn(async () => [{ file: entry.file, bytes: new ArrayBuffer(4) }]),
   }
   const transfer = vi.fn()

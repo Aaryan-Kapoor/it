@@ -36,6 +36,12 @@ export const TAKES = {
    */
   shots: 'pictures.keep',
   /**
+   * A showing and its ticket in one asking (`mounts.show`), which may be made ahead, while the
+   * person's pointer rests on a page's card (`ahead`), and counted as shown once it is opened
+   * (`mounts.opened`). The site asks so only where the backend names this.
+   */
+  showAtOnce: 'mounts.show',
+  /**
    * A page shown on one display named by its id (`--on-id`). An older It refuses the whole call
    * with nothing said of why, so the command asks whether It names this before it sends anything,
    * and never falls back to a name: an id is asked for to reach exactly that display.

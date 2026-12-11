@@ -39,6 +39,10 @@ const client = {
     const name = getFunctionName(fn as never)
     calls.push({ fn: name, args })
     if (name === 'mounts:advance') return advance(args.mountId)
+    if (name === 'mounts:show') {
+      const mountId = `shown-${calls.filter((c) => c.fn === name).length}`
+      return { mountId, version: newest, ticket: `ticket-for-${mountId}` }
+    }
     return { ticket: `ticket-for-${args.mountId}` }
   }),
 }
@@ -128,7 +132,8 @@ beforeEach(async () => {
   localStorage.clear()
   localStorage.setItem('it.display', 'a-display-key-000001')
   const lib = await import('./lib')
-  lib.learnTakes(Object.values(TAKES))
+  // A showing asked for in two askings, as a backend that does not name the one asking takes it: these tests are of what comes after
+  lib.learnTakes(Object.values(TAKES).filter((t) => t !== TAKES.showAtOnce))
   const { outboxBelongsTo } = await import('./outbox')
   outboxBelongsTo('alice')
   host = document.body.appendChild(document.createElement('div'))
@@ -506,5 +511,26 @@ describe('a page published again while it is on the screen', () => {
     await act(async () => void (await vi.advanceTimersByTimeAsync(13_000)))
     expect(frames().length).toBe(1)
     expect(frames()[0]).not.toBe(old)
+  })
+})
+
+describe('a showing asked for in one asking', () => {
+  test('where the backend names it, a page is shown from one asking, and a showing made while the pointer rested on its card is taken as it is and counted once it is opened', async () => {
+    const lib = await import('./lib')
+    lib.learnTakes(Object.values(TAKES))
+    await render(1)
+    expect([...new Set(calls.map((c) => c.fn))]).toEqual(['mounts:show'])
+    expect(frames()[0]?.getAttribute('src')).toContain('/open/ticket-for-shown-1')
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    calls.length = 0
+    const { showAhead } = await import('./mount')
+    showAhead(client as never, 'page1' as never)
+    expect(calls.map((c) => [c.fn, (c.args as { ahead?: boolean }).ahead])).toEqual([['mounts:show', true]])
+    await render(1)
+    await settled()
+    // The showing made ahead was opened, and no other was asked for
+    expect(calls.map((c) => c.fn)).toEqual(['mounts:show', 'mounts:opened'])
+    expect(frames()[0]?.getAttribute('src')).toContain('/open/ticket-for-shown-1')
   })
 })

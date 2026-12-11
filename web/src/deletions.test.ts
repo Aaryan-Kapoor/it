@@ -9,6 +9,7 @@ let unavailable = false
 let tourDone = false
 const asked = vi.fn()
 vi.mock('convex/react', () => ({
+  useConvex: () => ({}),
   useAction: () => async () => ({ revoked: true }),
   useQuery: (fn: unknown) => {
     asked(getFunctionName(fn as never))

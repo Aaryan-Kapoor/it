@@ -480,6 +480,11 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     if (shots && !display?.lockedTo) studio(convex).listed(pages)
   }, [shots, convex, pages, display?.lockedTo])
+  // The grid is hidden under a page opened from it, and nothing on it is drawn or shown live meanwhile
+  const pageOpen = path.startsWith('/p/')
+  useEffect(() => {
+    if (shots) studio(convex).gridHidden(pageOpen)
+  }, [shots, convex, pageOpen])
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
   useTourOpens(pages, path, display)
   const [leaving, setLeaving] = useState(false)
@@ -487,6 +492,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // What is typed into the search, the finder and the tour's dialog, which the bar opens and the shell shows
   const [query, setQuery] = useState('')
   const gridPlace = useRef<GridPlace>({ top: 0, sort: 'newest', by: null })
+  /** Where the site was before a page was opened, which is what going back shows. */
+  const lastSitePath = useRef(path.startsWith('/p/') ? '' : path)
+  if (!path.startsWith('/p/')) lastSitePath.current = path
   const [finding, setFinding] = useState(false)
   const [tour, setTour] = useState(false)
   const closeFinder = useCallback(() => setFinding(false), [])
@@ -870,24 +878,31 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   if (display === undefined) return <Splash />
   if (lockedTo !== undefined && path !== `/p/${encodeURIComponent(lockedTo)}` && path !== '/settings') return <Splash />
   const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
-  const view = (
+  // A page opened from the grid is shown over the grid, which is kept as the person left it,
+  // hidden and out of reach, so that going back to it is only showing it again
+  const sitePath = slug ? lastSitePath.current : path
+  const keepGrid = Boolean(slug) && sitePath === '/' && lockedTo === undefined
+  const page = slug && (
     <Guard key={path} shown={slug}>
-      {slug ? (
-        <PageView slug={slug} user={user} owner={owner} display={display ?? null} />
-      ) : owner && path === '/machines' ? (
+      <PageView slug={slug} user={user} owner={owner} display={display ?? null} />
+    </Guard>
+  )
+  const view = (
+    <Guard key={sitePath}>
+      {owner && sitePath === '/machines' ? (
         <Machines />
-      ) : owner && path === '/displays' ? (
+      ) : owner && sitePath === '/displays' ? (
         <Displays thisDisplay={display?.id} />
-      ) : path === '/settings' ? (
+      ) : sitePath === '/settings' ? (
         <Settings user={user} owner={owner} display={display ?? null} onSignOut={signOut} />
       ) : (
         <>
           {/* A screen that was given an address of the owner's is shown its pages, and told why */}
-          {!owner && (path === '/machines' || path === '/displays') && (
+          {!owner && (sitePath === '/machines' || sitePath === '/displays') && (
             <p className="notice" role="status">
               <span>
-                This browser is paired as a screen, which can open every page and answer on it. {path === '/machines' ? 'Machines' : 'Displays'} is shown in a
-                browser paired as yours: run `it site` where It runs to pair one.
+                This browser is paired as a screen, which can open every page and answer on it. {sitePath === '/machines' ? 'Machines' : 'Displays'} is shown in
+                a browser paired as yours: run `it site` where It runs to pair one.
               </span>
             </p>
           )}
@@ -908,23 +923,24 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   )
   return (
     <div className="shell" data-view={slug ? 'page' : 'site'}>
-      {slug ? (
+      {slug && (
         <>
           {notices}
-          <div className="page-container">{view}</div>
+          <div className="page-container">{page}</div>
         </>
-      ) : (
-        <Site>
+      )}
+      {(!slug || keepGrid) && (
+        <Site hidden={Boolean(slug)}>
           <TopBar
             display={display ?? null}
             owner={owner}
             locked={lockedTo !== undefined}
             count={pages?.length}
             onSignOut={signOut}
-            search={path === '/' && (pages?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null}
+            search={sitePath === '/' && (pages?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null}
             onTour={() => setTour(true)}
           />
-          {notices}
+          {!slug && notices}
           {view}
         </Site>
       )}
@@ -936,11 +952,21 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   )
 }
 
-/** Everything of the site but a page that is shown: it scrolls under its own bar, which draws a line once something has passed under it. */
-function Site({ children }: { children: ReactNode }) {
+/**
+ * Everything of the site but a page that is shown: it scrolls under its own bar, which draws a
+ * line once something has passed under it. `hidden` while a page opened from the grid is shown
+ * over it: it is kept as it is, unseen, unread aloud and out of reach of the keyboard and pointer.
+ */
+function Site({ children, hidden = false }: { children: ReactNode; hidden?: boolean }) {
   const [scrolled, setScrolled] = useState(false)
   return (
-    <div className={`site${scrolled ? ' is-scrolled' : ''}`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}>
+    <div
+      className={`site${scrolled ? ' is-scrolled' : ''}`}
+      data-hidden={hidden || undefined}
+      inert={hidden}
+      aria-hidden={hidden || undefined}
+      onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}
+    >
       {children}
     </div>
   )

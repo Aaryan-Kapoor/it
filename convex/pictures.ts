@@ -9,7 +9,7 @@
 import { PICTURE, QUOTA } from '@it/protocol'
 import { v } from 'convex/values'
 import type { Doc, Id } from './_generated/dataModel'
-import { mutation, type QueryCtx, query } from './_generated/server'
+import { type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
 import { type Browser, displayByKey, requireBrowser, speaksFor } from './lib/authz'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
@@ -48,19 +48,31 @@ async function shownOn(ctx: QueryCtx, c: Browser, displayKey: string): Promise<D
  * of the picture kept before. One that comes too late, as after another publish, is passed over
  * and nothing is said of it.
  */
+/** The showing a picture is said of, where it is the caller's on a display of theirs that may make pictures: it was opened, lately, and the display has not been signed out or locked since. */
+async function showingFor(ctx: MutationCtx, c: Browser, mountId: string) {
+  const m = await ctx.db
+    .query('mounts')
+    .withIndex('by_mount', (q) => q.eq('mountId', mountId))
+    .unique()
+  if (!m || m.userId !== c.user._id || !m.ticketGiven || Date.now() - m.createdAt > SHOWING_MS) fail('conflict', 'No picture is taken for that.')
+  const display = await ctx.db.get(m.displayId)
+  if (!display || !speaksFor(c, display) || m.epoch !== display.epoch || display.lockedTo) fail('conflict', 'No picture is taken for that.')
+  await rateLimit(ctx, 'shot', display._id)
+  return { m, display }
+}
+
+const missOf = (ctx: QueryCtx, artifactId: Id<'artifacts'>) =>
+  ctx.db
+    .query('pictureMisses')
+    .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
+    .first()
+
 export const keep = mutation({
   args: { mountId: v.string(), revision: v.number(), bytes: v.bytes() },
   handler: async (ctx, { mountId, revision, bytes }) => {
     const c = await requireBrowser(ctx)
     const { user } = c
-    const m = await ctx.db
-      .query('mounts')
-      .withIndex('by_mount', (q) => q.eq('mountId', mountId))
-      .unique()
-    if (!m || m.userId !== user._id || !m.ticketGiven || Date.now() - m.createdAt > SHOWING_MS) fail('conflict', 'No picture is taken for that.')
-    const display = await ctx.db.get(m.displayId)
-    if (!display || !speaksFor(c, display) || m.epoch !== display.epoch || display.lockedTo) fail('conflict', 'No picture is taken for that.')
-    await rateLimit(ctx, 'shot', display._id)
+    const { m, display } = await showingFor(ctx, c, mountId)
     const type = typeOf(new Uint8Array(bytes))
     if (bytes.byteLength > PICTURE.bytes || !type) fail('invalid', 'That is no picture It keeps.')
     const artifact = await ctx.db.get(m.artifactId)
@@ -81,8 +93,29 @@ export const keep = mutation({
       await ctx.db.delete(before.file)
       await ctx.db.replace(before._id, now)
     } else await ctx.db.insert('pictures', now)
+    const missed = await missOf(ctx, m.artifactId)
+    if (missed) await ctx.db.delete(missed._id)
     log('picture.kept', { userId: user._id, displayId: display._id, artifactId: m.artifactId, bytes: bytes.byteLength })
     return { kept: true as const, file }
+  },
+})
+
+/**
+ * No picture could be made of the page a showing is of, at the version it is of: screens do not
+ * try again until the page is published again or a day has passed. The picture kept of an earlier
+ * version stays, and is shown meanwhile.
+ */
+export const missed = mutation({
+  args: { mountId: v.string() },
+  handler: async (ctx, { mountId }) => {
+    const c = await requireBrowser(ctx)
+    const { m } = await showingFor(ctx, c, mountId)
+    const artifact = await ctx.db.get(m.artifactId)
+    if (!artifact || artifact.userId !== c.user._id || artifact.currentVersion !== m.version) return
+    const now = { userId: c.user._id, artifactId: m.artifactId, version: m.version, at: Date.now() }
+    const before = await missOf(ctx, m.artifactId)
+    if (before) await ctx.db.replace(before._id, now)
+    else await ctx.db.insert('pictureMisses', now)
   },
 })
 
@@ -99,7 +132,14 @@ export const index = query({
       .query('pictures')
       .withIndex('by_user', (q) => q.eq('userId', c.user._id))
       .collect()
-    return all.map((p) => ({ artifactId: p.artifactId, version: p.version, revision: p.revision, at: p.at, type: p.type, file: p.file }))
+    const misses = await ctx.db
+      .query('pictureMisses')
+      .withIndex('by_user', (q) => q.eq('userId', c.user._id))
+      .collect()
+    return {
+      pictures: all.map((p) => ({ artifactId: p.artifactId, version: p.version, revision: p.revision, at: p.at, type: p.type, file: p.file })),
+      misses: misses.map((m) => ({ artifactId: m.artifactId, version: m.version, at: m.at })),
+    }
   },
 })
 

@@ -4,7 +4,7 @@
 // of the page as it stands, the card shows the page itself, live, until it has drawn one. Under
 // a mouse that rests on the card, the card shows its page live for as long as the mouse stays.
 import { useConvex } from 'convex/react'
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Id } from './lib'
 import { type Draws, Preview } from './preview'
 import { studio, useWantsLive } from './studio'
@@ -24,6 +24,11 @@ export function Picture({ artifactId, title, cover }: { artifactId: Id<'artifact
   }, [pictures, artifactId])
   useEffect(() => () => clearTimeout(resting.current), [])
   const cold = useWantsLive(pictures, artifactId)
+  // Under a page opened from the grid, nothing on a card is shown live
+  const hidden = useSyncExternalStore(pictures.watch, pictures.isHidden)
+  useEffect(() => {
+    if (hidden) setHovered(false)
+  }, [hidden])
   useEffect(() => {
     if (cold) pictures.holdLive(artifactId)
   }, [cold, pictures, artifactId])
@@ -49,7 +54,7 @@ export function Picture({ artifactId, title, cover }: { artifactId: Id<'artifact
       }}
     >
       {cover}
-      {(cold || hovered) && <Preview artifactId={artifactId} title={title} cover={null} draws={cold ? draws : undefined} />}
+      {!hidden && (cold || hovered) && <Preview artifactId={artifactId} title={title} cover={null} draws={cold ? draws : undefined} />}
     </span>
   )
 }
