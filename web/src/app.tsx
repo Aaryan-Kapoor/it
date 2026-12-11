@@ -1025,7 +1025,7 @@ interface Search {
 }
 
 /** The bar over the site: the name, the sections, the search, how things stand, and the few buttons. */
-export function TopBar({
+function TopBar({
   display,
   owner,
   locked = false,
