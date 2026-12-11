@@ -165,8 +165,49 @@ export const resultOf = (code: string | undefined): (typeof RESULTS)[number] =>
 /** Who ran a command: a person at a terminal, an agent app in one of its conversations, or a script. */
 const RUNNERS = ['person', 'script', ...HARNESSES, 'other'] as const
 
-/** What went wrong with the service, as one of a few words. */
-const FAILURES = ['backend_program', 'backend_silent', 'backend_exited', 'port_taken', 'lock_lost', 'functions', 'door', 'other'] as const
+/**
+ * What went wrong with the service: the code of the problem of It's own that a start or a run of
+ * the service can end with, in the same word `RESULTS` uses where a command can end with it too.
+ * Anything else, an error that is not a problem of It's own among it, is "other".
+ */
+const FAILURES = [
+  'backend_program',
+  'backend_silent',
+  'backend_exited',
+  'port_taken',
+  'lock_lost',
+  'functions',
+  'door',
+  // The settings, the folder and what It keeps there
+  'invalid',
+  'settings',
+  'not_set_up',
+  'blocked',
+  'record_unread',
+  'home_unfit',
+  // Fetching the backend program
+  'offline',
+  'checksum',
+  'unsupported',
+  'backend_releases',
+  // The folder's lock, and a backend program left from before
+  'lock_not_taken',
+  'already_running',
+  'still_running',
+  'cannot_list_processes',
+  // The database, and loading It's functions into it
+  'backend_older',
+  'copy_failed',
+  'database_unfinished',
+  'database_unopened',
+  'port_in_use',
+  'port_changed',
+  'functions_refused',
+  'settings_refused',
+  // The door
+  'cannot_listen',
+  'other',
+] as const
 export const failureOf = (code: string | undefined): (typeof FAILURES)[number] =>
   (FAILURES as readonly string[]).includes(code ?? '') ? (code as (typeof FAILURES)[number]) : 'other'
 

@@ -61,7 +61,7 @@ import {
 } from './arrives'
 import { runSync } from './child'
 import { CODEX_SAVE_ESCALATE } from './codex-settings'
-import { choices, conversationIds, local, type Route, refusedFor } from './connector'
+import { choices, conversationIds, local, type Route, refusedFor, T3_THREAD_CLAIM } from './connector'
 import { deletePage, deletionStatus } from './delete'
 import { saveAttached } from './files'
 import * as flow from './flow'
@@ -135,6 +135,7 @@ import { keepToOwner } from './owner'
 import { conversationFolder, gather, noteConversation, publish, unlinkedNote } from './publish'
 import { alone, asAdmin, nothingLeft, standing, startBackend } from './serve/backend'
 import { HTTPS_NAME, noteHttps, noteNetwork, readConfig } from './serve/config'
+import { failure as endedSaying } from './serve/ended'
 import { begin } from './serve/firstrun'
 import { serve } from './serve/index'
 import { onTheInternet, reachable } from './serve/network'
@@ -743,7 +744,7 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   serve: [0, 'serve [--log <file>]'],
   service: [1, 'service install | uninstall | status | logs'],
   skill: [0, 'skill'],
-  tour: [3, "tour [--wait] [show <name> | show next | answer <action-id> [- | '<json>' | --file <path>] | next | clear]"],
+  tour: [3, "tour [--wait | --guide] [show <name> | show next | answer <action-id> [- | '<json>' | --file <path>] | next | clear]"],
   telemetry: [1, 'telemetry [on | off]'],
   upgrade: [0, 'upgrade [--check]'],
   updates: [1, 'updates [on | off]'],
@@ -764,6 +765,33 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   save: [2, 'save <action-id> <file> [--number <n>]'],
   ack: [1, 'ack <action-id> [--failed]'],
 }
+const RUNNING =
+  '`it serve` runs It in this terminal, and `it service install | uninstall | status | logs` registers it to run in the background, takes it away, says how it is, or prints what it wrote down.'
+/**
+ * The commands that do what a person most often types another word for. A word that names no
+ * command, and is one of these, is answered with the command that does it. Nothing here runs
+ * anything.
+ */
+const NEAR: Record<string, string> = {
+  start: RUNNING,
+  stop: RUNNING,
+  restart: RUNNING,
+  run: RUNNING,
+  pair: '`it site` opens the site in a browser on this machine and pairs that browser. Other screens are paired from there.',
+  logs: '`it service logs` prints what the background service last wrote down.',
+  log: '`it service logs` prints what the background service last wrote down.',
+  install: '`it setup` sets It up on this machine and connects your agent apps.',
+  connect: '`it setup` sets It up on this machine and connects your agent apps.',
+  doctor: '`it status` says whether It is running, where its site is, and what is connected.',
+  check: '`it status` says whether It is running, where its site is, and what is connected.',
+  show: '`it open <id>` brings a page up on a display, and `it create` publishes one.',
+  publish: '`it create` publishes a page, and `it open <id>` brings it up on a display.',
+  '-V': '`it version` says which version of It this is.',
+}
+/** The refusal of a word that names no command, with the command that does what it most likely meant where there is one. */
+const noSuchCommand = (cmd: string): Problem =>
+  new Problem(`No such command: ${cmd}`, 'invalid', Object.hasOwn(NEAR, cmd) ? `${NEAR[cmd]} Run \`it help\` for every command.` : 'Run `it help`.')
+
 /**
  * Refuses a word a command has no use for. One left after a switch (`--force false`) would
  * otherwise be dropped in silence and the switch read as given, which for `ack --failed` or
@@ -935,8 +963,13 @@ async function factsHere(slug?: string, tour = false, unclaimedLeft?: 'unanswere
 
 /** What the connector says of the way to a conversation (`/route`), or null where it could not be asked or gave no answer that is one. */
 async function routeOf(session: { harness: string; id: string }): Promise<Route | null> {
+  // The thread of T3 Code this command says it runs in, which T3 Code sets for the commands of the Claude Code and Codex it runs:
+  // the connector reads that thread beside the running ones, and notes it only where T3 Code says it runs this conversation
+  const claimed = process.env.T3CODE_THREAD_ID ?? ''
+  const thread =
+    (session.harness === 'claude-code' || session.harness === 'codex') && T3_THREAD_CLAIM.test(claimed) ? `&thread=${encodeURIComponent(claimed)}` : ''
   // The connector gives T3 Code up to eight seconds, the first time a couple of them to issue It a session
-  const asked = await local<Partial<Route>>(`/route?harness=${encodeURIComponent(session.harness)}&session=${encodeURIComponent(session.id)}`, {
+  const asked = await local<Partial<Route>>(`/route?harness=${encodeURIComponent(session.harness)}&session=${encodeURIComponent(session.id)}${thread}`, {
     timeoutMs: 10_000,
   })
   // An answer that is not one is no answer: a connector from before it answered this says nothing of it
@@ -1283,10 +1316,20 @@ async function tourAnswer(a: Args, counted: (code?: string) => void) {
   })
 }
 
+/** What a person who types `it tour` at a terminal is told, in place of the guide an agent follows. */
+const TOUR_FOR_A_PERSON = [
+  'The tour is given by your agent, on your screen, and takes a couple of minutes. To start it, say this to your agent:',
+  '',
+  '  Give me the It tour.',
+  '',
+  'An agent that wants the guide it follows prints it with `it tour --guide`.',
+]
+
 /**
  * The tour an agent gives of It. With nothing after it, the guide is printed for the agent to
- * follow. `show` publishes one of the tour's pages and brings it up, starting afresh each time,
- * and `clear` removes every page of the tour and nothing else.
+ * follow, and a person at a terminal is told how to ask their agent for the tour. `show`
+ * publishes one of the tour's pages and brings it up, starting afresh each time, and `clear`
+ * removes every page of the tour and nothing else.
  *
  * Which things the person has been shown is kept in the menu's own state, as `seen`, so that
  * the menu marks them when it is shown again, and `show next` is the next of them that has
@@ -1294,10 +1337,14 @@ async function tourAnswer(a: Args, counted: (code?: string) => void) {
  * what comes next is the ending.
  */
 async function tour(a: Args, counted: (code?: string) => void) {
-  const USAGE = "tour [--wait] [show <name> | show next | answer <action-id> [- | '<json>'] | next | clear]"
+  const USAGE = "tour [--wait | --guide] [show <name> | show next | answer <action-id> [- | '<json>'] | next | clear]"
   const what = a._[0]
   if (a.flags.wait === true && what === undefined) return tourWhenAsked(a)
-  if (what === undefined) return written(process.stdout, GUIDE)
+  // A person who types `it tour` at a terminal is told where the tour is given. The guide is for
+  // the agent that gives it, and is printed for anything else, and with --guide wherever it is
+  // run: an agent app It does not know may give its commands a terminal, and would otherwise be
+  // taken for a person
+  if (what === undefined) return a.flags.guide !== true && forPerson(a) ? tell(TOUR_FOR_A_PERSON) : written(process.stdout, GUIDE)
   if (what === 'answer' || what === 'next') return tourAnswer(a, counted)
   if (what === 'clear') {
     const cleared = await call<{ requested: { slug: string; job: string }[]; kept: string[]; seen: number }>('mutation', api.tour.clear, {})
@@ -1626,8 +1673,9 @@ async function pathLine(): Promise<string | undefined> {
  * then its line in the shell's profile, and last its folder, with everything it kept. Asked
  * first, in words that say what goes: the pages go with the folder, and nothing brings them back.
  */
-/** PowerShell, given one thing to run, exactly as it is written. What it printed, or nothing where it could not be run or ended as a failure. */
-function inPowerShell(script: string): string | undefined {
+/** PowerShell, given one thing to run, exactly as it is written. What it printed, or why it printed nothing that can be gone by: that it could not be run, or how it ended. */
+function inPowerShell(script: string): { said: string } | { why: string } {
+  const began = Date.now()
   try {
     const ran = runSync(
       'powershell.exe',
@@ -1638,15 +1686,17 @@ function inPowerShell(script: string): string | undefined {
         timeout: 30_000,
       },
     )
-    return ran.status === 0 ? ran.stdout.trim() : undefined
-  } catch {
-    return undefined
+    if (ran.status === 0 && !ran.error) return { said: ran.stdout.trim() }
+    return { why: endedSaying('PowerShell', { ...ran, out: `${ran.stdout ?? ''}${ran.stderr ?? ''}`.trim() }, Date.now() - began, 30_000) }
+  } catch (err) {
+    return { why: `PowerShell could not be started (${(err as NodeJS.ErrnoException).code ?? 'error'})` }
   }
 }
-/** Takes a folder off the PATH Windows keeps for this account. Whether it was on it and is off now, was not on it, or could not be taken off. */
-function offWindowsPath(folder: string): 'off' | 'absent' | undefined {
-  const said = inPowerShell(windowsPathRemoval(folder))
-  return said === 'off' || said === 'absent' ? said : undefined
+/** Takes a folder off the PATH Windows keeps for this account. Whether it was on it and is off now, or was not on it, or else why it could not be taken off. */
+function offWindowsPath(folder: string): 'off' | 'absent' | { why: string } {
+  const asked = inPowerShell(windowsPathRemoval(folder))
+  if ('why' in asked) return asked
+  return asked.said === 'off' || asked.said === 'absent' ? asked.said : { why: 'PowerShell ended well without saying whether the folder was taken off' }
 }
 /** Whether this command has taken It off the machine. Nothing is counted after that: the folder a count is kept in is gone, or holds only what taking an add-on out later needs. */
 let takenOff = false
@@ -1762,7 +1812,10 @@ async function uninstall(a: Args) {
           if (process.platform === 'win32') {
             const taken = offWindowsPath(bin)
             if (taken === 'off') say(`${bin} is off your PATH.`)
-            else if (taken === undefined) left.push(`${bin} is still on your PATH. Take it off under “Edit environment variables for your account”.`)
+            else if (taken !== 'absent')
+              left.push(
+                `${bin} may still be on your PATH: Windows could not be asked to take it off (${taken.why}). Look under “Edit environment variables for your account”, and take it off there if it is.`,
+              )
           }
           // 4. What It's add-ons left in the apps' own folders that the apps do not clear away themselves
           crumbs(folder, say)
@@ -1873,7 +1926,10 @@ async function profileLines(bin: string, active = false, unresolved: () => void 
  * folder is on the PATH Windows keeps for the account.
  */
 async function onPathLater(bin: string): Promise<boolean> {
-  if (process.platform === 'win32') return inPowerShell(windowsPathHas(bin))?.trim() === 'on'
+  if (process.platform === 'win32') {
+    const asked = inPowerShell(windowsPathHas(bin))
+    return 'said' in asked && asked.said === 'on'
+  }
   for (const [file, line] of await profileLines(bin, true)) {
     try {
       if (readFileSync(file, 'utf8').split('\n').includes(line)) return true
@@ -2270,6 +2326,22 @@ async function setupApps(a: Args, guided: boolean): Promise<HarnessStatus[]> {
   return found
 }
 
+/**
+ * How the end of a setup at a terminal says that no agent app is connected. Where apps It can
+ * connect were found and left unconnected, it names them and says how to connect them. Where
+ * none was found, it names the apps It looks for and says what to do, since an agent can use It
+ * only once it knows of it.
+ */
+function noAppConnected(usable: readonly { id: Harness }[]): string {
+  const other = 'Any other agent can use It with what `it skill` prints.'
+  if (usable.length) {
+    const names = [...new Set(usable.map((h) => KNOWN[h.id].label))]
+    return `No agent app is connected. ${listed(names)} ${names.length > 1 ? 'are' : 'is'} on this machine: \`it setup\` connects ${names.length > 1 ? 'them' : 'it'}. ${other}`
+  }
+  const looked = HARNESSES.filter(supported).map((id) => KNOWN[id].label)
+  return `No agent app is connected, because none that It connects to was found on this machine. It looks for ${listed(looked)}: install one, then run \`it setup\` again to connect it. ${other}`
+}
+
 /** Leads a person through setup, network access and pairing their first screen. */
 async function settingUpLed(a: Args, begunAlready = false) {
   // What the parts say in sentences is kept, and said at the end where the person has to act on it
@@ -2500,16 +2572,12 @@ async function settingUpLed(a: Args, begunAlready = false) {
       flow.line(`  1. Start it, and leave it running:      ${flow.green(`${it} serve`)}`)
       flow.line(`  2. In another terminal, open its site:  ${flow.green(`${it} site`)}`)
       flow.line()
-      flow.line(
-        on.length
-          ? `Then say this to your agent:  ${flow.green('Give me the It tour.')}`
-          : 'No agent app is connected: `it skill` prints what to give any agent, and `it setup` connects one later.',
-      )
+      flow.line(on.length ? `Then say this to your agent:  ${flow.green('Give me the It tour.')}` : noAppConnected(usable))
     } else if (on.length) {
       flow.line(`${flow.bold('It is ready.')} Say this to your agent:`)
       flow.line()
       flow.line(`  ${flow.green('Give me the It tour.')}`)
-    } else flow.line(`${flow.bold('It is ready.')} No agent app is connected: \`it skill\` prints what to give any agent, and \`it setup\` connects one later.`)
+    } else flow.line(`${flow.bold('It is ready.')} ${noAppConnected(usable)}`)
     flow.line()
     // The terminal the install script ran in was open before `it` was on its PATH, and a person
     // who types `it` there next is told that there is no such command. One who was told above
@@ -3700,7 +3768,10 @@ This machine
   it skill                       Print the instructions an agent needs to use It.
   it tour [show <name> | clear]  Print the tour an agent gives of It. With show, bring up one of
                                  its pages, or with show next the next one not yet seen, and
-                                 with clear, remove them all.
+                                 with clear, remove them all. Run by a person at a terminal,
+                                 it says how to ask an agent for the tour instead.
+  it tour --guide                Print the guide an agent follows to give the tour, wherever
+                                 it is run.
   it tour --wait [--timeout <seconds>]
                                  Wait until the person presses "Take the tour" on the site, and
                                  print the tour then. For an agent that has just installed It.
@@ -3779,7 +3850,7 @@ async function main(given: string[]): Promise<void> {
   }
   // A word that names no command is refused before anything is written, the files that count usage among them
   // The table also names a command with its subcommand, as `tour show`, which is no word a command line can name
-  if (!Object.hasOwn(OPTIONS, cmd) || cmd.includes(' ')) throw new Problem(`No such command: ${cmd}`, 'invalid', 'Run `it help`.')
+  if (!Object.hasOwn(OPTIONS, cmd) || cmd.includes(' ')) throw noSuchCommand(cmd)
   noMore(cmd, a)
   if (cmd === 'setup' || cmd === 'login') checkInstallationFolder(home())
   // A rejected command changes no reporting setting either.
@@ -3846,6 +3917,10 @@ async function main(given: string[]): Promise<void> {
         started === 'by hand' && after.running ? 'It is still running as the old version: stop `it serve` where it is running, and start it again.' : undefined
       const reload = claude ? RELOAD_OPEN : undefined
       const hint = [byHand, reload].filter(Boolean).join(' ')
+      // Where T3 Code is on this machine the connector is asked of the way to the conversation this ran in, since in a thread
+      // of T3 Code what is so there is said instead. Where it is not, no thread can hold it, and nothing is waited for
+      const inClaude = claude && sessionAsked()?.session.harness === 'claude-code'
+      const here = !inClaude ? undefined : t3Here() ? await lineHere((harness) => harness === 'claude-code') : claudeReloadLine()
       const result = {
         upgraded: true,
         from: done.from,
@@ -3857,7 +3932,7 @@ async function main(given: string[]): Promise<void> {
         ...(hint ? { hint } : {}),
         // An agent that upgraded It from a Claude Code conversation that never loaded the add-on tells the person, word for word.
         // One that loaded it goes on with it, as every open conversation does, and has nothing to tell
-        ...(claude && sessionAsked()?.session.harness === 'claude-code' && claudeReloadLine() ? { tell: tellWordForWord(claudeReloadLine()!) } : {}),
+        ...(here ? { tell: tellWordForWord(here) } : {}),
       }
       if (!forPerson(a)) return out(result)
       return tell([
@@ -4438,7 +4513,7 @@ async function main(given: string[]): Promise<void> {
       return out({ id, outcome: a.flags.failed ? 'failed' : 'succeeded' })
     }
     default:
-      throw new Problem(`No such command: ${cmd}`, 'invalid', 'Run `it help`.')
+      throw noSuchCommand(cmd)
   }
 }
 
