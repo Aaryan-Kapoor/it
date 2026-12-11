@@ -17,7 +17,7 @@ import {
   wakesOn,
 } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Copyable, Dialog } from './dialog'
 import { ago, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
 import { NoAddress, OtherAddresses, useWhere } from './network'
@@ -146,22 +146,34 @@ const CODE_MS = 10 * 60_000
 /** How long the site says that an update it was asked for is over, and what is left to do after it. */
 const DONE_SAID_MS = 6 * 60 * 60_000
 
+/** The other computer, as the person says what it is, and the name each choice goes by. */
+type JoinWay = 'sh' | 'windows' | 'has'
+const JOIN_WAYS: { way: JoinWay; label: string }[] = [
+  { way: 'sh', label: 'macOS or Linux' },
+  { way: 'windows', label: 'Windows' },
+  { way: 'has', label: 'Has It already' },
+]
+
 /**
  * Adding a machine: another computer where the person's agents run joins this It with a code
- * that works once. What is shown first is one line to run there, which installs It and joins
+ * that works once. The person says what the other computer is, as one of three tabs, and is shown
+ * only what to do on it. On macOS or Linux that is one line to run, which installs It and joins
  * and sets no It up on that computer: installed by itself at a terminal, It asks where the
- * person's It is, and a computer that is given an It of its own cannot join another. Under it
- * is the joining alone, which is what is pasted when the install asks, as it does on Windows,
- * and what a computer runs that has the command already. Both
- * name this machine's address on the person's network, which another computer can reach only
- * once the network is on: until then the dialog shows the command that turns it on, and the
- * others appear by themselves.
+ * person's It is, and a computer that is given an It of its own cannot join another. On Windows
+ * It is installed first, and the joining alone is pasted when the install asks. A computer that
+ * has the command already runs the joining alone. Each command has a line of its own, the
+ * dialog's whole width, with Copy over it. Every one names this machine's address on the
+ * person's network, which another computer can reach only once the network is on: until then
+ * the dialog shows how to turn it on, and the commands appear by themselves.
  */
 function AddMachine({ onClose }: { onClose: () => void }) {
   const convex = useConvex()
   const where = useWhere()
   const [made, setMade] = useState<{ code: string; expiresAt: number } | null>(null)
   const [error, setError] = useState('')
+  const [way, setWay] = useState<JoinWay>('sh')
+  const tabs = useRef<(HTMLButtonElement | null)[]>([])
+  const id = useId()
   const now = useNow(5_000)
   const add = useCallback(async () => {
     try {
@@ -182,6 +194,16 @@ function AddMachine({ onClose }: { onClose: () => void }) {
   const ranOut = made !== null && made.expiresAt <= now
   // An address under IPv6 is written in brackets, which a shell would read as more than they are
   const quoted = (address: string) => (address.includes('[') ? `"${address}"` : address)
+  // The arrow keys move along the tabs, as they do along any row of tabs, and Home and End go to either end
+  const keys = (e: KeyboardEvent, at: number) => {
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: JOIN_WAYS.length - 1 }[e.key]
+    if (to === undefined) return
+    e.preventDefault()
+    const next = (to + JOIN_WAYS.length) % JOIN_WAYS.length
+    setWay(JOIN_WAYS[next]!.way)
+    tabs.current[next]?.focus()
+  }
+  const join = made && where.address ? `it login --url ${quoted(where.address)} --code ${made.code}` : ''
   return (
     <Dialog eyebrow="Machines" title="Add a machine" onClose={onClose} className="pairing">
       {ranOut ? (
@@ -195,16 +217,66 @@ function AddMachine({ onClose }: { onClose: () => void }) {
         !error && <p className="modal-lede">Making a code…</p>
       ) : where.address ? (
         <>
-          <p className="modal-lede">Run this on the other computer. It installs It there and joins it to this one.</p>
-          <div className="pair-command install">
-            <Copyable prompt text={`${INSTALL.sh} -s -- login --url ${quoted(where.address)} --code ${made.code}`} />
+          <div className="pair-ways" role="tablist" aria-label="The other computer">
+            {JOIN_WAYS.map((w, i) => (
+              <button
+                key={w.way}
+                ref={(b) => {
+                  tabs.current[i] = b
+                }}
+                type="button"
+                role="tab"
+                id={`${id}-${w.way}`}
+                className="pair-way"
+                aria-selected={way === w.way}
+                aria-controls={`${id}-panel`}
+                tabIndex={way === w.way ? 0 : -1}
+                onClick={() => setWay(w.way)}
+                onKeyDown={(e) => keys(e, i)}
+              >
+                {w.label}
+              </button>
+            ))}
           </div>
-          <p className="modal-sub">
-            On Windows, install It with <code>{INSTALL.ps}</code>. When it asks where your It is, choose “On another computer of mine” and paste the line below.
-            That line is also all that a computer needs that has the <code>it</code> command already.
-          </p>
-          <div className="pair-command join">
-            <Copyable prompt text={`it login --url ${quoted(where.address)} --code ${made.code}`} />
+          <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${way}`}>
+            {way === 'sh' && (
+              <div className="pair-step">
+                <p className="modal-lede">Run this on the other computer. It installs It there and joins it to this one.</p>
+                <div className="pair-command install">
+                  <Copyable prompt title="Terminal" text={`${INSTALL.sh} -s -- login --url ${quoted(where.address)} --code ${made.code}`} />
+                </div>
+              </div>
+            )}
+            {way === 'windows' && (
+              <>
+                <div className="pair-step">
+                  <p>
+                    <b>1.</b> Install It in PowerShell on the other computer.
+                  </p>
+                  <div className="pair-command windows">
+                    <Copyable prompt="PS>" title="PowerShell" text={INSTALL.ps} />
+                  </div>
+                </div>
+                <div className="pair-step">
+                  <p>
+                    <b>2.</b> When it asks where your It is, choose “On another computer of mine” and paste this line.
+                  </p>
+                  <div className="pair-command join">
+                    <Copyable title="The line to paste" text={join} />
+                  </div>
+                </div>
+              </>
+            )}
+            {way === 'has' && (
+              <div className="pair-step">
+                <p className="modal-lede">
+                  On a computer that has the <code>it</code> command already, this line is all it needs.
+                </p>
+                <div className="pair-command join">
+                  <Copyable prompt title="Terminal" text={join} />
+                </div>
+              </div>
+            )}
           </div>
           <OtherAddresses where={where} />
         </>

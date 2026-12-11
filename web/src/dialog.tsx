@@ -44,24 +44,64 @@ export function Dialog({
   )
 }
 
-/** Something to copy, in letters of one width, with the button that copies it. */
-export function Copyable({ text, label = 'Copy', prompt = false }: { text: string; label?: string; prompt?: boolean }) {
+/**
+ * A command's words with a place to break after each slash, so that a long address goes onto the
+ * next line a part at a time rather than at any letter. The words themselves are unchanged, and
+ * so is what is copied.
+ */
+function breakable(text: string): ReactNode[] {
+  const out: ReactNode[] = []
+  let at = 0
+  for (const part of text.split(/(?<=\/)/)) {
+    // Each break is known by where it falls in the words, which no other break shares
+    if (at > 0) out.push(<wbr key={`at-${at}`} />)
+    out.push(part)
+    at += part.length
+  }
+  return out
+}
+
+/**
+ * Something to copy, in letters of one width, with the button that copies it. `prompt` puts the
+ * shell's prompt before it, `$` or the one it names. With a `title`, the title and the button
+ * have a line of their own over it, and the words the whole width under them, which is how a
+ * long command is shown whole.
+ */
+export function Copyable({ text, label = 'Copy', prompt = false, title }: { text: string; label?: string; prompt?: boolean | string; title?: string }) {
   const [said, setSaid] = useState('')
+  const button = (
+    <button
+      type="button"
+      className="copyable-btn"
+      onClick={async () => {
+        setSaid((await copy(text)) ? 'Copied' : 'Copy failed')
+        setTimeout(() => setSaid(''), 1600)
+      }}
+    >
+      <IconCopy />
+      {said || label}
+    </button>
+  )
+  const words = (
+    <>
+      {prompt && <span className="copyable-prompt">{prompt === true ? '$' : prompt}</span>}
+      <code className="copyable-text">{breakable(text)}</code>
+    </>
+  )
+  if (title)
+    return (
+      <div className="copyable copyable--titled">
+        <div className="copyable-head">
+          <span className="copyable-title">{title}</span>
+          {button}
+        </div>
+        <div className="copyable-body">{words}</div>
+      </div>
+    )
   return (
     <div className="copyable">
-      {prompt && <span className="copyable-prompt">$</span>}
-      <code className="copyable-text">{text}</code>
-      <button
-        type="button"
-        className="copyable-btn"
-        onClick={async () => {
-          setSaid((await copy(text)) ? 'Copied' : 'Copy failed')
-          setTimeout(() => setSaid(''), 1600)
-        }}
-      >
-        <IconCopy />
-        {said || label}
-      </button>
+      {words}
+      {button}
     </div>
   )
 }

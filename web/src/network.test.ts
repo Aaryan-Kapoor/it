@@ -554,31 +554,49 @@ describe('adding a machine', () => {
     await show(createElement(Machines))
   }
 
-  test('with the network on, the owner is given one line to run on the other computer that installs It there and joins, and under it the joining alone, each with the machine’s address on the network and a code that works once', async () => {
+  test('with the network on, the owner says what the other computer is and is given only what to run there: one line that installs It and joins on macOS or Linux, the install and then the joining on Windows, and the joining alone where It is there already, each with the machine’s address on the network and a code that works once', async () => {
     watched['network:get'] = { on: true, addresses: [LAN, SIX] }
     await machines()
     expect(calls).toEqual([])
     await press('Add a machine')
     expect(calls).toEqual(['sessions:inviteMachine'])
+    const tab = (name: string) => [...host.querySelectorAll('[role="tab"]')].find((t) => t.textContent === name) as HTMLButtonElement
+    expect([...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['macOS or Linux', 'Windows', 'Has It already'])
+    expect(tab('macOS or Linux').getAttribute('aria-selected')).toBe('true')
     // First the line that installs and joins: It installed by itself at a terminal is set up there, and a computer with an It of its own cannot join
     expect(host.querySelector('.pairing .modal-lede')!.textContent).toBe('Run this on the other computer. It installs It there and joins it to this one.')
     expect(text('.pair-command.install code')).toBe(
       `curl -fsSL https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.sh | sh -s -- login --url ${LAN} --code ${CODE}`,
     )
-    // Then the joining alone, which is pasted where the install asks, as on Windows, and run by a computer that has the command already
-    expect(host.querySelector('.pairing p.modal-sub')!.textContent).toBe(
-      'On Windows, install It with irm https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.ps1 | iex. When it asks where your It is, choose “On another computer of mine” and paste the line below. That line is also all that a computer needs that has the it command already.',
-    )
-    expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
-    expect([...host.querySelectorAll('.pair-command')]).toHaveLength(2)
+    expect([...host.querySelectorAll('.pair-command')]).toHaveLength(1)
     expect(host.textContent).toContain('One machine, once, for ten minutes.')
     expect(host.querySelector('.pairing')!.textContent).not.toContain('localhost')
-    // Another of the machine's addresses can be chosen, and one under IPv6 is written so that a shell reads it as one word, in both
+    // On Windows It is installed first, and the joining alone is what is pasted where the install asks
+    await press('Windows')
+    expect(tab('Windows').getAttribute('aria-selected')).toBe('true')
+    expect(text('.pair-command.windows code')).toBe('irm https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.ps1 | iex')
+    expect(host.querySelector('.pairing [role="tabpanel"]')!.textContent).toContain(
+      'When it asks where your It is, choose “On another computer of mine” and paste this line.',
+    )
+    expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
+    expect(host.querySelector('.pair-command.install')).toBeNull()
+    // And the joining alone is all that a computer needs that has the command already
+    await press('Has It already')
+    expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
+    expect([...host.querySelectorAll('.pair-command')]).toHaveLength(1)
+    // Another of the machine's addresses can be chosen, and one under IPv6 is written so that a shell reads it as one word, in every command
     await choose(SIX)
+    expect(text('.pair-command.join code')).toBe(`it login --url "${SIX}" --code ${CODE}`)
+    await press('macOS or Linux')
     expect(text('.pair-command.install code')).toBe(
       `curl -fsSL https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.sh | sh -s -- login --url "${SIX}" --code ${CODE}`,
     )
-    expect(text('.pair-command.join code')).toBe(`it login --url "${SIX}" --code ${CODE}`)
+    // The arrow keys move along the tabs
+    await act(async () => {
+      tab('macOS or Linux').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    })
+    expect(tab('Has It already').getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(tab('Has It already'))
   })
 
   test('with the network off, it says to run `it network on` first, since another computer cannot reach It, and the command appears once it is on', async () => {
@@ -587,7 +605,9 @@ describe('adding a machine', () => {
     expect(host.querySelector('.pair-command')).toBeNull()
     expect(text('.pairing .copyable-text')).toBe('it network on')
     await networkIs({ on: true, addresses: [LAN] })
-    expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
+    expect(text('.pair-command.install code')).toBe(
+      `curl -fsSL https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.sh | sh -s -- login --url ${LAN} --code ${CODE}`,
+    )
     expect(calls).toEqual(['sessions:inviteMachine'])
   })
 
