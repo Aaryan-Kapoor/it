@@ -150,6 +150,8 @@
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light;
+    /* The light round the tour's card ends in green, where the colour of the words would be a dark smudge */
+    --tour-tip: var(--ok);
     --bg: #f5f5f5;
     --fg: #111111;
     --surface: #ffffff;
@@ -417,7 +419,8 @@ body.is-grabbing-scrollbar {
   flex-direction: column;
   gap: 1px;
   background: var(--surface-2);
-  border: 1px solid var(--line);
+  /* An edge that can be seen on black, where a shadow cannot */
+  border: 1px solid var(--line-strong);
   border-radius: 12px;
   box-shadow:
     inset 0 1px 0 var(--highlight),
@@ -2641,6 +2644,10 @@ input.card-title::selection {
      do, and leaves the top of the page to be read. The bar it hangs from is at the top of the
      screen and blurs what is under it, which makes it what the card is placed in: the foot of
      the screen is the height of the screen under the bar's own foot */
+  /* Short enough that the box is above a phone's keyboard however long the thread is */
+  .page-talk-thread {
+    max-height: 28svh;
+  }
   .page-talk--peek {
     top: auto;
     bottom: calc(100% - 100dvh + 12px + env(safe-area-inset-bottom, 0px));
@@ -3292,7 +3299,7 @@ main:has(.modal-overlay) {
   max-height: min(72vh, 640px);
   overflow-y: auto;
   background: var(--surface-2);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--r-lg);
   box-shadow:
     inset 0 1px 0 var(--highlight),
@@ -3842,7 +3849,7 @@ form.row-main {
 .row-main--why {
   display: block;
 }
-.row-main--why > .row-name {
+.row-main--why .row-name {
   display: inline;
 }
 /* A display's name heads its card as a machine's heads its own */
@@ -3851,7 +3858,7 @@ form.row-main {
   font-weight: 600;
   letter-spacing: -0.016em;
 }
-.row-main--why > .why {
+.row-main--why .why {
   display: inline-grid;
   vertical-align: middle;
   margin: -4px 0 -2px 2px;
@@ -4267,6 +4274,7 @@ form.row-main {
   gap: 10px;
 }
 .door-step h2 {
+  text-wrap: balance;
   font-size: var(--t-body);
   font-weight: 600;
   line-height: 24px;
@@ -4693,6 +4701,7 @@ a.hello-go {
   padding-top: 3px;
 }
 .hello-step-title {
+  text-wrap: balance;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -4784,7 +4793,7 @@ a.hello-go {
     transparent 0deg,
     transparent 210deg,
     color-mix(in oklab, var(--ok) 70%, transparent) 290deg,
-    var(--fg) 330deg,
+    var(--tour-tip, var(--fg)) 330deg,
     transparent 360deg
   );
   -webkit-mask:
@@ -4820,7 +4829,7 @@ a.hello-go {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--loop-gap);
   width: 100%;
-  margin: 16px 0 2px;
+  margin: 20px 0 2px;
   padding: 0;
   list-style: none;
 }
@@ -4829,7 +4838,7 @@ a.hello-go {
   position: absolute;
   left: var(--loop-end);
   right: var(--loop-end);
-  top: -12px;
+  top: -16px;
   height: 12px;
   border: 1px solid var(--line-strong);
   border-bottom: 0;
@@ -4840,7 +4849,7 @@ a.hello-go {
   content: "";
   position: absolute;
   left: calc(var(--loop-end) - 3px);
-  top: -5px;
+  top: -9px;
   width: 5px;
   height: 5px;
   border-right: 1.5px solid var(--fg-faint);
@@ -4997,6 +5006,7 @@ a.hello-go {
   margin: 0 auto;
 }
 .starters-h {
+  text-wrap: balance;
   font-family: var(--font-display);
   font-size: clamp(30px, 3.4vw, 46px);
   font-weight: 600;
@@ -5821,13 +5831,9 @@ fieldset.media-bar {
     width: 32px;
     height: 32px;
   }
-  .grid-tour-word {
-    display: none;
-  }
+  /* The tour keeps its name on a phone too: the one thing in the bar that is asked for by name */
   .grid-icon-btn.grid-tour {
-    padding: 0;
-    background: transparent;
-    box-shadow: none;
+    padding: 0 10px 0 8px;
   }
   .grid-subtitle,
   .grid-meta-count,
@@ -5849,12 +5855,18 @@ fieldset.media-bar {
   .card-title {
     font-size: var(--t-base);
   }
+  /* Who made it and when on a line each, the same on every card, rather than as much as fits */
   .card-sub {
     font-size: var(--t-sm);
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
+    display: flex;
+    flex-direction: column;
+  }
+  .card-sub > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .card-sub > .card-sep {
+    display: none;
   }
   .list-view {
     padding-top: 20px;
@@ -6092,6 +6104,10 @@ fieldset.media-bar {
     top: auto;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   }
+  /* Over a page, a notice rises above the agent's new line, which has the foot of the screen, and does not cover it */
+  .shell[data-view="page"]:has(.page-talk--peek) .toast-stack {
+    bottom: calc(var(--peek-h, 140px) + 20px + env(safe-area-inset-bottom, 0px));
+  }
   .notif-panel,
   .notif-panel--low {
     top: auto;
@@ -6127,6 +6143,7 @@ fieldset.media-bar {
     min-height: 40px;
     padding: 4px 6px;
     white-space: normal;
+    text-wrap: balance;
     line-height: 1.2;
   }
 }
@@ -6174,13 +6191,13 @@ fieldset.media-bar {
   }
   .why,
   .not-yet .why,
-  .row-main--why > .why {
+  .row-main--why .why {
     width: 40px;
     height: 40px;
   }
   /* Beside words, it does not make their line taller */
   .not-yet .why,
-  .row-main--why > .why {
+  .row-main--why .why {
     margin-top: -12px;
     margin-bottom: -10px;
   }
@@ -6202,16 +6219,21 @@ fieldset.media-bar {
   .back-btn {
     position: relative;
   }
+  /* Taller where a finger presses, and no wider: wider, each would lie over its neighbour, and lower, over the page */
   .nav-action::before,
   .back-btn::before {
     content: "";
     position: absolute;
-    inset: -7px;
+    inset: -5px -1px;
   }
   /* A field takes the size a phone does not zoom into as it is typed in */
   :where(input:not([type="checkbox"], [type="radio"]), select, textarea),
   .page-talk-box,
-  .grid-search {
+  .grid-search,
+  .grid-sort,
+  .door-step .inline input,
+  input.card-title,
+  .lock-pick select {
     font-size: 16px;
   }
   .hello-setup a,
