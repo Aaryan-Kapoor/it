@@ -49,14 +49,15 @@
 :root {
   color-scheme: dark;
 
-  /* The two colours, and the three surfaces mixed from them */
-  --bg: #0b0b0c;
+  /* The two colours, and the three surfaces mixed from them. In the dark the ground is black,
+     with nothing lit, as an OLED screen shows it */
+  --bg: #000000;
   --fg: #f4f4f5;
-  --surface: #131315;
-  --surface-2: #1a1a1d;
-  --sunken: #0f0f11;
-  --control: #1c1c1f;
-  --control-hover: #242428;
+  --surface: #0f0f11;
+  --surface-2: #161619;
+  --sunken: #060607;
+  --control: #18181b;
+  --control-hover: #202024;
 
   --fg-muted: #a5a5ae;
   --fg-faint: #77777f;
@@ -257,17 +258,6 @@ button {
   height: 100%;
   display: flex;
   flex-direction: column;
-}
-
-/* A faint light from above, so that the ground is not flat */
-.shell::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background: radial-gradient(1100px 420px at 50% -220px, var(--fg), transparent 70%);
-  opacity: 0.045;
 }
 
 ul,
