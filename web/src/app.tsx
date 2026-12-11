@@ -56,7 +56,7 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { Grid, PageView, wasShown } from './pages'
+import { Grid, type GridPlace, PageView, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
@@ -486,6 +486,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const [stillIn, setStillIn] = useState(false)
   // What is typed into the search, the finder and the tour's dialog, which the bar opens and the shell shows
   const [query, setQuery] = useState('')
+  const gridPlace = useRef<GridPlace>({ top: 0, sort: 'newest', by: null })
   const [finding, setFinding] = useState(false)
   const [tour, setTour] = useState(false)
   const closeFinder = useCallback(() => setFinding(false), [])
@@ -890,7 +891,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               </span>
             </p>
           )}
-          <Grid pages={pages} owner={owner} query={query} onQuery={setQuery} />
+          <Grid pages={pages} owner={owner} query={query} onQuery={setQuery} place={gridPlace.current} />
         </>
       )}
     </Guard>

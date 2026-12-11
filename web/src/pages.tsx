@@ -81,11 +81,43 @@ const SORTS: Record<Sort, (a: Card, b: Card) => number> = {
 /** A page changed this lately is marked as live on its card. */
 const LIVE_MS = 60_000
 
+/** Where the reader was on the grid before opening a page. Kept for this shell alone. */
+export interface GridPlace {
+  top: number
+  sort: Sort
+  by: string | null
+}
+
 /** Every page there is. Pinning one and deleting one are the owner's to do, and a screen is not offered them. */
-export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefined; owner: boolean; query: string; onQuery: (q: string) => void }) {
+export function Grid({
+  pages,
+  owner,
+  query,
+  onQuery,
+  place,
+}: {
+  pages: Card[] | undefined
+  owner: boolean
+  query: string
+  onQuery: (q: string) => void
+  place?: GridPlace
+}) {
   const now = useNow()
-  const [sort, setSort] = useState<Sort>('newest')
-  const [by, setBy] = useState<string | null>(null)
+  const [sort, setSort] = useState<Sort>(place?.sort ?? 'newest')
+  const [by, setBy] = useState<string | null>(place?.by ?? null)
+  const restore = useCallback(
+    (grid: HTMLElement | null) => {
+      const site = grid?.closest<HTMLElement>('.site')
+      if (!place || !site) return
+      site.scrollTop = place.top
+      const remember = () => {
+        place.top = site.scrollTop
+      }
+      site.addEventListener('scroll', remember, { passive: true })
+      return () => site.removeEventListener('scroll', remember)
+    },
+    [place],
+  )
   // The card whose actions are open, on a screen that cannot hover to show them
   const [menu, setMenu] = useState<string | null>(null)
   const organize = useMutation(api.artifacts.organize)
@@ -140,7 +172,7 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
     return p.catch((err) => say(refusal(err).message, 'error'))
   }
   return (
-    <main className="grid-view">
+    <main className="grid-view" ref={restore}>
       {owner && <DeletionStatus />}
       <div className="grid-toolbar">
         {/* biome-ignore lint/a11y/useSemanticElements: a row of toggles, which a fieldset would draw a box around */}
@@ -152,13 +184,25 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                 type="button"
                 className={`grid-chip${filter === a ? ' grid-chip--active' : ''}`}
                 aria-pressed={filter === a}
-                onClick={() => setBy(a)}
+                onClick={() => {
+                  if (place) place.by = a
+                  setBy(a)
+                }}
               >
                 {a === null ? 'All' : agentName(a)}
               </button>
             ))}
         </div>
-        <select className="grid-sort" aria-label={`Sort ${NOUN.many}`} value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+        <select
+          className="grid-sort"
+          aria-label={`Sort ${NOUN.many}`}
+          value={sort}
+          onChange={(e) => {
+            const value = e.target.value as Sort
+            if (place) place.sort = value
+            setSort(value)
+          }}
+        >
           <option value="newest">Newest</option>
           <option value="oldest">Oldest</option>
           <option value="az">A–Z</option>
@@ -176,12 +220,8 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
             )}
           </li>
         )}
-        {shown.map((p, i) => (
-          <li
-            key={p.id}
-            className={`card page-card${menu === p.id ? ' is-menu-open' : ''}`}
-            style={i < 12 ? ({ '--card-delay': `${i * 0.035}s` } as CSSProperties) : undefined}
-          >
+        {shown.map((p) => (
+          <li key={p.id} className={`card page-card${menu === p.id ? ' is-menu-open' : ''}`}>
             <div className="card-frame-box">
               <a
                 href={`/p/${p.slug}`}

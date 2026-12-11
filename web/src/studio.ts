@@ -53,8 +53,9 @@ interface Held {
   /** The file on the canvas, and the width it was drawn at; nothing while it is blank. */
   file: string | null
   width: number
-  /** A drawing on its way to the canvas, which a later one takes the place of. */
-  drawing: number
+  drawing: boolean
+  /** A file the browser could not draw. A replacement file gets its own attempt. */
+  unreadable?: string
 }
 
 interface Card {
@@ -121,7 +122,7 @@ function make(convex: ConvexReactClient): Studio {
   const held = new Map<string, Held>()
   const cards = new Map<string, Card>()
   const byBox = new Map<Element, Card>()
-  let pages: Listed[] = []
+  let pages = new Map<string, Listed>()
   /** Pages no picture could be made of, at the version that failed. */
   const failed = new Map<string, number>()
   /** Pages being drawn out of sight now, and pages shown live on their card until their picture is drawn. */
@@ -145,7 +146,6 @@ function make(convex: ConvexReactClient): Studio {
     for (const fn of watchers) fn()
   }
   const allowed = budget()
-  const listedOf = (id: string) => pages.find((p) => p.id === id)
 
   // ---------- the canvases ----------
 
@@ -156,13 +156,12 @@ function make(convex: ConvexReactClient): Studio {
       canvas.className = 'card-picture'
       canvas.width = 0
       canvas.height = 0
-      h = { canvas, file: null, width: 0, drawing: 0 }
+      h = { canvas, file: null, width: 0, drawing: false }
       held.set(artifactId, h)
     }
     return h
   }
   const blank = (h: Held) => {
-    h.drawing++
     h.file = null
     h.width = 0
     h.canvas.width = 0
@@ -170,11 +169,6 @@ function make(convex: ConvexReactClient): Studio {
     delete h.canvas.dataset.shown
   }
 
-  /** The width a card's picture is drawn at sharp: the card's own on this screen, and never more than the picture has. */
-  const sharpWidth = (card: Card | undefined) => {
-    const guess = [...cards.values()].find((c) => c.across > 0)?.across ?? 320 * devicePixelRatio
-    return Math.max(SMALL.width + 1, Math.min(PICTURE.width, Math.round(card?.across || guess)))
-  }
   const heightOf = (width: number) => Math.round((width * PICTURE.height) / PICTURE.width)
 
   /** Draws a page's picture on its canvas at the width given, where it is not drawn so already. False where nothing more can be begun now. */
@@ -185,31 +179,32 @@ function make(convex: ConvexReactClient): Studio {
     const h = heldFor(artifactId)
     // Drawn already at much the size wanted: a card a few pixels wider or narrower than was guessed is not drawn again
     if (h.file === entry.file && (h.width === width || (width > SMALL.width && h.width > SMALL.width && Math.abs(h.width - width) <= width * 0.12))) return true
+    if (h.drawing || h.unreadable === entry.file) return true
     if (decoding >= DECODING) return false
-    const n = ++h.drawing
+    h.drawing = true
     decoding++
     createImageBitmap(blob, { resizeWidth: width, resizeHeight: heightOf(width), resizeQuality: width > SMALL.width ? 'high' : 'medium' })
-      .then(
-        (picture) => {
-          if (h.drawing !== n) return picture.close()
-          h.canvas.width = picture.width
-          h.canvas.height = picture.height
-          const renderer = h.canvas.getContext('bitmaprenderer')
-          if (renderer) renderer.transferFromImageBitmap(picture)
-          else {
-            h.canvas.getContext('2d')?.drawImage(picture, 0, 0)
-            picture.close()
-          }
-          h.file = entry.file
-          h.width = width
-          h.canvas.dataset.shown = width > SMALL.width ? 'true' : 'small'
-          // A card shown live lets its page go once its picture is drawn sharp
-          if (width > SMALL.width && live.delete(artifactId)) told()
-        },
-        // A file that is no picture after all: the card keeps its cover
-        () => {},
-      )
+      .then((picture) => {
+        if (index?.get(artifactId)?.file !== entry.file) return picture.close()
+        h.canvas.width = picture.width
+        h.canvas.height = picture.height
+        const renderer = h.canvas.getContext('bitmaprenderer')
+        if (renderer) renderer.transferFromImageBitmap(picture)
+        else {
+          h.canvas.getContext('2d')?.drawImage(picture, 0, 0)
+          picture.close()
+        }
+        h.file = entry.file
+        h.width = width
+        h.canvas.dataset.shown = width > SMALL.width ? 'true' : 'small'
+        // A card shown live lets its page go once its picture is drawn sharp
+        if (width > SMALL.width && live.delete(artifactId)) told()
+      })
+      .catch(() => {
+        h.unreadable = entry.file
+      })
       .finally(() => {
+        h.drawing = false
         decoding--
         schedule()
       })
@@ -218,23 +213,32 @@ function make(convex: ConvexReactClient): Studio {
 
   /** The pages nearest the screen first: cards on it, then near it, then the rest of the grid in its order, then every other page. */
   function nearestFirst(): string[] {
-    const place = new Map(pages.map((p, i) => [p.id, i]))
-    const at = (id: string) => place.get(id) ?? 1e9
-    const mounted = [...cards.values()].sort(
-      (a, b) => Number(b.inView) - Number(a.inView) || Number(b.near) - Number(a.near) || at(a.artifactId) - at(b.artifactId),
-    )
-    const seen = new Set<string>(mounted.map((c) => c.artifactId))
-    return [...seen, ...pages.map((p) => p.id).filter((id) => !seen.has(id))]
+    const visible: string[] = []
+    const near: string[] = []
+    const rest: string[] = []
+    const away: string[] = []
+    for (const id of pages.keys()) {
+      const card = cards.get(id)
+      if (!card) away.push(id)
+      else if (card.inView) visible.push(id)
+      else if (card.near) near.push(id)
+      else rest.push(id)
+    }
+    return [...visible, ...near, ...rest, ...away]
   }
 
   /** Draws every picture there is: sharp nearest the screen first while there is room, every card on the screen and near it sharp whatever the room, and the rest small. */
-  function paint(): void {
+  function paint(order: string[]): void {
     if (!index) return
+    const measured = [...cards.values()].find((c) => c.across > 0)?.across
+    // The first size report arrives before paint. Guessing first can decode a whole batch twice.
+    if (sizes && !measured) return
+    const guess = measured ?? 320 * devicePixelRatio
     let left = allowed
-    for (const id of nearestFirst()) {
+    for (const id of order) {
       if (!index.has(id)) continue
       const card = cards.get(id)
-      const width = sharpWidth(card)
+      const width = Math.max(SMALL.width + 1, Math.min(PICTURE.width, Math.round(card?.across || guess)))
       const cost = 4 * width * heightOf(width)
       const sharp = !!card && (card.inView || card.near || left >= cost)
       if (sharp) left -= cost
@@ -244,10 +248,10 @@ function make(convex: ConvexReactClient): Studio {
 
   // ---------- the files ----------
 
-  function fetchFiles(): void {
+  function fetchFiles(order: string[]): void {
     if (!index || fetching >= FETCHING) return
     const wanted: Id<'pictureFiles'>[] = []
-    for (const id of nearestFirst()) {
+    for (const id of order) {
       const file = index.get(id)?.file
       if (!file || files.has(file) || asking.has(file)) continue
       wanted.push(file)
@@ -271,7 +275,7 @@ function make(convex: ConvexReactClient): Studio {
         fetching--
         schedule()
       })
-    fetchFiles()
+    fetchFiles(order)
   }
 
   // ---------- what is to be made ----------
@@ -286,13 +290,13 @@ function make(convex: ConvexReactClient): Studio {
   const wantsLive = (artifactId: string): boolean => {
     if (live.has(artifactId)) return true
     const card = cards.get(artifactId)
-    const p = listedOf(artifactId)
+    const p = pages.get(artifactId)
     if (!index || !card?.inView || !p || p.version === null || failed.get(artifactId) === p.version || shooting.has(artifactId)) return false
     // A page that has a picture, of a version before, shows that until a new one is drawn out of sight: running it live is what the picture spares the screen
     return !index.has(artifactId)
   }
 
-  function shootSome(): void {
+  function shootSome(order: string[]): void {
     const now = Date.now()
     if (!index || document.visibilityState !== 'visible' || now < pausedUntil) return
     const onGrid = cards.size > 0
@@ -308,9 +312,9 @@ function make(convex: ConvexReactClient): Studio {
       return
     }
     const most = onGrid ? AT_ONCE.grid : AT_ONCE.away
-    for (const id of nearestFirst()) {
+    for (const id of order) {
       if (shooting.size >= most) return
-      const p = listedOf(id)
+      const p = pages.get(id)
       if (!p || p.version === null || current(p) || shooting.has(id) || live.has(id) || failed.get(id) === p.version || wantsLive(id)) continue
       void shoot(p)
     }
@@ -539,9 +543,13 @@ function make(convex: ConvexReactClient): Studio {
     scheduled = true
     queueMicrotask(() => {
       scheduled = false
-      fetchFiles()
-      paint()
-      shootSome()
+      const order = nearestFirst()
+      // While a page is open its grid keeps the canvases exactly as the reader left them.
+      if (cards.size) {
+        fetchFiles(order)
+        paint(order)
+      }
+      shootSome(order)
     })
   }
 
@@ -549,7 +557,8 @@ function make(convex: ConvexReactClient): Studio {
     listed(list) {
       start()
       if (!list) return
-      pages = [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
+      const sorted = [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
+      pages = new Map(sorted.map((p) => [p.id, p]))
       schedule()
     },
     attach(box, artifactId) {
@@ -593,7 +602,7 @@ function make(convex: ConvexReactClient): Studio {
       })
     },
     liveFailed(artifactId) {
-      const p = listedOf(artifactId)
+      const p = pages.get(artifactId)
       if (p?.version != null) failed.set(artifactId, p.version)
       live.delete(artifactId)
       told()
