@@ -1,6 +1,6 @@
 // The one box every dialog of the site is built to, and a button that copies what is beside it.
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
-import { copy, IconCopy } from './brand'
+import { copy, IconCopy, IconX } from './brand'
 import { useDialogKeys } from './overlay'
 
 /**
@@ -23,7 +23,7 @@ export function Dialog({ title, onClose, children, className = '' }: { title: st
     <div className={`modal-overlay${shown ? ' modal-overlay--visible' : ''}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={panel} tabIndex={-1} className={`modal-panel ${className}`} role="dialog" aria-modal="true" aria-labelledby={named}>
         <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>
-          ×
+          <IconX />
         </button>
         <h2 className="modal-title" id={named}>
           {title}
@@ -35,7 +35,7 @@ export function Dialog({ title, onClose, children, className = '' }: { title: st
 }
 
 /**
- * A command's words, with a place to break after each slash, and after a dot or a mark of a query
+ * A command's words, with a place to break after each slash but the first of two, and after a dot or a mark of a query
  * that comes before more of an address, so that a long address goes onto the next line a part at
  * a time rather than at any letter. A part with a hyphen is kept whole: broken at its hyphen, it
  * would read as two words, or as a hyphen at the end of the line that is not there. The words
@@ -45,7 +45,7 @@ export function breakable(text: string): ReactNode[] {
   const out: ReactNode[] = []
   let at = 0
   let spaced = true
-  for (const part of text.split(/(\s+)|(?<=[/?&=])|(?<=\.)(?=[A-Za-z])/)) {
+  for (const part of text.split(/(\s+)|(?<=[/?&=])(?!\/)|(?<=\.)(?=[A-Za-z])/)) {
     if (!part) continue
     // Each part is known by where it falls in the words, which no other part shares
     if (/^\s/.test(part)) out.push(part)
