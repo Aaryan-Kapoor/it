@@ -519,6 +519,13 @@ export function Starters({ owner, notice }: { owner: boolean; notice?: ReactNode
         ) : (
           <p className="starters-lede">Ask your agent for something to see or to use, in your own words. A few to start from:</p>
         )}
+        {/* The way back into the tour, near the top, where it is seen before the ideas */}
+        <p className="starters-foot">
+          {apps?.connected.length === 0 && !none && <To href="/machines">No agent app is connected yet. Connect one</To>}
+          <button type="button" className="link" onClick={() => setTour(true)}>
+            Take the tour again
+          </button>
+        </p>
         {none && <h3 className="starters-label">Once one is connected, ask it for things like these</h3>}
         {/* Each idea a card: what it is for, and the words to give the agent, to copy */}
         <ul className="starters-list">
@@ -530,12 +537,6 @@ export function Starters({ owner, notice }: { owner: boolean; notice?: ReactNode
             </li>
           ))}
         </ul>
-        <p className="starters-foot">
-          {apps?.connected.length === 0 && !none && <To href="/machines">No agent app is connected yet. Connect one</To>}
-          <button type="button" className="link" onClick={() => setTour(true)}>
-            Take the tour again
-          </button>
-        </p>
       </div>
       {tour && <TourDialog onClose={() => setTour(false)} />}
     </main>
@@ -627,7 +628,7 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
   }, [])
 
   const hold = useCallback((on: boolean) => playing.current?.hold(on), [])
-  const up = at >= 0 ? things[at] : undefined
+
   const none = noAgent(apps, tour)
   return (
     <main className="hello" data-playing={things.length ? '' : undefined}>
@@ -727,12 +728,6 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
             </p>
           </div>
         </div>
-        {up && !none && (
-          <div className="hello-say hello-say--quiet hello-ask">
-            <div className="hello-label">Ask for this</div>
-            <Copyable text={up.say} />
-          </div>
-        )}
         <fieldset className="hello-things">
           <legend className="sr-only">Things It can be</legend>
           {things.map((thing, i) => (
@@ -747,7 +742,7 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
             </button>
           ))}
           {things.length > 0 && (
-            <button type="button" className="hello-thing" aria-label={still ? 'Play the film' : 'Pause the film'} onClick={() => setStill(!still)}>
+            <button type="button" className="hello-thing hello-pause" aria-label={still ? 'Play the film' : 'Pause the film'} onClick={() => setStill(!still)}>
               {still ? 'Play' : 'Pause'}
             </button>
           )}
