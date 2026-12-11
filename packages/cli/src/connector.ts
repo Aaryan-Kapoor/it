@@ -876,9 +876,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * Whether a click is left for an `it wait`: one that is waiting now, or, where the conversation
    * is one never heard from, one that ended or went quiet a little while ago, whose agent may be
    * about to wait again. That last is not so where the click is about to go to a thread of T3
-   * Code (`thread`) that T3 Code said, since the wait ended, runs no turn (`t3Idle`). The agent
-   * that waited is not about to wait again there: it waits in a turn, and T3 Code starts one for
-   * the click.
+   * Code (`thread`) that T3 Code said, since the wait ended, runs no turn (`t3Idle`). No agent is
+   * then about to wait again there, and T3 Code starts a turn for the click. A wait that goes on
+   * after its turn, as one left running in the background does, is still asking, and is given the
+   * click first.
    */
   const awaited = (click: Offered, now: number, thread?: string) =>
     [...waiters.values()].some((w) => {
