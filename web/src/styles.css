@@ -3993,6 +3993,7 @@ form.row-main {
 .link-ways:has(> .link-way:only-of-type) .link-way {
   padding: 0;
   background: none;
+  box-shadow: none;
   cursor: default;
 }
 .link-ways:has(> .link-way:only-of-type) .net-radio {
