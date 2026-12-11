@@ -4847,6 +4847,10 @@ a.hello-go {
   border-bottom: 0;
   border-radius: 12px 12px 0 0;
 }
+/* In the tour's dialog, the loop has room under it before the sentence */
+.modal-panel .hello-loop {
+  margin-bottom: 18px;
+}
 /* Its head, pointing down into the first stop */
 .hello-loop::after {
   content: "";
