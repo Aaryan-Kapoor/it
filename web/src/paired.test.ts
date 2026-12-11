@@ -91,14 +91,14 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-describe('the paired browsers on the Screens tab', () => {
+describe('the paired browsers on the Displays page', () => {
   test('every paired browser is shown, with the displays it is or that it is none, what it may do, and what let it in', async () => {
     const { PairedBrowsers } = await import('./paired')
     await show(createElement(PairedBrowsers))
     expect(rows().map((li) => li.querySelector('.row-name')!.textContent)).toEqual([
       'LaptopThis browserYours',
       'Kitchen TV, Safari on iPadScreen',
-      'No screenYours',
+      'No displayYours',
     ])
     const said = rows().map((li) => li.querySelector('.row-sub')!.textContent)
     expect(said[0]).toContain('Paired 2 d ago with a code the machine “the laptop” asked for')

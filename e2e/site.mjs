@@ -1,6 +1,6 @@
 // A browser on the site, for the end-to-end scripts, and the two ways one is paired: as the
 // owner's, from the machine It runs on with `it site`, and as a screen's, with a code that the
-// owner's browser shows under Screens.
+// owner's browser shows under Displays.
 import { createHash } from 'node:crypto'
 import { chromium, firefox } from 'playwright'
 import { it, noteWhenSeen, patiently, STACK } from './lib.mjs'
@@ -550,14 +550,14 @@ async function pressedForACode(page, name, given) {
 
 /**
  * A code that pairs one browser as a screen, made as a person makes one: in a tab of the
- * owner's browser, under Screens, with "Add a screen". The code is read off the page in the
+ * owner's browser, under Displays, with "Add a display". The code is read off the page in the
  * letters it shows, in fours, with the address it shows beside them when it shows one.
  */
 export async function screenCode(owner) {
   const tab = await owner.context.newPage()
   try {
     await tab.goto(`${APP}/displays`)
-    await pressedForACode(tab, 'Add a screen', tab.locator('.pair-code'))
+    await pressedForACode(tab, 'Add a display', tab.locator('.pair-code'))
     const shown = (await tab.locator('.pair-code').innerText({ timeout: 15_000 })).trim()
     const address = await tab
       .locator('.pair-address')

@@ -91,7 +91,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     browser.reconfigure({ url: 'http://workstation/' })
     watched['network:get'] = { on: true, addresses: ['http://workstation:80', 'http://other:80', 'http://workstation:4700'] }
     await displays()
-    await press('Add a screen')
+    await press('Add a display')
     const options = () => [...host.querySelectorAll('option')].map((o) => o.value)
     expect(options()).toEqual(['http://workstation', 'http://other:80', 'http://workstation:4700'])
     await choose('http://other:80')
@@ -107,7 +107,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     // Nothing is asked of the backend until the person asks for it
     expect(calls).toEqual([])
     expect(host.querySelector('.qr')).toBeNull()
-    await press('Add a screen')
+    await press('Add a display')
     expect(calls).toEqual(['sessions:inviteScreen'])
     expect(text('.pair-address')).toBe(`${LAN}/pair#${CODE}`)
     expect(host.querySelector('.qr path')!.getAttribute('d')).toMatch(/^(M\d+ \d+h1v1h-1z)+$/)
@@ -127,14 +127,14 @@ describe('adding a display, in the browser on the machine It runs on', () => {
   test('kept to the tailnet, the pairing screen says nothing of who else is on the network, since nobody else can open it', async () => {
     watched['network:get'] = { on: true, tailnet: true, addresses: ['http://studio.tail1234.ts.net:4700'] }
     await displays()
-    await press('Add a screen')
+    await press('Add a display')
     expect(text('.pair-address')).toBe(`http://studio.tail1234.ts.net:4700/pair#${CODE}`)
     expect(host.querySelector('.pair-phone')).toBeNull()
   })
 
   test('with the network off, it says to run `it network on` and gives no address, and the address appears by itself once the network is on', async () => {
     await displays()
-    await press('Add a screen')
+    await press('Add a display')
     expect(host.querySelector('.pair-address')).toBeNull()
     expect(host.querySelector('.qr')).toBeNull()
     expect(host.textContent).toContain('It answers only its own machine for now. Turn the network on there:')
@@ -157,7 +157,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
   test('with several addresses, the one most likely to work is shown first and the others can be chosen, each with a QR code of its own', async () => {
     watched['network:get'] = { on: true, addresses: [LAN, WIRE, SIX] }
     await displays()
-    await press('Add a screen')
+    await press('Add a display')
     expect(text('.pair-address')).toBe(`${LAN}/pair#${CODE}`)
     const first = host.querySelector('.qr path')!.getAttribute('d')
     expect([...host.querySelectorAll('option')].map((o) => o.textContent)).toEqual([LAN, WIRE, SIX])
@@ -175,7 +175,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
   test('with the network on and the machine on no network, it says that, and until the backend has said anything it says nothing of the network', async () => {
     watched['network:get'] = undefined
     await displays()
-    await press('Add a screen')
+    await press('Add a display')
     expect(host.querySelector('.pair-address')).toBeNull()
     expect(host.textContent).not.toContain('it network on')
     expect(host.textContent).not.toContain('no address')
@@ -191,7 +191,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     watched['network:get'] = { on: true, addresses: [LAN] }
     answers['sessions:inviteScreen'] = () => ({ code: CODE, expiresAt: Date.now() + 20_000 })
     await displays()
-    await press('Add a screen')
+    await press('Add a display')
     expect(host.querySelector('.pair-code')).not.toBeNull()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000)
@@ -199,14 +199,14 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(host.querySelector('.pair-code')).toBeNull()
     expect(host.querySelector('.pair-address')).toBeNull()
     expect(host.textContent).toContain('That code has run out.')
-    expect(button('Add a screen')).toBeDefined()
+    expect(button('Add a display')).toBeDefined()
   })
 
   test('when the backend will not make a code, what it said is shown and nothing else is', async () => {
     const { ConvexError } = await import('convex/values')
     answers['sessions:inviteScreen'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many at once. Try again in a moment.' }))
     await displays()
-    await press('Add a screen')
+    await press('Add a display')
     expect(text('[role="alert"]')).toBe('Too many at once. Try again in a moment.')
     expect(host.querySelector('.pair-code')).toBeNull()
   })
@@ -218,7 +218,7 @@ describe('adding a display, in an owner’s browser that reached the site over t
     watched['network:get'] = { on: true, addresses: [LAN, WIRE, SIX] }
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
-    await press('Add a screen')
+    await press('Add a display')
     expect(text('.pair-address')).toBe(`${WIRE}/pair#${CODE}`)
     expect([...host.querySelectorAll('option')].map((o) => o.textContent)).toEqual([WIRE, LAN, SIX])
     // It is given whatever the backend has or has not said yet
@@ -305,14 +305,14 @@ describe('what is said of an agent app on a machine', () => {
     // Quiet for longer than three of the times it says it is alive
     watched['machines:list'] = [machine(Date.now() - 101_000, connected, ['claude-code'])]
     await show(createElement(Machines))
-    expect(said()).toEqual(['Last seen 1 min'])
+    expect(said()).toEqual(['Last seen 2 min ago'])
     expect(notes()).toEqual(['Installed, offline'])
     await act(async () => root.unmount())
     host.remove()
     // Heard from a moment ago, and then its connector said it was stopping
     watched['machines:list'] = [{ ...machine(Date.now() - 5000, connected, ['claude-code']), off: true }]
     await show(createElement(Machines))
-    expect(said()).toEqual(['Last seen now'])
+    expect(said()).toEqual(['Last seen just now'])
     expect(notes()).toEqual(['Installed, offline'])
   })
 
@@ -879,11 +879,11 @@ describe('the network as a switch', () => {
     expect(asked).toEqual([{ to: 'off' }])
   })
 
-  test('shown in two places at once, as on the Screens tab and in the dialog over it, each shows how the network stands', async () => {
+  test('shown in two places at once, as on the Displays page and in the dialog over it, each shows how the network stands', async () => {
     watched['network:get'] = stands()
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
-    await press('Add a screen')
+    await press('Add a display')
     // Two of them are on the screen, and the browser lets one of a group of the same name be chosen: so each is a group of its own
     const all = [...host.querySelectorAll<HTMLInputElement>('.net-way input')]
     expect(all).toHaveLength(6)
@@ -1022,7 +1022,7 @@ describe('where the links agents give are', () => {
     expect(host.querySelector<HTMLFieldSetElement>('.link-ways')!.disabled).toBe(false)
   })
 
-  test('the Screens tab has it under its own heading after the network, and a backend that says nothing of links is shown nothing of it', async () => {
+  test('the Displays page has it under its own heading after the network, and a backend that says nothing of links is shown nothing of it', async () => {
     watched['network:get'] = stands({ on: true, addresses: [NAMED], tailnet: true, links: { local: HERE, tailnet: NAMED } })
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))

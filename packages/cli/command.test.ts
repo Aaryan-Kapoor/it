@@ -6177,7 +6177,7 @@ describe.skipIf(process.platform === 'win32')('a page shown when no display is p
             ],
           }
     })
-    const AGAIN = 'On the machine It runs on, `it site` pairs the browser there. Another screen is paired from the site, under Screens, with “Add a screen”.'
+    const AGAIN = 'On the machine It runs on, `it site` pairs the browser there. Another screen is paired from the site, under Displays, with “Add a display”.'
     try {
       // Named, and showing nothing, it is refused as \`it notify\` refuses it
       const one = await run(m, ['open', 'plan', '--on', 'Kitchen'], b.env)

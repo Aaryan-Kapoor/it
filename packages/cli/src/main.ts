@@ -548,11 +548,11 @@ function notTaken(
     return new Problem(
       `${which} is locked to another page by the user, and keeps to it. ${nothing}`,
       'locked',
-      `Only the user can unlock it, on that display or on the site under Screens: if the page belongs there, ask them to, and do not try another way. ${instead}`,
+      `Only the user can unlock it, on that display or on the site under Displays: if the page belongs there, ask them to, and do not try another way. ${instead}`,
     )
   return code === 'agents_off'
     ? new Problem(
-        `Agents may not use ${which}: the user turned that off for it, on the display itself or on the site under Screens. ${nothing}`,
+        `Agents may not use ${which}: the user turned that off for it, on the display itself or on the site under Displays. ${nothing}`,
         'agents_off',
         `${instead} Only the user can let agents use that display again.`,
       )
@@ -696,16 +696,16 @@ function shownAs(shown: Shown): {
     if (ended.length) {
       const one = ended.length === 1
       said.push(
-        `${andJoined(ended)} ${one ? 'is' : 'are'} not paired any more: the pairing of ${one ? 'its browser' : 'their browsers'} was ended, and ${one ? 'it shows' : 'they show'} nothing until ${one ? 'that browser is' : 'those browsers are'} paired again. On the machine It runs on, \`it site\` pairs the browser there. Another screen is paired from the site, under Screens, with “Add a screen”.`,
+        `${andJoined(ended)} ${one ? 'is' : 'are'} not paired any more: the pairing of ${one ? 'its browser' : 'their browsers'} was ended, and ${one ? 'it shows' : 'they show'} nothing until ${one ? 'that browser is' : 'those browsers are'} paired again. On the machine It runs on, \`it site\` pairs the browser there. Another screen is paired from the site, under Displays, with “Add a display”.`,
       )
     }
     if (off.length)
       said.push(
-        `Agents may not use ${andJoined(off)}: the user turned that off for ${off.length === 1 ? 'it' : 'each of them'}, on the display itself or on the site under Screens, and only the user can turn it on again.`,
+        `Agents may not use ${andJoined(off)}: the user turned that off for ${off.length === 1 ? 'it' : 'each of them'}, on the display itself or on the site under Displays, and only the user can turn it on again.`,
       )
     if (kept.length)
       said.push(
-        `${andJoined(kept)} ${kept.length === 1 ? 'is' : 'are'} locked to another page by the user, and ${kept.length === 1 ? 'keeps' : 'keep'} to it. Only the user can unlock ${kept.length === 1 ? 'it' : 'them'}, on that display or on the site under Screens: ask them to if the page belongs there, and do not try another way.`,
+        `${andJoined(kept)} ${kept.length === 1 ? 'is' : 'are'} locked to another page by the user, and ${kept.length === 1 ? 'keeps' : 'keep'} to it. Only the user can unlock ${kept.length === 1 ? 'it' : 'them'}, on that display or on the site under Displays: ask them to if the page belongs there, and do not try another way.`,
       )
     if (!shown.displays.length && !notShownOn.length) said.push(noDisplay())
     // Said only where It gave the address, which an It of an earlier version does not
@@ -3822,7 +3822,7 @@ Displays
                                  Sent to a display in the same way. With --everywhere, it is for
                                  the displays there now, and not for one paired later.
                                  A display the person locked to a page shows no other page; only
-                                 they unlock it, on that display or under Screens.
+                                 they unlock it, on that display or under Displays.
   it displays                    List each display with its name and its id.
 
 What the person did
