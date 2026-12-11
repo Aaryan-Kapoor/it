@@ -9363,7 +9363,7 @@ describe('`it triage`', () => {
     expect((await run(m, ['triage'], AGENT)).out).toContain('- The It this machine joined does not answer from here.')
   })
 
-  test.skipIf(!python)('a person at a terminal is told what triage is and what to say to their agent, and --print gives them the guide', async () => {
+  test.skipIf(!python)('a person at a terminal is told what triage is and what to say to their agent, and --guide gives them the guide', async () => {
     const m = machine(false)
     systemAnswers(m)
     const told = await atTerminal(m, ['triage'])
@@ -9371,7 +9371,7 @@ describe('`it triage`', () => {
     expect(told.shown).toContain('`it triage` is for when something in It does not work.')
     expect(told.shown).toContain('Say this to your agent: “Run `it triage` and follow what it prints.”')
     expect(told.shown).not.toContain('## This installation')
-    const printedThere = await atTerminal(m, ['triage', '--print'])
+    const printedThere = await atTerminal(m, ['triage', '--guide'])
     expect(printedThere.code).toBe(0)
     expect(printedThere.shown).toContain('# Triage: when something in It does not work')
     expect(printedThere.shown).toContain('## This installation')
@@ -9394,8 +9394,8 @@ describe('`it triage`', () => {
     const guide = await run(m, ['triage'], AGENT)
     const said = [
       `${guide.out}${guide.err}`,
-      ...(await Promise.all([run(m, ['triage', '--json'], AGENT), run(m, ['triage', '--print'], AGENT), run(m, ['triage'])])).map((r) => `${r.out}${r.err}`),
-      ...(python ? [(await atTerminal(m, ['triage'])).shown, (await atTerminal(m, ['triage', '--print'])).shown] : []),
+      ...(await Promise.all([run(m, ['triage', '--json'], AGENT), run(m, ['triage', '--guide'], AGENT), run(m, ['triage'])])).map((r) => `${r.out}${r.err}`),
+      ...(python ? [(await atTerminal(m, ['triage'])).shown, (await atTerminal(m, ['triage', '--guide'])).shown] : []),
     ]
     for (const all of said) {
       expect(all.length).toBeGreaterThan(0)
@@ -9461,15 +9461,16 @@ describe('`it triage`', () => {
     }
   })
 
-  test('triage takes --print and --json and nothing else', async () => {
+  test('triage takes --guide and --json and nothing else', async () => {
     const m = machine(false)
     for (const args of [
       ['triage', 'now'],
       ['triage', '--yes'],
+      ['triage', '--print'],
     ]) {
       const ran = await run(m, args, AGENT)
       expect([ran.code, error(ran).code]).toEqual([2, 'invalid'])
     }
-    expect((await run(m, ['help'])).out).toContain('it triage [--print]')
+    expect((await run(m, ['help'])).out).toContain('it triage [--guide]')
   })
 })

@@ -42,7 +42,7 @@ export const FOR_A_PERSON = [
   '',
   'Say this to your agent: “Run `it triage` and follow what it prints.”',
   '',
-  '`it triage --print` prints the guide your agent follows, to paste into any other agent.',
+  '`it triage --guide` prints the guide your agent follows, to paste into any other agent.',
 ]
 
 /** The one sentence added where a command ended with a problem It did not foresee. */

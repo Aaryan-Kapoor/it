@@ -747,7 +747,7 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   service: [1, 'service install | uninstall | status | logs'],
   skill: [0, 'skill'],
   tour: [3, "tour [--wait | --guide] [show <name> | show next | answer <action-id> [- | '<json>' | --file <path>] | next | clear]"],
-  triage: [0, 'triage [--print]'],
+  triage: [0, 'triage [--guide]'],
   telemetry: [1, 'telemetry [on | off]'],
   upgrade: [0, 'upgrade [--check]'],
   updates: [1, 'updates [on | off]'],
@@ -3536,7 +3536,7 @@ async function status(a: Args) {
  */
 async function triage(a: Args) {
   const person = sessionAsked() === undefined && (process.stdout.isTTY === true || process.stderr.isTTY === true)
-  if (person && a.flags.print !== true && a.flags.json !== true) return tell(FOR_A_PERSON)
+  if (person && a.flags.guide !== true && a.flags.json !== true) return tell(FOR_A_PERSON)
   const found = await installationHere()
   if (a.flags.json === true) return out(found)
   return written(process.stdout, guideFor(found))
@@ -3864,7 +3864,7 @@ This machine
                                  answer is read from standard input. It may be in a file
                                  instead, with --file <path>.
   it tour next                   Wait for the next thing done on the tour's first page.
-  it triage [--print]            When something in It does not work: run by an agent, print a
+  it triage [--guide]            When something in It does not work: run by an agent, print a
                                  guide to finding out why with the person, with the facts of
                                  this installation filled in. Run at a terminal, say what to
                                  tell your agent. --print prints the guide there too.
