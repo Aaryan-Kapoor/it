@@ -2,7 +2,7 @@
 
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
-import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Component, type CSSProperties, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   copy,
   IconBack,
@@ -91,8 +91,12 @@ export interface GridPlace {
   by: string | null
 }
 
-/** Every page there is. Pinning one and deleting one are the owner's to do, and a screen is not offered them. */
-export function Grid({
+/**
+ * Every page there is. Pinning one and deleting one are the owner's to do, and a screen is not
+ * offered them. Drawn again only when what it is given changes: a page opened over it, and going
+ * back to it, change nothing it shows, and three hundred cards are not drawn again for either.
+ */
+export const Grid = memo(function Grid({
   pages,
   owner,
   query,
@@ -351,7 +355,7 @@ export function Grid({
       </ul>
     </main>
   )
-}
+})
 
 /** Deletion receipts live on the backend, so closing a tab cannot hide unfinished cleanup. */
 export class DeletionStatus extends Component<{ empty?: boolean }, { error: unknown }> {
