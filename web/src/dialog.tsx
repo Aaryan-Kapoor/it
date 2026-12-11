@@ -99,7 +99,7 @@ export function Copyable({
     >
       <IconCopy />
       {said || label}
-      {about && !said && <span className="sr-only">{`: ${about}`}</span>}
+      {(about ?? title) && !said && <span className="sr-only">{`: ${about ?? title}`}</span>}
     </button>
   )
   // What became of the copying is said aloud too, as the button's own words changing is not always

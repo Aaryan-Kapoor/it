@@ -141,6 +141,9 @@ function Connecting({ stuck }: { stuck: boolean }) {
   return <Splash note="Connecting…" waits />
 }
 
+/** The keys that open the finder, as they are named on this system's keyboard */
+const FIND_KEYS = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘K' : 'Ctrl K'
+
 /** How long a wait for It is shown as the mark alone before the person is told what is waited for. */
 const QUIET_MS = 8000
 
@@ -171,11 +174,11 @@ function Splash({ note, waits = false }: { note?: string; waits?: boolean }) {
           <ul className="splash-help-steps">
             <li>
               <span>See whether it is running</span>
-              <Copyable prompt text="it status" />
+              <Copyable prompt text="it status" about="See whether it is running" />
             </li>
             <li>
               <span>Start it again</span>
-              <Copyable prompt text="it setup" />
+              <Copyable prompt text="it setup" about="Start it again" />
             </li>
           </ul>
         </div>
@@ -1058,8 +1061,16 @@ function TopBar({
             value={search.query}
             onChange={(e) => search.onQuery(e.target.value)}
           />
-          <button type="button" className="grid-kbd" title={`Find a ${NOUN.one} (⌘K)`} aria-label={`Find a ${NOUN.one} (⌘K)`} onClick={search.onFind}>
-            ⌘K
+          {/* The keys as this system has them: Command on a Mac, Control elsewhere, and either opens it */}
+          <button
+            type="button"
+            className="grid-kbd"
+            title={`Find a ${NOUN.one} (${FIND_KEYS})`}
+            aria-label={`Find a ${NOUN.one} (${FIND_KEYS})`}
+            aria-keyshortcuts="Meta+K Control+K"
+            onClick={search.onFind}
+          >
+            {FIND_KEYS}
           </button>
         </span>
       )}
@@ -1069,6 +1080,8 @@ function TopBar({
         {search && count !== undefined && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
         <span className="grid-meta-live" role="status">
           <span className="live-dot" />
+          {/* The word shown is drawn by the stylesheet; this one is there to be said, and changes as the connection does */}
+          <span className="sr-only">{live ? 'Connected' : 'Offline'}</span>
         </span>
       </div>
       <div className="grid-actions">
