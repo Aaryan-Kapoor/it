@@ -759,8 +759,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // The tour's dialog is the way to ask an agent for the tour, and what an agent brings up
     // after it is most often that tour: left open, it would lie over the page it asked for
     setTour(false)
-    // A page of a workspace's is shown as that workspace, with its agent's seat, and the workspace already open stays as it is
-    const workspace = (pages?.find((p) => p.slug === showing.slug) as { workspace?: string | null } | undefined)?.workspace
+    // The page a workspace shows is shown as that workspace, with its agent's seat, and the workspace
+    // already open stays as it is. Another of the workspace's pages is shown as itself
+    const asked = pages?.find((p) => p.slug === showing.slug) as { workspace?: string | null; face?: boolean } | undefined
+    const workspace = asked?.face ? asked.workspace : null
     if (workspace) {
       // One the person started here and stayed on Pages for takes them nowhere while they are on Pages or a view beside it: its card shows the page
       if (stayedOn(workspace) && BESIDE_PAGES.includes(location.pathname)) return
@@ -870,7 +872,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // go back to. A page that is a workspace's face is that workspace's card too
   const openWorkspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
   const openSlug = openWorkspace ? undefined : safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
-  const openFaceOf = openSlug ? ((pages?.find((p) => p.slug === openSlug) as { workspace?: string | null } | undefined)?.workspace ?? undefined) : undefined
+  const openPage = openSlug ? (pages?.find((p) => p.slug === openSlug) as { workspace?: string | null; face?: boolean } | undefined) : undefined
+  const openFaceOf = openPage?.face ? (openPage.workspace ?? undefined) : undefined
   useEffect(() => {
     if (!owners || !(openWorkspace || openSlug)) return
     const cards = [

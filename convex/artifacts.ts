@@ -71,7 +71,7 @@ export const list = query({
     // The turn of each page's conversation, as its machine says of it, read once for each conversation
     const turns = new Map<string, { since: number; endedAt: number | null } | null>()
     // The workspace each page's conversation runs, by the conversation, read once for each
-    const workspaces = new Map<string, string | null>()
+    const workspaces = new Map<string, Doc<'workspaces'> | null>()
     // The calls that are open, every one of them, read once: each page says the one made for it (attention.ts)
     const calls = new Map<string, Doc<'calls'>>()
     for (const c of await ctx.db
@@ -84,11 +84,14 @@ export const list = query({
       if (a.machineId && !machines.has(a.machineId)) machines.set(a.machineId, await ctx.db.get(a.machineId))
       const machine = a.machineId ? (machines.get(a.machineId) ?? null) : null
       const conversation = a.machineId && a.session ? JSON.stringify([a.machineId, a.session.harness, a.session.id]) : null
-      if (conversation && !workspaces.has(conversation)) workspaces.set(conversation, await workspaceOfPage(ctx, a))
+      if (conversation && !workspaces.has(conversation)) workspaces.set(conversation, await workspaceOf(ctx, a.machineId!, a.session!.harness, a.session!.id))
+      const workspace = conversation ? (workspaces.get(conversation) ?? null) : null
       if (conversation && !turns.has(conversation)) turns.set(conversation, await turnOf(ctx, machine, a.session))
       cards.push({
         ...card(a, a.waiting ?? 0, machine?.name ?? null),
-        workspace: conversation ? (workspaces.get(conversation) ?? null) : null,
+        workspace: workspace?.key ?? null,
+        // Whether it is the page its workspace shows: another of its pages is shown as itself
+        ...(workspace?.face === a._id ? { face: true } : {}),
         call: calls.has(a._id) ? callSaid(calls.get(a._id)!) : null,
         // What the grid's card goes by to say that the page's agent is at work, as the page's own
         // bar does: the turn of its conversation, when its machine was last heard from, and when a

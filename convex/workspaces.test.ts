@@ -700,8 +700,26 @@ describe('the pages of a workspace', () => {
     const got = await f.owner.query(api.workspaces.get, { key })
     expect(got.face).toEqual({ slug: 'garden-plan', title: 'Garden plan', version: 1 })
     expect(got.pages.map((p) => p.slug)).toEqual(['garden-plan'])
-    expect((await f.owner.query(api.artifacts.list, {})).map((a) => [a.slug, a.workspace])).toEqual([['garden-plan', key]])
+    expect((await f.owner.query(api.artifacts.list, {})).map((a) => [a.slug, a.workspace, a.face ?? false])).toEqual([['garden-plan', key, true]])
     expect((await f.owner.query(api.artifacts.get, { slug: 'garden-plan' })).workspace).toBe(key)
+    // Another page of its conversation says whose it is too, and is not the one it shows
+    await f.t.run((ctx) =>
+      ctx.db.insert('artifacts', {
+        userId: f.ids.user,
+        slug: 'garden-shopping',
+        title: 'Garden shopping',
+        currentVersion: 1,
+        lastVersion: 1,
+        bytes: 1,
+        createdAt: Date.now() - 1000,
+        updatedAt: Date.now() - 1000,
+        machineId: f.ids.laptop,
+        session: { harness: 'codex', id: 'thread-5' },
+      }),
+    )
+    const listed = new Map((await f.owner.query(api.artifacts.list, {})).map((a) => [a.slug, [a.workspace, a.face ?? false]]))
+    expect(listed.get('garden-plan')).toEqual([key, true])
+    expect(listed.get('garden-shopping')).toEqual([key, false])
     // What is typed with a page there still goes to the conversation, by the workspace's own record
     await f.message(key, 'Bigger beds', 'typed-with-a-page')
     expect((await f.inbox()).clicks.map((c) => [c.name, c.workspace])).toEqual([['it:message', key]])

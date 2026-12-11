@@ -18,6 +18,8 @@ export interface PageCardRow extends PageRow {
   work?: Work | null
   /** When its agent last said something above it, where the backend gives it. */
   saidAt?: number | null
+  /** Whether it is the page its workspace shows, where it is a workspace's. */
+  face?: boolean
 }
 
 /** How a card stands: its agent called for the person, its agent is at work, or neither. */

@@ -1090,11 +1090,12 @@ describe('the owner, where It has workspaces', () => {
     expect(document.activeElement?.closest('.page-card')?.querySelector('.card-title')?.textContent).toBe('Kitchen plan')
   })
 
-  test('a page started here on which the person stayed on Pages takes them nowhere when its agent brings it up, and any other workspace’s is gone to', async () => {
+  test('a page started here on which the person stayed on Pages takes them nowhere when its agent brings it up, any other workspace’s is gone to, and a page a workspace does not show is shown as itself', async () => {
     cookie = CODES.ownercode00000000001!
     watched['artifacts:list'] = [
-      { ...PAGES[0]!, slug: 'board', title: 'A scoreboard', workspace: 'wstayedaaaaaaaaaaaa' },
-      { ...PAGES[1]!, slug: 'notes', title: 'Release notes', workspace: 'wotheraaaaaaaaaaaaa' },
+      { ...PAGES[0]!, slug: 'board', title: 'A scoreboard', workspace: 'wstayedaaaaaaaaaaaa', face: true },
+      { ...PAGES[1]!, slug: 'notes', title: 'Release notes', workspace: 'wotheraaaaaaaaaaaaa', face: true },
+      { ...PAGES[1]!, id: 'page-3', slug: 'notes-draft', title: 'Release notes, a draft', workspace: 'wotheraaaaaaaaaaaaa' },
     ]
     await start('/')
     const { noteStayed } = await import('./composer-data')
@@ -1113,6 +1114,9 @@ describe('the owner, where It has workspaces', () => {
     expect(host.querySelector('main.grid-view')).not.toBeNull()
     await shows('notes', 6)
     expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
+    // Another of a workspace's pages, which it does not show, is shown as itself
+    await shows('notes-draft', 7)
+    expect(location.pathname).toBe('/p/notes-draft')
   })
 
   test('a screen keeps its grid of pages and the bar over it, and is given no tabs of the owner’s and no pill', async () => {
