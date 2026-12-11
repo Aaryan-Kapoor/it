@@ -751,9 +751,10 @@ input[role="switch"]:disabled {
   color: var(--fg-muted);
   background: var(--panel-2);
 }
-/* In the bar, as tall as everything else in it */
+/* In the bar, as tall as everything else in it, and with its corners */
 .grid-header .chip:not(.quiet) {
   height: var(--ctl-h);
+  border-radius: var(--r-sm);
 }
 .grid-header .chip.x {
   width: var(--ctl-h);
@@ -1139,6 +1140,8 @@ input[role="switch"]:disabled {
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
+  /* Its last name fades out where there are more past it */
+  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
 /* The agent apps to filter by: plain words, the chosen one lightly filled and outlined, lighter than the sections over the site */
 
@@ -1207,7 +1210,7 @@ input[role="switch"]:disabled {
 }
 
 .grid-toolbar-left .grid-chip--active {
-  background: var(--panel-2);
+  background: var(--seg-on);
   box-shadow: inset 0 0 0 1px var(--seg-on-line);
 }
 /* Inside a row that scrolls sideways a ring outside a chip would be cut, so it is drawn inside */
@@ -3086,10 +3089,10 @@ main:has(.modal-overlay) {
   transition: background 0.1s var(--ease-swift);
 }
 
-/* Where the arrow keys are: a fill, and a bar at its start that can be seen whatever the fill is drawn on */
+/* Where the arrow keys are: a fill, and an edge that can be seen whatever the fill is drawn on, as anything chosen has */
 .finder-result--active {
   background: var(--panel-2);
-  box-shadow: inset 3px 0 0 var(--fg);
+  box-shadow: inset 0 0 0 1px var(--seg-on-line);
 }
 
 .finder-result-title {
@@ -3293,6 +3296,10 @@ main:has(.modal-overlay) {
   right: -1px;
 }
 
+/* What dims the screen round the tray, on a phone only */
+.notif-scrim {
+  display: none;
+}
 .notif-panel {
   position: fixed;
   top: calc(var(--header-h) + 6px + env(safe-area-inset-top, 0px));
@@ -3517,7 +3524,7 @@ main:has(.modal-overlay) {
   overflow: hidden;
 }
 .panel-pad {
-  padding: 16px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -3975,6 +3982,7 @@ form.row-main {
 .net-way[data-on],
 .link-way[data-on] {
   background: var(--panel-2);
+  box-shadow: inset 0 0 0 1px var(--seg-on-line);
 }
 /* One place to choose is no choice: said as it is, without a button to press */
 .link-ways:has(> .link-way:only-of-type) .link-way {
@@ -4126,7 +4134,7 @@ form.row-main {
 }
 .pair-code {
   white-space: nowrap;
-  font-size: clamp(15px, 5vw, 20px);
+  font-size: clamp(14px, 4.6vw, 20px);
   font-weight: 500;
   letter-spacing: 0.06em;
   text-align: center;
@@ -4268,14 +4276,16 @@ form.row-main {
   display: flex;
   gap: 12px;
 }
+/* A step's number, drawn as the first screen's are */
 .door-n {
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: var(--panel-2);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-control);
   font-size: var(--t-sm);
   font-weight: 600;
   color: var(--fg-muted);
@@ -4844,7 +4854,7 @@ a.hello-go {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--loop-gap);
   width: 100%;
-  margin: 20px 0 2px;
+  margin: 26px 0 2px;
   padding: 0;
   list-style: none;
 }
@@ -4853,9 +4863,9 @@ a.hello-go {
   position: absolute;
   left: var(--loop-end);
   right: var(--loop-end);
-  top: -16px;
-  height: 12px;
-  border: 1px solid var(--line-strong);
+  top: -22px;
+  height: 14px;
+  border: 1px solid var(--fg-faint);
   border-bottom: 0;
   border-radius: 12px 12px 0 0;
 }
@@ -4868,7 +4878,7 @@ a.hello-go {
   content: "";
   position: absolute;
   left: calc(var(--loop-end) - 3px);
-  top: -9px;
+  top: -14px;
   width: 5px;
   height: 5px;
   border-right: 1.5px solid var(--fg-faint);
@@ -6022,9 +6032,10 @@ fieldset.media-bar {
   .row-settings .switch {
     padding: 0 16px;
   }
+  /* Set in under its app, as on a wider screen, so that it reads as the app's and not as another app */
   .wake {
-    flex-basis: 100%;
-    margin-left: 0;
+    flex-basis: calc(100% - 48px);
+    margin-left: 48px;
   }
   .wake-modes {
     grid-template-columns: minmax(0, 1fr);
@@ -6138,14 +6149,27 @@ fieldset.media-bar {
     left: 0;
     right: 0;
     width: auto;
-    max-height: 78vh;
+    max-height: 78dvh;
     padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
     border-bottom: 0;
     border-radius: var(--r-xl) var(--r-xl) 0 0;
     box-shadow:
-      0 0 0 100vmax var(--scrim),
       0 -1px 0 var(--line),
       var(--shadow-pop);
+  }
+  /* What is round the sheet, dimmed, and what takes the tap that closes it */
+  .notif-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    background: var(--scrim);
+  }
+  /* Nothing passes under the bar over a page, so its blur shows nothing; without it, the tray and
+     what dims the screen round it are placed on the screen, and not in the bar */
+  .page-nav {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 }
 
@@ -6159,6 +6183,9 @@ fieldset.media-bar {
   /* A short value stays on its row's line, as the others do */
   .row-main {
     flex-basis: 150px;
+  }
+  .row-actions select {
+    max-width: 88px;
   }
   /* The ways to add a machine keep their whole names, on two lines where one is too short */
   .pair-way {
@@ -6332,5 +6359,23 @@ fieldset.media-bar {
   .finder-result--active {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+}
+
+/* On a phone: the code field on the door takes the card's whole width, under its step's number
+   rather than beside it, so that a whole code can be seen as it is typed; the ways to add a
+   machine or a display keep one height whichever is chosen, so that the tabs do not move under
+   the finger that chose; and the loop's words are a size down, to fit its narrow stops */
+@media (max-width: 400px) {
+  .door-step .inline {
+    margin-left: -38px;
+  }
+}
+@media (max-width: 560px) {
+  .modal-panel.pairing {
+    min-height: min(80dvh, 680px);
+  }
+  .hello-loop-part {
+    font-size: var(--t-xs);
   }
 }
