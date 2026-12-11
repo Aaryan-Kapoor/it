@@ -342,7 +342,7 @@ describe('the first screen, where no agent app is connected', () => {
     tour = { ...NOBODY, doneAt: NOW - 1000 }
     machines = [{ harnesses: [], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
     await shown()
-    expect(host.querySelector('.starters-h')!.textContent).toBe('No agent app is connected yet')
+    expect(host.querySelector('.starters-h')!.textContent).toBe('Connect an agent app to start')
     expect(host.querySelector('.starters-connect')!.textContent).toContain(
       'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes, OpenCode and Pi.',
     )
@@ -382,7 +382,7 @@ describe('once the tour is over, or the person wanted none', () => {
     const { STARTERS } = await import('./welcome')
     expect([...host.querySelectorAll('.starters-list .copyable-text')].map((c) => c.textContent)).toEqual(STARTERS.map((s) => s.say))
     expect(STARTERS.length).toBeGreaterThanOrEqual(4)
-    await act(async () => button('Take the tour again')!.click())
+    await act(async () => button('Take the tour')!.click())
     expect(host.querySelector('[role="dialog"]')!.textContent).toContain('Give me the It tour.')
   })
 
