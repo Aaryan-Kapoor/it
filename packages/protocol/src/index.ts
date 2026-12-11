@@ -269,6 +269,9 @@ export const PICTURE = {
   bytes: 200 * 1024,
   /** How long the page's script may take to draw one before the site stops waiting. */
   drawMs: 15_000,
+  /** How many files of pictures a screen is given in one asking, and of how many pages it asks the state's revision at once. */
+  filesAtOnce: 24,
+  revisionsAtOnce: 48,
 } as const
 
 export const LIMITS = {

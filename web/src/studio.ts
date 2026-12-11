@@ -1,260 +1,334 @@
 // The pictures on the grid's cards. A card shows a still picture of its page, which It keeps,
-// and runs nothing: the page itself is shown only where there is no picture of it as it stands,
-// off to one side where nobody sees it, a couple at a time, for as long as it takes its own
-// script to draw the picture. The site makes the file from what was drawn, shows it at once on
-// the card, and gives it to the backend, which gives it to every display from then on.
+// and runs nothing. The site is told of every picture there is in one small answer, fetches the
+// files a couple of dozen at a time with the cards on the screen first, and draws each on a
+// canvas of its own as soon as it has it. A canvas belongs to its page and not to its card: it
+// is handed to the card whenever the grid is drawn, already drawn on, so that the grid shows
+// every picture in the very frame its cards first appear, and a card scrolled to, however far,
+// is already drawn when it comes into view. Canvases are drawn at the size their cards are on
+// this screen. Where all of them would take more of the browser's memory than this screen gives
+// them, the ones furthest from the screen are drawn small, and drawn sharp again as they near it.
 //
-// Cards on the screen are seen to first, then the ones near it, and when those are done the rest
-// of the grid, in its order, so that a person who scrolls finds pictures there already. A page
-// whose picture cannot be drawn keeps its cover, and is not tried again until it is published
-// again or the site is opened again.
+// A picture is made where none has been made of the page as it stands: as soon as an agent
+// publishes, by a screen that has the site open, off to one side where nobody sees it, a couple
+// at a time; and for a card on the screen that has none yet, from the page itself, shown live on
+// the card as it was before there were pictures, and let go of once it has drawn itself.
 import { CHANNEL_VERSION, contentPort, type PageToSite, PICTURE, parseJson, SANDBOX, type SiteToPage, STORE_KEY } from '@it/protocol'
 import type { ConvexReactClient } from 'convex/react'
+import { useSyncExternalStore } from 'react'
 import { askTwice } from './backend'
 import { api, displayKey, type Id, refusal } from './lib'
 
-/** How far beyond the screen a card is near enough to have its picture asked for and drawn. */
-const NEAR = '700px 0px'
-/** How many pages are shown out of sight at once to have their pictures drawn. */
-const AT_ONCE = 2
-/** How wide and high a page is shown to be drawn: twice the picture, in the card's own proportions. */
-const SHOWN = { width: PICTURE.width * 2, height: PICTURE.height * 2 }
+/** How far beyond the screen a card is near enough to be drawn sharp whatever the room. */
+const NEAR = '1800px 0px'
+/** How many pages are shown out of sight at once to have their pictures drawn: with the grid open, and without. */
+const AT_ONCE = { grid: 3, away: 1 }
+/** How wide and high a page is laid out to be drawn: out of sight, and live on its card. */
+export const SHOWN = { width: PICTURE.width * 2, height: PICTURE.height * 2 }
 /** How long a page shown out of sight may take from being asked for to its picture. */
 const WHOLE_MS = 25_000
 /** How long a picture is kept as it is after it was made, though the page's state has changed since. */
 const AFRESH_MS = 60_000
-/** How long after the grid was last scrolled the rest of it is seen to. */
-const QUIET_MS = 400
+/** How long after the site has begun pictures are made where the grid is not open. */
+const SETTLE_MS = 1500
+/** How long after the grid was last scrolled pictures are made again, which is heavy. */
+const QUIET_MS = 500
+/** The size a canvas far from the screen is drawn at, where there is no room to draw it sharp. */
+const SMALL = { width: 128, height: 80 }
+/** How many pictures are decoded at once, and how many askings for files are on their way at once. */
+const DECODING = 4
+const FETCHING = 2
 
-type Kept = { version: number; at: number; type: string; bytes: ArrayBuffer; current: boolean; stale: boolean } | null
-
-interface Card {
-  el: Element
-  /** Where the card's picture is drawn while the card is on the screen or near it. */
-  canvas: HTMLCanvasElement
-  /** The picture on the canvas now, or on its way there. */
-  drawn: Shown | null
-  artifactId: Id<'artifacts'>
-  version: number
-  near: boolean
-  inView: boolean
-  /** What the backend last said it keeps of the page: nothing yet, none, or a picture. */
-  known: Kept | undefined
-  /** How to stop hearing of the page's picture, while the card is near the screen. */
-  unwatch: (() => void) | null
-  shooting: boolean
-  /** No picture could be drawn of this version, and none is tried again. */
-  failed: boolean
-  /** Asked once, for a card far from the screen, what is kept of its page. */
-  asked: boolean
+type Entry = { artifactId: Id<'artifacts'>; version: number; revision: number; at: number; type: string; file: Id<'pictureFiles'> }
+/** A page as the site lists it. */
+export interface Listed {
+  id: string
+  version: number | null
+  updatedAt: number
+  pinned: boolean
 }
 
-/**
- * A picture as a card shows it: the file, held in this browser as it came, and what it is a
- * picture of. A card draws it on a canvas of its own while it is near the screen. The site's
- * content policy takes pictures from the site alone, and a file made in the browser is not one
- * of them, so a card's picture is never an `<img>`.
- */
-interface Shown {
-  file: Blob
-  version: number
-  at: number
-  /** Made in this browser a moment ago, and not yet heard of from the backend. */
-  mine: boolean
+/** A page's canvas, which is handed to its card. */
+interface Held {
+  canvas: HTMLCanvasElement
+  /** The file on the canvas, and the width it was drawn at; nothing while it is blank. */
+  file: string | null
+  width: number
+  /** A drawing on its way to the canvas, which a later one takes the place of. */
+  drawing: number
+}
+
+interface Card {
+  artifactId: Id<'artifacts'>
+  box: Element
+  /** The card's width on the screen, in the screen's own pixels. */
+  across: number
+  inView: boolean
+  near: boolean
 }
 
 const pagesAt = () => `${location.protocol}//${location.hostname}:${contentPort(Number(location.port) || (location.protocol === 'https:' ? 443 : 80))}`
-const byPlace = (a: Card, b: Card) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)
+const random = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')
 
-export interface Studio {
-  /** Takes a card into account, with the canvas its picture is drawn on. Gives back how the card leaves. */
-  join(el: Element, canvas: HTMLCanvasElement, artifactId: Id<'artifacts'>, version: number): () => void
+/** How much of the browser's memory this screen gives to drawn pictures: more on one that says it has more. */
+function budget(): number {
+  const gb = (navigator as { deviceMemory?: number }).deviceMemory
+  return Math.round((typeof gb === 'number' ? Math.min(256, gb * 32) : 128) * 1024 * 1024)
 }
 
-/** The box a card scrolls in, which is what it is near the edge of: the grid's own, or the window. */
-function scrollerOf(el: Element): Element | null {
-  for (let up = el.parentElement; up && up !== document.documentElement; up = up.parentElement) {
-    if (up.scrollHeight > up.clientHeight && /auto|scroll/.test(getComputedStyle(up).overflowY)) return up
+/** The file kept of what a page drew: as small as the browser makes it, and no larger than the backend takes. */
+async function fileOf(picture: ImageBitmap): Promise<Blob | null> {
+  const canvas = document.createElement('canvas')
+  canvas.width = PICTURE.width
+  canvas.height = PICTURE.height
+  const to = canvas.getContext('2d')
+  if (!to) return null
+  to.fillStyle = '#fff'
+  to.fillRect(0, 0, canvas.width, canvas.height)
+  to.drawImage(picture, 0, 0, canvas.width, canvas.height)
+  const as = (type: string, quality: number) => new Promise<Blob | null>((done) => canvas.toBlob(done, type, quality))
+  for (const [type, quality] of [
+    ['image/webp', 0.82],
+    ['image/jpeg', 0.8],
+    ['image/jpeg', 0.55],
+  ] as const) {
+    const blob = await as(type, quality)
+    // A browser that cannot make the type asked for makes a PNG, which is passed over for the next
+    if (blob && blob.type === type && blob.size <= PICTURE.bytes) return blob
   }
   return null
 }
 
+export interface Studio {
+  /** The pages there are, as the site lists them, or nothing yet: what is known of their pictures is asked for from the first call. */
+  listed(pages: readonly Listed[] | undefined): void
+  /** Hands a card its page's canvas, drawn on already where the picture is had. Gives back how the card lets go of it. */
+  attach(box: HTMLElement, artifactId: Id<'artifacts'>): () => void
+  /** Whether a card shows its page live for now, to have its picture drawn from it: it is on the screen, and there is no picture of the page at all. */
+  wantsLive(artifactId: Id<'artifacts'>): boolean
+  /** The card has begun to show its page live, and goes on until the page's picture is drawn on its canvas. */
+  holdLive(artifactId: Id<'artifacts'>): void
+  /** Keeps the picture that a page shown live on its card drew of itself. */
+  drawnLive(artifactId: Id<'artifacts'>, mountId: string, version: number, revision: number, picture: ImageBitmap): void
+  /** The page shown live on its card could not draw itself: it is not shown live for that again. */
+  liveFailed(artifactId: Id<'artifacts'>): void
+  watch(fn: () => void): () => void
+}
+
 function make(convex: ConvexReactClient): Studio {
-  const cards = new Map<Element, Card>()
-  const pictures = new Map<string, Shown>()
-  /**
-   * Draws a card's picture on its canvas while the card is on the screen or near it, and lets go
-   * of it when it is not: drawn, each takes a megabyte of the browser's memory, and a grid has
-   * hundreds. The site's own code does it, so that scrolling draws nothing of the site again.
-   */
-  const paint = (card: Card) => {
-    const shot = card.near ? (pictures.get(card.artifactId) ?? null) : null
-    if (card.drawn === shot) return
-    card.drawn = shot
-    const to = card.canvas
-    if (!shot || typeof createImageBitmap === 'undefined') {
-      // A canvas of no size holds nothing
-      to.width = 0
-      to.height = 0
-      delete to.dataset.shown
-      return
-    }
-    createImageBitmap(shot.file).then(
-      (picture) => {
-        if (card.drawn !== shot) return picture.close()
-        to.width = picture.width
-        to.height = picture.height
-        const renderer = to.getContext('bitmaprenderer')
-        if (renderer) renderer.transferFromImageBitmap(picture)
-        else {
-          to.getContext('2d')?.drawImage(picture, 0, 0)
-          picture.close()
-        }
-        to.dataset.shown = 'true'
-      },
-      // A file that is no picture after all: the cover stays
-      () => {},
-    )
-  }
-  let pausedUntil = 0
+  /** Every picture there is, by page; `null` until the backend has said, and on a display given none. */
+  let index: Map<string, Entry> | null = null
+  const files = new Map<string, Blob>()
+  const held = new Map<string, Held>()
+  const cards = new Map<string, Card>()
+  const byBox = new Map<Element, Card>()
+  let pages: Listed[] = []
+  /** Pages no picture could be made of, at the version that failed. */
+  const failed = new Map<string, number>()
+  /** Pages being drawn out of sight now, and pages shown live on their card until their picture is drawn. */
+  const shooting = new Set<string>()
+  const live = new Set<string>()
+  /** The state's revision of the pages on the screen, as the backend last said. */
+  const revisions = new Map<string, number>()
+  const asking = new Set<string>()
+  let fetching = 0
+  let decoding = 0
   let scrolledAt = 0
+  let pausedUntil = 0
+  let started = false
+  let startedAt = 0
+  /** Whether the browser has said which cards are on the screen. */
+  let looked = false
   let later: ReturnType<typeof setTimeout> | undefined
   let room: HTMLElement | null = null
+  const watchers = new Set<() => void>()
+  const told = () => {
+    for (const fn of watchers) fn()
+  }
+  const allowed = budget()
+  const listedOf = (id: string) => pages.find((p) => p.id === id)
 
-  /** Where pages are shown to be drawn: in the window's corner, a pixel of it, under everything and seen by nobody. A frame that is off the screen altogether is not drawn by the browser, and its page would have nothing to draw of itself. */
-  const darkroom = (): HTMLElement => {
-    if (room?.isConnected) return room
-    room = document.createElement('div')
-    room.className = 'darkroom'
-    room.setAttribute('aria-hidden', 'true')
-    document.body.append(room)
-    return room
+  // ---------- the canvases ----------
+
+  const heldFor = (artifactId: string): Held => {
+    let h = held.get(artifactId)
+    if (!h) {
+      const canvas = document.createElement('canvas')
+      canvas.className = 'card-picture'
+      canvas.width = 0
+      canvas.height = 0
+      h = { canvas, file: null, width: 0, drawing: 0 }
+      held.set(artifactId, h)
+    }
+    return h
+  }
+  const blank = (h: Held) => {
+    h.drawing++
+    h.file = null
+    h.width = 0
+    h.canvas.width = 0
+    h.canvas.height = 0
+    delete h.canvas.dataset.shown
   }
 
-  const show = (artifactId: Id<'artifacts'>, version: number, at: number, mine: boolean, blob: Blob) => {
-    const before = pictures.get(artifactId)
-    if (before && before.version === version && before.at === at) return
-    // The picture this browser made itself comes back from the backend a moment later: it is the one shown already
-    if (before?.mine && !mine && before.version === version && Math.abs(at - before.at) < 15_000) {
-      before.mine = false
-      before.at = at
-      return
-    }
-    pictures.set(artifactId, { file: blob, version, at, mine })
-    for (const card of cards.values()) if (card.artifactId === artifactId) paint(card)
+  /** The width a card's picture is drawn at sharp: the card's own on this screen, and never more than the picture has. */
+  const sharpWidth = (card: Card | undefined) => {
+    const guess = [...cards.values()].find((c) => c.across > 0)?.across ?? 320 * devicePixelRatio
+    return Math.max(SMALL.width + 1, Math.min(PICTURE.width, Math.round(card?.across || guess)))
+  }
+  const heightOf = (width: number) => Math.round((width * PICTURE.height) / PICTURE.width)
+
+  /** Draws a page's picture on its canvas at the width given, where it is not drawn so already. False where nothing more can be begun now. */
+  const draw = (artifactId: string, width: number): boolean => {
+    const entry = index?.get(artifactId)
+    const blob = entry ? files.get(entry.file) : undefined
+    if (!entry || !blob) return true
+    const h = heldFor(artifactId)
+    // Drawn already at much the size wanted: a card a few pixels wider or narrower than was guessed is not drawn again
+    if (h.file === entry.file && (h.width === width || (width > SMALL.width && h.width > SMALL.width && Math.abs(h.width - width) <= width * 0.12))) return true
+    if (decoding >= DECODING) return false
+    const n = ++h.drawing
+    decoding++
+    createImageBitmap(blob, { resizeWidth: width, resizeHeight: heightOf(width), resizeQuality: width > SMALL.width ? 'high' : 'medium' })
+      .then(
+        (picture) => {
+          if (h.drawing !== n) return picture.close()
+          h.canvas.width = picture.width
+          h.canvas.height = picture.height
+          const renderer = h.canvas.getContext('bitmaprenderer')
+          if (renderer) renderer.transferFromImageBitmap(picture)
+          else {
+            h.canvas.getContext('2d')?.drawImage(picture, 0, 0)
+            picture.close()
+          }
+          h.file = entry.file
+          h.width = width
+          h.canvas.dataset.shown = width > SMALL.width ? 'true' : 'small'
+          // A card shown live lets its page go once its picture is drawn sharp
+          if (width > SMALL.width && live.delete(artifactId)) told()
+        },
+        // A file that is no picture after all: the card keeps its cover
+        () => {},
+      )
+      .finally(() => {
+        decoding--
+        schedule()
+      })
+    return true
   }
 
-  const learn = (card: Card, kept: Kept) => {
-    card.known = kept
-    if (kept) show(card.artifactId, kept.version, kept.at, false, new Blob([kept.bytes], { type: kept.type }))
-    arrange()
-  }
-
-  /** Whether a card's page is to be shown out of sight, to have its picture drawn. */
-  const wants = (card: Card, now: number): boolean => {
-    if (card.shooting || card.failed || card.known === undefined) return false
-    if (card.known === null || !card.known.current) return true
-    return card.known.stale && now - card.known.at > AFRESH_MS && (card.near || card.inView)
-  }
-
-  const watchNear = (card: Card) => {
-    if (card.unwatch) return
-    const watch = convex.watchQuery(api.pictures.of, { artifactId: card.artifactId, displayKey: displayKey() })
-    const read = () => {
-      try {
-        const kept = watch.localQueryResult()
-        if (kept !== undefined) learn(card, kept as Kept)
-      } catch {
-        // No picture can be had for this card, as on a display that is locked: it keeps its cover
-        card.failed = true
-      }
-    }
-    card.unwatch = watch.onUpdate(read)
-    read()
-  }
-
-  const seen = (which: 'inView' | 'near') => (entries: IntersectionObserverEntry[]) => {
-    for (const e of entries) {
-      const card = cards.get(e.target)
-      if (!card) continue
-      card[which] = e.isIntersecting
-      if (which !== 'near') continue
-      paint(card)
-      if (card.near) watchNear(card)
-      else {
-        card.unwatch?.()
-        card.unwatch = null
-      }
-    }
-    arrange()
-  }
-  // What is near the screen is told by the box the cards scroll in: counted from the window, a
-  // card beyond that box's edge is cut off by it and is near nothing
-  const watched = typeof IntersectionObserver !== 'undefined'
-  let root: Element | null | undefined
-  let onScreen: IntersectionObserver | null = null
-  let nearby: IntersectionObserver | null = null
-  const observe = (el: Element) => {
-    if (!watched) return
-    if (root === undefined || (root !== null && !root.contains(el))) {
-      onScreen?.disconnect()
-      nearby?.disconnect()
-      root = scrollerOf(el)
-      onScreen = new IntersectionObserver(seen('inView'), { root })
-      nearby = new IntersectionObserver(seen('near'), { root, rootMargin: NEAR })
-      for (const other of cards.keys()) {
-        if (other === el) continue
-        onScreen.observe(other)
-        nearby.observe(other)
-      }
-    }
-    onScreen?.observe(el)
-    nearby?.observe(el)
-  }
-  window.addEventListener(
-    'scroll',
-    () => {
-      scrolledAt = Date.now()
-    },
-    { capture: true, passive: true },
-  )
-
-  function arrange(): void {
-    const now = Date.now()
-    clearTimeout(later)
-    if (now < pausedUntil) {
-      later = setTimeout(arrange, pausedUntil - now)
-      return
-    }
-    const all = [...cards.values()]
-    let busy = all.filter((c) => c.shooting).length
-    const wanted = all.filter((c) => wants(c, now)).sort((a, b) => Number(b.inView) - Number(a.inView) || Number(b.near) - Number(a.near) || byPlace(a, b))
-    for (const card of wanted) {
-      if (busy >= AT_ONCE) return
-      // The cards far from the screen wait for the person to stop scrolling
-      if (!card.near && !card.inView && now - scrolledAt < QUIET_MS) break
-      busy++
-      void shoot(card)
-    }
-    if (busy >= AT_ONCE) return
-    // With nothing to draw for the cards on and near the screen, the rest are asked about, one at a time
-    const quiet = scrolledAt + QUIET_MS - now
-    if (quiet > 0) {
-      later = setTimeout(arrange, quiet)
-      return
-    }
-    const next = all.filter((c) => !c.asked && !c.near && c.known === undefined && !c.failed).sort(byPlace)[0]
-    if (!next) return
-    next.asked = true
-    convex.query(api.pictures.of, { artifactId: next.artifactId, displayKey: displayKey() }).then(
-      (kept) => {
-        if (cards.get(next.el) === next) learn(next, kept as Kept)
-      },
-      () => {
-        next.failed = true
-        arrange()
-      },
+  /** The pages nearest the screen first: cards on it, then near it, then the rest of the grid in its order, then every other page. */
+  function nearestFirst(): string[] {
+    const place = new Map(pages.map((p, i) => [p.id, i]))
+    const at = (id: string) => place.get(id) ?? 1e9
+    const mounted = [...cards.values()].sort(
+      (a, b) => Number(b.inView) - Number(a.inView) || Number(b.near) - Number(a.near) || at(a.artifactId) - at(b.artifactId),
     )
+    const seen = new Set<string>(mounted.map((c) => c.artifactId))
+    return [...seen, ...pages.map((p) => p.id).filter((id) => !seen.has(id))]
+  }
+
+  /** Draws every picture there is: sharp nearest the screen first while there is room, every card on the screen and near it sharp whatever the room, and the rest small. */
+  function paint(): void {
+    if (!index) return
+    let left = allowed
+    for (const id of nearestFirst()) {
+      if (!index.has(id)) continue
+      const card = cards.get(id)
+      const width = sharpWidth(card)
+      const cost = 4 * width * heightOf(width)
+      const sharp = !!card && (card.inView || card.near || left >= cost)
+      if (sharp) left -= cost
+      if (!draw(id, sharp ? width : SMALL.width)) return
+    }
+  }
+
+  // ---------- the files ----------
+
+  function fetchFiles(): void {
+    if (!index || fetching >= FETCHING) return
+    const wanted: Id<'pictureFiles'>[] = []
+    for (const id of nearestFirst()) {
+      const file = index.get(id)?.file
+      if (!file || files.has(file) || asking.has(file)) continue
+      wanted.push(file)
+      if (wanted.length >= PICTURE.filesAtOnce) break
+    }
+    if (!wanted.length) return
+    for (const f of wanted) asking.add(f)
+    fetching++
+    const types = new Map([...index.values()].map((e) => [e.file as string, e.type]))
+    convex
+      .query(api.pictures.files, { displayKey: displayKey(), files: wanted })
+      .then(
+        (got) => {
+          for (const { file, bytes } of got) files.set(file, new Blob([bytes], { type: types.get(file) ?? 'image/webp' }))
+        },
+        // Asked for again the next time anything changes
+        () => {},
+      )
+      .finally(() => {
+        for (const f of wanted) asking.delete(f)
+        fetching--
+        schedule()
+      })
+    fetchFiles()
+  }
+
+  // ---------- what is to be made ----------
+
+  /** Whether the picture kept of a page is of it as it stands: of its newest version, and of the state it has now, give or take a minute. */
+  const current = (p: Listed): boolean => {
+    const e = index?.get(p.id)
+    if (!e || e.version !== p.version) return false
+    const r = revisions.get(p.id)
+    return r === undefined || r <= e.revision || Date.now() - e.at < AFRESH_MS
+  }
+  const wantsLive = (artifactId: string): boolean => {
+    if (live.has(artifactId)) return true
+    const card = cards.get(artifactId)
+    const p = listedOf(artifactId)
+    if (!index || !card?.inView || !p || p.version === null || failed.get(artifactId) === p.version || shooting.has(artifactId)) return false
+    // A page that has a picture, of a version before, shows that until a new one is drawn out of sight: running it live is what the picture spares the screen
+    return !index.has(artifactId)
+  }
+
+  function shootSome(): void {
+    const now = Date.now()
+    if (!index || document.visibilityState !== 'visible' || now < pausedUntil) return
+    const onGrid = cards.size > 0
+    // Nothing is drawn out of sight until it is known which cards are on the screen, which show their page live instead, or a moment after the site has begun where there is no grid
+    if (onGrid ? !looked : now - startedAt < SETTLE_MS) {
+      clearTimeout(later)
+      later = setTimeout(schedule, onGrid ? 100 : startedAt + SETTLE_MS - now)
+      return
+    }
+    if (onGrid && now - scrolledAt < QUIET_MS) {
+      clearTimeout(later)
+      later = setTimeout(schedule, scrolledAt + QUIET_MS - now)
+      return
+    }
+    const most = onGrid ? AT_ONCE.grid : AT_ONCE.away
+    for (const id of nearestFirst()) {
+      if (shooting.size >= most) return
+      const p = listedOf(id)
+      if (!p || p.version === null || current(p) || shooting.has(id) || live.has(id) || failed.get(id) === p.version || wantsLive(id)) continue
+      void shoot(p)
+    }
+  }
+
+  // ---------- keeping a picture ----------
+
+  async function keepShot(artifactId: string, mountId: string, version: number, revision: number, picture: ImageBitmap): Promise<void> {
+    const blob = await fileOf(picture)
+    picture.close()
+    if (!blob) throw new Error('large')
+    const bytes = await blob.arrayBuffer()
+    const kept = await convex.mutation(api.pictures.keep, { mountId, revision, bytes })
+    if (!kept.kept) return
+    // Drawn at once, and kept for every other display, which the index says a moment later
+    files.set(kept.file, blob)
+    index?.set(artifactId, { artifactId: artifactId as Id<'artifacts'>, version, revision, at: Date.now(), type: blob.type, file: kept.file })
+    schedule()
   }
 
   /** The page's whole state, as a document that has just been given its channel is sent it. */
@@ -266,63 +340,43 @@ function make(convex: ConvexReactClient): Studio {
     return { type: 'it:state', state: kept.length > 0 ? { ...agent, [STORE_KEY]: Object.fromEntries(kept) } : agent, revision: answer.revision }
   }
 
-  /** The file kept of what a page drew: as small as the browser makes it, and no larger than the backend takes. */
-  const fileOf = async (picture: ImageBitmap): Promise<Blob | null> => {
-    const canvas = document.createElement('canvas')
-    canvas.width = PICTURE.width
-    canvas.height = PICTURE.height
-    const to = canvas.getContext('2d')
-    if (!to) return null
-    to.fillStyle = '#fff'
-    to.fillRect(0, 0, canvas.width, canvas.height)
-    to.drawImage(picture, 0, 0, canvas.width, canvas.height)
-    const as = (type: string, quality: number) => new Promise<Blob | null>((done) => canvas.toBlob(done, type, quality))
-    for (const [type, quality] of [
-      ['image/webp', 0.82],
-      ['image/jpeg', 0.8],
-      ['image/jpeg', 0.55],
-    ] as const) {
-      const blob = await as(type, quality)
-      // A browser that cannot make the type asked for makes a PNG, which is passed over for the next
-      if (blob && blob.type === type && blob.size <= PICTURE.bytes) return blob
-    }
-    return null
+  /** Where pages are shown to be drawn: in the window's corner, a pixel of it, under everything and seen by nobody. A frame that is off the screen altogether is not drawn by the browser, and its page would have nothing to draw of itself. */
+  const darkroom = (): HTMLElement => {
+    if (room?.isConnected) return room
+    room = document.createElement('div')
+    room.className = 'darkroom'
+    room.setAttribute('aria-hidden', 'true')
+    document.body.append(room)
+    return room
   }
 
-  async function shoot(card: Card): Promise<void> {
-    card.shooting = true
-    const { artifactId } = card
+  async function shoot(p: Listed): Promise<void> {
+    const artifactId = p.id as Id<'artifacts'>
+    shooting.add(p.id)
     let frame: HTMLIFrameElement | null = null
     let channel: MessageChannel | null = null
     let onMessage: ((e: MessageEvent) => void) | null = null
     let over: ReturnType<typeof setTimeout> | undefined
-    const wanted = () => cards.get(card.el) === card
     try {
-      const made = await askTwice(
-        convex,
-        async (calls) => {
-          const m = await calls.mutation(api.mounts.create, { artifactId, displayKey: displayKey(), picture: true })
-          const { ticket } = await calls.action(api.mounts.ticket, { mountId: m.mountId })
-          return { address: `${pagesAt()}/open/${ticket}`, mountId: m.mountId, version: m.version }
-        },
-        wanted,
-      )
-      if (!wanted()) return
+      const made = await askTwice(convex, async (calls) => {
+        const m = await calls.mutation(api.mounts.create, { artifactId, displayKey: displayKey(), picture: true })
+        const { ticket } = await calls.action(api.mounts.ticket, { mountId: m.mountId })
+        return { address: `${pagesAt()}/open/${ticket}`, mountId: m.mountId, version: m.version }
+      })
       const state = await stateOf(artifactId)
       const picture = await new Promise<ImageBitmap>((resolve, reject) => {
         over = setTimeout(() => reject(new Error('slow')), WHOLE_MS)
-        // Not `randomUUID`, which a browser offers only to a site it counts as secure
-        const requestId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')
+        const requestId = random()
         let answered = ''
-        frame = document.createElement('iframe')
-        frame.className = 'darkroom-frame'
-        frame.setAttribute('sandbox', SANDBOX)
-        frame.setAttribute('allow', "focus-without-user-activation 'none'")
-        frame.referrerPolicy = 'no-referrer'
-        frame.tabIndex = -1
-        frame.width = String(SHOWN.width)
-        frame.height = String(SHOWN.height)
-        const mine = frame
+        const mine = document.createElement('iframe')
+        frame = mine
+        mine.className = 'darkroom-frame'
+        mine.setAttribute('sandbox', SANDBOX)
+        mine.setAttribute('allow', "focus-without-user-activation 'none'")
+        mine.referrerPolicy = 'no-referrer'
+        mine.tabIndex = -1
+        mine.width = String(SHOWN.width)
+        mine.height = String(SHOWN.height)
         onMessage = (e: MessageEvent) => {
           if (e.source !== mine.contentWindow) return
           const said = e.data as { type?: unknown; doc?: unknown; shoots?: unknown } | null
@@ -356,63 +410,198 @@ function make(convex: ConvexReactClient): Studio {
           port.postMessage({ type: 'it:shoot', requestId, width: PICTURE.width, height: PICTURE.height } satisfies SiteToPage)
         }
         window.addEventListener('message', onMessage)
-        frame.src = made.address
-        darkroom().append(frame)
+        mine.src = made.address
+        darkroom().append(mine)
       })
-      const blob = await fileOf(picture)
-      picture.close()
-      if (!blob) throw new Error('large')
-      // Shown on the card at once, and kept for every other display
-      if (wanted()) show(artifactId, made.version, Date.now(), true, blob)
-      const bytes = await blob.arrayBuffer()
-      card.known = { version: made.version, at: Date.now(), type: blob.type, bytes, current: true, stale: false }
-      await convex.mutation(api.pictures.keep, { mountId: made.mountId, revision: state.revision, bytes })
+      await keepShot(p.id, made.mountId, made.version, state.revision, picture)
     } catch (err) {
       const said = refusal(err) as { code: string; retryAfterMs?: unknown }
       if (said.code === 'rate_limited') pausedUntil = Math.max(pausedUntil, Date.now() + (typeof said.retryAfterMs === 'number' ? said.retryAfterMs : 1000))
-      else card.failed = true
+      else if (p.version !== null) failed.set(p.id, p.version)
     } finally {
       clearTimeout(over)
       if (onMessage) window.removeEventListener('message', onMessage)
       ;(channel as MessageChannel | null)?.port1.close()
       ;(frame as HTMLIFrameElement | null)?.remove()
-      card.shooting = false
-      arrange()
+      shooting.delete(p.id)
+      schedule()
     }
   }
 
+  // ---------- the cards on the screen ----------
+
+  const seen = (which: 'inView' | 'near') => (entries: IntersectionObserverEntry[]) => {
+    for (const e of entries) {
+      const card = byBox.get(e.target)
+      if (card) card[which] = e.isIntersecting
+    }
+    if (which === 'inView') {
+      looked = true
+      askRevisions()
+      told()
+    }
+    schedule()
+  }
+  const watched = typeof IntersectionObserver !== 'undefined'
+  const onScreen = watched ? new IntersectionObserver(seen('inView')) : null
+  const nearby = watched ? new IntersectionObserver(seen('near'), { rootMargin: NEAR }) : null
+  const sizes =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver((entries) => {
+          for (const e of entries) {
+            const card = byBox.get(e.target)
+            const across = e.devicePixelContentBoxSize?.[0]?.inlineSize ?? e.contentRect.width * devicePixelRatio
+            if (card && across > 0) card.across = across
+          }
+          schedule()
+        })
+      : null
+  window.addEventListener(
+    'scroll',
+    () => {
+      scrolledAt = Date.now()
+    },
+    { capture: true, passive: true },
+  )
+  document.addEventListener('visibilitychange', () => schedule())
+
+  // The state's revision of the pages on the screen, so that a picture of a page whose state has
+  // moved on is made again. Asked of the cards on the screen alone, once the grid has been still
+  let revisionWatch: (() => void) | null = null
+  let revisionKey = ''
+  let revisionLater: ReturnType<typeof setTimeout> | undefined
+  function askRevisions(): void {
+    clearTimeout(revisionLater)
+    revisionLater = setTimeout(() => {
+      const ids = [...cards.values()]
+        .filter((c) => c.inView)
+        .map((c) => c.artifactId)
+        .slice(0, PICTURE.revisionsAtOnce)
+      const key = ids.join()
+      if (key === revisionKey) return
+      revisionKey = key
+      revisionWatch?.()
+      revisionWatch = null
+      if (!ids.length) return
+      const w = convex.watchQuery(api.pictures.revisions, { displayKey: displayKey(), artifactIds: ids })
+      revisionWatch = w.onUpdate(() => {
+        try {
+          for (const r of w.localQueryResult() ?? []) revisions.set(r.artifactId, r.revision)
+          schedule()
+        } catch {
+          // Nothing is known of them, and their pictures stay as they are
+        }
+      })
+    }, QUIET_MS)
+  }
+
+  // ---------- the index ----------
+
+  function start(): void {
+    if (started) return
+    started = true
+    startedAt = Date.now()
+    const w = convex.watchQuery(api.pictures.index, { displayKey: displayKey() })
+    const read = () => {
+      let got: Entry[] | null | undefined
+      try {
+        got = w.localQueryResult() as Entry[] | null | undefined
+      } catch {
+        // Nothing is had for now, and the cards keep what they show
+        return
+      }
+      if (got === undefined) return
+      if (got === null) {
+        // A display that is given no pictures, as one that is locked, makes none and shows none
+        index = null
+        for (const h of held.values()) blank(h)
+        told()
+        return
+      }
+      const now = new Map<string, Entry>(got.map((e) => [e.artifactId, e]))
+      // A picture made in this browser a moment ago is there before the index says so
+      for (const [id, e] of index ?? []) if (!now.has(id) && Date.now() - e.at < 10_000) now.set(id, e)
+      for (const [id, h] of held) if (!now.has(id)) blank(h)
+      index = now
+      // The files no picture names any more
+      const named = new Set([...now.values()].map((e) => e.file as string))
+      for (const f of files.keys()) if (!named.has(f)) files.delete(f)
+      schedule()
+      told()
+    }
+    w.onUpdate(read)
+    read()
+  }
+
+  let scheduled = false
+  function schedule(): void {
+    if (scheduled) return
+    scheduled = true
+    queueMicrotask(() => {
+      scheduled = false
+      fetchFiles()
+      paint()
+      shootSome()
+    })
+  }
+
   return {
-    join(el, canvas, artifactId, version) {
-      const card: Card = {
-        el,
-        canvas,
-        drawn: null,
-        artifactId,
-        version,
-        near: !watched,
-        inView: !watched,
-        known: undefined,
-        unwatch: null,
-        shooting: false,
-        failed: false,
-        asked: false,
+    listed(list) {
+      start()
+      if (!list) return
+      pages = [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
+      schedule()
+    },
+    attach(box, artifactId) {
+      start()
+      const h = heldFor(artifactId)
+      const before = cards.get(artifactId)
+      if (before) {
+        byBox.delete(before.box)
+        onScreen?.unobserve(before.box)
+        nearby?.unobserve(before.box)
+        sizes?.unobserve(before.box)
       }
-      cards.set(el, card)
-      observe(el)
-      if (!watched) {
-        paint(card)
-        watchNear(card)
-      }
-      arrange()
+      const card: Card = { artifactId, box, across: 0, inView: !watched, near: !watched }
+      cards.set(artifactId, card)
+      byBox.set(box, card)
+      box.prepend(h.canvas)
+      onScreen?.observe(box)
+      nearby?.observe(box)
+      sizes?.observe(box)
+      schedule()
       return () => {
-        if (cards.get(el) !== card) return
-        cards.delete(el)
-        card.unwatch?.()
-        card.near = false
-        paint(card)
-        onScreen?.unobserve(el)
-        nearby?.unobserve(el)
+        if (cards.get(artifactId) !== card) return
+        cards.delete(artifactId)
+        byBox.delete(box)
+        onScreen?.unobserve(box)
+        nearby?.unobserve(box)
+        sizes?.unobserve(box)
+        h.canvas.remove()
+        schedule()
       }
+    },
+    wantsLive,
+    holdLive(artifactId) {
+      live.add(artifactId)
+    },
+    drawnLive(artifactId, mountId, version, revision, picture) {
+      keepShot(artifactId, mountId, version, revision, picture).catch(() => {
+        failed.set(artifactId, version)
+        live.delete(artifactId)
+        told()
+      })
+    },
+    liveFailed(artifactId) {
+      const p = listedOf(artifactId)
+      if (p?.version != null) failed.set(artifactId, p.version)
+      live.delete(artifactId)
+      told()
+      schedule()
+    },
+    watch(fn) {
+      watchers.add(fn)
+      return () => void watchers.delete(fn)
     },
   }
 }
@@ -426,4 +615,9 @@ export function studio(convex: ConvexReactClient): Studio {
     studios.set(convex, made)
   }
   return made
+}
+
+/** Whether a card shows its page live for now, as the grid's pictures say. */
+export function useWantsLive(s: Studio, artifactId: Id<'artifacts'>): boolean {
+  return useSyncExternalStore(s.watch, () => s.wantsLive(artifactId))
 }

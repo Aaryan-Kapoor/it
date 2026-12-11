@@ -609,8 +609,9 @@ export default defineSchema({
 
   // A still picture of each page, as its card on the grid shows it: one for a page, made by a
   // paired browser from what a showing of the page drew of itself, and written over by the next.
-  // `version` is the version it is of, `revision` the state it was drawn with, and `bytes` the
-  // file, of the type `type` names.
+  // `version` is the version it is of, `revision` the state it was drawn with, and `file` the
+  // picture itself, of the type `type` names, which is kept apart so that a screen can be told of
+  // every picture there is without being sent any of them.
   pictures: defineTable({
     userId: v.id('users'),
     artifactId: v.id('artifacts'),
@@ -618,11 +619,13 @@ export default defineSchema({
     revision: v.number(),
     at: v.number(),
     type: v.union(v.literal('image/webp'), v.literal('image/jpeg'), v.literal('image/png')),
-    bytes: v.bytes(),
+    size: v.number(),
+    file: v.id('pictureFiles'),
   })
     .index('by_artifact', ['artifactId'])
-    // Whose they are, for erasing everything
+    // Whose they are, for a screen's grid and for erasing everything
     .index('by_user', ['userId']),
+  pictureFiles: defineTable({ userId: v.id('users'), bytes: v.bytes() }).index('by_user', ['userId']),
 
   notifications: defineTable({
     userId: v.id('users'),

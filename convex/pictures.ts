@@ -2,11 +2,15 @@
 // the page, and a grid of them ran every page on the screen at once. A picture is drawn once, by
 // the page's own script in a showing of it (`it:shoot`), made into a file by the site, kept here,
 // and shown by every display from then on: a card with a picture runs nothing.
+//
+// A screen is told of every picture there is in one small answer (`index`), asks for the files
+// it has not got in a few answers (`files`), and asks of the cards it has on the screen whether
+// their page's state has moved on since their picture was drawn (`revisions`).
 import { PICTURE } from '@it/protocol'
 import { v } from 'convex/values'
 import type { Doc, Id } from './_generated/dataModel'
 import { mutation, type QueryCtx, query } from './_generated/server'
-import { displayByKey, ownArtifact, requireBrowser, speaksFor } from './lib/authz'
+import { type Browser, displayByKey, requireBrowser, speaksFor } from './lib/authz'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
@@ -14,6 +18,8 @@ import { revisionNow } from './state'
 
 /** How long after a showing was made a picture drawn in it is still taken. */
 const SHOWING_MS = 30 * 60_000
+const FILES_AT_ONCE = PICTURE.filesAtOnce
+const REVISIONS_AT_ONCE = PICTURE.revisionsAtOnce
 
 /** What kind of picture the bytes begin as, of the three a browser makes. */
 function typeOf(bytes: Uint8Array): Doc<'pictures'>['type'] | null {
@@ -29,6 +35,12 @@ const pictureOf = (ctx: QueryCtx, artifactId: Id<'artifacts'>) =>
     .query('pictures')
     .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
     .first()
+
+/** The display that asks, where it may be shown pictures: a display locked to a page shows no grid, and is given none. */
+async function shownOn(ctx: QueryCtx, c: Browser, displayKey: string): Promise<Doc<'displays'> | null> {
+  const display = await displayByKey(ctx, c, displayKey)
+  return display.lockedTo ? null : display
+}
 
 /**
  * Keeps the picture a showing drew of its page. It is taken only from the browser the showing
@@ -52,31 +64,73 @@ export const keep = mutation({
     const type = typeOf(new Uint8Array(bytes))
     if (bytes.byteLength > PICTURE.bytes || !type) fail('invalid', 'That is no picture It keeps.')
     const artifact = await ctx.db.get(m.artifactId)
-    if (!artifact || artifact.userId !== user._id || artifact.currentVersion !== m.version) return { kept: false }
+    if (!artifact || artifact.userId !== user._id || artifact.currentVersion !== m.version) return { kept: false as const }
     const before = await pictureOf(ctx, m.artifactId)
-    const now = { userId: user._id, artifactId: m.artifactId, version: m.version, revision: Math.max(0, Math.floor(revision)), at: Date.now(), type, bytes }
-    if (before) await ctx.db.replace(before._id, now)
-    else await ctx.db.insert('pictures', now)
+    const file = await ctx.db.insert('pictureFiles', { userId: user._id, bytes })
+    const now = {
+      userId: user._id,
+      artifactId: m.artifactId,
+      version: m.version,
+      revision: Math.max(0, Math.floor(revision)),
+      at: Date.now(),
+      type,
+      size: bytes.byteLength,
+      file,
+    }
+    if (before) {
+      await ctx.db.delete(before.file)
+      await ctx.db.replace(before._id, now)
+    } else await ctx.db.insert('pictures', now)
     log('picture.kept', { userId: user._id, displayId: display._id, artifactId: m.artifactId, bytes: bytes.byteLength })
-    return { kept: true }
+    return { kept: true as const, file }
   },
 })
 
 /**
- * The picture kept of a page, for the display that asks, and whether it is of the page as it
- * stands: of its newest version, with the state it has now. None where none was kept. A display
- * locked to a page shows no grid, and is given no picture of any page.
+ * Every picture kept of the person's pages: which version and state of its page each is of, and
+ * which file holds it. Null for a display that is locked, which is to show and make none.
  */
-export const of = query({
-  args: { artifactId: v.id('artifacts'), displayKey: v.string() },
-  handler: async (ctx, { artifactId, displayKey }) => {
+export const index = query({
+  args: { displayKey: v.string() },
+  handler: async (ctx, { displayKey }) => {
     const c = await requireBrowser(ctx)
-    const display = await displayByKey(ctx, c, displayKey)
-    if (display.lockedTo) return null
-    const artifact = await ownArtifact(ctx, c.user._id, artifactId)
-    const p = await pictureOf(ctx, artifactId)
-    if (!p) return null
-    const current = p.version === artifact.currentVersion
-    return { version: p.version, at: p.at, type: p.type, bytes: p.bytes, current, stale: !current || (await revisionNow(ctx, artifactId)) > p.revision }
+    if (!(await shownOn(ctx, c, displayKey))) return null
+    const all = await ctx.db
+      .query('pictures')
+      .withIndex('by_user', (q) => q.eq('userId', c.user._id))
+      .collect()
+    return all.map((p) => ({ artifactId: p.artifactId, version: p.version, revision: p.revision, at: p.at, type: p.type, file: p.file }))
+  },
+})
+
+/** The files of the person's pictures that are asked for, a few at a time. A file that is not theirs, or no longer kept, is left out. */
+export const files = query({
+  args: { displayKey: v.string(), files: v.array(v.id('pictureFiles')) },
+  handler: async (ctx, { displayKey, files }) => {
+    const c = await requireBrowser(ctx)
+    if (files.length > FILES_AT_ONCE) fail('invalid', `At most ${FILES_AT_ONCE} pictures are given at once.`)
+    if (!(await shownOn(ctx, c, displayKey))) return []
+    const out: { file: Id<'pictureFiles'>; bytes: ArrayBuffer }[] = []
+    for (const id of files) {
+      const f = await ctx.db.get(id)
+      if (f && f.userId === c.user._id) out.push({ file: id, bytes: f.bytes })
+    }
+    return out
+  },
+})
+
+/** Which revision the state of each page asked about is at now, for the cards on a screen. A page that is not the person's is left out. */
+export const revisions = query({
+  args: { displayKey: v.string(), artifactIds: v.array(v.id('artifacts')) },
+  handler: async (ctx, { displayKey, artifactIds }) => {
+    const c = await requireBrowser(ctx)
+    if (artifactIds.length > REVISIONS_AT_ONCE) fail('invalid', `At most ${REVISIONS_AT_ONCE} pages are asked about at once.`)
+    if (!(await shownOn(ctx, c, displayKey))) return []
+    const out: { artifactId: Id<'artifacts'>; revision: number }[] = []
+    for (const artifactId of artifactIds) {
+      const a = await ctx.db.get(artifactId)
+      if (a && a.userId === c.user._id) out.push({ artifactId, revision: await revisionNow(ctx, artifactId) })
+    }
+    return out
   },
 })

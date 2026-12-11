@@ -194,7 +194,7 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
               >
                 {/* A still picture of the page, where the backend keeps them; and otherwise the page itself, shown small */}
                 {shots && p.version !== null ? (
-                  <Picture key={`${p.id}:${p.version}`} artifactId={p.id as Id<'artifacts'>} version={p.version} title={p.title} cover={cover(p)} />
+                  <Picture key={p.id} artifactId={p.id as Id<'artifacts'>} title={p.title} cover={cover(p)} />
                 ) : (
                   <Preview
                     // A new version is a new showing, and so a new picture

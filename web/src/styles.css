@@ -2685,16 +2685,16 @@ span.card-fallback {
   display: flex;
 }
 
-/* The page itself, shown as wide as three cards and drawn at a third of that, so that the
-   card shows the whole of it as a picture would. Nothing in it can be pressed from here. */
+/* The page itself, laid out as wide as its still picture was drawn and shrunk to the card, so
+   that the card shows the whole of it as the picture does. Nothing in it can be pressed from here. */
 .card-frame {
   position: absolute;
   top: 0;
   left: 0;
   z-index: 2;
-  width: 300%;
-  height: 300%;
-  transform: scale(0.33334);
+  width: 1280px;
+  height: 800px;
+  transform: scale(var(--frame-scale, 0.25));
   transform-origin: top left;
   border: 0;
   background: #fff;
@@ -2711,21 +2711,18 @@ span.card-fallback {
   z-index: 3;
 }
 
-/* A still picture of the page, which fills the card from the page's top left corner. */
+/* A still picture of the page, drawn at the card's own size, which fills the card. */
 .card-picture {
   position: absolute;
   inset: 0;
   z-index: 2;
+  display: block;
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: top left;
   pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.18s var(--ease-swift);
 }
-.card-picture[data-shown="true"] {
-  opacity: 1;
+.card-picture:not([data-shown]) {
+  visibility: hidden;
 }
 
 /* Where a page is shown to have its picture drawn: a pixel of it in the window's corner, under

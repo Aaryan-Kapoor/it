@@ -1005,14 +1005,17 @@ describe('a display locked to a page', () => {
     // Drawn and kept while it was not locked
     const before = await h.tv.as.mutation(api.mounts.create, { artifactId: h.workout, displayKey: h.tv.key, picture: true })
     await ticketOf(h.tv, before.mountId)
-    expect(await h.tv.as.mutation(api.pictures.keep, { mountId: before.mountId, revision: 0, bytes: webp })).toEqual({ kept: true })
-    expect((await h.tv.as.query(api.pictures.of, { artifactId: h.workout, displayKey: h.tv.key }))?.version).toBe(1)
+    expect((await h.tv.as.mutation(api.pictures.keep, { mountId: before.mountId, revision: 0, bytes: webp })).kept).toBe(true)
+    const [kept] = (await h.tv.as.query(api.pictures.index, { displayKey: h.tv.key }))!
+    expect(kept?.version).toBe(1)
     await h.laptop.as.action(api.displays.lock, { displayId: h.tv.id, artifactId: h.workout })
     // Locked, it is given none, of the page it is locked to either, and what it drew before is not taken
-    expect(await h.tv.as.query(api.pictures.of, { artifactId: h.workout, displayKey: h.tv.key })).toBeNull()
+    expect(await h.tv.as.query(api.pictures.index, { displayKey: h.tv.key })).toBeNull()
+    expect(await h.tv.as.query(api.pictures.files, { displayKey: h.tv.key, files: [kept!.file] })).toEqual([])
+    expect(await h.tv.as.query(api.pictures.revisions, { displayKey: h.tv.key, artifactIds: [h.workout] })).toEqual([])
     expect(await code(h.tv.as.mutation(api.pictures.keep, { mountId: before.mountId, revision: 0, bytes: webp }))).toBe('conflict')
     // The owner's own display has it still
-    expect((await h.laptop.as.query(api.pictures.of, { artifactId: h.workout, displayKey: h.laptop.key }))?.version).toBe(1)
+    expect((await h.laptop.as.query(api.pictures.index, { displayKey: h.laptop.key }))?.map((e) => e.version)).toEqual([1])
   })
 
   test('a picture is refused on a locked display, for its own page too, and one asked for before the lock gets no ticket', async () => {

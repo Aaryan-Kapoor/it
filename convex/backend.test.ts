@@ -4232,26 +4232,34 @@ describe('showing a page', () => {
       await s.open(preview.mountId)
       const keep = (bytes: ArrayBuffer = webp(), mountId = preview.mountId, by = s.alice) =>
         by.browser.mutation(api.pictures.keep, { mountId, revision: 0, bytes })
-      const of = (by = s.alice, key = displayKey('alice')) => by.browser.query(api.pictures.of, { artifactId: s.p.artifactId, displayKey: key })
-      return { ...s, preview, keep, of }
+      const index = (by = s.alice, key = displayKey('alice')) => by.browser.query(api.pictures.index, { displayKey: key })
+      const files = (ids: Id<'pictureFiles'>[], by = s.alice, key = displayKey('alice')) =>
+        by.browser.query(api.pictures.files, { displayKey: key, files: ids })
+      const sizes = async () => (await s.t.run((ctx) => ctx.db.query('pictureFiles').collect())).map((f) => f.bytes.byteLength)
+      return { ...s, preview, keep, index, files, sizes }
     }
 
-    test('the picture a showing drew is kept, one for a page, and every display of the person’s is given it as of the page as it stands', async () => {
-      const { t, keep, of } = await drawn()
-      expect(await of()).toBeNull()
-      expect(await keep()).toEqual({ kept: true })
-      const kept = await of()
-      expect([kept?.version, kept?.type, kept?.current, kept?.stale, new Uint8Array(kept!.bytes).length]).toEqual([1, 'image/webp', true, false, 52])
-      // The next one takes its place
-      expect(await keep(webp(80))).toEqual({ kept: true })
-      expect((await t.run((ctx) => ctx.db.query('pictures').collect())).map((p) => p.bytes.byteLength)).toEqual([92])
-      // A screen of hers is given the same picture
+    test('the picture a showing drew is kept, one for a page, and every display of the person’s is told of it and given it', async () => {
+      const { t, keep, index, files, sizes } = await drawn()
+      expect(await index()).toEqual([])
+      const first = await keep()
+      expect(first.kept).toBe(true)
+      const [entry] = (await index())!
+      expect([entry?.version, entry?.revision, entry?.type, entry?.file === (first as { file: string }).file]).toEqual([1, 0, 'image/webp', true])
+      expect((await files([entry!.file])).map((f) => new Uint8Array(f.bytes).length)).toEqual([52])
+      // The next one takes its place, and the file before goes
+      const second = await keep(webp(80))
+      expect(await sizes()).toEqual([92])
+      expect(await files([entry!.file])).toEqual([])
+      // A screen of hers is told of the same picture and given it
       const tv = await paired(t, 'alice', 'screen', 'alice-tv-display-key-01')
-      expect(new Uint8Array((await of(tv as never, 'alice-tv-display-key-01'))!.bytes).length).toBe(92)
+      const onTv = (await index(tv as never, 'alice-tv-display-key-01'))!
+      expect(onTv.map((e) => e.file)).toEqual([(second as { file: Id<'pictureFiles'> }).file])
+      expect((await files([onTv[0]!.file], tv as never, 'alice-tv-display-key-01')).map((f) => new Uint8Array(f.bytes).length)).toEqual([92])
     })
 
     test('a picture is taken only for a showing that was opened, from the person it was given to, and only a file a browser makes of a picture, no larger than a card needs', async () => {
-      const { t, alice, p, keep, preview } = await drawn()
+      const { t, alice, p, keep, preview, sizes } = await drawn()
       // A showing whose ticket nobody took was never shown, and one that is nobody's is none
       const unopened = await alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: displayKey('alice'), picture: true })
       expect([await code(() => keep(webp(), unopened.mountId)), await code(() => keep(webp(), 'f'.repeat(32)))]).toEqual(['conflict', 'conflict'])
@@ -4262,37 +4270,46 @@ describe('showing a page', () => {
       expect(await code(() => keep(webp(), preview.mountId, tv as never))).toBe('conflict')
       expect(await code(() => keep(new TextEncoder().encode('<script>alert(1)</script> and then some more').buffer as ArrayBuffer))).toBe('invalid')
       expect(await code(() => keep(webp(PICTURE.bytes)))).toBe('invalid')
-      expect(await t.run((ctx) => ctx.db.query('pictures').collect())).toEqual([])
+      expect([await t.run((ctx) => ctx.db.query('pictures').collect()), await sizes()]).toEqual([[], []])
       expect(await code(() => keep())).toBe('ok')
     })
 
-    test('a picture that comes after the page was published again is passed over, and one kept before is said to be of the page as it was', async () => {
-      const { t, keep, of } = await drawn()
-      expect(await keep()).toEqual({ kept: true })
+    test('a picture that comes after the page was published again is passed over, and the one kept before is told as of the version before', async () => {
+      const { t, keep, index, sizes } = await drawn()
+      await keep()
       const m = await machineOf(t, 'alice')
       await publish(m, 'plan')
-      expect([(await of())?.current, (await of())?.stale]).toEqual([false, true])
       // The showing is of the version before
       expect(await keep(webp(80))).toEqual({ kept: false })
-      expect((await t.run((ctx) => ctx.db.query('pictures').collect())).map((p) => [p.version, p.bytes.byteLength])).toEqual([[1, 52]])
+      expect([(await index())!.map((e) => e.version), await sizes()]).toEqual([[1], [52]])
     })
 
-    test('a picture is said to be stale once the page’s state has changed since it was drawn', async () => {
-      const { alice, p, keep, of } = await drawn()
-      await keep()
-      expect((await of())?.stale).toBe(false)
-      await alice.browser.mutation(api.state.storeSet, { artifactId: p.artifactId, key: 'k', value: '1' })
-      expect([(await of())?.current, (await of())?.stale]).toEqual([true, true])
-    })
-
-    test('a picture is another person’s to nobody, and goes with its page', async () => {
+    test('the state’s revision of the pages asked about is told, of the person’s own pages alone and of no more than a screen holds', async () => {
       const { t, alice, p, keep } = await drawn()
       await keep()
+      const asked = (ids: Id<'artifacts'>[], by = alice, key = displayKey('alice')) =>
+        by.browser.query(api.pictures.revisions, { displayKey: key, artifactIds: ids })
+      expect(await asked([p.artifactId])).toEqual([{ artifactId: p.artifactId, revision: 0 }])
+      await alice.browser.mutation(api.state.storeSet, { artifactId: p.artifactId, key: 'k', value: '1' })
+      expect((await asked([p.artifactId]))[0]!.revision).toBeGreaterThan(0)
       const bob = await person(t, 'bob')
-      expect(await code(bob.browser.query(api.pictures.of, { artifactId: p.artifactId, displayKey: displayKey('bob') }))).toBe('not_found')
+      expect(await asked([p.artifactId], bob as never, displayKey('bob'))).toEqual([])
+      expect(await code(asked(new Array(PICTURE.revisionsAtOnce + 1).fill(p.artifactId)))).toBe('invalid')
+    })
+
+    test('a picture is another person’s to nobody, and goes, file and all, with its page', async () => {
+      const { t, alice, p, keep, index, sizes } = await drawn()
+      await keep()
+      const [entry] = (await index())!
+      const bob = await person(t, 'bob')
+      expect(await index(bob as never, displayKey('bob'))).toEqual([])
+      expect(await bob.browser.query(api.pictures.files, { displayKey: displayKey('bob'), files: [entry!.file] })).toEqual([])
+      expect(
+        await code(bob.browser.query(api.pictures.files, { displayKey: displayKey('bob'), files: new Array(PICTURE.filesAtOnce + 1).fill(entry!.file) })),
+      ).toBe('invalid')
       await alice.browser.mutation(api.artifacts.remove, { artifactId: p.artifactId })
       await settle(t)
-      expect(await t.run((ctx) => ctx.db.query('pictures').collect())).toEqual([])
+      expect([await t.run((ctx) => ctx.db.query('pictures').collect()), await sizes()]).toEqual([[], []])
     })
 
     test('the backend names keeping pictures among the later forms of a call it takes', async () => {

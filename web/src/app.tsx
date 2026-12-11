@@ -34,6 +34,7 @@ import {
   signOutLater,
   signOutTokenSpent,
   startLeaving,
+  useBackendTakes,
   usePath,
   useStored,
   wasErasedHere,
@@ -64,6 +65,7 @@ import { ServiceNotice } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession } from './session'
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
+import { studio } from './studio'
 import { TourDialog, useTourOpens } from './welcome'
 
 export function App() {
@@ -473,6 +475,11 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const key = displayKey()
   const display = useQuery(api.displays.mine, { key })
   const pages = useQuery(api.artifacts.list, {})
+  // The pages' still pictures are had, and made, from the moment the pages are known, whatever this browser shows
+  const shots = useBackendTakes(TAKES.shots)
+  useEffect(() => {
+    if (shots && !display?.lockedTo) studio(convex).listed(pages)
+  }, [shots, convex, pages, display?.lockedTo])
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
   useTourOpens(pages, path, display)
   const [leaving, setLeaving] = useState(false)
