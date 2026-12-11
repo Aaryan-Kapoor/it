@@ -31,6 +31,8 @@ interface Config {
   keep: string
   /** Where the script that draws a picture of the document is, for a document that is asked for one. */
   shoot?: string
+  /** Where the rest of the page is asked for, for a document made ready before it was opened. */
+  release?: string
 }
 type Listener = (state: Record<string, unknown>) => void
 type State = Record<string, unknown>
@@ -374,6 +376,7 @@ function receive(message: SiteToPage): void {
   else if (message.type === 'it:fullscreen') fullscreenSaid(message.on === true, message.enabled === true)
   else if (message.type === 'it:progress') progressed(message.working, message.actions, message.notLoaded)
   else if (message.type === 'it:shoot') shoot(message)
+  else if (message.type === 'it:go') goOn()
   else if (message.type === 'it:version') {
     // One at a time, each from where the last one left the document
     const requestId = message.requestId
@@ -807,6 +810,17 @@ function shoot(asked: Extract<SiteToPage, { type: 'it:shoot' }>): void {
     .then((draw) => draw(width, height))
     .then((picture) => to?.postMessage({ type: 'it:shot', requestId, ok: true, picture } satisfies PageToSite, [picture]))
     .catch(none)
+}
+
+// A document made ready before the person opened the page has It's script alone, and the page's
+// own bytes are held until the site says it has been opened. Asked for once. The address is made
+// whole here, as `keepAt` is, before anything of the page's own has been read
+const releaseAt = typeof config.release === 'string' ? new URL(config.release, window.location.href).href : null
+let wentOn = false
+function goOn(): void {
+  if (wentOn || !releaseAt) return
+  wentOn = true
+  fetch(releaseAt, { cache: 'no-store' }).catch(() => {})
 }
 
 // A page that sits still asks for nothing, and its showing would run out. Asking this keeps it,

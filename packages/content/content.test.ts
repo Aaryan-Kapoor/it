@@ -634,7 +634,7 @@ describe('showings', () => {
       const page = await show(`${at}/v/1/index.html`, { host, headers: DOCUMENT })
       expectConfined(host, page, `${SANDBOX}; frame-ancestors ${framedBy}`)
       expect(page.text).toContain(
-        `window.__IT__={"app":"${site}","id":"plan","version":1,"keep":"/s/${token}/__it/keep","shoot":"/__it/shoot.${SHOOTER_VERSION}.js"}`,
+        `window.__IT__={"app":"${site}","id":"plan","version":1,"keep":"/s/${token}/__it/keep","release":"/s/${token}/__it/release","shoot":"/__it/shoot.${SHOOTER_VERSION}.js"}`,
       )
       expectConfined(host, await show('/nothing', { host }), `${SANDBOX}; frame-ancestors ${framedBy}`)
     }
@@ -1037,7 +1037,9 @@ describe('bytes', () => {
     expect(it).toBeGreaterThan(html)
     expect(it).toBeLessThan(r.text.indexOf('<title>'))
     expect(own).toBeGreaterThan(it)
-    expect(r.text).toContain(`window.__IT__={"app":"${SITE}","id":"plan","version":1,"keep":"${at}/__it/keep","shoot":"/__it/shoot.${SHOOTER_VERSION}.js"}`)
+    expect(r.text).toContain(
+      `window.__IT__={"app":"${SITE}","id":"plan","version":1,"keep":"${at}/__it/keep","release":"${at}/__it/release","shoot":"/__it/shoot.${SHOOTER_VERSION}.js"}`,
+    )
     // How long it is with It in it is not said: that is known only once the whole page has been read
     expect(r.headers.get('content-length')).toBeNull()
     // The script itself is written into the page, which fetches nothing for it. It is served at its own address all the same
@@ -1049,6 +1051,42 @@ describe('bytes', () => {
     expect(runtime.text).toContain('it:hello')
     // The script is the same for every page, and holds nothing of any
     expect(runtime.text.includes(token)).toBe(false)
+  })
+
+  test('a page made ready before it is opened is sent as far as It’s own script and no further, and the rest once its showing asks for it', async () => {
+    const response = await content.showing(request(PAGES, `${at}/v/1/index.html?hold`, { headers: DOCUMENT }), { port: PAGES, address: '127.0.0.1' })
+    expect(response.status).toBe(200)
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    let text = ''
+    /** What comes within a moment, and whether the answer ended. A read still waiting when the moment is up is waited on the next time, so that nothing it brings is lost. */
+    let pending: Promise<ReadableStreamReadResult<Uint8Array>> | null = null
+    const readFor = async (ms: number): Promise<boolean> => {
+      for (;;) {
+        pending ??= reader.read()
+        const next = await Promise.race([pending, new Promise<null>((r) => setTimeout(() => r(null), ms))])
+        if (next === null) return false
+        pending = null
+        if (next.done) return true
+        text += decoder.decode(next.value, { stream: true })
+      }
+    }
+    expect(await readFor(150)).toBe(false)
+    // It, and nothing of the page's own after it
+    expect(text).toContain('window.__IT__=')
+    expect(text).toContain(`<script>${RUNTIME}</script>`)
+    expect(text).toContain(`"release":"${at}/__it/release"`)
+    expect(text).not.toContain('Private page')
+    expect(text).not.toContain('<script src="asset.js">')
+    // The page's own files are named for the browser to fetch ahead, which runs nothing of them
+    expect(text).toContain('<link rel="preload" href="asset.js" as="script">')
+    // The showing asks for the rest: the person has opened the page
+    expect((await get(`${at}/__it/release`)).status).toBe(204)
+    expect(await readFor(2000)).toBe(true)
+    expect(text).toContain('<h1>Private page</h1><script src="asset.js"></script>')
+    // The address a ticket sends a page made ready to says so
+    const held = await redeem(`${await ticket(newMount())}?hold`)
+    expect([held.status, sentTo(held).endsWith('/v/1/index.html?hold')]).toEqual([303, true])
   })
 
   test('a page’s own script that fetches one of its HTML files is given the file as it was published', async () => {
@@ -3780,7 +3818,7 @@ describe('behind a real server', () => {
     const page = await fetch(`${here}${first}`, { headers: DOCUMENT })
     expectConfined('the page', page, policy)
     expect(await page.text()).toContain(
-      `window.__IT__={"app":"http://127.0.0.1:${S - 1}","id":"served","version":1,"keep":"${first.split('/v/')[0]}/__it/keep","shoot":"/__it/shoot.${SHOOTER_VERSION}.js"}`,
+      `window.__IT__={"app":"http://127.0.0.1:${S - 1}","id":"served","version":1,"keep":"${first.split('/v/')[0]}/__it/keep","release":"${first.split('/v/')[0]}/__it/release","shoot":"/__it/shoot.${SHOOTER_VERSION}.js"}`,
     )
     const whole = await fetch(`${at}/v/1/film.mp4`)
     expect([whole.status, whole.headers.get('content-type'), whole.headers.get('content-length')]).toEqual([200, 'video/mp4', '200000'])

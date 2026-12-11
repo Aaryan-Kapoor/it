@@ -375,6 +375,44 @@ function parseRange(header: string | null, size: number): { offset: number; leng
   return { offset: start, length: end - start + 1 }
 }
 
+/** What of a page's own files is fetched ahead while it is held: of these kinds, so many at most, each and all together no larger than this. */
+const AHEAD = { files: 24, fileBytes: 2 * 1024 * 1024, bytes: 8 * 1024 * 1024 }
+const AHEAD_AS: [RegExp, string, boolean][] = [
+  [/\.css$/i, 'style', false],
+  [/\.m?js$/i, 'script', false],
+  [/\.(woff2?|ttf|otf)$/i, 'font', true],
+  [/\.(png|jpe?g|webp|gif|svg|avif)$/i, 'image', false],
+]
+const attribute = (v: string) => v.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
+/** Tags that have the browser fetch the version's own files ahead, as a page held before it is opened is sent with. */
+async function preloads(it: Service, prefix: string): Promise<Uint8Array | null> {
+  const declared = await it.files.declared(prefix)
+  if (!declared) return null
+  let tags = ''
+  let count = 0
+  let bytes = 0
+  for (const [path, d] of declared) {
+    const kind = AHEAD_AS.find(([test]) => test.test(path))
+    if (!kind || d.size > AHEAD.fileBytes || bytes + d.size > AHEAD.bytes || !isSafePath(path)) continue
+    const href = path.split('/').map(encodeURIComponent).join('/')
+    tags += `<link rel="preload" href="${attribute(href)}" as="${kind[1]}"${kind[2] ? ' crossorigin' : ''}>`
+    bytes += d.size
+    if (++count >= AHEAD.files) break
+  }
+  return tags ? enc.encode(tags) : null
+}
+const joinedBytes = (a: Uint8Array, b: Uint8Array) => {
+  const out = new Uint8Array(a.length + b.length)
+  out.set(a)
+  out.set(b, a.length)
+  return out
+}
+
+/** How long a page made ready is held for the person to open it, after which its answer ends without it. */
+const HOLD_MS = 15_000
+/** The pages being held, by their showing's token: how each is let through. */
+const held_ = new Map<string, ((go: boolean) => void)[]>()
+
 /** An answer on the pages' port that carries no bytes. */
 type Bare = (status: number, headers?: Record<string, string>) => Response
 
@@ -385,6 +423,7 @@ function itTags(site: string, token: string, s: Showing): Uint8Array {
     id: s.page,
     version: Number(s.version),
     keep: `/s/${token}/__it/keep`,
+    release: `/s/${token}/__it/release`,
     shoot: `/__it/shoot.${SHOOTER_VERSION}.js`,
   }).replace(/</g, '\\u003c')
   // The script itself is written into the page, and not fetched from its address: a sandboxed
@@ -443,10 +482,24 @@ async function serveBytes(
   // page. A page that fetches one of its own HTML files is given the file as it was published.
   if (html && (request.headers.get('accept') ?? '').includes('text/html')) {
     const tags = itTags(at.site, at.token, s)
+    // A page made ready before it is opened is sent as far as It's own script and no further:
+    // nothing of the page runs until the person opens it, and the script asks for the rest
+    const hold = new URL(request.url).searchParams.has('hold')
+    const until = hold
+      ? new Promise<boolean>((go) => {
+          const waiting = held_.get(at.token) ?? []
+          waiting.push(go)
+          held_.set(at.token, waiting)
+          setTimeout(() => go(false), HOLD_MS)
+        })
+      : undefined
     // What is sent is the file with It in it, which the file's own mark does not describe. Nor is
     // it said how long it is: that is known only once the whole page has been read.
     delete headers.etag
-    return give(200, () => withTags(stored.bytes(), tags))
+    // While it is held, the browser is told to fetch the page's own files ahead, from here and from
+    // nowhere else, so that they are there when the rest of the page comes: nothing in them runs
+    const ahead = hold ? await preloads(it, s.prefix) : null
+    return give(200, () => withTags(stored.bytes(), ahead ? joinedBytes(tags, ahead) : tags, until))
   }
   headers['content-length'] = String(stored.size)
   return give(200, () => stored.bytes())
@@ -455,7 +508,7 @@ async function serveBytes(
 // ---------- the pages' port ----------
 
 /** Trades a ticket for a showing, and sends whoever asked on to the page under its token. */
-async function open(it: Service, ticket: string, bare: Bare): Promise<Response> {
+async function open(it: Service, ticket: string, bare: Bare, hold = false): Promise<Response> {
   // A ticket is under two kilobytes. Nothing larger is looked at.
   let reason = 'shape'
   const t =
@@ -527,7 +580,7 @@ async function open(it: Service, ticket: string, bare: Bare): Promise<Response> 
   })
   // The one line that says a display opened a page
   it.log.log('showing.opened', { ...who, page: t.a as string, version: t.v as string, mount })
-  return bare(303, { location: `/s/${token}/v/${t.v}/index.html` })
+  return bare(303, { location: `/s/${token}/v/${t.v}/index.html${hold ? '?hold' : ''}` })
 }
 
 /** The largest document that is compared with the version of it before. A larger one is shown afresh. */
@@ -778,7 +831,7 @@ async function showing(it: Service, request: Request, asked: Asked, bare: Bare, 
   }
 
   const ticket = method === 'GET' ? path.match(/^\/open\/([^/]+)$/)?.[1] : undefined
-  if (ticket) return open(it, ticket, bare)
+  if (ticket) return open(it, ticket, bare, new URL(request.url).searchParams.has('hold'))
 
   const held = path.match(/^\/s\/([^/]+)\/(.+)$/)
   if (!held) return bare(404)
@@ -797,6 +850,13 @@ async function showing(it: Service, request: Request, asked: Asked, bare: Bare, 
   // sits still keeps its showing. A refusal tells it the showing is over, and the site shows the
   // page again.
   if (rest === '__it/keep') return bare(204)
+  // The page's own bytes, held after It's tags while the page was made ready under the pointer,
+  // are let through: the person has opened it
+  if (rest === '__it/release') {
+    for (const go of held_.get(token) ?? []) go(true)
+    held_.delete(token)
+    return bare(204)
+  }
 
   const file = rest.match(/^v\/([0-9]+)\/(.+)$/)
   if (file) return serveBytes(it, request, { site, token, showing: s, says, bare }, file[1]!, file[2]!)

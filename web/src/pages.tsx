@@ -54,7 +54,7 @@ import {
 } from './outbox'
 import { holdPending } from './pending'
 import { Picture } from './picture'
-import { prepare } from './prepared'
+import { leave, prepare } from './prepared'
 import { Preview } from './preview'
 import { progressFor } from './progress'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
@@ -259,19 +259,23 @@ export const Grid = memo(function Grid({
                 href={`/p/${p.slug}`}
                 className="cover card-preview"
                 aria-label={p.title}
-                // The page's showing is made while the pointer rests on its card, or as a finger first touches it, so that it opens at once
+                // The page is made ready as the pointer rests on its card, or as the card is pressed: its showing,
+                // and its frame with It's script alone. Nothing of the page runs until the click that opens it
                 onPointerEnter={(e) => {
                   if (e.pointerType !== 'mouse') return
                   clearTimeout(resting.current)
-                  resting.current = setTimeout(() => showAhead(convex, p.id as Id<'artifacts'>), REST_AHEAD_MS)
+                  resting.current = setTimeout(() => {
+                    showAhead(convex, p.id as Id<'artifacts'>)
+                    if (p.version !== null) prepare(p.slug)
+                  }, REST_AHEAD_MS)
                 }}
-                onPointerLeave={() => clearTimeout(resting.current)}
+                onPointerLeave={() => {
+                  clearTimeout(resting.current)
+                  leave(p.slug)
+                }}
                 onPointerDown={(e) => {
                   showAhead(convex, p.id as Id<'artifacts'>)
-                  // A mouse or a pen pressed on the card, which the click that opens the page
-                  // follows: the page is made ready now, held, so that the click only shows it. A
-                  // finger put down on a phone is as often a scroll, and makes nothing ready
-                  if (e.button === 0 && e.pointerType !== 'touch' && p.version !== null) prepare(p.slug)
+                  if (e.button === 0 && p.version !== null) prepare(p.slug)
                 }}
                 onClick={(e) => {
                   e.preventDefault()

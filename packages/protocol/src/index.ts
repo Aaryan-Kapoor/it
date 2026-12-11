@@ -1591,6 +1591,12 @@ export type SiteToPage =
    * hello.
    */
   | { type: 'it:shoot'; requestId: string; width: number; height: number }
+  /**
+   * The page was made ready before it was opened, and the person has opened it now: the document,
+   * of which It's script alone has been sent, asks for the rest of the page (`release` in its
+   * config).
+   */
+  | { type: 'it:go' }
   /** Another document of the page is about to take this one's place. Answered with `it:carry`. */
   | { type: 'it:leaving'; requestId: string }
   /** What the document this one takes the place of was carrying, to be put back here. Answered with `it:settled`. */

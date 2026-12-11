@@ -1,13 +1,11 @@
-// The page made ready as the person presses its card on the grid, before the press is let go and
-// so before it is opened: it is shown, out of sight and out of reach, as a showing made ready
-// behind another is, which sends nothing anywhere and asks for nothing, and opening it is then
-// only showing it. Pointing at a card makes nothing ready: some pages begin something, or send
-// something, as they are opened, and only a press that becomes a click opens one. A press that
-// comes to nothing, as one dragged away, lets the page go a moment later, and what it asked for
-// with it.
+// The page made ready as the person points at or presses its card on the grid, before they open
+// it. Nothing of the page itself runs until they do: its showing is made, its frame is loaded with
+// It's own script alone, and the page's own bytes are held by the page service until the click
+// that opens it, which only shows it and lets the rest of it come. One page at a time, kept while
+// the pointer is on its card and let go of a moment after it leaves without opening it.
 import { useSyncExternalStore } from 'react'
 
-/** How long a page made ready by a press is kept for the click that opens it. */
+/** How long a page made ready is kept after the pointer leaves its card, for a click that was on its way. */
 const KEPT_MS = 1500
 
 let slug: string | null = null
@@ -17,15 +15,20 @@ const told = () => {
   for (const fn of watchers) fn()
 }
 
-/** Makes the page with this address ready, in place of any other, for as long as a click may follow the press. */
+/** Makes the page with this address ready, in place of any other, and keeps it while the pointer is on its card. */
 export function prepare(next: string): void {
   clearTimeout(letGo)
-  letGo = setTimeout(() => forget(next), KEPT_MS)
   if (slug === next) return
   slug = next
   told()
 }
-/** Lets go of the page made ready, as when it has been opened and left, or the press came to nothing. */
+/** The pointer has left the page's card: it is let go of in a moment, unless it is opened or made ready again meanwhile. */
+export function leave(was: string): void {
+  if (slug !== was) return
+  clearTimeout(letGo)
+  letGo = setTimeout(() => forget(was), KEPT_MS)
+}
+/** Lets go of the page made ready, as when it has been opened and left. */
 export function forget(was: string): void {
   if (slug !== was) return
   clearTimeout(letGo)

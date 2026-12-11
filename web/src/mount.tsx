@@ -31,7 +31,7 @@ import {
   WHO_MS,
 } from '@it/protocol'
 import { type ConvexReactClient, useConvex } from 'convex/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { askTwice } from './backend'
 import { EmbedLayer } from './embeds'
 import {
@@ -260,6 +260,10 @@ export function Mount({
   const behind = behindAnother || prepared
   const isPrepared = useRef(prepared)
   isPrepared.current = prepared
+  /** Whether the showing was made ready before it was opened, whose page is held until it is, and whether it is to be told to go on as soon as it says hello. */
+  const wasPrepared = useRef(prepared)
+  if (prepared) wasPrepared.current = true
+  const goWhenGreeted = useRef(false)
   /** A showing made ahead and not yet counted as shown: it is, once it is opened. */
   const openedLater = useRef<string | null>(null)
   const convex = useConvex()
@@ -325,6 +329,17 @@ export function Mount({
   /** When this showing came in front of another while the browser was still reporting something the person did: it was done in the other. */
   const cameInFront = useRef(0)
   const wasBehind = useRef(behind)
+  // A page made ready before it was opened has had It's script alone: the rest of it is asked for
+  // the moment it is opened, before the browser draws anything, and not a frame later
+  useLayoutEffect(() => {
+    if (behind || !wasPrepared.current) return
+    wasPrepared.current = false
+    goWhenGreeted.current = true
+    if (port.current) {
+      goWhenGreeted.current = false
+      port.current.postMessage({ type: 'it:go' } satisfies SiteToPage)
+    }
+  }, [behind])
   useEffect(() => {
     if (behind) return
     // A showing made ready before the page was opened is counted as shown now that it is
@@ -384,7 +399,7 @@ export function Mount({
           if (m && live) {
             if (isPrepared.current) openedLater.current = m.mountId
             else void calls.mutation(api.mounts.opened, { mountId: m.mountId }).catch(() => {})
-            return { address: `${pages()}/open/${m.ticket}`, mountId: m.mountId, version: m.version }
+            return { address: `${pages()}/open/${m.ticket}${isPrepared.current ? '?hold' : ''}`, mountId: m.mountId, version: m.version }
           }
         }
         if (backendTakes(TAKES.showAtOnce)) {
@@ -393,7 +408,7 @@ export function Mount({
           made = true
           if (!live) return null
           if (ahead) openedLater.current = m.mountId
-          return { address: `${pages()}/open/${m.ticket}`, mountId: m.mountId, version: m.version }
+          return { address: `${pages()}/open/${m.ticket}${isPrepared.current ? '?hold' : ''}`, mountId: m.mountId, version: m.version }
         }
         const m = await calls.mutation(api.mounts.create, { artifactId, displayKey: displayKey() })
         made = true
@@ -1423,6 +1438,11 @@ export function Mount({
         // A document that says hello while the frame is being asked is there to be asked again, as
         // the one this channel is for. Whether its own load is behind it was settled just now
         if (asking) askWho(false)
+        // Opened before its document said hello: it is told to go on with the rest of the page now
+        if (goWhenGreeted.current) {
+          goWhenGreeted.current = false
+          toPage(channel.port1, { type: 'it:go' })
+        }
         // And whether It is fullscreen, which also tells the page that the site takes its asking for it
         toPage(channel.port1, fullscreenSaid())
         // A document made ready behind the one on the screen is given what that one was carrying,
