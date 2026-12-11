@@ -124,6 +124,7 @@
 }
 .pl-rest > :not(.pl-words) {
   position: relative;
+  z-index: 1;
 }
 .pl-say,
 .pl-who,
