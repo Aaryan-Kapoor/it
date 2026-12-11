@@ -572,13 +572,15 @@ export function Starters({ owner, notice }: { owner: boolean; notice?: ReactNode
         ) : (
           <p className="starters-lede">Ask your agent for something to see or to use, in your own words. A few to start from:</p>
         )}
-        {/* The way into the tour, near the top, where it is seen before the ideas */}
-        <p className="starters-foot">
-          {apps?.connected.length === 0 && !none && <To href="/machines">No agent app is connected yet. Connect one</To>}
-          <button type="button" className="link" onClick={() => setTour(true)}>
-            Take the tour
-          </button>
-        </p>
+        {/* The way into the tour, near the top, where it is seen before the ideas. Not where no agent is there to give it */}
+        {!none && (
+          <p className="starters-foot">
+            {apps?.connected.length === 0 && <To href="/machines">No agent app is connected yet. Connect one</To>}
+            <button type="button" className="link" onClick={() => setTour(true)}>
+              Take the tour
+            </button>
+          </p>
+        )}
         {none && <h3 className="starters-label">Once one is connected, ask it for things like these</h3>}
         {/* Each idea a card: what it is for, and the words to give the agent, to copy */}
         <ul className="starters-list">
