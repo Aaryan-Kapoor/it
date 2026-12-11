@@ -1221,6 +1221,15 @@
     animation: sheet-in 0.2s var(--ease-out) both;
   }
 }
+/* Where stillness is asked for the site makes every transition all but instant, which would still
+   draw one frame of the pill's old size around what it holds now: it changes in one frame instead */
+@media (prefers-reduced-motion: reduce) {
+  .pl,
+  .cp-b,
+  .cp-send {
+    transition-property: none;
+  }
+}
 @keyframes pl-in {
   from {
     opacity: 0;
