@@ -569,7 +569,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
             <button
               ref={talkButton}
               type="button"
-              className="nav-action"
+              className="nav-action talk-btn"
               aria-pressed={talking}
               title={`Type to ${agentName(page.agent) ?? 'your agent'}`}
               aria-label={`Type to ${agentName(page.agent) ?? 'your agent'}`}
@@ -591,23 +591,24 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
           </button>
           <FullscreenButton />
         </div>
+        {page.version !== null && (
+          <Talk
+            // Another page is another box: what was being typed to one agent is not sent to the next
+            key={page.id}
+            user={user}
+            artifactId={page.id as Id<'artifacts'>}
+            agent={agentName(page.agent)}
+            said={page.said ?? null}
+            open={talking}
+            onOpen={() => setTalking(true)}
+            // Closed from the box, with Escape: the keyboard goes back to the button that opened it
+            onClose={() => {
+              setTalking(false)
+              talkButton.current?.focus()
+            }}
+          />
+        )}
       </header>
-      {page.version !== null && (
-        <Talk
-          // Another page is another box: what was being typed to one agent is not sent to the next
-          key={page.id}
-          user={user}
-          artifactId={page.id as Id<'artifacts'>}
-          agent={agentName(page.agent)}
-          said={page.said ?? null}
-          open={talking}
-          // Closed from the box, with Escape: the keyboard goes back to the button that opened it
-          onClose={() => {
-            setTalking(false)
-            talkButton.current?.focus()
-          }}
-        />
-      )}
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
       ) : (
@@ -816,6 +817,7 @@ function Talk({
   agent,
   said,
   open,
+  onOpen,
   onClose,
 }: {
   user: string
@@ -823,6 +825,7 @@ function Talk({
   agent: string | null
   said: { text: string; at: number } | null
   open: boolean
+  onOpen: () => void
   onClose: () => void
 }) {
   const convex = useConvex()
@@ -859,7 +862,28 @@ function Talk({
     if (open) box.current?.focus()
   }, [open])
   const line = said && said.at > closed && (open || now - said.at < SAID_FOR_MS) ? said : null
+  // A new line comes out of the bubble over the page, and goes back into it, with a dot on the
+  // bubble, once the person turns to the page: it is not left over the page they are using
+  const [tucked, setTucked] = useState(false)
+  // What the person sent last, said under the agent's line until the agent says something newer
+  const [lastSent, setLastSent] = useState<string | null>(null)
+  const lineAt = line?.at ?? null
+  useEffect(() => {
+    void lineAt
+    setTucked(false)
+    setLastSent(null)
+  }, [lineAt])
+  useEffect(() => {
+    if (open || lineAt === null) return
+    const turned = () => {
+      // The page's frame takes the focus as the person clicks or types in the page
+      if (document.activeElement?.tagName === 'IFRAME') setTucked(true)
+    }
+    window.addEventListener('blur', turned)
+    return () => window.removeEventListener('blur', turned)
+  }, [open, lineAt])
   if (!open && !line) return null
+  const name = agent ?? 'Your agent'
   const send = async () => {
     const typed = text.trim()
     if (!typed || sending) return
@@ -877,6 +901,7 @@ function Talk({
     try {
       await message(convex, user, artifactId, id.current, typed)
       id.current = fresh()
+      setLastSent(typed)
       if (edits.current === sent) setText('')
     } catch (err) {
       if (!pendingMessage(user, artifactId)) pendingDraft.current = null
@@ -885,73 +910,105 @@ function Talk({
       setSending(false)
     }
   }
+  // The agent's line, as a bubble from it, with when it said it, and the way to put it away
+  const bubble = line && (
+    // Said aloud as it arrives, to whoever cannot see it
+    <p className="page-talk-said" role="status">
+      <b className="page-talk-who">{name}</b>
+      <span className="page-talk-text">{line.text}</span>
+      <small className="page-talk-when">{ago(line.at, now)}</small>
+      <button
+        type="button"
+        className="page-talk-x"
+        aria-label="Dismiss"
+        title="Dismiss"
+        onClick={() => {
+          sessionStorage.setItem(closedKey, String(line.at))
+          setClosed(line.at)
+        }}
+      >
+        <IconX />
+      </button>
+    </p>
+  )
+  if (!open) {
+    // Tucked into the bubble: nothing over the page, and the bubble has a dot for it
+    if (tucked) return <div className="page-talk page-talk--tucked" hidden />
+    return (
+      <div className="page-talk page-talk--peek">
+        {bubble}
+        <button type="button" className="page-talk-reply" onClick={onOpen}>
+          Reply
+        </button>
+      </div>
+    )
+  }
   return (
-    <div className="page-talk">
-      {line && (
-        // Said aloud as it arrives, to whoever cannot see it
-        <p className="page-talk-said" role="status">
-          <b>{agent ?? 'Your agent'}</b>
-          <span>{line.text}</span>
-          <button
-            type="button"
-            className="page-talk-x"
-            aria-label="Dismiss"
-            title="Dismiss"
-            onClick={() => {
-              sessionStorage.setItem(closedKey, String(line.at))
-              setClosed(line.at)
-            }}
-          >
-            <IconX />
-          </button>
-        </p>
-      )}
-      {open && (
-        <form
-          className="page-talk-form"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void send()
+    // The conversation with the page's agent, under the bubble that opened it and over the page, which does not move for it
+    <section className="page-talk page-talk--open" aria-label={`Talk to ${name}`}>
+      <header className="page-talk-head">
+        <span className="page-talk-avatar" aria-hidden="true">
+          {name.slice(0, 1)}
+        </span>
+        <b className="page-talk-name">{name}</b>
+        <button type="button" className="page-talk-close" aria-label="Close" title="Close (esc)" onClick={onClose}>
+          <IconX />
+        </button>
+      </header>
+      <div className="page-talk-thread">
+        {bubble}
+        {lastSent !== null && (
+          <p className="page-talk-mine">
+            <span className="page-talk-text">{lastSent}</span>
+            <small>Sent</small>
+          </p>
+        )}
+        {!bubble && lastSent === null && <p className="page-talk-hint">{`${name} gets what you type here, with what you do on the page.`}</p>}
+      </div>
+      <form
+        className="page-talk-form"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void send()
+        }}
+      >
+        <input
+          ref={box}
+          className="page-talk-box"
+          aria-label={`Type to ${name === 'Your agent' ? 'your agent' : name}`}
+          placeholder={`Message ${name === 'Your agent' ? 'your agent' : name}…`}
+          autoComplete="off"
+          maxLength={LIMITS.messageText}
+          value={text}
+          onChange={(e) => {
+            edits.current++
+            setText(e.target.value)
           }}
+          onKeyDown={(e) => {
+            // Escape closes the box, and does not leave the page as it does anywhere else on the bar
+            if (e.key !== 'Escape') return
+            e.preventDefault()
+            e.nativeEvent.stopImmediatePropagation()
+            onClose()
+          }}
+        />
+        <button
+          type="submit"
+          className="page-talk-send"
+          disabled={sending || (restored !== null && !restored.refused) || !text.trim()}
+          aria-label="Send"
+          title="Send (enter)"
         >
-          <input
-            ref={box}
-            className="page-talk-box"
-            aria-label={`Type to ${agent ?? 'your agent'}`}
-            placeholder={`Type to ${agent ?? 'your agent'}…`}
-            autoComplete="off"
-            maxLength={LIMITS.messageText}
-            value={text}
-            onChange={(e) => {
-              edits.current++
-              setText(e.target.value)
-            }}
-            onKeyDown={(e) => {
-              // Escape closes the box, and does not leave the page as it does anywhere else on the bar
-              if (e.key !== 'Escape') return
-              e.preventDefault()
-              e.nativeEvent.stopImmediatePropagation()
-              onClose()
-            }}
-          />
-          <button
-            type="submit"
-            className="page-talk-send"
-            disabled={sending || (restored !== null && !restored.refused) || !text.trim()}
-            aria-label="Send"
-            title="Send (enter)"
-          >
-            <IconSend />
-          </button>
-          {restored && restored.text !== text && <span role="status">Saved message: {restored.text}</span>}
-          {(error || restored?.refused) && (
-            <span className="error" role="alert">
-              {error || restored?.refused}
-            </span>
-          )}
-        </form>
-      )}
-    </div>
+          <IconSend />
+        </button>
+        {restored && restored.text !== text && <span role="status">Saved message: {restored.text}</span>}
+        {(error || restored?.refused) && (
+          <span className="error" role="alert">
+            {error || restored?.refused}
+          </span>
+        )}
+      </form>
+    </section>
   )
 }
 
