@@ -572,11 +572,14 @@ button.link.danger:hover:not(:disabled) {
     box-shadow 0.15s var(--ease-swift);
 }
 :where(.list-view, .modal-panel, .door-card, .reminders) :where(input:not([type="checkbox"], [type="radio"]), select):hover {
-  border-color: color-mix(in oklab, var(--fg) 55%, transparent);
+  border-color: color-mix(in oklab, var(--fg) 46%, transparent);
 }
+/* Focused, a field's edge is the ring's colour and three times as thick, far from how it rests or is pointed at. The
+   outline that cannot be seen is there for High Contrast, which draws it where it draws no shadow */
 :where(.list-view, .modal-panel, .door-card, .reminders) :where(input:not([type="checkbox"], [type="radio"]), select):focus {
   border-color: var(--ring);
-  box-shadow: 0 0 0 1px var(--ring);
+  box-shadow: 0 0 0 2px var(--ring);
+  outline: 2px solid transparent;
 }
 /* A choice draws its own arrow, the same on every system */
 :where(.list-view, .modal-panel, .door-card, .reminders) select {
@@ -886,7 +889,7 @@ input[role="switch"]:disabled {
   height: var(--header-h);
   padding: 0 var(--gutter);
   padding-top: env(safe-area-inset-top, 0px);
-  background: color-mix(in srgb, var(--bg) 84%, transparent);
+  background: color-mix(in srgb, var(--bg) 95%, transparent);
   backdrop-filter: saturate(180%) blur(20px);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   border-bottom: 1px solid transparent;
@@ -1092,7 +1095,8 @@ input[role="switch"]:disabled {
 .grid-search:focus {
   border-color: var(--ring);
   background: var(--sunken);
-  box-shadow: 0 0 0 1px var(--ring);
+  box-shadow: 0 0 0 2px var(--ring);
+  outline: 2px solid transparent;
 }
 .grid-search::-webkit-search-cancel-button {
   display: none;
@@ -1815,7 +1819,8 @@ input.card-title {
 
 input.card-title:focus {
   border-color: var(--ring);
-  box-shadow: 0 0 0 1px var(--ring);
+  box-shadow: 0 0 0 2px var(--ring);
+  outline: 2px solid transparent;
 }
 
 input.card-title::selection {
@@ -2609,9 +2614,9 @@ input.card-title::selection {
   color: var(--fg-faint);
 }
 .page-talk-box:focus {
-  outline: none;
+  outline: 2px solid transparent;
   border-color: var(--ring);
-  box-shadow: 0 0 0 1px var(--ring);
+  box-shadow: 0 0 0 2px var(--ring);
 }
 .page-talk-send {
   flex: none;
@@ -6359,6 +6364,15 @@ fieldset.media-bar {
   .finder-result--active {
     outline: 2px solid Highlight;
     outline-offset: -2px;
+  }
+  /* What is said only in a fill: the dot that says a line waits, the film's chosen thing, and the step to do */
+  .talk-btn[data-waiting]::after {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .hello-thing.on,
+  .hello-step[data-state="now"] .hello-step-n {
+    border: 2px solid CanvasText;
   }
 }
 
