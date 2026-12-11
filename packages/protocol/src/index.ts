@@ -84,6 +84,12 @@ export const TAKES = {
   turnReports: 'turns.say',
   /** Machine reports of open conversations missing the add-on. */
   notLoadedReports: 'machines.notLoaded',
+  /**
+   * A showing that is open moved on to the page's newest version, so that the document in it is
+   * changed where it stands and not loaded again. The site asks for it only where the backend
+   * names it: on older functions a page that is published again is shown afresh, as it was.
+   */
+  advance: 'mounts.advance',
 } as const
 
 /**
@@ -1335,8 +1341,12 @@ export const WHO_MS = 5000
 export const STORE_EVERY_MS = 50
 
 export type PageToSite =
-  /** `doc` names the document that is asking, so that asking twice is answered once. */
-  | { type: 'it:hello'; v: typeof PROTOCOL_VERSION; doc: string }
+  /**
+   * `doc` names the document that is asking, so that asking twice is answered once. With `live`
+   * its script can take a newer version's styles where it stands (`it:version`): a document
+   * that does not say so is never asked to, and is shown afresh as it always was.
+   */
+  | { type: 'it:hello'; v: typeof PROTOCOL_VERSION; doc: string; live?: true }
   /**
    * `again` where the page sends an action again as it was, under the same id, over a new channel,
    * after it lost the one it was sent over before it was answered: the site then takes it as that
@@ -1416,6 +1426,19 @@ export type PageToSite =
   | { type: 'it:embed-post'; id: string; data: unknown }
   /** The embed is to go. */
   | { type: 'it:embed-end'; id: string }
+  /**
+   * The answer to `it:version`: whether this document now has that version's styles. Where it
+   * does not, `why` says in a few words of the script's own what stood in the way, and the site
+   * shows the new version in a document of its own instead. It is the page's word, as everything
+   * a page says is, and all it can be untrue about is whether the new styles are applied: a
+   * version that differs in anything else is never offered to it, and its showing was moved on
+   * to that version before it was told of it.
+   */
+  | { type: 'it:advanced'; requestId: string; ok: boolean; why?: string }
+  /** The answer to `it:leaving`: what the person had done to this document that is in none of its state. */
+  | { type: 'it:carry'; requestId: string; carry: unknown }
+  /** The answer to `it:arrive`: what was carried over has been put back, and the document is as it is to be seen. */
+  | { type: 'it:settled'; requestId: string }
 
 /** A picture of the live camera, as a page is given it: an `ImageBitmap`, which is the page's to draw and close. */
 export interface CameraPicture {
@@ -1515,6 +1538,20 @@ export type SiteToPage =
   | { type: 'it:embed-message'; id: string; data: unknown }
   /** The site will not host this embed, with why. */
   | { type: 'it:embed-refused'; id: string; error: string }
+  /**
+   * The page has a newer version that differs from the one this document shows in its styles
+   * alone, and the document is asked to become it where it stands, without loading again. Its
+   * showing has been moved on to that version already, by the backend and the content service
+   * between them, so the addresses it was loaded from give the new version's files. `styles`
+   * are the `<style>` elements of its file that differ, each as the words it had and the words
+   * it has now, and `changed` the files that differ: stylesheets, and at most one document.
+   * Answered with `it:advanced`. Sent only to a document that said `live` in its hello.
+   */
+  | { type: 'it:version'; requestId: string; version: number; styles: [string, string][]; changed: string[] }
+  /** Another document of the page is about to take this one's place. Answered with `it:carry`. */
+  | { type: 'it:leaving'; requestId: string }
+  /** What the document this one takes the place of was carrying, to be put back here. Answered with `it:settled`. */
+  | { type: 'it:arrive'; requestId: string; carry: unknown }
 
 /** The key in a page's state that belongs to the page itself (It.store). */
 export const STORE_KEY = '_page'
