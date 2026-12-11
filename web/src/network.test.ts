@@ -561,7 +561,7 @@ describe('adding a machine', () => {
     await press('Add a machine')
     expect(calls).toEqual(['sessions:inviteMachine'])
     const tab = (name: string) => [...host.querySelectorAll('[role="tab"]')].find((t) => t.textContent === name) as HTMLButtonElement
-    expect([...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['macOS or Linux', 'Windows', 'Has It already'])
+    expect([...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['macOS or Linux', 'Windows', 'Already has It'])
     expect(tab('macOS or Linux').getAttribute('aria-selected')).toBe('true')
     // First the line that installs and joins: It installed by itself at a terminal is set up there, and a computer with an It of its own cannot join
     expect(host.querySelector('.pairing .modal-lede')!.textContent).toBe('Run this on the other computer. It installs It there and joins it to this one.')
@@ -581,7 +581,7 @@ describe('adding a machine', () => {
     expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
     expect(host.querySelector('.pair-command.install')).toBeNull()
     // And the joining alone is all that a computer needs that has the command already
-    await press('Has It already')
+    await press('Already has It')
     expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
     expect([...host.querySelectorAll('.pair-command')]).toHaveLength(1)
     // Another of the machine's addresses can be chosen, and one under IPv6 is written so that a shell reads it as one word, in every command
@@ -595,8 +595,8 @@ describe('adding a machine', () => {
     await act(async () => {
       tab('macOS or Linux').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
     })
-    expect(tab('Has It already').getAttribute('aria-selected')).toBe('true')
-    expect(document.activeElement).toBe(tab('Has It already'))
+    expect(tab('Already has It').getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(tab('Already has It'))
   })
 
   test('with the network off, it says to run `it network on` first, since another computer cannot reach It, and the command appears once it is on', async () => {

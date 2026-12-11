@@ -11,7 +11,7 @@ import { About } from './about'
 import { useChoices } from './composer-choices'
 import { keepStay, stayKept } from './composer-data'
 import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid } from './composer-menus'
-import { Dialog, Why } from './dialog'
+import { breakable, Dialog, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { keepLiveFirst, liveFirstNow } from './grid-data'
 import {
@@ -91,7 +91,7 @@ function DisplayItem({
   const renaming = useOpener<HTMLButtonElement>(name !== null)
   const support = pushSupport()
   return (
-    <li className="row">
+    <li className="row row--display">
       {name !== null ? (
         <form
           className="inline row-main"
@@ -170,8 +170,12 @@ function DisplayItem({
       {/* What can be set for the display, a line each under its name */}
       <div className="row-settings">
         {here && support !== 'unsupported' && (
-          <label className="switch" title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : undefined}>
-            <span>Notifications</span>
+          <label className="switch">
+            {/* What has to be done first is said where it can be read: an iPhone has no pointer to rest on a title */}
+            <span className="switch-text">
+              Notifications
+              {support === 'needs-install' && <small className="switch-sub">On an iPhone or iPad, add this site to the Home Screen first</small>}
+            </span>
             <input
               type="checkbox"
               role="switch"
@@ -412,7 +416,7 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
         <>
           <p className="modal-lede">Scan this on the other screen, or open the address there.</p>
           <Qr text={address} />
-          <p className="mono pair-address">{address}</p>
+          <p className="mono pair-address">{breakable(address)}</p>
           <OtherAddresses where={where} />
           <p className="pair-or">
             Or open <span className="mono">{where.address}</span> and type
@@ -845,7 +849,7 @@ export function Settings({
             Type <b>{PHRASE}</b> to confirm.
           </p>
           <div className="inline erase-confirm">
-            <input autoFocus aria-label={`Type ${PHRASE} to confirm`} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={PHRASE} />
+            <input autoFocus aria-label={`Type ${PHRASE} to confirm`} value={typed} onChange={(e) => setTyped(e.target.value)} />
             <button type="button" className="danger solid" disabled={busy || typed.trim().toLowerCase() !== PHRASE} onClick={() => void erase()}>
               Erase everything
             </button>
