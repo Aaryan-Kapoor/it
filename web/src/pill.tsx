@@ -312,9 +312,12 @@ export function Pill({
   const [veil, setVeil] = useState<'on' | 'going' | null>(null)
   // Nothing behind the window of the calls is dimmed, a dim that is going included
   const veilNow = dimmed ? 'on' : holds === 'calls' ? null : veil === 'on' ? (stillPlease() ? null : 'going') : veil
+  const veilEl = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     setVeil(veilNow)
     if (veilNow !== 'going') return
+    // It goes when its fading ends, or after as long where nothing fades
+    if (veilEl.current?.getAnimations?.().length) return
     const gone = setTimeout(() => setVeil(null), VEIL_MS)
     return () => clearTimeout(gone)
   }, [veilNow])
@@ -369,7 +372,14 @@ export function Pill({
     <>
       {/* What is behind the composer is dimmed. Nothing behind a call is */}
       {veilNow && (
-        <div className="pl-veil" aria-hidden="true" data-going={veilNow === 'going' ? '' : undefined} onClick={() => dimmed && !pressClosedMenu() && close()} />
+        <div
+          ref={veilEl}
+          className="pl-veil"
+          aria-hidden="true"
+          data-going={veilNow === 'going' ? '' : undefined}
+          onClick={() => dimmed && !pressClosedMenu() && close()}
+          onAnimationEnd={(e) => e.animationName === 'pl-out' && setVeil((was) => (was === 'going' ? null : was))}
+        />
       )}
       <div className="pl-dock" data-shape={shape}>
         {takesFiles && att.chooser}
