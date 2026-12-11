@@ -319,7 +319,8 @@ describe('the whole site, paired, on plain http', () => {
   }
   const type = (field: Element | null, value: string) =>
     act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value)
+      const kind = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement
+      Object.getOwnPropertyDescriptor(kind.prototype, 'value')!.set!.call(field, value)
       field!.dispatchEvent(new Event('input', { bubbles: true }))
     })
   const key = (to: EventTarget, named: string, more: KeyboardEventInit = {}) =>
@@ -485,7 +486,7 @@ describe('the whole site, paired, on plain http', () => {
 
     // The tour's sentence, copied
     await press('Take the tour')
-    await press('Copy prompt', host.querySelector('.modal-panel')!)
+    await press('Copy', host.querySelector('.modal-panel')!)
     expect(copied).toEqual(['Give me the It tour.'])
     expect(host.querySelector('.modal-panel .copyable-btn')?.textContent).toBe('Copied')
     await key(document, 'Escape')
@@ -580,7 +581,7 @@ describe('the whole site, paired, on plain http', () => {
 
     // Typed to the page's agent
     await press('Type to Claude Code')
-    await type(host.querySelector('input[aria-label="Type to Claude Code"]'), 'Plan B, please')
+    await type(host.querySelector('textarea[aria-label="Type to Claude Code"]'), 'Plan B, please')
     await press('Send')
     expect(calls).toContain('actions:message')
     // The page's link, copied

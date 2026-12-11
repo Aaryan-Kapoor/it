@@ -17,19 +17,23 @@ interface Itself {
 /** The four ports It uses, counted from the one the service says it counts from. */
 const ports = (base: number): string => [base, contentPort(base), base + PORTS.backendApi, base + PORTS.backendSite].join(' · ')
 
-/** One fact: what it is about, how it stands, and under that the command that changes it. */
-function Fact({ name, value, change }: { name: string; value: string; change?: string }) {
+/**
+ * One fact: what it is about, how it stands, and under that the command that changes it. A short
+ * value stands at the row's end; a long one (`under`) is a line of its own under the name.
+ */
+function Fact({ name, value, change, under = false }: { name: string; value: string; change?: string; under?: boolean }) {
   return (
     <li className="row">
       <span className="row-main">
         <span className="row-name">{name}</span>
+        {under && <span className="row-value row-value--under">{value}</span>}
         {change && (
           <span className="row-sub">
             <code>{change}</code>
           </span>
         )}
       </span>
-      <span className="row-value">{value}</span>
+      {!under && <span className="row-value">{value}</span>}
     </li>
   )
 }
@@ -52,8 +56,8 @@ export function About() {
           value={said(itself?.usage, 'Sent', 'Not sent')}
           change={itself?.usage === false ? 'it telemetry on' : itself?.usage === true ? 'it telemetry off' : undefined}
         />
-        <Fact name="Ports" value={itself ? ports(itself.port) : '…'} />
-        <Fact name="Kept in" value="~/.it on the machine It runs on, unless it was set up in another folder" />
+        <Fact name="Ports" value={itself ? ports(itself.port) : '…'} under />
+        <Fact name="Kept in" value="~/.it on the machine It runs on, unless it was set up in another folder" under />
       </ul>
     </section>
   )

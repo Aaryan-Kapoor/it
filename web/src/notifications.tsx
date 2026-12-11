@@ -3,7 +3,7 @@
 // own short words ("Link copied") are shown in the same place, and are kept nowhere.
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { IconBell } from './brand'
+import { IconBell, IconX } from './brand'
 import { ago, api, displayKey, type Id, navigate, refusal, useNow } from './lib'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
@@ -66,11 +66,13 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
       <p className={`note-text ${kind}-text`}>{n.text}</p>
       {n.buttons.length > 0 && (
         <div className="note-buttons toast-actions">
-          {n.buttons.map((b) => (
+          {n.buttons.map((b, i) => (
             <button
               key={b.action}
               type="button"
-              className={`toast-btn${n.answer === b.action ? ' toast-btn--chosen' : ''}`}
+              // The agent's first answer is the one it offers first, and is drawn as the one to press
+              // Once answered, only the answer given stands out
+              className={`toast-btn${i === 0 && n.answer === null ? ' toast-btn--first' : ''}${n.answer === b.action ? ' toast-btn--chosen' : ''}`}
               aria-pressed={n.answer === b.action}
               disabled={n.answer !== null || sending !== null}
               onClick={(e) => {
@@ -118,6 +120,9 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
   )
 }
 
+/** A notification's words cut to a few, to name a button that belongs to it */
+const short = (text: string) => (text.length > 60 ? `${text.slice(0, 57).trimEnd()}…` : text)
+
 /** New notifications, shown over whatever is on screen. */
 export function Toasts() {
   const notes = useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined
@@ -142,7 +147,7 @@ export function Toasts() {
     return () => timers.forEach(clearTimeout)
   }, [passing])
 
-  if (!fresh.length && !own.length) return null
+  // The region is there while nothing is in it, so that what comes into it is said: one made with its words already in it is often not
   return (
     <div className="toasts toast-stack" aria-live="polite">
       {own.map((s) => (
@@ -225,6 +230,8 @@ export function Bell({ compact = false }: { compact?: boolean }) {
         <IconBell />
         {unseen > 0 && <span className="count notif-badge">{unseen > 9 ? '9+' : unseen}</span>}
       </button>
+      {/* On a phone, where the tray is a sheet, the dimmed screen round it takes the tap that closes it, which goes no further */}
+      {open && <div className="notif-scrim" aria-hidden="true" onClick={() => setOpen(false)} />}
       {open && (
         <div
           ref={panel}
@@ -240,11 +247,19 @@ export function Bell({ compact = false }: { compact?: boolean }) {
               <button
                 type="button"
                 className="link notif-clear"
-                onClick={() => void dismiss({ key: displayKey(), ids: (notes ?? []).map((n) => n.id as Id<'notifications'>) })}
+                onClick={() => {
+                  // What the keyboard was on goes, and the tray it was in stays
+                  panel.current?.focus()
+                  void dismiss({ key: displayKey(), ids: (notes ?? []).map((n) => n.id as Id<'notifications'>) })
+                }}
               >
                 Clear all
               </button>
             )}
+            {/* On a phone the tray is a sheet over the screen, and is closed from its own head as well */}
+            <button type="button" className="notif-close" aria-label="Close" title="Close" onClick={() => setOpen(false)}>
+              <IconX />
+            </button>
           </div>
           {(notes ?? []).length === 0 && <p className="notif-empty">Nothing new.</p>}
           {/* Said where notifications are read, on a screen that cannot be told of one once the site is closed */}
@@ -258,17 +273,30 @@ export function Bell({ compact = false }: { compact?: boolean }) {
                   {n.slug && (
                     <button
                       type="button"
-                      className="link notif-clear"
+                      className="link notif-open"
                       onClick={() => {
                         setOpen(false)
                         navigate(`/p/${n.slug}`)
                       }}
                     >
-                      Open
+                      Open page<span className="sr-only">{`: ${short(n.text)}`}</span>
                     </button>
                   )}
-                  <button type="button" className="link notif-clear" onClick={() => void dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })}>
-                    Dismiss
+                  {/* An x to put it away, named for what it puts away */}
+                  <button
+                    type="button"
+                    className="notif-x"
+                    title="Dismiss"
+                    onClick={(e) => {
+                      // The keyboard goes on to the next one's x, or the one before's, or the tray, and is not left nowhere as this one goes
+                      const item = e.currentTarget.closest('li')
+                      const next = (item?.nextElementSibling ?? item?.previousElementSibling)?.querySelector<HTMLButtonElement>('.notif-x')
+                      ;(next ?? panel.current)?.focus()
+                      void dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })
+                    }}
+                  >
+                    <IconX />
+                    <span className="sr-only">{`Dismiss: ${short(n.text)}`}</span>
                   </button>
                 </div>
               </li>

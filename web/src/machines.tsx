@@ -17,8 +17,8 @@ import {
   wakesOn,
 } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Copyable, Dialog } from './dialog'
+import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { Copyable, Dialog, Why } from './dialog'
 import { ago, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
 import { NoAddress, OtherAddresses, useWhere } from './network'
 import { RevokeMachine } from './paired'
@@ -146,22 +146,34 @@ const CODE_MS = 10 * 60_000
 /** How long the site says that an update it was asked for is over, and what is left to do after it. */
 const DONE_SAID_MS = 6 * 60 * 60_000
 
+/** The other computer, as the person says what it is, and the name each choice goes by. */
+type JoinWay = 'sh' | 'windows' | 'has'
+const JOIN_WAYS: { way: JoinWay; label: string }[] = [
+  { way: 'sh', label: 'macOS or Linux' },
+  { way: 'windows', label: 'Windows' },
+  { way: 'has', label: 'Has It' },
+]
+
 /**
  * Adding a machine: another computer where the person's agents run joins this It with a code
- * that works once. What is shown first is one line to run there, which installs It and joins
+ * that works once. The person says what the other computer is, as one of three tabs, and is shown
+ * only what to do on it. On macOS or Linux that is one line to run, which installs It and joins
  * and sets no It up on that computer: installed by itself at a terminal, It asks where the
- * person's It is, and a computer that is given an It of its own cannot join another. Under it
- * is the joining alone, which is what is pasted when the install asks, as it does on Windows,
- * and what a computer runs that has the command already. Both
- * name this machine's address on the person's network, which another computer can reach only
- * once the network is on: until then the dialog shows the command that turns it on, and the
- * others appear by themselves.
+ * person's It is, and a computer that is given an It of its own cannot join another. On Windows
+ * It is installed first, and the joining alone is pasted when the install asks. A computer that
+ * has the command already runs the joining alone. Each command has a line of its own, the
+ * dialog's whole width, with Copy over it. Every one names this machine's address on the
+ * person's network, which another computer can reach only once the network is on: until then
+ * the dialog shows how to turn it on, and the commands appear by themselves.
  */
 function AddMachine({ onClose }: { onClose: () => void }) {
   const convex = useConvex()
   const where = useWhere()
   const [made, setMade] = useState<{ code: string; expiresAt: number } | null>(null)
   const [error, setError] = useState('')
+  const [way, setWay] = useState<JoinWay>('sh')
+  const tabs = useRef<(HTMLButtonElement | null)[]>([])
+  const id = useId()
   const now = useNow(5_000)
   const add = useCallback(async () => {
     try {
@@ -182,8 +194,18 @@ function AddMachine({ onClose }: { onClose: () => void }) {
   const ranOut = made !== null && made.expiresAt <= now
   // An address under IPv6 is written in brackets, which a shell would read as more than they are
   const quoted = (address: string) => (address.includes('[') ? `"${address}"` : address)
+  // The arrow keys move along the tabs, as they do along any row of tabs, and Home and End go to either end
+  const keys = (e: KeyboardEvent, at: number) => {
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: JOIN_WAYS.length - 1 }[e.key]
+    if (to === undefined) return
+    e.preventDefault()
+    const next = (to + JOIN_WAYS.length) % JOIN_WAYS.length
+    setWay(JOIN_WAYS[next]!.way)
+    tabs.current[next]?.focus()
+  }
+  const join = made && where.address ? `it login --url ${quoted(where.address)} --code ${made.code}` : ''
   return (
-    <Dialog eyebrow="Machines" title="Add a machine" onClose={onClose} className="pairing">
+    <Dialog title="Add a machine" onClose={onClose} className="pairing">
       {ranOut ? (
         <>
           <p className="modal-lede">That code has run out.</p>
@@ -195,16 +217,66 @@ function AddMachine({ onClose }: { onClose: () => void }) {
         !error && <p className="modal-lede">Making a code…</p>
       ) : where.address ? (
         <>
-          <p className="modal-lede">Run this on the other computer. It installs It there and joins it to this one.</p>
-          <div className="pair-command install">
-            <Copyable prompt text={`${INSTALL.sh} -s -- login --url ${quoted(where.address)} --code ${made.code}`} />
+          <div className="pair-ways" role="tablist" aria-label="The other computer">
+            {JOIN_WAYS.map((w, i) => (
+              <button
+                key={w.way}
+                ref={(b) => {
+                  tabs.current[i] = b
+                }}
+                type="button"
+                role="tab"
+                id={`${id}-${w.way}`}
+                className="pair-way"
+                aria-selected={way === w.way}
+                aria-controls={`${id}-panel`}
+                tabIndex={way === w.way ? 0 : -1}
+                onClick={() => setWay(w.way)}
+                onKeyDown={(e) => keys(e, i)}
+              >
+                {w.label}
+              </button>
+            ))}
           </div>
-          <p className="modal-sub">
-            On Windows, install It with <code>{INSTALL.ps}</code>. When it asks where your It is, choose “On another computer of mine” and paste the line below.
-            That line is also all that a computer needs that has the <code>it</code> command already.
-          </p>
-          <div className="pair-command join">
-            <Copyable prompt text={`it login --url ${quoted(where.address)} --code ${made.code}`} />
+          <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${way}`}>
+            {way === 'sh' && (
+              <div className="pair-step">
+                <p className="modal-lede">Run this on the other computer. It installs It there and joins it to this one.</p>
+                <div className="pair-command install">
+                  <Copyable prompt title="Terminal" text={`${INSTALL.sh} -s -- login --url ${quoted(where.address)} --code ${made.code}`} />
+                </div>
+              </div>
+            )}
+            {way === 'windows' && (
+              <>
+                <div className="pair-step">
+                  <p>
+                    <b>1.</b> Install It in PowerShell on the other computer.
+                  </p>
+                  <div className="pair-command windows">
+                    <Copyable prompt="PS>" title="PowerShell" text={INSTALL.ps} />
+                  </div>
+                </div>
+                <div className="pair-step">
+                  <p>
+                    <b>2.</b> When it asks where your It is, choose “On another computer of mine” and paste this line.
+                  </p>
+                  <div className="pair-command join">
+                    <Copyable title="The line to paste" text={join} />
+                  </div>
+                </div>
+              </>
+            )}
+            {way === 'has' && (
+              <div className="pair-step">
+                <p className="modal-lede">
+                  On a computer that has the <code>it</code> command already, this line is all it needs.
+                </p>
+                <div className="pair-command join">
+                  <Copyable prompt title="Terminal" text={join} />
+                </div>
+              </div>
+            )}
           </div>
           <OtherAddresses where={where} />
         </>
@@ -220,7 +292,7 @@ function AddMachine({ onClose }: { onClose: () => void }) {
         <button type="button" onClick={onClose}>
           Done
         </button>
-        {made && !ranOut && <span className="modal-sub">One machine, once, for ten minutes.</span>}
+        {made && !ranOut && where.address && <span className="modal-sub">This code works once, on one machine, for ten minutes.</span>}
       </div>
     </Dialog>
   )
@@ -407,6 +479,9 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
     )
   const machineId = m.id as Id<'machines'>
   const known = m.harnesses.filter((h) => (HARNESSES as readonly string[]).includes(h.id))
+  // Apps It cannot connect to here yet are named together in one line: there is nothing to do about them on this page
+  const usable = known.filter((h) => h.addon !== 'unavailable')
+  const notYet = known.filter((h) => h.addon === 'unavailable')
 
   return (
     <section className="panel">
@@ -456,122 +531,157 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
       {online && m.paused && <p className="panel-note">{pausedFor(m.paused, m.name)}</p>}
       {known.length === 0 ? (
         <p className="panel-note">
-          {m.connectorVersion === null ? 'Run it setup on this machine to look for agent apps.' : 'No agent app was found on this machine.'}
+          {m.connectorVersion === null ? (
+            <>
+              Run <code>it setup</code> on this machine to look for agent apps.
+            </>
+          ) : (
+            'No agent app was found on this machine.'
+          )}
         </p>
       ) : (
-        <ul className="rows checks">
-          {known.map((h) => {
-            const wanted = m.wanted.includes(h.id)
-            const fixed = h.addon === 'unavailable' || h.addon === 'too_old'
-            const is = standing(h, wanted, online)
-            // Only for a selected app It can reopen a closed conversation of
-            const couldWake = wanted && !fixed && (WAKES as readonly string[]).includes(h.id)
-            // And only on a machine of a system It reopens conversations on
-            const wakeable = couldWake && wakesOn(m.system, m.reopens)
-            const wakes = m.wakes.some((w) => w.harness === h.id)
-            // Whether a conversation It reopens runs under the app's own automatic reviewer: only for an app that has one, and only said where Auto-wake is on
-            // The mode its reopened conversations run in: only for an app that offers a choice, and only said where Auto-wake is on
-            const modes = wakeable && wakes ? WAKE_MODES[h.id as AppName] : undefined
-            const mode = wakeModeOf(m.wakeModes, h.id)
-            // Whether the person has chosen a mode for it here, or the app's default is in force only because nothing was chosen.
-            // Showing the choice never chooses: only a click does
-            const chosenHere = (m.wakeModes ?? []).some((w) => w.harness === h.id)
-            return (
-              <li key={h.id} className="row">
-                <label className="row-main switch-row">
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-checked={wanted}
-                    checked={wanted}
-                    disabled={fixed}
-                    // One box at a time: two ticked in quick succession must not undo each other
-                    onChange={(e) => act(toggle({ machineId, harness: h.id, on: e.target.checked }))}
-                  />
-                  <span className="row-name check-name">
-                    {LABEL[h.id] ?? h.id}
-                    {h.version && <span className="mono row-version">{h.version}</span>}
-                  </span>
-                </label>
-                <span className="status check-note" data-tone={is.tone} title={is.title}>
-                  {is.word}
-                </span>
-                {/* Why, and what to do about it, in words that can be read without a pointer */}
-                {is.tone !== 'ok' && is.detail && <span className="row-detail">{is.detail}</span>}
-                {wanted && h.addon === 'disabled' && (TURNS_ON as readonly string[]).includes(h.id) && <TurnBackOn m={m} h={h} online={online} act={act} />}
-                {wakeable && (
-                  <label
-                    className="row-detail switch-row wake-row"
-                    title="Runs this agent on this machine, with nobody watching, when you use a page whose conversation is closed."
-                  >
+        usable.length > 0 && (
+          <ul className="rows checks">
+            {usable.map((h) => {
+              const wanted = m.wanted.includes(h.id)
+              const fixed = h.addon === 'unavailable' || h.addon === 'too_old'
+              const is = standing(h, wanted, online)
+              // Only for a selected app It can reopen a closed conversation of
+              const couldWake = wanted && !fixed && (WAKES as readonly string[]).includes(h.id)
+              // And only on a machine of a system It reopens conversations on
+              const wakeable = couldWake && wakesOn(m.system, m.reopens)
+              const wakes = m.wakes.some((w) => w.harness === h.id)
+              // Whether a conversation It reopens runs under the app's own automatic reviewer: only for an app that has one, and only said where Auto-wake is on
+              // The mode its reopened conversations run in: only for an app that offers a choice, and only said where Auto-wake is on
+              const modes = wakeable && wakes ? WAKE_MODES[h.id as AppName] : undefined
+              const mode = wakeModeOf(m.wakeModes, h.id)
+              // Whether the person has chosen a mode for it here, or the app's default is in force only because nothing was chosen.
+              // Showing the choice never chooses: only a click does
+              const chosenHere = (m.wakeModes ?? []).some((w) => w.harness === h.id)
+              return (
+                <li key={h.id} className="row">
+                  <label className="row-main switch-row">
                     <input
                       type="checkbox"
                       role="switch"
-                      aria-checked={wakes}
-                      aria-label={`Auto-wake ${LABEL[h.id] ?? h.id}`}
-                      checked={wakes}
-                      // A connection failure must not stop the owner from turning existing permission off.
-                      disabled={!wakes && h.addon !== 'connected' && h.addon !== 'needs_approval'}
-                      onChange={(e) => act(wake({ machineId, harness: h.id, on: e.target.checked }))}
+                      aria-checked={wanted}
+                      checked={wanted}
+                      disabled={fixed}
+                      // One box at a time: two ticked in quick succession must not undo each other
+                      onChange={(e) => act(toggle({ machineId, harness: h.id, on: e.target.checked }))}
                     />
-                    <span className="wake-name">Auto-wake</span>
-                    {/* Said where it can be read, and not only where a pointer rests: it is on from the start, and it runs an agent with nobody there */}
-                    <span className="row-sub">
-                      {wakes && h.runtime?.state === 'incompatible'
-                        ? 'On, waiting for the add-on to be repaired'
-                        : wakes && h.runtime?.idle === false
-                          ? 'On, waiting while this app is open'
-                          : wakes
-                            ? 'On. When you use a page whose conversation is closed, It reopens it and runs this agent here with nobody watching'
-                            : 'Off. A click waits until you open its conversation again'}
+                    <span className="row-name check-name">
+                      {LABEL[h.id] ?? h.id}
+                      {h.version && <span className="mono row-version">{h.version}</span>}
                     </span>
                   </label>
-                )}
-                {modes && (
-                  <div className="row-detail wake-modes">
-                    <label className="wake-name wake-modes-name" htmlFor={`wake-mode-${machineId}-${h.id}`}>
-                      How {LABEL[h.id] ?? h.id} is reopened
-                    </label>
-                    {modes.choices.length === 1 ? (
-                      // One mode is no choice: its name, as plain text
-                      <span id={`wake-mode-${machineId}-${h.id}`} className="wake-mode-one">
-                        {modes.choices[0]!.label}
-                      </span>
+                  <span className="status check-note" data-tone={is.tone} title={is.title}>
+                    {is.word}
+                  </span>
+                  {/* Why, and what to do about it: in words that can be read without a pointer where something is wrong, and a press away where nothing is */}
+                  {is.tone !== 'ok' &&
+                    is.detail &&
+                    (is.tone === 'bad' ? (
+                      <span className="row-detail">{withCode(is.detail)}</span>
                     ) : (
-                      <select
-                        id={`wake-mode-${machineId}-${h.id}`}
-                        className="grid-sort wake-mode-pick"
-                        // Nothing chosen shows the starting value as that, and choosing the same mode makes it a choice of the person's own
-                        value={chosenHere ? (mode ?? '') : ''}
-                        onChange={(e) => {
-                          if (e.target.value) act(chooseMode({ machineId, harness: h.id, mode: e.target.value }))
-                        }}
+                      <Why about={LABEL[h.id] ?? h.id}>{withCode(is.detail)}</Why>
+                    ))}
+                  {wanted && h.addon === 'disabled' && (TURNS_ON as readonly string[]).includes(h.id) && <TurnBackOn m={m} h={h} online={online} act={act} />}
+                  {wakeable && (
+                    <div className="row-detail wake">
+                      <label
+                        className="switch-row wake-row"
+                        title="Runs this agent on this machine, with nobody watching, when you use a page whose conversation is closed."
                       >
-                        {!chosenHere && (
-                          <option value="">{`Starting value: ${modes.choices.find((c) => c.id === modes.default)?.label ?? modes.default}`}</option>
-                        )}
-                        {modes.choices.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.recommended ? `${c.label} (recommended)` : c.label}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    {/* One line, for the mode in force now: on a machine whose It is from before the choice, what that It does instead */}
-                    <span className="row-sub wake-mode-say">
-                      {!(m.modes ?? []).includes(h.id)
-                        ? chosenHere
-                          ? 'This machine runs an older It, which holds to this choice only once it is updated.'
-                          : `This machine runs an older It, which reopens ${LABEL[h.id] ?? h.id} as it always did until it is updated.`
-                        : (modes.choices.find((c) => c.id === mode)?.says ?? modes.choices[0]!.says)}
-                    </span>
-                  </div>
-                )}
-                {couldWake && !wakeable && <span className="row-detail row-sub">{noWakeHere(m.system)}</span>}
-              </li>
-            )
-          })}
-        </ul>
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          aria-checked={wakes}
+                          aria-label={`Auto-wake ${LABEL[h.id] ?? h.id}`}
+                          checked={wakes}
+                          // A connection failure must not stop the owner from turning existing permission off.
+                          disabled={!wakes && h.addon !== 'connected' && h.addon !== 'needs_approval'}
+                          onChange={(e) => act(wake({ machineId, harness: h.id, on: e.target.checked }))}
+                        />
+                        <span className="wake-name">Auto-wake</span>
+                        {/* Said where it can be read, and not only where a pointer rests, before it is turned on as well as after: it runs an agent with nobody there */}
+                        <span className="row-sub">
+                          {wakes && h.runtime?.state === 'incompatible'
+                            ? 'On, waiting for the add-on to be repaired'
+                            : wakes && h.runtime?.idle === false
+                              ? 'On, waiting while this app is open'
+                              : `Opens ${LABEL[h.id] ?? h.id} here, with nobody watching, when you use a page whose conversation is closed.`}
+                        </span>
+                      </label>
+                      {modes && (
+                        <div className="wake-modes">
+                          <label className="wake-name wake-modes-name" htmlFor={`wake-mode-${machineId}-${h.id}`}>
+                            How {LABEL[h.id] ?? h.id} is reopened
+                          </label>
+                          {modes.choices.length === 1 ? (
+                            // One mode is no choice: its name, as plain text
+                            <span id={`wake-mode-${machineId}-${h.id}`} className="wake-mode-one">
+                              {modes.choices[0]!.label}
+                            </span>
+                          ) : (
+                            <select
+                              id={`wake-mode-${machineId}-${h.id}`}
+                              className="grid-sort wake-mode-pick"
+                              // Nothing chosen shows the starting value as that, and choosing the same mode makes it a choice of the person's own
+                              value={chosenHere ? (mode ?? '') : ''}
+                              onChange={(e) => {
+                                if (e.target.value) act(chooseMode({ machineId, harness: h.id, mode: e.target.value }))
+                              }}
+                            >
+                              {!chosenHere && (
+                                <option value="">{`${modes.choices.find((c) => c.id === modes.default)?.label ?? modes.default} (default)`}</option>
+                              )}
+                              {modes.choices.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.recommended ? `${c.label} (recommended)` : c.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          {/* One line, for the mode in force now: on a machine whose It is from before the choice, what that It does instead */}
+                          <span className="row-sub wake-mode-say">
+                            {!(m.modes ?? []).includes(h.id)
+                              ? chosenHere
+                                ? 'This machine runs an older It, which holds to this choice only once it is updated.'
+                                : `This machine runs an older It, which reopens ${LABEL[h.id] ?? h.id} as it always did until it is updated.`
+                              : (modes.choices.find((c) => c.id === mode)?.says ?? modes.choices[0]!.says)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {couldWake && !wakeable && <span className="row-detail row-sub">{noWakeHere(m.system)}</span>}
+                </li>
+              )
+            })}
+          </ul>
+        )
+      )}
+      {notYet.length > 0 && (
+        <div className="row not-yet">
+          <span className="row-sub not-yet-names">
+            Not available yet:{' '}
+            {notYet
+              .slice(0, -1)
+              .map((h) => `${LABEL[h.id] ?? h.id}, `)
+              .join('')}
+          </span>
+          <Why
+            about={`${notYet.map((h) => LABEL[h.id] ?? h.id).join(', ')} not available yet`}
+            tail={<span className="row-sub">{LABEL[notYet.at(-1)!.id] ?? notYet.at(-1)!.id}</span>}
+          >
+            {notYet.map((h) => (
+              <span key={h.id} className="not-yet-why">
+                {h.detail ? withCode(h.detail) : `It cannot connect to ${LABEL[h.id] ?? h.id} here yet.`}
+              </span>
+            ))}
+          </Why>
+        </div>
       )}
       {error && (
         <p className="error" role="alert">

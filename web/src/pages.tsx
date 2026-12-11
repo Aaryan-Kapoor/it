@@ -2,7 +2,7 @@
 
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
-import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   copy,
   IconBack,
@@ -91,6 +91,8 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
   const remove = useMutation(api.artifacts.remove)
   // The agent apps that made these pages, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set((pages ?? []).map((p) => p.agent).filter((a): a is string => a !== null))].sort(), [pages])
+  // A card names the machine its page came from only where the pages come from more than one: the same name on every card says nothing
+  const machines = useMemo(() => new Set((pages ?? []).map((p) => p.machine).filter(Boolean)).size, [pages])
   const filter = by !== null && agents.includes(by) ? by : null
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -178,7 +180,8 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
               <a
                 href={`/p/${p.slug}`}
                 className="cover card-preview"
-                aria-label={p.title}
+                // Named for the page, and for what its badges say, which a name in place of the link's content would hide
+                aria-label={[p.title, now - p.updatedAt < LIVE_MS && 'live', p.pending > 0 && `${p.pending} waiting`].filter(Boolean).join(', ')}
                 onClick={(e) => {
                   e.preventDefault()
                   navigate(`/p/${p.slug}`)
@@ -191,6 +194,7 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                   title={p.title}
                   cover={
                     <span className="card-fallback card-fallback--bare" style={{ '--seed-h': hueOf(p.id) } as CSSProperties}>
+                      <span className="card-fallback-title">{p.title}</span>
                       <span className="card-fallback-kind">{agentName(p.agent) ?? NOUN.One}</span>
                     </span>
                   }
@@ -259,7 +263,24 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                   {p.pinned && <span className="card-pin" role="img" aria-label="Pinned" />}
                   {p.title}
                 </a>
-                <span className="card-meta card-sub">{[agentName(p.agent), p.machine, ago(p.updatedAt, now)].filter(Boolean).join(' · ')}</span>
+                {/* Who made it, when, and where, each kept whole on its line, with what parts them breaking between them.
+                    When comes before where, which is the first to go where there is no room */}
+                <span className="card-meta card-sub">
+                  {[agentName(p.agent), ago(p.updatedAt, now), machines > 1 ? p.machine : null]
+                    .filter((part): part is string => Boolean(part))
+                    .flatMap((part, i) =>
+                      i === 0
+                        ? [<span key={part}>{part}</span>]
+                        : // The dot goes with what follows it, and the line breaks before it if at all
+                          [
+                            ' ',
+                            <span key={`by-${part}`} className="card-sep">
+                              {'·\u00a0'}
+                            </span>,
+                            <span key={part}>{part}</span>,
+                          ],
+                    )}
+                </span>
               </div>
               {/* A screen that cannot hover is shown this in place of the tray, which it opens. Opened from the keyboard, it takes the focus to the first action */}
               {owner && (
@@ -427,6 +448,8 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
   /** Whether the box to type to the page's agent in is open, and the button that opens it. */
   const [talking, setTalking] = useState(false)
+  // A line of the agent's tucked into the bubble, waiting to be read: said in the bubble's name and drawn as a dot on it
+  const [talkWaiting, setTalkWaiting] = useState(false)
   const talkButton = useRef<HTMLButtonElement>(null)
   // Whether something done here is with the page's agent, or on its way to it, and not yet
   // answered: shown as a line that moves under the bar, which is seen where the few words
@@ -461,7 +484,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
       e.key === 'Escape' &&
       !e.defaultPrevented &&
       !escapeLeavesFullscreen() &&
-      !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel') &&
+      !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open') &&
       navigate('/')
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
@@ -569,10 +592,12 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
             <button
               ref={talkButton}
               type="button"
-              className="nav-action"
-              aria-pressed={talking}
+              className="nav-action talk-btn"
+              data-waiting={talkWaiting || undefined}
+              aria-expanded={talking}
+              aria-controls={talking ? 'page-talk' : undefined}
               title={`Type to ${agentName(page.agent) ?? 'your agent'}`}
-              aria-label={`Type to ${agentName(page.agent) ?? 'your agent'}`}
+              aria-label={`Type to ${agentName(page.agent) ?? 'your agent'}${talkWaiting ? ', a new line waits' : ''}`}
               onClick={() => setTalking(!talking)}
             >
               <IconSay />
@@ -591,23 +616,26 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
           </button>
           <FullscreenButton />
         </div>
+        {page.version !== null && (
+          <Talk
+            // Another page is another box: what was being typed to one agent is not sent to the next
+            key={page.id}
+            user={user}
+            artifactId={page.id as Id<'artifacts'>}
+            agent={agentName(page.agent)}
+            said={page.said ?? null}
+            open={talking}
+            onOpen={() => setTalking(true)}
+            onAway={() => talkButton.current?.focus()}
+            onWaiting={setTalkWaiting}
+            // Closed from the box, with Escape: the keyboard goes back to the button that opened it
+            onClose={() => {
+              setTalking(false)
+              talkButton.current?.focus()
+            }}
+          />
+        )}
       </header>
-      {page.version !== null && (
-        <Talk
-          // Another page is another box: what was being typed to one agent is not sent to the next
-          key={page.id}
-          user={user}
-          artifactId={page.id as Id<'artifacts'>}
-          agent={agentName(page.agent)}
-          said={page.said ?? null}
-          open={talking}
-          // Closed from the box, with Escape: the keyboard goes back to the button that opened it
-          onClose={() => {
-            setTalking(false)
-            talkButton.current?.focus()
-          }}
-        />
-      )}
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
       ) : (
@@ -799,6 +827,8 @@ export function inHand(
 
 /** How long what an agent said above a page is shown by itself. After that it is there for whoever opens the box. */
 export const SAID_FOR_MS = 30 * 60_000
+/** How long a new line stays out of the bubble by itself on a screen that cannot hover. */
+const TUCK_MS = 15_000
 
 /**
  * What passes between a person at a page and the page's agent that needs nothing of the page
@@ -816,14 +846,22 @@ function Talk({
   agent,
   said,
   open,
+  onOpen,
   onClose,
+  onAway,
+  onWaiting,
 }: {
   user: string
   artifactId: Id<'artifacts'>
   agent: string | null
   said: { text: string; at: number } | null
   open: boolean
+  onOpen: () => void
   onClose: () => void
+  /** Gives the keyboard back to the bubble, when the line it was on goes away from under it */
+  onAway: () => void
+  /** Told whether a line is tucked into the bubble, waiting to be read, so that the bubble can say so */
+  onWaiting: (waiting: boolean) => void
 }) {
   const convex = useConvex()
   const now = useNow()
@@ -832,7 +870,8 @@ function Talk({
   const [text, setText] = useState(() => restored?.text ?? '')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
-  const box = useRef<HTMLInputElement>(null)
+  const box = useRef<HTMLTextAreaElement>(null)
+  const peek = useRef<HTMLElement>(null)
   const edits = useRef(0)
   // One id for what is in the box until it has been taken, so that sending it twice over a
   // connection that dropped is one message. Not `randomUUID`, which a browser offers only to a
@@ -859,7 +898,82 @@ function Talk({
     if (open) box.current?.focus()
   }, [open])
   const line = said && said.at > closed && (open || now - said.at < SAID_FOR_MS) ? said : null
-  if (!open && !line) return null
+  // A new line comes out of the bubble over the page, and goes back into it, with a dot on the
+  // bubble, once the person turns to the page: it is not left over the page they are using
+  const [tucked, setTucked] = useState(false)
+  // What the person sent last, said under the agent's line until the agent says something newer
+  const [lastSent, setLastSent] = useState<string | null>(null)
+  const lineAt = line?.at ?? null
+  useEffect(() => {
+    void lineAt
+    setTucked(false)
+    setLastSent(null)
+  }, [lineAt])
+  useEffect(() => {
+    if (open || lineAt === null) return
+    const turned = () => {
+      // The page's frame takes the focus as the person clicks or types in the page
+      if (document.activeElement?.tagName === 'IFRAME') setTucked(true)
+    }
+    window.addEventListener('blur', turned)
+    // On a screen a finger is used on, a tap in the page need not move the focus, so the line
+    // goes back into the bubble by itself after a while
+    const touch = typeof matchMedia === 'function' && matchMedia('(hover: none)').matches
+    // Not once the person has touched it or the keyboard is in it, as someone reading it is
+    const held = { now: false }
+    const hold = () => {
+      held.now = true
+    }
+    const card = peek.current
+    card?.addEventListener('pointerdown', hold)
+    card?.addEventListener('focusin', hold)
+    const later = touch ? setTimeout(() => !held.now && !card?.contains(document.activeElement) && setTucked(true), TUCK_MS) : undefined
+    return () => {
+      window.removeEventListener('blur', turned)
+      card?.removeEventListener('pointerdown', hold)
+      card?.removeEventListener('focusin', hold)
+      clearTimeout(later)
+    }
+  }, [open, lineAt])
+  const waiting = !open && tucked && lineAt !== null
+  useEffect(() => onWaiting(waiting), [waiting, onWaiting])
+  // How tall the agent's new line stands, for a notice to come up above it on a phone rather than over it
+  const peeking = !open && !tucked && lineAt !== null
+  useLayoutEffect(() => {
+    const el = peek.current
+    if (!peeking || !el || typeof ResizeObserver === 'undefined') return
+    const root = document.documentElement
+    const tall = new ResizeObserver(() => root.style.setProperty('--peek-h', `${el.offsetHeight}px`))
+    tall.observe(el)
+    return () => {
+      tall.disconnect()
+      root.style.removeProperty('--peek-h')
+    }
+  }, [peeking])
+  // The box is as tall as what is in it, up to a few lines, after which it scrolls
+  useLayoutEffect(() => {
+    void text
+    void open
+    const el = box.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
+  }, [text, open])
+  const name = agent ?? 'Your agent'
+  // Each new line is said aloud once, as it comes, from a region that is there before it, to whoever cannot see it
+  const heard = (
+    <span className="sr-only" role="status">
+      {line ? `${name}: ${line.text}` : ''}
+    </span>
+  )
+  // The region stays where it is as what is beside it comes and goes, so that it is not made afresh with the line already in it
+  if (!open && !line)
+    return (
+      <>
+        {heard}
+        {null}
+      </>
+    )
   const send = async () => {
     const typed = text.trim()
     if (!typed || sending) return
@@ -877,6 +991,7 @@ function Talk({
     try {
       await message(convex, user, artifactId, id.current, typed)
       id.current = fresh()
+      setLastSent(typed)
       if (edits.current === sent) setText('')
     } catch (err) {
       if (!pendingMessage(user, artifactId)) pendingDraft.current = null
@@ -885,13 +1000,19 @@ function Talk({
       setSending(false)
     }
   }
-  return (
-    <div className="page-talk">
-      {line && (
-        // Said aloud as it arrives, to whoever cannot see it
-        <p className="page-talk-said" role="status">
-          <b>{agent ?? 'Your agent'}</b>
-          <span>{line.text}</span>
+  // The agent's line, as a bubble from it, with who said it and when over it, and, out of the bubble, the way to put it away
+  const bubble = (dismissable: boolean) =>
+    line && (
+      <div className="page-talk-said">
+        <p className="page-talk-meta">
+          <span className="page-talk-avatar" aria-hidden="true">
+            {name.slice(0, 1)}
+          </span>
+          <b className="page-talk-who">{name}</b>
+          <small className="page-talk-when">{ago(line.at, now)}</small>
+        </p>
+        <span className="page-talk-text">{line.text}</span>
+        {dismissable && (
           <button
             type="button"
             className="page-talk-x"
@@ -900,13 +1021,89 @@ function Talk({
             onClick={() => {
               sessionStorage.setItem(closedKey, String(line.at))
               setClosed(line.at)
+              onAway()
             }}
           >
             <IconX />
           </button>
-        </p>
-      )}
-      {open && (
+        )}
+      </div>
+    )
+  if (!open) {
+    // Tucked into the bubble: nothing over the page, and the bubble has a dot for it
+    if (tucked)
+      return (
+        <>
+          {heard}
+          <div className="page-talk page-talk--tucked" hidden />
+        </>
+      )
+    return (
+      <>
+        {heard}
+        <section
+          ref={peek}
+          className="page-talk page-talk--peek"
+          aria-label={`New from ${name}`}
+          // Escape puts the line back into the bubble, and leaves the page where it is
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape') return
+            e.preventDefault()
+            e.nativeEvent.stopImmediatePropagation()
+            setTucked(true)
+            onAway()
+          }}
+        >
+          {bubble(true)}
+          <button type="button" className="page-talk-reply" onClick={onOpen}>
+            Reply
+          </button>
+        </section>
+      </>
+    )
+  }
+  return (
+    // The conversation with the page's agent, under the bubble that opened it and over the page, which does not move for it
+    <>
+      {heard}
+      <section
+        id="page-talk"
+        className="page-talk page-talk--open"
+        aria-label={`Talk to ${name}`}
+        // Escape closes it from anywhere in it, and leaves the page where it is
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return
+          e.preventDefault()
+          e.nativeEvent.stopImmediatePropagation()
+          onClose()
+        }}
+      >
+        <header className="page-talk-head">
+          <span className="page-talk-avatar" aria-hidden="true">
+            {name.slice(0, 1)}
+          </span>
+          <b className="page-talk-name">{name}</b>
+          <button type="button" className="page-talk-close" aria-label="Close" title="Close (esc)" onClick={onClose}>
+            <IconX />
+          </button>
+        </header>
+        <div className="page-talk-thread">
+          {bubble(false)}
+          {lastSent !== null && (
+            <p className="page-talk-mine">
+              <span className="page-talk-text">{lastSent}</span>
+              <small>Sent</small>
+            </p>
+          )}
+          {/* A message kept in this browser until It has it, as the person's own bubble with how it stands */}
+          {restored && restored.text !== text && (
+            <p className="page-talk-mine page-talk-mine--held">
+              <span className="page-talk-text">{restored.text}</span>
+              <small>{restored.refused ? 'Not sent' : 'Saved here, not sent yet'}</small>
+            </p>
+          )}
+          {!line && lastSent === null && !restored && <p className="page-talk-hint">{`${name} gets what you type here, with what you do on the page.`}</p>}
+        </div>
         <form
           className="page-talk-form"
           onSubmit={(e) => {
@@ -914,12 +1111,14 @@ function Talk({
             void send()
           }}
         >
-          <input
+          <textarea
             ref={box}
             className="page-talk-box"
-            aria-label={`Type to ${agent ?? 'your agent'}`}
-            placeholder={`Type to ${agent ?? 'your agent'}…`}
+            rows={1}
+            aria-label={`Type to ${name === 'Your agent' ? 'your agent' : name}`}
+            placeholder={`Message ${name === 'Your agent' ? 'your agent' : name}…`}
             autoComplete="off"
+            enterKeyHint="send"
             maxLength={LIMITS.messageText}
             value={text}
             onChange={(e) => {
@@ -927,6 +1126,12 @@ function Talk({
               setText(e.target.value)
             }}
             onKeyDown={(e) => {
+              // Enter sends, and Shift and Enter starts a new line
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                void send()
+                return
+              }
               // Escape closes the box, and does not leave the page as it does anywhere else on the bar
               if (e.key !== 'Escape') return
               e.preventDefault()
@@ -943,15 +1148,19 @@ function Talk({
           >
             <IconSend />
           </button>
-          {restored && restored.text !== text && <span role="status">Saved message: {restored.text}</span>}
+          {restored && restored.text !== text && <span className="sr-only" role="status">{`Saved message: ${restored.text}`}</span>}
+          {/* That it went is said aloud as well as shown, from a region that is there before it */}
+          <span className="sr-only" role="status">
+            {lastSent !== null && !restored ? `Sent: ${lastSent}` : ''}
+          </span>
           {(error || restored?.refused) && (
             <span className="error" role="alert">
               {error || restored?.refused}
             </span>
           )}
         </form>
-      )}
-    </div>
+      </section>
+    </>
   )
 }
 

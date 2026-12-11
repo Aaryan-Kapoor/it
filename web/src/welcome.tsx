@@ -3,7 +3,7 @@
 // started, to give to their agent.
 import { ALIVE, TOUR } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { Copyable, Dialog } from './dialog'
 import type { Playing } from './film/play'
 import { agentName, api, navigate, refusal, SETUP_CONNECTS, useNow } from './lib'
@@ -40,14 +40,110 @@ const THINGS: { key: string; name: string; say: string }[] = [
  * each of a few ways It is used, in words a person would say. They are not the film's things,
  * which show what a page can be: these are what a day's work asks for.
  */
-export const STARTERS: { use: string; say: string }[] = [
-  { use: 'To leave up', say: 'Make me a dashboard for this project that I can leave open, and keep it up to date as you work' },
-  { use: 'Before a change', say: 'Show me the plan first, and let me approve it before you touch anything' },
-  { use: 'While I am away', say: 'When you need a decision, ask me on my phone and wait for my answer' },
-  { use: 'To read', say: 'Put what you found in a report I can read and comment on' },
-  { use: 'To decide', say: 'Lay out the options side by side and let me pick one' },
-  { use: 'To think', say: 'Open a whiteboard so I can sketch what I mean' },
+export const STARTERS: { use: string; say: string; look: Look }[] = [
+  { use: 'To leave up', say: 'Make me a dashboard for this project that I can leave open, and keep it up to date as you work', look: 'dashboard' },
+  { use: 'Before a change', say: 'Show me the plan first, and let me approve it before you touch anything', look: 'plan' },
+  { use: 'While I am away', say: 'When you need a decision, ask me on my phone and wait for my answer', look: 'phone' },
+  { use: 'To read', say: 'Put what you found in a report I can read and comment on', look: 'report' },
+  { use: 'To decide', say: 'Lay out the options side by side and let me pick one', look: 'options' },
+  { use: 'To think', say: 'Open a whiteboard so I can sketch what I mean', look: 'whiteboard' },
 ]
+
+/** The kinds of page the ideas to ask for lead to, each drawn small on its card. */
+type Look = 'dashboard' | 'plan' | 'phone' | 'report' | 'options' | 'whiteboard'
+
+/**
+ * A small drawing of the page an idea leads to, so that what an agent would put on the screen is
+ * seen before the words are read: It is for pages, and an idea for one is best shown as one. It is
+ * a picture only, and says nothing to whoever hears the screen read, since the words under it do.
+ */
+function StarterLook({ look }: { look: Look }) {
+  const bars = [38, 52, 46, 64, 58, 76, 70, 88]
+  return (
+    <div className={`look look--${look}`} aria-hidden="true">
+      {look === 'dashboard' && (
+        <>
+          <div className="look-row">
+            <span className="look-stat">
+              <i />
+              <b className="look-figure">48k</b>
+            </span>
+            <span className="look-stat">
+              <i />
+              <b className="look-figure">1,284</b>
+            </span>
+            <span className="look-stat">
+              <i />
+              <b className="look-figure">37</b>
+            </span>
+          </div>
+          <div className="look-chart">
+            {bars.map((h) => (
+              <span key={h} style={{ height: `${h}%` }} />
+            ))}
+          </div>
+        </>
+      )}
+      {look === 'plan' && (
+        <>
+          <span className="look-title" />
+          {[0, 1, 2].map((n) => (
+            <span key={n} className="look-item">
+              <i className="look-num">{n + 1}</i>
+              <span className="look-line" style={{ width: `${[72, 58, 66][n]}%` }} />
+            </span>
+          ))}
+          <span className="look-buttons">
+            <span className="look-btn look-btn--go">Approve</span>
+            <span className="look-btn">Change</span>
+          </span>
+        </>
+      )}
+      {look === 'phone' && (
+        <span className="look-phone">
+          <span className="look-ask">Ship to production?</span>
+          <span className="look-buttons">
+            <span className="look-btn look-btn--go">Yes</span>
+            <span className="look-btn">Not yet</span>
+          </span>
+        </span>
+      )}
+      {look === 'report' && (
+        <>
+          <span className="look-doc">
+            <span className="look-title" />
+            {[92, 84, 88, 60].map((w) => (
+              <span key={w} className="look-line" style={{ width: `${w}%` }} />
+            ))}
+            <span className="look-mark" />
+          </span>
+          <span className="look-comment">Why this one?</span>
+        </>
+      )}
+      {look === 'options' && (
+        <div className="look-row">
+          {['A', 'B', 'C'].map((o) => (
+            <span key={o} className={o === 'B' ? 'look-option look-option--on' : 'look-option'}>
+              <b className="look-figure">{o}</b>
+              <span className="look-line" />
+              <span className="look-line" style={{ width: '60%' }} />
+            </span>
+          ))}
+        </div>
+      )}
+      {look === 'whiteboard' && (
+        <>
+          <svg className="look-sketch" viewBox="0 0 200 100" preserveAspectRatio="none" aria-hidden="true">
+            <path d="M18 70 C 40 20, 70 20, 92 58 S 140 90, 170 34" />
+            <path d="M120 22 l 22 0 l 0 18 l -22 0 z" />
+            <circle cx="46" cy="78" r="9" />
+          </svg>
+          <span className="look-sticky">idea</span>
+        </>
+      )}
+    </div>
+  )
+}
 
 /** How things stand with the tour, as the backend keeps it. Times are the backend's own. */
 interface Tour {
@@ -210,11 +306,12 @@ export function TourAsk({ tour, quiet = false }: { tour: ReturnType<typeof useTo
         {!quiet && <p className="hello-hint">{tour.by} is ready, and shows you round in a couple of minutes, on this screen.</p>}
       </>
     )
+  const stalled = tour.stalled && tour.coming
   return (
     <>
-      <div className="hello-label">{tour.stalled && tour.coming ? `${tour.by} has not answered. Say this in its chat` : 'Say this to your agent'}</div>
-      <Copyable text={TOUR_PROMPT} label={quiet ? 'Copy prompt' : 'Copy'} />
-      {!quiet && <p className="hello-hint">It shows you round in a couple of minutes, on this screen.</p>}
+      {(!quiet || stalled) && <div className="hello-label">{stalled ? `${tour.by} has not answered. Say this in its chat` : 'Say this to your agent'}</div>}
+      <Copyable text={TOUR_PROMPT} />
+      {quiet && !stalled && <p className="hello-hint">Paste it into your agent's chat. It shows you round on this screen.</p>}
     </>
   )
 }
@@ -223,8 +320,9 @@ export function TourAsk({ tour, quiet = false }: { tour: ReturnType<typeof useTo
 export function TourDialog({ onClose }: { onClose: () => void }) {
   const tour = useTour()
   return (
-    <Dialog eyebrow="Tour" title={tour.waiting || tour.coming ? 'Your agent gives the tour' : 'Hand this to your agent'} onClose={onClose}>
-      {!tour.waiting && !tour.coming && <p className="modal-lede">Your agent gives the tour. Paste this into its chat.</p>}
+    <Dialog title={tour.waiting || tour.coming ? 'Your agent gives the tour' : 'Ask your agent for the tour'} onClose={onClose}>
+      {/* What the tour teaches, drawn, over what to say to have it */}
+      {!tour.waiting && !tour.coming && <Loop />}
       <div className="hello-say hello-say--dialog">
         <TourAsk tour={tour} quiet />
       </div>
@@ -307,14 +405,16 @@ const noAgent = (apps: ReturnType<typeof useApps>, tour: { waiting: boolean; com
  * to, how to connect one once it is installed, and that any other agent can use It all the same.
  * `then` says what connecting one leads to on the screen it is on.
  */
-function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof useApps>>; then: string; lede: string }) {
+function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof useApps>>; then?: string; lede?: string }) {
   const { more } = apps
   if (more.length > 0)
     return (
       <>
-        <p className={lede}>
-          {`${listed(more)} ${more.length > 1 ? 'are' : 'is'} on this machine and not connected to It. Connect ${more.length > 1 ? 'them' : 'it'}, and ${then}`}
-        </p>
+        {lede && (
+          <p className={lede}>
+            {`${listed(more)} ${more.length > 1 ? 'are' : 'is'} on this machine and not connected to It. Connect ${more.length > 1 ? 'them' : 'it'}, and ${then}`}
+          </p>
+        )}
         <div className="hello-say">
           <To href="/machines" className="hello-go">{`Connect ${listed(more)}`}</To>
         </div>
@@ -322,7 +422,9 @@ function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof use
     )
   return (
     <>
-      <p className={lede}>{`None of the agent apps It connects to was found on this machine. It connects to ${listed(SETUP_CONNECTS)}.`}</p>
+      <p
+        className={lede ?? 'hello-step-said'}
+      >{`None of the agent apps It connects to was found on this machine. It connects to ${listed(SETUP_CONNECTS)}.`}</p>
       <div className="hello-say">
         <div className="hello-label">Install one, then run this in a terminal</div>
         <Copyable text="it setup" />
@@ -331,6 +433,120 @@ function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof use
         </p>
       </div>
     </>
+  )
+}
+
+/**
+ * What the tour teaches, drawn as the loop it is: the agent makes a page here, the person uses it
+ * on any screen, and what they did goes back to the agent, which starts it again. A light goes
+ * from one to the next, and stands still for someone who has asked their system for less motion.
+ * Said in words for whoever hears the screen read.
+ */
+function Loop() {
+  return (
+    <>
+      <p className="sr-only">How It works: your agent makes a page here, you use it on any screen, and your agent hears what you did.</p>
+      <ol className="hello-loop" aria-hidden="true">
+        {LOOP.map((part, i) => (
+          <li key={part.says} className="hello-loop-part" style={{ '--i': i } as CSSProperties}>
+            <span className="hello-loop-icon">
+              <svg
+                viewBox="0 0 24 24"
+                width="22"
+                height="22"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                {part.draw}
+              </svg>
+            </span>
+            {part.says}
+          </li>
+        ))}
+      </ol>
+    </>
+  )
+}
+
+/** The loop's three stops, each with a small drawing of its own */
+const LOOP: { says: string; draw: ReactNode }[] = [
+  {
+    says: 'Agent makes a page',
+    draw: (
+      <>
+        <rect x="4" y="5" width="14" height="15.5" rx="2.5" />
+        <path d="M7.5 10h7M7.5 13.5h7M7.5 17h4" />
+        <path d="M19.5 1.8v4.4M17.3 4h4.4" />
+      </>
+    ),
+  },
+  {
+    says: 'You use it anywhere',
+    draw: (
+      <>
+        <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
+        <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+        <circle cx="12" cy="12" r="4" opacity=".5" />
+      </>
+    ),
+  },
+  {
+    says: 'Agent hears what you did',
+    draw: (
+      <>
+        <path d="M5 4.5h14a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-8l-4.5 3.5V17H5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z" />
+        <path d="M8.5 10.8l2.4 2.4 4.6-4.8" />
+      </>
+    ),
+  },
+]
+
+/**
+ * One step of how to begin: its number, or a tick once it is done, its name, and what there is to
+ * do in it. The step that is `recommended` says so in a tag beside its name, and stands out of the
+ * others in a card of its own once it is the one to do.
+ */
+function Step({
+  n,
+  state,
+  title,
+  recommended = false,
+  children,
+}: {
+  n: number
+  state: 'done' | 'now' | 'next'
+  title: string
+  recommended?: boolean
+  children?: ReactNode
+}) {
+  return (
+    <li className="hello-step" data-state={state} data-recommended={recommended || undefined} aria-current={state === 'now' ? 'step' : undefined}>
+      <span className="hello-step-n" aria-hidden="true">
+        {state === 'done' ? (
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : (
+          n
+        )}
+      </span>
+      <div className="hello-step-body">
+        <h3 className="hello-step-title">
+          {title}
+          {recommended && (
+            <span className="hello-step-tag">
+              <span className="sr-only">, </span>Recommended
+            </span>
+          )}
+          {state === 'done' && <span className="sr-only"> (done)</span>}
+        </h3>
+        {children}
+      </div>
+    </li>
   )
 }
 
@@ -347,31 +563,35 @@ export function Starters({ owner, notice }: { owner: boolean; notice?: ReactNode
     <main className="starters">
       <div className="starters-in">
         {notice}
-        <h2 className="starters-h">{none ? 'No agent app is connected yet' : 'Nothing here yet'}</h2>
+        <h2 className="starters-h">{none ? 'Connect an agent app to start' : 'Nothing here yet'}</h2>
         {none && apps ? (
-          <>
-            <NoAgent apps={apps} lede="starters-lede" then="your agent makes a page here when you ask it for something to see or to use." />
-            <p className="starters-lede">Once one is connected, these are a few things to ask it for:</p>
-          </>
+          // What to do first, in a card of its own over the ideas, which wait for it
+          <div className="starters-connect">
+            <NoAgent apps={apps} />
+          </div>
         ) : (
-          <p className="starters-lede">
-            Your agent makes a page when you ask for something to see or to use. Say what you want in its chat, in your own words. A few to start from:
+          <p className="starters-lede">Ask your agent for something to see or to use, in your own words. A few to start from:</p>
+        )}
+        {/* The way into the tour, near the top, where it is seen before the ideas. Not where no agent is there to give it */}
+        {!none && (
+          <p className="starters-foot">
+            {apps?.connected.length === 0 && <To href="/machines">No agent app is connected yet. Connect one</To>}
+            <button type="button" className="link" onClick={() => setTour(true)}>
+              Take the tour
+            </button>
           </p>
         )}
+        {none && <h3 className="starters-label">Once one is connected, ask it for things like these</h3>}
+        {/* Each idea a card: what it is for, and the words to give the agent, to copy */}
         <ul className="starters-list">
           {STARTERS.map((s) => (
-            <li key={s.say}>
-              <span className="hello-label">{s.use}</span>
-              <Copyable text={s.say} />
+            <li key={s.say} className="starter">
+              <StarterLook look={s.look} />
+              <span className="starter-use">{s.use}</span>
+              <Copyable text={s.say} about={s.use} />
             </li>
           ))}
         </ul>
-        <p className="starters-foot">
-          {apps?.connected.length === 0 && !none && <To href="/machines">No agent app is connected yet. Connect one</To>}
-          <button type="button" className="link" onClick={() => setTour(true)}>
-            Take the tour again
-          </button>
-        </p>
       </div>
       {tour && <TourDialog onClose={() => setTour(false)} />}
     </main>
@@ -463,10 +683,11 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
   }, [])
 
   const hold = useCallback((on: boolean) => playing.current?.hold(on), [])
-  const up = at >= 0 ? things[at] : undefined
+
   const none = noAgent(apps, tour)
   return (
-    <main className="hello" data-playing={things.length ? '' : undefined}>
+    // Stilled, the film stands still and so does everything else on the screen that moves
+    <main className="hello" data-playing={things.length ? '' : undefined} data-still={still || undefined}>
       <div className="hello-text">
         <div className={none ? 'hello-eyebrow hello-eyebrow--off' : 'hello-eyebrow'}>
           {none ? 'No agent app is connected yet' : 'It is ready to show pages'}
@@ -480,42 +701,51 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
             <i className="hello-dot" />
           </span>
         </h2>
-        {none && apps ? (
-          <NoAgent apps={apps} lede="hello-lede" then="ask your agent for the tour: it builds a page here, and what you do on the page goes back to it." />
-        ) : (
-          <p className="hello-lede">Open your agent to start. It builds a page here, and what you do on the page goes back to the agent.</p>
-        )}
-        {apps && apps.connected.length > 0 && apps.ready.length === 0 && apps.approval.length === 0 && (
-          <p className="hello-hint">Your agent's machine is offline or paused. Check Machines before starting.</p>
-        )}
-        {apps && apps.approval.length > 0 && (
-          <p className="hello-hint">
-            {`${listed(apps.approval)} needs add-on approval. ${apps.approval.includes('Codex') ? CODEX_TRUST : 'Open the app to review it'}.`}
-            {apps.approval.includes('Codex') && ' Codex can still receive queued clicks in an open conversation.'}
-            {apps.approval.includes('Codex') && apps.t3 && ` ${CODEX_IN_T3}.`}
-          </p>
-        )}
-        {!none && (
-          <div className="hello-say">
-            <TourAsk tour={tour} />
-          </div>
-        )}
-        {up && !none && (
-          <div className="hello-say hello-say--quiet">
-            <div className="hello-label">Or ask for this</div>
-            <Copyable text={up.say} />
-          </div>
-        )}
-        {/* What a setup at a terminal asks and an agent's does not: the other agent apps, and the other screens */}
+        {/* How to begin, as steps that each say how they stand: done, the one to do now, or one still to come */}
+        <ol className="hello-steps">
+          {owner && apps && (
+            <Step n={1} state={apps.connected.length > 0 ? 'done' : none ? 'now' : 'next'} title="Connect an agent app">
+              {apps.connected.length > 0 ? (
+                <>
+                  <p className="hello-step-said">{`${listed(apps.connected)} ${apps.connected.length > 1 ? 'are' : 'is'} connected.`}</p>
+                  {apps.more.length > 0 && (
+                    <To href="/machines">{`${listed(apps.more)} ${apps.more.length > 1 ? 'are' : 'is'} on this machine too. Connect ${apps.more.length > 1 ? 'them' : 'it'}`}</To>
+                  )}
+                </>
+              ) : none ? (
+                <NoAgent apps={apps} />
+              ) : (
+                <To href="/machines">No agent app is connected yet. Connect one</To>
+              )}
+              {apps.connected.length > 0 && apps.ready.length === 0 && apps.approval.length === 0 && (
+                <p className="hello-hint hello-warn">Your agent's machine is offline or paused. Check Machines before starting.</p>
+              )}
+              {apps.approval.length > 0 && (
+                <p className="hello-hint hello-warn">
+                  {`${listed(apps.approval)} needs add-on approval. ${apps.approval.includes('Codex') ? CODEX_TRUST : 'Open the app to review it'}.`}
+                  {apps.approval.includes('Codex') && ' Codex can still receive queued clicks in an open conversation.'}
+                  {apps.approval.includes('Codex') && apps.t3 && ` ${CODEX_IN_T3}.`}
+                </p>
+              )}
+            </Step>
+          )}
+          {/* The loop the tour teaches is drawn whether or not an agent is there to give the tour yet: it is what It is */}
+          <Step n={owner && apps ? 2 : 1} state={none ? 'next' : 'now'} title="Ask your agent for the tour" recommended>
+            {!none && <p className="hello-tour-why">A new way to work with your agent. Learn it first: it takes a couple of minutes.</p>}
+            <Loop />
+            {!none && (
+              <div className="hello-say">
+                <TourAsk tour={tour} />
+              </div>
+            )}
+          </Step>
+          <Step n={owner && apps ? 3 : 2} state="next" title="Use the pages your agent makes">
+            {!none && <p className="hello-step-said">After the tour, open your agent and ask it for anything.</p>}
+          </Step>
+        </ol>
+        {/* What a setup at a terminal asks and an agent's does not: the other screens, and leaving the tour for later */}
         {owner && apps && (
           <ul className="hello-setup">
-            <li>
-              {none ? null : apps.connected.length === 0 ? (
-                <To href="/machines">No agent app is connected yet. Connect one</To>
-              ) : apps.more.length > 0 ? (
-                <To href="/machines">{`${listed(apps.more)} ${apps.more.length > 1 ? 'are' : 'is'} on this machine too. Connect ${apps.more.length > 1 ? 'them' : 'it'}`}</To>
-              ) : null}
-            </li>
             <li>
               <To href="/displays">Add your phone or another screen</To>
             </li>
@@ -563,7 +793,12 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
             </button>
           ))}
           {things.length > 0 && (
-            <button type="button" className="hello-thing" aria-label={still ? 'Play the film' : 'Pause the film'} onClick={() => setStill(!still)}>
+            <button
+              type="button"
+              className="hello-thing hello-pause"
+              aria-label={still ? 'Play the film and the moving lights' : 'Pause the film and the moving lights'}
+              onClick={() => setStill(!still)}
+            >
               {still ? 'Play' : 'Pause'}
             </button>
           )}

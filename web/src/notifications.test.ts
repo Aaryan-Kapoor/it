@@ -104,8 +104,9 @@ test('Escape from inside the tray closes it and leaves the keyboard on the bell,
   const pressed = (from: Element) => act(async () => void from.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
   try {
     await act(async () => bell().click())
-    button('Dismiss').focus()
-    await pressed(button('Dismiss'))
+    const x = host.querySelector<HTMLButtonElement>('.notif-x')!
+    x.focus()
+    await pressed(x)
     expect(host.querySelector('.notif-panel')).toBeNull()
     expect(document.activeElement).toBe(bell())
     await act(async () => bell().click())
@@ -116,6 +117,31 @@ test('Escape from inside the tray closes it and leaves the keyboard on the bell,
   } finally {
     other.remove()
   }
+})
+
+test('putting one away leaves the keyboard on the next one, and putting the last away leaves it in the tray, and each x is named for its own', async () => {
+  notes = [notes[0]!, { ...notes[0], id: 'note-2', text: 'The tests passed', buttons: [] }]
+  await drawn()
+  await act(async () => bell().click())
+  const [first, second] = [...host.querySelectorAll<HTMLButtonElement>('.notif-x')]
+  expect([first!.textContent, second!.textContent]).toEqual(['Dismiss: The deploy finished', 'Dismiss: The tests passed'])
+  first!.focus()
+  await act(async () => first!.click())
+  expect(document.activeElement).toBe(second)
+  notes = [notes[1]!]
+  await drawn()
+  await act(async () => host.querySelector<HTMLButtonElement>('.notif-x')!.click())
+  expect(document.activeElement).toBe(host.querySelector('.notif-panel'))
+})
+
+test('on a phone the dimmed screen round the tray closes it, and takes the tap, which goes to nothing under it', async () => {
+  await drawn()
+  await act(async () => bell().click())
+  const scrim = host.querySelector<HTMLElement>('.notif-scrim')!
+  expect(scrim.getAttribute('aria-hidden')).toBe('true')
+  await act(async () => scrim.click())
+  expect(host.querySelector('.notif-panel')).toBeNull()
+  expect(host.querySelector('.notif-scrim')).toBeNull()
 })
 
 test('closing and reopening the tray restores the pending choice without allowing a different answer', async () => {

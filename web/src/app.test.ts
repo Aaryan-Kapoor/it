@@ -184,7 +184,7 @@ describe('a browser that is not paired', () => {
     expect(host.textContent).toContain('Connect this browser')
     // On the machine It runs on, and on any other screen
     expect(host.querySelector('.copyable-text')!.textContent).toBe('it site')
-    expect(host.textContent).toContain('A second screen is added from Displays')
+    expect(host.textContent).toContain('open Displays and choose Add a display')
     expect(host.querySelector('input[aria-label="Pairing code"]')).not.toBeNull()
     expect(names()).toEqual(['/session/token'])
   })
@@ -414,7 +414,8 @@ describe('what each kind of session is shown', () => {
     host.remove()
     await start('/settings')
     expect(host.textContent).toContain('Paired as a screen')
-    expect([...host.querySelectorAll('main button')].map((b) => b.textContent)).toEqual(['Rename', 'Sign out'])
+    // What can be pressed to do something; a why button only shows words that are there already
+    expect([...host.querySelectorAll('main button:not(.why)')].map((b) => b.textContent)).toEqual(['Rename', 'Sign out'])
   })
 
   test('being refused something a session may not do is said where it happened, and does not sign the browser out', async () => {
@@ -1030,9 +1031,10 @@ describe('finding a page with the keyboard', () => {
       expect(field()).toBeNull()
       expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1)
     }
+    // Tab goes round what is in the tray, its own Close among it, and never out of it
     for (const shiftKey of [false, true]) {
       await key(panel, 'Tab', { shiftKey })
-      expect(document.activeElement).toBe(panel)
+      expect(panel.contains(document.activeElement)).toBe(true)
     }
     await key(panel, 'Escape')
     expect(host.querySelector('[role="dialog"]')).toBeNull()

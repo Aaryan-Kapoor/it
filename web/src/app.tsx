@@ -141,6 +141,9 @@ function Connecting({ stuck }: { stuck: boolean }) {
   return <Splash note="Connecting…" waits />
 }
 
+/** The keys that open the finder, as they are named on this system's keyboard */
+const FIND_KEYS = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘K' : 'Ctrl K'
+
 /** How long a wait for It is shown as the mark alone before the person is told what is waited for. */
 const QUIET_MS = 8000
 
@@ -163,11 +166,22 @@ function Splash({ note, waits = false }: { note?: string; waits?: boolean }) {
         <Mark />
       </span>
       {note && <span className="muted">{note}</span>}
+      {/* What to do, as the two commands to run, each with what it is for */}
       {long && (
-        <p>
-          It is not answering yet. This goes on trying, and carries on by itself as soon as it does. If it never does, see that It is running on the machine it
-          was set up on: <code>it status</code> there says, and <code>it setup</code> starts it again.
-        </p>
+        <div className="splash-help">
+          <p>It is not answering yet. This goes on trying, and carries on by itself as soon as it does.</p>
+          <p className="splash-help-head">If it never does, on the machine It was set up on:</p>
+          <ul className="splash-help-steps">
+            <li>
+              <span>See whether it is running</span>
+              <Copyable prompt text="it status" about="See whether it is running" />
+            </li>
+            <li>
+              <span>Start it again</span>
+              <Copyable prompt text="it setup" about="Start it again" />
+            </li>
+          </ul>
+        </div>
       )}
     </main>
   )
@@ -232,6 +246,9 @@ function NotPaired() {
   })
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
+  // Opened with a screen's code, it offers that alone, and the owner's way in only when asked for
+  const [asOwner, setAsOwner] = useState(false)
+  const screenOnly = code === 'screen' && !asOwner
   const erased = wasErasedHere()
   return (
     <main className="door">
@@ -251,46 +268,53 @@ function NotPaired() {
           </p>
         )}
         {code === 'screen' && <ScreenOffered />}
-        <ol className="door-steps">
-          <li>
-            <span className="door-n">1</span>
-            <div className="door-step">
-              <h2>Run this where It runs</h2>
-              <Copyable prompt text={erased ? 'it setup && it site' : 'it site'} />
-            </div>
-          </li>
-          <li>
-            <span className="door-n">2</span>
-            <div className="door-step">
-              <h2>Open the address it prints, or enter its code</h2>
-              <form
-                className="inline"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  setBusy(true)
-                  // The whole address may be pasted: the code is what follows the last #
-                  void pair(typed.slice(typed.lastIndexOf('#') + 1)).finally(() => setBusy(false))
-                }}
-              >
-                <input
-                  className="mono"
-                  aria-label="Pairing code"
-                  placeholder="abcd efgh ijkl mnop qrst"
-                  autoCapitalize="none"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  maxLength={300}
-                  value={typed}
-                  onChange={(e) => setTyped(e.target.value)}
-                />
-                <button type="submit" className="primary" disabled={busy || !typed.trim()}>
-                  {busy ? 'Pairing…' : 'Pair this browser'}
-                </button>
-              </form>
-            </div>
-          </li>
-        </ol>
+        {screenOnly && (
+          <button type="button" className="link door-instead" onClick={() => setAsOwner(true)}>
+            Pair this browser as yours instead
+          </button>
+        )}
+        {!screenOnly && (
+          <ol className="door-steps">
+            <li>
+              <span className="door-n">1</span>
+              <div className="door-step">
+                <h2>Run this on the computer where It is installed</h2>
+                <Copyable prompt text={erased ? 'it setup && it site' : 'it site'} />
+              </div>
+            </li>
+            <li>
+              <span className="door-n">2</span>
+              <div className="door-step">
+                <h2>Open the link it prints, or type its code here</h2>
+                <form
+                  className="inline"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    setBusy(true)
+                    // The whole address may be pasted: the code is what follows the last #
+                    void pair(typed.slice(typed.lastIndexOf('#') + 1)).finally(() => setBusy(false))
+                  }}
+                >
+                  <input
+                    className="mono"
+                    aria-label="Pairing code"
+                    placeholder="abcd efgh ijkl mnop qrst"
+                    autoCapitalize="none"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    maxLength={300}
+                    value={typed}
+                    onChange={(e) => setTyped(e.target.value)}
+                  />
+                  <button type="submit" className="primary" disabled={busy || !typed.trim()}>
+                    {busy ? 'Pairing…' : 'Pair this browser'}
+                  </button>
+                </form>
+              </div>
+            </li>
+          </ol>
+        )}
         {wait !== null && code !== 'screen' && !busy ? (
           <p className="error" role="alert">
             {waitFirst(wait)}
@@ -306,7 +330,9 @@ function NotPaired() {
             </p>
           )
         )}
-        <p className="door-foot">A second screen is added from Displays, on a browser that is already paired.</p>
+        {!screenOnly && (
+          <p className="door-foot">Pairing a phone or another screen? On a browser that is already paired, open Displays and choose Add a display.</p>
+        )}
       </div>
     </main>
   )
@@ -453,7 +479,7 @@ function GivenUp({ user }: { user: string }) {
   const what = [given.clicks && counted(given.clicks, 'click'), given.messages && counted(given.messages, 'typed message')].filter(Boolean).join(' and ')
   const one = given.clicks + given.messages === 1
   return (
-    <p className="notice" role="status">
+    <p className="notice" data-tone="bad" role="status">
       <span>
         {what.charAt(0).toUpperCase() + what.slice(1)} from this browser could not be sent, and {one ? 'was' : 'were'} given up.{' '}
         {one ? 'Do it again if it is still wanted.' : 'Do them again if they are still wanted.'}
@@ -1035,8 +1061,16 @@ function TopBar({
             value={search.query}
             onChange={(e) => search.onQuery(e.target.value)}
           />
-          <button type="button" className="grid-kbd" title={`Find a ${NOUN.one} (⌘K)`} aria-label={`Find a ${NOUN.one}`} onClick={search.onFind}>
-            ⌘K
+          {/* The keys as this system has them: Command on a Mac, Control elsewhere, and either opens it */}
+          <button
+            type="button"
+            className="grid-kbd"
+            title={`Find a ${NOUN.one} (${FIND_KEYS})`}
+            aria-label={`Find a ${NOUN.one} (${FIND_KEYS})`}
+            aria-keyshortcuts="Meta+K Control+K"
+            onClick={search.onFind}
+          >
+            {FIND_KEYS}
           </button>
         </span>
       )}
@@ -1046,14 +1080,19 @@ function TopBar({
         {search && count !== undefined && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
         <span className="grid-meta-live" role="status">
           <span className="live-dot" />
+          {/* The word shown is drawn by the stylesheet; this one is there to be said, and changes as the connection does */}
+          <span className="sr-only">{live ? 'Connected' : 'Offline'}</span>
         </span>
-        <span className="grid-version">{`v${version}`}</span>
       </div>
       <div className="grid-actions">
         <Bell />
+        {/* The tour, which is worth taking, by its name where the bar has room for it */}
         {!locked && (
-          <button type="button" className="grid-icon-btn" title="Take the tour" aria-label="Take the tour" onClick={onTour}>
+          <button type="button" className="grid-icon-btn grid-tour" title="Take the tour" aria-label="Take the tour" onClick={onTour}>
             <IconGuide />
+            <span className="grid-tour-word" aria-hidden="true">
+              Tour
+            </span>
           </button>
         )}
         <div className="menu" ref={box}>

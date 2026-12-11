@@ -203,7 +203,8 @@ describe('what each kind of session is offered', () => {
     const onSignOut = vi.fn()
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: false, display: mine, onSignOut }))
-    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Rename', 'Sign out'])
+    // What can be pressed to do something; a why button only shows words that are there already
+    expect([...host.querySelectorAll('button:not(.why)')].map((b) => b.textContent)).toEqual(['Rename', 'Sign out'])
     expect(host.textContent).toContain('Paired as a screen')
     for (const theOwners of ['Download my data', 'Erase everything', 'Forget', 'Add a display']) expect(host.textContent).not.toContain(theOwners)
     await press('Rename')

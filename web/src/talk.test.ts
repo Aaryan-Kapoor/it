@@ -35,15 +35,15 @@ vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
 let root: Root
 let host: HTMLElement
 const opener = () => [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Type to Claude Code')!
-const box = () => host.querySelector<HTMLInputElement>('.page-talk-form input')
+const box = () => host.querySelector<HTMLTextAreaElement>('.page-talk-form textarea')
 const send = () => host.querySelector<HTMLButtonElement>('.page-talk-send')!
-const line = () => host.querySelector('.page-talk-said span')?.textContent ?? null
+const line = () => host.querySelector('.page-talk-said .page-talk-text')?.textContent ?? null
 const tick = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)))
 /** Types into the box as a person does, so that the site hears of it. */
 async function type(text: string) {
   const input = box()!
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
@@ -197,6 +197,18 @@ describe('the box a person types to a page’s agent in', () => {
     expect(box()!.value).toBe(edited ? 'My local draft' : '')
   })
 
+  test('closes on Escape from its own buttons as from the box, and the page stays where it is', async () => {
+    await shown()
+    await act(async () => opener().click())
+    history.replaceState(null, '', '/p/plan')
+    const close = host.querySelector<HTMLButtonElement>('.page-talk-close')!
+    close.focus()
+    await act(async () => void close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    await tick()
+    expect(box()).toBeNull()
+    expect(location.pathname).toBe('/p/plan')
+  })
+
   test('closes on Escape, which does not leave the page from there', async () => {
     await shown()
     await act(async () => opener().click())
@@ -248,6 +260,38 @@ describe('what a page’s agent said above the page', () => {
     host.remove()
     await shown()
     expect(host.querySelector('.page-talk')).toBeNull()
+  })
+
+  test('comes out of the bubble with a way to answer it, which opens the box with the keyboard in it', async () => {
+    page = { ...page, said: { text: 'Bigger now.', at: NOW - 60_000 } }
+    await shown()
+    expect(host.querySelector('.page-talk--peek')).not.toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('.page-talk-reply')!.click())
+    expect(box()).not.toBeNull()
+    expect(document.activeElement).toBe(box())
+    expect(line()).toBe('Bigger now.')
+  })
+
+  test('goes back into the bubble once the person turns to the page, and is there when the box is opened', async () => {
+    page = { ...page, said: { text: 'Bigger now.', at: NOW - 60_000 } }
+    await shown()
+    expect(line()).toBe('Bigger now.')
+    // The page's frame takes the focus, as it does when the person clicks or types in the page
+    const frame = document.body.appendChild(document.createElement('iframe'))
+    try {
+      frame.focus()
+      await act(async () => void window.dispatchEvent(new Event('blur')))
+      expect(line()).toBeNull()
+      expect(host.querySelector('.page-talk--tucked')).not.toBeNull()
+      // The bubble says, in its name too, that a line waits in it
+      const waiting = [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Type to Claude Code, a new line waits')!
+      expect(waiting).toBeDefined()
+      // Not put away for good: the box has it
+      await act(async () => waiting.click())
+      expect(line()).toBe('Bigger now.')
+    } finally {
+      frame.remove()
+    }
   })
 
   test('is not brought up by itself long after, and is there for whoever opens the box', async () => {

@@ -8,7 +8,7 @@ import qrcode from 'qrcode-generator'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { version } from '../package.json'
 import { About } from './about'
-import { Dialog } from './dialog'
+import { breakable, Dialog, Why } from './dialog'
 import {
   ago,
   api,
@@ -84,7 +84,7 @@ function DisplayItem({
   const renaming = useOpener<HTMLButtonElement>(name !== null)
   const support = pushSupport()
   return (
-    <li className="row">
+    <li className="row row--display">
       {name !== null ? (
         <form
           className="inline row-main"
@@ -134,9 +134,41 @@ function DisplayItem({
         </span>
       )}
       <span className="row-actions">
+        {(owner || here) && name === null && (
+          <button ref={renaming} type="button" className="link" onClick={() => setName(d.named ? d.name : '')}>
+            Rename
+          </button>
+        )}
+        {owner && (
+          <button
+            type="button"
+            className="link danger"
+            onClick={() =>
+              confirm(
+                [
+                  here
+                    ? 'Forget this display? This browser is signed out, and has to be paired again before it can be used.'
+                    : `Forget “${d.name}”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used.`,
+                  along,
+                ]
+                  .filter(Boolean)
+                  .join(' '),
+              ) && act(forget({ displayId: d.id as Id<'displays'> }))
+            }
+          >
+            Forget
+          </button>
+        )}
+      </span>
+      {/* What can be set for the display, a line each under its name */}
+      <div className="row-settings">
         {here && support !== 'unsupported' && (
-          <label className="switch" title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : undefined}>
-            <span>Notifications</span>
+          <label className="switch">
+            {/* What has to be done first is said where it can be read: an iPhone has no pointer to rest on a title */}
+            <span className="switch-text">
+              Notifications
+              {support === 'needs-install' && <small className="switch-sub">On an iPhone or iPad, add this site to the Home Screen first</small>}
+            </span>
             <input
               type="checkbox"
               role="switch"
@@ -192,32 +224,7 @@ function DisplayItem({
             </select>
           </label>
         )}
-        {(owner || here) && name === null && (
-          <button ref={renaming} type="button" className="link" onClick={() => setName(d.named ? d.name : '')}>
-            Rename
-          </button>
-        )}
-        {owner && (
-          <button
-            type="button"
-            className="link danger"
-            onClick={() =>
-              confirm(
-                [
-                  here
-                    ? 'Forget this display? This browser is signed out, and has to be paired again before it can be used.'
-                    : `Forget “${d.name}”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used.`,
-                  along,
-                ]
-                  .filter(Boolean)
-                  .join(' '),
-              ) && act(forget({ displayId: d.id as Id<'displays'> }))
-            }
-          >
-            Forget
-          </button>
-        )}
-      </span>
+      </div>
     </li>
   )
 }
@@ -340,13 +347,13 @@ function Links() {
   if (!said?.links) return null
   return (
     <section>
-      <div className="section-head">
+      <div className="section-head section-head--why">
         <h3>Links agents give</h3>
+        <Why about="Links agents give">
+          The address in the link an agent gives you for a page. A browser is paired for one address, so open the link in a browser that was paired at it.
+        </Why>
       </div>
       <div className="panel panel-pad">
-        <p className="panel-said">
-          The address in the link an agent gives you for a page. A browser is paired for one address, so open the link in a browser that was paired at it.
-        </p>
         <LinkChoice />
       </div>
     </section>
@@ -388,7 +395,7 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
   const ranOut = made !== null && made.expiresAt <= now
   const address = made && where.address ? `${where.address}/pair#${encodeURIComponent(made.code)}` : null
   return (
-    <Dialog eyebrow="Displays" title="Add a display" onClose={onClose} className="pairing">
+    <Dialog title="Add a display" onClose={onClose} className="pairing">
       {ranOut ? (
         <>
           <p className="modal-lede">That code has run out.</p>
@@ -397,15 +404,22 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
           </button>
         </>
       ) : !made ? (
-        !error && <p className="modal-lede">Making a code…</p>
+        // Refused, it can be asked for again from here, and the dialog is not left with nothing to do in it
+        error ? (
+          <button type="button" className="primary" onClick={() => void add()}>
+            Try again
+          </button>
+        ) : (
+          <p className="modal-lede">Making a code…</p>
+        )
       ) : address ? (
         <>
           <p className="modal-lede">Scan this on the other screen, or open the address there.</p>
           <Qr text={address} />
-          <p className="mono pair-address">{address}</p>
+          <p className="mono pair-address">{breakable(address)}</p>
           <OtherAddresses where={where} />
           <p className="pair-or">
-            Or open <span className="mono">{where.address}</span> and type
+            Or open <span className="mono">{breakable(where.address ?? '')}</span> and type
           </p>
           <p className="mono pair-code">{spaced(made.code)}</p>
           <PhoneNote />
@@ -426,9 +440,13 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
       )}
       <div className="modal-actions">
         <button type="button" onClick={onClose}>
-          Done
+          {made ? 'Done' : 'Close'}
         </button>
-        {made && !ranOut && <span className="modal-sub">One screen, once, for ten minutes. It can open and answer every page, so pair only your own.</span>}
+        {made && !ranOut && (
+          <span className="modal-sub">
+            This code pairs one screen, once, within ten minutes. That screen can open and answer every page, so pair only your own.
+          </span>
+        )}
       </div>
     </Dialog>
   )
@@ -471,13 +489,12 @@ function LivePreviews() {
   const named = useBackendTakes(TAKES.pictures)
   return (
     <li className="row">
-      <span className="row-main">
-        <span className="row-name">Live previews</span>
-        <span className="row-sub">
+      <span className="row-main row-main--why">
+        <Why about="Live previews" tail={<span className="row-name">Live previews</span>}>
           {named
             ? 'How many cards on this screen show their page running. The rest show a picture. Each live preview takes some of this device’s memory.'
             : 'How many cards on this screen show their page running. It’s backend functions are older, so at most nine do.'}
-        </span>
+        </Why>
       </span>
       <span className="row-actions">
         <select
@@ -601,10 +618,19 @@ export function Settings({ user, owner, display, onSignOut }: { user: string; ow
           {display && <DisplayItem d={display} here owner={false} now={now} act={act} />}
           <LivePreviews />
           <li className="row">
-            <span className="row-main">
-              <span className="row-name">{owner ? 'Paired as yours' : 'Paired as a screen'}</span>
-              <span className="row-sub">{owner ? 'Everything on the site can be done from here.' : 'It can open every page and answer on it.'}</span>
-            </span>
+            {/* What a screen may do is said where it can be read: what a browser paired as one can do is not to be looked for */}
+            {owner ? (
+              <span className="row-main row-main--why">
+                <Why about="Paired as yours" tail={<span className="row-name">Paired as yours</span>}>
+                  Everything on the site can be done from here.
+                </Why>
+              </span>
+            ) : (
+              <span className="row-main">
+                <span className="row-name">Paired as a screen</span>
+                <span className="row-sub">It can open every page and answer on it.</span>
+              </span>
+            )}
             <span className="row-actions">
               <button type="button" onClick={onSignOut}>
                 Sign out
@@ -662,17 +688,38 @@ export function Settings({ user, owner, display, onSignOut }: { user: string; ow
         </a>
       </p>
       {erasing && (
-        <Dialog eyebrow="Settings" title="Erase everything" onClose={closeErase}>
+        <Dialog title="Erase everything" onClose={closeErase}>
           <p className="modal-lede">
             This removes every page, its files and every record of them, and signs out every display and machine. It cannot be undone. Afterwards, run{' '}
             <code>it setup</code> to use It again.
           </p>
-          <div className="inline">
-            <input autoFocus aria-label={`Type ${PHRASE} to confirm`} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={PHRASE} />
-            <button type="button" className="danger solid" disabled={busy || typed.trim().toLowerCase() !== PHRASE} onClick={() => void erase()}>
+          {/* What to type, where it stays in sight while it is typed */}
+          <p className="modal-sub erase-type" aria-hidden="true">
+            Type <b>{PHRASE}</b> to confirm.
+          </p>
+          {/* Enter erases once the words are right, so that a phone's keyboard need not be put away to reach the button */}
+          <form
+            className="inline erase-confirm"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!busy && typed.trim().toLowerCase() === PHRASE) void erase()
+            }}
+          >
+            <input
+              autoFocus
+              aria-label={`Type ${PHRASE} to confirm`}
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              enterKeyHint="done"
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <button type="submit" className="danger solid" disabled={busy || typed.trim().toLowerCase() !== PHRASE}>
               Erase everything
             </button>
-          </div>
+          </form>
           {error && (
             <p className="error" role="alert">
               {error}
