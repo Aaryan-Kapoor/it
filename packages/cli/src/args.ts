@@ -99,6 +99,7 @@ export const OPTIONS: Record<string, readonly string[]> = {
   'tour clear': [],
   'tour answer': ['file', 'wait', 'no-wait', 'timeout'],
   'tour next': ['timeout'],
+  triage: ['guide'],
   telemetry: [],
   upgrade: ['check'],
   runs: [],

@@ -78,6 +78,7 @@ import {
   windowsScript,
   writeDefinition,
 } from './src/service'
+import { guideFor, type Installation, installationSaid, startFailedLast } from './src/triage'
 import { carrying } from './src/wake'
 
 describe('a line the service says over and over', () => {
@@ -2860,5 +2861,74 @@ describe('the line a person pastes to join an It on another computer', () => {
     // Nor where the invite is there and the address of the It is not
     expect(joinLine(`curl -fsSL https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.sh | sh -s -- login --code ${CODE}`)).toBeUndefined()
     expect(joinLine(`curl -fsSL https://itcan.do/install.sh | sh -s -- login --code ${CODE}`)).toBeUndefined()
+  })
+})
+
+describe('what `it triage` says of an installation', () => {
+  const facts: Installation = {
+    version: '1.2.3',
+    installed: 'script',
+    os: 'macos',
+    arch: 'arm64',
+    setUp: 'here',
+    service: { registered: true, state: 'running' },
+    found: 'it',
+    backend: true,
+    connector: true,
+    network: 'off',
+    apps: [
+      { id: 'claude-code', name: 'Claude Code', version: '2.1.300', addon: 'outdated' },
+      { id: 'codex', name: 'Codex', addon: 'not_connected' },
+    ],
+    startup: null,
+    folder: '/home/someone/.it',
+    log: '/home/someone/.it/logs/it.log',
+  }
+  test('says each fact in a sentence, the program and the system first', () => {
+    expect(installationSaid(facts)).toEqual([
+      'It 1.2.3, installed by the install script into It’s own folder, on macOS with an ARM chip.',
+      'It is set up on this machine, and runs here: its backend, its pages and its site are on this machine.',
+      'The background service is registered with the system to start by itself, and the system says its state is “running”.',
+      'It is running: its site answers on this machine.',
+      'Its backend program answers at its own port.',
+      'The connector, which hands what is done on a page to the conversations on this machine, answers.',
+      'The network setting is off, so It answers this machine only.',
+      'Claude Code 2.1.300: It’s add-on is connected, and the app still runs an earlier build of it until it is restarted.',
+      'Codex: not connected.',
+      'No failed start of the background service is noted.',
+    ])
+  })
+  test('says what could not be learned as that, and says nothing more where this command may not look in the folder', () => {
+    const unknown = installationSaid({ ...facts, service: null, found: 'not let ask', backend: null, connector: null, network: null, apps: null })
+    expect(unknown).toContain('Whether the background service is registered with the system could not be learned.')
+    expect(unknown.join('\n')).toContain('Whether It is running could not be learned')
+    expect(unknown).toContain('The network setting could not be read.')
+    expect(unknown).toContain('Which agent apps are on this machine could not be learned.')
+    const kept = installationSaid({ ...facts, setUp: 'kept out' })
+    expect(kept).toHaveLength(2)
+    expect(kept[1]).toMatch(/^This command runs as an account that may not look in It’s folder/)
+  })
+  test('fills every place the guide marks, and puts in what it is given as it is', () => {
+    const guide = guideFor({ ...facts, folder: '/home/$&someone/.it' })
+    expect(guide).not.toMatch(/\{\{[a-z]+\}\}/)
+    expect(guide).toContain('`/home/$&someone/.it`')
+    expect(guide).toContain('--branch v1.2.3 ')
+    expect(guide).toContain('- It is running: its site answers on this machine.')
+  })
+  test('tells a log that ends with a start that failed from one where a start went well after it', () => {
+    expect(startFailedLast([])).toBe(false)
+    expect(startFailedLast(['2026-12-01T00:00:00.000Z could not start: offline', ''])).toBe(true)
+    expect(startFailedLast(['2026-12-01T00:00:00.000Z connector: could not start: home_too_long'])).toBe(true)
+    expect(
+      startFailedLast(['2026-12-01T00:00:00.000Z could not start: offline', '2026-12-01T00:01:00.000Z service started (pid 12); the site is on port 4700']),
+    ).toBe(false)
+    expect(
+      startFailedLast([
+        '2026-12-01T00:00:00.000Z connector: could not start: offline',
+        '2026-12-01T00:01:00.000Z connector 1.2.3 started (pid 12); connector listening on its socket',
+      ]),
+    ).toBe(false)
+    // A line that only quotes the words, with more after the code, is not taken for a failed start
+    expect(startFailedLast(['2026-12-01T00:00:00.000Z stopping, it could not start: offline and more'])).toBe(false)
   })
 })
