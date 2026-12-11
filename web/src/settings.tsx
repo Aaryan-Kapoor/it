@@ -391,7 +391,7 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
   const ranOut = made !== null && made.expiresAt <= now
   const address = made && where.address ? `${where.address}/pair#${encodeURIComponent(made.code)}` : null
   return (
-    <Dialog eyebrow="Displays" title="Add a display" onClose={onClose} className="pairing">
+    <Dialog title="Add a display" onClose={onClose} className="pairing">
       {ranOut ? (
         <>
           <p className="modal-lede">That code has run out.</p>
@@ -604,12 +604,18 @@ export function Settings({ user, owner, display, onSignOut }: { user: string; ow
           {display && <DisplayItem d={display} here owner={false} now={now} act={act} />}
           <LivePreviews />
           <li className="row">
-            <span className="row-main row-main--why">
-              <span className="row-name">{owner ? 'Paired as yours' : 'Paired as a screen'}</span>
-              <Why about={owner ? 'Paired as yours' : 'Paired as a screen'}>
-                {owner ? 'Everything on the site can be done from here.' : 'It can open every page and answer on it.'}
-              </Why>
-            </span>
+            {/* What a screen may do is said where it can be read: what a browser paired as one can do is not to be looked for */}
+            {owner ? (
+              <span className="row-main row-main--why">
+                <span className="row-name">Paired as yours</span>
+                <Why about="Paired as yours">Everything on the site can be done from here.</Why>
+              </span>
+            ) : (
+              <span className="row-main">
+                <span className="row-name">Paired as a screen</span>
+                <span className="row-sub">It can open every page and answer on it.</span>
+              </span>
+            )}
             <span className="row-actions">
               <button type="button" onClick={onSignOut}>
                 Sign out
@@ -667,12 +673,16 @@ export function Settings({ user, owner, display, onSignOut }: { user: string; ow
         </a>
       </p>
       {erasing && (
-        <Dialog eyebrow="Settings" title="Erase everything" onClose={closeErase}>
+        <Dialog title="Erase everything" onClose={closeErase}>
           <p className="modal-lede">
             This removes every page, its files and every record of them, and signs out every display and machine. It cannot be undone. Afterwards, run{' '}
             <code>it setup</code> to use It again.
           </p>
-          <div className="inline">
+          {/* What to type, where it stays in sight while it is typed */}
+          <p className="modal-sub erase-type" aria-hidden="true">
+            Type <b>{PHRASE}</b> to confirm.
+          </p>
+          <div className="inline erase-confirm">
             <input autoFocus aria-label={`Type ${PHRASE} to confirm`} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={PHRASE} />
             <button type="button" className="danger solid" disabled={busy || typed.trim().toLowerCase() !== PHRASE} onClick={() => void erase()}>
               Erase everything
