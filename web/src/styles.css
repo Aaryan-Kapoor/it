@@ -4304,6 +4304,144 @@ a.hello-go {
 .hello-step[data-recommended][data-state="now"] .hello-step-n {
   box-shadow: 0 0 0 4px color-mix(in oklab, var(--fg) 14%, transparent);
 }
+/* The tour's card, once it is the step to do: a light goes round its edge, the one thing on the
+   screen that moves besides the film, so that the eye goes to it */
+@property --tour-turn {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+.hello-step[data-recommended][data-state="now"] .hello-step-body {
+  position: relative;
+}
+.hello-step[data-recommended][data-state="now"] .hello-step-body::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: conic-gradient(
+    from var(--tour-turn),
+    transparent 0deg,
+    transparent 210deg,
+    color-mix(in oklab, var(--ok) 70%, transparent) 290deg,
+    var(--fg) 330deg,
+    transparent 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box exclude,
+    linear-gradient(#000 0 0);
+  animation: tour-turn 5s linear infinite;
+}
+@keyframes tour-turn {
+  to {
+    --tour-turn: 360deg;
+  }
+}
+/* Why the tour comes first, in one line */
+.hello-tour-why {
+  margin: -4px 0 0;
+  font-size: var(--t-body);
+  line-height: 1.5;
+  color: var(--fg);
+  text-wrap: pretty;
+}
+/* The loop the tour teaches: three stops joined in a line, with a light that goes from one to the next */
+.hello-loop {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hello-loop-part {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  font-size: var(--t-sm);
+  line-height: 1.35;
+  color: var(--fg-muted);
+  animation: loop-lit 4.5s ease-in-out infinite;
+  animation-delay: calc(var(--i) * 1.5s);
+}
+.hello-loop-part:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 18px;
+  right: -6px;
+  width: 6px;
+  height: 1px;
+  background: var(--line-strong);
+}
+.hello-loop-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--fg-ghost);
+  animation: loop-dot 4.5s ease-in-out infinite;
+  animation-delay: calc(var(--i) * 1.5s);
+}
+@keyframes loop-lit {
+  0%,
+  40%,
+  100% {
+    color: var(--fg-muted);
+    box-shadow: inset 0 0 0 1px var(--line-soft);
+  }
+  12%,
+  28% {
+    color: var(--fg);
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ok) 55%, transparent);
+  }
+}
+@keyframes loop-dot {
+  0%,
+  40%,
+  100% {
+    background: var(--fg-ghost);
+    box-shadow: none;
+  }
+  12%,
+  28% {
+    background: var(--ok);
+    box-shadow: 0 0 0 4px color-mix(in oklab, var(--ok) 22%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hello-step[data-recommended][data-state="now"] .hello-step-body::before,
+  .hello-loop-part,
+  .hello-loop-dot {
+    animation: none;
+  }
+  .hello-step[data-recommended][data-state="now"] .hello-step-body::before {
+    background: color-mix(in oklab, var(--ok) 45%, var(--line-strong));
+  }
+}
+@media (max-width: 380px) {
+  .hello-loop {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hello-loop-part {
+    flex-direction: row;
+    align-items: center;
+  }
+  .hello-loop-part:not(:last-child)::after {
+    display: none;
+  }
+}
+
 /* What stands in the way, said in the colour of what waits */
 .hello-warn {
   color: var(--wait);
