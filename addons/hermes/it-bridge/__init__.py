@@ -115,24 +115,98 @@ def _it_home():
     return os.environ.get("IT_HOME") or (isinstance(IT_HOME_AT_SETUP, str) and IT_HOME_AT_SETUP) or os.path.join(os.path.expanduser("~"), ".it")
 
 
+def _from_record(later, earlier):
+    """What `later` reads from Hermes's own record of conversations through its storage interface, or else what `earlier` reads from it through SessionDB. Raises where neither can.
+
+    From Hermes 0.23.3 the record is read through the storage interface, as Hermes's plugin
+    guide says to (persistence_assembly.py, open_persistence_reader), and what is left of
+    SessionDB says nothing of compression. An earlier Hermes has it in SessionDB, read the way
+    its own tools read it (tools/process_registry_results.py, _owns_result). Both are looks that
+    change nothing.
+    """
+    try:
+        from persistence_assembly import open_persistence_reader, profile_scope
+
+        with open_persistence_reader(profile_scope().profile_dir) as record:
+            return later(record)
+    except Exception:
+        pass
+    from hermes_state import SessionDB
+
+    record = SessionDB(read_only=True)
+    try:
+        return earlier(record)
+    finally:
+        record.close()
+
+
+def _ended_by_reset(row):
+    """Whether a row of Hermes's record is a transcript that a reset in place ended.
+
+    A reset in place (/new in a program that keeps the conversation open) ends the transcript the
+    conversation was in with this reason and starts a fresh one, which the record of compression
+    does not lead to (hermes_state_mutation_reset.py in 0.23.1, SessionBindingRepository.reset_target
+    in 1.0.0). The row is a dict from SessionDB and a record with attributes from the storage interface.
+    """
+    end = row.get("end_reason") if isinstance(row, dict) else getattr(row, "end_reason", None)
+    return end == "session_reset"
+
+
+def _where_now(sessions):
+    """Where the conversation that was in each of these transcripts goes on now, as far as Hermes's own record says. One it cannot be read for is left out.
+
+    That is the transcript's compression tip, which is the id itself where nothing followed it,
+    or None where that tip is a transcript a reset in place ended. A reset ends the transcript the
+    conversation is in, and the tip of every transcript the conversation was in before stops at
+    the first one a reset ended. So for a transcript the conversation was in at some time, a tip
+    that no reset ended is the transcript it is in now, and None says that it was started afresh
+    since, in a transcript nothing here leads to. Both looks change nothing.
+    """
+
+    def look(tip, row):
+        found = {}
+        for session in sessions:
+            try:
+                now = tip(session)
+                if isinstance(now, str) and now:
+                    found[session] = None if _ended_by_reset(row(now)) else str(now)
+            except Exception:
+                continue
+        return found
+
+    try:
+        return _from_record(lambda record: look(record.lineage.tip, record.sessions.get), lambda record: look(record.get_compression_tip, record.get_session))
+    except Exception:
+        return {}
+
+
+def _receipt_names(session):
+    """The transcript that a conversation opened by this id is in now, as the receipt Hermes keeps for it names it, or None.
+
+    Compression and a reset in place both move the receipt on. Hermes's storage interface lets a
+    plugin read it (persistence/conversation/lineage.py, current_segments), and SessionDB in an
+    earlier Hermes keeps it where a plugin is not given it, so there the answer is None, as it is
+    where the record cannot be read.
+    """
+
+    def later(record):
+        now = record.lineage.current_segments([session]).get(session)
+        return str(now) if isinstance(now, str) and now else None
+
+    try:
+        return _from_record(later, lambda record: None)
+    except Exception:
+        return None
+
+
 def _continues(old, new):
     """Whether Hermes's own record says that the conversation which had one id goes on under the other.
 
-    Hermes gives a conversation a new id when it compresses a long one, and writes down which
-    id became which. A new id is also what the terminal shows after /resume, /new and /branch,
-    and those are other conversations. So the record is read, the way Hermes's own tools read
-    it (tools/process_registry_results.py, _owns_result). If it cannot be read, the answer is no.
+    A new id is what a compressed conversation has, and also what the terminal shows after
+    /resume, /new and /branch, and those are other conversations. So the record is read. If it
+    cannot be read, the answer is no.
     """
-    try:
-        from hermes_state import SessionDB
-
-        record = SessionDB(read_only=True)
-        try:
-            return record.get_compression_tip(old) == new
-        finally:
-            record.close()
-    except Exception:
-        return False
+    return _where_now([old]).get(old) == new
 
 
 def _carried():
@@ -159,6 +233,21 @@ def _nobodys(session):
         return False
 
 
+def _has_hook(name):
+    """Whether this Hermes fires a hook of that name. Yes if it cannot be told.
+
+    Hermes keeps a callback for a hook it does not know, never calls it, and writes a warning
+    to its log each time it loads the plugin (hermes_cli/plugins.py, register_hook). So a hook
+    that only a later Hermes has is registered only where Hermes lists it.
+    """
+    try:
+        from hermes_cli.plugins import VALID_HOOKS
+
+        return name in VALID_HOOKS
+    except Exception:
+        return True
+
+
 class _Talk:
     """One conversation in this Hermes process."""
 
@@ -171,11 +260,13 @@ class _Talk:
         # by. The plain terminal holds one conversation and has no such name.
         self.key = key
         self.was = []  # ids it had before, which the connector has not been told about yet
+        self.told = set()  # every id it had before that the connector has been told about, or is about to be
         self.running = False  # a turn is in progress, as far as the hooks have said
         self.idle_since = 0.0
         self.closed = False  # Hermes put it away: nothing is asked for it until it has another turn
         self.refused = 0
         self.wait_until = 0.0
+        self.opens = 0  # how often Hermes has said that it was opened, so that a refusal from before the last time is not held against it
         self.seen = 0.0
         self.looked_up = None  # the last other id the terminal showed, which Hermes's record was asked about
         self.carried = None  # the last id its commands were seen to carry that was not its own
@@ -187,6 +278,7 @@ class _Talk:
         that was dropped would leave the pages made under it with no conversation to go to.
         """
         self.was = [old for old in self.was + [self.id] if old != session]
+        self.told.update(self.was)
         self.id = session
 
 
@@ -368,15 +460,121 @@ class _Bridge:
             talk = self._talks.get(session_id)
             if talk is None:
                 talk = self._talks[session_id] = _Talk(session_id, session_id)
-            # Opened afresh, it can take a message now, whatever Hermes said of one before
-            talk.refused = 0
-            talk.wait_until = 0.0
+            self._opened_afresh(talk)
             self._heard(talk)
 
-    def conversation_closed(self, session_id="", **_):
+    def client_opened(self, session_id="", **_):
+        """A program of Hermes's has a conversation open in Hermes's gateway, before anything is written in it.
+
+        A Hermes whose gateway holds the conversations of its plain terminal, its TUI and its
+        desktop app loads this add-on in that gateway, and from Hermes 0.23.1 fires this hook
+        there each time one of those programs opens a conversation, new or saved
+        (gateway/session_open.py). It runs with the conversation's lasting name bound, as the
+        hooks of a turn do. So the conversation is asked about from now on, as it is from its
+        first turn, and a click on a page of a saved conversation starts a turn before the person
+        has sent anything in it.
+
+        The hook names the conversation by the id Hermes first kept it under. Its turns, its
+        commands and the pages they make carry the id of the transcript it is in now, which
+        Hermes puts it away by, and which is another once Hermes has compressed it or the person
+        has started it afresh in place with /new. That is the id it is asked about under. Only
+        after a compression do the pages made under an earlier id belong to it still.
+
+        Where Hermes lets a plugin read the receipt it keeps for the conversation, the receipt
+        names that transcript. Where it does not, the compression tip of the id it was opened by
+        is that transcript unless a reset ended it, which says that the conversation was started
+        afresh at some time. Then the compression tip of the transcript a turn of it last named is
+        that transcript unless a reset ended that one too. Where neither says, the conversation is
+        not asked about until a turn names its transcript, so that no click on a page made before
+        a reset can start a turn in the transcript the reset began. Where the record cannot be
+        read, a conversation whose hooks gave this very id is asked about again, one that a turn
+        gave another id keeps it, and any other is asked about from its next turn.
+
+        Only a conversation with a name is taken, since a message by that name reaches that
+        conversation and no other. An earlier Hermes has no such hook. Where its gateway holds
+        the conversations, from 0.22.3 in the TUI, a saved one is asked about from its next turn.
+        """
+        key = _session_key()
+        if not key or not isinstance(session_id, str) or not session_id:
+            return
         with self._lock:
+            if session_id in self._helpers:
+                return
+            here = self._talks.get(key)
+            heard = here.id if here is not None else None
+        # Read outside the lock, since it reads a file of Hermes's
+        named = _receipt_names(session_id)
+        known = _where_now([session_id] if heard in (None, session_id) else [session_id, heard])
+        if named:
+            now = named
+        elif known.get(session_id):
+            now = known[session_id]  # never started afresh, so the compression tip is where it is
+        elif heard is not None and known.get(heard):
+            now = known[heard]  # where a turn last said, or where Hermes compressed it from there
+        elif session_id in known:
+            # Started afresh in place, in a transcript nothing this Hermes lets a plugin read
+            # leads to. It is not asked about until a turn names that transcript.
+            with self._lock:
+                if here is not None and self._talks.get(key) is here and here.id == heard:
+                    here.closed = True
+            return
+        elif heard == session_id:
+            now = session_id  # the record cannot be read, and a hook gave this very id
+        else:
+            return  # the record cannot be read, so what a turn said stands
+        with self._lock:
+            if self._talks.get(key) is not here or (here is not None and here.id != heard):
+                return  # a turn spoke for the conversation meanwhile, and what it said stands
+            talk = here
+            if talk is not None and talk.id != now and known.get(talk.id) != now:
+                talk = None  # not a compression of what was here, which keeps its pages
+            if talk is None:
+                talk = self._talks[key] = _Talk(now, key)
+            elif talk.id != now:
+                talk.became(now)
+            if known.get(session_id) == now and session_id != now and session_id not in talk.told:
+                # The pages made before Hermes compressed it are under the id it was opened by.
+                # The connector is told that they are this conversation's, once.
+                talk.told.add(session_id)
+                talk.was.append(session_id)
+            self._opened_afresh(talk)
+            self._heard(talk)
+
+    def _opened_afresh(self, talk):
+        """A conversation that was just opened can take a message now, whatever Hermes said of one before. Called with the lock held.
+
+        Hermes may still be answering for a message handed over before this, and refuse it. The
+        count tells that answer apart, so that it does not leave the conversation alone for a
+        minute once it is open again.
+        """
+        talk.opens += 1
+        talk.refused = 0
+        talk.wait_until = 0.0
+
+    def conversation_closed(self, session_id="", **_):
+        """Hermes has put a conversation away, which it names by the transcript the conversation is in now.
+
+        A conversation that Hermes compressed, or that was started afresh in place, since a hook
+        last spoke for it is still here under the id it had before. It is put away too where
+        Hermes's record says that the conversation in that transcript went on in the one put away,
+        or was started afresh since, in a transcript nothing here leads to: such a conversation
+        is asked about again only once it is opened again or a turn names its transcript.
+        """
+        if not isinstance(session_id, str) or not session_id:
+            return
+        with self._lock:
+            found = False
             for talk in self._talks.values():
                 if talk.id == session_id:
+                    talk.closed = found = True
+            others = [] if found or session_id in self._helpers else [talk.id for talk in self._talks.values() if not talk.closed]
+        if not others:
+            return
+        # Asked outside the lock, since it reads a file of Hermes's, and once for them all
+        known = _where_now(others)
+        with self._lock:
+            for talk in self._talks.values():
+                if not talk.closed and talk.id in known and known[talk.id] in (None, session_id):
                     talk.closed = True
 
     def helper_started(self, child_session_id="", **_):
@@ -429,6 +627,10 @@ class _Bridge:
         if len(self._talks) > MOST_TALKS:
             oldest = min(self._talks.values(), key=lambda t: t.seen)
             del self._talks[oldest.key]
+        self._begin()
+
+    def _begin(self):
+        """Starts the one thread that asks the connector, unless it runs already or the add-on was stopped. Called with the lock held."""
         if self._thread is None and not self._stop.is_set():
             # Started inside a context of its own, so that it never carries along the
             # bindings of whichever conversation's hook happened to start it
@@ -522,6 +724,30 @@ class _Bridge:
         if talk.lookups >= 5:
             talk.looked_up = showing
 
+    def _still_in(self, talk, session):
+        """Whether a conversation that Hermes holds by name still goes on in the transcript it is asked about under, read just before a click is handed to it.
+
+        A message by name goes into whichever transcript the conversation is in at that moment,
+        and no hook says that the person started it afresh in place, or that Hermes compressed it
+        between two turns. So Hermes's record is read first. Where it says that a reset started
+        the conversation afresh since, the click is not handed over, and the conversation is not
+        asked about again until it is opened again or a turn names its transcript, so that the
+        clicks on pages made before the reset never reach the fresh transcript and are left for
+        It to deal with. Where Hermes compressed it, it is asked about under the id it goes on
+        under, from the next asking. Where the record cannot be read, the click is handed over,
+        as it always was.
+        """
+        now = _where_now([session]).get(session, session)
+        if now == session:
+            return True
+        with self._lock:
+            if talk.id == session and self._talks.get(talk.key) is talk and not talk.closed:
+                if now is None:
+                    talk.closed = True
+                else:
+                    talk.became(now)
+        return False
+
     def _busy(self, talk):
         """Whether a message handed over now would interrupt a turn."""
         terminal = self._terminal()
@@ -533,6 +759,10 @@ class _Bridge:
         return talk.running or time.monotonic() - talk.idle_since < SETTLE_SECONDS
 
     # ---------- asking, handing over, reporting ----------
+
+    def start(self):
+        with self._lock:
+            self._begin()
 
     def stop(self):
         self._stop.set()
@@ -622,6 +852,8 @@ class _Bridge:
             self._ask("/ack", {"ids": again})
         if not fresh or self._busy(talk):
             return
+        if talk.key and not self._still_in(talk, session):
+            return
         # This calls into Hermes and may read its configuration. A hook can replace the
         # conversation while that happens, so check our record after the host has answered.
         if not self._reachable(talk):
@@ -633,6 +865,7 @@ class _Bridge:
             # another conversation. A click for the one it left stays with the connector.
             if talk.closed or talk.id != session or self._talks.get(talk.key) is not talk:
                 return
+            opens = talk.opens
         try:
             # The host accepts only a chat key, with no expected conversation id. This check
             # cannot prevent a switch inside Hermes after we hand the message to it.
@@ -644,13 +877,16 @@ class _Bridge:
         if not taken:
             # Hermes would not take it, so the agent does not have it and nothing is reported.
             # The conversation is left alone for a while, which lets the connector give the
-            # click to something else that is listening.
-            talk.refused += 1
-            talk.wait_until = time.monotonic() + REFUSED_SECONDS
-            if talk.refused >= REFUSED_TIMES:
-                with self._lock:
-                    if self._talks.get(talk.key) is talk:
-                        del self._talks[talk.key]
+            # click to something else that is listening. Not where the conversation was opened
+            # again while Hermes answered: that refusal was of the conversation as it was before,
+            # and the click is offered again at the next asking.
+            with self._lock:
+                if talk.opens != opens:
+                    return
+                talk.refused += 1
+                talk.wait_until = time.monotonic() + REFUSED_SECONDS
+                if talk.refused >= REFUSED_TIMES and self._talks.get(talk.key) is talk:
+                    del self._talks[talk.key]
             return
         talk.refused = 0
         with self._lock:
@@ -680,14 +916,26 @@ def register(ctx):
     except Exception:
         pass
     bridge = _Bridge(ctx)
-    # Report the loaded host even before a turn. The TUI and the desktop app say when a
-    # conversation is open, and the plain terminal says so only of a conversation's first turn.
-    bridge._thread = threading.Thread(target=contextvars.Context().run, args=(bridge._run,), name="it-bridge", daemon=True)
-    bridge._thread.start()
-    ctx.register_hook("pre_llm_call", bridge.turn_started)
-    ctx.register_hook("on_session_reset", bridge.conversation_opened)
-    ctx.register_hook("on_session_end", bridge.turn_ended)
-    ctx.register_hook("on_session_finalize", bridge.conversation_closed)
-    ctx.register_hook("subagent_start", bridge.helper_started)
-    if callable(getattr(ctx, "on_unload", None)):
-        ctx.on_unload(bridge.stop)
+    try:
+        # Hermes is given the way to stop the asking before anything is asked. It rejects a
+        # plugin whose registering fails, and a rejected add-on must leave nothing running.
+        if callable(getattr(ctx, "on_unload", None)):
+            ctx.on_unload(bridge.stop)
+        ctx.register_hook("pre_llm_call", bridge.turn_started)
+        ctx.register_hook("on_session_reset", bridge.conversation_opened)
+        if _has_hook("on_session_open"):
+            try:
+                ctx.register_hook("on_session_open", bridge.client_opened)
+            except Exception:
+                pass  # a Hermes that will not take it: a conversation is asked about from its first turn, as in one without the hook
+        ctx.register_hook("on_session_end", bridge.turn_ended)
+        ctx.register_hook("on_session_finalize", bridge.conversation_closed)
+        ctx.register_hook("subagent_start", bridge.helper_started)
+        # Report the loaded host even before a turn. A Hermes whose gateway holds its
+        # conversations says when one is opened, from 0.23.1 on, and so do the TUI and the desktop
+        # app of a Hermes that holds them itself. The plain terminal of such a Hermes says so only
+        # of a conversation's first turn.
+        bridge.start()
+    except BaseException:
+        bridge.stop()  # a hook that Hermes kept and calls all the same starts nothing either
+        raise
