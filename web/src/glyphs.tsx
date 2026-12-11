@@ -39,6 +39,30 @@ const LINES = {
       <path d="M14 3v5h5" />
     </>
   ),
+  lock: (
+    <>
+      <rect x="6" y="11" width="12" height="9" rx="2" />
+      <path d="M9 11V8a3 3 0 0 1 6 0v3" />
+    </>
+  ),
+  unlock: (
+    <>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 7.5-2" />
+    </>
+  ),
+  pen: (
+    <>
+      <path d="M14 5l5 5-10 10H4v-5z" />
+      <path d="M12 7l5 5" />
+    </>
+  ),
+  server: (
+    <>
+      <rect x="4" y="5" width="16" height="6" rx="1.5" />
+      <rect x="4" y="13" width="16" height="6" rx="1.5" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>
 
 export type GlyphName = keyof typeof LINES
