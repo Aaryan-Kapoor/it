@@ -605,8 +605,7 @@ trust_level = "trusted"
   const tab = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage()
   await tab.goto(site)
   const paired = await tab
-    .locator('header.bar, .fr')
-    .first()
+    .locator('header.bar')
     .waitFor({ timeout: 30_000 })
     .then(
       () => true,

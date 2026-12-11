@@ -110,17 +110,6 @@ function check(name, ok, detail = '') {
   console.log(verdict(name, ok, detail))
 }
 const section = (title) => console.log(`\n${title}`)
-/** The sections the bar over the site offers, by their names alone: a count beside one, as Pages has, is no part of its name. */
-const tabsOf = (p) => p.locator('header.bar nav a').evaluateAll((links) => links.map((a) => a.firstChild?.textContent ?? '').join())
-/** The tabs of the bar over the owner's views, by their names. */
-const ownerTabsOf = (p) => p.locator('.fr-tabs a').evaluateAll((tabs) => tabs.map((a) => a.textContent ?? '').join())
-/** Goes to one of the owner's views by its tab, as a person goes, with no load of the page. */
-const toTab = async (p, name) => {
-  await p.locator('.fr-tabs a', { hasText: name }).click()
-  await p.locator(`.fr-tabs a[aria-current="page"]`, { hasText: name }).waitFor()
-}
-/** The row of Settings that is this browser's own display, which says its name and renames it. Signing out is in the row under it. */
-const thisScreen = (p) => p.locator('.row', { hasText: 'This screen' })
 async function until(fn, ms = 10_000, every = 200) {
   const end = Date.now() + ms
   for (;;) {
@@ -1318,8 +1307,7 @@ try {
     'the address `it site` prints pairs the browser as the owner’s, and the code is gone from its address bar',
     (await until(() => paired(page), 20_000)) &&
       page.url() === `${APP}/` &&
-      // The owner's front screen is the pages, under the bar whose tabs lead to what only the owner's browser has
-      (await until(async () => (await ownerTabsOf(page)) === 'Pages,Machines,Screens,Settings')) &&
+      (await page.locator('header.bar nav a').allInnerTexts()).join() === 'Pages,Machines,Displays' &&
       (await sessionOf(page)).role === 'owner',
     (await page.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 200),
   )
@@ -1356,8 +1344,7 @@ try {
 
   // ------------------------------------------------------------------
   section('Showing')
-  // The pages are the owner's front screen, and `/pages` leads to them as `/` does
-  await page.goto(`${APP}/pages`)
+  await page.goto(`${APP}/`)
   check('the site lists the page', await until(() => page.locator(`a.cover[href="/p/${slug}"]`).isVisible()))
   // Everything the first tab is answered from where pages are shown is noted, with the policy each answer carried
   const fromPages = []
@@ -3764,16 +3751,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     displays.length >= 1 && displays.some((d) => /^(Chrome|Firefox) on /.test(d.name) && !d.named),
     JSON.stringify(displays),
   )
-  // The owner names the display under Settings, where what is this browser's is
-  await page.goto(`${APP}/settings`)
-  await thisScreen(page).getByRole('button', { name: 'Rename' }).click()
-  await page.getByLabel('Screen name').fill(WALL)
-  await page.getByRole('button', { name: 'Save' }).click()
-  check(
-    'the person names the display under Settings',
-    (await until(async () => (await it(A, ['displays'])).some((d) => d.name === WALL && d.named))) &&
-      (await until(() => thisScreen(page).locator('.row-name', { hasText: WALL }).isVisible())),
-  )
+  await page.goto(`${APP}/`)
+  await page.locator('.chip.ask', { hasText: 'Name this display' }).click()
+  await page.locator('.reminders input').fill(WALL)
+  await page.locator('.reminders button[type=submit]').click()
+  check('the person names the display from the top bar', await until(async () => (await it(A, ['displays'])).some((d) => d.name === WALL && d.named)))
   const shownOnWall = await it(A, ['open', slug, '--on', WALL.toLowerCase()])
   check('an agent brings a page up on a display by name', shownOnWall.shownOn.includes(WALL) && (await until(() => page.url().endsWith(`/p/${slug}`))))
   const nowhere = await it(A, ['open', slug, '--on', 'nowhere']).then(
@@ -3809,16 +3791,13 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // of each new one, and the notification is sent then.
   const toldOfNotifications = keptToldOf(page)
   await page.goto(`${APP}/`)
-  await until(() => page.locator('header.bar, .fr').first().isVisible())
+  await until(() => page.locator('header.bar').isVisible())
   await awaited('the site that was opened was not given its notifications', () => toldOfNotifications.has('notifications:list'), 20_000, 50)
   toldOfNotifications.stop()
   const NOTE = `The deploy finished (${PRIVATE_MARK}${slug.slice(-5)})`
   await it(A, ['notify', NOTE, '--id', slug, '--button', 'Roll back=rollback', '--button', 'Fine=ok'])
   check('a notification appears as a toast', await until(() => page.locator('.toast', { hasText: NOTE }).isVisible()))
-  // The bell and its tray are in the bar over a page: the bar over the owner's pages has none.
-  // The page is gone to as a person goes, by its card and with no load, so that the toast is still there
-  await page.locator(`a.cover[href="/p/${slug}"]`).click()
-  check('and is counted on the bell in the bar over a page', await until(() => page.locator('.bell .notif-badge').isVisible()))
+  check('and is counted on the bell', await until(() => page.locator('.bell .count').isVisible()))
   await page.locator('.toast button', { hasText: 'Roll back' }).click()
   const pressed = await until(async () => (await it(A, ['actions', '--id', slug])).find((x) => x.action === 'rollback'))
   check('pressing its button comes back as an action on the page', Boolean(pressed), JSON.stringify(pressed))
@@ -3826,6 +3805,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await page.locator('.bell').click()
   check('and it is kept in the tray, where it can be read again', await until(() => page.locator('.tray-panel', { hasText: NOTE }).isVisible()))
   await page.keyboard.press('Escape')
+  await page.goto(`${APP}/p/${slug}`)
   check(
     'an agent that could not do what was asked can say so, and the site tells the person',
     await until(() => page.locator('.status', { hasText: 'Your agent could not do that' }).isVisible(), 15_000),
@@ -4121,7 +4101,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   section('A screen')
   const forScreen = await screenCode(one)
   check(
-    'the owner’s Screens tab gives a code for another screen, in fours to be typed, and no address that only this machine could open',
+    'the owner’s Displays page gives a code for another screen, in fours to be typed, and no address that only this machine could open',
     /^([a-z2-7]{4} ){4}[a-z2-7]{4}$/.test(forScreen.shown) && forScreen.address === null,
     `${forScreen.shown.replace(/[a-z2-7]/g, '·')}; address shown: ${forScreen.address !== null}`,
   )
@@ -4221,18 +4201,13 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   )
   // What the site offers a screen. Its pages are waited for first: that a card has nothing to pin
   // or delete it with says something only of a card that is there
-  await two.page.goto(`${APP}/pages`)
   await awaited('the screen was not shown its pages', () => two.page.locator(`a.cover[href="/p/${slug}"]`).isVisible(), 20_000)
   const offered = {
-    tabs: await tabsOf(two.page),
+    tabs: (await two.page.locator('header.bar nav a').allInnerTexts()).join(),
     pinOrDelete: await two.page.locator('.card .tray').count(),
   }
   // The front of the site, for a screen, is its pages, with nothing to start
-  await two.page.goto(APP)
-  offered.front =
-    (await until(() => two.page.locator('main.grid-view').isVisible())) && (await two.page.locator('.fr-bar, .pl').count()) === 0
-      ? 'the pages'
-      : 'something else'
+  offered.front = (await until(() => two.page.locator('main.grid-view').isVisible())) && (await two.page.locator('.pl').count()) === 0 ? 'the pages' : 'something else'
   for (const managing of ['machines', 'displays']) {
     await two.page.goto(`${APP}/${managing}`)
     offered[managing] = (await until(() => two.page.locator('main.grid-view').isVisible()))
@@ -4252,7 +4227,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       offered.displays === 'the pages' &&
       // What this screen allowed pages to record is its own to see and take back
       offered.settings === 'This browser,Microphone and camera' &&
-      !/Download|Erase|Forget|Revoke|Add a screen/.test(offered.buttons),
+      !/Download|Erase|Forget|Revoke|Add a display/.test(offered.buttons),
     JSON.stringify(offered),
   )
   // And what the backend itself answers a screen's session that asks for those things all the same
@@ -4331,7 +4306,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await storedFrom.evaluate(() => Promise.all(Array.from({ length: 50 }, (_, i) => It.store.set(`burst-${i}`, null))))
   await until(() => onTheOwners.evaluate(() => It.store.get('burst-49') === undefined), 5000)
   await two.page.goto(`${APP}/`)
-  await two.page.locator('.chip.ask', { hasText: 'Name this screen' }).click()
+  await two.page.locator('.chip.ask', { hasText: 'Name this display' }).click()
   await two.page.locator('.reminders input').fill(SCREEN)
   await two.page.locator('.reminders button[type=submit]').click()
   check('a screen gives itself a name', await until(async () => (await it(A, ['displays'])).some((d) => d.name === SCREEN && d.named)))
@@ -4370,7 +4345,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
 
   // ------------------------------------------------------------------
   section('Paired browsers')
-  /** The rows of the list of paired browsers, on the owner's Screens tab. */
+  /** The rows of the list of paired browsers, on the owner's Displays page. */
   const pairedRows = (p) => p.locator('section', { has: p.getByRole('heading', { name: 'Paired browsers' }) }).locator('li.row')
   /** Every paired browser there is, as the backend lists them for the owner: what the list on the page comes to show. */
   const pairedNow = async () => (await ask('query', 'sessions:list', {}, (await sessionOf(page)).token)).value ?? []
@@ -4411,7 +4386,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await pairedRows(page).first().waitFor({ timeout: 15_000 })
   const pairedAtFirst = await pairedRows(page).allInnerTexts()
   check(
-    'the Screens tab lists every paired browser: the one it is read on as the owner’s, and the screen',
+    'the Displays page lists every paired browser: the one it is read on as the owner’s, and the screen',
     pairedAtFirst.filter((row) => /This browser/.test(row) && /Yours/.test(row)).length === 1 &&
       pairedAtFirst.some((row) => row.includes(SCREEN) && /Screen/.test(row)),
     `${pairedAtFirst.length} rows`,
@@ -4421,7 +4396,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const byScript = await pairedByScript(forOwner)
   // It lets a screen and a machine in, which are no displays either
   const takenAlong = await letsIn(byScript, 'x1')
-  const unseen = pairedRows(page).filter({ hasText: 'No screen' }).filter({ hasText: 'Yours' })
+  const unseen = pairedRows(page).filter({ hasText: 'No display' }).filter({ hasText: 'Yours' })
   const unseenListed = await until(async () => (await unseen.count()) === 1)
   const itsRow = (await ask('query', 'sessions:list', {}, asOwner.token)).value?.find((s) => s.id === byScript.session)
   check(
@@ -4614,7 +4589,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await page.goto(`${APP}/displays`)
   const itsRowThere = page.locator('li.row', { has: page.locator('.row-name', { hasText: LATE }) })
   await awaited(
-    'the owner’s Screens tab did not list that browser’s display by its name',
+    'the owner’s Displays page did not list that browser’s display by its name',
     () => itsRowThere.getByRole('button', { name: 'Forget' }).isVisible(),
     20_000,
   )
@@ -4697,7 +4672,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   )
   const listedAgain = (await it(A, ['displays'])).find((d) => d.name === LATE)?.paired
   check(
-    'a display whose browser’s pairing has ended stays, and is said to be not paired where an agent lists the displays and on the owner’s Screens tab; an agent that asks for a page on it is refused, with why and with the page’s link; and paired again, the browser is that same display',
+    'a display whose browser’s pairing has ended stays, and is said to be not paired where an agent lists the displays and on the owner’s Displays page; an agent that asks for a page on it is refused, with why and with the page’s link; and paired again, the browser is that same display',
     JSON.stringify(whileEnded) ===
       JSON.stringify({
         listedAs: ['it: false', 'the owner’s: true', 'the screen’s: true'],
@@ -4758,7 +4733,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const pairedByIt = await pairedByScript(`${APP}/pair#${await codeFrom(pairedAfresh, 'a screen')}`)
   await page.goto(`${APP}/displays`)
   await awaited(
-    'the owner’s Screens tab did not list that browser’s display once it was paired again',
+    'the owner’s Displays page did not list that browser’s display once it was paired again',
     () => itsRowThere.getByRole('button', { name: 'Forget' }).isVisible(),
     20_000,
   )
@@ -5126,7 +5101,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       // The owner's browser, on the machine itself, now shows what another screen opens
       const forThere = await screenCode(one)
       check(
-        'once the network is on, “Add a screen” shows the address another screen opens, at this machine’s address on the network, with a picture of it for a camera',
+        'once the network is on, “Add a display” shows the address another screen opens, at this machine’s address on the network, with a picture of it for a camera',
         forThere.address === `${near}/pair#${forThere.code}` && forThere.pictured,
         `${String(forThere.address).replace(/#.*/, '#…')}; pictured: ${forThere.pictured}`,
       )
@@ -5245,7 +5220,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       )),
     JSON.stringify(turnedOff),
   )
-  // The same from the site: the owner chooses who can reach It under Screens, and the service
+  // The same from the site: the owner chooses who can reach It under Displays, and the service
   // does what `it network` has it do, with nothing run at a terminal. Where the machine is one
   // the internet reaches, as a rented one is, the site asks first, and is told yes.
   if (mayOpen) {
@@ -5300,7 +5275,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     JSON.stringify({ shownWays, ...funnelSaid }),
   )
   // The owner's browser and the screen on this machine were open while the door was closed and opened: both carry on
-  await page.goto(`${APP}/pages`)
+  await page.goto(`${APP}/`)
   check(
     'and the browsers that were paired on the machine itself carry on as they were',
     (await until(() => page.locator(`a.cover[href="/p/${slug}"]`).isVisible(), 30_000)) &&
@@ -5951,8 +5926,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     'This browser could not be signed out, because It could not be reached to end its pairing. It is still paired with It: try again when the connection is back, or stay paired.'
   const saysItCouldNot = () => until(() => staying.page.getByRole('alert').filter({ hasText: COULD_NOT }).isVisible(), 30_000)
   const asksToSignOut = async () => {
-    await toTab(staying.page, 'Settings')
-    await staying.page.getByRole('button', { name: 'Sign out' }).click()
+    await staying.page.locator('button[aria-label="More"]').click()
+    await staying.page.getByRole('menuitem', { name: 'Sign out' }).click()
   }
   await staying.context.route(`${APP}/session/end`, (route) => route.abort('connectionfailed'))
   // From here until it is signed out it names the session it holds, to end it
@@ -6006,12 +5981,12 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const theOwners = await displayOf(page)
   const toldOfTheOwners = toldItIsOver(theOwners)
   const second = await one.context.newPage()
-  await second.goto(`${APP}/settings`)
-  await second.getByRole('button', { name: 'Sign out' }).waitFor()
+  await second.goto(`${APP}/`)
+  await second.locator('button[aria-label="More"]').click()
   // Its other tab learns that the browser has signed out, and names the session it held
   nowNotPaired(one, 'the owner’s browser signed out in one of its tabs', { asks: 8 })
   const signedOutFrom = Date.now()
-  await second.getByRole('button', { name: 'Sign out' }).click()
+  await second.getByRole('menuitem', { name: 'Sign out' }).click()
   check('signing out in a tab shows there how to pair the browser', await until(() => second.locator('.door').isVisible(), 15_000))
   check('signing out in one tab takes the page off the screen in the other', await until(() => page.locator('.door').isVisible(), 15_000))
   const after = await onceToldItIsOver(theOwners, toldOfTheOwners, mine.url)
@@ -6051,14 +6026,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const pairedAgainFrom = Date.now()
   await pairAsOwner(page)
   nowPairedOrClosed(one)
-  // Settings names the display this browser is. It is gone to as a person goes, by its tab and
-  // with no load of the page, since a load would name the old session again, and so are the pages after it
-  await toTab(page, 'Settings')
-  const isTheWall = await until(() => thisScreen(page).locator('.row-name', { hasText: WALL }).isVisible())
-  await toTab(page, 'Pages')
   check(
     'a browser that signed out is paired again with a new address from `it site`, and is the display it was',
-    (await sessionOf(page)).role === 'owner' && Boolean(isTheWall) && (await it(A, ['displays'])).filter((d) => d.name === WALL).length === 1,
+    (await sessionOf(page)).role === 'owner' &&
+      (await until(() => page.locator('.reminders .chip', { hasText: WALL }).isVisible())) &&
+      (await it(A, ['displays'])).filter((d) => d.name === WALL).length === 1,
     JSON.stringify(await it(A, ['displays'])),
   )
   // The tab that finds the browser paired names the session it signed out of once more, which
@@ -6139,8 +6111,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       void Promise.resolve(ws.close()).catch(() => {})
     }
   }
-  await page.goto(`${APP}/pages`)
-  await awaited('the browser that was paired again was not shown its pages', () => page.locator('main.gr-view').isVisible(), 20_000)
+  await page.goto(`${APP}/`)
+  await awaited('the browser that was paired again was not shown its pages', () => page.locator('main.grid-view').isVisible(), 20_000)
 
   // Signing out while the backend cannot be told. The display keeps a token for exactly this,
   // and presents it itself, by another road, as soon as it can.
@@ -6220,15 +6192,16 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const hasToken = await until(() => page.evaluate(() => localStorage.getItem('it.signout') !== null), 20_000)
   // In another tab, as before, so that the page stays open to be tried afterwards
   const leavingTab = await one.context.newPage()
-  await leavingTab.goto(`${APP}/settings`)
+  await leavingTab.goto(`${APP}/`)
   // The tab signs out with what it knows of its own display, which it has once it shows the
   // display's name. Until then it has nothing to leave behind for the backend, and says it cannot sign out
-  await awaited('the tab did not come to know its own display', () => thisScreen(leavingTab).locator('.row-name', { hasText: WALL }).isVisible(), 20_000)
+  await awaited('the tab did not come to know its own display', () => leavingTab.locator('.reminders .chip').first().isVisible(), 20_000)
   const itsDisplayThen = await displayOf(page)
   const toldOfItThen = toldItIsOver(itsDisplayThen)
   goSilent()
+  await leavingTab.locator('button[aria-label="More"]').click()
   nowNotPaired(one, 'the owner’s browser signed out in one of its tabs with the backend out of reach', { asks: 8 })
-  await leavingTab.getByRole('button', { name: 'Sign out' }).click()
+  await leavingTab.getByRole('menuitem', { name: 'Sign out' }).click()
   check(
     'with the backend out of reach, signing out still signs out, and says a page may take a while to stop',
     hasToken && (await until(() => leavingTab.locator('.door', { hasText: 'close its tab to be sure' }).isVisible(), 40_000)),
@@ -6267,7 +6240,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   page.once('dialog', (d) => d.accept())
   await page.goto(`${APP}/displays`)
   const forgetsItself = nowNotPaired(one, 'the owner’s browser forgot the display it is', { asks: 4 })
-  await page.locator('.row', { hasText: 'This screen' }).getByRole('button', { name: 'Forget' }).click()
+  await page.locator('.row', { hasText: 'This display' }).getByRole('button', { name: 'Forget' }).click()
   check('a display that is forgotten is signed out', await until(() => page.locator('.door').isVisible(), 20_000))
   // The browser has found out that it is not paired, and has done what it does about that:
   // had it been going to make itself a display again, it would have by now
@@ -6303,7 +6276,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   section('Stopping and starting again')
   // The stack is asked to stop its service and start it on the same folder, as a machine that
   // is turned off and on again does. The service that answers afterwards is another program.
-  await page.goto(`${APP}/pages`)
+  await page.goto(`${APP}/`)
   await awaited('the owner’s browser was not shown its pages', () => page.locator(`a.cover[href="/p/${slug}"]`).isVisible(), 20_000)
   const serviceBefore = stack()?.service
   // What the backend program has kept of what happened is in its memory, and is read before it
@@ -6364,7 +6337,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     kept.pages.includes(slug) && kept.pages.includes(cslug) && kept.first === a.id && kept.second === b.machine && kept.state === DEPLOYING,
     JSON.stringify(kept),
   )
-  await page.goto(`${APP}/pages`)
+  await page.goto(`${APP}/`)
   check(
     'and the paired browser, which is still the owner’s and still lists the pages, with nothing typed or opened again',
     (await until(() => page.locator(`a.cover[href="/p/${slug}"]`).isVisible(), 30_000)) && (await paired(page)) && (await sessionOf(page)).role === 'owner',
@@ -6376,8 +6349,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
 
   // ------------------------------------------------------------------
   section('Deleting')
-  await page.goto(`${APP}/pages`)
-  // Pages draws each page it lists as a small live picture of it, which asks for that
+  await page.goto(`${APP}/`)
+  // The front page draws each page it lists as a small live picture of it, which asks for that
   // page's files as any showing of it does. The pictures are let finish first: a page deleted
   // while its picture is loading is refused a file, and the browser says so by itself
   await until(async () => {
@@ -6694,7 +6667,6 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
   else console.log('  skip  the connector of the machine that was enrolled anew: the quick run does not wait for a connector to look again')
   const three = began(await open('owner'))
-  await three.page.goto(`${APP}/pages`)
   // The first screen of an It that has never been used: no page, no tour that was had or
   // declined (after which the screen is things to ask for, `.starters`), and none of the agent
   // apps the erased It had connected, so that the screen leads with connecting one
@@ -6731,18 +6703,17 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   )
   check('and the screen says that the tour is on its way', await until(() => three.page.locator('.hello-coming').isVisible(), 10_000, 300))
   // The tour's menu comes up by itself, and when the tour's pages are taken away at its end the
-  // screen goes back to the pages, which now offer things to ask for and not the way in again
+  // screen goes back to the person's pages, which now show things to ask for and not the way in again
   await it(A, ['tour', 'show', 'menu'], touring)
   const onTourMenu = await until(() => new URL(three.page.url()).pathname === '/p/tour-menu', 20_000, 300)
   await it(A, ['tour', 'clear'], touring)
   check(
-    'when the tour’s pages are taken away at its end, the screen goes back to the pages, and with nothing begun it offers things to ask for',
+    'when the tour’s pages are taken away at its end, the screen goes back to the person’s pages, and with none it shows things to ask for, under the pill that starts an agent',
     onTourMenu === true &&
       (await until(
-        // The pages, which with nothing begun offer a few things to ask an agent for, each to copy, under the pill that starts an agent
         async () =>
           new URL(three.page.url()).pathname === '/' &&
-          (await three.page.locator('.starters-list li').count()) > 0 &&
+          (await three.page.locator('.starters-list .copyable-text').count()) >= 4 &&
           (await three.page.locator('.pl-dock .pl').count()) === 1,
         30_000,
         500,
@@ -6768,7 +6739,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   nowPairedOrClosed(one)
   await page.goto(`${APP}/displays`)
   const endAllOthers = page.getByRole('button', { name: 'End all others' })
-  await awaited('the Screens tab did not offer to end all other browsers', () => endAllOthers.isEnabled(), 20_000)
+  await awaited('the Displays page did not offer to end all other browsers', () => endAllOthers.isEnabled(), 20_000)
   let saidBeforeEndingAll = ''
   page.once('dialog', (d) => {
     saidBeforeEndingAll = d.message()
@@ -7506,8 +7477,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       await onPages.locator('.pop').getByLabel('Path').fill(folder)
       await onPages.locator('.pop').getByLabel('Path').press('Enter')
       await onPages.getByRole('button', { name: 'Start', exact: true }).click()
-      // The person stays on the pages, where the new card comes up first with the keys on it, and from there it is opened
-      const first = onPages.locator('.gr-card').first()
+      // The person stays on the pages, where the new card comes up first after any that are pinned, with the keys on it, and from there it is opened
+      const first = onPages.locator('.page-card a.cover:focus')
       const came = await until(
         async () =>
           (await onPages.locator('.cp').count()) === 0 &&

@@ -105,7 +105,7 @@ async function attempt(n) {
   try {
     said(`${session.capabilities.browserName} ${session.capabilities.browserVersion} on ${session.capabilities.platformName}`)
     await driver('POST', s('/url'), { url: await ownerAddress({ run: cli }) })
-    await until('the browser was not shown the site as a paired one', "return !!document.querySelector('header.bar, .fr')", 90_000)
+    await until('the browser was not shown the site as a paired one', "return !!document.querySelector('header.bar')", 90_000)
     said('paired')
     paired = true
     await driver('POST', s('/url'), { url: `${STACK.site}/p/${PAGE}` })
