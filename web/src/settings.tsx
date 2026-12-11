@@ -697,12 +697,29 @@ export function Settings({ user, owner, display, onSignOut }: { user: string; ow
           <p className="modal-sub erase-type" aria-hidden="true">
             Type <b>{PHRASE}</b> to confirm.
           </p>
-          <div className="inline erase-confirm">
-            <input autoFocus aria-label={`Type ${PHRASE} to confirm`} value={typed} onChange={(e) => setTyped(e.target.value)} />
-            <button type="button" className="danger solid" disabled={busy || typed.trim().toLowerCase() !== PHRASE} onClick={() => void erase()}>
+          {/* Enter erases once the words are right, so that a phone's keyboard need not be put away to reach the button */}
+          <form
+            className="inline erase-confirm"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!busy && typed.trim().toLowerCase() === PHRASE) void erase()
+            }}
+          >
+            <input
+              autoFocus
+              aria-label={`Type ${PHRASE} to confirm`}
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              enterKeyHint="done"
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <button type="submit" className="danger solid" disabled={busy || typed.trim().toLowerCase() !== PHRASE}>
               Erase everything
             </button>
-          </div>
+          </form>
           {error && (
             <p className="error" role="alert">
               {error}
