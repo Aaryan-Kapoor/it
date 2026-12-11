@@ -1,0 +1,510 @@
+// A page published again while it is on the screen, run in a stand-in browser with a stand-in
+// backend. What it must get right: the document in the frame is handed the new version's styles
+// only where the backend has moved its showing on and its script takes that, and is otherwise
+// shown in a showing of its own, made ready behind the one on the screen, which stays there
+// until the new one is ready, and never for longer than a page that will not load is waited
+// for. And what the person typed is handed from the one to the other only where the backend
+// says it may be.
+
+import { TAKES } from '@it/protocol'
+import { getFunctionName } from 'convex/server'
+import { ConvexError } from 'convex/values'
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+
+const calls: { fn: string; args: any }[] = []
+/** The page's newest version, which a showing made from now on is of. */
+let newest = 1
+/** What the stand-in backend answers an asking to move a showing on with: what the real one would, or what a test says. */
+let advance: (mountId: string) => unknown
+/** What it answers when asked whether one showing's document may hand another's what it carries. */
+let handsOn: (args: { from: string; to: string }) => unknown
+const client = {
+  query: vi.fn(async (fn: unknown, args: { from: string; to: string }) => {
+    const name = getFunctionName(fn as never)
+    calls.push({ fn: name, args })
+    return name === 'mounts:handsOn' ? handsOn(args) : null
+  }),
+  connectionState: () => ({ isWebSocketConnected: true }),
+  mutation: vi.fn(async (fn: unknown, args: unknown) => {
+    const name = getFunctionName(fn as never)
+    if (name === 'actions:replayGrant') return { until: Date.now() + 6 * 86400_000 }
+    calls.push({ fn: name, args })
+    if (name === 'actions:submit') return { actionId: 'action-1' }
+    if (name === 'mounts:create') return { mountId: `mount-${calls.filter((c) => c.fn === name).length}`, version: newest }
+    return null
+  }),
+  action: vi.fn(async (fn: unknown, args: { mountId: string }) => {
+    const name = getFunctionName(fn as never)
+    calls.push({ fn: name, args })
+    if (name === 'mounts:advance') return advance(args.mountId)
+    return { ticket: `ticket-for-${args.mountId}` }
+  }),
+}
+const state = { revision: 3, whole: true, state: '{"n":1}', kept: [] as [string, string | null][] }
+vi.mock('convex/react', () => ({
+  useConvex: () => client,
+  useQuery: (_fn: unknown, args: { since?: number }) => (args.since === undefined ? state : { revision: args.since }),
+}))
+const reported: [string, string | undefined][] = []
+vi.mock('./presence', () => ({ reportPage: (phase: string, mountId?: string) => reported.push([phase, mountId]) }))
+
+/** A wait of the machine's own, whatever clock a test holds: what is posted between a page and the site arrives in such turns. */
+const machineTimeout = setTimeout
+const pause = (ms = 20) => new Promise((r) => machineTimeout(r, ms))
+let root: Root
+let host: HTMLElement
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+/** Puts the page's showings on the screen, told that `version` is the newest. */
+async function render(version: number) {
+  const { Mounts } = await import('./mount')
+  await act(async () => {
+    root.render(createElement(Mounts, { artifactId: 'page1' as never, title: 'Plan', user: 'alice', version }))
+    await pause()
+  })
+}
+const frames = () => [...host.querySelectorAll('iframe')] as HTMLIFrameElement[]
+const asked = (fn: string) => calls.filter((c) => c.fn === fn)
+/**
+ * The document in a frame, as It's script in a page: it says hello, takes the channel it is
+ * handed, and answers what the site asks of it over that channel as the test says it does.
+ */
+async function documentIn(
+  frame: HTMLIFrameElement,
+  does: { live?: boolean; advanced?: (m: any) => unknown; carry?: unknown | (() => unknown); settles?: boolean } = {},
+) {
+  const inside = frame.contentWindow as Window
+  const name = `doc-${Math.random().toString(36).slice(2)}`
+  const heard: any[] = []
+  let port: MessagePort | null = null
+  inside.postMessage = ((data: any, _to: string, ports: MessagePort[] = []) => {
+    if (data?.type === 'it:who')
+      queueMicrotask(() =>
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:here', nonce: data.nonce, doc: name }, origin: 'null', source: inside })),
+      )
+    if (data?.type !== 'it:port' || !ports[0]) return
+    port = ports[0]
+    port.onmessage = (m) => {
+      heard.push(m.data)
+      const answer =
+        m.data.type === 'it:version'
+          ? does.advanced?.(m.data)
+          : m.data.type === 'it:leaving'
+            ? { type: 'it:carry', carry: (typeof does.carry === 'function' ? does.carry() : does.carry) ?? null }
+            : m.data.type === 'it:arrive' && does.settles !== false
+              ? { type: 'it:settled' }
+              : undefined
+      if (answer) port?.postMessage({ ...(answer as object), requestId: m.data.requestId })
+    }
+  }) as never
+  await act(async () => {
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        data: { type: 'it:hello', v: 1, doc: name, ...(does.live === false ? {} : { live: true }) },
+        origin: 'null',
+        source: inside,
+      }),
+    )
+    await pause()
+  })
+  const send = async (message: unknown) => {
+    port?.postMessage(message)
+    await act(() => pause(40))
+  }
+  return { heard, send, asks: (type: string) => heard.filter((m) => m.type === type) }
+}
+const click = (id: string) => ({ type: 'it:action', requestId: `r-${id}`, envelope: { clientActionId: id, name: 'approve', payload: {}, contentVersion: 1 } })
+const submitted = () => asked('actions:submit').map((c) => c.args.envelope)
+const settled = (ms = 80) => act(() => pause(ms))
+
+beforeEach(async () => {
+  calls.length = 0
+  reported.length = 0
+  newest = 1
+  advance = () => ({ version: newest, changed: ['index.html'], styles: [['h1 { color: red }', 'h1 { color: green }']] })
+  handsOn = () => true
+  localStorage.clear()
+  localStorage.setItem('it.display', 'a-display-key-000001')
+  const lib = await import('./lib')
+  lib.learnTakes(Object.values(TAKES))
+  const { outboxBelongsTo } = await import('./outbox')
+  outboxBelongsTo('alice')
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  host.remove()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('a page published again while it is on the screen', () => {
+  test('the backend is asked to move the showing on, the document in the frame is handed the styles it answers with, and its frame is kept', async () => {
+    await render(1)
+    const frame = frames()[0]!
+    const doc = await documentIn(frame, { advanced: () => ({ type: 'it:advanced', ok: true }) })
+    expect(asked('mounts:advance')).toEqual([])
+    newest = 2
+    await render(2)
+    await settled()
+    expect(asked('mounts:advance').map((c) => c.args)).toEqual([{ mountId: 'mount-1' }])
+    expect(doc.asks('it:version')).toMatchObject([{ version: 2, styles: [['h1 { color: red }', 'h1 { color: green }']], changed: ['index.html'] }])
+    // And nothing it could move a showing with
+    expect(Object.keys(doc.asks('it:version')[0]).sort()).toEqual(['changed', 'requestId', 'styles', 'type', 'version'])
+    // The same frame, with the same address: nothing was loaded
+    expect(frames()).toEqual([frame])
+    expect(asked('mounts:create').length).toBe(1)
+    // The backend is told nothing on the page's word, and what the person does from now on is said to be on the new version
+    expect([...new Set(calls.map((c) => c.fn))].sort()).toEqual(['mounts:advance', 'mounts:create', 'mounts:ticket'])
+    await doc.send(click('click-0001'))
+    expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0001', contentVersion: 2 })
+    // And on to the next, from there
+    newest = 3
+    await render(3)
+    await settled()
+    expect(doc.asks('it:version').map((m) => m.version)).toEqual([2, 3])
+    expect(frames()).toEqual([frame])
+  })
+
+  test('where it cannot, the new version is made ready behind it, given what it carried, and then put in its place', async () => {
+    await render(1)
+    const old = frames()[0]!
+    const doc = await documentIn(old, {
+      advanced: () => ({ type: 'it:advanced', ok: false, why: 'the page has changed its styles since it was loaded' }),
+      carry: { v: 3, fields: [['#name', 'value', 'Ana']] },
+    })
+    newest = 2
+    await render(2)
+    await settled()
+    // Two showings: the one the person is using, and one of the new version behind it, which nothing reaches
+    expect(frames().length).toBe(2)
+    expect(frames()[0]).toBe(old)
+    const [front, behind] = [...host.querySelectorAll('.mounts > .mount')] as HTMLElement[]
+    expect([
+      front!.hasAttribute('data-behind'),
+      behind!.hasAttribute('data-behind'),
+      behind!.hasAttribute('inert'),
+      behind!.getAttribute('aria-hidden'),
+    ]).toEqual([false, true, true, 'true'])
+    expect(asked('mounts:create').length).toBe(2)
+    // What the person does meanwhile is still said to be on the version they are looking at
+    await doc.send(click('click-0002'))
+    expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0002', contentVersion: 1 })
+    // Nothing is said of the showing behind until it is the page
+    expect(reported.some(([, mountId]) => mountId === 'mount-2')).toBe(false)
+    const saidSoFar = reported.length
+    // What its document asks of the site meanwhile waits until it is the page, and is then taken up
+    const next = await documentIn(frames()[1]!, { settles: false })
+    await next.send(click('click-early'))
+    expect(submitted().some((e) => e.clientActionId === 'click-early')).toBe(false)
+    expect(frames().length).toBe(2)
+    await next.send({ type: 'it:settled', requestId: next.asks('it:arrive')[0]?.requestId })
+    await settled()
+    expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-early', contentVersion: 2 })
+    // Asked what it carries as the new one says hello, and once more as it is about to be seen: nothing more was typed.
+    // Each time the backend was asked first whether the one may hand it to the other
+    expect(doc.asks('it:leaving').length).toBe(2)
+    expect(asked('mounts:handsOn').map((c) => c.args)).toEqual([
+      { from: 'mount-1', to: 'mount-2' },
+      { from: 'mount-1', to: 'mount-2' },
+    ])
+    expect(next.asks('it:arrive')).toMatchObject([{ carry: { v: 3, fields: [['#name', 'value', 'Ana']] } }])
+    expect(frames().length).toBe(1)
+    expect(frames()[0]).not.toBe(old)
+    expect(host.querySelector('.mounts > .mount')?.hasAttribute('data-behind')).toBe(false)
+    // The page was shown throughout: it is never said to have gone
+    expect(reported.at(-1)).toEqual(['shown', 'mount-2'])
+    expect(reported.slice(saidSoFar).some(([phase]) => phase === 'none')).toBe(false)
+    await next.send(click('click-0003'))
+    expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0003', contentVersion: 2 })
+  })
+
+  test('what is typed into the page while the new version makes itself ready is asked for again at the last, and handed over as it is put in front', async () => {
+    await render(1)
+    let typed = 'An'
+    const doc = await documentIn(frames()[0]!, {
+      advanced: () => ({ type: 'it:advanced', ok: false, why: 'x' }),
+      carry: () => ({ v: 3, fields: [['#name', 'value', typed]] }),
+    })
+    newest = 2
+    await render(2)
+    await settled()
+    const next = await documentIn(frames()[1]!, { settles: false })
+    expect(next.asks('it:arrive')).toMatchObject([{ carry: { fields: [['#name', 'value', 'An']] } }])
+    expect(frames().length).toBe(2)
+    typed = 'Ana'
+    await next.send({ type: 'it:settled', requestId: next.asks('it:arrive')[0]?.requestId })
+    await settled()
+    // Handed what was typed since, and put in front in the same breath: it is not waited for a second time
+    expect(next.asks('it:arrive')).toMatchObject([{}, { carry: { fields: [['#name', 'value', 'Ana']] } }])
+    expect(frames().length).toBe(1)
+    expect(doc.asks('it:leaving').length).toBe(2)
+  })
+
+  test('what the old document’s script fails on while it is being replaced is no fault of the page, and what the new one fails on is', async () => {
+    await render(1)
+    const doc = await documentIn(frames()[0]!, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'x' }) })
+    newest = 2
+    await render(2)
+    await settled()
+    const faults = () => submitted().filter((e) => e.name === 'it:fault')
+    // Sent state made for the newer version, which its script may fail on
+    await doc.send({ type: 'it:fault', message: 'TypeError: cannot read rows of undefined' })
+    expect(faults()).toEqual([])
+    const next = await documentIn(frames()[1]!)
+    await settled()
+    expect(frames().length).toBe(1)
+    await next.send({ type: 'it:fault', message: 'ReferenceError: draw is not defined' })
+    expect(faults()).toMatchObject([{ contentVersion: 2, payload: JSON.stringify({ message: 'ReferenceError: draw is not defined' }) }])
+  })
+
+  test('a version that may be another’s is handed nothing of what the document before it carried, and nor is one the backend cannot be asked about', async () => {
+    const cases: [string, (args: { from: string; to: string }) => unknown][] = [
+      ['the backend says it may not', () => false],
+      ['the backend says something else', () => ({ ok: true })],
+      [
+        'the backend cannot be asked',
+        () => {
+          throw new Error('unreachable')
+        },
+      ],
+    ]
+    for (const [what, answers] of cases) {
+      await render(newest)
+      const doc = await documentIn(frames()[0]!, { advanced: () => ({ type: 'it:advanced', ok: true }), carry: { v: 3, fields: [['#name', 'value', 'Ana']] } })
+      advance = () => ({ fresh: 'it was published by another' })
+      handsOn = answers
+      newest++
+      await render(newest)
+      await settled()
+      const next = await documentIn(frames()[1]!)
+      await settled()
+      expect([what, frames().length]).toEqual([what, 1])
+      // The old document is not so much as asked
+      expect([what, doc.asks('it:leaving')]).toEqual([what, []])
+      expect([what, next.asks('it:arrive')]).toMatchObject([what, [{ carry: null }]])
+      expect(asked('mounts:handsOn').length).toBeGreaterThan(0)
+      await act(async () => root.unmount())
+      root = createRoot(host)
+      calls.length = 0
+    }
+    // Nor on older functions, which cannot say
+    const lib = await import('./lib')
+    lib.learnTakes([])
+    await render(newest)
+    const doc = await documentIn(frames()[0]!, { carry: { v: 3, fields: [['#name', 'value', 'Ana']] } })
+    handsOn = () => true
+    newest++
+    await render(newest)
+    await settled()
+    const next = await documentIn(frames()[1]!)
+    await settled()
+    expect([doc.asks('it:leaving'), asked('mounts:handsOn')]).toEqual([[], []])
+    expect(next.asks('it:arrive')).toMatchObject([{ carry: null }])
+  })
+
+  test('a document that says it could not take the styles is shown afresh, though its showing was moved on', async () => {
+    await render(1)
+    const old = frames()[0]!
+    const doc = await documentIn(old, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'a stylesheet of the new version did not arrive' }) })
+    newest = 2
+    await render(2)
+    await settled()
+    expect(doc.asks('it:version').length).toBe(1)
+    expect(frames().length).toBe(2)
+    await documentIn(frames()[1]!)
+    await settled()
+    expect(frames().length).toBe(1)
+    expect(frames()[0]).not.toBe(old)
+    // Asked once: the new showing is of the newest version, and has nothing to move on to
+    expect(asked('mounts:advance').length).toBe(1)
+  })
+
+  test('what a document hands on is plain values and no more of them than a page may send: otherwise it hands on nothing', async () => {
+    for (const carry of [
+      { v: 3, fields: [['#name', 'value', 'x'.repeat(600 * 1024)]] },
+      { v: 3, at: new Date(0), does: new Map([[1, 2]]) },
+    ]) {
+      await render(newest)
+      await documentIn(frames()[0]!, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'x' }), carry })
+      newest++
+      await render(newest)
+      await settled()
+      const next = await documentIn(frames()[1]!)
+      await settled()
+      const given = next.asks('it:arrive')[0]?.carry
+      expect(given === null || JSON.stringify(given) === '{"v":3,"at":"1970-01-01T00:00:00.000Z","does":{}}').toBe(true)
+      if ('fields' in carry) expect(given).toBeNull()
+      await act(async () => root.unmount())
+      root = createRoot(host)
+    }
+  })
+
+  test('the keyboard goes with the person, from the frame it was in to the one that takes its place', async () => {
+    await render(1)
+    const old = frames()[0]!
+    await documentIn(old, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'x' }) })
+    newest = 2
+    await render(2)
+    await settled()
+    old.tabIndex = 0
+    old.focus()
+    expect(document.activeElement).toBe(old)
+    const fresh = frames()[1]!
+    let given = 0
+    fresh.focus = () => void given++
+    await documentIn(fresh)
+    await settled()
+    expect(frames()).toEqual([fresh])
+    expect(given).toBe(1)
+  })
+
+  test('the document is not asked where the backend says the version is to be shown afresh, nor where either side does not take it', async () => {
+    const afresh = async (set: () => void | Promise<void>, live = true) => {
+      await render(newest)
+      const doc = await documentIn(frames()[0]!, { live, advanced: () => ({ type: 'it:advanced', ok: true }) })
+      await set()
+      newest++
+      await render(newest)
+      await settled()
+      expect(doc.asks('it:version')).toEqual([])
+      expect(frames().length).toBe(2)
+      await documentIn(frames()[1]!)
+      await settled()
+      expect(frames().length).toBe(1)
+      const askedToMove = asked('mounts:advance').length
+      await act(async () => root.unmount())
+      root = createRoot(host)
+      calls.length = 0
+      return askedToMove
+    }
+    // The backend says so: another's publish, a script, an earlier version put back
+    expect(
+      await afresh(() => {
+        advance = () => ({ fresh: 'it was published by another' })
+      }),
+    ).toBe(1)
+    // A script that never said it can become a newer version is not asked to, and its showing is not moved on for it
+    expect(await afresh(() => {}, false)).toBe(0)
+    // Older functions, which have no such call
+    const lib = await import('./lib')
+    lib.learnTakes([])
+    expect(await afresh(() => {})).toBe(0)
+  })
+
+  test('an earlier version put back is shown afresh', async () => {
+    newest = 2
+    await render(2)
+    const doc = await documentIn(frames()[0]!, { advanced: () => ({ type: 'it:advanced', ok: true }) })
+    advance = () => ({ fresh: 'an earlier version was put back' })
+    newest = 1
+    await render(1)
+    await settled()
+    expect(doc.asks('it:version')).toEqual([])
+    expect(frames().length).toBe(2)
+    const back = await documentIn(frames()[1]!)
+    await settled()
+    expect(frames().length).toBe(1)
+    await back.send(click('click-0004'))
+    expect(submitted().at(-1)).toMatchObject({ contentVersion: 1 })
+  })
+
+  test('a document that answers nothing, or with what was not asked, is not taken to have changed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const held = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    const { Mounts } = await import('./mount')
+    await act(async () => {
+      root.render(createElement(Mounts, { artifactId: 'page1' as never, title: 'Plan', user: 'alice', version: 1 }))
+      await vi.advanceTimersByTimeAsync(20)
+    })
+    const frame = frames()[0]!
+    const inside = frame.contentWindow as Window
+    let port: MessagePort | null = null
+    inside.postMessage = ((data: any, _to: string, ports: MessagePort[] = []) => {
+      if (data?.type === 'it:who')
+        queueMicrotask(() =>
+          window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:here', nonce: data.nonce, doc: 'doc-1' }, origin: 'null', source: inside })),
+        )
+      if (data?.type === 'it:port' && ports[0]) {
+        port = ports[0]
+        // It claims at once to have become a version, under a name the site never asked by
+        port.onmessage = (m) => m.data.type === 'it:version' && port?.postMessage({ type: 'it:advanced', requestId: 'made-up', ok: true })
+      }
+    }) as never
+    await act(async () => {
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:hello', v: 1, doc: 'doc-1', live: true }, origin: 'null', source: inside }))
+      await vi.advanceTimersByTimeAsync(20)
+    })
+    newest = 2
+    await act(async () => {
+      root.render(createElement(Mounts, { artifactId: 'page1' as never, title: 'Plan', user: 'alice', version: 2 }))
+      await vi.advanceTimersByTimeAsync(20)
+    })
+    await settled()
+    await held(3000)
+    expect(frames().length).toBe(1)
+    // Once it has had its time, the new version is shown in a showing of its own
+    await held(4000)
+    await settled()
+    expect(frames().length).toBe(2)
+  })
+
+  test('asked too often, the backend is asked again in a moment, and the page is not shown afresh for that', async () => {
+    await render(1)
+    const frame = frames()[0]!
+    const doc = await documentIn(frame, { advanced: () => ({ type: 'it:advanced', ok: true }) })
+    // No sooner than it is told to, and a moment more that is not the same for every screen
+    vi.spyOn(Math, 'random').mockReturnValue(0)
+    let refusals = 2
+    const answer = advance
+    advance = (mountId) => {
+      if (refusals-- > 0) throw new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again shortly.', retryAfterMs: 30 })
+      return answer(mountId)
+    }
+    newest = 2
+    await render(2)
+    await settled(300)
+    expect(asked('mounts:advance').length).toBe(3)
+    expect(doc.asks('it:version').length).toBe(1)
+    expect(frames()).toEqual([frame])
+  })
+
+  test('a new version that will not load is put in front as it is, where what it says of why is seen', async () => {
+    await render(1)
+    await documentIn(frames()[0]!, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'a script in the page changed' }) })
+    // The backend refuses the new showing its ticket
+    const ticket = client.action.getMockImplementation()!
+    client.action.mockImplementation(async (fn: unknown, args: { mountId: string }) => {
+      if (getFunctionName(fn as never) === 'mounts:ticket') throw new ConvexError({ code: 'conflict', message: 'No ticket is available for that.' })
+      return ticket(fn, args)
+    })
+    newest = 2
+    await render(2)
+    await settled(200)
+    client.action.mockImplementation(ticket)
+    expect(host.querySelectorAll('.mounts > .mount').length).toBe(1)
+    expect(host.querySelector('.mounts > .mount')?.hasAttribute('data-behind')).toBe(false)
+    expect(host.querySelector('.mount-note[role=alert]')?.textContent).toContain('No ticket is available')
+  })
+
+  test('one that loads and never says it is ready is put in front all the same, once it has had its time', async () => {
+    await render(1)
+    const old = frames()[0]!
+    await documentIn(old, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'a script in the page changed' }) })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    newest = 2
+    const { Mounts } = await import('./mount')
+    await act(async () => {
+      root.render(createElement(Mounts, { artifactId: 'page1' as never, title: 'Plan', user: 'alice', version: 2 }))
+      await vi.advanceTimersByTimeAsync(200)
+    })
+    await settled()
+    expect(frames().length).toBe(2)
+    await act(async () => void (await vi.advanceTimersByTimeAsync(13_000)))
+    expect(frames().length).toBe(1)
+    expect(frames()[0]).not.toBe(old)
+  })
+})

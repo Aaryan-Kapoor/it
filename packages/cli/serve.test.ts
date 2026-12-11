@@ -9,12 +9,15 @@ import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { PORTS, TAKES } from '@it/protocol'
+import { pathToFileURL } from 'node:url'
+import { PORTS, PROTOCOL_VERSION, TAKES } from '@it/protocol'
 import { ConvexHttpClient } from 'convex/browser'
 import { makeFunctionReference } from 'convex/server'
 import { build } from 'esbuild'
 import { zipSync } from 'fflate'
+import { exportJWK, generateKeyPair } from 'jose'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { refusedForAgent, tellWordForWord } from './src/arrives'
 import { FUNCTIONS_HASH, functions } from './src/functions.generated'
 import { ask, backendAt, Problem, VERSION } from './src/lib'
 import { asAdmin, endOf, fetchProgram, type Running, startBackend } from './src/serve/backend'
@@ -927,11 +930,15 @@ describe.skipIf(!program)('the backend program, started by the service', () => {
       // Seen the next time this one looks at its lock, which is every few seconds
       await backend.ended
       await backend.stop()
-      // On Windows a line may come between the two, which says that the program was ended
-      expect(said.filter((line) => !line.startsWith('backend: did not stop when asked')).slice(-2)).toEqual([
-        'backend: another service has taken this folder; stopping',
-        'backend: stopped',
-      ])
+      // On Windows lines may come between the two, which say that Windows is asked to end the program and that it has ended, or that the helper that asks it to stop failed
+      expect(
+        said
+          .filter(
+            (line) =>
+              !/^backend: (did not stop when asked|could not be asked to stop|may not have been asked to stop|has gone, though|has ended \(pid)/.test(line),
+          )
+          .slice(-2),
+      ).toEqual(['backend: another service has taken this folder; stopping', 'backend: stopped'])
       expect(readFileSync(lock(), 'utf8')).toBe(theirs)
       rmSync(lock())
     },
@@ -1620,6 +1627,64 @@ describe.skipIf(!program || process.platform === 'win32')('the service, run as t
     expect(after.key.d).not.toBe(before.key.d)
   }, 120_000)
 
+  // On a Mac the program is run as it is. On Linux it is told that it is on a Mac before anything of it runs, which Node can be told and Bun cannot
+  test.skipIf(process.platform !== 'darwin' && 'Bun' in globalThis)(
+    'a first `it setup` on a Mac whose launchd has the service switched off sets It up all the same, and never tells an agent that led it to run `it serve`',
+    async () => {
+      // What stands in for launchd holds no agent, has It's label switched off, and so refuses the definition, in the words macOS 15.7 and 26.7 use
+      const commands = mkdtempSync(path.join(scratch, 'launchd-'))
+      symlinkSync(process.execPath, path.join(commands, 'node'))
+      const uid = process.getuid?.() ?? 501
+      writeFileSync(
+        path.join(commands, 'launchctl'),
+        `#!/bin/sh
+case "$1" in
+  print) echo 'Bad request.'; echo 'Could not find service "dev.it" in domain for user gui: ${uid}'; exit 113 ;;
+  print-disabled) printf '\\n\\tdisabled services = {\\n\\t\\t"dev.it" => disabled\\n\\t}\\n' ;;
+  bootout) echo 'Boot-out failed: 3: No such process'; exit 3 ;;
+  bootstrap) echo 'Bootstrap failed: 5: Input/output error'; echo 'Try re-running the command as root for richer errors.'; exit 5 ;;
+esac
+`,
+        { mode: 0o755 },
+      )
+      const asMac: Record<string, string> = {}
+      if (process.platform !== 'darwin') {
+        const prelude = path.join(commands, 'as-a-mac.mjs')
+        writeFileSync(prelude, "Object.defineProperty(process, 'platform', { value: 'darwin' })\n")
+        asMac.NODE_OPTIONS = `--import=${pathToFileURL(prelude).href}`
+      }
+      const SWITCHED_OFF = `It could not be registered as a background service: macOS has It’s background service switched off for your account, so launchd would not load it. Turn it on again in System Settings, under General and then Login Items, or with \`launchctl enable gui/${uid}/dev.it\`, and run \`it setup\` again. If another tool manages what starts on this Mac, It has to be allowed there.`
+      const ran = run(['setup', '--yes'], { PATH: commands, IT_HARNESS: 'pi', IT_SESSION: 'a-conversation', ...asMac })
+      expect(await ran.ended).toBe(1)
+      // Everything but the service is done: the machine is enrolled, and the backend was run for as long as setup took
+      expect(ran.err()).toContain(`This machine is enrolled as "${os.hostname()}".`)
+      expect(ran.err().split('\n')).toEqual(
+        expect.arrayContaining([SWITCHED_OFF, 'Until It runs on this machine, nothing done on a page reaches an agent here.', refusedForAgent()]),
+      )
+      // Neither sentence that sends whoever led setup to `it serve` is said to an agent here
+      expect(ran.err()).not.toMatch(/Run `it serve`/)
+      expect(JSON.parse(ran.out())).toMatchObject({ service: { registered: false }, problem: SWITCHED_OFF, tell: tellWordForWord(SWITCHED_OFF) })
+      expect(await health()).toBe(false)
+      // The definition is kept for the person to turn on, and is no registration
+      const status = run(['service', 'status'], { PATH: commands, ...asMac })
+      expect(await well(status)).toBe(0)
+      expect(JSON.parse(status.out())).toMatchObject({ registered: false, state: 'disabled', where: path.join(folder, 'Library/LaunchAgents/dev.it.plist') })
+      expect(existsSync(path.join(folder, 'Library/LaunchAgents/dev.it.plist'))).toBe(true)
+      // A setup no agent led is told, as before, that `it serve` keeps It going meanwhile
+      const again = run(['setup', '--yes'], { PATH: commands, ...asMac })
+      expect(await again.ended).toBe(1)
+      expect(again.err().split('\n')).toEqual(
+        expect.arrayContaining([
+          SWITCHED_OFF,
+          'Until It runs on this machine, nothing done on a page reaches an agent here. Run `it serve` yourself to keep it going.',
+          'It is not running in the background. Run `it serve`, in a terminal or under a supervisor of your own, to keep it going.',
+        ]),
+      )
+      expect(again.err()).not.toContain('For the agent that ran this: only the person')
+    },
+    120_000,
+  )
+
   test('the first `it setup` registers It as a background service, waits for it, enrols this machine, and finds its connector answering', async () => {
     // What stands in for the system's own way to keep a program running: asked to start the
     // service, it starts the program with the settings `it setup` ran with
@@ -1675,7 +1740,7 @@ describe.skipIf(!program || process.platform === 'win32')('the service, run as t
     expect(
       asked()
         .slice(before)
-        .filter((words) => !/ (is-active|is-enabled|print) /.test(` ${words} `)),
+        .filter((words) => !/ (is-active|is-enabled|print|print-disabled) /.test(` ${words} `)),
     ).toEqual([])
     expect([holder(), await health(), readFileSync(registered, 'utf8')]).toEqual([running, true, definition])
     expect(JSON.parse(none.out())).toMatchObject({ harnesses: [], service: { registered: true } })
@@ -2084,6 +2149,146 @@ describe.skipIf(!program || process.platform === 'win32')('the service, run as t
       await backend.stop()
     }
   }, 120_000)
+})
+
+describe.skipIf(process.platform === 'win32')('a service that is the connector alone, by what the It it joined answers its proof of who it is', () => {
+  let scratch: string
+  let it: string
+  beforeAll(async () => {
+    scratch = mkdtempSync(path.join(os.tmpdir(), 'it-joined-'))
+    it = path.join(scratch, 'it.mjs')
+    await build({
+      entryPoints: [path.join(__dirname, 'src/main.ts')],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      target: 'node22',
+      outfile: it,
+      banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+      loader: { '.md': 'text', '.txt': 'text' },
+      logLevel: 'silent',
+    })
+    mkdirSync(path.join(scratch, 'commands'))
+    symlinkSync(process.execPath, path.join(scratch, 'commands', 'node'))
+  })
+  afterAll(() => rmSync(scratch, { recursive: true, force: true }))
+
+  /** What the It that was joined answers at its door when asked which address it signs under. */
+  type Door = 'the same address' | 'not answering'
+  const started: { child: ChildProcess; it: http.Server }[] = []
+  afterEach(async () => {
+    for (const { child, it } of started.splice(0)) {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM')
+        await new Promise((resolve) => child.once('exit', resolve))
+      }
+      it.closeAllConnections()
+      await closed(it)
+    }
+  })
+  /**
+   * A machine that joined an It on another computer, whose service is the connector alone, run
+   * as the program itself against a stand-in for that It: one that takes every call, answers
+   * every proof of who the machine is as the test says, and takes no live connection.
+   */
+  async function service(refusal: string, door: Door) {
+    let tokens = 0
+    let at = ''
+    const joined = http.createServer((req, res) => {
+      req.resume().on('end', () => {
+        const answer = (status: number, body: string) => res.writeHead(status, { 'content-type': 'application/json' }).end(body)
+        if (req.url === '/cli/config')
+          return door === 'not answering'
+            ? answer(500, '')
+            : answer(200, JSON.stringify({ protocol: PROTOCOL_VERSION, issuer: at, takes: Object.values(TAKES), now: Date.now() }))
+        if (req.url === '/bridge/token') {
+          tokens++
+          return answer(401, refusal)
+        }
+        answer(200, JSON.stringify({ status: 'success', value: null, logLines: [] }))
+      })
+    })
+    joined.on('upgrade', (_req, socket) => socket.destroy())
+    await new Promise<void>((resolve) => joined.listen(0, '127.0.0.1', resolve))
+    at = `http://127.0.0.1:${(joined.address() as net.AddressInfo).port}`
+    const key = await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey)
+    writeFileSync(path.join(folder, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'the laptop', key, at, issuer: at }))
+    const child = spawn(process.execPath, [it, 'serve', '--log', path.join(folder, 'service.log')], {
+      cwd: folder,
+      env: {
+        PATH: path.join(scratch, 'commands'),
+        HOME: folder,
+        IT_HOME: folder,
+        IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage',
+        IT_HARNESSES: 'none',
+        IT_SHELL_ENV: 'off',
+      },
+      stdio: 'ignore',
+    })
+    started.push({ child, it: joined })
+    const ended = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)))
+    const lines = () =>
+      (existsSync(path.join(folder, 'service.log')) ? readFileSync(path.join(folder, 'service.log'), 'utf8') : '')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => line.replace(/^\S+ /, ''))
+    return { child, ended, lines, tokens: () => tokens }
+  }
+  const said = (reason: unknown) => JSON.stringify({ error: 'Refused.', reason })
+  const NOT_OURS = "this machine is not one of It's machines any more; stopping"
+
+  test.each([
+    ['that the machine was revoked', said('revoked')],
+    ['that It holds no record of the machine, as after everything was erased', said('unknown')],
+  ])(
+    'answered %s, the service says so, stops, and ends well by itself',
+    async (_name, refusal) => {
+      const ran = await service(refusal, 'the same address')
+      expect(await Promise.race([ran.ended, new Promise((resolve) => setTimeout(() => resolve('still running'), 40_000))])).toBe(0)
+      expect(ran.lines()).toContain(NOT_OURS)
+      expect(ran.lines().slice(-2)).toEqual(['stopped', 'service stopped'])
+      expect(existsSync(path.join(folder, 'connector.json'))).toBe(false)
+    },
+    60_000,
+  )
+
+  test.each([
+    ['nothing that can be read', 'not JSON at all', 'the same address'],
+    ['no reason', '{}', 'the same address'],
+    ['a reason this program does not know', said('a-reason-of-a-later-it'), 'the same address'],
+    ['that the proof does not verify, while its door does not answer which address it signs under', said('signature'), 'not answering'],
+    ['that the machine’s clock is wrong', JSON.stringify({ reason: 'clock', now: 1 }), 'the same address'],
+  ] as [string, string, Door][])(
+    'answered %s, the service runs on with its connector, which asks again',
+    async (_name, refusal, door) => {
+      const ran = await service(refusal, door)
+      expect(await until(() => existsSync(path.join(folder, 'connector.json')))).toBe(true)
+      // Refused as it started, and asked again and again since: the refusal is waited out
+      expect(await until(() => ran.tokens() >= 4 || ran.child.exitCode !== null, 40_000)).toBe(true)
+      expect([ran.child.exitCode, ran.tokens() >= 4]).toEqual([null, true])
+      expect(ran.lines()).not.toContain(NOT_OURS)
+      expect(ran.lines()).not.toContain('stopped')
+      expect(existsSync(path.join(folder, 'connector.json'))).toBe(true)
+      // Asked to stop, it stops as it always does
+      ran.child.kill('SIGTERM')
+      expect(await ran.ended).toBe(0)
+    },
+    90_000,
+  )
+
+  test('answered that the proof does not verify, under the address it has, the connector stops, and the service waits where it is and does not end', async () => {
+    const ran = await service(said('signature'), 'the same address')
+    expect(await until(() => ran.lines().includes('stopped'), 40_000)).toBe(true)
+    // It does not say that the machine was revoked, which It did not say
+    expect(ran.lines()).not.toContain(NOT_OURS)
+    expect(ran.lines()).toContain('It would not take this machine for one of its machines, and did not say that it was revoked; stopping')
+    await new Promise((resolve) => setTimeout(resolve, 3000))
+    expect(ran.child.exitCode).toBeNull()
+    expect(ran.lines()).not.toContain('service stopped')
+    ran.child.kill('SIGTERM')
+    expect(await ran.ended).toBe(0)
+    expect(ran.lines().at(-1)).toBe('service stopped')
+  }, 90_000)
 })
 
 describe('a backend program that cannot be run on this system at all', () => {

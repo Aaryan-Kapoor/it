@@ -14,30 +14,38 @@ import type { Id } from './_generated/dataModel'
 import { type ActionCtx, internalAction, internalMutation, internalQuery, type MutationCtx, type QueryCtx } from './_generated/server'
 import { door } from './config'
 import { confirmed } from './deletions'
-import { overClashes } from './lib/clash'
+import { askingUntil, overClashes } from './lib/clash'
 import { kind, log } from './lib/log'
 import { mint } from './lib/signing'
 import { fileEntry } from './schema'
 
 const hex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
 
-async function control(ctx: ActionCtx, op: string, body: string, ms = 25_000): Promise<Response> {
+/** What is asked of the content service, signed: the token that names the operation and the exact body. Its key is asked for until `until`, where a time is given. */
+async function signed(ctx: ActionCtx, op: string, body: string, until?: number): Promise<string> {
   const h = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body)))
-  const token = await mint(ctx, AUDIENCE.control, op, { h }, 60)
-  return fetch(`${door()}/control/${op}`, {
+  return mint(ctx, AUDIENCE.control, op, { h }, 60, until)
+}
+/** Sends it, and waits no longer than `ms` for the answer. */
+const sent = (op: string, body: string, token: string, ms: number): Promise<Response> =>
+  fetch(`${door()}/control/${op}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
     body,
     signal: AbortSignal.timeout(ms),
   })
+async function control(ctx: ActionCtx, op: string, body: string, ms = 25_000): Promise<Response> {
+  return sent(op, body, await signed(ctx, op, body), ms)
 }
+/** The longest a check of a version's files is waited for: ten seconds less than the command that asked waits for its answer. */
+export const CHECK_MS = 80_000
 /**
  * How long a check of a version's files is waited for. The content service reads back every file
  * it did not see arrive itself, which it has not when it was started again in between, and a
  * slow disk reads a version of the largest at no more than 50 MB a second. It is never waited
  * for as long as the command that asked waits for its answer.
  */
-const checkMs = (files: { size: number }[]) => Math.min(80_000, 25_000 + Math.ceil(files.reduce((n, f) => n + f.size, 0) / 50_000))
+export const checkMs = (files: { size: number }[]) => Math.min(CHECK_MS, 25_000 + Math.ceil(files.reduce((n, f) => n + f.size, 0) / 50_000))
 
 // ---------- asked directly ----------
 
@@ -60,6 +68,51 @@ export const stage = internalAction({
     return null
   },
 })
+/** What is said of a showing the content service did not move on, by its reason, where there is more to say than that it could not be. */
+const WHY: Record<string, string> = {
+  more_than_styles: 'more than the page’s styles changed',
+  styles_alike: 'a style that changed had the same words as another',
+  styles_too_long: 'more of the page’s styles changed than are given to it where it stands',
+}
+/** How long the content service is given to move a showing on. It reads two documents of at most a few megabytes. */
+const ADVANCE_MS = 8_000
+/**
+ * Asks the content service to move an open showing on to the next version of its page, which it
+ * does only where the one document that differs (`h`) is the same in both versions but for the
+ * words of its `<style>` elements. Answers with those styles where it moved the showing, and
+ * with why where it did not. Where it cannot be asked, or does not answer in time, the showing is
+ * taken not to have moved: the version is then shown in a document of its own, which is always
+ * right.
+ */
+export const advance = internalAction({
+  args: {
+    mount: v.string(),
+    userId: v.string(),
+    displayId: v.string(),
+    epoch: v.number(),
+    from: v.string(),
+    prefix: v.string(),
+    h: v.optional(v.string()),
+  },
+  handler: async (ctx, args): Promise<{ moved: true; styles: [string, string][] } | { moved: false; why: string }> => {
+    const not = (why: string, reason: string) => {
+      log('content.advance_failed', { reason }, 'warn')
+      return { moved: false as const, why }
+    }
+    try {
+      const r = await control(ctx, 'advance', JSON.stringify(args), ADVANCE_MS)
+      if (!r.ok) return not('the showing could not be moved on', String(r.status))
+      const said = (await r.json()) as { moved?: unknown; styles?: unknown; why?: unknown }
+      if (said.moved !== true) return { moved: false, why: WHY[String(said.why)] ?? 'the showing could not be moved on' }
+      const styles = said.styles
+      if (!Array.isArray(styles) || !styles.every((s) => Array.isArray(s) && s.length === 2 && typeof s[0] === 'string' && typeof s[1] === 'string'))
+        return not('the showing could not be moved on', 'malformed')
+      return { moved: true, styles: styles as [string, string][] }
+    } catch (err) {
+      return not('the showing could not be moved on', kind(err))
+    }
+  },
+})
 /** What is said where the disk has no room for files: whoever asked is told, and nothing is asked again. */
 export const noRoom = (keepFree: number) =>
   new ConvexError({
@@ -76,11 +129,31 @@ export function isNoRoom(err: unknown): boolean {
   return (data as { code?: unknown } | null)?.code === 'limit'
 }
 
-/** Asks the content service whether every file of a version arrived intact. */
+/**
+ * Asks the content service whether every file of a version arrived intact. An action that has
+ * to be done by a time says which (`by`), and the check is waited for until then at the longest.
+ * How long that is, is worked out when the check is about to be asked, and no sooner: this
+ * action waits to be started, and the key it signs with waits to be read, and on a machine with
+ * little to spare each of them takes time that the one who asked cannot know of. Where the time
+ * has gone by then, the content service is asked nothing, and the check fails as one that was
+ * not answered in time does.
+ */
 export const verify = internalAction({
-  args: { prefix: v.string(), files: v.array(fileEntry) },
-  handler: async (ctx, args): Promise<{ ok: boolean; missing: string[] }> => {
-    const r = await control(ctx, 'verify', JSON.stringify(args), checkMs(args.files))
+  args: {
+    prefix: v.string(),
+    files: v.array(fileEntry),
+    /** When the action that asks gives up on the check, where it does: a time, as `Date.now()` gives one. */
+    by: v.optional(v.number()),
+  },
+  handler: async (ctx, { by, ...version }): Promise<{ ok: boolean; missing: string[] }> => {
+    const body = JSON.stringify(version)
+    const token = await signed(ctx, 'verify', body, by === undefined ? undefined : Math.min(by, askingUntil()))
+    const ms = Math.min(checkMs(version.files), by === undefined ? CHECK_MS : by - Date.now())
+    if (ms <= 0) {
+      log('content.verify_failed', { reason: 'no_time_left' }, 'error')
+      throw new Error('no time was left to verify in')
+    }
+    const r = await sent('verify', body, token, ms)
     if (!r.ok) log('content.verify_failed', { status: r.status }, 'error')
     if (!r.ok) throw new Error(`the content service could not verify: ${r.status}`)
     return (await r.json()) as { ok: boolean; missing: string[] }

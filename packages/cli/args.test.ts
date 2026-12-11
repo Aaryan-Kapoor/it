@@ -43,4 +43,43 @@ describe('what a command line is read as', () => {
     expect(parse(['create', '--', '--not-a-switch'])._).toEqual(['create', '--not-a-switch'])
     expect(parse(['notify', 'x', '--button', 'A=a', '--button', 'B=b']).many.button).toEqual(['A=a', 'B=b'])
   })
+
+  test('-h and --help ask for the help before the command’s first value, the name of its part not counted, and after it are words of the value', () => {
+    for (const [argv, command] of [
+      [['-h'], 'patch'],
+      [['--help'], 'patch'],
+      [['--json', '-h', 'board', '{"a":1}'], 'patch'],
+      [['install', '-h'], 'service'],
+      [['on', '--help'], 'network'],
+      [['show', '-h'], 'tour'],
+      [['answer', '--help'], 'tour'],
+    ] as const)
+      expect([argv, parse([...argv], command).flags.help]).toEqual([argv, true])
+    for (const word of ['-h', '--help', '--help=yes']) {
+      expect(parse(['board', '{note: press', word, 'for', 'help}'], 'patch')).toEqual({
+        _: ['board', '{note: press', word, 'for', 'help}'],
+        flags: {},
+        many: {},
+      })
+      expect(parse(['A title', word], 'create')).toEqual({ _: ['A title', word], flags: {}, many: {} })
+      // A switch's value is a value too, as the JSON of --state is
+      expect(parse(['--state', '{note: press', word, 'x}', 'Plan'], 'create')).toEqual({
+        _: [word, 'x}', 'Plan'],
+        flags: { state: '{note: press' },
+        many: { state: ['{note: press'] },
+      })
+      // The name of a part counts as a value for a command that has none of that name
+      expect(parse(['install', word], 'patch')._).toEqual(['install', word])
+      expect(parse(['show', 'menu', word], 'tour')._).toEqual(['show', 'menu', word])
+    }
+    // A switch that is not a word for help is still read as one after a value
+    expect(parse(['board', '{"a":1}', '--replace'], 'patch')).toMatchObject({ _: ['board', '{"a":1}'], flags: { replace: true } })
+  })
+
+  test('the words after -- are marked as given after it, so that a word for help among them is taken as written', () => {
+    expect(parse(['--html', '<p>x</p>', '--', '-h'], 'create')).toEqual({ _: ['-h'], flags: { html: '<p>x</p>' }, many: { html: ['<p>x</p>'] }, dashed: 0 })
+    expect(parse(['board', '--', '--help'], 'say')).toEqual({ _: ['board', '--help'], flags: {}, many: {}, dashed: 1 })
+    expect(parse(['board', '--'], 'say')).toEqual({ _: ['board'], flags: {}, many: {}, dashed: 1 })
+    expect(parse(['board', '-h'], 'say')).toEqual({ _: ['board', '-h'], flags: {}, many: {} })
+  })
 })
