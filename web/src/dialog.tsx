@@ -4,25 +4,14 @@ import { copy, IconCopy } from './brand'
 import { useDialogKeys } from './overlay'
 
 /**
- * A dialog over whatever is on screen. It opens with a small word that says what it is about
- * and a title under it. Escape closes it, and so does a click outside the box.
+ * A dialog over whatever is on screen, named by its title. Escape closes it, and so does a click
+ * outside the box.
  */
-export function Dialog({
-  eyebrow,
-  title,
-  onClose,
-  children,
-  className = '',
-}: {
-  eyebrow: string
-  title: string
-  onClose: () => void
-  children: ReactNode
-  className?: string
-}) {
+export function Dialog({ title, onClose, children, className = '' }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
   // Drawn hidden and shown a moment later, so that it eases in
   const [shown, setShown] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
+  const named = useId()
   useDialogKeys(panel, onClose)
   useEffect(() => {
     const timer = requestAnimationFrame(() => setShown(true))
@@ -32,12 +21,13 @@ export function Dialog({
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes it, wherever the keyboard is
     // biome-ignore lint/a11y/noStaticElementInteractions: the box itself is the dialog
     <div className={`modal-overlay${shown ? ' modal-overlay--visible' : ''}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={panel} tabIndex={-1} className={`modal-panel ${className}`} role="dialog" aria-modal="true" aria-label={title}>
+      <div ref={panel} tabIndex={-1} className={`modal-panel ${className}`} role="dialog" aria-modal="true" aria-labelledby={named}>
         <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>
           ×
         </button>
-        <div className="modal-eyebrow">{eyebrow}</div>
-        <h2 className="modal-title">{title}</h2>
+        <h2 className="modal-title" id={named}>
+          {title}
+        </h2>
         {children}
       </div>
     </div>
@@ -108,11 +98,12 @@ export function Copyable({ text, label = 'Copy', prompt = false, title }: { text
 
 /**
  * Why something stands as it does, a press away: a small i beside it, which shows the words
- * under it and hides them again. They are in the page all the while, for whatever reads it whole,
- * and are only out of sight until they are asked for.
+ * under it and hides them again. Hidden, they are out of the way of the eye and of a screen
+ * reader alike, and the button says whether they are shown. `opened` shows them from the start,
+ * where they are the one thing there is to read.
  */
-export function Why({ about, children }: { about: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false)
+export function Why({ about, children, opened = false }: { about: string; children: ReactNode; opened?: boolean }) {
+  const [open, setOpen] = useState(opened)
   const id = useId()
   return (
     <>

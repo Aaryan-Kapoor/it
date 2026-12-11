@@ -205,7 +205,7 @@ function AddMachine({ onClose }: { onClose: () => void }) {
   }
   const join = made && where.address ? `it login --url ${quoted(where.address)} --code ${made.code}` : ''
   return (
-    <Dialog eyebrow="Machines" title="Add a machine" onClose={onClose} className="pairing">
+    <Dialog title="Add a machine" onClose={onClose} className="pairing">
       {ranOut ? (
         <>
           <p className="modal-lede">That code has run out.</p>
@@ -657,7 +657,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
       {notYet.length > 0 && (
         <div className="row not-yet">
           <span className="row-sub not-yet-names">Not available yet: {notYet.map((h) => LABEL[h.id] ?? h.id).join(', ')}</span>
-          <Why about={`${notYet.map((h) => LABEL[h.id] ?? h.id).join(', ')} not available yet`}>
+          <Why about={`${notYet.map((h) => LABEL[h.id] ?? h.id).join(', ')} not available yet`} opened={usable.length === 0}>
             {notYet.map((h) => (
               <span key={h.id} className="not-yet-why">
                 {h.detail ?? `It cannot connect to ${LABEL[h.id] ?? h.id} here yet.`}
