@@ -693,7 +693,8 @@ function Card({
           ) : (
             // The title opens the page as its picture does: it is what a person reads, and so what they press. Not a second stop for the keyboard, which has the picture's
             <a href={c.href} className="card-title" title={c.title} tabIndex={-1} onClick={open}>
-              {c.pinned && <span className="card-pin" role="img" aria-label="Pinned" />}
+              {/* One mark before the name: a card that finished unseen shows that, and says it is pinned to a screen reader alone */}
+              {c.pinned && <span className="card-pin" role="img" aria-label="Pinned" data-quiet={c.unseen || undefined} />}
               {c.unseen && <i className="card-unseen" />}
               {c.title}
             </a>

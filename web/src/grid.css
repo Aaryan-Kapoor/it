@@ -172,6 +172,11 @@
 }
 
 /* The white dot before a name: something came of it since the person last opened it */
+/* Pinned and finished unseen: the one dot drawn is the unseen one */
+.card-pin[data-quiet] {
+  width: 0;
+  margin-right: 0;
+}
 .card-unseen {
   display: inline-block;
   width: 7px;
