@@ -216,6 +216,8 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+}
+.pl-working i {
   background: var(--ok);
 }
 .pl-need i {

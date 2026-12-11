@@ -24,6 +24,7 @@ const UNSTYLED = new Set([
   'caption',
   'card-meta',
   'check-name',
+  'cp-label',
   'checks',
   'count',
   'cover',
