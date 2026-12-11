@@ -230,6 +230,8 @@ export function Bell({ compact = false }: { compact?: boolean }) {
         <IconBell />
         {unseen > 0 && <span className="count notif-badge">{unseen > 9 ? '9+' : unseen}</span>}
       </button>
+      {/* On a phone, where the tray is a sheet, the dimmed screen round it takes the tap that closes it, which goes no further */}
+      {open && <div className="notif-scrim" aria-hidden="true" onClick={() => setOpen(false)} />}
       {open && (
         <div
           ref={panel}
