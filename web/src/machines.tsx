@@ -151,7 +151,7 @@ type JoinWay = 'sh' | 'windows' | 'has'
 const JOIN_WAYS: { way: JoinWay; label: string }[] = [
   { way: 'sh', label: 'macOS or Linux' },
   { way: 'windows', label: 'Windows' },
-  { way: 'has', label: 'Already has It' },
+  { way: 'has', label: 'Has It' },
 ]
 
 /**
