@@ -21,6 +21,7 @@ import {
   STORE_KEY,
 } from '@it/protocol'
 import { embeds } from './embeds'
+import { carried, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
 
 interface Config {
   app: string
@@ -370,7 +371,133 @@ function receive(message: SiteToPage): void {
   else if (message.type === 'it:microphone-sound' || message.type === 'it:microphone-state') heard(message)
   else if (message.type === 'it:fullscreen') fullscreenSaid(message.on === true, message.enabled === true)
   else if (message.type === 'it:progress') progressed(message.working, message.actions, message.notLoaded)
+  else if (message.type === 'it:version') {
+    // One at a time, each from where the last one left the document
+    const requestId = message.requestId
+    advancing = advancing
+      .then(() => advance(message))
+      .then(
+        (why) => send({ type: 'it:advanced', requestId, ok: why === null, ...(why === null ? {} : { why }) }),
+        () => send({ type: 'it:advanced', requestId, ok: false, why: 'the new version could not be read' }),
+      )
+  } else if (message.type === 'it:leaving') {
+    let carry: unknown = null
+    try {
+      carry = carried(document)
+    } catch {}
+    send({ type: 'it:carry', requestId: message.requestId, carry })
+  } else if (message.type === 'it:arrive') arrive(message.requestId, message.carry)
 }
+
+// ---------- a newer version of the page (live.ts) ----------
+
+/** The version this document shows: the one it was loaded as, or the one it has become since. */
+let versionNow = config.version
+let advancing: Promise<unknown> = Promise.resolve()
+/** Where a document of a page is shown from: its showing and the version it was loaded as, and then its own path. */
+const SHOWN_FROM = /^(\/s\/[^/]+\/v\/[0-9]+\/)(.+)$/
+const loaded = (): Promise<void> =>
+  document.readyState === 'loading' ? new Promise((done) => document.addEventListener('DOMContentLoaded', () => done(), { once: true })) : Promise.resolve()
+// What the page's file has open, ticked and typed in, before the person changes any of it
+void loaded().then(() => noteAsLoaded(document))
+// And every shadow root the page's script makes, from before any of its scripts has run: a closed one is found nowhere else
+noteShadowRoots(window)
+
+/**
+ * Becomes the version the site names, where this document stands. Answers null when it has, and
+ * otherwise why not, in which case the site shows the new version in a document of its own.
+ *
+ * Only a change to the page's styles is made here, and it is not this script that says the
+ * styles are all that changed, nor this script that moves its showing on. The backend offers
+ * only a version that differs in stylesheets and in at most one document, and the content
+ * service moves the showing on only where that document differs in nothing but the words of its
+ * `<style>` elements. Those are what this is handed. By then the addresses this document was
+ * loaded from give the new version's files, and it has the new styles once each stylesheet has
+ * been asked for again and has arrived.
+ */
+async function advance(to: Extract<SiteToPage, { type: 'it:version' }>): Promise<string | null> {
+  await loaded()
+  const from = SHOWN_FROM.exec(window.location.pathname)
+  let at: string | null = null
+  try {
+    if (from) at = decodeURIComponent(from[2]!)
+  } catch {}
+  if (!from || at === null) return 'the page is not shown from its own address'
+  if (!Number.isInteger(to.version) || to.version <= versionNow) return 'the page is of that version or a later one'
+  const changed = Array.isArray(to.changed) ? to.changed.filter((p): p is string => typeof p === 'string') : []
+  const sheets = changed.filter((path) => /\.css$/i.test(path))
+  // Another of the page's documents: this one may hold it, and cannot change it
+  if (changed.some((path) => path !== at && !sheets.includes(path))) return 'another of the page’s documents changed'
+  const why = await new Promise<string | null>((done) => {
+    const cannot = restyle(document, to.styles, sheets, { base: from[1]!, version: to.version }, undefined, (all) =>
+      done(all ? null : 'a stylesheet of the new version did not arrive'),
+    )
+    if (cannot !== null) done(cannot)
+  })
+  if (why === null) versionNow = to.version
+  return why
+}
+
+/** How long a document made ready behind another waits for its pictures and its lettering before it says it is to be seen. */
+const ARRIVE_MS = 1200
+
+/** What the document before this one was carrying, the last it was heard from. */
+let brought: unknown = null
+let arriving = false
+/** Whether this document has said it is to be seen. */
+let toBeSeen = false
+
+/**
+ * Puts back what the document before this one was carrying, once this one has drawn itself, and
+ * says when it is to be seen. The site may bring what was carried a second time, with what the
+ * person did in the old document meanwhile: it is the last that is put back, and at once where
+ * this document has already said it is to be seen.
+ */
+function arrive(requestId: string, carry: unknown): void {
+  const again = arriving
+  arriving = true
+  brought = carry
+  const put = () => {
+    try {
+      putBack(document, brought)
+    } catch {}
+  }
+  if (toBeSeen) {
+    put()
+    send({ type: 'it:settled', requestId })
+    return
+  }
+  let told = false
+  const tell = () => {
+    if (told) return
+    told = true
+    toBeSeen = true
+    // Once more, for what the page drew since: a field that was not there yet has its words now
+    put()
+    send({ type: 'it:settled', requestId })
+  }
+  // Already on its way to being seen: it says so to this asking too, when it is
+  if (again) return void whenSeen.push(tell)
+  whenSeen.push(tell)
+  const started = Date.now()
+  const all = () => {
+    for (const each of whenSeen.splice(0)) each()
+  }
+  const settle = () => {
+    // The page draws itself from its state, which comes a moment after its channel
+    if (!arrived && Date.now() - started < 500) return void setTimeout(settle, 25)
+    put()
+    // Said once the page has what it shows and the browser has drawn it, or a moment later where it has not by then
+    const drawn = () => requestAnimationFrame(() => requestAnimationFrame(all))
+    const whole =
+      document.readyState === 'complete' ? Promise.resolve() : new Promise<void>((done) => window.addEventListener('load', () => done(), { once: true }))
+    const lettered = (document as Document & { fonts?: { ready?: Promise<unknown> } }).fonts?.ready ?? Promise.resolve()
+    void Promise.all([whole, lettered]).then(drawn, drawn)
+    setTimeout(all, Math.max(250, ARRIVE_MS - (Date.now() - started)))
+  }
+  void loaded().then(() => setTimeout(settle, 0))
+}
+const whenSeen: (() => void)[] = []
 
 // Whether the page's agent is at work, and where the things done on the page have got to, as the
 // site says to every page: whether a turn of the page's conversation is running, and whether each
@@ -653,7 +780,7 @@ window.addEventListener('message', (e) => {
 let doc = id()
 function hello(attempt = 0): void {
   if (port || attempt > 40) return
-  window.parent.postMessage({ type: 'it:hello', v: 1, doc } satisfies PageToSite, config.app)
+  window.parent.postMessage({ type: 'it:hello', v: 1, doc, live: true } satisfies PageToSite, config.app)
   setTimeout(() => hello(attempt + 1), 250)
 }
 
@@ -1433,7 +1560,7 @@ let preparing = 0
 function action(name: string, data?: unknown, sending?: Sending): Promise<unknown> {
   if (!name) return Promise.reject(new Error('action(name): a name is required'))
   // What the person was looking at is as it was when they acted, not when the action leaves
-  const at = { clientActionId: id(), contentVersion: config.version, baseStateRevision: revision }
+  const at = { clientActionId: id(), contentVersion: versionNow, baseStateRevision: revision }
   const carried = data ?? {}
   const post = (payload: unknown) => {
     const envelope: ActionEnvelope = { v: 1, ...at, name, payload }
@@ -2374,7 +2501,9 @@ function exitFullscreen(): Promise<void> {
 
 const api = {
   id: config.id,
-  version: config.version,
+  get version() {
+    return versionNow
+  },
   get state() {
     return state
   },
