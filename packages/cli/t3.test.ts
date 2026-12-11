@@ -27,7 +27,9 @@ import {
   t3Search,
   t3Server,
   t3ThreadOf,
+  t3TurnRunning,
   timesRefused,
+  turnRunningIn,
   wentUnanswered,
 } from './src/t3'
 
@@ -615,6 +617,37 @@ describe.skipIf(process.platform === 'win32')('the thread that runs a conversati
     } finally {
       found.close()
     }
+  })
+
+  test('of one thread, says whether it is running a turn as T3 Code’s snapshot of that very thread says, and nothing where that cannot be read', async () => {
+    const runs = (id: string, ...statuses: unknown[]) => ({
+      projection: { ...switched(id, [codex], codex.provider).projection, runs: statuses.map((status, i) => ({ id: `run-${i}`, ordinal: i, status })) },
+    })
+    const found = await server([], {
+      idle: runs('idle', 'completed', 'interrupted', 'failed', 'cancelled', 'rolled_back'),
+      new: runs('new'),
+      running: runs('running', 'completed', 'running'),
+      // A run that waits for the person to answer, or one about to start, is a turn that is not over
+      waiting: runs('waiting', 'completed', 'waiting'),
+      queued: runs('queued', 'queued'),
+      // And so is one in a state It does not know
+      strange: runs('strange', 'completed', 'resting'),
+      'asked-for': runs('another', 'completed'),
+      'no-runs': switched('no-runs', [codex], codex.provider),
+    })
+    try {
+      expect(await t3TurnRunning(found.t3, 'idle')).toBe(false)
+      expect(await t3TurnRunning(found.t3, 'new')).toBe(false)
+      for (const thread of ['running', 'waiting', 'queued', 'strange']) expect(await t3TurnRunning(found.t3, thread)).toBe(true)
+      // A snapshot of another thread, one that says nothing of runs, a thread that is not there, and no thread at all
+      for (const thread of ['asked-for', 'no-runs', 'no-such-thread', '']) expect(await t3TurnRunning(found.t3, thread)).toBeUndefined()
+      expect(found.read).not.toContain('')
+      expect(await t3TurnRunning({ origin: 'http://127.0.0.1:1', home: scratch, command: [found.program] }, 'idle')).toBeUndefined()
+    } finally {
+      found.close()
+    }
+    for (const not of [null, undefined, 'a thread', {}, { projection: {} }, { projection: { thread: { id: 'idle' }, runs: 'none' } }])
+      expect(turnRunningIn(not, 'idle')).toBeUndefined()
   })
 
   test('says it does not know where a running thread could not be read, where more threads are running than it reads, or where T3 Code cannot be asked', async () => {
