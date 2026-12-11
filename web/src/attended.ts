@@ -29,9 +29,11 @@
 export const ATTENDED_MS = 30_000
 /**
  * How long the browser goes on saying "the person just acted" after a click on the site itself:
- * five seconds, in every browser that says it at all, and a moment more for the clocks to agree.
+ * five seconds, in every browser that says it at all, and a quarter of a second more. Chromium
+ * stops within 20 ms of five seconds of the site's own clock, and Firefox goes on for up to a
+ * tenth of a second past them on a quiet machine, and somewhat longer on a busy one.
  */
-export const SITE_TOUCH_MS = 5020
+export const SITE_TOUCH_MS = 5250
 
 // When the person last clicked, tapped or pressed a key on the site itself. The site sees its
 // own, and never those inside a frame, which belong to another origin; a frame can cause

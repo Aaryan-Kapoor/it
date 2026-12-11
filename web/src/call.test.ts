@@ -315,7 +315,7 @@ describe('the frame of a call', () => {
       // having pressed in the small page since, not the person's
       expect(answers()).toEqual([])
       word.isActive = false
-      await act(() => new Promise((r) => setTimeout(r, 5100)))
+      await act(() => new Promise((r) => setTimeout(r, 5400)))
       await arrived(() => answers().length === 1)
       expect(answers()[0]!.args.envelope).toMatchObject({ clientActionId: 'click-00000001', attended: false })
     } finally {
