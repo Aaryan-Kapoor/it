@@ -41,7 +41,24 @@ import {
   withoutFiles,
 } from '@it/protocol'
 import { MORE, SKILL } from './addons.generated'
-import { type Args, commandLine, fileText, json, loose, need, nested, OPTIONS, optionsFor, outputArgs, parse, setValue, text } from './args'
+import {
+  type Args,
+  askHelp,
+  beforeDashes,
+  commandLine,
+  fileText,
+  helpWord,
+  json,
+  loose,
+  need,
+  nested,
+  OPTIONS,
+  optionsFor,
+  outputArgs,
+  parse,
+  setValue,
+  text,
+} from './args'
 import {
   type Arrives,
   afterSetupForAgent,
@@ -53,6 +70,7 @@ import {
   itForAgent,
   notLoadedHere,
   onWindows,
+  refusedForAgent,
   reloadLine,
   setupLine,
   tellWordForWord,
@@ -766,6 +784,17 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   save: [2, 'save <action-id> <file> [--number <n>]'],
   ack: [1, 'ack <action-id> [--failed]'],
 }
+const TOUR_ANSWER_USAGE = "tour answer <action-id> [- | '<json>' | --file <path>] [--wait | --no-wait] [--timeout <seconds>]"
+// The parts of a command that take a number of words of their own, counting the part's name:
+// with one count for the whole command, a word more than `tour clear` takes, given after --,
+// would let it remove the tour's pages. `tour next` refuses any word after it by itself
+const PART_WORDS: Record<string, Record<string, [most: number, usage: string]>> = {
+  tour: {
+    show: [2, 'tour show (<name> | next)'],
+    answer: [3, TOUR_ANSWER_USAGE],
+    clear: [1, 'tour clear'],
+  },
+}
 const RUNNING =
   '`it serve` runs It in this terminal, and `it service install | uninstall | status | logs` registers it to run in the background, takes it away, says how it is, or prints what it wrote down.'
 /**
@@ -800,8 +829,14 @@ const noSuchCommand = (cmd: string): Problem =>
  */
 function noMore(cmd: string, a: Args): void {
   if (!Object.hasOwn(WORDS, cmd)) return
-  const [most, usage] = WORDS[cmd]!
-  if (a._.length <= most) return
+  const parts = Object.hasOwn(PART_WORDS, cmd) ? PART_WORDS[cmd]! : {}
+  const part = a._[0]
+  const [most, usage] = part !== undefined && Object.hasOwn(parts, part) ? parts[part]! : WORDS[cmd]!
+  // A word for help after a value is a word like any other (see `parse`), and none of these
+  // commands takes it as a value. After --, every word is taken as written
+  const stray = beforeDashes(a).findIndex(helpWord)
+  if (a._.length <= most && stray === -1) return
+  const extra = stray !== -1 && stray < most ? stray : most
   // A patch with more words after it, or a page made with --state and more words after its
   // title, is one whose JSON a shell split at a space, as Windows PowerShell 5.1 does to JSON
   // whose quotes were written \" and that has a space in a value
@@ -813,7 +848,36 @@ function noMore(cmd: string, a: Args): void {
         : cmd === 'tour' && a._[0] === 'answer'
           ? ` If your shell split the JSON at a space or at an apostrophe in it: ${PLAIN_ANSWER(a._[1] ?? '<action-id>')}`
           : ''
-  throw new Problem(`It does not know what to do with "${a._[most]}".`, 'invalid', `Usage: it ${usage}${split}`)
+  const word = a._[extra]!
+  const help = extra === stray ? ` To see the help, put ${askHelp(word)} straight after \`it ${cmd}\`.` : ''
+  throw new Problem(`It does not know what to do with "${word}".`, 'invalid', `Usage: it ${usage}${split}${help}`)
+}
+
+/** The commands that take the rest of their words as text or as a value: the index of its first word, its usage, and what it is called. */
+const FREE: Record<string, [from: number, usage: string, as: string]> = {
+  say: [1, 'say <id> "<text>"', 'text'],
+  notify: [0, 'notify "<text>"', 'text'],
+  set: [2, SET_USAGE, 'value'],
+}
+/**
+ * Refuses a word for help that `it say`, `it notify` or `it set` would take as the start of its
+ * text or value. After a word of the text it is text, as in `it say board press -h for help`.
+ * With none before it, as in `it say board -h` or `it notify --on Kitchen -h`, it was most likely
+ * meant as the help, and taken as text it would replace what the page says or send a notification
+ * that says only that. After --, it is taken as written.
+ */
+function noHelpAsText(cmd: string, a: Args): void {
+  if (!Object.hasOwn(FREE, cmd)) return
+  const [from, usage, as] = FREE[cmd]!
+  const word = beforeDashes(a)
+    .slice(0, from + 1)
+    .find(helpWord)
+  if (word === undefined) return
+  throw new Problem(
+    `It does not know what to do with "${word}".`,
+    'invalid',
+    `Usage: it ${usage} To see the help, put ${askHelp(word)} straight after \`it ${cmd}\`. To give ${word} as the ${as}, put -- before it.`,
+  )
 }
 
 function object(value: unknown, what: string): Record<string, unknown> {
@@ -1252,7 +1316,7 @@ function pictureFolderFor(c: { session: { harness: string; id: string } | null }
 export const PLAIN_ANSWER = (id: string) =>
   `Give the JSON as one argument in single quotes, on one line, with every apostrophe in its words written as ’ or as \\u0027: \`it tour answer ${id} '{"say":"That’s it."}'\`. In PowerShell, write it the same way, with each apostrophe as two, ’ ‘ “ ” – — ― as \`\\u2019\`, \`\\u2018\`, \`\\u201c\`, \`\\u201d\`, \`\\u2013\`, \`\\u2014\` and \`\\u2015\`, and no \`--%\`: \`it tour answer ${id} '{"say":"That''s it."}'\`. Do not pipe it in there, which turns every letter outside ASCII into a question mark.`
 async function tourAnswer(a: Args, counted: (code?: string) => void) {
-  const USAGE = "tour answer <action-id> [- | '<json>' | --file <path>] [--wait | --no-wait] [--timeout <seconds>]"
+  const USAGE = TOUR_ANSWER_USAGE
   if (a._[0] === 'answer') {
     const id = need(a._[1], 'which action', USAGE)
     if (a.flags.wait === true && a.flags['no-wait'] === true)
@@ -2840,12 +2904,15 @@ async function settingUp(a: Args, joined: boolean) {
       begun?.background ?? (leaves && !a.flags['no-service'] ? service.status() : { registered: false, state: 'not installed' })
     // Why It is not running in the background, when it was wanted there
     let trouble = begun?.trouble
+    // Whether that is macOS refusing to load the service, which only the person can put right
+    let refused = begun?.refused === true
     if (inBackground) {
       if (!begun) {
         try {
           background = service.install()
         } catch (err) {
           trouble = `It could not be registered as a background service: ${(err as Error).message}`
+          refused = err instanceof service.LaunchdRefused
         }
       }
       // Registered is not yet running. The connector itself is asked, and given a little while to answer.
@@ -2865,7 +2932,11 @@ async function settingUp(a: Args, joined: boolean) {
                 ? 'It is running now, from the background service that was registered before, as the version that service started.'
                 : 'It is running now, but whether the background service registered before or an `it serve` started by hand runs it could not be told.',
           )
-        } else say(`Until It runs on this machine, nothing done on a page reaches an agent here. Run \`${itForAgent()} serve\` yourself to keep it going.`)
+        } else if (refused && sessionAsked())
+          // An agent is not told to run `it serve` where macOS refused the service: see `refusedForAgent`
+          say('Until It runs on this machine, nothing done on a page reaches an agent here.')
+        else say(`Until It runs on this machine, nothing done on a page reaches an agent here. Run \`${itForAgent()} serve\` yourself to keep it going.`)
+        if (refused && sessionAsked()) say(refusedForAgent())
       }
       // What the system would not do for the service is said here as well, where a person at a terminal reads it: that It stops when they log out, say
       if ('note' in background && background.note) say(background.note)
@@ -2880,6 +2951,8 @@ async function settingUp(a: Args, joined: boolean) {
       say(`\n${line}`)
       notes.push({ id, line })
     }
+    // Why macOS refused the service is the person's to act on, and was said above: it is kept with what is left for them to do, which an agent that led setup passes on whole
+    if (trouble && refused) notes.push({ line: trouble })
     const shut = codexShut(after)
     if (shut) note(shut)
     const restart = restartSaid(outcomes, before)
@@ -2901,8 +2974,8 @@ async function settingUp(a: Args, joined: boolean) {
     if (!a.flags.none || begun?.enrolled || joined) {
       const add = await pathLine()
       if (add) say(`\n\`it\` is not on your PATH yet, so an agent that runs it by name will not find it. ${add}`)
-      // Run from here only for as long as setup took, It stops with it
-      if (begun?.own)
+      // Run from here only for as long as setup took, It stops with it. An agent that led a setup macOS refused the service of has been told what to do in its place
+      if (begun?.own && !(refused && sessionAsked()))
         say(`\nIt is not running in the background. Run \`${itForAgent()} serve\`, in a terminal or under a supervisor of your own, to keep it going.`)
       // On a machine that has just joined, nothing of It runs until its service does, which here is what gets a click to an agent
       if (joined && !inBackground)
@@ -3814,7 +3887,7 @@ async function main(given: string[]): Promise<void> {
     throw new Problem('`it action` only reads actions. Use `it save <action-id> <file> [--number <n>]` to save a file.', 'invalid')
   if ((cmd === 'action' || cmd === 'save') && rest.includes('--'))
     throw new Problem('`it action` and `it save` do not take --. Use `it save <action-id> <file> [--number <n>]` to save a file.', 'invalid')
-  const a = parse(rest)
+  const a = parse(rest, cmd)
   optionsFor(cmd, a)
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h' || a.flags.help) {
     // An explicit opt-out must reach the background service even when this command only prints help.
@@ -3829,6 +3902,7 @@ async function main(given: string[]): Promise<void> {
   // The table also names a command with its subcommand, as `tour show`, which is no word a command line can name
   if (!Object.hasOwn(OPTIONS, cmd) || cmd.includes(' ')) throw noSuchCommand(cmd)
   noMore(cmd, a)
+  noHelpAsText(cmd, a)
   if (cmd === 'setup' || cmd === 'login') checkInstallationFolder(home())
   // A rejected command changes no reporting setting either.
   usage.heed()
@@ -4089,7 +4163,7 @@ async function main(given: string[]): Promise<void> {
       }
       // Only the service this folder set up: another folder's is not this one's to remove
       try {
-        if (service.installedHere()) service.uninstall()
+        if (service.definedFor() === 'this folder') service.uninstall()
       } catch (err) {
         say(`The background service could not be removed (${String((err as Error).message).slice(0, 200)}). Run \`it service uninstall\` to try again.`)
       }

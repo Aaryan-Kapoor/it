@@ -41,7 +41,7 @@ import { build } from 'esbuild'
 import { exportJWK, generateKeyPair } from 'jose'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { BOOLEAN } from './src/args'
-import { CODEX_RESTART, itForAgent, PI_RELOAD, reloadLine, T3_CODEX, t3ClaudeLine } from './src/arrives'
+import { CODEX_RESTART, itForAgent, PI_RELOAD, refusedForAgent, reloadLine, T3_CODEX, t3ClaudeLine, tellWordForWord } from './src/arrives'
 import { noScreen } from './src/browser'
 import { INSTALLATION, INSTALLATION_FILE } from './src/installation'
 import { VERSION } from './src/lib'
@@ -737,7 +737,9 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
         [['open', 'plan', 'Kitchen'], 'Kitchen'],
         [['delete', 'plan', 'other'], 'other'],
         [['status', 'now'], 'now'],
-        [['tour', 'show', 'start', 'again', 'more'], 'more'],
+        [['tour', 'show', 'start', 'again', 'more'], 'again'],
+        [['tour', 'show', 'start', 'again'], 'again'],
+        [['tour', 'clear', 'all'], 'all'],
         [['tour', 'answer', 'action-1', '{"say":"two', 'words"}'], 'words"}'],
       ] as const) {
         const ran = await run(m, [...args], b.env)
@@ -3050,14 +3052,223 @@ describe.skipIf(process.platform === 'win32')('-h after a command', () => {
     const m = machine(false)
     const help = await run(m, ['--help'])
     expect(help.out).toContain('it tour --guide')
-    for (const words of [['setup'], ['tour'], ['status'], ['tour', 'show'], ['create', 'A title']]) {
+    for (const words of [
+      [],
+      ['setup'],
+      ['tour'],
+      ['status'],
+      ['tour', 'show'],
+      ['tour', 'answer'],
+      ['patch'],
+      ['service', 'install'],
+      ['network', 'on'],
+      ['runs', 'clear'],
+      ['create', '--open'],
+    ]) {
       const long = await run(m, [...words, '--help'])
       const short = await run(m, [...words, '-h'])
       expect([short.code, short.out, short.err], words.join(' ')).toEqual([0, long.out, ''])
       expect(short.out).toBe(help.out)
     }
+    // Before a command's first value, with its values after it, it is still the help
+    expect((await run(m, ['patch', '-h', 'board', '{"a":1}'])).out).toBe(help.out)
     // After --, -h is a word like any other
     expect(error(await run(m, ['status', '--', '-h'])).message).toBe('It does not know what to do with "-h".')
+  })
+
+  test('after a value it is a word of that value, which a command that takes no more words refuses', async () => {
+    const m = machine(false)
+    for (const word of ['-h', '--help'])
+      for (const words of [
+        ['create', 'A title', word],
+        ['tour', 'show', 'menu', word],
+        ['open', 'board', word],
+        ['patch', 'board', word],
+        ['wait', '--timeout', '5', word],
+      ]) {
+        const ran = await run(m, words)
+        expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+        expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+        expect(error(ran).hint, words.join(' ')).toMatch(new RegExp(` To see the help, put ${word} straight after \`it ${words[0]}\`\\.$`))
+      }
+  })
+
+  test('the hint after a refused word for help names -h or --help, never a word that would turn the help off and run the command', async () => {
+    const m = machine(false)
+    const help = (await run(m, ['--help'])).out
+    for (const [word, ask] of [
+      ['-h', '-h'],
+      ['--help', '--help'],
+      ['--help=yes', '--help'],
+      ['--help=false', '--help'],
+      ['--help=no', '--help'],
+      ['--help=0', '--help'],
+    ] as const) {
+      const ran = await run(m, ['delete', 'board', word])
+      expect([word, ran.code, ran.out]).toEqual([word, 2, ''])
+      expect(error(ran).message).toBe(`It does not know what to do with "${word}".`)
+      expect(error(ran).hint).toMatch(new RegExp(` To see the help, put ${ask} straight after \`it delete\`\\.$`))
+      // Doing as the hint says prints the help, and deletes nothing
+      const followed = await run(m, ['delete', ask, 'board'])
+      expect([word, followed.code, followed.out === help]).toEqual([word, 0, true])
+    }
+  })
+
+  test('a word for help with no word of the text before it is refused by `it say`, `it notify` and `it set`, and after -- is the text', async () => {
+    const m = machine()
+    const b = await backend(m, (asked) =>
+      asked.path === 'notifications:send'
+        ? { id: 'n1', displays: ['Desk'], displayIds: ['d'], notShown: [] }
+        : asked.path === 'state:patch'
+          ? { revision: 2 }
+          : null,
+    )
+    try {
+      for (const [word, ask] of [
+        ['-h', '-h'],
+        ['--help', '--help'],
+        ['--help=false', '--help'],
+      ] as const) {
+        b.asked.length = 0
+        for (const [words, as] of [
+          [['notify', '--on', 'Kitchen', word], 'text'],
+          [['notify', '--id', 'board', word, 'for', 'help'], 'text'],
+          [['say', 'board', word], 'text'],
+          [['set', 'board', 'note', word], 'value'],
+        ] as const) {
+          const ran = await run(m, [...words], b.env)
+          expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+          expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+          expect(error(ran).hint, words.join(' ')).toContain(
+            ` To see the help, put ${ask} straight after \`it ${words[0]}\`. To give ${word} as the ${as}, put -- before it.`,
+          )
+        }
+        expect(b.asked).toEqual([])
+        // After --, the word is the whole of the text or the value
+        expect((await run(m, ['say', 'board', '--', word], b.env)).code).toBe(0)
+        expect(b.asked.find((x) => x.path === 'artifacts:say')?.args).toEqual({ slug: 'board', text: word })
+        expect((await run(m, ['notify', '--', word], b.env)).code).toBe(0)
+        expect(b.asked.find((x) => x.path === 'notifications:send')?.args).toEqual({ text: word })
+        expect((await run(m, ['set', 'board', 'note', '--', word], b.env)).code).toBe(0)
+        expect(b.asked.find((x) => x.path === 'state:patch')?.args).toEqual({ slug: 'board', patch: JSON.stringify({ note: word }) })
+        // With a word of the text before it, it is text as written
+        b.asked.length = 0
+        expect((await run(m, ['say', 'board', 'press', word, 'for', 'help'], b.env)).code).toBe(0)
+        expect(b.asked.find((x) => x.path === 'artifacts:say')?.args).toEqual({ slug: 'board', text: `press ${word} for help` })
+      }
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('after -- a word for help is taken as written, within the number of words the command takes', async () => {
+    const m = machine()
+    const b = await backend(m, ({ path: fn, args }) => {
+      if (fn === 'publish:begin') return { artifactId: 'artifact-1', slug: args.slug, version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+      if (fn === 'publish:finish') return { slug: 'shown', version: 1, url: 'https://site.example/p/shown' }
+      return null
+    })
+    try {
+      for (const word of ['-h', '--help']) {
+        b.asked.length = 0
+        const ran = await run(m, ['create', '--html', '<p>x</p>', '--', word], b.env)
+        expect([word, ran.code, ran.err]).toEqual([word, 0, ''])
+        expect(b.asked.find((x) => x.path === 'publish:begin')!.args).toMatchObject({ title: word })
+        // One word more than the command takes is still refused, and says nothing of the help
+        const more = await run(m, ['delete', '--', 'board', word], b.env)
+        expect([word, more.code, error(more).message]).toEqual([word, 2, `It does not know what to do with "${word}".`])
+        expect(error(more).hint).not.toContain('To see the help')
+      }
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('after -- a word more than a part of a command takes is refused, and the part does nothing', async () => {
+    const m = machine()
+    const b = await backend(m, () => null)
+    try {
+      for (const word of ['-h', '--help', '--help=false', 'extra'])
+        for (const [words, usage] of [
+          // `clear` removes the tour's pages and `show` publishes one: neither may run with a word it has no use for
+          [['tour', 'clear', '--', word], 'Usage: it tour clear'],
+          [['tour', '--', 'clear', word], 'Usage: it tour clear'],
+          [['tour', 'show', 'menu', '--', word], 'Usage: it tour show (<name> | next)'],
+          [['tour', 'show', 'next', '--', word], 'Usage: it tour show (<name> | next)'],
+          [['tour', 'show', '--', 'menu', word], 'Usage: it tour show (<name> | next)'],
+          [['tour', 'answer', 'a1', '{}', '--', word], 'Usage: it tour answer <action-id>'],
+          [['service', 'status', '--', word], 'Usage: it service install | uninstall | status | logs'],
+          [['runs', 'clear', '--', word], 'Usage: it runs [clear]'],
+          [['network', 'on', '--', word], 'Usage: it network [on | off | tailscale | internet]'],
+          [['https', 'off', '--', word], 'Usage: it https [on | off]'],
+          [['telemetry', 'off', '--', word], 'Usage: it telemetry [on | off]'],
+          [['updates', 'off', '--', word], 'Usage: it updates [on | off]'],
+        ] as const) {
+          b.asked.length = 0
+          const ran = await run(m, [...words], b.env)
+          expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+          expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+          expect(error(ran).hint, words.join(' ')).toMatch(new RegExp(`^${usage.replace(/[|()[\]]/g, '\\$&')}`))
+          expect(error(ran).hint, words.join(' ')).not.toContain('To see the help')
+          expect(b.asked, words.join(' ')).toEqual([])
+        }
+      // `it tour next` says so in its own words, and waits for nothing
+      for (const word of ['-h', '--help', 'extra']) {
+        const ran = await run(m, ['tour', 'next', '--', word], b.env)
+        expect([word, ran.code, ran.out, error(ran).message]).toEqual([word, 2, '', '`it tour next` takes nothing after it.'])
+      }
+      expect(b.asked).toEqual([])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('a word for help that Windows PowerShell 5.1 split out of a value is part of the value: never the help, and never a success that changed nothing', async () => {
+    const m = machine()
+    const b = await backend(m, (asked) =>
+      asked.path === 'notifications:send'
+        ? { id: 'n1', displays: ['Desk'], displayIds: ['d'], notShown: [] }
+        : asked.path === 'state:patch'
+          ? { revision: 2 }
+          : null,
+    )
+    try {
+      const help = (await run(m, ['--help'])).out
+      for (const word of ['-h', '--help']) {
+        // `{"note": "press -h for help"}` in single quotes, as Windows PowerShell 5.1 hands it on:
+        // without its double quotes, and in words split where a space falls outside them
+        const split = ['{note: press', word, 'for', 'help}']
+        b.asked.length = 0
+        for (const [words, hint] of [
+          [['patch', 'board', ...split], 'If your shell split the JSON at a space, write it to a file and run `it patch board --file <path>`.'],
+          [['patch', 'board', ...split, '--if-revision', '3'], 'If your shell split the JSON at a space'],
+          [['create', 'Plan', '--html', '<p>hi</p>', '--state', ...split], 'give it with `--state-file <path>`.'],
+          [['create', '--state', ...split, 'Plan', '--html', '<p>hi</p>'], 'give it with `--state-file <path>`.'],
+          [['tour', 'answer', 'action-1', ...split], 'If your shell split the JSON at a space or at an apostrophe in it'],
+        ] as const) {
+          const ran = await run(m, [...words], b.env)
+          expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+          expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+          expect(error(ran).hint, words.join(' ')).toContain(hint)
+        }
+        // `it set board note '{"text": "press -h for help"}'`: the value is refused as JSON that lost its quotes
+        const set = await run(m, ['set', 'board', 'note', ...split], b.env)
+        expect([set.code, set.out]).toEqual([2, ''])
+        expect(error(set).message).toBe(
+          `The value {note: press ${word} for help} begins and ends as JSON does, but is not JSON and has no double quotes, as when a shell takes them out of an argument, which Windows PowerShell 5.1 does. Nothing was changed.`,
+        )
+        expect(b.asked).toEqual([])
+        // Text is taken as it was written: `it say board 'He said "press -h for help"'` and the same with `it notify`
+        const said = await run(m, ['say', 'board', 'He said press', word, 'for', 'help'], b.env)
+        expect([said.code, said.out === help]).toEqual([0, false])
+        expect(b.asked.find((x) => x.path === 'artifacts:say')?.args).toEqual({ slug: 'board', text: `He said press ${word} for help` })
+        const sent = await run(m, ['notify', 'He said press', word, 'for', 'help'], b.env)
+        expect([sent.code, sent.out === help]).toEqual([0, false])
+        expect(b.asked.find((x) => x.path === 'notifications:send')?.args).toEqual({ text: `He said press ${word} for help` })
+      }
+    } finally {
+      await b.close()
+    }
   })
 })
 
@@ -5528,6 +5739,281 @@ describe.skipIf(process.platform === 'win32')(
   },
 )
 
+describe.skipIf(process.platform === 'win32')('`it setup` on a Mac where launchd does not load the background service', () => {
+  // The program is run as it runs on a Mac. On another system it is told that it is on one
+  // before anything of it runs, and what stands in for launchd is all it can find either way:
+  // on a Mac too, the real `launchctl` is never reached.
+  const asMac = (m: { home: string }): string[] => {
+    if (process.platform === 'darwin') return []
+    const prelude = path.join(m.home, 'as-a-mac.mjs')
+    writeFileSync(prelude, "Object.defineProperty(process, 'platform', { value: 'darwin' })\n")
+    return ['--import', pathToFileURL(prelude).href]
+  }
+  const uid = process.getuid?.() ?? 501
+  /**
+   * What stands in for launchd, answering in the words and with the codes macOS 15.7 and 26.7
+   * give: it holds no agent to begin with, and each word of `standing` is how it stands
+   * otherwise. `disabled`: the label is switched off. `refuses`: it refuses every definition
+   * and nothing says why. `invalid`: the definition is no property list. `no-login`: the person
+   * has no login at the Mac's own screen, as over SSH. Two answers were not seen on a Mac. With
+   * no login, the domain launchd has for the person themselves, `user/<uid>`, is taken to list
+   * the switched-off labels as `gui/<uid>` does with one. And `list-unknown` is a list under a
+   * heading It does not know.
+   */
+  const launchd = (m: { home: string; bin: string }, ...standing: ('disabled' | 'refuses' | 'invalid' | 'no-login' | 'list-unknown')[]) => {
+    const state = path.join(m.home, 'launchd')
+    mkdirSync(state, { recursive: true })
+    for (const word of standing) writeFileSync(path.join(state, word), '')
+    const is = (word: string) => `[ -f '${path.join(state, word)}' ]`
+    writeFileSync(
+      path.join(m.bin, 'launchctl'),
+      `#!/bin/sh
+if ${is('no-login')} && [ "$1 $2" != 'print-disabled user/${uid}' ]; then
+  case "$1" in print|print-disabled) echo 'Bad request.' ;; esac
+  echo 'Could not find domain for user gui: ${uid}'; exit 112
+fi
+if [ "$1" = print-disabled ] && ${is('list-unknown')}; then printf '\\n\\tservices switched off = {\\n\\t\\t"dev.it" => disabled\\n\\t}\\n'; exit 0; fi
+case "$1" in
+  print)
+    if ${is('loaded')}; then printf 'gui/${uid}/dev.it = {\\n\\tstate = running\\n}\\n'
+    else echo 'Bad request.'; echo 'Could not find service "dev.it" in domain for user gui: ${uid}'; exit 113; fi ;;
+  print-disabled)
+    printf '\\n\\tdisabled services = {\\n\\t\\t"com.apple.Siri.agent" => disabled\\n'
+    if ${is('disabled')}; then printf '\\t\\t"dev.it" => disabled\\n'; fi
+    printf '\\t}\\n' ;;
+  bootout)
+    if ${is('loaded')}; then rm -f '${path.join(state, 'loaded')}'; else echo 'Boot-out failed: 3: No such process'; exit 3; fi ;;
+  bootstrap)
+    if ${is('loaded')} || ${is('disabled')} || ${is('refuses')} || ${is('invalid')}; then
+      echo 'Bootstrap failed: 5: Input/output error'; echo 'Try re-running the command as root for richer errors.'; exit 5
+    fi
+    : > '${path.join(state, 'loaded')}' ;;
+esac
+`,
+      { mode: 0o755 },
+    )
+    writeFileSync(
+      path.join(m.bin, 'plutil'),
+      `#!/bin/sh\nif ${is('invalid')}; then echo "$2: (Unexpected character t at line 1)"; exit 1; fi\necho "$2: OK"\n`,
+      { mode: 0o755 },
+    )
+    return { loaded: () => existsSync(path.join(state, 'loaded')) }
+  }
+  /** Counting is on in this folder, as on a machine where It has been set up, so that what setup counts is written down to be read here. */
+  const counted = (m: { it: string }) => {
+    writeFileSync(path.join(m.it, 'telemetry.json'), JSON.stringify({ told: Date.now() - 60_000, installation: '8d0ad1c7-6b6c-4f0e-9d35-3b1f7a1c9e21' }))
+    return () =>
+      (existsSync(path.join(m.it, 'usage.jsonl')) ? readFileSync(path.join(m.it, 'usage.jsonl'), 'utf8').trim().split('\n') : [])
+        .map((line) => JSON.parse(line) as { name: string; properties: Record<string, unknown> })
+        .filter((event) => event.name === 'setup.finished')
+        .map((event) => event.properties)
+  }
+  /** Setup, led from inside an agent's conversation. */
+  const AGENT = { IT_HARNESS: 'pi', IT_SESSION: 'a-conversation' }
+  const definition = (m: { home: string }) => path.join(m.home, 'Library/LaunchAgents/dev.it.plist')
+  const SWITCHED_OFF = `It could not be registered as a background service: macOS has It’s background service switched off for your account, so launchd would not load it. Turn it on again in System Settings, under General and then Login Items, or with \`launchctl enable gui/${uid}/dev.it\`, and run \`it setup\` again. If another tool manages what starts on this Mac, It has to be allowed there.`
+  const UNTIL = 'Until It runs on this machine, nothing done on a page reaches an agent here.'
+  const SERVE_YOURSELF = `${UNTIL} Run \`it serve\` yourself to keep it going.`
+
+  test('with the label switched off, an agent that led setup is given why to pass on, and is told not to start `it serve` itself; it is counted as failed', async () => {
+    const m = machine()
+    launchd(m, 'disabled')
+    const events = counted(m)
+    const b = await backend(m)
+    try {
+      const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      const said = ran.err.split('\n')
+      expect(said).toContain(SWITCHED_OFF)
+      expect(ran.err).not.toContain('Input/output error')
+      // It is not told to run `it serve`, which from its shell stops with its command or its conversation
+      expect(said).toContain(UNTIL)
+      expect(ran.err).not.toContain('yourself to keep it going')
+      expect(said).toContain(refusedForAgent())
+      // What it is to tell the person has the reason whole, on what it reads as text and in the JSON
+      expect(ran.err).toContain(`Tell them this in your next message, word for word:\n\n  ${SWITCHED_OFF}`)
+      expect(printed(ran)).toMatchObject({ service: { registered: false }, problem: SWITCHED_OFF, tell: tellWordForWord(SWITCHED_OFF) })
+      // The definition is kept for the person to turn on, and is no registration: to setup's count, and to whoever asks after
+      expect(existsSync(definition(m))).toBe(true)
+      expect(events()).toEqual([expect.objectContaining({ led: 'agent', service: 'failed' })])
+      expect(printed(await run(m, ['service', 'status'], b.env, process.execPath, asMac(m)))).toMatchObject({ registered: false, state: 'disabled' })
+      expect(printed(await run(m, ['status'], b.env, process.execPath, asMac(m))).background).toMatchObject({ registered: false })
+      // `it service install` says the same, and not what `launchctl` printed
+      const again = await run(m, ['service', 'install'], b.env, process.execPath, asMac(m))
+      expect([again.code, error(again).message]).toEqual([1, SWITCHED_OFF.replace('It could not be registered as a background service: ', '')])
+    } finally {
+      await b.close()
+    }
+  }, 60_000)
+
+  test('with the label switched off, a setup no agent led is told the same reason, and that `it serve` keeps It going meanwhile', async () => {
+    const m = machine()
+    launchd(m, 'disabled')
+    const events = counted(m)
+    const b = await backend(m)
+    try {
+      const ran = await run(m, ['setup', '--yes'], b.env, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      expect(ran.err.split('\n')).toEqual(expect.arrayContaining([SWITCHED_OFF, SERVE_YOURSELF]))
+      expect(ran.err).not.toContain('For the agent that ran this')
+      // The JSON has it among what is left for the person, as it has every such thing, whoever reads it
+      expect(printed(ran)).toMatchObject({ service: { registered: false }, problem: SWITCHED_OFF, tell: tellWordForWord(SWITCHED_OFF) })
+      expect(events()).toEqual([expect.objectContaining({ led: 'script', service: 'failed' })])
+    } finally {
+      await b.close()
+    }
+  }, 60_000)
+
+  test.each([
+    [
+      'invalid',
+      (m: { home: string }) =>
+        `It could not be registered as a background service: launchd would not load its definition, ${realpathSync(m.home)}/Library/LaunchAgents/dev.it.plist, which is not a valid property list (Unexpected character t at line 1). \`plutil -lint\` on the file says where it is wrong. \`it setup\` writes the file from the settings of the terminal it is run in, its PATH among them, so the fault is in one of those: put it right and run \`it setup\` again.`,
+    ],
+    [
+      'refuses',
+      () =>
+        'It could not be registered as a background service: loading the agent failed: Bootstrap failed: 5: Input/output error\nTry re-running the command as root for richer errors.',
+    ],
+  ] as const)(
+    'with a definition launchd refused (%s), an agent passes on what is known of why, and it is counted as failed',
+    async (standing, why) => {
+      const m = machine()
+      launchd(m, standing)
+      const events = counted(m)
+      const b = await backend(m)
+      try {
+        const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
+        expect(ran.code).toBe(1)
+        // The person's folder is named as the program was given it, which on a Mac may be by another name than the one it has
+        const problem = printed(ran).problem as string
+        expect([why(m), why(m).replace(realpathSync(m.home), m.home)]).toContain(problem)
+        expect(ran.err).toContain(problem)
+        expect(ran.err).not.toContain('yourself to keep it going')
+        expect(ran.err.split('\n')).toContain(refusedForAgent())
+        expect(printed(ran)).toMatchObject({ service: { registered: false }, tell: tellWordForWord(problem) })
+        expect(events()).toEqual([expect.objectContaining({ led: 'agent', service: 'failed' })])
+        expect(printed(await run(m, ['service', 'status'], b.env, process.execPath, asMac(m)))).toMatchObject({ registered: false, state: 'not loaded' })
+      } finally {
+        await b.close()
+      }
+    },
+    60_000,
+  )
+
+  test('where an `it serve` started by hand answers after a refused load, that is what is said to run It, and never a background service', async () => {
+    const m = machine()
+    launchd(m, 'refuses')
+    const events = counted(m)
+    const b = await backend(m)
+    const answers = http.createServer((_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'))
+    try {
+      // Something that answers as a connector does, where this folder's connector would
+      const socket = path.join(m.it, 'connector.sock')
+      await new Promise<void>((r) => answers.listen(socket, r))
+      writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ socket, token: 'ef'.repeat(24), pid: process.pid, version: 'x', startedAt: 0 }))
+      const ran = await run(m, ['setup', '--yes'], b.env, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      expect(ran.err.split('\n')).toContain('It is running now, from an `it serve` that was started by hand, and stops when that does.')
+      expect(ran.err).not.toContain('from the background service that was registered before')
+      expect(events()).toEqual([expect.objectContaining({ service: 'failed' })])
+    } finally {
+      await new Promise((r) => answers.close(r))
+      await b.close()
+    }
+  }, 60_000)
+
+  test('with no login at the Mac’s own screen, as over SSH, the definition is kept for the next login and counted as registered, and what is said is as it was', async () => {
+    const m = machine()
+    launchd(m, 'no-login')
+    const events = counted(m)
+    const b = await backend(m)
+    try {
+      const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      expect(ran.err.split('\n')).toEqual(
+        expect.arrayContaining([
+          'It could not be registered as a background service: launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.',
+          SERVE_YOURSELF,
+        ]),
+      )
+      expect(ran.err).not.toContain('For the agent that ran this: only the person')
+      expect(existsSync(definition(m))).toBe(true)
+      expect(events()).toEqual([expect.objectContaining({ service: 'registered' })])
+      expect(printed(await run(m, ['service', 'status'], b.env, process.execPath, asMac(m)))).toMatchObject({ registered: true, state: 'not loaded' })
+    } finally {
+      await b.close()
+    }
+  }, 60_000)
+
+  test('with no login at the screen and the label switched off, the kept definition is counted as failed: launchd will not load it at the next login', async () => {
+    const m = machine()
+    launchd(m, 'no-login', 'disabled')
+    const events = counted(m)
+    const b = await backend(m)
+    try {
+      const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      // What is said is what is said of any Mac with no login at the screen: `it serve` is what runs It there meanwhile
+      expect(ran.err.split('\n')).toEqual(
+        expect.arrayContaining([
+          'It could not be registered as a background service: launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.',
+          SERVE_YOURSELF,
+        ]),
+      )
+      expect(existsSync(definition(m))).toBe(true)
+      // The definition is kept, and is no registration, to setup's count and to whoever asks after
+      expect(printed(ran)).toMatchObject({ service: { registered: false } })
+      expect(events()).toEqual([expect.objectContaining({ led: 'agent', service: 'failed' })])
+      expect(printed(await run(m, ['service', 'status'], b.env, process.execPath, asMac(m)))).toMatchObject({ registered: false, state: 'disabled' })
+      expect(printed(await run(m, ['status'], b.env, process.execPath, asMac(m))).background).toMatchObject({ registered: false, state: 'disabled' })
+    } finally {
+      await b.close()
+    }
+  }, 60_000)
+
+  test('where what launchd prints of the switched-off labels is not known, a load it refused is counted by its definition, as where launchd cannot be asked', async () => {
+    const m = machine()
+    launchd(m, 'refuses', 'list-unknown')
+    const events = counted(m)
+    const b = await backend(m)
+    try {
+      const ran = await run(m, ['setup', '--yes'], b.env, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      // Nothing is made of a list that is not known: the reason is what `launchctl` printed
+      expect(printed(ran).problem).toBe(
+        'It could not be registered as a background service: loading the agent failed: Bootstrap failed: 5: Input/output error\nTry re-running the command as root for richer errors.',
+      )
+      expect(existsSync(definition(m))).toBe(true)
+      expect(events()).toEqual([expect.objectContaining({ led: 'script', service: 'registered' })])
+      expect(printed(await run(m, ['service', 'status'], b.env, process.execPath, asMac(m)))).toMatchObject({ registered: true, state: 'not loaded' })
+    } finally {
+      await b.close()
+    }
+  }, 60_000)
+
+  test('a definition that launchd loads is counted as registered', async () => {
+    const m = machine()
+    const held = launchd(m)
+    const events = counted(m)
+    const b = await backend(m)
+    const answers = http.createServer((_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'))
+    try {
+      const socket = path.join(m.it, 'connector.sock')
+      await new Promise<void>((r) => answers.listen(socket, r))
+      writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ socket, token: 'ef'.repeat(24), pid: process.pid, version: 'x', startedAt: 0 }))
+      const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
+      expect([ran.code, printed(ran).problem, held.loaded()]).toEqual([0, undefined, true])
+      expect(ran.err.split('\n')).toContain('It runs in the background (running).')
+      expect(printed(ran)).toMatchObject({ service: { registered: true, state: 'running' } })
+      expect(events()).toEqual([expect.objectContaining({ led: 'agent', service: 'registered' })])
+    } finally {
+      await new Promise((r) => answers.close(r))
+      await b.close()
+    }
+  }, 60_000)
+})
+
 describe.skipIf(process.platform === 'win32')('a page shown when no display is paired', () => {
   const HINT = `No display is paired yet, so there is nowhere to show it. If you are an agent, run \`it site\` yourself: it opens ${SITE} in a browser on this machine where it can and pairs that browser, and prints the link to give the user. Other displays are added from there.`
   const answers = (displays: string[]) => (asked: Asked) =>
@@ -5877,12 +6363,13 @@ describe.skipIf(process.platform === 'win32')('what a person is told when someth
 
   test('the help says how It is set up, opened and run, and how another machine joins', async () => {
     const ran = await run(machine(), ['help'])
-    // The real parser accepts the options the command's own usage lines advertise.
+    // The real parser accepts the options the command's own usage lines advertise. --help is
+    // first, since after a value, a switch's among them, it is a word of that value
     for (const line of ran.out.split('\n')) {
       const cmd = /^ {2}it ([a-z]+)\b/.exec(line)?.[1]
       if (!cmd) continue
       const flags = [...line.matchAll(/--([a-z]+(?:-[a-z]+)*)/g)].flatMap((m) => (BOOLEAN.has(m[1]!) ? [m[0]] : [m[0], 'value']))
-      const accepted = await run(machine(false), [cmd, ...flags, '--help'])
+      const accepted = await run(machine(false), [cmd, '--help', ...flags])
       expect([cmd, flags, accepted.code, accepted.err]).toEqual([cmd, flags, 0, ''])
     }
     expect(ran.out).toMatch(/^ {2}it setup \[--all \| --only a,b \| --without a,b \| --none\] \[--name <name>\] \[--no-service\]$/m)
@@ -8553,7 +9040,7 @@ else { console.error('the stand-in does not know ' + said); process.exit(2) }
       expect(
         asked()
           .slice(before)
-          .filter((line) => !/ is-active | is-enabled | print /.test(`${line} `)),
+          .filter((line) => !/ is-active | is-enabled | print | print-disabled /.test(`${line} `)),
       ).toEqual([])
       expect(readFileSync(registered, 'utf8')).toBe(definition)
       expect(none.err).not.toMatch(/It runs in the background|registered as a background service|It’s site is at/)
