@@ -605,6 +605,30 @@ export async function t3RunsIn(
   return now?.harness === of.harness && of.ids.includes(now.id)
 }
 
+/** How a run of a thread ends, as T3 Code names it: a run in any other state is not over. */
+const RUN_OVER = new Set(['completed', 'interrupted', 'failed', 'cancelled', 'rolled_back'])
+
+/**
+ * Whether a thread of T3 Code is running a turn, as T3 Code's own snapshot of that very thread
+ * says: true where any of its runs is not over, which is so of a run that waits for the person
+ * as well, and false where every one of them is. Nothing where the snapshot is not of that
+ * thread or says nothing of its runs. A run in a state It does not know is taken not to be over.
+ */
+export function turnRunningIn(snapshot: unknown, thread: string): boolean | undefined {
+  const projection = (snapshot as { projection?: { thread?: { id?: unknown }; runs?: unknown } } | null)?.projection
+  if (projection?.thread?.id !== thread || !Array.isArray(projection.runs)) return undefined
+  return projection.runs.some((run: { status?: unknown } | null) => typeof run?.status !== 'string' || !RUN_OVER.has(run.status))
+}
+
+/**
+ * Whether a thread of T3 Code is running a turn at this moment (`turnRunningIn`). Nothing where
+ * the thread could not be read.
+ */
+export async function t3TurnRunning(t3: T3, thread: string, signal: AbortSignal = AbortSignal.timeout(DISCOVERY_MS)): Promise<boolean | undefined> {
+  if (!thread || signal.aborted) return undefined
+  return turnRunningIn(await ask(t3, 'GET', `/api/orchestration/threads/${encodeURIComponent(thread)}/bounded`, signal), thread)
+}
+
 /**
  * How far the looking for one conversation's thread has come. It is done in searches, each of
  * which lists the threads once and reads at most so many of them, and what is kept from one

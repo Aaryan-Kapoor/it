@@ -117,6 +117,14 @@ const stand = vi.hoisted(() => ({
     claimsUnread: false,
     /** Where it is set, the thread a command named is answered for only once it has settled. */
     claimAfter: null as Promise<void> | null,
+    /** The threads that are running a turn, as T3 Code's snapshot of each says (`t3TurnRunning`). */
+    busy: new Set<string>(),
+    /** Whether T3 Code could not say whether a thread is running a turn, as where the thread could not be read. */
+    turnUnknown: false,
+    /** Every time it was asked whether a thread is running a turn, by the thread. */
+    turnsAsked: [] as string[],
+    /** Where it is set, whether a thread is running a turn, as it was when asked, is answered only once it has settled. */
+    turnAfter: null as Promise<void> | null,
   },
 }))
 // T3 Code is asked over its own server and its own command (t3.test.ts tries what is read from
@@ -179,6 +187,13 @@ vi.mock('./src/t3', async (original) => ({
     return null
   },
   wentUnanswered: (what: string) => stand.t3.lost.has(what),
+  // Whether a thread is running a turn: where the test says it is, and not known where the test says T3 Code could not say
+  t3TurnRunning: async (_t3: unknown, thread: string) => {
+    stand.t3.turnsAsked.push(thread)
+    const running = stand.t3.turnUnknown ? undefined : stand.t3.busy.has(thread)
+    await stand.t3.turnAfter
+    return running
+  },
 }))
 // Who has a Codex conversation open is read from Codex's own folder and from the system
 // (wake.test.ts tries that against real files and programs). Here the test says which are
@@ -542,7 +557,11 @@ afterEach(async () => {
     runsAfter: null,
     claimsUnread: false,
     claimAfter: null,
+    turnUnknown: false,
+    turnAfter: null,
   })
+  stand.t3.busy.clear()
+  stand.t3.turnsAsked.length = 0
   stand.t3.claimsAsked.length = 0
   stand.t3.threads.clear()
   stand.t3.asked.length = 0
@@ -911,6 +930,20 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     expect(stand.codex).toEqual([])
     expect(stand.calls.filter((c) => c.name === 'delivery:handedOff' || c.name === 'machines:runBegan')).toEqual([])
     expect((await waitingFor(1))?.ok).toBe(true)
+  })
+
+  test('A closed conversation never heard from, whose `it wait` has just ended, is not reopened for what is done before its agent waits again, while one with no wait is.', async () => {
+    await start()
+    stand.closed.add('thread-7')
+    stand.closed.add('thread-8')
+    stand.watching.get('machines:me')!({ wanted: ['codex'], wakes: [{ harness: 'codex', since: Date.now() - 60_000 }] })
+    expect((await waitingFor(7))?.ok).toBe(true)
+    await local('/waiting', { method: 'POST', body: { id: 'waiter-7', done: true } })
+    offered(click(7), click(8))
+    // Reopened, its agent would answer in a second copy of the turn that is about to wait for it
+    await until(() => called('delivery:claim').includes('click-8'))
+    await pause(1500)
+    expect(called('delivery:claim')).not.toContain('click-7')
   })
 
   test('A legacy conversation with no profile receives its click through Codex’s queue in the service’s environment.', async () => {
@@ -6779,6 +6812,145 @@ describe.skipIf(process.platform === 'win32')('a conversation held in a thread o
     expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
     noOtherWay()
   }, 30_000)
+
+  /** An agent in the conversation waits with `it wait`, as each of its askings says, every two seconds. */
+  const waits = (n: number) =>
+    local<{ ok: boolean; clicks?: { id: string }[] }>('/waiting', {
+      method: 'POST',
+      body: { id: `waiter-${n}`, session: { harness: 'claude-code', id: CLAUDE } },
+    })
+  /** And its wait ends, and says so, as one does that printed what it was given, ran out of time or was stopped. */
+  const waitEnds = (n: number) => local('/waiting', { method: 'POST', body: { id: `waiter-${n}`, done: true } })
+
+  test('a click for a conversation held in a thread goes to the thread within seconds, and not two minutes later, where T3 Code says the thread runs no turn, though an `it wait` of the conversation has just ended', async () => {
+    withT3Code()
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    await waitEnds(1)
+    backend(click(1))
+    // Not two minutes later, when the wait would be taken to be over, but within a few seconds: T3 Code is taken at its word a few seconds after the wait ended
+    await until(() => stand.t3.sent.length === 1, 20_000)
+    expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
+    expect(stand.t3.turnsAsked).toContain('t3-thread-c')
+    await until(() => called('delivery:handedOff').includes('click-1'))
+    noOtherWay()
+  })
+
+  test('a click for a conversation held in a thread goes to the thread within seconds, and not two minutes later, where T3 Code says the thread runs no turn, though an `it wait` of the conversation was killed and never said that it ended', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    // It asks no more, and says nothing: it is no longer waiting, but it was seen a moment ago
+    await pass(6)
+    backend(click(1))
+    for (let i = 0; i < 10 && !stand.t3.sent.length; i++) await pass()
+    expect(stand.t3.sent.map((s) => s.thread)).toEqual(['t3-thread-c'])
+    noOtherWay()
+  }, 30_000)
+
+  test('a second click is left for the agent’s next wait, and not put to the thread, where the first click started a turn there a moment after T3 Code said the thread runs none', async () => {
+    withT3Code()
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    await waitEnds(1)
+    backend(click(1))
+    await until(() => stand.t3.sent.length === 1, 20_000)
+    // T3 Code starts a turn for the first click, and the second comes while what it said before is a moment old
+    stand.t3.busy.add('t3-thread-c')
+    backend(click(2))
+    await pause(2500)
+    // It stays where the turn's agent takes it with its next `it wait`
+    expect(stand.t3.sent).toHaveLength(1)
+    expect(called('delivery:claim')).not.toContain('click-2')
+    expect(stand.t3.turnsAsked.length).toBeGreaterThan(1)
+  })
+
+  test('a click is not put to the thread on what T3 Code said of it where the answer came seconds after it was asked', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    await waitEnds(1)
+    await pass(4)
+    let answer = () => {}
+    stand.t3.turnAfter = new Promise((resolve) => (answer = resolve))
+    backend(click(1))
+    for (let i = 0; i < 5 && !stand.t3.turnsAsked.length; i++) await pass()
+    // The thread ran no turn when T3 Code was asked, and runs one by the time its answer is here, three seconds later
+    await pass(3)
+    stand.t3.busy.add('t3-thread-c')
+    stand.t3.turnAfter = null
+    answer()
+    await pass(3)
+    expect(stand.t3.sent).toEqual([])
+    expect(stand.t3.turnsAsked.length).toBeGreaterThan(1)
+  }, 30_000)
+
+  test('a click for a conversation held in a thread is left for two minutes for an `it wait` of its page that has ended, though T3 Code says the thread runs no turn', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    // Another conversation may be the one waiting for the page, and may wait for it again
+    expect(await local('/waiting', { method: 'POST', body: { id: 'waiter-1', slug: 'page-1' } })).toMatchObject({ ok: true })
+    await waitEnds(1)
+    backend(click(1))
+    await pass(10)
+    expect(stand.t3.sent).toEqual([])
+    expect(called('delivery:claim')).toEqual([])
+  }, 30_000)
+
+  test('a click for a conversation held in a thread is left for an `it wait` that is still asking, and T3 Code is not asked about the thread', async () => {
+    withT3Code()
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    backend(click(1))
+    await pause(1500)
+    expect(await waits(1)).toMatchObject({ ok: true })
+    await pause(1500)
+    expect(stand.t3.sent).toEqual([])
+    expect(called('delivery:claim')).toEqual([])
+    expect(stand.t3.turnsAsked).toEqual([])
+    noOtherWay()
+  })
+
+  test('a click for a conversation held in a thread that is running a turn is left for the agent’s next wait after one has ended, and goes to the thread once T3 Code says that the turn is over', async () => {
+    withT3Code()
+    stand.t3.busy.add('t3-thread-c')
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    await waitEnds(1)
+    backend(click(1))
+    // Put to the thread now, it would stand behind the very turn that is about to wait for it
+    await until(() => stand.t3.turnsAsked.includes('t3-thread-c'))
+    await pause(2500)
+    expect(stand.t3.sent).toEqual([])
+    expect(called('delivery:claim')).toEqual([])
+    // The agent waits again, and the click is still there for it to take
+    expect(await waits(2)).toMatchObject({ ok: true })
+    await pause(1000)
+    expect(called('delivery:claim')).toEqual([])
+    await waitEnds(2)
+    // Its turn is over, and nothing is coming back to wait: the click goes to the thread, which starts a turn for it
+    stand.t3.busy.delete('t3-thread-c')
+    await until(() => stand.t3.sent.length === 1, 20_000)
+    expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
+    noOtherWay()
+  })
+
+  test('a click for a conversation held in a thread is left for the agent’s next wait after one has ended, where T3 Code cannot say whether the thread is running a turn', async () => {
+    withT3Code()
+    stand.t3.turnUnknown = true
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    await waitEnds(1)
+    backend(click(1))
+    await until(() => stand.t3.turnsAsked.includes('t3-thread-c'))
+    await pause(2500)
+    expect(stand.t3.sent).toEqual([])
+    expect(called('delivery:claim')).toEqual([])
+    noOtherWay()
+  })
 
   /** The person has chosen Claude Code and Codex, and each app has It's add-on turned off. */
   const OFF = {
