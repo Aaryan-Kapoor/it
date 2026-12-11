@@ -5030,9 +5030,14 @@ fieldset.media-bar {
     justify-content: center;
     height: 34px;
   }
-  /* Three rows of bar would hold a fifth of a phone's screen: they scroll away with the page */
+  /* Three rows of bar would hold a fifth of a phone's screen: they scroll away with the page.
+     Nothing passes under it then, so it has no blur, which would also hold what is fixed inside it
+     (the tray) to the bar instead of to the screen */
   .grid-header {
     position: relative;
+    background: var(--bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
   /* What arrives, and the tray of what has, rise from the foot of the screen, clear of the bar */
   .toast-stack,
