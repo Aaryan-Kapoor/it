@@ -3,7 +3,7 @@
 // started, to give to their agent.
 import { ALIVE, TOUR } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { Copyable, Dialog } from './dialog'
 import type { Playing } from './film/play'
 import { agentName, api, navigate, refusal, SETUP_CONNECTS, useNow } from './lib'
@@ -339,6 +339,28 @@ function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof use
 }
 
 /**
+ * What the tour teaches, drawn as the loop it is: the agent makes a page here, the person uses it,
+ * and what they did goes back to the agent. A light goes round it, and stands still for someone who
+ * has asked their system for less motion. Said in words for whoever hears the screen read.
+ */
+function Loop() {
+  const parts = ['Your agent makes a page here', 'You use it, on any screen', 'Your agent hears what you did']
+  return (
+    <>
+      <p className="sr-only">How It works: your agent makes a page here, you use it on any screen, and your agent hears what you did.</p>
+      <ol className="hello-loop" aria-hidden="true">
+        {parts.map((part, i) => (
+          <li key={part} className="hello-loop-part" style={{ '--i': i } as CSSProperties}>
+            <span className="hello-loop-dot" />
+            {part}
+          </li>
+        ))}
+      </ol>
+    </>
+  )
+}
+
+/**
  * One step of how to begin: its number, or a tick once it is done, its name, and what there is to
  * do in it. The step that is `recommended` says so in a tag beside its name, and stands out of the
  * others in a card of its own once it is the one to do.
@@ -555,9 +577,13 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
           )}
           <Step n={owner && apps ? 2 : 1} state={none ? 'next' : 'now'} title="Ask your agent for the tour" recommended>
             {!none && (
-              <div className="hello-say">
-                <TourAsk tour={tour} />
-              </div>
+              <>
+                <p className="hello-tour-why">A new way to work with your agent, and worth learning first.</p>
+                <Loop />
+                <div className="hello-say">
+                  <TourAsk tour={tour} />
+                </div>
+              </>
             )}
           </Step>
           <Step n={owner && apps ? 3 : 2} state="next" title="Use the pages your agent makes">
