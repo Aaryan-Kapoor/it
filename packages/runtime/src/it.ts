@@ -820,7 +820,29 @@ let wentOn = false
 function goOn(): void {
   if (wentOn || !releaseAt) return
   wentOn = true
-  fetch(releaseAt, { cache: 'no-store' }).catch(() => {})
+  // A document already read to its end was not held, or was held too long and ended with It's
+  // script alone: the page is shown afresh, as a showing that is over is
+  const startAfresh = () => {
+    if (lapsed) return
+    lapsed = true
+    send({ type: 'it:lapsed' })
+  }
+  if (document.readyState === 'complete') {
+    startAfresh()
+    return
+  }
+  const ask = (tries: number): void => {
+    fetch(releaseAt, { cache: 'no-store' }).then(
+      (r) => {
+        if (r.status === 204) return
+        if (r.status === 401) startAfresh()
+        else if (tries > 0) setTimeout(() => ask(tries - 1), 200)
+        else startAfresh()
+      },
+      () => (tries > 0 ? setTimeout(() => ask(tries - 1), 200) : startAfresh()),
+    )
+  }
+  ask(2)
 }
 
 // A page that sits still asks for nothing, and its showing would run out. Asking this keeps it,

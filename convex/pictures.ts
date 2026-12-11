@@ -1,11 +1,12 @@
 // A still picture of each page, for its card on the grid. A card that showed the page itself ran
-// the page, and a grid of them ran every page on the screen at once. A picture is drawn once, by
-// the page's own script in a showing of it (`it:shoot`), made into a file by the site, kept here,
-// and shown by every display from then on: a card with a picture runs nothing.
+// the page, and a grid of them ran every page on the screen at once. A picture is drawn by the
+// page's own script, in the showing of a person who opened the page (`it:shoot`), made into a
+// file by the site, kept here, and shown by every display from then on: a card runs nothing.
 //
-// A screen is told of every picture there is in one small answer (`index`), asks for the files
-// it has not got in a few answers (`files`), and asks of the cards it has on the screen whether
-// their page's state has moved on since their picture was drawn (`revisions`).
+// A screen is told of every picture there is in one small answer (`index`), is sent the first
+// screen's files with it (`first`), and asks for the rest in a few answers (`files`). `missed`
+// and `revisions` are what a screen may say and ask of a picture that could not be drawn, and of
+// the state of the pages on its screen.
 import { PICTURE, QUOTA } from '@it/protocol'
 import { v } from 'convex/values'
 import type { Doc, Id } from './_generated/dataModel'

@@ -55,7 +55,6 @@ import {
 import { holdPending } from './pending'
 import { Picture } from './picture'
 import { leave, prepare } from './prepared'
-import { Preview } from './preview'
 import { progressFor } from './progress'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
@@ -282,18 +281,8 @@ export const Grid = memo(function Grid({
                   navigate(`/p/${p.slug}`)
                 }}
               >
-                {/* A still picture of the page, where the backend keeps them; and otherwise the page itself, shown small */}
-                {shots && p.version !== null ? (
-                  <Picture key={p.id} artifactId={p.id as Id<'artifacts'>} title={p.title} cover={cover(p)} />
-                ) : (
-                  <Preview
-                    // A new version is a new showing, and so a new picture
-                    key={`${p.id}:${p.version}`}
-                    artifactId={p.id as Id<'artifacts'>}
-                    title={p.title}
-                    cover={cover(p)}
-                  />
-                )}
+                {/* A still picture of the page, where the backend keeps them, and otherwise its cover: no page runs on the grid */}
+                {shots && p.version !== null ? <Picture key={p.id} artifactId={p.id as Id<'artifacts'>} title={p.title} cover={cover(p)} /> : cover(p)}
                 {now - p.updatedAt < LIVE_MS && <span className="card-live">live</span>}
                 {p.pending > 0 && (
                   <span className="badge card-badge" title="Waiting for your agent">

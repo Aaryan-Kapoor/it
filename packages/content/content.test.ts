@@ -1054,8 +1054,13 @@ describe('bytes', () => {
   })
 
   test('a page made ready before it is opened is sent as far as It’s own script and no further, and the rest once its showing asks for it', async () => {
-    const response = await content.showing(request(PAGES, `${at}/v/1/index.html?hold`, { headers: DOCUMENT }), { port: PAGES, address: '127.0.0.1' })
+    // A ticket redeemed as a page made ready marks its showing, and sends the frame to the page's own address, with nothing added to it
+    const marked = await redeem(`${await ticket(newMount())}?hold`)
+    const where = sentTo(marked)
+    expect([marked.status, where.endsWith('/v/1/index.html')]).toEqual([303, true])
+    const response = await content.showing(request(PAGES, where, { headers: DOCUMENT }), { port: PAGES, address: '127.0.0.1' })
     expect(response.status).toBe(200)
+    const heldAt = where.split('/v/')[0]!
     const reader = response.body!.getReader()
     const decoder = new TextDecoder()
     let text = ''
@@ -1075,18 +1080,17 @@ describe('bytes', () => {
     // It, and nothing of the page's own after it
     expect(text).toContain('window.__IT__=')
     expect(text).toContain(`<script>${RUNTIME}</script>`)
-    expect(text).toContain(`"release":"${at}/__it/release"`)
+    expect(text).toContain(`"release":"${heldAt}/__it/release"`)
     expect(text).not.toContain('Private page')
     expect(text).not.toContain('<script src="asset.js">')
     // The page's own files are named for the browser to fetch ahead, which runs nothing of them
     expect(text).toContain('<link rel="preload" href="asset.js" as="script">')
     // The showing asks for the rest: the person has opened the page
-    expect((await get(`${at}/__it/release`)).status).toBe(204)
+    expect((await get(`${heldAt}/__it/release`)).status).toBe(204)
     expect(await readFor(2000)).toBe(true)
     expect(text).toContain('<h1>Private page</h1><script src="asset.js"></script>')
-    // The address a ticket sends a page made ready to says so
-    const held = await redeem(`${await ticket(newMount())}?hold`)
-    expect([held.status, sentTo(held).endsWith('/v/1/index.html?hold')]).toEqual([303, true])
+    // The mark is taken by that document: the page loaded again under the same showing is given whole
+    expect((await get(where, DOCUMENT)).text).toContain('<h1>Private page</h1>')
   })
 
   test('a page’s own script that fetches one of its HTML files is given the file as it was published', async () => {

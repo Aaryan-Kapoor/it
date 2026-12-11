@@ -29,6 +29,8 @@ const AHEAD_OF_CARDS = 16
 /** Where this browser keeps the width its cards were last drawn at, so that pictures can be drawn before the cards are there to be measured. */
 const ACROSS = 'it.cardAcross'
 const FETCHING = 3
+/** How long a file asked for and not given is left before it is asked for again. */
+const MISSING_MS = 30_000
 /** How many files the first asking is for: about a screen's worth, which comes soonest. */
 const FIRST_FILES = 12
 
@@ -67,16 +69,20 @@ interface Card {
 }
 
 /** The width, in the screen's own pixels, this browser's cards were last measured at, if it has been kept. */
+let acrossKept: number | null = null
 function lastAcross(): number {
+  if (acrossKept !== null) return acrossKept
   try {
     const n = Number(localStorage.getItem(ACROSS))
-    return Number.isFinite(n) && n > 0 && n <= 4096 ? n : 0
+    acrossKept = Number.isFinite(n) && n > 0 && n <= 4096 ? n : 0
   } catch {
-    return 0
+    acrossKept = 0
   }
+  return acrossKept
 }
 function keepAcross(across: number): void {
   if (Math.abs(across - lastAcross()) < 2) return
+  acrossKept = Math.round(across)
   try {
     localStorage.setItem(ACROSS, String(Math.round(across)))
   } catch {
@@ -139,6 +145,8 @@ function make(convex: ConvexReactClient): Studio {
   const byBox = new Map<Element, Card>()
   let pages = new Map<string, Listed>()
   const asking = new Set<string>()
+  /** Files asked for and not given, as of a picture taken away meanwhile, with when: they are not asked for again for a while. */
+  const missing = new Map<string, number>()
   let fetching = 0
   let decoding = 0
   let started = false
@@ -259,7 +267,7 @@ function make(convex: ConvexReactClient): Studio {
     const wanted: Id<'pictureFiles'>[] = []
     for (const id of order) {
       const file = index.get(id)?.file
-      if (!file || files.has(file) || asking.has(file)) continue
+      if (!file || files.has(file) || asking.has(file) || Date.now() - (missing.get(file) ?? -Infinity) < MISSING_MS) continue
       wanted.push(file)
       if (wanted.length >= (files.size === 0 && asking.size === 0 ? FIRST_FILES : PICTURE.filesAtOnce)) break
     }
@@ -272,6 +280,8 @@ function make(convex: ConvexReactClient): Studio {
       .then(
         (got) => {
           for (const { file, bytes } of got) files.set(file, new Blob([bytes], { type: types.get(file) ?? 'image/webp' }))
+          const given = new Set(got.map((g) => g.file as string))
+          for (const f of wanted) if (!given.has(f)) missing.set(f, Date.now())
         },
         // Asked for again the next time anything changes
         () => {},
@@ -307,6 +317,7 @@ function make(convex: ConvexReactClient): Studio {
     if (!kept.kept) return
     // Drawn at once, and kept for every other display, which the index says a moment later
     files.set(kept.file, blob)
+    madeHere.set(artifactId, Date.now())
     if (drawnIn === schemeNow())
       index?.set(artifactId, {
         artifactId: artifactId as Id<'artifacts'>,
@@ -349,6 +360,10 @@ function make(convex: ConvexReactClient): Studio {
 
   // ---------- the index ----------
 
+  /** The pictures made in this browser, by page, and when by this browser's own clock: the index is told of each a moment later. */
+  const madeHere = new Map<string, number>()
+  const justMadeHere = (id: string) => Date.now() - (madeHere.get(id) ?? -Infinity) < 10_000
+
   /** Every picture the backend last told of, of both schemes. */
   let latest: Entry[] = []
   /** For each page, its picture in this screen's scheme, or in the other where it has none yet, which is shown until one is drawn. */
@@ -365,7 +380,7 @@ function make(convex: ConvexReactClient): Studio {
   dark?.addEventListener('change', () => {
     if (!index || !complete) return
     const now = chosen(latest)
-    for (const [id, e] of index) if (!now.has(id) && Date.now() - e.at < 10_000) now.set(id, e)
+    for (const [id, e] of index) if (!now.has(id) && justMadeHere(id)) now.set(id, e)
     index = now
     schedule()
   })
@@ -409,7 +424,7 @@ function make(convex: ConvexReactClient): Studio {
       const now = chosen(got)
       // A picture made in this browser a moment ago is there before the index says so
       for (const [id, e] of index ?? [])
-        if (Date.now() - e.at < 10_000 && (!now.has(id) || (e.scheme === schemeNow() && now.get(id)?.scheme !== e.scheme))) now.set(id, e)
+        if (justMadeHere(id) && (!now.has(id) || (e.scheme === schemeNow() && now.get(id)?.scheme !== e.scheme))) now.set(id, e)
       for (const [id, h] of held) if (!now.has(id)) blank(h)
       index = now
       complete = true

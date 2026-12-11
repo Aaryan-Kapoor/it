@@ -130,7 +130,7 @@ function asUtf8(page: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
  * page's own that comes after the tags in it.
  */
 export function withTags(page: ReadableStream<Uint8Array>, tags: Uint8Array, until?: Promise<boolean>): ReadableStream<Uint8Array> {
-  /** Whether the tags have been sent, after which what comes waits for `until`, and whether it has said yes. */
+  /** Whether the tags have been sent, which is said where they are, after which what comes waits for `until`; and whether it has said yes. */
   let tagsSent = false
   let let_through = until === undefined
   const waiting: Uint8Array[] = []
@@ -174,6 +174,8 @@ export function withTags(page: ReadableStream<Uint8Array>, tags: Uint8Array, unt
       }
       if (inside) release(i + 1)
       out(tags)
+      tagsSent = true
+      tagsSent = true
       release(i + 1)
       placed = true
       out(piece.subarray(i + 1))
@@ -310,6 +312,8 @@ export function withTags(page: ReadableStream<Uint8Array>, tags: Uint8Array, unt
     // A tag longer than a tag has any reason to be is not waited for: It goes before it
     if (heldBytes > HELD_MOST) {
       out(tags)
+      tagsSent = true
+      tagsSent = true
       placed = true
       for (const h of held) out(h)
       held = null
@@ -321,6 +325,8 @@ export function withTags(page: ReadableStream<Uint8Array>, tags: Uint8Array, unt
     if (held) {
       // The page ended inside a tag, which a browser throws away: It goes before it
       out(tags)
+      tagsSent = true
+      tagsSent = true
       for (const h of held) out(h)
       return
     }
@@ -328,6 +334,7 @@ export function withTags(page: ReadableStream<Uint8Array>, tags: Uint8Array, unt
     if (state === 'comment') out(ascii(bang || dashes >= 2 ? '>' : dashes === 1 ? '->' : '-->'))
     else if (state === 'until-close' || state === 'declaration' || state === 'declaration-dash') out(ascii('>'))
     out(tags)
+    tagsSent = true
   }
 
   const reader = asUtf8(page).getReader()
@@ -351,7 +358,6 @@ export function withTags(page: ReadableStream<Uint8Array>, tags: Uint8Array, unt
           if (bytes.byteLength === 0) return false
           if (tagsSent && !let_through) waiting.push(bytes)
           else controller.enqueue(bytes)
-          if (bytes === tags) tagsSent = true
           return true
         }
         if (done) {

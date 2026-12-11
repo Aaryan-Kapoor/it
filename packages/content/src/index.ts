@@ -412,6 +412,12 @@ const joinedBytes = (a: Uint8Array, b: Uint8Array) => {
 const HOLD_MS = 15_000
 /** The pages being held, by their showing's token: how each is let through. */
 const held_ = new Map<string, ((go: boolean) => void)[]>()
+/**
+ * The showings whose page is to be held, by token, until when: the mark is on the showing and not
+ * in the page's address, and is taken by the first document asked for under it, so that a page
+ * that loads itself again is given whole, and sees nothing of it in its address.
+ */
+const holdNext = new Map<string, number>()
 
 /** An answer on the pages' port that carries no bytes. */
 type Bare = (status: number, headers?: Record<string, string>) => Response
@@ -484,13 +490,22 @@ async function serveBytes(
     const tags = itTags(at.site, at.token, s)
     // A page made ready before it is opened is sent as far as It's own script and no further:
     // nothing of the page runs until the person opens it, and the script asks for the rest
-    const hold = new URL(request.url).searchParams.has('hold')
+    const holdUntil = holdNext.get(at.token)
+    holdNext.delete(at.token)
+    const hold = holdUntil !== undefined && holdUntil > Date.now()
     const until = hold
       ? new Promise<boolean>((go) => {
           const waiting = held_.get(at.token) ?? []
           waiting.push(go)
           held_.set(at.token, waiting)
-          setTimeout(() => go(false), HOLD_MS)
+          // Not opened in time: the answer ends with It's script alone, and is let go of here
+          const over = setTimeout(() => {
+            const left = (held_.get(at.token) ?? []).filter((g) => g !== go)
+            if (left.length) held_.set(at.token, left)
+            else held_.delete(at.token)
+            go(false)
+          }, HOLD_MS)
+          ;(over as { unref?: () => void }).unref?.()
         })
       : undefined
     // What is sent is the file with It in it, which the file's own mark does not describe. Nor is
@@ -580,7 +595,11 @@ async function open(it: Service, ticket: string, bare: Bare, hold = false): Prom
   })
   // The one line that says a display opened a page
   it.log.log('showing.opened', { ...who, page: t.a as string, version: t.v as string, mount })
-  return bare(303, { location: `/s/${token}/v/${t.v}/index.html${hold ? '?hold' : ''}` })
+  if (hold) {
+    holdNext.set(token, Date.now() + HOLD_MS)
+    for (const [k, until] of holdNext) if (until <= Date.now()) holdNext.delete(k)
+  }
+  return bare(303, { location: `/s/${token}/v/${t.v}/index.html` })
 }
 
 /** The largest document that is compared with the version of it before. A larger one is shown afresh. */

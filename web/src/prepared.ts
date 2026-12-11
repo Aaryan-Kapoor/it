@@ -7,9 +7,12 @@ import { useSyncExternalStore } from 'react'
 
 /** How long a page made ready is kept after the pointer leaves its card, for a click that was on its way. */
 const KEPT_MS = 1500
+/** How long a page made ready is kept at most, inside the while the page service holds its page for: a click after it opens the page afresh. */
+const HELD_MOST_MS = 12_000
 
 let slug: string | null = null
 let letGo: ReturnType<typeof setTimeout> | undefined
+let atMost: ReturnType<typeof setTimeout> | undefined
 const watchers = new Set<() => void>()
 const told = () => {
   for (const fn of watchers) fn()
@@ -20,6 +23,8 @@ export function prepare(next: string): void {
   clearTimeout(letGo)
   if (slug === next) return
   slug = next
+  clearTimeout(atMost)
+  atMost = setTimeout(() => forget(next), HELD_MOST_MS)
   told()
 }
 /** The pointer has left the page's card: it is let go of in a moment, unless it is opened or made ready again meanwhile. */
@@ -32,6 +37,7 @@ export function leave(was: string): void {
 export function forget(was: string): void {
   if (slug !== was) return
   clearTimeout(letGo)
+  clearTimeout(atMost)
   slug = null
   told()
 }
