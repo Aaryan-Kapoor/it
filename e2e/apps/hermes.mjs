@@ -271,7 +271,7 @@ try {
   browser = await chromium.launch({ env: base })
   const tab = await (await browser.newContext()).newPage()
   await tab.goto(pairing)
-  await tab.locator('header.bar, .fr').first().waitFor({ timeout: 30_000 })
+  await tab.locator('header.bar').waitFor({ timeout: 30_000 })
 
   // The plain `hermes` terminal, as a person starts it in a new terminal
   terminal = spawn('python3', ['-I', path.join(root, 'e2e/apps/hermes/terminal.py'), screenFile, HERMES], {

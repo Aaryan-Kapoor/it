@@ -4207,7 +4207,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     pinOrDelete: await two.page.locator('.card .tray').count(),
   }
   // The front of the site, for a screen, is its pages, with nothing to start
-  offered.front = (await until(() => two.page.locator('main.grid-view').isVisible())) && (await two.page.locator('.pl').count()) === 0 ? 'the pages' : 'something else'
+  offered.front =
+    (await until(() => two.page.locator('main.grid-view').isVisible())) && (await two.page.locator('.pl').count()) === 0 ? 'the pages' : 'something else'
   for (const managing of ['machines', 'displays']) {
     await two.page.goto(`${APP}/${managing}`)
     offered[managing] = (await until(() => two.page.locator('main.grid-view').isVisible()))
