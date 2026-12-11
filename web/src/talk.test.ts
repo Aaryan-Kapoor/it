@@ -250,6 +250,35 @@ describe('what a page’s agent said above the page', () => {
     expect(host.querySelector('.page-talk')).toBeNull()
   })
 
+  test('comes out of the bubble with a way to answer it, which opens the box with the keyboard in it', async () => {
+    page = { ...page, said: { text: 'Bigger now.', at: NOW - 60_000 } }
+    await shown()
+    expect(host.querySelector('.page-talk--peek')).not.toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('.page-talk-reply')!.click())
+    expect(box()).not.toBeNull()
+    expect(document.activeElement).toBe(box())
+    expect(line()).toBe('Bigger now.')
+  })
+
+  test('goes back into the bubble once the person turns to the page, and is there when the box is opened', async () => {
+    page = { ...page, said: { text: 'Bigger now.', at: NOW - 60_000 } }
+    await shown()
+    expect(line()).toBe('Bigger now.')
+    // The page's frame takes the focus, as it does when the person clicks or types in the page
+    const frame = document.body.appendChild(document.createElement('iframe'))
+    try {
+      frame.focus()
+      await act(async () => void window.dispatchEvent(new Event('blur')))
+      expect(line()).toBeNull()
+      expect(host.querySelector('.page-talk--tucked')).not.toBeNull()
+      // Not put away for good: the box has it
+      await act(async () => opener().click())
+      expect(line()).toBe('Bigger now.')
+    } finally {
+      frame.remove()
+    }
+  })
+
   test('is not brought up by itself long after, and is there for whoever opens the box', async () => {
     page = { ...page, said: { text: 'Yesterday’s answer.', at: NOW - 24 * 3_600_000 } }
     await shown()
