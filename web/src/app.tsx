@@ -2,17 +2,16 @@
 
 import { isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
 import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
-import { Component, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
 import { askTwice } from './backend'
 import { IconGuide, IconMore, Mark } from './brand'
 import { stayedOn } from './composer-data'
 import { Copyable } from './dialog'
 import { Finder } from './finder'
-import { askForSearch, Frame, type Framed, isFramed } from './frame'
 import { leaveFullscreen } from './fullscreen'
 import { noteOpen, PagesGrid } from './grid'
-import { noteSeen, pageCard, workspaceCard } from './grid-data'
+import { findable, noteSeen, type PageCardRow, pageCard, type WorkspaceCardRow, workspaceCard } from './grid-data'
 import {
   api,
   backendTakes,
@@ -313,7 +312,7 @@ function NotPaired() {
             </p>
           )
         )}
-        <p className="door-foot">A second screen is added from Screens, on a browser that is already paired.</p>
+        <p className="door-foot">A second screen is added from Displays, on a browser that is already paired.</p>
       </div>
     </main>
   )
@@ -370,7 +369,7 @@ function Paired() {
           startLeaving()
           // The refused key is let go of only once the browser is really signed out. If signing
           // out fails, the person is told, and the next visit meets the same refusal and tries again.
-          const failed = () => live && setState({ ready: false, error: 'This screen was forgotten. Signing it out did not work; try again.' })
+          const failed = () => live && setState({ ready: false, error: 'This display was forgotten. Signing it out did not work; try again.' })
           void Promise.race([endSession(), new Promise<boolean>((r) => setTimeout(() => r(false), 15_000))]).then(
             (out) =>
               out
@@ -422,7 +421,7 @@ function Paired() {
 function LockEnded({ onSeen }: { onSeen: () => void }) {
   return (
     <p className="notice" role="status">
-      <span>The page this screen was locked to was deleted, so the screen is not locked any more.</span>
+      <span>The page this display was locked to was deleted, so the display is not locked any more.</span>
       <button type="button" onClick={onSeen}>
         OK
       </button>
@@ -484,6 +483,13 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useTourOpens(pages, path, display)
   // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages
   const workspaces = useBackendTakes(TAKES.workspaces)
+  const ownersGrid = workspaces && owner
+  const workspaceList = useQuery(api.workspaces.list, ownersGrid ? {} : 'skip') as WorkspaceCardRow[] | undefined
+  // What the grid has a card for, which the bar counts and the finder lists: with workspaces, each of them and every page that is no workspace's face
+  const listed = useMemo(
+    () => (pages ? findable(pages as PageCardRow[], ownersGrid ? workspaceList : undefined) : undefined),
+    [pages, ownersGrid, workspaceList],
+  )
   const [leaving, setLeaving] = useState(false)
   const [stillIn, setStillIn] = useState(false)
   // What is typed into the search, the finder and the tour's dialog, which the bar opens and the shell shows
@@ -492,23 +498,23 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const [tour, setTour] = useState(false)
   const closeFinder = useCallback(() => setFinding(false), [])
   const closeTour = useCallback(() => setTour(false), [])
-  // The owner's views are drawn under one bar, whose search finds a page from anywhere. A screen, and a display locked to a page, have a bar and a finder of their own
-  const framing = workspaces && owner && !display?.lockedTo
-  // The search's keys work from anywhere on the site but a dialog: under the owner's bar they put
-  // the keyboard in its search, from an opened page too, which goes back to the pages for it
+  // The finder opens on its key from anywhere on the site but a dialog
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
-      e.preventDefault()
       // Not over a dialog, which keeps the keyboard to itself: Tab in the finder would go to the dialog under it
-      if (document.querySelector('[role="dialog"]')) return
-      if (!framing) return setFinding(true)
-      if (!isFramed(location.pathname)) navigate('/')
-      askForSearch()
+      if (document.querySelector('[role="dialog"]')) {
+        e.preventDefault()
+        return
+      }
+      e.preventDefault()
+      setFinding(true)
     }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
-  }, [framing])
+  }, [])
+  // Where the owner's grid has workspaces among its cards, and the views beside it
+  const owners = ownersGrid && !display?.lockedTo
 
   // Presence, so a notification knows whether this display is open. The answer carries the
   // backend's clock, which is what "recent" is judged by everywhere on the site.
@@ -756,8 +762,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // A page of a workspace's is shown as that workspace, with its agent's seat, and the workspace already open stays as it is
     const workspace = (pages?.find((p) => p.slug === showing.slug) as { workspace?: string | null } | undefined)?.workspace
     if (workspace) {
-      // One the person started here and stayed on Pages for takes them nowhere while they are under the bar: its card shows the page
-      if (stayedOn(workspace) && isFramed(location.pathname)) return
+      // One the person started here and stayed on Pages for takes them nowhere while they are on Pages or a view beside it: its card shows the page
+      if (stayedOn(workspace) && BESIDE_PAGES.includes(location.pathname)) return
       if (location.pathname !== `/w/${workspace}`) navigate(`/w/${workspace}`)
       return
     }
@@ -866,7 +872,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const openSlug = openWorkspace ? undefined : safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   const openFaceOf = openSlug ? ((pages?.find((p) => p.slug === openSlug) as { workspace?: string | null } | undefined)?.workspace ?? undefined) : undefined
   useEffect(() => {
-    if (!framing || !(openWorkspace || openSlug)) return
+    if (!owners || !(openWorkspace || openSlug)) return
     const cards = [
       ...(openWorkspace ? [workspaceCard(openWorkspace)] : []),
       ...(openSlug ? [pageCard(openSlug)] : []),
@@ -882,16 +888,11 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       seen()
       window.removeEventListener('pagehide', seen)
     }
-  }, [framing, openWorkspace, openSlug, openFaceOf])
+  }, [owners, openWorkspace, openSlug, openFaceOf])
   // The grid of pages answers at `/pages` too, and is shown at `/`
   useEffect(() => {
-    if (framing && path === '/pages') navigate('/', true)
-  }, [framing, path])
-  // What was searched for is let go of on leaving the pages by a tab: the bar's search is the pages', and narrows nothing else
-  const besidePages = framing && isFramed(path) && path !== '/' && path !== '/pages'
-  useEffect(() => {
-    if (besidePages) setQuery('')
-  }, [besidePages])
+    if (owners && path === '/pages') navigate('/', true)
+  }, [owners, path])
 
   if (leaving) return <Splash note="Signing out…" />
   if (stillIn)
@@ -927,37 +928,28 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   // A workspace has the window to itself, as a page does
   const workspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
-  // The owner's pages and the views beside them are drawn under one bar, which stays where it is
-  // from one to the next. A display locked to a page reaches only its settings, under the bar it had
-  const frameAt: Framed | null = framing && isFramed(path) ? path : null
+  const onPages = path === '/' || path === '/pages'
   const view = (
     <Guard key={path} shown={slug}>
       {workspace && isWorkspaceId(workspace) ? (
         <WorkspaceView workspaceKey={workspace} />
       ) : slug ? (
         <PageView slug={slug} user={user} owner={owner} display={display ?? null} />
-      ) : frameAt === '/' || frameAt === '/pages' ? (
+      ) : owners && onPages ? (
         <PagesGrid pages={pages} query={query} onQuery={setQuery} />
       ) : owner && path === '/machines' ? (
         <Machines />
       ) : owner && path === '/displays' ? (
         <Displays thisDisplay={display?.id} />
       ) : path === '/settings' ? (
-        <Settings
-          user={user}
-          owner={owner}
-          display={display ?? null}
-          onSignOut={signOut}
-          onTour={frameAt ? () => setTour(true) : undefined}
-          tabbed={frameAt !== null}
-        />
+        <Settings user={user} owner={owner} display={display ?? null} onSignOut={signOut} starting={owners} />
       ) : (
         <>
           {/* A screen that was given an address of the owner's is shown its pages, and told why */}
           {!owner && (path === '/machines' || path === '/displays') && (
             <p className="notice" role="status">
               <span>
-                This browser is paired as a screen, which can open every page and answer on it. {path === '/machines' ? 'Machines' : 'Screens'} is shown in a
+                This browser is paired as a screen, which can open every page and answer on it. {path === '/machines' ? 'Machines' : 'Displays'} is shown in a
                 browser paired as yours: run `it site` where It runs to pair one.
               </span>
             </p>
@@ -978,27 +970,23 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     </>
   )
   return (
-    <div className="shell" data-view={slug || workspace ? 'page' : frameAt ? 'frame' : 'site'}>
+    <div className="shell" data-view={slug || workspace ? 'page' : 'site'}>
       {slug || workspace ? (
         <>
           {notices}
           <div className="page-container">{view}</div>
         </>
-      ) : frameAt ? (
-        <Guard key="frame">
-          <Frame at={frameAt} query={query} onQuery={setQuery} notices={notices}>
-            {view}
-          </Frame>
-        </Guard>
       ) : (
         <Site>
           <TopBar
             display={display ?? null}
             owner={owner}
             locked={lockedTo !== undefined}
-            count={pages?.length}
+            count={listed?.length}
             onSignOut={signOut}
-            search={path === '/' && (pages?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null}
+            search={
+              (path === '/' || (owners && path === '/pages')) && (listed?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null
+            }
             onTour={() => setTour(true)}
           />
           {notices}
@@ -1006,14 +994,14 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
         </Site>
       )}
       {/* A display locked to a page is offered no other page to find */}
-      {finding && pages && lockedTo === undefined && !framing && <Finder pages={pages} onClose={closeFinder} />}
+      {finding && listed && lockedTo === undefined && <Finder pages={listed} onClose={closeFinder} />}
       {tour && <TourDialog onClose={closeTour} />}
       <Toasts />
     </div>
   )
 }
 
-/** Everything of the site that is neither a page that is shown nor a view under the owner's bar of tabs: it scrolls under its own bar, which draws a line once something has passed under it. */
+/** Everything of the site but a page that is shown: it scrolls under its own bar, which draws a line once something has passed under it. */
 function Site({ children }: { children: ReactNode }) {
   const [scrolled, setScrolled] = useState(false)
   return (
@@ -1101,7 +1089,7 @@ export function TopBar({
           <nav aria-label="Sections">
             {tab('/', NOUN.Many)}
             {owner && tab('/machines', 'Machines')}
-            {owner && tab('/displays', 'Screens')}
+            {owner && tab('/displays', 'Displays')}
           </nav>
         )}
       </div>
@@ -1217,7 +1205,7 @@ function Reminders({ display }: { display: DisplayView }) {
           <input
             // biome-ignore lint/a11y/noAutofocus: opened by the person a moment ago
             autoFocus
-            aria-label="Name for this screen"
+            aria-label="Name for this display"
             placeholder="Kitchen TV"
             maxLength={60}
             value={name}
@@ -1233,13 +1221,13 @@ function Reminders({ display }: { display: DisplayView }) {
         <button
           type="button"
           className={display.named ? 'chip' : 'chip ask'}
-          title={display.named ? 'Rename this screen' : 'Agents send pages to a screen by its name'}
+          title={display.named ? 'Rename this display' : 'Agents send pages to a display by its name'}
           onClick={() => {
             setName(display.named ? display.name : '')
             setEditing(true)
           }}
         >
-          {display.named ? display.name : 'Name this screen'}
+          {display.named ? display.name : 'Name this display'}
         </button>
       )}
       {/* Offered whenever notifications are off here and the person has not said no: also after the backend had to drop a subscription that stopped working */}
@@ -1267,6 +1255,9 @@ function Reminders({ display }: { display: DisplayView }) {
     </div>
   )
 }
+
+/** The owner's pages and the views beside them: a page an agent brings up for something the person started and stayed on Pages for does not take them away from any of these. */
+const BESIDE_PAGES = ['/', '/pages', '/machines', '/displays', '/settings']
 
 /** A page's id from the address bar, or nothing if it is not one. */
 function safeDecode(part: string | undefined): string | undefined {

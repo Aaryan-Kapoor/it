@@ -11,7 +11,7 @@ import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked,
 import { copy, Mark } from './brand'
 import { type Call, CallCard, SeenCall } from './call'
 import { OthersNeed } from './calls'
-import { FIND_KEY } from './frame'
+import { FIND_KEY } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { ageSaid, api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
 import { Bell, say } from './notifications'

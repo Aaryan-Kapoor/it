@@ -1,9 +1,12 @@
 // The owner's grid of pages in a stand-in browser with a stand-in backend. What it must get right:
-// one card for every workspace and every page that is no workspace's face, each state drawn one
-// way; the filters and their dots; the order, its menu, and that no card moves because an agent
-// finished; the search and "Make it"; the keys; pinning; a card's menu, with renaming, archiving
-// and deleting; the archived pages and bringing one back; and the pill that starts an agent, with
-// the new card coming up first.
+// one card for every workspace and every page that is no workspace's face, each with what every
+// page's card has (its picture or coloured stand-in, "live", the count of what waits for its agent,
+// the line of who made it, where and when, and the tray with the button that opens it on a screen
+// that cannot hover) and each state drawn one way; the filters by agent app and by state; the order,
+// with the pinned first, and that no card moves because an agent finished; the search, what it says
+// where nothing is found, and "Make it"; the keys; a card's menu, with renaming, archiving and
+// deleting; the archived pages and bringing one back; and the pill that starts an agent, with the
+// new card coming up first after the pinned.
 import { TAKES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { act, createElement } from 'react'
@@ -40,7 +43,9 @@ vi.mock('./lib', async (original) => ({
 vi.mock('./session', () => ({ useSession: () => ({ service: undefined }) }))
 vi.mock('./mount', () => ({ Mount: () => null }))
 // The picture on a card has tests of its own: here it only says which page it is of
-vi.mock('./preview', () => ({ Preview: ({ artifactId }: { artifactId: string }) => createElement('span', { 'data-picture': artifactId }) }))
+vi.mock('./preview', () => ({
+  Preview: ({ artifactId, cover }: { artifactId: string; cover: unknown }) => createElement('span', { 'data-picture': artifactId }, cover as never),
+}))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const facts = {
@@ -172,11 +177,18 @@ async function draw() {
     root.render(createElement('div', null, createElement(PagesGrid, { pages: data['artifacts:list'] as never, query, onQuery }), createElement(Toasts))),
   )
 }
-const cards = () => [...host.querySelectorAll<HTMLElement>('.gr-card')]
-const names = () => cards().map((c) => c.querySelector('.gr-name')?.textContent)
-const card = (title: string) => cards().find((c) => c.querySelector('.gr-name')?.textContent === title) as HTMLElement
-const item = (title: string) => card(title).closest('.gr-item') as HTMLElement
-const filter = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.gr-filter')].find((b) => b.textContent === name) as HTMLButtonElement
+/** Each card's picture, which is its link and where the keys go. */
+const cards = () => [...host.querySelectorAll<HTMLElement>('.page-card .card-preview')]
+const titleOf = (c: Element) => c.closest('.page-card')?.querySelector('.card-title')
+const names = () => cards().map((c) => titleOf(c)?.textContent)
+const card = (title: string) => cards().find((c) => titleOf(c)?.textContent === title) as HTMLElement
+const item = (title: string) => card(title).closest('.page-card') as HTMLElement
+const filter = (name: string) =>
+  [...host.querySelectorAll<HTMLButtonElement>('.grid-toolbar .grid-chip')].find((b) => b.textContent === name) as HTMLButtonElement
+const chips = () => [...host.querySelectorAll<HTMLButtonElement>('.grid-toolbar .grid-chip')].map((b) => b.textContent)
+const sub = (title: string) => item(title).querySelector('.card-sub')!.textContent
+const action = (title: string, name: string) => item(title).querySelector<HTMLButtonElement>(`.card-action[aria-label="${name}"]`) as HTMLButtonElement
+const more = (title: string) => item(title).querySelector('.card-more') as HTMLButtonElement
 const menu = () => document.querySelector('.menu-pop') as HTMLElement | null
 const rows = () => [...(menu()?.querySelectorAll('button') ?? [])].map((b) => b.textContent)
 const row = (label: string) => [...(menu()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === label) as HTMLButtonElement
@@ -233,13 +245,13 @@ afterEach(() => {
 })
 
 describe('the cards', () => {
-  test('every workspace and every page that is no workspace’s face is one card, which opens it', async () => {
+  test('every workspace and every page that is no workspace’s face is one card, which opens it, the pinned first', async () => {
     await draw()
     expect(names()).toEqual([
+      'This morning’s brief',
       'Pull request 557',
       'Test run time',
       'Release notes for version 50',
-      'This morning’s brief',
       'Outage note to customers',
       'Three days in Lisbon',
     ])
@@ -248,54 +260,92 @@ describe('the cards', () => {
     expect(card('Outage note to customers').querySelector('[data-picture]')!.getAttribute('data-picture')).toBe('id-outage')
     expect(card('Pull request 557').getAttribute('href')).toBe(`/w/${PR.key}`)
     expect(card('Outage note to customers').getAttribute('href')).toBe('/p/outage')
+    // The picture is the stop for the keys, and the name under it opens the same and is no second stop
+    expect(titleOf(card('Outage note to customers'))!.getAttribute('tabindex')).toBe('-1')
     await click(card('Pull request 557'))
     await click(card('Outage note to customers'))
-    expect(went).toEqual([`/w/${PR.key}`, '/p/outage'])
+    await click(titleOf(card('Three days in Lisbon'))!)
+    expect(went).toEqual([`/w/${PR.key}`, '/p/outage', `/w/${LISBON.key}`])
   })
 
-  test('under a card are its name and one line: the machine, T3 where it runs as a thread, its age with no “ago”, a pin, and the other screen it is for', async () => {
+  test('under a card are its name, with a pin before a pinned one’s, and one line: the agent app, the machine and how long ago, and the other display it is for', async () => {
     await draw()
-    const who = (title: string) => card(title).querySelector('.gr-who-t')!.textContent
-    expect(who('Outage note to customers')).toBe('laptop · 14 min')
-    expect(who('Three days in Lisbon')).toBe('laptop · 50 min')
-    // A card at work says now, whenever it last changed
-    expect(who('Release notes for version 50')).toBe('studio · T3 · now')
-    expect(card('This morning’s brief').querySelector('.gr-pinned')!.getAttribute('aria-label')).toBe('Pinned')
-    expect(card('Outage note to customers').querySelector('.gr-pinned')).toBeNull()
-    expect(card('Release notes for version 50').querySelector('.gr-screen')!.textContent).toBe('TV')
-    expect(card('Pull request 557').querySelector('.gr-screen')).toBeNull()
+    expect(sub('Outage note to customers')).toBe('Codex · laptop · 14 min ago')
+    expect(sub('Three days in Lisbon')).toBe('Claude Code · laptop · 50 min ago')
+    // A workspace says how it runs, as in a thread of T3 Code
+    expect(sub('Release notes for version 50')).toBe('Claude Code in T3 Code · studio · 2 min agoTV')
+    expect(item('Release notes for version 50').querySelector('.card-screen')!.textContent).toBe('TV')
+    expect(item('Pull request 557').querySelector('.card-screen')).toBeNull()
+    const pin = item('This morning’s brief').querySelector('.card-title > .card-pin')
+    expect(pin!.getAttribute('aria-label')).toBe('Pinned')
+    expect(item('This morning’s brief').querySelector('.card-title')!.firstElementChild).toBe(pin)
+    expect(item('Outage note to customers').querySelector('.card-pin')).toBeNull()
   })
 
-  test('a card that needs the person has an amber edge and the call’s own sentence, and no other mark', async () => {
+  test('a card that changed in the last minute is marked live, and one whose page holds clicks its agent has not taken shows how many', async () => {
+    data['artifacts:list'] = [
+      ...PAGES,
+      page('fresh', 'Where sign-ups fall away', { updatedAt: NOW - 20_000 }),
+      page('ship', 'Ship version 50?', { pending: 2 }),
+      page('many', 'Plenty waiting', { pending: 12 }),
+    ]
+    await draw()
+    expect(item('Where sign-ups fall away').querySelector('.card-live')!.textContent).toBe('live')
+    expect(item('Outage note to customers').querySelector('.card-live')).toBeNull()
+    expect(sub('Where sign-ups fall away')).toBe('Codex · laptop · just now')
+    const badge = item('Ship version 50?').querySelector('.card-badge') as HTMLElement
+    expect([badge.textContent, badge.getAttribute('title')]).toEqual(['2 waiting', 'Waiting for your agent'])
+    expect(item('Plenty waiting').querySelector('.card-badge')!.textContent).toBe('9+ waiting')
+    expect(item('Outage note to customers').querySelector('.card-badge')).toBeNull()
+    // A workspace's card counts what waits on its page
+    data['artifacts:list'] = PAGES.map((p) => (p.slug === 'pr' ? { ...p, pending: 1 } : p))
+    await draw()
+    expect(item('Pull request 557').querySelector('.card-badge')!.textContent).toBe('1 waiting')
+  })
+
+  test('a page with nothing to show yet has the coloured stand-in, with its agent app’s name, and keeps its hue on every drawing', async () => {
+    data['artifacts:list'] = [...PAGES, page('draft', 'A draft', { version: null })]
+    await draw()
+    const stand = item('A draft').querySelector('.card-fallback') as HTMLElement
+    expect(stand.querySelector('.card-fallback-kind')!.textContent).toBe('Codex')
+    const hue = stand.style.getPropertyValue('--seed-h')
+    expect(Number(hue)).toBeGreaterThanOrEqual(0)
+    await draw()
+    expect((item('A draft').querySelector('.card-fallback') as HTMLElement).style.getPropertyValue('--seed-h')).toBe(hue)
+  })
+
+  test('a card that needs the person has an amber edge and the call’s own sentence, and the tray every card has', async () => {
     await draw()
     expect(item('Pull request 557').dataset.state).toBe('needs')
-    expect(card('Pull request 557').querySelector('.gr-chip')!.textContent).toBe(CALL.sentence)
-    expect(card('Pull request 557').querySelector('.gr-mark')).toBeNull()
-    expect(host.querySelectorAll('.gr-item[data-state="needs"]')).toHaveLength(1)
+    expect(card('Pull request 557').querySelector('.card-state')!.textContent).toBe(CALL.sentence)
+    expect(card('Pull request 557').querySelector('.card-state[data-mark]')).toBeNull()
+    expect(host.querySelectorAll('.page-card[data-state="needs"]')).toHaveLength(1)
+    expect([...item('Pull request 557').querySelectorAll('.card-action')].map((b) => b.getAttribute('aria-label'))).toEqual(['Copy link', 'Pin', 'Archive'])
+    expect(more('Pull request 557').getAttribute('aria-label')).toBe('Actions for Pull request 557')
+    // Its picture's name says it to whoever cannot see the edge
+    expect(card('Pull request 557').getAttribute('aria-label')).toBe(`Pull request 557, Needs you, ${CALL.sentence}`)
   })
 
   test('a card at work says what its agent is doing on its picture, and before it has a page shows the agent’s words under a Working mark', async () => {
     await draw()
     expect(item('Test run time').dataset.state).toBe('working')
-    expect(card('Test run time').querySelector('.gr-chip')!.textContent).toBe('finding what got slower on Tuesday')
-    expect(card('Test run time').querySelector('.gr-mark')).toBeNull()
+    expect(card('Test run time').querySelector('.card-state')!.textContent).toBe('finding what got slower on Tuesday')
     const notes = card('Release notes for version 50')
-    expect(notes.querySelector('.gr-mark')!.textContent).toBe('Working')
-    expect(notes.querySelector('.gr-chip')).toBeNull()
-    expect([...notes.querySelectorAll('.gr-words > span')].map((s) => s.textContent)).toEqual([
+    expect(notes.querySelector('.card-state[data-mark="Working"]')!.textContent).toBe('Working')
+    expect([...notes.querySelectorAll('.card-words > span')].map((s) => s.textContent)).toEqual([
       'Reading the 38 changes since version 49.',
       'Writing “What is new”',
     ])
     // The caret is after the words of an agent that is at work
-    expect(notes.querySelector('.gr-words')!.hasAttribute('data-live')).toBe(true)
+    expect(notes.querySelector('.card-words')!.hasAttribute('data-live')).toBe(true)
   })
 
   test('a white dot is before the name of a card something came of since it was last opened here, and opening it takes the dot away', async () => {
     await draw()
     const dotted = () =>
       cards()
-        .filter((c) => c.querySelector('.gr-unseen'))
-        .map((c) => c.querySelector('.gr-name')!.textContent)
+        .filter((c) => titleOf(c)?.querySelector('.card-unseen'))
+        .map((c) => titleOf(c)!.textContent)
     // The two pages changed within the two hours this browser has kept, and nobody opened them; the cards with a chip have no dot
     expect(dotted()).toEqual(['This morning’s brief', 'Outage note to customers'])
     const { noteSeen, pageCard } = await import('./grid-data')
@@ -307,96 +357,195 @@ describe('the cards', () => {
   })
 })
 
-describe('the filters', () => {
-  test('each shows the cards in its state, and All shows every card', async () => {
+describe('a card’s tray', () => {
+  test('on a desk, every action is one press away on the card, and the button that opens them is named for its page and says whether they are open', async () => {
     await draw()
-    expect([...host.querySelectorAll('.gr-filter')].map((b) => b.textContent)).toEqual(['All', 'Working', 'Needs you', 'Finished', 'Pinned'])
+    expect([...item('Outage note to customers').querySelectorAll('.card-action')].map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Copy link',
+      'Pin',
+      'Delete',
+    ])
+    expect(action('Outage note to customers', 'Pin').getAttribute('title')).toBe('Pin to the front')
+    expect(action('This morning’s brief', 'Unpin').getAttribute('aria-pressed')).toBe('true')
+    const button = more('Outage note to customers')
+    expect([button.getAttribute('aria-label'), button.getAttribute('aria-expanded'), button.getAttribute('aria-controls')]).toEqual([
+      'Actions for Outage note to customers',
+      'false',
+      item('Outage note to customers').querySelector('.card-actions')!.id,
+    ])
+  })
+
+  test('the button opens its card’s tray and closes it again, and opening another card’s closes the first', async () => {
+    await draw()
+    const open = (title: string) => item(title).classList.contains('is-menu-open')
+    await click(more('Outage note to customers'))
+    expect([open('Outage note to customers'), more('Outage note to customers').getAttribute('aria-expanded')]).toEqual([true, 'true'])
+    await click(more('Three days in Lisbon'))
+    expect([open('Outage note to customers'), open('Three days in Lisbon')]).toEqual([false, true])
+    await click(more('Three days in Lisbon'))
+    expect(open('Three days in Lisbon')).toBe(false)
+  })
+
+  test('opened from the keyboard it takes the focus to the first action, and Escape closes it and gives the focus back', async () => {
+    await draw()
+    const button = more('Outage note to customers')
+    await act(async () => {
+      button.focus()
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }))
+      await new Promise((r) => requestAnimationFrame(r))
+    })
+    expect(document.activeElement).toBe(action('Outage note to customers', 'Copy link'))
+    await key(document.activeElement!, 'Escape')
+    expect(item('Outage note to customers').classList.contains('is-menu-open')).toBe(false)
+    expect(document.activeElement).toBe(button)
+  })
+
+  test('pins and unpins a page and a workspace, each as the backend takes it, and opens nothing', async () => {
+    await draw()
+    await click(action('Outage note to customers', 'Pin'))
+    await click(action('This morning’s brief', 'Unpin'))
+    await click(action('Three days in Lisbon', 'Pin'))
+    expect(calls('artifacts:organize')).toEqual([
+      { artifactId: 'id-outage', pinned: true },
+      { artifactId: 'id-brief', pinned: false },
+    ])
+    expect(calls('workspaces:pin')).toEqual([{ key: LISBON.key }])
+    expect(went).toEqual([])
+  })
+
+  test('a pinned card goes to the front at once, whatever the grid held', async () => {
+    await draw()
+    data['artifacts:list'] = PAGES.map((p) => (p.slug === 'outage' ? { ...p, pinned: true } : p))
+    await draw()
+    // Among the pinned, the chosen order: the newer first
+    expect(names().slice(0, 2)).toEqual(['Outage note to customers', 'This morning’s brief'])
+  })
+
+  test('copies a card’s link, which for a workspace is the workspace’s own', async () => {
+    const copied: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t: string) => void copied.push(t) } })
+    await draw()
+    await click(action('Outage note to customers', 'Copy link'))
+    await click(action('Three days in Lisbon', 'Copy link'))
+    await act(async () => new Promise((r) => setTimeout(r, 10)))
+    expect(copied).toEqual([`${location.origin}/p/outage`, `${location.origin}/w/${LISBON.key}`])
+    expect(toasts()).toContain('Link copied')
+  })
+
+  test('deletes a page only once the person has said yes, and archives a workspace, with Undo', async () => {
+    await draw()
+    const asks: string[] = []
+    vi.stubGlobal('confirm', (words: string) => {
+      asks.push(words)
+      return asks.length > 1
+    })
+    await click(action('Outage note to customers', 'Delete'))
+    expect(calls('artifacts:remove')).toEqual([])
+    await click(action('Outage note to customers', 'Delete'))
+    expect(asks).toEqual(['Delete “Outage note to customers”? It will leave every display.', 'Delete “Outage note to customers”? It will leave every display.'])
+    expect(calls('artifacts:remove')).toEqual([{ artifactId: 'id-outage' }])
+    vi.unstubAllGlobals()
+    await click(action('Three days in Lisbon', 'Archive'))
+    expect(calls('workspaces:archive')).toEqual([{ key: LISBON.key }])
+    expect(toasts()).toContain('Archived “Three days in Lisbon”.Undo')
+  })
+})
+
+describe('the filters', () => {
+  test('by agent app, where more than one app made the cards, and by state, each showing its cards, and All every card', async () => {
+    await draw()
+    expect(chips()).toEqual(['All', 'Claude Code', 'Codex', 'Working', 'Needs you', 'Finished', 'Pinned'])
     expect(filter('All').getAttribute('aria-pressed')).toBe('true')
-    await click(filter('Working'))
-    expect(names()).toEqual(['Test run time', 'Release notes for version 50'])
-    await click(filter('Needs you'))
-    expect(names()).toEqual(['Pull request 557'])
+    await click(filter('Codex'))
+    expect(names()).toEqual(['This morning’s brief', 'Outage note to customers'])
+    expect(filter('All').getAttribute('aria-pressed')).toBe('false')
+    // The two are taken together
     await click(filter('Finished'))
     expect(names()).toEqual(['This morning’s brief', 'Outage note to customers'])
     await click(filter('Pinned'))
     expect(names()).toEqual(['This morning’s brief'])
-    expect(filter('Pinned').getAttribute('aria-pressed')).toBe('true')
     await click(filter('All'))
     expect(names()).toHaveLength(6)
+    await click(filter('Working'))
+    expect(names()).toEqual(['Test run time', 'Release notes for version 50'])
+    await click(filter('Needs you'))
+    expect(names()).toEqual(['Pull request 557'])
+    // Pressed again, a state lets go
+    await click(filter('Needs you'))
+    expect(names()).toHaveLength(6)
+    expect(filter('All').getAttribute('aria-pressed')).toBe('true')
   })
 
-  test('the three that say a state carry a dot, lit while something is in them and dim while nothing is, and no count', async () => {
+  test('with one agent app there is no filter by app, and the states are still there', async () => {
+    data['artifacts:list'] = PAGES.map((p) => ({ ...p, agent: 'claude-code', session: { harness: 'claude-code', id: `s-${p.slug}` } }))
     await draw()
-    const dot = (name: string) => filter(name).querySelector('.gr-dot')
+    expect(chips()).toEqual(['All', 'Working', 'Needs you', 'Finished', 'Pinned'])
+  })
+
+  test('the three that say a state carry a dot, lit while something is in them and dim while nothing is, and a filter with nothing in it says so', async () => {
+    await draw()
+    const dot = (name: string) => filter(name).querySelector('.grid-dot')
     expect([dot('All'), dot('Pinned')]).toEqual([null, null])
     expect(['Working', 'Needs you', 'Finished'].map((n) => dot(n)!.hasAttribute('data-lit'))).toEqual([true, true, true])
     // Nothing needs the person any more: the dot stays where it is, dim, and the row is as it was
     data['workspaces:list'] = [LISBON, NOTES, { ...PR, call: null }, RUNS]
     await draw()
     expect(['Working', 'Needs you', 'Finished'].map((n) => dot(n)!.hasAttribute('data-lit'))).toEqual([true, false, true])
-    expect([...host.querySelectorAll('.gr-filter')].map((b) => b.textContent)).toEqual(['All', 'Working', 'Needs you', 'Finished', 'Pinned'])
-    // A filter with nothing in it says so in one line
     await click(filter('Needs you'))
-    expect(host.querySelector('.gr-none')!.textContent).toBe('Nothing here.')
+    expect(host.querySelector('.grid-empty-line')!.textContent).toBe('Nothing in this filter')
   })
 })
 
 describe('the order', () => {
-  test('its menu offers Newest, Oldest and By name, with the chosen one checked, and the choice is kept in this browser', async () => {
+  const sort = () => host.querySelector('select.grid-sort') as HTMLSelectElement
+  const choose = (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sort(), value)
+      sort().dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+  test('offers Newest, Oldest, A–Z and Z–A, opens on Newest every time, and the pinned lead in each, then what needs the person and what is at work', async () => {
     await draw()
-    const order = host.querySelector('.gr-order') as HTMLButtonElement
-    expect(order.textContent).toBe('Newest')
-    await click(order)
-    expect(rows()).toEqual(['Newest', 'Oldest', 'By name'])
-    expect([...menu()!.querySelectorAll('button')].map((b) => b.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false'])
-    expect(order.getAttribute('aria-expanded')).toBe('true')
-    await click(row('By name'))
-    expect(menu()).toBeNull()
-    expect(order.textContent).toBe('By name')
-    // What needs the person and what is at work still lead, each group by name
+    expect([...sort().options].map((o) => o.textContent)).toEqual(['Newest', 'Oldest', 'A–Z', 'Z–A'])
+    expect([sort().value, sort().getAttribute('aria-label')]).toEqual(['newest', 'Sort pages'])
+    await choose('az')
     expect(names()).toEqual([
+      'This morning’s brief',
       'Pull request 557',
       'Release notes for version 50',
       'Test run time',
-      'This morning’s brief',
       'Outage note to customers',
       'Three days in Lisbon',
     ])
-    expect(localStorage.getItem('it.grid.sort')).toBe('name')
+    await choose('za')
+    expect(names()).toEqual([
+      'This morning’s brief',
+      'Pull request 557',
+      'Test run time',
+      'Release notes for version 50',
+      'Three days in Lisbon',
+      'Outage note to customers',
+    ])
+    await choose('oldest')
+    expect(names().at(-1)).toBe('Outage note to customers')
     act(() => root.unmount())
     host.remove()
     await draw()
-    expect((host.querySelector('.gr-order') as HTMLElement).textContent).toBe('By name')
+    expect(sort().value).toBe('newest')
   })
 
-  test('the arrows move in the menu, and Escape closes it and gives the keys back to its button', async () => {
-    await draw()
-    const order = host.querySelector('.gr-order') as HTMLButtonElement
-    await click(order)
-    expect(document.activeElement?.textContent).toBe('Newest')
-    await key(document.activeElement!, 'ArrowDown')
-    expect(document.activeElement?.textContent).toBe('Oldest')
-    await key(document.activeElement!, 'ArrowUp')
-    await key(document.activeElement!, 'ArrowUp')
-    expect(document.activeElement?.textContent).toBe('By name')
-    await key(document.activeElement!, 'Escape')
-    expect(menu()).toBeNull()
-    expect(document.activeElement).toBe(order)
-    expect(order.textContent).toBe('Newest')
-  })
-
-  test('no card moves because an agent finished, a new card goes first, and the grid is put in order again for another filter', async () => {
+  test('no card moves because an agent finished, a new card goes first after the pinned, and the grid is put in order again for another filter', async () => {
     await draw()
     const before = names()
     // The call is answered and both agents finish
     data['workspaces:list'] = [LISBON, { ...NOTES, facts, updatedAt: NOW }, { ...PR, call: null }, { ...RUNS, facts }]
     await draw()
     expect(names()).toEqual(before)
-    expect(host.querySelectorAll('.gr-item[data-state="needs"], .gr-item[data-state="working"]')).toHaveLength(0)
-    // A page that was not there goes first, and every other card keeps its place
+    expect(host.querySelectorAll('.page-card[data-state="needs"], .page-card[data-state="working"]')).toHaveLength(0)
+    // A page that was not there goes first after the pinned, and every other card keeps its place
     data['artifacts:list'] = [...PAGES, page('new', 'A chessboard', { updatedAt: NOW })]
     await draw()
-    expect(names()).toEqual(['A chessboard', ...before])
+    expect(names()).toEqual([before[0], 'A chessboard', ...before.slice(1)])
     // Drawn for another filter and back, the grid is in order as things stand now: the pinned first, then the newest
     await click(filter('Pinned'))
     await click(filter('All'))
@@ -411,47 +560,56 @@ describe('the order', () => {
     ])
   })
 
-  test('with Working and Needs you first switched off in this browser, every card is in the chosen order alone', async () => {
+  test('with Working and Needs you first switched off in this browser, the pinned lead and every other card is in the chosen order alone', async () => {
     localStorage.setItem('it.grid.liveFirst', 'off')
     await draw()
     expect(names()).toEqual([
+      'This morning’s brief',
       'Test run time',
       'Release notes for version 50',
       'Pull request 557',
       'Outage note to customers',
-      'This morning’s brief',
       'Three days in Lisbon',
     ])
   })
 })
 
 describe('the search', () => {
-  test('narrows the grid to the cards it finds, as it is typed', async () => {
+  test('narrows the grid to the cards it finds, as it is typed, by a name, an id, an agent app or a machine', async () => {
     query = 'lisbon'
     await draw()
     expect(names()).toEqual(['Three days in Lisbon'])
     query = 'studio'
     await draw()
     expect(names()).toEqual(['Pull request 557', 'Test run time', 'Release notes for version 50'])
+    query = 'outage'
+    await draw()
+    expect(names()).toEqual(['Outage note to customers'])
+    query = 'wruns'
+    await draw()
+    expect(names()).toEqual(['Test run time'])
   })
 
-  test('where nothing is found it says so in one line, and Make it opens the composer with the words, added to any draft', async () => {
+  test('where nothing is found it says so, with Clear search, and Make it opens the composer with the words, added to any draft', async () => {
     query = 'a chessboard'
     await draw()
     expect(cards()).toHaveLength(0)
-    expect(host.querySelector('.gr-none span')!.textContent).toBe('Nothing is called “a chessboard”.')
-    const make = host.querySelector('.gr-make') as HTMLButtonElement
-    expect(make.textContent).toBe('Make it')
-    await click(make)
-    // The search is emptied, the composer is open with the words, and nothing was started
+    expect(host.querySelector('.grid-empty-line')!.textContent).toBe('No pages match “a chessboard”')
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('.grid-empty button')]
+    expect(buttons.map((b) => b.textContent)).toEqual(['Clear search', 'Make it'])
+    await click(buttons[0]!)
     expect(queries).toEqual([''])
+    expect(box()).toBeNull()
+    await click(buttons[1]!)
+    // The search is emptied, the composer is open with the words, and nothing was started
+    expect(queries).toEqual(['', ''])
     expect(box()!.value).toBe('a chessboard')
     expect(calls('workspaces:start')).toEqual([])
     // Words that were already there are kept, and the new ones follow them
     await key(box()!, 'Escape')
     query = 'with a clock'
     await draw()
-    await click(host.querySelector('.gr-make') as HTMLButtonElement)
+    await click([...host.querySelectorAll<HTMLButtonElement>('.grid-empty button')].find((b) => b.textContent === 'Make it')!)
     expect(box()!.value).toBe('a chessboard\nwith a clock')
   })
 })
@@ -503,7 +661,7 @@ describe('the keys', () => {
     expect(box()!.value).toBe('m')
     expect(slash.defaultPrevented).toBe(true)
     await key(box()!, 'Escape')
-    // Not with a modifier held, which is the browser's or the search's
+    // Not with a modifier held, which is the browser's or the finder's
     cards()[0]!.focus()
     await key(cards()[0]!, 'r', { ctrlKey: true })
     await key(cards()[0]!, 'k', { metaKey: true })
@@ -533,7 +691,7 @@ describe('the keys', () => {
     expect(document.activeElement).toBe(card('Three days in Lisbon'))
   })
 
-  test('back from an opened page by the search’s keys, the keys stay in the search', async () => {
+  test('back from an opened page with the keys in a field, they stay there', async () => {
     const { noteOpen } = await import('./grid')
     const search = document.body.appendChild(document.createElement('input'))
     try {
@@ -547,52 +705,33 @@ describe('the keys', () => {
   })
 })
 
-describe('pinning', () => {
-  test('the pin over a card’s picture pins a page and a workspace, each as the backend takes it, and unpins one that is pinned', async () => {
-    await draw()
-    const pin = (title: string) => item(title).querySelector('.gr-pin') as HTMLButtonElement
-    expect([pin('Outage note to customers').getAttribute('aria-label'), pin('Outage note to customers').getAttribute('aria-pressed')]).toEqual(['Pin', 'false'])
-    expect([pin('This morning’s brief').getAttribute('aria-label'), pin('This morning’s brief').getAttribute('aria-pressed')]).toEqual(['Unpin', 'true'])
-    await click(pin('Outage note to customers'))
-    await click(pin('This morning’s brief'))
-    await click(pin('Three days in Lisbon'))
-    expect(calls('artifacts:organize')).toEqual([
-      { artifactId: 'id-outage', pinned: true },
-      { artifactId: 'id-brief', pinned: false },
-    ])
-    expect(calls('workspaces:pin')).toEqual([{ key: LISBON.key }])
-    // Pinning opens nothing
-    expect(went).toEqual([])
-  })
-})
-
 describe('a card’s menu', () => {
   const ask = (el: Element) =>
     act(async () => {
       el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 300 }))
     })
 
-  test('for a workspace it renames, pins and archives, and archiving can be undone for a moment', async () => {
+  test('for a workspace it renames, copies the link, pins and archives, and archiving can be undone for a moment', async () => {
     await draw()
     await ask(card('Three days in Lisbon'))
-    expect(rows()).toEqual(['Rename', 'Pin', 'Archive'])
+    expect(rows()).toEqual(['Rename', 'Copy link', 'Pin', 'Archive'])
     await click(row('Rename'))
     // The field keeps the keys: the menu that closed does not take them back to the card
     await act(async () => {
       await new Promise((r) => requestAnimationFrame(r))
       await new Promise((r) => requestAnimationFrame(r))
     })
-    const input = host.querySelector('.gr-rename') as HTMLInputElement
+    const input = host.querySelector('input.card-title') as HTMLInputElement
     expect(document.activeElement).toBe(input)
     expect(input.value).toBe('Three days in Lisbon')
     await typeIn(input, 'Lisbon, in May')
     await key(input, 'Enter')
     expect(calls('workspaces:rename')).toEqual([{ key: LISBON.key, title: 'Lisbon, in May' }])
-    expect(host.querySelector('.gr-rename')).toBeNull()
+    expect(host.querySelector('input.card-title')).toBeNull()
     await ask(cards().at(-1)!)
     await click(row('Archive'))
     expect(calls('workspaces:archive')).toEqual([{ key: LISBON.key }])
-    expect(toasts()).toEqual(['Archived “Three days in Lisbon”.Undo'])
+    expect(toasts().at(-1)).toBe('Archived “Three days in Lisbon”.Undo')
     await click(host.querySelector('.toast button') as HTMLButtonElement)
     expect(calls('workspaces:unarchive')).toEqual([{ key: LISBON.key }])
   })
@@ -601,7 +740,7 @@ describe('a card’s menu', () => {
     await draw()
     await ask(card('Three days in Lisbon'))
     await click(row('Rename'))
-    const input = host.querySelector('.gr-rename') as HTMLInputElement
+    const input = host.querySelector('input.card-title') as HTMLInputElement
     await typeIn(input, 'Something else')
     await key(input, 'Escape')
     expect(calls('workspaces:rename')).toEqual([])
@@ -622,7 +761,7 @@ describe('a card’s menu', () => {
     expect(calls('artifacts:remove')).toEqual([])
     await ask(card('Outage note to customers'))
     await click(row('Delete'))
-    expect(asks).toEqual(['Delete “Outage note to customers”? It will leave every screen.', 'Delete “Outage note to customers”? It will leave every screen.'])
+    expect(asks).toEqual(['Delete “Outage note to customers”? It will leave every display.', 'Delete “Outage note to customers”? It will leave every display.'])
     expect(calls('artifacts:remove')).toEqual([{ artifactId: 'id-outage' }])
     vi.unstubAllGlobals()
     // Once the keys are back on the card the first menu was closed over
@@ -644,19 +783,19 @@ describe('a card’s menu', () => {
 describe('the archived pages', () => {
   test('are led to from the grid’s foot once there are any, shown as cards, and each can be brought back', async () => {
     await draw()
-    expect(host.querySelector('.gr-archived')).toBeNull()
+    expect(host.querySelector('.grid-archived')).toBeNull()
     const OLD = ws('woldaaaaaaaaaaaaaaaa', 'A scoreboard for the quiz', { archivedAt: NOW - 3 * 24 * 60 * MIN })
     data['workspaces:archived'] = { count: 1, workspaces: [OLD], next: null }
     await draw()
-    const archived = host.querySelector('.gr-archived') as HTMLButtonElement
+    const archived = host.querySelector('.grid-archived') as HTMLButtonElement
     expect(archived.textContent).toBe('Archived')
     await click(archived)
     expect(names()).toEqual(['A scoreboard for the quiz'])
-    expect(card('A scoreboard for the quiz').querySelector('.gr-who-t')!.textContent).toBe('studio · 3 days')
-    expect(host.querySelector('.gr-filter[aria-pressed="true"]')).toBeNull()
-    await click(item('A scoreboard for the quiz').querySelector('.gr-back') as HTMLButtonElement)
+    expect(sub('A scoreboard for the quiz')).toBe('Claude Code · studio · 3 d ago')
+    expect(item('A scoreboard for the quiz').querySelector('.card-actions')).toBeNull()
+    await click(item('A scoreboard for the quiz').querySelector('.card-back') as HTMLButtonElement)
     expect(calls('workspaces:unarchive')).toEqual([{ key: OLD.key }])
-    // A filter leads back to the grid
+    // All leads back to the grid
     await click(filter('All'))
     expect(names()).toHaveLength(6)
   })
@@ -667,15 +806,15 @@ describe('the archived pages', () => {
     data['artifacts:list'] = []
     data['workspaces:archived'] = { count: 1, workspaces: [OLD], next: null }
     await draw()
-    expect(host.querySelector('.gr-head')).toBeNull()
-    const archived = host.querySelector('.gr-archived') as HTMLButtonElement
+    expect(host.querySelector('.grid-toolbar')).toBeNull()
+    const archived = host.querySelector('.grid-archived') as HTMLButtonElement
     expect(archived.textContent).toBe('Archived')
     await click(archived)
     expect(names()).toEqual(['A scoreboard for the quiz'])
     // And back, to what someone with no pages is shown, with the way to them still there
-    await click(host.querySelector('.gr-archived') as HTMLButtonElement)
+    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
     expect(cards()).toHaveLength(0)
-    expect(host.querySelector('.gr-archived')).not.toBeNull()
+    expect(host.querySelector('.grid-archived')).not.toBeNull()
   })
 })
 
@@ -693,23 +832,24 @@ describe('what starts an agent', () => {
     await act(async () => new Promise((r) => setTimeout(r, 20)))
   }
 
-  test('is the pill, which floats over the grid’s foot, and the grid has nothing else under it', async () => {
+  test('is the pill, which floats over the grid’s foot, outside the grid', async () => {
     await draw()
-    const view = host.querySelector('.gr-view') as HTMLElement
-    expect([...view.children].map((c) => c.className)).toEqual(['gr-scroll', 'pl-dock'])
-    expect(view.querySelector('.pl')!.textContent).toBe('Make something new')
+    const dock = host.querySelector('.pl-dock') as HTMLElement
+    expect(dock.closest('main')).toBeNull()
+    expect(dock.previousElementSibling?.matches('main.grid-view')).toBe(true)
+    expect(dock.querySelector('.pl')!.textContent).toBe('Make something new')
   })
 
   test('with no pages and no workspaces there are no filters, and the pill is still there', async () => {
     data['workspaces:list'] = []
     data['artifacts:list'] = []
     await draw()
-    expect(host.querySelector('.gr-head')).toBeNull()
+    expect(host.querySelector('.grid-toolbar')).toBeNull()
     expect(cards()).toHaveLength(0)
     expect(host.querySelector('.pl')).not.toBeNull()
   })
 
-  test('after a start the person stays on Pages, and the new card comes up first with the keys on it, and no other card moves', async () => {
+  test('after a start the person stays on Pages, and the new card comes up first after the pinned with the keys on it, and no other card moves', async () => {
     await draw()
     const before = names()
     await send('A scoreboard for Friday')
@@ -719,7 +859,7 @@ describe('what starts an agent', () => {
     // The backend lists it a moment later
     data['workspaces:list'] = [NEW, LISBON, NOTES, PR, RUNS]
     await draw()
-    expect(names()).toEqual(['A scoreboard for Friday', ...before])
+    expect(names()).toEqual([before[0], 'A scoreboard for Friday', ...before.slice(1)])
     expect(document.activeElement).toBe(card('A scoreboard for Friday'))
   })
 
@@ -732,10 +872,10 @@ describe('what starts an agent', () => {
     query = ''
     await draw()
     expect(filter('All').getAttribute('aria-pressed')).toBe('true')
-    // The backend lists it a moment later, and it goes first among everything
+    // The backend lists it a moment later, and it goes first among everything but the pinned
     data['workspaces:list'] = [NEW, LISBON, NOTES, PR, RUNS]
     await draw()
-    expect(names()[0]).toBe('A scoreboard for Friday')
+    expect(names().slice(0, 2)).toEqual(['This morning’s brief', 'A scoreboard for Friday'])
     expect(document.activeElement).toBe(card('A scoreboard for Friday'))
   })
 

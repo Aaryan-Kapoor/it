@@ -1,15 +1,28 @@
-// The owner's front screen: the grid of their pages. A workspace is a card like any page: its
-// picture is the page its conversation opened last, or, before it has one, its agent's own latest
-// words. A card says in one chip that its agent is at work or needs the person, in the agent's own
-// sentence, and with a white dot before its name that something came of it since it was last
-// opened. Over the grid are the filters and the order. The order is fixed when the grid is drawn
-// for a filter, a search or an order, so that no card moves because an agent finished, and a new
-// card goes first. Over the grid's foot floats the pill, which starts an agent.
-import { TAKES } from '@it/protocol'
+// The owner's front screen: the grid of their pages, with a workspace as a card like any page. A
+// workspace's picture is the page its conversation opened last, or, before it has one, its agent's
+// own latest words. Each card has its picture or its coloured stand-in, "live" while it has just
+// changed, the count of what waits for its agent, the tray of Copy link, Pin and Delete (Archive
+// for a workspace), and under it its name and who made it, where and when. Over that, a card says in one chip that its agent is at work or needs the person, in
+// the agent's own sentence, and has a white dot before its name where something came of it since
+// it was last opened. Over the grid are the filters, by agent app and by state, and the order.
+// Pinned cards come first, then, where the person keeps it so, what needs them and what is at
+// work. The order is held while the grid is drawn for one filter, search and order, so that no
+// card moves because an agent finished, and a new card goes first. Over the grid's foot floats the
+// pill, which starts an agent.
+import { NOUN, TAKES } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
-import { type KeyboardEvent as ReactKeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { AppMark } from './appmark'
-import { copy } from './brand'
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { copy, IconLink, IconMore, IconPin, IconX } from './brand'
 import { noteStayed, stayKept } from './composer-data'
 import { Glyph } from './glyphs'
 import {
@@ -25,18 +38,16 @@ import {
   LIVE_FIRST_KEPT,
   liveFirstKept,
   type PageCardRow,
-  SORT_KEPT,
   SORTS,
   type Sort,
   seenKept,
-  sortKept,
   stepFrom,
   type WorkspaceCardRow,
 } from './grid-data'
-import { ageSaid, api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
+import { ago, api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow } from './menu'
 import { say } from './notifications'
-import { DeletionStatus } from './pages'
+import { agentName, DeletionStatus, hueOf } from './pages'
 import { openPill, Pill } from './pill'
 import { Preview } from './preview'
 import type { MachineRow, ScreenRow } from './start-data'
@@ -57,8 +68,10 @@ const isOpen = (c: GridCard, open: { workspace?: string; slug?: string }): boole
 
 /** How many archived pages one asking brings. */
 const ARCHIVED_PAGE = 24
+/** A card changed this lately is marked as live. */
+const LIVE_MS = 60_000
 
-/** A filter of the grid, or the pages that were archived, which the grid's foot leads to. */
+/** A filter of the grid by state, or the pages that were archived, which the grid's foot leads to. */
 type Showing = Filter | 'archived'
 
 export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | undefined; query: string; onQuery: (q: string) => void }) {
@@ -73,14 +86,14 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
   const now = useNow(5_000)
   const [seen] = useState(() => seenKept(serverNow()))
   const [showing, setShowing] = useState<Showing>('all')
-  const [sort, setSort] = useState<Sort>(() => sortKept(kept(SORT_KEPT)))
+  const [by, setBy] = useState<string | null>(null)
+  const [sort, setSort] = useState<Sort>('newest')
   const [liveFirst] = useState(() => liveFirstKept(kept(LIVE_FIRST_KEPT)))
-  const [orderMenu, setOrderMenu] = useState<MenuAt | null>(null)
+  // The card whose tray is open, on a screen that cannot hover to show it
+  const [tray, setTray] = useState<string | null>(null)
   const [cardMenu, setCardMenu] = useState<{ key: string; at: MenuAt } | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const grid = useRef<HTMLUListElement>(null)
-  const scroller = useRef<HTMLDivElement>(null)
-  const orderButton = useRef<HTMLButtonElement>(null)
   /** The card of what was just started, which gets the keys once the grid has it. */
   const [fresh, setFresh] = useState<string | null>(null)
 
@@ -95,25 +108,34 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
   const ready = pages !== undefined && list !== undefined && screens !== undefined
   const all = useMemo(() => (ready ? cardsOf(pages, list, screens, now, seen) : []), [ready, pages, list, screens, now, seen])
   const filter: Filter = showing === 'archived' ? 'all' : showing
+  // The agent apps that made these cards, offered as a filter when there is more than one
+  const agents = useMemo(() => [...new Set(all.map((c) => c.agent).filter((a): a is string => a !== null))].sort(), [all])
+  const app = by !== null && agents.includes(by) ? by : null
 
   // The order is held from one drawing to the next, and let go of when the grid is drawn for
-  // another filter, search or order: until then a card stays where it is, whatever its agent does
-  const drawnFor = `${showing}\n${query.trim().toLowerCase()}\n${sort}\n${liveFirst}`
+  // another filter, search or order, or the person pins or unpins a card: until then a card stays
+  // where it is, whatever its agent does
+  const pinned = all
+    .filter((c) => c.pinned)
+    .map((c) => c.key)
+    .sort()
+    .join(' ')
+  const drawnFor = `${showing}\n${app}\n${query.trim().toLowerCase()}\n${sort}\n${liveFirst}\n${pinned}`
   const held = useRef<{ for: string; order: string[] | null }>({ for: drawnFor, order: null })
   if (held.current.for !== drawnFor) held.current = { for: drawnFor, order: null }
-  // `drawnFor` stands for the filter, the search and the order, with which the held order is let go of
+  // `drawnFor` stands for the filters, the search, the order and the pins, with which the held order is let go of
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   const shown = useMemo(() => {
     if (!ready) return []
     const got = arranged(
-      all.filter((c) => inFilter(c, filter) && found(c, query)),
+      all.filter((c) => inFilter(c, filter) && (app === null || c.agent === app) && found(c, query)),
       held.current.order,
       sort,
       liveFirst,
     )
     held.current.order = got.order
     return got.cards
-  }, [ready, all, filter, query, sort, liveFirst, drawnFor])
+  }, [ready, all, filter, app, query, sort, liveFirst, drawnFor])
 
   // The keys are on the card that was open, once the grid is back and has it
   const hasCards = shown.length > 0
@@ -124,7 +146,7 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
     const open = wasOpen
     wasOpen = null
     const card = shown.find((c) => isOpen(c, open))
-    // Not from a field that has them, as the search does when its keys were pressed on the page
+    // Not from a field that has them, as the search does
     if (document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')) return
     if (card) cardEl(grid.current, card.key)?.focus()
   }, [hasCards])
@@ -151,15 +173,31 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
   const freshThere = fresh !== null && shown.some((c) => c.key === fresh)
   useEffect(() => {
     if (!fresh || !freshThere) return
-    scroller.current?.scrollTo?.({ top: 0 })
+    grid.current?.closest('.site')?.scrollTo?.({ top: 0 })
     cardEl(grid.current, fresh)?.focus({ preventScroll: true })
     setFresh(null)
   }, [fresh, freshThere])
 
-  const closeOrder = useCallback(() => {
-    setOrderMenu(null)
-    orderButton.current?.focus()
-  }, [])
+  useEffect(() => {
+    if (tray === null) return
+    // A press anywhere but on the card closes its tray, and so does Escape, which gives the
+    // focus back to the button that opened it
+    const away = (e: PointerEvent) => {
+      if (!(e.target instanceof Element && e.target.closest('.page-card.is-menu-open'))) setTray(null)
+    }
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setTray(null)
+      document.querySelector<HTMLElement>('.page-card.is-menu-open .card-more')?.focus()
+    }
+    document.addEventListener('pointerdown', away)
+    document.addEventListener('keydown', onEscape)
+    return () => {
+      document.removeEventListener('pointerdown', away)
+      document.removeEventListener('keydown', onEscape)
+    }
+  }, [tray])
+
   /** Puts the keys on a card, once what was drawn over it has gone. */
   const backTo = useCallback((key: string) => requestAnimationFrame(() => cardEl(grid.current, key)?.focus()), [])
   // Closed with nothing chosen, a card's menu gives the keys back to its card: what is chosen from it puts them where it needs them
@@ -173,78 +211,79 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
     [backTo],
   )
 
-  if (!ready) return <main className="gr-view" role="status" />
+  if (!ready) return <main className="grid-view" role="status" />
 
   /** A start was made: its page opens where the person asked for that, and else its card comes up first here. */
   const started = (key: string, open: boolean) => {
     if (open || !stayKept()) return navigate(`/w/${key}`)
     // The new card is shown whatever was being looked for: among everything, or among what is at work
     if (showing !== 'all' && showing !== 'working') setShowing('all')
+    setBy(null)
     if (query) onQuery('')
     noteStayed(key)
     setFresh(`w:${key}`)
   }
 
   const togglePin = (c: GridCard) =>
-    void (
-      c.workspace
-        ? c.pinned
-          ? unpin({ key: c.workspace.key })
-          : pin({ key: c.workspace.key })
-        : organize({ artifactId: c.page!.id as Id<'artifacts'>, pinned: !c.pinned })
+    (c.workspace
+      ? c.pinned
+        ? unpin({ key: c.workspace.key })
+        : pin({ key: c.workspace.key })
+      : organize({ artifactId: c.page!.id as Id<'artifacts'>, pinned: !c.pinned })
     ).catch(failed)
-  const rowsFor = (c: GridCard): MenuRow[] =>
-    c.workspace
+  const copyLink = async (c: GridCard) => say((await copy(`${location.origin}${c.href}`)) ? 'Link copied' : 'Copy failed')
+  const archiveIt = (c: GridCard) => {
+    const { key, title } = c.workspace!
+    archive({ key }).then(() => sayArchived(title, () => unarchive({ key })), failed)
+  }
+  const deleteIt = (c: GridCard): boolean => {
+    if (!confirm(`Delete “${c.title}”? It will leave every display.`)) return false
+    void remove({ artifactId: c.page!.id as Id<'artifacts'> }).catch(failed)
+    return true
+  }
+  const canPin = (c: GridCard) => !c.workspace || pins
+  const rowsFor = (c: GridCard): MenuRow[] => [
+    ...(c.workspace ? [{ label: 'Rename', run: () => setRenaming(c.key) }] : []),
+    {
+      label: 'Copy link',
+      run: () => {
+        backTo(c.key)
+        void copyLink(c)
+      },
+    },
+    ...(canPin(c)
       ? [
-          { label: 'Rename', run: () => setRenaming(c.key) },
-          ...(pins
-            ? [
-                {
-                  label: c.pinned ? 'Unpin' : 'Pin',
-                  run: () => {
-                    togglePin(c)
-                    backTo(c.key)
-                  },
-                },
-              ]
-            : []),
-          {
-            label: 'Archive',
-            run: () => {
-              const { key, title } = c.workspace!
-              archive({ key }).then(() => sayArchived(title, () => unarchive({ key })), failed)
-            },
-          },
-        ]
-      : [
-          {
-            label: 'Copy link',
-            run: async () => {
-              backTo(c.key)
-              say((await copy(`${location.origin}${c.href}`)) ? 'Link copied' : 'Copy failed')
-            },
-          },
           {
             label: c.pinned ? 'Unpin' : 'Pin',
             run: () => {
-              togglePin(c)
+              void togglePin(c)
               backTo(c.key)
             },
           },
-          {
-            label: 'Delete',
-            run: () => {
-              if (confirm(`Delete “${c.title}”? It will leave every screen.`)) void remove({ artifactId: c.page!.id as Id<'artifacts'> }).catch(failed)
-              else backTo(c.key)
-            },
-          },
         ]
-  const openMenu = (c: GridCard, at: MenuAt) => setCardMenu({ key: c.key, at })
+      : []),
+    c.workspace
+      ? { label: 'Archive', run: () => archiveIt(c) }
+      : {
+          label: 'Delete',
+          run: () => {
+            if (!deleteIt(c)) backTo(c.key)
+          },
+        },
+  ]
+
+  // Closing a tray hides it, and so the focus, where it is on one of its buttons, goes back to the
+  // button that opened it rather than to nowhere
+  const closeTray = (from: HTMLElement) => {
+    const open = from.closest('.page-card.is-menu-open')
+    if (open?.contains(document.activeElement)) open.querySelector<HTMLElement>('.card-more')?.focus()
+    setTray(null)
+  }
 
   // The arrows move among the cards as they lie on the screen
   const keys = (e: ReactKeyboardEvent) => {
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key) || e.metaKey || e.ctrlKey || e.altKey) return
-    const cards = [...(grid.current?.querySelectorAll<HTMLElement>('.gr-card') ?? [])]
+    const cards = [...(grid.current?.querySelectorAll<HTMLElement>('.card-preview') ?? [])]
     const at = cards.indexOf(document.activeElement as HTMLElement)
     if (at < 0) return
     const boxes: Box[] = cards.map((el) => {
@@ -259,124 +298,220 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
   const lit = (f: Filter) => all.some((c) => inFilter(c, f))
   const typed = query.trim()
   const menuCard = cardMenu ? all.find((c) => c.key === cardMenu.key) : undefined
+  const filtered = showing !== 'all' || app !== null
   return (
-    <main className="gr-view">
-      <div className="gr-scroll" ref={scroller}>
-        {all.length === 0 && showing !== 'archived' && !typed ? (
-          <DeletionStatus empty />
-        ) : (
-          <>
-            <DeletionStatus />
-            <div className="gr-head">
+    <>
+      {all.length === 0 && showing !== 'archived' && !typed ? (
+        <DeletionStatus empty />
+      ) : (
+        <main className="grid-view grid-view--pill">
+          <DeletionStatus />
+          <div className="grid-toolbar">
+            <div className="grid-toolbar-left">
               {/* biome-ignore lint/a11y/useSemanticElements: a row of toggles, which a fieldset would draw a box around */}
-              <div className="gr-filters" role="group" aria-label="Show">
-                {FILTERS.map((f) => (
-                  <button key={f.id} type="button" className="gr-filter" aria-pressed={showing === f.id} onClick={() => setShowing(f.id)}>
-                    {f.dot && <i className="gr-dot" data-dot={f.dot} data-lit={lit(f.id) ? '' : undefined} />}
+              <div className="grid-filters" role="group" aria-label="Filter by agent app">
+                <button
+                  type="button"
+                  className={`grid-chip${!filtered ? ' grid-chip--active' : ''}`}
+                  aria-pressed={!filtered}
+                  onClick={() => {
+                    setBy(null)
+                    setShowing('all')
+                  }}
+                >
+                  All
+                </button>
+                {agents.length > 1 &&
+                  agents.map((a) => (
+                    <button
+                      key={a}
+                      type="button"
+                      className={`grid-chip${app === a ? ' grid-chip--active' : ''}`}
+                      aria-pressed={app === a}
+                      onClick={() => {
+                        setBy(a)
+                        if (showing === 'archived') setShowing('all')
+                      }}
+                    >
+                      {agentName(a)}
+                    </button>
+                  ))}
+              </div>
+              {/* biome-ignore lint/a11y/useSemanticElements: a row of toggles, which a fieldset would draw a box around */}
+              <div className="grid-filters grid-states" role="group" aria-label="Filter by state">
+                {FILTERS.filter((f) => f.id !== 'all').map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    className={`grid-chip${showing === f.id ? ' grid-chip--active' : ''}`}
+                    aria-pressed={showing === f.id}
+                    onClick={() => setShowing(showing === f.id ? 'all' : f.id)}
+                  >
+                    {f.dot && <i className="grid-dot" data-dot={f.dot} data-lit={lit(f.id) ? '' : undefined} />}
                     {f.name}
                   </button>
                 ))}
               </div>
-              <button
-                ref={orderButton}
-                type="button"
-                className="gr-order"
-                aria-haspopup="menu"
-                aria-expanded={orderMenu !== null}
-                aria-label={`Order: ${SORTS.find((s) => s.id === sort)?.name}`}
-                onClick={(e) => {
-                  if (orderMenu) return setOrderMenu(null)
-                  const r = e.currentTarget.getBoundingClientRect()
-                  setOrderMenu({ x: r.right, y: r.bottom + 6, right: true })
-                }}
-              >
-                <span>{SORTS.find((s) => s.id === sort)?.name}</span>
-                <Glyph name="down" size={13} />
-              </button>
             </div>
-            {showing === 'archived' ? (
-              <Archived pages={pages} screens={screens} now={now} />
-            ) : (
-              <ul className="gr-grid" ref={grid} onKeyDown={keys}>
-                {shown.length === 0 && (
-                  <li className="gr-none">
-                    {typed ? (
+            <select className="grid-sort" aria-label={`Sort ${NOUN.many}`} value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+              {SORTS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {showing === 'archived' ? (
+            <Archived pages={pages} screens={screens} now={now} />
+          ) : (
+            <ul className="grid" ref={grid} onKeyDown={keys}>
+              {shown.length === 0 && (
+                <li className="grid-empty">
+                  <p className="grid-empty-line">{typed ? `No ${NOUN.many} match “${typed}”` : 'Nothing in this filter'}</p>
+                  {typed && (
+                    <span className="grid-empty-acts">
+                      <button type="button" className="grid-empty-reset" onClick={() => onQuery('')}>
+                        Clear search
+                      </button>
+                      <button
+                        type="button"
+                        className="grid-empty-reset"
+                        onClick={() => {
+                          openPill({ words: typed })
+                          onQuery('')
+                        }}
+                      >
+                        Make it
+                      </button>
+                    </span>
+                  )}
+                </li>
+              )}
+              {shown.map((c, i) => (
+                <Card
+                  key={c.key}
+                  c={c}
+                  now={now}
+                  delay={i}
+                  renaming={renaming === c.key}
+                  onRenamed={() => {
+                    setRenaming(null)
+                    requestAnimationFrame(() => cardEl(grid.current, c.key)?.focus())
+                  }}
+                  onMenu={(at) => setCardMenu({ key: c.key, at })}
+                  tray={{
+                    open: tray === c.key,
+                    onToggle: (opening) => setTray(opening ? c.key : null),
+                    actions: (
                       <>
-                        <span>Nothing is called “{typed}”.</span>
                         <button
                           type="button"
-                          className="gr-make"
-                          onClick={() => {
-                            openPill({ words: typed })
-                            onQuery('')
+                          className="card-action"
+                          title="Copy link"
+                          aria-label="Copy link"
+                          onClick={(e) => {
+                            closeTray(e.currentTarget)
+                            void copyLink(c)
                           }}
                         >
-                          Make it
+                          <IconLink />
                         </button>
+                        {canPin(c) && (
+                          <button
+                            type="button"
+                            className="card-action"
+                            aria-pressed={c.pinned}
+                            title={c.pinned ? 'Unpin' : 'Pin to the front'}
+                            aria-label={c.pinned ? 'Unpin' : 'Pin'}
+                            onClick={(e) => {
+                              closeTray(e.currentTarget)
+                              void togglePin(c)
+                            }}
+                          >
+                            <IconPin />
+                          </button>
+                        )}
+                        {c.workspace ? (
+                          <button
+                            type="button"
+                            className="card-action"
+                            title="Archive"
+                            aria-label="Archive"
+                            onClick={(e) => {
+                              closeTray(e.currentTarget)
+                              archiveIt(c)
+                            }}
+                          >
+                            <IconArchive />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="card-action card-action--danger"
+                            title="Delete"
+                            aria-label="Delete"
+                            onClick={(e) => {
+                              const from = e.currentTarget
+                              deleteIt(c)
+                              closeTray(from)
+                            }}
+                          >
+                            <IconX />
+                          </button>
+                        )}
                       </>
-                    ) : (
-                      <span>Nothing here.</span>
-                    )}
-                  </li>
-                )}
-                {shown.map((c) => (
-                  <Card
-                    key={c.key}
-                    c={c}
-                    now={now}
-                    renaming={renaming === c.key}
-                    onRenamed={() => {
-                      setRenaming(null)
-                      requestAnimationFrame(() => cardEl(grid.current, c.key)?.focus())
-                    }}
-                    onPin={c.workspace && !pins ? undefined : () => togglePin(c)}
-                    onMenu={(at) => openMenu(c, at)}
-                  />
-                ))}
-              </ul>
-            )}
-          </>
-        )}
-        {/* The way to what was archived, which is there with nothing else left to show too */}
-        {(archivedCount > 0 || showing === 'archived') && !typed && (
-          <p className="gr-foot">
-            <button
-              type="button"
-              className="gr-archived"
-              aria-pressed={showing === 'archived'}
-              onClick={() => setShowing(showing === 'archived' ? 'all' : 'archived')}
-            >
-              Archived
-            </button>
-          </p>
-        )}
-      </div>
+                    ),
+                  }}
+                />
+              ))}
+            </ul>
+          )}
+          {/* The way to what was archived */}
+          {(archivedCount > 0 || showing === 'archived') && !typed && <ArchivedWay showing={showing} onShow={setShowing} />}
+        </main>
+      )}
+      {/* It is there with nothing else left to show too, under what is said to someone with no pages */}
+      {all.length === 0 && showing !== 'archived' && !typed && archivedCount > 0 && <ArchivedWay showing={showing} onShow={setShowing} />}
       {/* The pill floats over the grid's foot. What it says to someone who has started nothing is the grid's own to say */}
       {machines && <Pill machines={machines} screens={screens} now={now} onStarted={started} />}
-      {orderMenu && (
-        <Menu
-          label="Order"
-          at={orderMenu}
-          onClose={closeOrder}
-          rows={SORTS.map((s) => ({
-            label: s.name,
-            chosen: s.id === sort,
-            run: () => {
-              setSort(s.id)
-              keep(SORT_KEPT, s.id)
-            },
-          }))}
-        />
-      )}
       {cardMenu && menuCard && <Menu label={menuCard.title} at={cardMenu.at} onClose={closeCardMenu} rows={rowsFor(menuCard)} />}
-    </main>
+    </>
+  )
+}
+
+/** The button at the grid's foot that shows what was archived, and the grid again. */
+function ArchivedWay({ showing, onShow }: { showing: Showing; onShow: (s: Showing) => void }) {
+  return (
+    <p className="grid-foot">
+      <button type="button" className="grid-archived" aria-pressed={showing === 'archived'} onClick={() => onShow(showing === 'archived' ? 'all' : 'archived')}>
+        Archived
+      </button>
+    </p>
   )
 }
 
 const NO_SCREENS: ScreenRow[] = []
 
+/** Archiving: a box with its lid, drawn as the tray's other marks are. */
+const IconArchive = () => (
+  <svg
+    viewBox="0 0 24 24"
+    width="14"
+    height="14"
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <rect x="3" y="4" width="18" height="5" rx="1.5" />
+    <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" />
+  </svg>
+)
+
 const cardEl = (grid: HTMLElement | null, key: string): HTMLElement | null =>
-  [...(grid?.querySelectorAll<HTMLElement>('.gr-card') ?? [])].find((el) => el.dataset.key === key) ?? null
+  [...(grid?.querySelectorAll<HTMLElement>('.card-preview') ?? [])].find((el) => el.dataset.key === key) ?? null
 
 /** What this browser keeps under a name, or nothing where it keeps nothing. */
 function kept(name: string): string | null {
@@ -386,36 +521,46 @@ function kept(name: string): string | null {
     return null
   }
 }
-function keep(name: string, value: string): void {
-  try {
-    localStorage.setItem(name, value)
-  } catch {
-    // A browser that keeps nothing starts from the defaults each time
-  }
-}
 
-/** How long a finger rests on a card before its menu opens, on a screen that has no other way to ask for it. */
+/** How long a finger rests on a card before its menu opens. */
 const HOLD_MS = 550
 
-/** One card: the picture, the one chip of its state, and under it the name and the line of who made it, where and when. */
+/** What a card's tray holds, whether it is open on a screen that cannot hover, and what opens and closes it there. */
+interface Tray {
+  open: boolean
+  onToggle: (opening: boolean) => void
+  actions: ReactNode
+}
+
+/** The coloured stand-in a card shows until its picture is there, which says whose it is. */
+const standIn = (id: string, agent: string | null) => (
+  <span className="card-fallback card-fallback--bare" style={{ '--seed-h': hueOf(id) } as CSSProperties}>
+    <span className="card-fallback-kind">{agentName(agent) ?? NOUN.One}</span>
+  </span>
+)
+
+/** One card: the picture, its marks and its tray, and under it the name and the line of who made it, where and when. */
 function Card({
   c,
   now,
+  delay = 0,
   renaming = false,
   onRenamed,
-  onPin,
   onMenu,
+  tray,
   bringBack,
 }: {
   c: GridCard
   now: number
+  /** Where it is in the grid, which staggers the cards as they come in. */
+  delay?: number
   renaming?: boolean
   onRenamed?: () => void
-  /** Pins it, or unpins it, where it can be pinned. */
-  onPin?: () => void
   /** Opens its menu at a point. */
   onMenu?: (at: MenuAt) => void
-  /** Brings it back, where it is archived: offered in the pin's place. */
+  /** Its tray of actions, where it has one. */
+  tray?: Tray
+  /** Brings it back, where it is archived: offered in the tray's place. */
   bringBack?: () => void
 }) {
   const hold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -423,117 +568,152 @@ function Card({
   const began = useRef({ x: 0, y: 0 })
   useEffect(() => () => clearTimeout(hold.current), [])
   const said = c.state === 'needs' ? 'Needs you' : c.state === 'working' ? 'Working' : c.mark
+  const open = (e: { preventDefault: () => void }) => {
+    e.preventDefault()
+    // A finger that rested on it opened its menu, and opens nothing else as it lifts
+    if (held.current) {
+      held.current = false
+      return
+    }
+    if (renaming) return
+    navigate(c.href)
+  }
+  const trayId = `card-actions-${c.key}`
   return (
-    <li className="gr-item" data-state={c.state}>
-      <a
-        // `cover` is the name every card's link has had, which scripts find a page's card by
-        className="gr-card cover"
-        href={c.href}
-        data-key={c.key}
-        aria-label={[c.title, said, c.sentence, c.unseen ? 'Finished' : null].filter(Boolean).join(', ')}
-        onClick={(e) => {
-          e.preventDefault()
-          // A finger that rested on it opened its menu, and opens nothing else as it lifts
-          if (held.current) {
-            held.current = false
-            return
+    <li
+      className={`card page-card${tray?.open ? ' is-menu-open' : ''}`}
+      data-state={c.state}
+      style={delay < 12 ? ({ '--card-delay': `${delay * 0.035}s` } as CSSProperties) : undefined}
+    >
+      <div className="card-frame-box">
+        <a
+          // `cover` is the name every card's link has had, which scripts find a page's card by
+          className="cover card-preview"
+          href={c.href}
+          data-key={c.key}
+          aria-label={[c.title, said, c.sentence, c.unseen ? 'Finished' : null].filter(Boolean).join(', ')}
+          onClick={open}
+          onContextMenu={
+            onMenu &&
+            ((e) => {
+              e.preventDefault()
+              // Asked for with the keys, it opens at the card
+              const r = e.currentTarget.getBoundingClientRect()
+              onMenu(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: r.left + 12, y: r.top + 12 })
+            })
           }
-          if (renaming) return
-          navigate(c.href)
-        }}
-        onContextMenu={
-          onMenu &&
-          ((e) => {
-            e.preventDefault()
-            // Asked for with the keys, it opens at the card
-            const r = e.currentTarget.getBoundingClientRect()
-            onMenu(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: r.left + 12, y: r.top + 12 })
-          })
-        }
-        onPointerDown={
-          onMenu &&
-          ((e) => {
-            if (e.pointerType !== 'touch') return
-            const at = { x: e.clientX, y: e.clientY }
-            began.current = at
-            held.current = false
-            clearTimeout(hold.current)
-            hold.current = setTimeout(() => {
-              held.current = true
-              onMenu(at)
-            }, HOLD_MS)
-          })
-        }
-        // A finger that moves is scrolling, and asks for no menu
-        onPointerMove={(e) => Math.hypot(e.clientX - began.current.x, e.clientY - began.current.y) > 8 && clearTimeout(hold.current)}
-        onPointerUp={() => clearTimeout(hold.current)}
-        onPointerCancel={() => clearTimeout(hold.current)}
-      >
-        <span className="gr-pic">
+          onPointerDown={
+            onMenu &&
+            ((e) => {
+              if (e.pointerType !== 'touch') return
+              const at = { x: e.clientX, y: e.clientY }
+              began.current = at
+              held.current = false
+              clearTimeout(hold.current)
+              hold.current = setTimeout(() => {
+                held.current = true
+                onMenu(at)
+              }, HOLD_MS)
+            })
+          }
+          // A finger that moves is scrolling, and asks for no menu
+          onPointerMove={(e) => Math.hypot(e.clientX - began.current.x, e.clientY - began.current.y) > 8 && clearTimeout(hold.current)}
+          onPointerUp={() => clearTimeout(hold.current)}
+          onPointerCancel={() => clearTimeout(hold.current)}
+        >
           {c.picture ? (
             <Preview
               // A new version is a new showing, and so a new picture
               key={`${c.picture.id}:${c.picture.version}`}
               artifactId={c.picture.id as Id<'artifacts'>}
               title={c.picture.title}
-              cover={<span className="gr-cover" />}
+              cover={standIn(c.picture.id, c.agent)}
             />
           ) : (
-            <span className="gr-words" data-live={c.state === 'working' ? '' : undefined}>
+            <span className="card-words" data-live={c.state === 'working' ? '' : undefined}>
               {c.words.map((line, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: a few lines, in their order
                 <span key={i}>{line}</span>
               ))}
             </span>
           )}
-          {c.mark && (
-            <span className="gr-mark">
-              {c.mark === 'Working' && <i />}
-              {c.mark}
+          {now - c.at < LIVE_MS && <span className="card-live">live</span>}
+          {c.pending > 0 && (
+            <span className="badge card-badge" title="Waiting for your agent">
+              {c.pending > 9 ? '9+' : c.pending}
+              <span className="offscreen"> waiting</span>
             </span>
           )}
-          {c.sentence && (
-            <span className="gr-chip">
+          {c.sentence ? (
+            <span className="card-state">
               <i />
               <span>{c.sentence}</span>
             </span>
-          )}
-        </span>
-        <span className="gr-meta">
-          <span className="gr-name" title={c.title}>
-            {c.unseen && <i className="gr-unseen" />}
-            {renaming && c.workspace ? <Rename w={c.workspace} onDone={onRenamed ?? (() => {})} /> : c.title}
-          </span>
-          <span className="gr-who">
-            <AppMark harness={c.harness} via={c.via} size={14} />
-            <span className="gr-who-t">
-              {[c.machine, c.via === 't3' ? 'T3' : null, c.state === 'working' ? 'now' : ageSaid(c.at, now)].filter(Boolean).join(' · ')}
-            </span>
-            {c.pinned && (
-              <span className="gr-pinned" role="img" aria-label="Pinned">
-                <Glyph name="pin" size={12} />
+          ) : (
+            c.mark && (
+              <span className="card-state" data-mark={c.mark}>
+                {c.mark === 'Working' && <i />}
+                <span>{c.mark}</span>
               </span>
-            )}
+            )
+          )}
+        </a>
+        {bringBack ? (
+          <button type="button" className="card-back" onClick={bringBack}>
+            Bring back
+          </button>
+        ) : (
+          tray && (
+            <span className="tray card-actions" id={trayId}>
+              {tray.actions}
+            </span>
+          )
+        )}
+      </div>
+      <div className="caption card-body">
+        <div className="card-text">
+          {renaming && c.workspace ? (
+            <Rename w={c.workspace} onDone={onRenamed ?? (() => {})} />
+          ) : (
+            // The title opens the page as its picture does: it is what a person reads, and so what they press. Not a second stop for the keyboard, which has the picture's
+            <a href={c.href} className="card-title" title={c.title} tabIndex={-1} onClick={open}>
+              {c.pinned && <span className="card-pin" role="img" aria-label="Pinned" />}
+              {c.unseen && <i className="card-unseen" />}
+              {c.title}
+            </a>
+          )}
+          <span className="card-meta card-sub">
+            {[c.app, c.machine, ago(c.at, now)].filter(Boolean).join(' · ')}
             {c.screen && (
-              <span className="gr-screen">
+              <span className="card-screen">
                 <Glyph name="display" size={12} />
                 {c.screen}
               </span>
             )}
           </span>
-        </span>
-      </a>
-      {bringBack ? (
-        <button type="button" className="gr-back" onClick={bringBack}>
-          Bring back
-        </button>
-      ) : (
-        onPin && (
-          <button type="button" className="gr-pin" aria-pressed={c.pinned} aria-label={c.pinned ? 'Unpin' : 'Pin'} onClick={onPin}>
-            <Glyph name="pin" size={13} />
+        </div>
+        {/* A screen that cannot hover is shown this in place of the tray, which it opens. Opened from the keyboard, it takes the focus to the first action */}
+        {tray && (
+          <button
+            type="button"
+            className="card-more"
+            title="Actions"
+            aria-label={`Actions for ${c.title}`}
+            aria-expanded={tray.open}
+            aria-controls={trayId}
+            onClick={(e) => {
+              const opening = !tray.open
+              tray.onToggle(opening)
+              if (opening && e.detail === 0) {
+                const first = e.currentTarget.closest('.page-card')?.querySelector<HTMLElement>('.card-action')
+                requestAnimationFrame(() => first?.focus())
+              }
+            }}
+          >
+            <IconMore />
           </button>
-        )
-      )}
+        )}
+      </div>
     </li>
   )
 }
@@ -558,12 +738,11 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: () =
   return (
     <input
       ref={field}
-      className="gr-rename"
+      className="card-title"
       aria-label="Name"
       value={name}
       maxLength={200}
       onChange={(e) => setName(e.target.value)}
-      onClick={(e) => e.preventDefault()}
       onBlur={() => done(true)}
       onKeyDown={(e) => {
         e.stopPropagation()
@@ -583,7 +762,7 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: () =
 function Archived({ pages, screens, now }: { pages: readonly PageCardRow[]; screens: readonly ScreenRow[]; now: number }) {
   const [cursors, setCursors] = useState<(string | null)[]>([null])
   return (
-    <ul className="gr-grid">
+    <ul className="grid">
       {cursors.map((cursor, n) => (
         <ArchivedPage
           key={cursor ?? 'first'}
@@ -620,21 +799,23 @@ function ArchivedPage({
   if (!got) return null
   if (!got.workspaces.length && cursor === null)
     return (
-      <li className="gr-none">
-        <span>Nothing here.</span>
+      <li className="grid-empty">
+        <p className="grid-empty-line">Nothing in this filter</p>
       </li>
     )
   return (
     <>
-      {got.workspaces.map((w) => {
+      {got.workspaces.map((w, i) => {
         const face = w.face ? (pages.find((p) => p.slug === w.face?.slug) ?? null) : null
         // An archived page says nothing of its state: it is drawn at rest, by when it was archived
         const c = { ...cardOfWorkspace(w, face, screens, now, seen), unseen: false, at: w.archivedAt ?? w.updatedAt }
-        return <Card key={c.key} c={c} now={now} bringBack={() => void unarchive({ key: w.key }).catch((err) => say(refusal(err).message, 'error'))} />
+        return (
+          <Card key={c.key} c={c} now={now} delay={i} bringBack={() => void unarchive({ key: w.key }).catch((err) => say(refusal(err).message, 'error'))} />
+        )
       })}
       {last && got.next && (
-        <li className="gr-more">
-          <button type="button" className="gr-archived" onClick={() => onMore(got.next!)}>
+        <li className="grid-more">
+          <button type="button" className="grid-archived" onClick={() => onMore(got.next!)}>
             More
           </button>
         </li>

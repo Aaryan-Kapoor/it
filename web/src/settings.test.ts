@@ -119,7 +119,7 @@ describe('what each kind of session is offered', () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     const row = () => [...host.querySelectorAll('li')][1]!
-    const field = () => row().querySelector<HTMLInputElement>('input[aria-label="Screen name"]')
+    const field = () => row().querySelector<HTMLInputElement>('input[aria-label="Display name"]')
     const inRow = (label: string) => [...row().querySelectorAll('button')].find((b) => b.textContent === label)!
     for (const leave of ['Escape', 'Cancel', 'Save']) {
       await act(async () => inRow('Rename').click())
@@ -143,14 +143,14 @@ describe('what each kind of session is offered', () => {
       li.querySelector('.row-sub')!.textContent,
     ])
     expect(said).toEqual([
-      ['Chrome on LinuxThis screen', 'Open now'],
+      ['Chrome on LinuxThis display', 'Open now'],
       ['Kitchen TVNot paired', 'Shows nothing until its browser is paired again'],
     ])
     // It can still be named and forgotten
     expect([...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')][1]!.textContent).toContain('RenameForget')
   })
 
-  test('another display says when it was last open as a time does everywhere, with no “ago”', async () => {
+  test('another display says how long ago it was last open', async () => {
     watched['displays:list'] = [
       { ...DISPLAYS[0]!, paired: true },
       { ...DISPLAYS[1]!, paired: true, lastSeenAt: Date.now() - 6 * 60_000 },
@@ -158,7 +158,7 @@ describe('what each kind of session is offered', () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     const said = [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')].map((li) => li.querySelector('.row-sub')!.textContent)
-    expect(said).toEqual(['Open now', 'Last open 6 min'])
+    expect(said).toEqual(['Open now', 'Last open 6 min ago'])
   })
 
   test('before a display is forgotten, the owner is told what goes with the pairing of the browser it is', async () => {
@@ -187,7 +187,7 @@ describe('what each kind of session is offered', () => {
     await forget(0)
     expect(asked).toEqual([
       'Forget “Kitchen TV”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used. 2 paired browsers and 1 machine came from it, and are ended with it. This browser is one of them.',
-      'Forget this screen? This browser is signed out, and has to be paired again before it can be used.',
+      'Forget this display? This browser is signed out, and has to be paired again before it can be used.',
     ])
     expect(calls).toEqual([])
   })
@@ -230,9 +230,9 @@ describe('what each kind of session is offered', () => {
     await show(createElement(Settings, { user: 'user-1', owner: false, display: mine, onSignOut }))
     expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Rename', 'Sign out'])
     expect(host.textContent).toContain('Paired as a screen')
-    for (const theOwners of ['Download my data', 'Erase everything', 'Forget', 'Add a screen']) expect(host.textContent).not.toContain(theOwners)
+    for (const theOwners of ['Download my data', 'Erase everything', 'Forget', 'Add a display']) expect(host.textContent).not.toContain(theOwners)
     await press('Rename')
-    await type(host.querySelector('input[aria-label="Screen name"]') as HTMLInputElement, 'Kitchen TV')
+    await type(host.querySelector('input[aria-label="Display name"]') as HTMLInputElement, 'Kitchen TV')
     await press('Save')
     await press('Sign out')
     expect(calls).toEqual([{ fn: 'displays:rename', args: { displayId: 'display-1', name: 'Kitchen TV' } }])
@@ -273,11 +273,12 @@ describe('live previews on this screen', () => {
     learnTakes([])
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: false, display: mine, onSignOut: () => {} }))
-    expect(host.textContent).toContain('at most nine cards show their page running')
-    expect(host.textContent).not.toContain('memory')
+    expect(host.textContent).toContain('at most nine do')
     await act(async () => learnTakes(['mounts.picture']))
-    expect(host.textContent).not.toContain('at most nine')
-    expect(host.textContent).toContain('Each live preview takes some of this device’s memory.')
+    expect(host.textContent).not.toContain('at most nine do')
+    expect(host.textContent).toContain(
+      'How many cards on this screen show their page running. The rest show a picture. Each live preview takes some of this device’s memory.',
+    )
     learnTakes([])
   })
 })
@@ -320,7 +321,7 @@ describe('the switch that opens a display to agents or closes it', () => {
   })
 })
 
-describe('locking a display to a page from the Screens tab', () => {
+describe('locking a display to a page from the Displays page', () => {
   test('the owner locks a display to one of the pages, and unlocks it, and a locked display says to which page', async () => {
     const { learnTakes } = await import('./lib')
     learnTakes(['displays.lock'])
@@ -352,7 +353,7 @@ describe('locking a display to a page from the Screens tab', () => {
       })
     await choose(picks[0]!, 'page-1')
     // Locked, with what it had open elsewhere not stopped just yet: said in so many words
-    expect(host.textContent).toContain('A page this screen had open elsewhere stops working as soon as It can reach')
+    expect(host.textContent).toContain('A page this display had open elsewhere stops working as soon as It can reach')
     await choose(picks[1]!, '')
     expect(calls).toEqual([
       { fn: 'displays:lock', args: { displayId: 'display-1', artifactId: 'page-1' } },
@@ -371,7 +372,7 @@ describe('a name another display has', () => {
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: false, display: DISPLAYS[0]!, onSignOut: vi.fn() }))
     await press('Rename')
-    await type(host.querySelector('input[aria-label="Screen name"]') as HTMLInputElement, ' Kitchen TV ')
+    await type(host.querySelector('input[aria-label="Display name"]') as HTMLInputElement, ' Kitchen TV ')
     await press('Save')
     expect(host.textContent).toContain('Another screen is already called Kitchen TV. Pick another name.')
   })
@@ -490,7 +491,7 @@ describe('downloading the records', () => {
   })
 })
 
-describe('the owner’s Settings, under the bar', () => {
+describe('the owner’s Settings, where agents are started from Pages', () => {
   const NOW = Date.now()
   const studio = {
     id: 'm1',
@@ -511,7 +512,7 @@ describe('the owner’s Settings, under the bar', () => {
   const settings = async (display = mine) => {
     const { Settings } = await import('./settings')
     watched['machines:list'] = [studio]
-    await show(createElement(Settings, { user: 'user-1', owner: true, display, onSignOut: () => {}, tabbed: true }))
+    await show(createElement(Settings, { user: 'user-1', owner: true, display, onSignOut: () => {}, starting: true }))
   }
   const control = (name: string) => host.querySelector(`.starts [data-menu="${name}"]`) as HTMLButtonElement
   const rows = () => [...document.querySelectorAll<HTMLElement>('.pop [data-row]')]
@@ -521,10 +522,11 @@ describe('the owner’s Settings, under the bar', () => {
       | undefined
   const kept = () => JSON.parse(localStorage.getItem('it.start.choices') ?? '{}')
 
-  test('begins with what new pages start with: the composer’s own controls, which change what the composer remembers', async () => {
+  test('begins, under its heading, with what new pages start with: the composer’s own controls, which change what the composer remembers', async () => {
     await settings()
     const starts = host.querySelector('.starts') as HTMLElement
-    expect(host.querySelector('.list-view')!.firstElementChild).toBe(starts)
+    expect(host.querySelector('.list-view > .list-head h2')!.textContent).toBe('Settings')
+    expect(host.querySelector('.list-view > .list-head')!.nextElementSibling).toBe(starts)
     expect(starts.querySelector('.starts-name')!.textContent).toBe('New pages start with')
     expect([...starts.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Model', 'How it asks', 'Machine', 'Folder'])
     expect(control('model').textContent).toBe('Claude Code’s default')
@@ -617,13 +619,13 @@ describe('the owner’s Settings, under the bar', () => {
     expect(localStorage.getItem('it.grid.liveFirst')).toBeNull()
   })
 
-  test('the third is this browser’s notifications, which has no row of its own beside it', async () => {
+  test('the third is this browser’s notifications, which its row under This browser turns on and off as well', async () => {
     pushes = 'ready'
     await settings()
     expect(switchOf('Notify when a page needs you')!.checked).toBe(false)
     await act(async () => switchOf('Notify when a page needs you')!.click())
     expect(pushAsked).toEqual(['on'])
-    expect([...host.querySelectorAll('label.switch')].map((l) => l.textContent)).not.toContain('Notifications')
+    expect([...host.querySelectorAll('label.switch')].map((l) => l.textContent)).toContain('Notifications')
     await act(async () => root.unmount())
     host.remove()
     await settings({ ...mine, push: true })
@@ -636,5 +638,29 @@ describe('the owner’s Settings, under the bar', () => {
     await settings()
     expect(switchOf('Notify when a page needs you')).toBeUndefined()
     expect(switchOf('Stay on Pages when something starts')).not.toBeUndefined()
+  })
+})
+
+describe('Settings where agents are not started from Pages', () => {
+  test('has its heading, and neither what new pages start with nor the switches for Pages', async () => {
+    const { Settings } = await import('./settings')
+    const mine = { id: 'display-1', name: 'Desk', named: true, lastSeenAt: Date.now(), push: false }
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: mine, onSignOut: () => {} }))
+    expect(host.querySelector('.list-head h2')!.textContent).toBe('Settings')
+    expect(host.querySelector('.starts')).toBeNull()
+    expect(host.textContent).not.toContain('Working and Needs you first')
+    // The tour is offered from the bar, and not here
+    expect(host.textContent).not.toContain('Take the tour')
+  })
+})
+
+describe('the Displays page', () => {
+  test('is headed Displays, with Add a display at the heading’s right', async () => {
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    const head = host.querySelector('.list-view > .list-head') as HTMLElement
+    expect(head.querySelector('h2')!.textContent).toBe('Displays')
+    expect(head.querySelector('button.primary')!.textContent).toBe('Add a display')
+    expect(host.querySelector('.list-view')!.firstElementChild).toBe(head)
   })
 })

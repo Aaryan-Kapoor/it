@@ -8,6 +8,7 @@ import {
   arranged,
   type Box,
   cardsOf,
+  findable,
   found,
   type GridCard,
   inFilter,
@@ -19,7 +20,6 @@ import {
   seenAt,
   seenKept,
   sorted,
-  sortKept,
   stepFrom,
   type WorkspaceCardRow,
   workspaceCard,
@@ -104,14 +104,33 @@ const byKey = (all: GridCard[]) => Object.fromEntries(all.map((c) => [c.key, c])
 describe('the cards', () => {
   test('there is one card for every workspace and for every page that is not a workspace’s face', () => {
     const all = cards(
-      [page('plan'), page('other'), page('draft', { version: null })],
+      [page('plan'), page('other', { pending: 3 }), page('draft', { version: null }), page('putting-up', { version: null, workspace: 'wb' })],
       [ws('wa', { face: { slug: 'plan', title: 'Page plan', version: 1 } }), ws('wb'), ws('wold', { archivedAt: NOW - DAY })],
     )
-    // The workspace whose face is `plan` is that page's one card; a page with nothing published and an archived workspace are no cards
-    expect(all.map((c) => c.key).sort()).toEqual(['p:other', 'w:wa', 'w:wb'])
+    // The workspace whose face is `plan` is that page's one card. A page with nothing published is a
+    // card of its own, drawn as its stand-in, but where it is a workspace's, whose card stands for it;
+    // an archived workspace is no card
+    expect(all.map((c) => c.key).sort()).toEqual(['p:draft', 'p:other', 'w:wa', 'w:wb'])
     const c = byKey(all)
-    expect(c['w:wa']).toMatchObject({ href: '/w/wa', picture: { id: 'id-plan', title: 'Page plan', version: 1 }, words: [] })
-    expect(c['p:other']).toMatchObject({ href: '/p/other', picture: { id: 'id-other', version: 1 }, harness: 'codex', machine: 'laptop' })
+    expect(c['w:wa']).toMatchObject({
+      href: '/w/wa',
+      id: 'wa',
+      app: 'Claude Code',
+      agent: 'claude-code',
+      picture: { id: 'id-plan', title: 'Page plan', version: 1 },
+      words: [],
+    })
+    expect(c['p:other']).toMatchObject({
+      href: '/p/other',
+      id: 'other',
+      app: 'Codex',
+      agent: 'codex',
+      picture: { id: 'id-other', version: 1 },
+      pending: 3,
+      harness: 'codex',
+      machine: 'laptop',
+    })
+    expect(c['p:draft']).toMatchObject({ picture: { id: 'id-draft', version: null } })
     expect([workspaceCard('wa'), pageCard('other')]).toEqual(['w:wa', 'p:other'])
   })
 
@@ -283,7 +302,7 @@ describe('the filters and the search', () => {
     expect(keys('pinned')).toEqual(['p:pinned'])
   })
 
-  test('the search finds a card by its name, its agent app or its machine, in any letter case', () => {
+  test('the search finds a card by its name, its id, its agent app or its machine, in any letter case', () => {
     const hits = (typed: string) =>
       all
         .filter((c) => found(c, typed))
@@ -294,6 +313,9 @@ describe('the filters and the search', () => {
     expect(hits('codex')).toEqual(['p:fresh', 'p:needs', 'p:pinned'])
     expect(hits('  ')).toHaveLength(5)
     expect(hits('a chessboard')).toEqual([])
+    // By its id, as a page is: its slug, or a workspace's key
+    expect(hits('needs')).toEqual(['p:needs'])
+    expect(hits('wrest')).toEqual(['w:wrest'])
   })
 })
 
@@ -306,29 +328,37 @@ describe('the order', () => {
   const all = cards([a, b, c, e], [w])
   const titles = (list: GridCard[]) => list.map((x) => x.title)
 
-  test('with Working and Needs you first, the cards that need the person lead, then those at work, then the pinned, then the rest, each in the chosen order', () => {
-    expect(titles(sorted(all, 'newest', true))).toEqual(['Charlie', 'Delta', 'Bravo', 'Echo', 'Alpha'])
-    expect(titles(sorted(all, 'oldest', true))).toEqual(['Charlie', 'Delta', 'Bravo', 'Alpha', 'Echo'])
-    expect(titles(sorted(all, 'name', true))).toEqual(['Charlie', 'Delta', 'Bravo', 'Alpha', 'Echo'])
+  test('the pinned lead in every order, and with Working and Needs you first, among them and among the rest the cards that need the person come first, then those at work, then the others, each in the chosen order', () => {
+    expect(titles(sorted(all, 'newest', true))).toEqual(['Bravo', 'Charlie', 'Delta', 'Echo', 'Alpha'])
+    expect(titles(sorted(all, 'oldest', true))).toEqual(['Bravo', 'Charlie', 'Delta', 'Alpha', 'Echo'])
+    expect(titles(sorted(all, 'az', true))).toEqual(['Bravo', 'Charlie', 'Delta', 'Alpha', 'Echo'])
+    expect(titles(sorted(all, 'za', true))).toEqual(['Bravo', 'Charlie', 'Delta', 'Echo', 'Alpha'])
+    // A pinned card that needs the person leads the pinned
+    const pinnedCall = cards([a, b, { ...c, pinned: true }, e], [w])
+    expect(titles(sorted(pinnedCall, 'newest', true))).toEqual(['Charlie', 'Bravo', 'Delta', 'Echo', 'Alpha'])
   })
 
-  test('with that switched off, every card is in the chosen order alone', () => {
-    expect(titles(sorted(all, 'newest', false))).toEqual(['Echo', 'Bravo', 'Charlie', 'Delta', 'Alpha'])
-    expect(titles(sorted(all, 'oldest', false))).toEqual(['Alpha', 'Delta', 'Charlie', 'Bravo', 'Echo'])
-    expect(titles(sorted(all, 'name', false))).toEqual(['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo'])
+  test('with that switched off, the pinned lead and every card is in the chosen order alone', () => {
+    expect(titles(sorted(all, 'newest', false))).toEqual(['Bravo', 'Echo', 'Charlie', 'Delta', 'Alpha'])
+    expect(titles(sorted(all, 'oldest', false))).toEqual(['Bravo', 'Alpha', 'Delta', 'Charlie', 'Echo'])
+    expect(titles(sorted(all, 'az', false))).toEqual(['Bravo', 'Alpha', 'Charlie', 'Delta', 'Echo'])
+    expect(titles(sorted(all, 'za', false))).toEqual(['Bravo', 'Echo', 'Delta', 'Charlie', 'Alpha'])
   })
 
-  test('once drawn, a card stays where it is when its agent finishes, and a new card goes first without moving another', () => {
+  test('once drawn, a card stays where it is when its agent finishes, and a new card goes first after the pinned without moving another', () => {
     const drawn = arranged(all, null, 'newest', true)
-    expect(titles(drawn.cards)).toEqual(['Charlie', 'Delta', 'Bravo', 'Echo', 'Alpha'])
+    expect(titles(drawn.cards)).toEqual(['Bravo', 'Charlie', 'Delta', 'Echo', 'Alpha'])
     // The workspace finishes and the call is answered: sorted afresh they would move, and held they do not
     const later = cards([a, b, { ...c, call: null }, e], [{ ...w, facts: facts(), updatedAt: NOW }])
     expect(titles(sorted(later, 'newest', true))).toEqual(['Bravo', 'Delta', 'Echo', 'Charlie', 'Alpha'])
     const held = arranged(later, drawn.order, 'newest', true)
-    expect(titles(held.cards)).toEqual(['Charlie', 'Delta', 'Bravo', 'Echo', 'Alpha'])
-    // A card that was not there goes first, and the others keep their places
+    expect(titles(held.cards)).toEqual(['Bravo', 'Charlie', 'Delta', 'Echo', 'Alpha'])
+    // A card that was not there goes first among the rest, the pinned still lead, and the others keep their places
     const more = arranged([...later, ...cards([page('f', { title: 'Foxtrot' })], [])], held.order, 'newest', true)
-    expect(titles(more.cards)).toEqual(['Foxtrot', 'Charlie', 'Delta', 'Bravo', 'Echo', 'Alpha'])
+    expect(titles(more.cards)).toEqual(['Bravo', 'Foxtrot', 'Charlie', 'Delta', 'Echo', 'Alpha'])
+    // A new pinned card goes first of all
+    const pinnedToo = arranged([...later, ...cards([page('g', { title: 'Golf', pinned: true })], [])], held.order, 'newest', true)
+    expect(titles(pinnedToo.cards)).toEqual(['Golf', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Alpha'])
     // One that left, as a card leaves a filter, has its place again when it is back
     const without = arranged(
       later.filter((x) => x.title !== 'Bravo'),
@@ -337,11 +367,10 @@ describe('the order', () => {
       true,
     )
     expect(titles(without.cards)).toEqual(['Charlie', 'Delta', 'Echo', 'Alpha'])
-    expect(titles(arranged(later, without.order, 'newest', true).cards)).toEqual(['Charlie', 'Delta', 'Bravo', 'Echo', 'Alpha'])
+    expect(titles(arranged(later, without.order, 'newest', true).cards)).toEqual(['Bravo', 'Charlie', 'Delta', 'Echo', 'Alpha'])
   })
 
-  test('what this browser kept of the order and of the switch is read as it was kept, and anything else is the default', () => {
-    expect([sortKept('oldest'), sortKept('name'), sortKept(null), sortKept('sideways')]).toEqual(['oldest', 'name', 'newest', 'newest'])
+  test('what this browser kept of the switch is read as it was kept, and anything else is the default', () => {
     expect([liveFirstKept(null), liveFirstKept('on'), liveFirstKept('off')]).toEqual([true, true, false])
   })
 })
@@ -367,5 +396,27 @@ describe('the arrows among the cards', () => {
     expect(stepFrom(boxes, 7, 'ArrowDown')).toBe(9)
     expect(stepFrom(boxes, 2, 'ArrowUp')).toBeNull()
     expect(stepFrom(boxes, 8, 'ArrowDown')).toBeNull()
+  })
+})
+
+describe('what the finder lists and the bar counts', () => {
+  test('every workspace that is not archived, opening as itself, and every page that is no workspace’s face', () => {
+    const listed = findable(
+      [page('plan', { updatedAt: NOW - 2 * MIN }), page('other'), page('putting-up', { version: null, workspace: 'wb' })],
+      [
+        ws('wa', { title: 'Kitchen', face: { slug: 'plan', title: 'Page plan', version: 1 }, updatedAt: NOW - 30 * MIN }),
+        ws('wb', { title: 'Notes', via: 't3' }),
+        ws('wold', { archivedAt: NOW - DAY }),
+      ],
+    )
+    expect(listed.map((x) => [x.title, x.href]).sort()).toEqual([
+      ['Kitchen', '/w/wa'],
+      ['Notes', '/w/wb'],
+      ['Page other', '/p/other'],
+    ])
+    // A workspace is as new as its page
+    expect(listed.find((x) => x.slug === 'wa')).toMatchObject({ agent: 'claude-code', updatedAt: NOW - 2 * MIN })
+    // Without workspaces it is every page
+    expect(findable([page('plan'), page('draft', { version: null })], undefined).map((x) => x.href)).toEqual(['/p/plan', '/p/draft'])
   })
 })

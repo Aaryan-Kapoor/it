@@ -15,7 +15,7 @@ import { Dialog } from './dialog'
 import { Glyph } from './glyphs'
 import { keepLiveFirst, liveFirstNow } from './grid-data'
 import {
-  ageSaid,
+  ago,
   api,
   doneLeaving,
   forgetAll,
@@ -68,7 +68,6 @@ function DisplayItem({
   act,
   along = '',
   pages,
-  notifies = true,
 }: {
   d: DisplayRow
   here: boolean
@@ -76,8 +75,6 @@ function DisplayItem({
   now: number
   act: (p: Promise<unknown>) => Promise<void>
   along?: string
-  /** Whether its switch for notifications is drawn here: not where the view has that switch elsewhere. */
-  notifies?: boolean
   /** The pages a display can be locked to, where the owner is offered that. */
   pages?: { id: string; title: string; version?: number | null }[]
 }) {
@@ -106,7 +103,7 @@ function DisplayItem({
           <input
             // biome-ignore lint/a11y/noAutofocus: opened by the person a moment ago
             autoFocus
-            aria-label="Screen name"
+            aria-label="Display name"
             placeholder="Kitchen TV"
             maxLength={60}
             value={name}
@@ -124,7 +121,7 @@ function DisplayItem({
         <span className="row-main">
           <span className="row-name">
             {d.name}
-            {here && <span className="chip quiet">This screen</span>}
+            {here && <span className="chip quiet">This display</span>}
             {d.paired === false && (
               <span className="chip quiet" title="Its browser’s pairing has ended. It shows nothing until that browser is paired again.">
                 Not paired
@@ -137,14 +134,14 @@ function DisplayItem({
             )}
           </span>
           <span className="row-sub">
-            {here ? 'Open now' : d.paired === false ? 'Shows nothing until its browser is paired again' : `Last open ${ageSaid(d.lastSeenAt, now)}`}
+            {here ? 'Open now' : d.paired === false ? 'Shows nothing until its browser is paired again' : `Last open ${ago(d.lastSeenAt, now)}`}
             {/* Said beside when it was open, and not as another mark beside its name, where there is seldom room for it */}
             {lockable && d.lockedTo && <span title="It keeps to this page, and agents show no other page here."> · Locked to “{d.lockedTo.title}”</span>}
           </span>
         </span>
       )}
       <span className="row-actions">
-        {here && notifies && support !== 'unsupported' && (
+        {here && support !== 'unsupported' && (
           <label className="switch" title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : undefined}>
             <span>Notifications</span>
             <input
@@ -177,7 +174,7 @@ function DisplayItem({
           </label>
         )}
         {lockable && owner && pages && d.paired !== false && d.lockedTo !== undefined && (
-          <label className="switch lock-pick" title="Lock this screen to a page: it keeps to that page, and agents show no other page there">
+          <label className="switch lock-pick" title="Lock this display to a page: it keeps to that page, and agents show no other page there">
             <span>Locked to</span>
             <select
               value={d.lockedTo?.id ?? ''}
@@ -215,7 +212,7 @@ function DisplayItem({
               confirm(
                 [
                   here
-                    ? 'Forget this screen? This browser is signed out, and has to be paired again before it can be used.'
+                    ? 'Forget this display? This browser is signed out, and has to be paired again before it can be used.'
                     : `Forget “${d.name}”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used.`,
                   along,
                 ]
@@ -245,7 +242,7 @@ function LockedHere({
   const unlock = useMutation(api.displays.unlock)
   return (
     <p className="notice" role="status">
-      <span>This screen is locked to “{lockedTo.title}”: it keeps to that page, and agents show no other page here.</span>
+      <span>This display is locked to “{lockedTo.title}”: it keeps to that page, and agents show no other page here.</span>
       <button type="button" onClick={() => navigate(`/p/${encodeURIComponent(lockedTo.slug)}`)}>
         Back to the page
       </button>
@@ -287,6 +284,12 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
   if (displays === undefined || paired === undefined || left === undefined) return <main className="list-view" role="status" />
   return (
     <main className="list-view">
+      <header className="list-head">
+        <h2>Displays</h2>
+        <button type="button" className="primary" onClick={() => setAdding(true)}>
+          Add a display
+        </button>
+      </header>
       {error && (
         <p className="error" role="alert">
           {error}
@@ -297,11 +300,6 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
           <DisplayItem key={d.id} d={d} here={d.id === thisDisplay} owner now={now} act={act} along={alongWith(d.id)} pages={pages} />
         ))}
       </ul>
-      <p className="list-add">
-        <button type="button" className="primary" onClick={() => setAdding(true)}>
-          Add a screen
-        </button>
-      </p>
       <Network />
       <Links />
       <PairedBrowsers />
@@ -329,7 +327,7 @@ function Network() {
         {net.addresses.length > 0 && (
           <p className="panel-said">
             Another device opens It at <span className="mono">{net.addresses[0]}</span>
-            {net.addresses.length > 1 ? `, or at one of ${net.addresses.length - 1} more that “Add a screen” lists.` : '.'}
+            {net.addresses.length > 1 ? `, or at one of ${net.addresses.length - 1} more that “Add a display” lists.` : '.'}
           </p>
         )}
         <PhoneNote className="panel-said" />
@@ -397,7 +395,7 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
   const ranOut = made !== null && made.expiresAt <= now
   const address = made && where.address ? `${where.address}/pair#${encodeURIComponent(made.code)}` : null
   return (
-    <Dialog eyebrow="Screens" title="Add a screen" onClose={onClose} className="pairing">
+    <Dialog eyebrow="Displays" title="Add a display" onClose={onClose} className="pairing">
       {ranOut ? (
         <>
           <p className="modal-lede">That code has run out.</p>
@@ -483,7 +481,9 @@ function LivePreviews() {
       <span className="row-main">
         <span className="row-name">Live previews</span>
         <span className="row-sub">
-          {named ? 'Each live preview takes some of this device’s memory.' : 'It’s backend functions are older, so at most nine cards show their page running.'}
+          {named
+            ? 'How many cards on this screen show their page running. The rest show a picture. Each live preview takes some of this device’s memory.'
+            : 'How many cards on this screen show their page running. It’s backend functions are older, so at most nine do.'}
         </span>
       </span>
       <span className="row-actions">
@@ -520,9 +520,9 @@ function SwitchRow({ name, on, onChange, title }: { name: string; on: boolean; o
  * What the person chose for Pages, at the top of the owner's Settings: whether the cards whose
  * agent is at work and the cards that need the person come before the rest, whether the person
  * stays on Pages when something starts, and whether this browser is notified when a page needs
- * them. The first two are kept in this browser, as the order of the grid is, and read by Pages
- * when it is next drawn; in a browser that keeps nothing they hold for as long as Settings is
- * open. The third is this display's notifications, as its row on Screens has them.
+ * them. The first two are kept in this browser, and read by Pages when it is next drawn; in a
+ * browser that keeps nothing they hold for as long as Settings is open. The third is this
+ * display's notifications, as its row under This browser and on the Displays page have them.
  */
 function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: Promise<unknown>) => Promise<void> }) {
   const convex = useConvex()
@@ -648,17 +648,14 @@ export function Settings({
   owner,
   display,
   onSignOut,
-  onTour,
-  tabbed = false,
+  starting = false,
 }: {
   user: string
   owner: boolean
   display: DisplayRow | null
   onSignOut: () => void
-  /** Opens the way into the tour. */
-  onTour?: () => void
-  /** Whether the view is under the owner's bar, where a tab already names it and the grid of pages has its own settings here. */
-  tabbed?: boolean
+  /** Whether the owner starts agents from Pages here, which has settings of its own at the top. */
+  starting?: boolean
 }) {
   const requestDeletion = useMutation(api.account.requestDeletion)
   const now = useNow()
@@ -744,13 +741,11 @@ export function Settings({
   }, [])
   return (
     <main className="list-view">
-      {!tabbed && (
-        <header className="list-head">
-          <h2>Settings</h2>
-        </header>
-      )}
-      {tabbed && owner && <StartsWith />}
-      {tabbed && <PagesChoices display={display} act={act} />}
+      <header className="list-head">
+        <h2>Settings</h2>
+      </header>
+      {starting && owner && <StartsWith />}
+      {starting && <PagesChoices display={display} act={act} />}
       {/* A display locked to a page leads back to it from here, and to nowhere else, and is unlocked here */}
       {display?.lockedTo && <LockedHere display={display} lockedTo={display.lockedTo} act={act} />}
       {rowError && (
@@ -761,7 +756,7 @@ export function Settings({
       <section>
         <h3>This browser</h3>
         <ul className="rows panel">
-          {display && <DisplayItem d={display} here owner={false} now={now} act={act} notifies={!tabbed} />}
+          {display && <DisplayItem d={display} here owner={false} now={now} act={act} />}
           <LivePreviews />
           <li className="row">
             <span className="row-main">
@@ -808,20 +803,6 @@ export function Settings({
             {downloadNote && <p role="status">{downloadNote}</p>}
           </section>
           <About />
-          {onTour && (
-            <ul className="rows panel">
-              <li className="row">
-                <span className="row-main">
-                  <span className="row-name">The tour</span>
-                </span>
-                <span className="row-actions">
-                  <button type="button" onClick={onTour}>
-                    Take the tour
-                  </button>
-                </span>
-              </li>
-            </ul>
-          )}
         </>
       )}
       {error && !erasing && (

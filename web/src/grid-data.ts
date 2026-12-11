@@ -6,6 +6,7 @@
 // because an agent finished. Everything here is worked out from what the backend gave.
 import type { AttentionCall } from '@it/protocol'
 import { appChoiceName } from './appmark'
+import { agentName } from './lib'
 import { atWorkNow, type Work } from './pages'
 import { atWork, type PageRow, type ScreenRow, standing, type WorkspaceRow } from './start-data'
 
@@ -28,7 +29,13 @@ export interface GridCard {
   key: string
   /** Where it opens. */
   href: string
+  /** Its id, which the search finds it by as it finds a page by its id: a page's slug, or a workspace's key. */
+  id: string
   title: string
+  /** The name of what made it, as the line under its name says it: the agent app, or for a workspace the way it runs. */
+  app: string | null
+  /** The agent app that made it, by its id, which the filter by agent app goes by. */
+  agent: string | null
   /** The agent app that made it, for its small mark, and how that app runs where it runs inside another. */
   harness: string | null
   via: string | null
@@ -43,8 +50,10 @@ export interface GridCard {
   mark: 'Working' | 'Stopped' | 'Could not start' | null
   /** Whether it finished, said something or opened a page since the person last opened it here. */
   unseen: boolean
-  /** The page its picture is of, or nothing before it has one. */
-  picture: { id: string; title: string; version: number } | null
+  /** The page its picture is of, or nothing before it has one. A page with nothing published yet is drawn as its stand-in. */
+  picture: { id: string; title: string; version: number | null } | null
+  /** How many things done on its page wait for its agent. */
+  pending: number
   /** Its agent's latest words, the newest last, drawn where it has no picture. */
   words: string[]
   /** The other screen it is shown on, or is to be shown on, by that screen's name. */
@@ -148,7 +157,10 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
   return {
     key,
     href: `/w/${w.key}`,
+    id: w.key,
     title: w.title,
+    app: appChoiceName(w.harness, w.via),
+    agent: w.harness,
     harness: w.harness,
     via: w.via,
     machine: w.machine.name,
@@ -159,6 +171,7 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
     mark: status === 'failed' ? 'Could not start' : sentence ? null : state === 'working' ? 'Working' : status === 'stopped' ? 'Stopped' : null,
     unseen: state === 'rest' && came > seenAt(seen, key),
     picture: face && face.version !== null ? { id: face.id, title: face.title, version: face.version } : null,
+    pending: face?.pending ?? 0,
     words: face ? [] : wordsOf(w),
     screen: shown ?? (w.showOn ? (screens.find((s) => s.id === w.showOn && !s.here)?.name ?? null) : null),
     call,
@@ -168,14 +181,17 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
 }
 
 /** The card of a page that is no workspace's face. Its agent says nothing to It of what it is doing, so its card says only that it is at work. */
-export function cardOfPage(p: PageCardRow & { version: number }, screens: readonly ScreenRow[], now: number, seen: SeenKept): GridCard {
+export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: number, seen: SeenKept): GridCard {
   const call = p.call ?? null
   const state: CardState = call ? 'needs' : atWorkNow(p.work ?? undefined, now) ? 'working' : 'rest'
   const key = pageCard(p.slug)
   return {
     key,
     href: `/p/${encodeURIComponent(p.slug)}`,
+    id: p.slug,
     title: p.title,
+    app: agentName(p.agent),
+    agent: p.agent,
     harness: p.session?.harness ?? p.agent,
     via: null,
     machine: p.machine,
@@ -186,6 +202,7 @@ export function cardOfPage(p: PageCardRow & { version: number }, screens: readon
     mark: state === 'working' ? 'Working' : null,
     unseen: state === 'rest' && Math.max(p.updatedAt, p.saidAt ?? 0) > seenAt(seen, key),
     picture: { id: p.id, title: p.title, version: p.version },
+    pending: p.pending,
     words: [],
     screen: shownOn(screens, p.slug, null),
     call,
@@ -196,7 +213,8 @@ export function cardOfPage(p: PageCardRow & { version: number }, screens: readon
 
 /**
  * Every card, in no order: one for each workspace, with the page its conversation opened last as
- * its picture, and one for each page that is no workspace's face.
+ * its picture, and one for each page that is no workspace's face, but a workspace's page that has
+ * nothing published yet.
  */
 export function cardsOf(
   pages: readonly PageCardRow[],
@@ -214,8 +232,48 @@ export function cardsOf(
     if (face) faces.add(face.slug)
     cards.push(cardOfWorkspace(w, face, screens, now, seen))
   }
-  for (const p of pages) if (!faces.has(p.slug) && p.version !== null) cards.push(cardOfPage(p as PageCardRow & { version: number }, screens, now, seen))
+  for (const p of pages) if (!faces.has(p.slug) && !staged(p)) cards.push(cardOfPage(p, screens, now, seen))
   return cards
+}
+
+/**
+ * Whether a page is a workspace's and has nothing published yet: its agent is still putting it up,
+ * and the workspace's own card stands for it until then. Any other page with nothing published is
+ * a card, drawn as its stand-in.
+ */
+const staged = (p: PageCardRow): boolean => p.version === null && Boolean(p.workspace)
+
+/** One thing the finder lists: a page that is no workspace's face, or a workspace, each with where it opens. */
+export interface Findable {
+  id: string
+  slug: string
+  title: string
+  agent: string | null
+  updatedAt: number
+  href: string
+}
+
+/**
+ * What the grid has a card for, as the finder lists it and the bar counts it: every workspace that
+ * is not archived, and every page that is not a workspace's face. Without workspaces it is the pages.
+ */
+export function findable(pages: readonly PageCardRow[], workspaces: readonly WorkspaceCardRow[] | undefined): Findable[] {
+  const listed = (workspaces ?? []).filter((w) => !w.archivedAt)
+  const faces = new Set(listed.map((w) => w.face?.slug).filter((s): s is string => Boolean(s)))
+  const bySlug = new Map(pages.map((p) => [p.slug, p]))
+  return [
+    ...listed.map((w) => ({
+      id: w.key,
+      slug: w.key,
+      title: w.title,
+      agent: w.harness,
+      updatedAt: Math.max(w.updatedAt, (w.face && bySlug.get(w.face.slug)?.updatedAt) || 0),
+      href: `/w/${w.key}`,
+    })),
+    ...pages
+      .filter((p) => !faces.has(p.slug) && !staged(p))
+      .map((p) => ({ id: p.id, slug: p.slug, title: p.title, agent: p.agent, updatedAt: p.updatedAt, href: `/p/${encodeURIComponent(p.slug)}` })),
+  ]
 }
 
 // ---------- filters and search ----------
@@ -238,42 +296,46 @@ export const inFilter = (c: GridCard, f: Filter): boolean =>
   (f === 'finished' && c.unseen) ||
   (f === 'pinned' && c.pinned)
 
-/** Whether a card is found by what was typed into the search: in its name, its agent app's or its machine's. */
+/** Whether a card is found by what was typed into the search: in its name or its id, as a page always was, and in its agent app's name or its machine's. */
 export function found(c: GridCard, typed: string): boolean {
   const q = typed.trim().toLowerCase()
-  return !q || `${c.title}\n${appChoiceName(c.harness, c.via)}\n${c.machine ?? ''}`.toLowerCase().includes(q)
+  return !q || c.id.includes(q) || `${c.title}\n${appChoiceName(c.harness, c.via)}\n${c.machine ?? ''}`.toLowerCase().includes(q)
 }
 
 // ---------- the order ----------
 
-export type Sort = 'newest' | 'oldest' | 'name'
-/** The orders the grid offers, each by its name. */
+export type Sort = 'newest' | 'oldest' | 'az' | 'za'
+/** The orders the grid offers, each by its name. The grid opens in the first. */
 export const SORTS: readonly { id: Sort; name: string }[] = [
   { id: 'newest', name: 'Newest' },
   { id: 'oldest', name: 'Oldest' },
-  { id: 'name', name: 'By name' },
+  { id: 'az', name: 'A–Z' },
+  { id: 'za', name: 'Z–A' },
 ]
 const BY: Record<Sort, (a: GridCard, b: GridCard) => number> = {
   newest: (a, b) => b.at - a.at,
   oldest: (a, b) => a.at - b.at,
-  name: (a, b) => a.title.localeCompare(b.title),
+  az: (a, b) => a.title.localeCompare(b.title),
+  za: (a, b) => b.title.localeCompare(a.title),
 }
 
 /**
- * The cards in the chosen order. With `liveFirst`, the cards that need the person come first,
- * then those at work, then the pinned, then the rest, each group in the chosen order. A card's
- * key settles what the order leaves equal, so that the same cards are always in the same order.
+ * The cards in the chosen order. Pinned cards come first, as they always have. Among the pinned and
+ * among the rest, with `liveFirst`, the cards that need the person come first, then those at work,
+ * then the others, each group in the chosen order. A card's key settles what the order leaves
+ * equal, so that the same cards are always in the same order.
  */
 export function sorted(cards: readonly GridCard[], sort: Sort, liveFirst: boolean): GridCard[] {
-  const rank = (c: GridCard) => (!liveFirst ? 0 : c.state === 'needs' ? 0 : c.state === 'working' ? 1 : c.pinned ? 2 : 3)
-  return [...cards].sort((a, b) => rank(a) - rank(b) || BY[sort](a, b) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+  const rank = (c: GridCard) => (!liveFirst ? 0 : c.state === 'needs' ? 0 : c.state === 'working' ? 1 : 2)
+  return [...cards].sort((a, b) => Number(b.pinned) - Number(a.pinned) || rank(a) - rank(b) || BY[sort](a, b) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
 }
 
 /**
  * The cards as the grid shows them, and the order to hold them to from now on. With no order held
  * yet they are sorted, and that order is held. With one held, each card stays where it is,
- * whatever has changed about it since, and a card the order does not know goes first, in the
- * chosen order among the others like it. A card that is gone keeps its place for when it is back.
+ * whatever has changed about it since, and a card the order does not know goes first among the
+ * pinned or among the rest, whichever it is, in the chosen order among the others like it: the
+ * pinned still come first. A card that is gone keeps its place for when it is back.
  */
 export function arranged(cards: readonly GridCard[], held: readonly string[] | null, sort: Sort, liveFirst: boolean): { cards: GridCard[]; order: string[] } {
   if (!held) {
@@ -287,17 +349,15 @@ export function arranged(cards: readonly GridCard[], held: readonly string[] | n
     liveFirst,
   )
   const known = cards.filter((c) => place.has(c.key)).sort((a, b) => place.get(a.key)! - place.get(b.key)!)
-  return { cards: [...fresh, ...known], order: fresh.length ? [...fresh.map((c) => c.key), ...held] : [...held] }
+  const pinnedFirst = [...fresh.filter((c) => c.pinned), ...known.filter((c) => c.pinned), ...fresh.filter((c) => !c.pinned), ...known.filter((c) => !c.pinned)]
+  return { cards: pinnedFirst, order: fresh.length ? [...fresh.map((c) => c.key), ...held] : [...held] }
 }
 
 // ---------- what the person chose for the grid ----------
 
-/** Where the order chosen last is kept, and whether cards at work and cards that need the person come first. */
-export const SORT_KEPT = 'it.grid.sort'
+/** Where this browser keeps whether cards at work and cards that need the person come first. */
 export const LIVE_FIRST_KEPT = 'it.grid.liveFirst'
 
-/** The order kept in this browser, or Newest. */
-export const sortKept = (said: string | null | undefined): Sort => (SORTS.some((s) => s.id === said) ? (said as Sort) : 'newest')
 /** Whether cards at work and cards that need the person come first: they do unless the person switched that off here. */
 export const liveFirstKept = (said: string | null | undefined): boolean => said !== 'off'
 /** Whether they come first, as this browser keeps it. A browser that keeps nothing, or will not be read, says they do. */

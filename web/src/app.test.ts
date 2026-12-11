@@ -184,7 +184,7 @@ describe('a browser that is not paired', () => {
     expect(host.textContent).toContain('Connect this browser')
     // On the machine It runs on, and on any other screen
     expect(host.querySelector('.copyable-text')!.textContent).toBe('it site')
-    expect(host.textContent).toContain('A second screen is added from Screens')
+    expect(host.textContent).toContain('A second screen is added from Displays')
     expect(host.querySelector('input[aria-label="Pairing code"]')).not.toBeNull()
     expect(names()).toEqual(['/session/token'])
   })
@@ -393,7 +393,7 @@ describe('what each kind of session is shown', () => {
   test('the owner has the machines and the displays beside the pages', async () => {
     cookie = CODES.ownercode00000000001!
     await start()
-    expect(sections()).toEqual(['Pages', 'Machines', 'Screens'])
+    expect(sections()).toEqual(['Pages', 'Machines', 'Displays'])
   })
 
   test('a screen has its pages and its own settings, and no way to what is the owner’s, by a link or by an address', async () => {
@@ -873,6 +873,40 @@ describe('the owner, where It has workspaces', () => {
       pinned: false,
     },
   ]
+  /** A workspace as the list gives it, at rest. */
+  const workspace = (key: string, title: string, over: Record<string, unknown> = {}) => ({
+    key,
+    title,
+    harness: 'codex',
+    via: null,
+    machine: { id: 'm1', name: 'studio' },
+    folder: 'it',
+    folderPath: '~/code/it',
+    status: 'idle',
+    failure: null,
+    stopping: false,
+    facts: {
+      start: 'handed_off',
+      startStopped: false,
+      bound: true,
+      via: null,
+      run: null,
+      turn: null,
+      ended: null,
+      stoppedAt: null,
+      machine: { seenAt: Date.now(), off: false, revoked: false },
+    },
+    said: null,
+    doing: null,
+    doings: [],
+    call: null,
+    pinned: false,
+    face: null,
+    createdAt: Date.now() - 60_000,
+    updatedAt: Date.now() - 60_000,
+    archivedAt: null,
+    ...over,
+  })
   beforeEach(() => {
     answers['displays:register'] = () => ({ ...DISPLAY, takes: ['workspaces.start'] })
     answers['displays:heartbeat'] = () => ({ now: Date.now(), takes: ['workspaces.start'] })
@@ -880,47 +914,67 @@ describe('the owner, where It has workspaces', () => {
     watched['machines:list'] = []
     watched['artifacts:list'] = PAGES
   })
-  const lit = () => [...host.querySelectorAll('.fr-tabs a[aria-current="page"]')].map((a) => a.textContent)
-  const names = () => [...host.querySelectorAll('.gr-name')].map((t) => t.textContent)
-  const field = () => host.querySelector('.fr-find input') as HTMLInputElement
+  const lit = () => [...host.querySelectorAll('header.bar nav a[aria-current="page"]')].map((a) => a.textContent)
+  const names = () => [...host.querySelectorAll('.page-card .card-title')].map((t) => t.textContent)
+  const field = () => host.querySelector('.grid-search') as HTMLInputElement
   const typed = (words: string) =>
     act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), words)
       field().dispatchEvent(new Event('input', { bubbles: true }))
       await tick()
     })
+  const finderKeys = () =>
+    act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))
+      await tick()
+    })
+  const found = () => [...host.querySelectorAll('.finder-result-title')].map((t) => t.textContent)
 
-  test('the grid of pages and every view beside it are drawn under one bar of four tabs, which is not drawn afresh from one to the next', async () => {
+  test('the grid of pages and every view beside it are under the bar the site has everywhere, with its three tabs, and the pill floats over the grid', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')
-    const bar = host.querySelector('.fr-bar')
+    const bar = host.querySelector('header.bar') as HTMLElement
     expect(bar).not.toBeNull()
-    // The bar a screen has is not drawn for the owner, whose views are all under this one
-    expect(host.querySelector('header.bar')).toBeNull()
-    expect([...host.querySelectorAll('.fr-tabs a')].map((a) => a.textContent)).toEqual(['Pages', 'Machines', 'Screens', 'Settings'])
+    expect(sections()).toEqual(['Pages', 'Machines', 'Displays'])
     expect(lit()).toEqual(['Pages'])
+    // The bar has everything it has anywhere: the search, the count, the dot, the version, the bell, the tour and the menu
+    expect(field().getAttribute('placeholder')).toBe('Search pages')
+    expect(bar.querySelector('.grid-kbd')).not.toBeNull()
+    expect(bar.querySelector('.grid-meta-count')!.textContent).toBe('2 pages')
+    expect(bar.querySelector('.grid-meta-live .live-dot')).not.toBeNull()
+    expect(bar.querySelector('.grid-version')!.textContent).toBe(`v${version}`)
+    expect(bar.querySelector('.bell')).not.toBeNull()
+    expect(bar.querySelector('button[aria-label="Take the tour"]')).not.toBeNull()
+    expect(bar.querySelector('button[aria-label="More"]')).not.toBeNull()
+    // Settings is reached from the menu, as the way out is
+    await act(async () => bar.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.click())
+    expect([...bar.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual(['Settings', 'Sign out'])
     // The front screen is the grid, with the pill that starts an agent over its foot
     expect(names()).toEqual(expect.arrayContaining(['Kitchen plan', 'Evening chess']))
     expect(host.querySelector('.pl-dock .pl')).not.toBeNull()
-    // Nothing else is in the bar: the mark, the tabs and the search
-    expect([...bar!.children].map((c) => c.className)).toEqual(['fr-mark', 'fr-tabs', 'fr-gap', 'fr-find', 'fr-find-open'])
     const { navigate } = await import('./lib')
     for (const [at, tab] of [
-      ['/machines', 'Machines'],
-      ['/displays', 'Screens'],
-      ['/settings', 'Settings'],
-      ['/', 'Pages'],
+      ['/machines', ['Machines']],
+      ['/displays', ['Displays']],
+      ['/settings', []],
+      ['/', ['Pages']],
     ] as const) {
       await act(async () => {
         navigate(at)
         await tick()
       })
-      expect(host.querySelector('.fr-bar'), at).toBe(bar)
-      expect(host.querySelector('header.bar'), at).toBeNull()
-      expect(lit(), at).toEqual([tab])
-      expect(host.querySelector('.shell')!.getAttribute('data-view')).toBe('frame')
-      expect(host.querySelector('.fr-view > main'), at).not.toBeNull()
+      expect(host.querySelector('header.bar'), at).not.toBeNull()
+      expect(lit(), at).toEqual(tab)
+      expect(host.querySelector('.shell')!.getAttribute('data-view')).toBe('site')
+      expect(host.querySelector('.bell'), at).not.toBeNull()
     }
+    // The pill is on Pages alone
+    await act(async () => {
+      navigate('/machines')
+      await tick()
+    })
+    expect(host.querySelector('.pl')).toBeNull()
+    expect(host.querySelector('.list-head h2')!.textContent).toBe('Machines')
   })
 
   test('the address the grid of pages had still shows it, and becomes the one it has now', async () => {
@@ -931,70 +985,84 @@ describe('the owner, where It has workspaces', () => {
     expect(location.pathname).toBe('/')
   })
 
-  test('the search in the bar narrows the grid as it is typed, and from another tab goes to the pages', async () => {
+  test('the bar counts a card for each workspace and each page that is no workspace’s face', async () => {
     cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = [...PAGES, { ...PAGES[0]!, id: 'page-3', slug: 'notes-page', title: 'Release notes', workspace: 'wnotesaaaaaaaaaaaaa' }]
+    watched['workspaces:list'] = [
+      workspace('wnotesaaaaaaaaaaaaa', 'Release notes', { face: { slug: 'notes-page', title: 'Release notes', version: 1 } }),
+      workspace('wboardaaaaaaaaaaaaa', 'A scoreboard'),
+    ]
     await start('/')
-    expect([field().getAttribute('aria-label'), field().getAttribute('placeholder')]).toEqual(['Search', 'Search'])
-    await typed('chess')
-    expect(names()).toEqual(['Evening chess'])
-    // The first Escape takes the words away, and the next leaves the field
-    field().focus()
-    await act(async () => {
-      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-      await tick()
-    })
-    expect(field().value).toBe('')
-    expect(document.activeElement).toBe(field())
-    expect(names()).toHaveLength(2)
-    await act(async () => {
-      field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
-      await tick()
-    })
-    expect(document.activeElement).not.toBe(field())
-    // Going to another tab lets go of what was searched for, and typed there, the words search the pages
-    await typed('chess')
-    const { navigate } = await import('./lib')
-    await act(async () => {
-      navigate('/machines')
-      await tick()
-    })
-    expect(field().value).toBe('')
-    await typed('plan')
-    expect(location.pathname).toBe('/')
-    expect(names()).toEqual(['Kitchen plan'])
+    expect(host.querySelector('.grid-meta-count')!.textContent).toBe('4 pages')
+    expect(names().sort()).toEqual(['A scoreboard', 'Evening chess', 'Kitchen plan', 'Release notes'])
   })
 
-  test('the search’s keys put the keyboard in it from any tab, and from an opened page, which goes back to the pages for it', async () => {
+  test('the search in the bar narrows the grid as it is typed, by a name or an id, and Clear search takes the words away', async () => {
     cookie = CODES.ownercode00000000001!
+    await start('/')
+    await typed('chess')
+    expect(names()).toEqual(['Evening chess'])
+    await typed('plan')
+    expect(names()).toEqual(['Kitchen plan'])
+    await typed('quarterly taxes')
+    expect(host.querySelector('.grid-empty-line')!.textContent).toBe('No pages match “quarterly taxes”')
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.grid-empty button')].find((b) => b.textContent === 'Clear search')!.click())
+    expect(field().value).toBe('')
+    expect(names()).toHaveLength(2)
+  })
+
+  test('Ctrl K opens the finder over any view, an opened page and a workspace included, and the finder lists workspaces, which open as themselves', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['workspaces:list'] = [workspace('wboardaaaaaaaaaaaaa', 'A scoreboard')]
     watched['artifacts:get'] = PAGES[0]
     await start('/settings')
-    const keys = () =>
-      act(async () => {
-        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))
-        await new Promise((r) => requestAnimationFrame(r))
-        await tick()
-      })
-    await keys()
-    expect(document.activeElement).toBe(field())
+    await finderKeys()
+    expect(host.querySelector('.finder-overlay')).not.toBeNull()
     expect(location.pathname).toBe('/settings')
-    // No finder opens over the owner's views
+    expect(found().sort()).toEqual(['A scoreboard', 'Evening chess', 'Kitchen plan'])
+    const input = host.querySelector('.finder-input') as HTMLInputElement
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'score')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await tick()
+    })
+    expect(found()).toEqual(['A scoreboard'])
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      await tick()
+    })
+    expect(location.pathname).toBe('/w/wboardaaaaaaaaaaaaa')
     expect(host.querySelector('.finder-overlay')).toBeNull()
+    // Over the workspace, and over an opened page, the keys open it where the person is
+    await finderKeys()
+    expect(host.querySelector('.finder-overlay')).not.toBeNull()
+    expect(location.pathname).toBe('/w/wboardaaaaaaaaaaaaa')
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      await tick()
+    })
     const { navigate } = await import('./lib')
     await act(async () => {
       navigate('/p/plan')
       await tick()
     })
-    expect(host.querySelector('.fr-bar')).toBeNull()
-    await keys()
-    expect(location.pathname).toBe('/')
-    expect(document.activeElement).toBe(field())
+    await finderKeys()
+    expect(host.querySelector('.finder-overlay')).not.toBeNull()
+    expect(location.pathname).toBe('/p/plan')
   })
 
-  test('a page that is shown has the window to itself, with no bar of tabs', async () => {
+  test('the ⌘K button in the search opens the finder', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    await act(async () => host.querySelector<HTMLButtonElement>('.grid-kbd')!.click())
+    expect(host.querySelector('.finder-overlay')).not.toBeNull()
+  })
+
+  test('a page that is shown has the window to itself, with no bar of the site’s', async () => {
     cookie = CODES.ownercode00000000001!
     watched['artifacts:get'] = PAGES[0]
     await start('/p/plan')
-    expect(host.querySelector('.fr-bar')).toBeNull()
+    expect(host.querySelector('header.bar.grid-header')).toBeNull()
     expect(host.querySelector('.hm-side')).toBeNull()
     expect(host.querySelector('.shell')!.getAttribute('data-view')).toBe('page')
   })
@@ -1006,7 +1074,7 @@ describe('the owner, where It has workspaces', () => {
     localStorage.setItem('it.grid.seen', JSON.stringify({ since: 1, at: {} }))
     await start('/')
     const dotted = () =>
-      [...host.querySelectorAll('.gr-card')].filter((c) => c.querySelector('.gr-unseen')).map((c) => c.querySelector('.gr-name')!.textContent)
+      [...host.querySelectorAll('.page-card')].filter((c) => c.querySelector('.card-unseen')).map((c) => c.querySelector('.card-title')!.textContent)
     expect(dotted().sort()).toEqual(['Evening chess', 'Kitchen plan'])
     const { navigate } = await import('./lib')
     await act(async () => {
@@ -1019,7 +1087,7 @@ describe('the owner, where It has workspaces', () => {
     })
     expect(dotted()).toEqual(['Evening chess'])
     // And the keys are on the card that was open
-    expect(document.activeElement?.querySelector('.gr-name')?.textContent).toBe('Kitchen plan')
+    expect(document.activeElement?.closest('.page-card')?.querySelector('.card-title')?.textContent).toBe('Kitchen plan')
   })
 
   test('a page started here on which the person stayed on Pages takes them nowhere when its agent brings it up, and any other workspace’s is gone to', async () => {
@@ -1042,15 +1110,14 @@ describe('the owner, where It has workspaces', () => {
     }
     await shows('board', 5)
     expect(location.pathname).toBe('/')
-    expect(host.querySelector('.gr-view')).not.toBeNull()
+    expect(host.querySelector('main.grid-view')).not.toBeNull()
     await shows('notes', 6)
     expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
   })
 
-  test('a screen keeps its grid of pages and the bar over it, and is given no tabs of the owner’s', async () => {
+  test('a screen keeps its grid of pages and the bar over it, and is given no tabs of the owner’s and no pill', async () => {
     cookie = CODES.screencode0000000002!
     await start('/')
-    expect(host.querySelector('.fr-bar')).toBeNull()
     expect(host.querySelector('header.bar')).not.toBeNull()
     expect(sections()).toEqual(['Pages'])
     expect(host.querySelector('.pl')).toBeNull()
@@ -1126,7 +1193,7 @@ describe('a display locked to a page', () => {
     watched['artifacts:get'] = PAGE
     watched['displays:mine'] = locked
     await start('/p/plan')
-    const toSettings = () => host.querySelector<HTMLButtonElement>('header button[aria-label="This screen’s settings"]')!
+    const toSettings = () => host.querySelector<HTMLButtonElement>('header button[aria-label="This display’s settings"]')!
     expect(host.querySelector('header .lock-mark')!.textContent).toBe('Locked hereUnlock')
     await act(async () => {
       toSettings().click()
@@ -1151,7 +1218,7 @@ describe('a display locked to a page', () => {
       toSettings().click()
       await tick()
     })
-    expect(host.textContent).toContain('This screen is locked to “Plan”')
+    expect(host.textContent).toContain('This display is locked to “Plan”')
     await press('Back to the page')
     expect(location.pathname).toBe('/p/plan')
     await act(async () => {
@@ -1200,7 +1267,7 @@ describe('a display locked to a page', () => {
     watched['displays:mine'] = { ...DISPLAY, lockedTo: null, lockEnded: false }
     answers['displays:lock'] = () => ({ revoked: true })
     await start('/p/plan')
-    await act(async () => void host.querySelector<HTMLButtonElement>('header button[aria-label="Lock this screen to this page"]')!.click())
+    await act(async () => void host.querySelector<HTMLButtonElement>('header button[aria-label="Lock this display to this page"]')!.click())
     expect(asked.find((a) => a.what === 'displays:lock')!.args).toEqual({ displayId: 'display-1', artifactId: 'page-1' })
   })
 
@@ -1208,7 +1275,7 @@ describe('a display locked to a page', () => {
     cookie = CODES.ownercode00000000001!
     watched['displays:mine'] = { ...DISPLAY, lockedTo: null, lockEnded: true }
     await start('/')
-    expect(host.textContent).toContain('The page this screen was locked to was deleted, so the screen is not locked any more.')
+    expect(host.textContent).toContain('The page this display was locked to was deleted, so the display is not locked any more.')
     await press('OK')
     expect(names()).toContain('displays:lockEndedSeen')
   })

@@ -22,7 +22,7 @@ import {
 import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
-import { agentName, ageSaid, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
+import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { Mounts } from './mount'
@@ -65,7 +65,7 @@ export interface Card {
 export { agentName }
 
 /** A hue for a page, from its id: the same page has the same one on every display, and two neighbours seldom share one. */
-function hueOf(id: string): number {
+export function hueOf(id: string): number {
   let h = 2166136261
   for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619)
   return (h >>> 0) % 360
@@ -236,7 +236,7 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                     aria-label="Delete"
                     onClick={(e) => {
                       const from = e.currentTarget
-                      if (confirm(`Delete “${p.title}”? It will leave every screen.`)) act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
+                      if (confirm(`Delete “${p.title}”? It will leave every display.`)) act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
                       else close(from)
                     }}
                   >
@@ -261,7 +261,7 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                   {p.pinned && <span className="card-pin" role="img" aria-label="Pinned" />}
                   {p.title}
                 </a>
-                <span className="card-meta card-sub">{[agentName(p.agent), p.machine, ageSaid(p.updatedAt, now)].filter(Boolean).join(' · ')}</span>
+                <span className="card-meta card-sub">{[agentName(p.agent), p.machine, ago(p.updatedAt, now)].filter(Boolean).join(' · ')}</span>
               </div>
               {/* A screen that cannot hover is shown this in place of the tray, which it opens. Opened from the keyboard, it takes the focus to the first action */}
               {owner && (
@@ -391,14 +391,14 @@ function Lock({ display, page, here }: { display: LockableDisplay; page: { id: s
         <button
           type="button"
           className="lock-mark"
-          title="This screen keeps to this page, and agents show no other page here. Press to unlock it."
+          title="This display keeps to this page, and agents show no other page here. Press to unlock it."
           onClick={() => void unlock({ displayId: display.id as Id<'displays'> }).catch(failed)}
         >
           <IconLock />
           <span>Locked here</span>
           <span className="lock-mark-how">Unlock</span>
         </button>
-        <button type="button" className="nav-action" title="This screen’s settings" aria-label="This screen’s settings" onClick={() => navigate('/settings')}>
+        <button type="button" className="nav-action" title="This display’s settings" aria-label="This display’s settings" onClick={() => navigate('/settings')}>
           <IconSettings />
         </button>
       </>
@@ -407,8 +407,8 @@ function Lock({ display, page, here }: { display: LockableDisplay; page: { id: s
     <button
       type="button"
       className="nav-action"
-      title="Lock this screen to this page: it keeps to it, and agents show no other page here"
-      aria-label="Lock this screen to this page"
+      title="Lock this display to this page: it keeps to it, and agents show no other page here"
+      aria-label="Lock this display to this page"
       onClick={() =>
         void lock({ displayId: display.id as Id<'displays'>, artifactId: page.id as Id<'artifacts'> }).then((r) => r.revoked || say(NOT_YET_REVOKED), failed)
       }
@@ -500,7 +500,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
         <div className="page-nav-titlewrap">
           <h1 className="page-title page-nav-title">{page.title}</h1>
           <div className="page-meta page-nav-meta">
-            {[agentName(page.agent), page.machine, ageSaid(page.updatedAt, now)].filter(Boolean).map((part, i) => (
+            {[agentName(page.agent), page.machine, ago(page.updatedAt, now)].filter(Boolean).map((part, i) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: a fixed few, in a fixed order
               <span key={i} className="page-nav-meta-part">
                 {i > 0 && <span className="page-nav-meta-dot" />}

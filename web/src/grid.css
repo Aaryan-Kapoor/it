@@ -1,78 +1,40 @@
-/* The grid of pages, in the site's own tokens (styles.css) and the frame's (frame.css). A card is
-   a picture with two lines under it. Amber is only a card that needs the person, green only one
-   whose agent is at work, and the white dot only one that something came of. What lies over a
-   picture is the site's chip: darker than the page, with a hairline. */
+/* What the owner's grid of pages adds to the grid every page has (styles.css): the filters by
+   state, a workspace's words where it has no picture yet, the one chip that says a card's agent is
+   at work or needs the person, the amber edge of a card that needs them, the white dot of one that
+   something came of, the archived pages, and the room the pill floats in. Amber is only a card that
+   needs the person, and green only one whose agent is at work. */
 
-.gr-view {
-  position: relative;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+/* The pill floats over the grid's foot (pill.css): it stays at the foot of the window as the grid
+   scrolls under it, and the grid keeps room there for its last cards to scroll clear of it */
+.site .pl-dock {
+  position: fixed;
 }
-/* The pill floats over the grid's foot (pill.css), so the grid keeps room there for its last cards to scroll clear of it */
-.gr-scroll {
-  flex: 1;
-  min-height: 0;
-  padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px));
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-  scrollbar-width: none;
+.site .pl-dock[data-shape="room"] {
+  top: calc(var(--header-h) + 32px);
 }
-.gr-scroll::-webkit-scrollbar {
-  display: none;
+main.grid-view--pill {
+  padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
 }
 
-/* Over the grid: the filters, and at the right the order */
-.gr-head {
+/* The filters: by agent app, where more than one app made the cards, and by state, each state with
+   its dot, lit while something is in it and dim while nothing is */
+.grid-filters {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 26px var(--gutter) 18px;
-}
-.gr-filters {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.gr-filter,
-.gr-order {
+  gap: 6px;
   flex: none;
-  display: flex;
+}
+.grid-states {
+  padding-left: 8px;
+  margin-left: 2px;
+  border-left: 1px solid var(--line);
+}
+.grid-states .grid-chip {
+  display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 5px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--r-pill);
-  background: none;
-  color: var(--fr-fg-2);
-  font-size: 12.5px;
-  font-weight: 500;
-  line-height: 1.35;
-  white-space: nowrap;
-  cursor: pointer;
-  transition:
-    background 0.12s var(--ease-swift),
-    color 0.12s var(--ease-swift);
 }
-.gr-filter:hover,
-.gr-order:hover,
-.gr-order[aria-expanded="true"] {
-  color: var(--fg);
-}
-.gr-filter[aria-pressed="true"] {
-  background: var(--fg);
-  color: var(--bg);
-}
-.gr-order {
-  gap: 6px;
-  padding: 5px 10px;
-  margin-right: -10px;
-}
-/* The dot of a filter that says a state: lit while something is in it, dim while nothing is, so that the row never moves */
-.gr-dot {
+.grid-dot {
   flex: none;
   width: 6px;
   height: 6px;
@@ -80,121 +42,55 @@
   background: currentColor;
   opacity: 0.28;
 }
-.gr-dot[data-lit] {
+.grid-dot[data-lit] {
   opacity: 1;
 }
-.gr-dot[data-lit][data-dot="working"] {
+.grid-dot[data-lit][data-dot="working"] {
   background: var(--ok);
 }
-.gr-dot[data-lit][data-dot="needs"] {
+.grid-dot[data-lit][data-dot="needs"] {
   background: var(--wait);
 }
-.gr-dot[data-lit][data-dot="finished"] {
+.grid-dot[data-lit][data-dot="finished"] {
   background: var(--fg);
 }
-.gr-filter[aria-pressed="true"] .gr-dot[data-dot="finished"] {
+.grid-chip--active .grid-dot[data-dot="finished"] {
   background: var(--bg);
 }
 
-/* The grid */
-.gr-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--card-min), 1fr));
-  gap: 26px 22px;
-  padding: 0 var(--gutter) 40px;
-  list-style: none;
-}
-.gr-item {
-  position: relative;
-  min-width: 0;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .gr-item {
-    animation: gr-in 0.24s var(--ease-out) both;
-  }
-}
-@keyframes gr-in {
-  from {
-    opacity: 0;
-  }
-}
-.gr-card {
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-  min-width: 0;
-  color: var(--fg);
-  text-decoration: none;
-  -webkit-tap-highlight-color: transparent;
-  -webkit-touch-callout: none;
-}
-.gr-card:focus-visible {
-  outline: 2px solid var(--fg);
-  outline-offset: 4px;
-  border-radius: calc(var(--card-radius) + 2px);
-}
-
-/* The picture: the page itself, drawn small, or its agent's latest words before it has one */
-.gr-pic {
-  position: relative;
-  display: block;
-  width: 100%;
-  aspect-ratio: 16 / 10;
-  border-radius: var(--card-radius);
-  overflow: hidden;
-  background: var(--interactive);
-  box-shadow: var(--shadow-card);
-  transform: translateZ(0);
-}
-.gr-pic::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  border-radius: inherit;
-  pointer-events: none;
-  box-shadow: inset 0 0 0 1px var(--line);
-  transition: box-shadow 0.16s var(--ease-swift);
-}
-.gr-item:hover .gr-pic::after {
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-}
 /* A card that needs the person has an amber edge round its picture */
-.gr-item[data-state="needs"] .gr-pic::after,
-.gr-item[data-state="needs"]:hover .gr-pic::after {
+.page-card[data-state="needs"] .card-preview::after,
+.page-card[data-state="needs"]:hover .card-preview::after,
+.page-card[data-state="needs"]:focus-within .card-preview::after {
   box-shadow: inset 0 0 0 1.5px var(--wait);
 }
-.gr-cover {
+
+/* A workspace's agent's latest words, where it has no picture yet: the oldest go out of sight at the top first */
+.card-words {
   position: absolute;
-  inset: 0;
-  display: block;
-}
-/* The words begin under the corner's mark, and the oldest of them go out of sight there first */
-.gr-words {
-  position: absolute;
-  inset: 38px 0 0;
+  inset: 34px 0 0;
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
   gap: 5px;
-  padding: 2px 15px 34px;
+  padding: 2px 15px 36px;
   overflow: hidden;
-  color: var(--fr-fg-2);
+  color: var(--fg-muted);
   font-size: 12px;
   line-height: 1.45;
 }
 /* Each of its lines is two rows at most. Cut by its height and not by a clamp, which would put the caret on a row of its own */
-.gr-words > span {
+.card-words > span {
   display: block;
   flex: none;
   max-height: 2.9em;
   overflow: hidden;
 }
-.gr-words > span:last-child {
+.card-words > span:last-child {
   color: var(--fg);
 }
 /* The caret after the words of an agent that is at work */
-.gr-words[data-live] > span:last-child::after {
+.card-words[data-live] > span:last-child::after {
   content: "";
   display: inline-block;
   width: 6px;
@@ -204,24 +100,25 @@
   background: currentColor;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .gr-words[data-live] > span:last-child::after {
-    animation: gr-caret 1.1s steps(2, jump-none) infinite;
+  .card-words[data-live] > span:last-child::after {
+    animation: card-caret 1.1s steps(2, jump-none) infinite;
   }
 }
-@keyframes gr-caret {
+@keyframes card-caret {
   to {
     opacity: 0;
   }
 }
 
-/* The one mark of a card's state: the agent's own sentence at the picture's foot, or, where it has none, a word in the picture's corner */
-.gr-chip,
-.gr-mark {
+/* The one chip of a card's state, at its picture's foot: the agent's own sentence, or the word for the state where it has none */
+.card-state {
   position: absolute;
   z-index: 4;
   left: 9px;
+  bottom: 9px;
   display: flex;
   align-items: center;
+  gap: 7px;
   max-width: calc(100% - 18px);
   padding: 3px 9px;
   border: 1px solid var(--chip-line);
@@ -229,203 +126,122 @@
   background: var(--chip-bg);
   color: var(--chip-fg);
   box-shadow: var(--chip-shadow);
-  backdrop-filter: blur(12px) saturate(1.6);
+  backdrop-filter: blur(12px) saturate(160%);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
   font-size: 10.5px;
+  font-weight: 450;
   line-height: 1.5;
   white-space: nowrap;
+  animation: pill-in 0.28s var(--ease-out) both;
 }
-.gr-chip {
-  bottom: 9px;
-  gap: 7px;
-  font-weight: 450;
+.card-state[data-mark] {
+  font-weight: 550;
 }
-.gr-chip > span {
+.card-state > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.gr-mark {
-  top: 9px;
-  gap: 6px;
-  font-weight: 550;
-}
-.gr-chip i,
-.gr-mark i {
+.card-state i {
   flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--ok);
 }
-.gr-item[data-state="needs"] .gr-chip i {
+.page-card[data-state="needs"] .card-state i {
   background: var(--wait);
 }
+/* The tray comes up over the chip's end, under the pointer or the keys */
+.page-card:hover .card-state,
+.page-card:focus-within .card-state,
+.page-card.is-menu-open .card-state {
+  max-width: calc(100% - 128px);
+}
 
-/* Under the picture: the name, and one line of who made it, where and when */
-.gr-meta {
-  display: block;
-  min-width: 0;
-  padding: 0 2px;
-}
-.gr-name {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 13.5px;
-  font-weight: 600;
-  line-height: 1.35;
-  letter-spacing: -0.008em;
-}
 /* The white dot before a name: something came of it since the person last opened it */
-.gr-unseen {
+.card-unseen {
   display: inline-block;
   width: 7px;
   height: 7px;
-  margin: 0 8px 2px 0;
+  margin: 0 7px 2px 0;
   border-radius: 50%;
   background: var(--fg);
   vertical-align: middle;
 }
-.gr-who {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 3px;
-  min-width: 0;
-  color: var(--fr-fg-3);
-  font-size: 12px;
-  line-height: 18px;
-  white-space: nowrap;
-}
-.gr-who .amark {
-  flex: none;
-}
-.gr-who-t {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.gr-pinned,
-.gr-screen {
-  flex: none;
+/* The other display a card is shown on, after the line of who made it */
+.card-screen {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  margin-left: 4px;
+  margin-left: 8px;
+  vertical-align: bottom;
 }
-.gr-screen {
-  min-width: 0;
-  flex: 0 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.gr-screen svg {
+.card-screen svg {
   flex: none;
 }
-.gr-rename {
-  width: 100%;
-  padding: 0 4px;
-  margin: -1px -5px;
-  border: 1px solid var(--line-strong);
-  border-radius: 6px;
-  outline: 0;
-  background: var(--interactive);
-  color: var(--fg);
-  font: inherit;
-  letter-spacing: inherit;
-}
 
-/* The pin comes up over the picture under the pointer or the keys */
-.gr-pin,
-.gr-back {
+/* An archived card offers to come back, where another has its tray */
+.card-back {
   position: absolute;
-  z-index: 5;
-  top: 8px;
+  z-index: 6;
   right: 8px;
-  display: grid;
-  place-items: center;
-  height: 26px;
+  bottom: 8px;
+  height: 28px;
+  padding: 0 11px;
   border: 1px solid var(--chip-line);
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   background: var(--chip-bg);
   color: var(--chip-fg);
   box-shadow: var(--chip-shadow);
-  backdrop-filter: blur(12px);
-  cursor: pointer;
-}
-.gr-pin {
-  width: 26px;
-  opacity: 0;
-  transition: opacity 0.12s var(--ease-swift);
-}
-.gr-item:hover .gr-pin,
-.gr-item:focus-within .gr-pin {
-  opacity: 1;
-}
-.gr-pin:hover,
-.gr-back:hover {
-  background: color-mix(in oklab, var(--chip-bg) 82%, var(--chip-fg));
-}
-.gr-pin[aria-pressed="true"] svg {
-  fill: currentColor;
-}
-.gr-back {
-  padding: 0 10px;
+  backdrop-filter: blur(14px) saturate(160%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
   font-size: 11.5px;
   font-weight: 550;
-}
-
-/* Nothing in the grid: one line, and for a search that found nothing the way to make it */
-.gr-none {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 22px 2px;
-  color: var(--fr-fg-2);
-  font-size: 13.5px;
-}
-.gr-make {
-  height: 30px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: var(--r-pill);
-  background: var(--fg);
-  color: var(--bg);
-  font-size: 12.5px;
-  font-weight: 550;
   cursor: pointer;
 }
-.gr-make:hover {
-  background: color-mix(in oklab, var(--fg) 88%, var(--bg));
+.card-back:hover {
+  background: var(--chip-hover);
 }
-.gr-foot,
-.gr-more {
-  padding: 0 var(--gutter) 36px;
+
+/* Where nothing is found: what was looked for and Clear search, and beside it the way to make it */
+.grid-empty-acts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
-.gr-more {
+
+/* The way to the archived pages, at the grid's foot */
+.grid-foot {
+  position: relative;
+  z-index: 1;
+  padding: 24px var(--gutter) 0;
+}
+.grid-more {
   grid-column: 1 / -1;
-  padding: 0;
 }
-.gr-archived {
-  margin-left: -10px;
-  padding: 5px 10px;
-  border: 0;
+.grid-archived {
+  margin-left: -12px;
+  padding: 5px 12px;
+  border: 1px solid transparent;
   border-radius: var(--r-pill);
   background: none;
-  color: var(--fr-fg-3);
+  color: var(--fg-muted);
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
+  transition:
+    background 0.15s var(--ease-swift),
+    color 0.15s var(--ease-swift);
 }
-.gr-archived:hover,
-.gr-archived[aria-pressed="true"] {
+.grid-archived:hover {
   color: var(--fg);
+  background: var(--interactive);
 }
-.gr-archived[aria-pressed="true"] {
-  background: var(--panel-2);
+.grid-archived[aria-pressed="true"] {
+  background: var(--fg);
+  color: var(--bg);
 }
 
 /* A menu: a few rows by what opened it, each large enough to choose comfortably */
@@ -472,64 +288,16 @@
   }
 }
 
-/* A phone: two columns, the filters move sideways under a fade with the order held at their right, and no pin */
-@media (max-width: 720px) {
-  .gr-head {
-    gap: 2px;
-    padding: 16px 14px 12px;
+@media (max-width: 760px) {
+  .card-words {
+    padding: 2px 12px 34px;
   }
-  .gr-filters {
-    overflow-x: auto;
-    scrollbar-width: none;
-    padding-right: 20px;
-    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
-  }
-  .gr-filters::-webkit-scrollbar {
-    display: none;
-  }
-  .gr-filter {
-    height: 44px;
-    padding: 0 11px;
-  }
-  .gr-order {
-    height: 44px;
-    gap: 4px;
-    margin-right: 0;
-    padding: 0 0 0 6px;
-  }
-  .gr-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 18px 12px;
-    padding: 0 14px 28px;
-  }
-  .gr-name {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    white-space: normal;
-    font-size: 12.5px;
-  }
-  .gr-who {
-    font-size: 11px;
-    line-height: 16.5px;
-  }
-  .gr-words {
-    padding: 2px 12px 12px;
-  }
-  .gr-pin {
-    display: none;
-  }
-  .gr-foot {
-    padding: 0 14px 28px;
+  .page-card:hover .card-state,
+  .page-card:focus-within .card-state {
+    max-width: calc(100% - 18px);
   }
   .menu-pop button {
     height: 48px;
     font-size: 15px;
-  }
-}
-@media (hover: none) {
-  .gr-pin {
-    display: none;
   }
 }

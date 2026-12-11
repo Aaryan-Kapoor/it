@@ -1,9 +1,23 @@
-// Finding a page by its name, from anywhere on the site, with the keyboard.
+// Finding a page by its name, from anywhere on the site, with the keyboard. A workspace is found as
+// any page is, and opens as itself.
 import { NOUN } from '@it/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ageSaid, navigate, useNow } from './lib'
+import { agentName, ago, navigate, useNow } from './lib'
 import { useDialogKeys } from './overlay'
-import { agentName, type Card } from './pages'
+
+const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '')
+/** The keys that open the finder, as this system writes them. */
+export const FIND_KEY = mac ? '⌘K' : 'Ctrl K'
+
+/** One thing the finder lists: a page, or a workspace, which `href` opens in place of the page's own address. */
+interface Card {
+  id: string
+  slug: string
+  title: string
+  agent: string | null
+  updatedAt: number
+  href?: string
+}
 
 export function Finder({ pages, onClose }: { pages: Card[]; onClose: () => void }) {
   const [typed, setTyped] = useState('')
@@ -32,7 +46,7 @@ export function Finder({ pages, onClose }: { pages: Card[]; onClose: () => void 
   const open = (p: Card | undefined) => {
     if (!p) return
     onClose()
-    navigate(`/p/${p.slug}`)
+    navigate(p.href ?? `/p/${p.slug}`)
   }
   const move = (to: number) => {
     if (!found.length) return
@@ -93,7 +107,7 @@ export function Finder({ pages, onClose }: { pages: Card[]; onClose: () => void 
               onClick={() => open(p)}
             >
               <div className="finder-result-title">{p.title}</div>
-              <div className="finder-result-sub">{[agentName(p.agent), ageSaid(p.updatedAt, now)].filter(Boolean).join(' · ')}</div>
+              <div className="finder-result-sub">{[agentName(p.agent), ago(p.updatedAt, now)].filter(Boolean).join(' · ')}</div>
             </div>
           ))}
         </div>
