@@ -191,6 +191,7 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                   title={p.title}
                   cover={
                     <span className="card-fallback card-fallback--bare" style={{ '--seed-h': hueOf(p.id) } as CSSProperties}>
+                      <span className="card-fallback-title">{p.title}</span>
                       <span className="card-fallback-kind">{agentName(p.agent) ?? NOUN.One}</span>
                     </span>
                   }
@@ -259,7 +260,12 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                   {p.pinned && <span className="card-pin" role="img" aria-label="Pinned" />}
                   {p.title}
                 </a>
-                <span className="card-meta card-sub">{[agentName(p.agent), p.machine, ago(p.updatedAt, now)].filter(Boolean).join(' · ')}</span>
+                {/* Who made it, where and when, each kept whole on its line, with what parts them breaking between them */}
+                <span className="card-meta card-sub">
+                  {[agentName(p.agent), p.machine, ago(p.updatedAt, now)]
+                    .filter((part): part is string => Boolean(part))
+                    .flatMap((part, i) => (i === 0 ? [<span key={part}>{part}</span>] : [' · ', <span key={part}>{part}</span>]))}
+                </span>
               </div>
               {/* A screen that cannot hover is shown this in place of the tray, which it opens. Opened from the keyboard, it takes the focus to the first action */}
               {owner && (
@@ -427,6 +433,8 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
   /** Whether the box to type to the page's agent in is open, and the button that opens it. */
   const [talking, setTalking] = useState(false)
+  // A line of the agent's tucked into the bubble, waiting to be read: said in the bubble's name and drawn as a dot on it
+  const [talkWaiting, setTalkWaiting] = useState(false)
   const talkButton = useRef<HTMLButtonElement>(null)
   // Whether something done here is with the page's agent, or on its way to it, and not yet
   // answered: shown as a line that moves under the bar, which is seen where the few words
@@ -461,7 +469,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
       e.key === 'Escape' &&
       !e.defaultPrevented &&
       !escapeLeavesFullscreen() &&
-      !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel') &&
+      !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open, .page-talk--peek') &&
       navigate('/')
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
@@ -570,9 +578,11 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
               ref={talkButton}
               type="button"
               className="nav-action talk-btn"
-              aria-pressed={talking}
+              data-waiting={talkWaiting || undefined}
+              aria-expanded={talking}
+              aria-controls="page-talk"
               title={`Type to ${agentName(page.agent) ?? 'your agent'}`}
-              aria-label={`Type to ${agentName(page.agent) ?? 'your agent'}`}
+              aria-label={`Type to ${agentName(page.agent) ?? 'your agent'}${talkWaiting ? ', a new line waits' : ''}`}
               onClick={() => setTalking(!talking)}
             >
               <IconSay />
@@ -601,6 +611,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
             said={page.said ?? null}
             open={talking}
             onOpen={() => setTalking(true)}
+            onWaiting={setTalkWaiting}
             // Closed from the box, with Escape: the keyboard goes back to the button that opened it
             onClose={() => {
               setTalking(false)
@@ -800,6 +811,8 @@ export function inHand(
 
 /** How long what an agent said above a page is shown by itself. After that it is there for whoever opens the box. */
 export const SAID_FOR_MS = 30 * 60_000
+/** How long a new line stays out of the bubble by itself on a screen that cannot hover. */
+const TUCK_MS = 15_000
 
 /**
  * What passes between a person at a page and the page's agent that needs nothing of the page
@@ -819,6 +832,7 @@ function Talk({
   open,
   onOpen,
   onClose,
+  onWaiting,
 }: {
   user: string
   artifactId: Id<'artifacts'>
@@ -827,6 +841,8 @@ function Talk({
   open: boolean
   onOpen: () => void
   onClose: () => void
+  /** Told whether a line is tucked into the bubble, waiting to be read, so that the bubble can say so */
+  onWaiting: (waiting: boolean) => void
 }) {
   const convex = useConvex()
   const now = useNow()
@@ -880,8 +896,17 @@ function Talk({
       if (document.activeElement?.tagName === 'IFRAME') setTucked(true)
     }
     window.addEventListener('blur', turned)
-    return () => window.removeEventListener('blur', turned)
+    // On a screen a finger is used on, a tap in the page need not move the focus, so the line
+    // goes back into the bubble by itself after a while
+    const touch = typeof matchMedia === 'function' && matchMedia('(hover: none)').matches
+    const later = touch ? setTimeout(() => setTucked(true), TUCK_MS) : undefined
+    return () => {
+      window.removeEventListener('blur', turned)
+      clearTimeout(later)
+    }
   }, [open, lineAt])
+  const waiting = !open && tucked && lineAt !== null
+  useEffect(() => onWaiting(waiting), [waiting, onWaiting])
   if (!open && !line) return null
   const name = agent ?? 'Your agent'
   const send = async () => {
@@ -910,105 +935,153 @@ function Talk({
       setSending(false)
     }
   }
-  // The agent's line, as a bubble from it, with when it said it, and the way to put it away
-  const bubble = line && (
-    // Said aloud as it arrives, to whoever cannot see it
-    <p className="page-talk-said" role="status">
-      <b className="page-talk-who">{name}</b>
-      <span className="page-talk-text">{line.text}</span>
-      <small className="page-talk-when">{ago(line.at, now)}</small>
-      <button
-        type="button"
-        className="page-talk-x"
-        aria-label="Dismiss"
-        title="Dismiss"
-        onClick={() => {
-          sessionStorage.setItem(closedKey, String(line.at))
-          setClosed(line.at)
-        }}
-      >
-        <IconX />
-      </button>
-    </p>
+  // The agent's line, as a bubble from it, with when it said it, and, out of the bubble, the way to put it away
+  const bubble = (dismissable: boolean) =>
+    line && (
+      <p className="page-talk-said">
+        <b className="page-talk-who">{name}</b>
+        <span className="page-talk-text">{line.text}</span>
+        <small className="page-talk-when">{ago(line.at, now)}</small>
+        {dismissable && (
+          <button
+            type="button"
+            className="page-talk-x"
+            aria-label="Dismiss"
+            title="Dismiss"
+            onClick={() => {
+              sessionStorage.setItem(closedKey, String(line.at))
+              setClosed(line.at)
+            }}
+          >
+            <IconX />
+          </button>
+        )}
+      </p>
+    )
+  // Each new line is said aloud once, as it comes, from a region that is there before it, to whoever cannot see it
+  const heard = (
+    <span className="sr-only" role="status">
+      {line ? `${name}: ${line.text}` : ''}
+    </span>
   )
   if (!open) {
     // Tucked into the bubble: nothing over the page, and the bubble has a dot for it
-    if (tucked) return <div className="page-talk page-talk--tucked" hidden />
+    if (tucked)
+      return (
+        <>
+          {heard}
+          <div className="page-talk page-talk--tucked" hidden />
+        </>
+      )
     return (
-      <div className="page-talk page-talk--peek">
-        {bubble}
-        <button type="button" className="page-talk-reply" onClick={onOpen}>
-          Reply
-        </button>
-      </div>
+      <>
+        {heard}
+        <section
+          className="page-talk page-talk--peek"
+          aria-label={`New from ${name}`}
+          // Escape puts the line back into the bubble, and leaves the page where it is
+          onKeyDown={(e) => {
+            if (e.key !== 'Escape') return
+            e.preventDefault()
+            e.nativeEvent.stopImmediatePropagation()
+            setTucked(true)
+          }}
+        >
+          {bubble(true)}
+          <button type="button" className="page-talk-reply" onClick={onOpen}>
+            Reply
+          </button>
+        </section>
+      </>
     )
   }
   return (
     // The conversation with the page's agent, under the bubble that opened it and over the page, which does not move for it
-    <section className="page-talk page-talk--open" aria-label={`Talk to ${name}`}>
-      <header className="page-talk-head">
-        <span className="page-talk-avatar" aria-hidden="true">
-          {name.slice(0, 1)}
-        </span>
-        <b className="page-talk-name">{name}</b>
-        <button type="button" className="page-talk-close" aria-label="Close" title="Close (esc)" onClick={onClose}>
-          <IconX />
-        </button>
-      </header>
-      <div className="page-talk-thread">
-        {bubble}
-        {lastSent !== null && (
-          <p className="page-talk-mine">
-            <span className="page-talk-text">{lastSent}</span>
-            <small>Sent</small>
-          </p>
-        )}
-        {!bubble && lastSent === null && <p className="page-talk-hint">{`${name} gets what you type here, with what you do on the page.`}</p>}
-      </div>
-      <form
-        className="page-talk-form"
-        onSubmit={(e) => {
+    <>
+      {heard}
+      <section
+        id="page-talk"
+        className="page-talk page-talk--open"
+        aria-label={`Talk to ${name}`}
+        // Escape closes it from anywhere in it, and leaves the page where it is
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return
           e.preventDefault()
-          void send()
+          e.nativeEvent.stopImmediatePropagation()
+          onClose()
         }}
       >
-        <input
-          ref={box}
-          className="page-talk-box"
-          aria-label={`Type to ${name === 'Your agent' ? 'your agent' : name}`}
-          placeholder={`Message ${name === 'Your agent' ? 'your agent' : name}…`}
-          autoComplete="off"
-          maxLength={LIMITS.messageText}
-          value={text}
-          onChange={(e) => {
-            edits.current++
-            setText(e.target.value)
-          }}
-          onKeyDown={(e) => {
-            // Escape closes the box, and does not leave the page as it does anywhere else on the bar
-            if (e.key !== 'Escape') return
-            e.preventDefault()
-            e.nativeEvent.stopImmediatePropagation()
-            onClose()
-          }}
-        />
-        <button
-          type="submit"
-          className="page-talk-send"
-          disabled={sending || (restored !== null && !restored.refused) || !text.trim()}
-          aria-label="Send"
-          title="Send (enter)"
-        >
-          <IconSend />
-        </button>
-        {restored && restored.text !== text && <span role="status">Saved message: {restored.text}</span>}
-        {(error || restored?.refused) && (
-          <span className="error" role="alert">
-            {error || restored?.refused}
+        <header className="page-talk-head">
+          <span className="page-talk-avatar" aria-hidden="true">
+            {name.slice(0, 1)}
           </span>
-        )}
-      </form>
-    </section>
+          <b className="page-talk-name">{name}</b>
+          <button type="button" className="page-talk-close" aria-label="Close" title="Close (esc)" onClick={onClose}>
+            <IconX />
+          </button>
+        </header>
+        <div className="page-talk-thread">
+          {bubble(false)}
+          {lastSent !== null && (
+            <p className="page-talk-mine">
+              <span className="page-talk-text">{lastSent}</span>
+              <small>Sent</small>
+            </p>
+          )}
+          {/* A message kept in this browser until It has it, as the person's own bubble with how it stands */}
+          {restored && restored.text !== text && (
+            <p className="page-talk-mine page-talk-mine--held">
+              <span className="page-talk-text">{restored.text}</span>
+              <small>{restored.refused ? 'Not sent' : 'Saved here, not sent yet'}</small>
+            </p>
+          )}
+          {!line && lastSent === null && !restored && <p className="page-talk-hint">{`${name} gets what you type here, with what you do on the page.`}</p>}
+        </div>
+        <form
+          className="page-talk-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void send()
+          }}
+        >
+          <input
+            ref={box}
+            className="page-talk-box"
+            aria-label={`Type to ${name === 'Your agent' ? 'your agent' : name}`}
+            placeholder={`Message ${name === 'Your agent' ? 'your agent' : name}…`}
+            autoComplete="off"
+            maxLength={LIMITS.messageText}
+            value={text}
+            onChange={(e) => {
+              edits.current++
+              setText(e.target.value)
+            }}
+            onKeyDown={(e) => {
+              // Escape closes the box, and does not leave the page as it does anywhere else on the bar
+              if (e.key !== 'Escape') return
+              e.preventDefault()
+              e.nativeEvent.stopImmediatePropagation()
+              onClose()
+            }}
+          />
+          <button
+            type="submit"
+            className="page-talk-send"
+            disabled={sending || (restored !== null && !restored.refused) || !text.trim()}
+            aria-label="Send"
+            title="Send (enter)"
+          >
+            <IconSend />
+          </button>
+          {restored && restored.text !== text && <span className="sr-only" role="status">{`Saved message: ${restored.text}`}</span>}
+          {(error || restored?.refused) && (
+            <span className="error" role="alert">
+              {error || restored?.refused}
+            </span>
+          )}
+        </form>
+      </section>
+    </>
   )
 }
 
