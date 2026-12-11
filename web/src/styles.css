@@ -3274,12 +3274,39 @@ main:has(.modal-overlay) {
   overflow-wrap: anywhere;
 }
 
+/* A notification in one row under its words where there is room: the agent's own buttons on
+   the left, and when it came, Open and Dismiss on the right */
+.notif-item {
+  flex-flow: row wrap;
+  align-items: center;
+  column-gap: 8px;
+}
+.notif-item > .note-text,
+.notif-item > .error {
+  flex-basis: 100%;
+}
+.notif-item > .note-buttons {
+  flex: 0 1 auto;
+}
+.notif-item > .note-foot {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+}
+.note-foot .notif-item-meta {
+  margin-right: auto;
+  padding-left: 2px;
+}
+.notif-item > .note-buttons ~ .note-foot .notif-item-meta {
+  margin-left: auto;
+  margin-right: 4px;
+}
 /* What a notification says once one of its buttons was pressed */
 /* Only there to be read out: what is in it is laid out as if it were not */
 .note-said {
   display: contents;
 }
 .note-answered {
+  flex-basis: 100%;
   display: block;
   margin-top: 4px;
   font-size: var(--t-sm);
@@ -3976,6 +4003,21 @@ form.row-main {
   color: var(--fg-muted);
   font-size: var(--t-base);
 }
+/* What to do where It goes on not answering: a quiet card under the mark */
+.splash p:has(code) {
+  max-width: 440px;
+  margin-top: 8px;
+  padding: 14px 16px;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  text-align: left;
+  line-height: 1.6;
+}
+/* While It is waited for, the mark breathes */
+.splash[role="status"] .mark {
+  animation: dot-breathe 2.4s ease-in-out infinite;
+}
 
 .door-card {
   width: min(420px, 100%);
@@ -4652,19 +4694,20 @@ a.hello-go {
   text-decoration-color: currentColor;
 }
 
-/* What someone with no pages is shown once they have had the tour: things to ask an agent for */
+/* What someone with no pages is shown once they have had the tour: things to ask an agent for, as
+   a grid of cards, and over them how to connect an agent app where none is */
 .starters {
   position: absolute;
   inset: 0;
   overflow-y: auto;
-  padding: calc(var(--header-h) + 34px) clamp(20px, 5vw, 72px) 40px;
+  padding: calc(var(--header-h) + 34px) clamp(16px, 5vw, 72px) 48px;
   background: var(--bg);
 }
 .starters-in {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  max-width: 640px;
+  max-width: 880px;
   margin: 0 auto;
 }
 .starters-h {
@@ -4680,37 +4723,118 @@ a.hello-go {
   line-height: 1.55;
   color: var(--fg-muted);
 }
-.starters-list {
+.starters-connect {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  margin: 6px 0 0;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  box-shadow:
+    inset 0 0 0 1px var(--line-strong),
+    inset 0 1px 0 var(--highlight),
+    var(--shadow-card);
+}
+.starters-connect .hello-say {
+  margin: 0;
+  animation: none;
+}
+/* With nothing to say but the button, the button is enough */
+.starters-connect:not(:has(p)) {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+.starters-label {
+  margin-top: 10px;
+  font-size: var(--t-base);
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+.starters-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 12px;
+  margin: 4px 0 0;
   padding: 0;
   list-style: none;
 }
-.starters-list li {
+.starter {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-}
-.starters .starters-list .copyable {
-  padding: 7px 7px 7px 16px;
-  border-radius: 12px;
+  gap: 8px;
+  padding: 14px 14px 10px;
+  border-radius: var(--r-lg);
   background: var(--surface);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    inset 0 1px 0 var(--highlight),
+    var(--shadow-raised);
+  transition: box-shadow 0.15s var(--ease-swift);
+}
+.starter:hover {
+  box-shadow:
+    inset 0 0 0 1px var(--line-strong),
+    inset 0 1px 0 var(--highlight),
+    var(--shadow-card);
+}
+.starter-use {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-xs);
+  background: var(--panel-2);
+  font-size: var(--t-xs);
+  font-weight: 500;
+  color: var(--fg-muted);
+}
+/* The words to give, across the card, with Copy under them */
+.starters .starters-list .copyable {
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
 }
 .starters .starters-list .copyable-text {
+  flex: 1;
   font-family: var(--font);
-  font-size: var(--t-body);
+  font-size: var(--t-md);
+  line-height: 1.45;
+  letter-spacing: -0.01em;
   color: var(--fg);
   white-space: normal;
+  user-select: text;
+}
+.starters .starters-list .copyable-btn {
+  margin-left: -10px;
 }
 .starters-foot {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 18px;
   margin: 8px 0 0;
   font-size: var(--t-base);
   color: var(--fg-muted);
+}
+/* The way back into the tour, which is worth taking: a button of its own */
+.starters-foot button.link {
+  height: var(--ctl-h);
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  background: var(--control);
+  color: var(--fg);
+  font-size: var(--t-base);
+  font-weight: 500;
+}
+.starters-foot button.link:hover:not(:disabled) {
+  background: var(--control-hover);
 }
 
 /* One quiet line, the last of the first screen's words: that It counts its use, and where that is read about */

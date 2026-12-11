@@ -416,19 +416,19 @@ export function Starters({ owner, notice }: { owner: boolean; notice?: ReactNode
         {notice}
         <h2 className="starters-h">{none ? 'No agent app is connected yet' : 'Nothing here yet'}</h2>
         {none && apps ? (
-          <>
-            <NoAgent apps={apps} lede="starters-lede" then="your agent makes a page here when you ask it for something to see or to use." />
-            <p className="starters-lede">Once one is connected, these are a few things to ask it for:</p>
-          </>
+          // What to do first, in a card of its own over the ideas, which wait for it
+          <div className="starters-connect">
+            <NoAgent apps={apps} />
+          </div>
         ) : (
-          <p className="starters-lede">
-            Your agent makes a page when you ask for something to see or to use. Say what you want in its chat, in your own words. A few to start from:
-          </p>
+          <p className="starters-lede">Ask your agent for something to see or to use, in your own words. A few to start from:</p>
         )}
+        {none && <h3 className="starters-label">Once one is connected, ask it for things like these</h3>}
+        {/* Each idea a card: what it is for, and the words to give the agent, to copy */}
         <ul className="starters-list">
           {STARTERS.map((s) => (
-            <li key={s.say}>
-              <span className="hello-label">{s.use}</span>
+            <li key={s.say} className="starter">
+              <span className="starter-use">{s.use}</span>
               <Copyable text={s.say} />
             </li>
           ))}

@@ -343,11 +343,10 @@ describe('the first screen, where no agent app is connected', () => {
     machines = [{ harnesses: [], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
     await shown()
     expect(host.querySelector('.starters-h')!.textContent).toBe('No agent app is connected yet')
-    const ledes = [...host.querySelectorAll('.starters-lede')].map((p) => p.textContent)
-    expect(ledes).toEqual([
+    expect(host.querySelector('.starters-connect')!.textContent).toContain(
       'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes, OpenCode and Pi.',
-      'Once one is connected, these are a few things to ask it for:',
-    ])
+    )
+    expect(host.querySelector('.starters-label')!.textContent).toBe('Once one is connected, ask it for things like these')
     expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')
     expect(host.textContent).not.toContain('Say what you want in its chat')
     expect(host.textContent).not.toContain('No agent app is connected yet. Connect one')
@@ -356,9 +355,7 @@ describe('the first screen, where no agent app is connected', () => {
     host.remove()
     machines = [{ harnesses: [{ id: 'codex', addon: 'not_connected' }], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
     await shown()
-    expect(host.querySelector('.starters-lede')!.textContent).toBe(
-      'Codex is on this machine and not connected to It. Connect it, and your agent makes a page here when you ask it for something to see or to use.',
-    )
+    // The button says what it connects, and nothing more is needed above it
     const go = host.querySelector('.hello-say a.hello-go')!
     expect([go.textContent, go.getAttribute('href')]).toEqual(['Connect Codex', '/machines'])
     // And with an app connected, the screen is as it was
