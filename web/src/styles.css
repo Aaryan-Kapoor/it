@@ -60,7 +60,7 @@
   --control-hover: #1f1f1f;
 
   --fg-muted: #a3a3a3;
-  --fg-faint: #767676;
+  --fg-faint: #888888;
   --fg-ghost: #3a3a3a;
 
   --panel: rgba(255, 255, 255, 0.045);
@@ -68,7 +68,12 @@
   --line: rgba(255, 255, 255, 0.085);
   --line-soft: rgba(255, 255, 255, 0.06);
   --line-strong: rgba(255, 255, 255, 0.15);
+  /* The edge of something that can be typed in or chosen, which has to be seen to be found */
+  --line-control: rgba(255, 255, 255, 0.32);
   --highlight: rgba(255, 255, 255, 0.045);
+  /* The one of a row of segments that is chosen */
+  --seg-on: rgba(255, 255, 255, 0.12);
+  --seg-on-line: rgba(255, 255, 255, 0.16);
   --scrim: rgba(0, 0, 0, 0.58);
   --ring: rgba(245, 245, 245, 0.62);
 
@@ -150,7 +155,7 @@
     --control-hover: #f4f4f4;
 
     --fg-muted: #5e5e5e;
-    --fg-faint: #868686;
+    --fg-faint: #6b6b6b;
     --fg-ghost: #d4d4d4;
 
     --panel: rgba(0, 0, 0, 0.035);
@@ -158,12 +163,15 @@
     --line: rgba(0, 0, 0, 0.09);
     --line-soft: rgba(0, 0, 0, 0.065);
     --line-strong: rgba(0, 0, 0, 0.16);
+    --line-control: rgba(0, 0, 0, 0.42);
+    --seg-on: #ffffff;
+    --seg-on-line: rgba(0, 0, 0, 0.18);
     --highlight: rgba(255, 255, 255, 0);
     --scrim: rgba(24, 24, 27, 0.3);
     --ring: rgba(0, 0, 0, 0.55);
 
     --ok: #0a7a4e;
-    --wait: #b54708;
+    --wait: #a16207;
     --danger: #c8261b;
     --danger-solid: #d92d20;
 
@@ -453,7 +461,7 @@ body.is-grabbing-scrollbar {
     var(--shadow-raised);
   color: var(--fg);
   font-size: var(--t-base);
-  font-weight: 550;
+  font-weight: 500;
   letter-spacing: -0.01em;
   white-space: nowrap;
   cursor: pointer;
@@ -541,7 +549,7 @@ button.link.danger:hover:not(:disabled) {
   min-width: 0;
   padding: 0 11px;
   background: var(--sunken);
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-control);
   border-radius: var(--r-sm);
   font-size: var(--t-base);
   outline: none;
@@ -604,7 +612,7 @@ input[role="switch"] {
   margin: 0;
   border-radius: var(--r-pill);
   background: var(--panel-2);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  box-shadow: inset 0 0 0 1px var(--line-control);
   cursor: pointer;
   transition:
     background 0.18s var(--ease-swift),
@@ -659,7 +667,7 @@ input[role="switch"]:disabled {
   margin: 2px 0 0;
   border-radius: 50%;
   background: var(--sunken);
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  box-shadow: inset 0 0 0 1px var(--line-control);
   cursor: pointer;
   transition: box-shadow 0.15s var(--ease-swift);
 }
@@ -716,21 +724,6 @@ input[role="switch"]:disabled {
 }
 .chip.x:hover {
   background: var(--panel-2);
-}
-/* A tag that says something of what it is beside, and does nothing */
-.chip.quiet {
-  height: 20px;
-  padding: 0 7px;
-  margin-left: 8px;
-  border: 0;
-  border-radius: var(--r-xs);
-  background: var(--panel-2);
-  font-size: 11px;
-  font-weight: 550;
-  letter-spacing: 0;
-  color: var(--fg-muted);
-  cursor: default;
-  vertical-align: 1px;
 }
 .chip.quiet:hover {
   color: var(--fg-muted);
@@ -790,7 +783,7 @@ input[role="switch"]:disabled {
   background: transparent;
   color: var(--fg-muted);
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
   transition:
     color 0.15s var(--ease-swift),
@@ -822,7 +815,7 @@ input[role="switch"]:disabled {
   flex: 1;
   min-width: 0;
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--fg-muted);
 }
 .copyable-body {
@@ -1118,7 +1111,7 @@ input[role="switch"]:disabled {
   color: var(--fg-muted);
   padding: 0 12px;
   font-size: var(--t-sm);
-  font-weight: 550;
+  font-weight: 500;
   line-height: 1;
   cursor: pointer;
   white-space: nowrap;
@@ -1137,9 +1130,9 @@ input[role="switch"]:disabled {
 .grid-chip--active,
 .grid-chip[aria-current="page"] {
   color: var(--fg);
-  background: var(--surface-2);
+  background: var(--seg-on);
   box-shadow:
-    inset 0 0 0 1px var(--line),
+    inset 0 0 0 1px var(--seg-on-line),
     var(--shadow-raised);
 }
 
@@ -1177,7 +1170,7 @@ input[role="switch"]:disabled {
   padding: 0 26px 0 10px;
   margin-right: -10px;
   font-size: var(--t-sm);
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
   background-image: var(--icon-chevron);
   background-repeat: no-repeat;
@@ -1245,7 +1238,7 @@ main.grid-view {
   background: var(--control);
   color: var(--fg);
   font-size: var(--t-sm);
-  font-weight: 550;
+  font-weight: 500;
   padding: 0 13px;
   cursor: pointer;
   transition: background 0.14s var(--ease-swift);
@@ -1528,7 +1521,7 @@ span.card-fallback {
 .card-fallback-kind {
   position: relative;
   font-size: clamp(10px, 3.6cqw, 12px);
-  font-weight: 550;
+  font-weight: 500;
   color: var(--fg-faint);
 }
 
@@ -1609,7 +1602,7 @@ span.card-fallback {
   background: var(--danger-solid);
   color: #fff;
   font-size: 11px;
-  font-weight: 650;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 22px;
   text-align: center;
@@ -2514,9 +2507,9 @@ iframe.page-frame.is-loaded {
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 24px;
+  padding: min(12vh, 112px) 24px 24px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.2s var(--ease-swift);
@@ -2589,15 +2582,8 @@ main:has(.modal-overlay) {
   background: var(--panel-2);
 }
 
-.modal-eyebrow {
-  font-size: 12px;
-  font-weight: 550;
-  color: var(--fg-faint);
-  margin-bottom: 4px;
-}
-
 .modal-title {
-  font-weight: 650;
+  font-weight: 600;
   font-size: 20px;
   color: var(--fg);
   line-height: 1.25;
@@ -2656,7 +2642,7 @@ main:has(.modal-overlay) {
   padding: 0 14px;
   border-radius: var(--r-sm);
   font-size: var(--t-base);
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
   transition: opacity 0.18s var(--ease-swift);
 }
@@ -2675,6 +2661,13 @@ main:has(.modal-overlay) {
 }
 .modal-panel .inline {
   margin-bottom: 4px;
+}
+.erase-type {
+  margin: 0 0 8px;
+}
+.erase-type b {
+  color: var(--fg);
+  font-weight: 600;
 }
 .modal-panel > .error {
   margin-top: 12px;
@@ -2695,6 +2688,7 @@ main:has(.modal-overlay) {
   padding: 14px var(--modal-pad);
   border-top: 1px solid var(--line);
   background: color-mix(in oklab, var(--surface-2) 92%, var(--fg));
+  box-shadow: 0 -14px 18px -16px rgba(0, 0, 0, 0.45);
   border-radius: 0 0 calc(var(--r-xl) - 1px) calc(var(--r-xl) - 1px);
 }
 .modal-actions .modal-sub {
@@ -2802,7 +2796,7 @@ main:has(.modal-overlay) {
 
 .finder-result-title {
   font-size: var(--t-base);
-  font-weight: 550;
+  font-weight: 500;
   color: var(--fg);
   white-space: nowrap;
   overflow: hidden;
@@ -2899,7 +2893,7 @@ main:has(.modal-overlay) {
   height: var(--ctl-h);
   font: inherit;
   font-size: var(--t-sm);
-  font-weight: 550;
+  font-weight: 500;
   color: var(--fg);
   background: var(--control);
   border: 1px solid var(--line-strong);
@@ -2968,7 +2962,7 @@ main:has(.modal-overlay) {
   color: var(--bg);
   box-shadow: 0 0 0 2px var(--bg);
   font-size: 10px;
-  font-weight: 650;
+  font-weight: 600;
   line-height: 16px;
   text-align: center;
   letter-spacing: 0;
@@ -3128,7 +3122,7 @@ main:has(.modal-overlay) {
 }
 .list-head h2 {
   font-size: 24px;
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.026em;
   line-height: 1.2;
 }
@@ -3144,7 +3138,6 @@ main:has(.modal-overlay) {
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--fg);
-  padding: 0 2px;
 }
 .section-head {
   display: flex;
@@ -3153,8 +3146,8 @@ main:has(.modal-overlay) {
   gap: 12px;
   min-height: 28px;
 }
-.section-head h3 {
-  padding: 0 2px;
+.section-head > button.link:last-child {
+  margin-right: -9px;
 }
 
 /* A panel: a surface raised from the ground, with a hairline edge and the faint light along its top */
@@ -3191,17 +3184,8 @@ section.panel {
   padding: 0;
   margin-right: 2px;
   font-size: var(--t-md);
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.016em;
-}
-/* How a machine stands, beside its name: a small tag with a dot */
-.panel-head .status {
-  height: 22px;
-  padding: 0 8px 0 7px;
-  border-radius: var(--r-pill);
-  background: var(--panel-2);
-  font-size: 12px;
-  font-weight: 500;
 }
 .panel-head .inline input {
   width: min(240px, 50vw);
@@ -3248,8 +3232,12 @@ form.row-main {
   flex-direction: row;
 }
 .row-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
   font-size: 14px;
-  font-weight: 550;
+  font-weight: 500;
   letter-spacing: -0.012em;
   overflow-wrap: anywhere;
 }
@@ -3278,7 +3266,7 @@ form.row-main {
   text-align: right;
 }
 .row-version {
-  margin-left: 8px;
+  margin-left: 0;
   font-size: 11.5px;
   font-weight: 400;
   color: var(--fg-faint);
@@ -3307,7 +3295,9 @@ form.row-main {
   gap: 16px;
   min-height: 46px;
   border-top: 1px solid var(--line-soft);
-  font-size: var(--t-base);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.012em;
   color: var(--fg);
 }
 .row-settings .switch:last-child {
@@ -3361,7 +3351,31 @@ form.row-main {
   cursor: pointer;
 }
 .check-note {
-  padding-right: 6px;
+  margin-right: 4px;
+}
+/* A tag that says something of what it is beside, and does nothing. Every tag on the site has
+   this shape; one that says how something stands has a dot of its colour as well */
+.chip.quiet,
+.panel-head .status,
+.checks .check-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: var(--panel-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  cursor: default;
+}
+.panel-head .status:not([data-tone])::before,
+.checks .check-note:not([data-tone])::before {
+  display: none;
 }
 /* Auto-wake, under the app it is for: one panel, set in under the app's name, with the mode it
    reopens in under it once it is on */
@@ -3374,6 +3388,11 @@ form.row-main {
   border-radius: var(--r-md);
   background: var(--panel);
   box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+.wake:not(:has(.wake-modes, .row-sub)) {
+  padding: 2px 0;
+  background: none;
+  box-shadow: none;
 }
 .wake-row {
   display: flex;
@@ -3454,15 +3473,17 @@ form.row-main {
   gap: 6px;
 }
 
-/* A name with its why beside it, and the why under both once it is asked for */
+/* A name with its why beside it, the i following its last word, and the why under both once it is asked for */
 .row-main--why {
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 4px;
+  display: block;
 }
-.row-main--why .why {
-  margin-left: 0;
+.row-main--why > .row-name {
+  display: inline;
+}
+.row-main--why > .why {
+  display: inline-grid;
+  vertical-align: middle;
+  margin: -4px 0 -2px 2px;
 }
 .row-main--why .why-said {
   padding-left: 0;
@@ -3532,7 +3553,7 @@ form.row-main {
 .link-ways {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
   margin: 0;
   padding: 0;
   border: 0;
@@ -3543,9 +3564,8 @@ form.row-main {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 12px 14px;
+  padding: 11px 12px;
   border-radius: var(--r-md);
-  box-shadow: inset 0 0 0 1px var(--line);
   cursor: pointer;
   transition:
     background 0.15s var(--ease-swift),
@@ -3557,8 +3577,16 @@ form.row-main {
 }
 .net-way[data-on],
 .link-way[data-on] {
-  background: var(--panel);
-  box-shadow: inset 0 0 0 1px var(--fg);
+  background: var(--panel-2);
+}
+/* One place to choose is no choice: said as it is, without a button to press */
+.link-ways:has(> .link-way:only-of-type) .link-way {
+  padding: 0;
+  background: none;
+  cursor: default;
+}
+.link-ways:has(> .link-way:only-of-type) .net-radio {
+  display: none;
 }
 .net-way > span,
 .link-way > span {
@@ -3634,7 +3662,7 @@ form.row-main {
   background: transparent;
   color: var(--fg-muted);
   font-size: var(--t-sm);
-  font-weight: 550;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3648,9 +3676,9 @@ form.row-main {
 }
 .pair-way[aria-selected="true"] {
   color: var(--fg);
-  background: var(--surface-2);
+  background: var(--seg-on);
   box-shadow:
-    inset 0 0 0 1px var(--line),
+    inset 0 0 0 1px var(--seg-on-line),
     var(--shadow-raised);
 }
 .pair-step {
@@ -3770,7 +3798,7 @@ form.row-main {
 .door-line {
   text-align: center;
   font-size: var(--t-lg);
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--fg);
   margin-bottom: 26px;
@@ -3909,7 +3937,7 @@ form.row-main {
 }
 .empty h2 {
   font-size: var(--t-xl);
-  font-weight: 650;
+  font-weight: 600;
   letter-spacing: -0.024em;
 }
 .empty .muted {
@@ -3952,7 +3980,7 @@ form.row-main {
   gap: 8px;
   height: 28px;
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--fg-muted);
   background: var(--panel);
   border: 1px solid var(--line);
@@ -3994,14 +4022,6 @@ form.row-main {
   margin-left: 0.04em;
   border-radius: 50%;
   background: var(--ok);
-}
-
-.hello-lede {
-  max-width: 42ch;
-  font-size: 16px;
-  line-height: 1.55;
-  color: var(--fg-muted);
-  animation: rise-in 0.7s var(--ease-out) 0.12s both;
 }
 
 .hello-say {
@@ -4120,7 +4140,7 @@ a.hello-go {
   margin: 0;
   min-height: 48px;
   font-size: 16px;
-  font-weight: 550;
+  font-weight: 500;
   color: var(--fg);
 }
 .hello-coming-dot {
@@ -4131,11 +4151,133 @@ a.hello-go {
   background: var(--ok);
   animation: dot-breathe 1.2s ease-in-out infinite;
 }
-/* What is left to set up, under the way into the tour: a few quiet lines */
-.hello-setup {
+/* How to begin, as steps down a thin line: a ring with each step's number, and a tick once it is
+   done. The step to do now is filled and in full colour, and the ones still to come are quieter */
+.hello-steps {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: 470px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  animation: rise-in 0.7s var(--ease-out) 0.12s both;
+}
+.hello-step {
+  position: relative;
+  display: flex;
+  gap: 14px;
+  padding-bottom: 20px;
+}
+.hello-step:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 13.5px;
+  top: 34px;
+  bottom: 6px;
+  width: 1px;
+  background: var(--line-strong);
+}
+.hello-step-n {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line-control);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-muted);
+}
+.hello-step[data-state="now"] .hello-step-n {
+  background: var(--fg);
+  box-shadow: none;
+  color: var(--bg);
+}
+.hello-step[data-state="done"] .hello-step-n {
+  background: color-mix(in oklab, var(--ok) 16%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ok) 50%, transparent);
+  color: var(--ok);
+}
+.hello-step-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 3px;
+}
+.hello-step-title {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 22px;
+  letter-spacing: -0.014em;
+  color: var(--fg);
+}
+.hello-step[data-state="next"] .hello-step-title {
+  color: var(--fg-muted);
+}
+.hello-step-said {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+}
+.hello-step[data-state="next"] .hello-step-said {
+  color: var(--fg-faint);
+}
+.hello-steps .hello-say {
+  margin-top: 0;
+  max-width: none;
+  animation: none;
+}
+.hello-step .hello-go {
+  min-height: 44px;
+  padding: 10px 18px;
+  font-size: 15px;
+}
+.hello-step .hello-connect,
+.hello-step .hello-hint {
+  font-size: 13.5px;
+}
+/* The apps found on the machine, each a small tag, over the button that connects them */
+.hello-apps {
+  display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+  margin: 0;
+}
+.hello-app {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg);
+}
+/* What stands in the way, said in the colour of what waits */
+.hello-warn {
+  color: var(--wait);
+}
+/* What to ask for to get the thing the film is showing, under the film */
+.hello-ask {
+  margin-top: 12px;
+  max-width: none;
+  animation: none;
+}
+
+/* The other screens, and leaving the tour for later: one quiet row */
+.hello-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 22px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -4143,7 +4285,9 @@ a.hello-go {
 .hello-setup li:empty {
   display: none;
 }
-.hello-skip {
+.hello-setup .hello-skip {
+  height: auto;
+  padding: 0;
   font-size: var(--t-base);
   color: var(--fg-muted);
 }
@@ -4314,7 +4458,7 @@ a.hello-go {
 }
 
 .hello-log p b {
-  font-weight: 550;
+  font-weight: 500;
 }
 
 .hello-log .hello-you span {
@@ -4457,7 +4601,7 @@ fieldset.media-bar {
   color: var(--fg);
   font: inherit;
   font-size: 12px;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
 }
 .media-bar-btn:hover:not(:disabled) {
@@ -4524,7 +4668,7 @@ fieldset.media-bar {
   color: #fff;
   font: inherit;
   font-size: 11.5px;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
 }
 .media-live-stop:hover {
@@ -4695,10 +4839,6 @@ fieldset.media-bar {
   }
   .card-sub {
     font-size: 12px;
-    white-space: normal;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
   }
   .list-view {
     padding-top: 20px;
@@ -4776,9 +4916,11 @@ fieldset.media-bar {
   .row-actions:has(> button.link:first-child) {
     margin-left: -9px;
   }
+  .row-main {
+    flex-basis: 140px;
+  }
   .row-value {
-    text-align: left;
-    padding-right: 0;
+    max-width: 62%;
   }
   .row-settings .lock-pick select {
     width: 60%;
@@ -4818,8 +4960,15 @@ fieldset.media-bar {
   .wake-modes {
     grid-template-columns: minmax(0, 1fr);
   }
-  .row-detail {
+  .row-detail:not(.wake) {
     padding-left: 48px;
+  }
+  /* The phrase and the button that erases each have the width */
+  .modal-panel .inline.erase-confirm {
+    flex-wrap: wrap;
+  }
+  .modal-panel .inline.erase-confirm > * {
+    flex: 1 0 100%;
   }
 }
 
@@ -4879,7 +5028,32 @@ fieldset.media-bar {
   .grid-brand nav .grid-chip {
     flex: 1 1 0;
     justify-content: center;
-    height: 32px;
+    height: 34px;
+  }
+  /* Three rows of bar would hold a fifth of a phone's screen: they scroll away with the page */
+  .grid-header {
+    position: relative;
+  }
+  /* What arrives, and the tray of what has, rise from the foot of the screen, clear of the bar */
+  .toast-stack,
+  .shell[data-view="page"] .toast-stack {
+    top: auto;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  .notif-panel,
+  .notif-panel--low {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: auto;
+    max-height: 78vh;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+    border-bottom: 0;
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    box-shadow:
+      0 -1px 0 var(--line),
+      var(--shadow-pop);
   }
 }
 
@@ -4887,37 +5061,60 @@ fieldset.media-bar {
   .grid {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* The ways to add a machine keep their whole names, on two lines where one is too short */
+  .pair-way {
+    height: auto;
+    min-height: 40px;
+    padding: 4px 6px;
+    white-space: normal;
+    line-height: 1.2;
+  }
 }
 
-/* A card's button for its actions, on a screen that cannot hover, sits on the corner of its
-   picture, so that its title has the width under it */
-@media (hover: none) {
-  .page-card {
-    container-type: inline-size;
+/* A very wide screen has larger cards and a wider column of settings */
+@media (min-width: 1800px) {
+  :root {
+    --card-min: 340px;
+    --list-w: 840px;
   }
-  .page-card .card-more {
-    position: absolute;
-    top: calc(62.5cqw - 38px);
-    right: 6px;
-    z-index: 7;
+}
+
+/* Where a finger presses, everything that is pressed is as big as one */
+@media (pointer: coarse) {
+  .grid-icon-btn,
+  .modal-close,
+  .card-more {
+    width: 40px;
+    height: 40px;
+  }
+  .grid-chip,
+  .grid-sort {
+    height: 36px;
+  }
+  .pair-way {
+    height: 40px;
+  }
+  .why {
     width: 32px;
     height: 32px;
-    margin: 0;
-    border-radius: var(--r-pill);
-    background: var(--chip-bg);
-    color: var(--chip-fg);
-    box-shadow:
-      0 0 0 1px var(--chip-line),
-      var(--chip-shadow);
-    backdrop-filter: blur(12px) saturate(160%);
-    -webkit-backdrop-filter: blur(12px) saturate(160%);
   }
-  .page-card.is-menu-open .card-more {
-    background: var(--chip-fg);
-    color: var(--chip-bg);
+  .copyable-btn {
+    height: 36px;
   }
-  .page-card.is-menu-open .card-actions {
-    right: 44px;
+}
+
+/* A screen that cannot hover keeps no hover behind after a press, and is not told of keys it has not got */
+@media (hover: none) {
+  .grid-chip:not(.grid-chip--active, [aria-current="page"]):hover,
+  .pair-way:not([aria-selected="true"]):hover {
+    color: var(--fg-muted);
+    background: transparent;
+  }
+  button.link:hover:not(:disabled) {
+    background: none;
+  }
+  .finder-footer {
+    display: none;
   }
 }
 
