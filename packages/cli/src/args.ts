@@ -59,6 +59,8 @@ export interface Args {
   _: string[]
   flags: Record<string, string | boolean>
   many: Record<string, string[]>
+  /** Where the command line has `--`: the index in `_` of the first word after it, every one of which is taken as written. */
+  dashed?: number
 }
 /** The options each command can honour. JSON and help apply to every public command. */
 export const OPTIONS: Record<string, readonly string[]> = {
@@ -109,6 +111,26 @@ export const OPTIONS: Record<string, readonly string[]> = {
   '--help': [],
   '-h': [],
 }
+
+/**
+ * The names of a command's parts, as `install` in `it service install`. Such a word is part of
+ * the command and not a value, so that `-h` or `--help` after it still asks for the help.
+ */
+const PARTS: Record<string, readonly string[]> = {
+  network: ['on', 'off', 'tailscale', 'internet'],
+  https: ['on', 'off'],
+  service: ['install', 'uninstall', 'status', 'logs'],
+  telemetry: ['on', 'off', 'status'],
+  updates: ['on', 'off'],
+  runs: ['clear'],
+  tour: ['show', 'answer', 'next', 'clear'],
+}
+/** Whether a word is one that asks for the help where it stands before a command's first value: `-h`, `--help`, or `--help=` with a yes or a no. */
+export const helpWord = (word: string): boolean => word === '-h' || word === '--help' || word.startsWith('--help=')
+/** The word that asks for the help in place of `word`: `--help=false` there would turn the help off, and the command would run. */
+export const askHelp = (word: string): string => (word === '-h' ? '-h' : '--help')
+/** The words a command line gives before `--`, where a word for help may have been meant as one. */
+export const beforeDashes = (a: Args): string[] => (a.dashed === undefined ? a._ : a._.slice(0, a.dashed))
 
 /** Refuses unused options before a command reads input, contacts It or changes a file. */
 export function optionsFor(cmd: string | undefined, a: Args): void {
@@ -161,20 +183,39 @@ function onOrOff(name: string, value: string): boolean {
   if (['false', '0', 'no'].includes(said)) return false
   throw new Problem(`--${name} is a switch, and "${value}" is neither yes nor no.`, 'invalid', `Write --${name} to switch it on, or leave it out.`)
 }
-export function parse(argv: string[]): Args {
+/**
+ * Reads the words after `command`. A word for help (`-h` or `--help`) asks for the help where it
+ * stands before the command's first value: straight after the command or the name of its part,
+ * or among switches there. After a value, a switch's value among them, it is a word like any
+ * other, since there it is most likely part of that value: Windows PowerShell 5.1 takes the
+ * double quotes out of a JSON argument, and hands `{"note": "press -h for help"}` on as the words
+ * `{note: press`, `-h`, `for` and `help}`. Taken for the help, that command would print it and
+ * end as though it had done what it was asked; as a word, the command refuses it, or takes it as
+ * the text it was written in.
+ */
+export function parse(argv: string[], command?: string): Args {
   const a: Args = { _: [], flags: {}, many: {} }
+  const parts = command !== undefined && Object.hasOwn(PARTS, command) ? PARTS[command]! : []
+  // Whether a value has been given: a word that is not the name of the command's part, or a switch's value
+  let valued = false
   for (let i = 0; i < argv.length; i++) {
     const word = argv[i]!
     if (word === '--') {
+      a.dashed = a._.length
       a._.push(...argv.slice(i + 1))
       break
     }
-    // -h after a command asks for the help, as --help does
+    if (helpWord(word) && valued) {
+      a._.push(word)
+      continue
+    }
+    // -h before a value asks for the help, as --help does
     if (word === '-h') {
       a.flags.help = true
       continue
     }
     if (!word.startsWith('--') || word.length === 2) {
+      if (a._.length > 0 || !parts.includes(word)) valued = true
       a._.push(word)
       continue
     }
@@ -202,7 +243,10 @@ export function parse(argv: string[]): Args {
       value = next
     }
     a.flags[name] = value
-    if (typeof value === 'string') a.many[name] = [...(a.many[name] ?? []), value]
+    if (typeof value === 'string') {
+      a.many[name] = [...(a.many[name] ?? []), value]
+      valued = true
+    }
   }
   return a
 }
