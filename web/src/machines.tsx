@@ -292,7 +292,7 @@ function AddMachine({ onClose }: { onClose: () => void }) {
         <button type="button" onClick={onClose}>
           Done
         </button>
-        {made && !ranOut && <span className="modal-sub">This code works once, on one machine, for ten minutes.</span>}
+        {made && !ranOut && where.address && <span className="modal-sub">This code works once, on one machine, for ten minutes.</span>}
       </div>
     </Dialog>
   )
@@ -531,7 +531,13 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
       {online && m.paused && <p className="panel-note">{pausedFor(m.paused, m.name)}</p>}
       {known.length === 0 ? (
         <p className="panel-note">
-          {m.connectorVersion === null ? 'Run it setup on this machine to look for agent apps.' : 'No agent app was found on this machine.'}
+          {m.connectorVersion === null ? (
+            <>
+              Run <code>it setup</code> on this machine to look for agent apps.
+            </>
+          ) : (
+            'No agent app was found on this machine.'
+          )}
         </p>
       ) : (
         usable.length > 0 && (
@@ -575,7 +581,11 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                   {/* Why, and what to do about it: in words that can be read without a pointer where something is wrong, and a press away where nothing is */}
                   {is.tone !== 'ok' &&
                     is.detail &&
-                    (is.tone === 'bad' ? <span className="row-detail">{is.detail}</span> : <Why about={LABEL[h.id] ?? h.id}>{is.detail}</Why>)}
+                    (is.tone === 'bad' ? (
+                      <span className="row-detail">{withCode(is.detail)}</span>
+                    ) : (
+                      <Why about={LABEL[h.id] ?? h.id}>{withCode(is.detail)}</Why>
+                    ))}
                   {wanted && h.addon === 'disabled' && (TURNS_ON as readonly string[]).includes(h.id) && <TurnBackOn m={m} h={h} online={online} act={act} />}
                   {wakeable && (
                     <div className="row-detail wake">
@@ -660,7 +670,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
           <Why about={`${notYet.map((h) => LABEL[h.id] ?? h.id).join(', ')} not available yet`} opened={usable.length === 0}>
             {notYet.map((h) => (
               <span key={h.id} className="not-yet-why">
-                {h.detail ?? `It cannot connect to ${LABEL[h.id] ?? h.id} here yet.`}
+                {h.detail ? withCode(h.detail) : `It cannot connect to ${LABEL[h.id] ?? h.id} here yet.`}
               </span>
             ))}
           </Why>
