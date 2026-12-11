@@ -292,7 +292,7 @@ function AddMachine({ onClose }: { onClose: () => void }) {
         <button type="button" onClick={onClose}>
           Done
         </button>
-        {made && !ranOut && <span className="modal-sub">One machine, once, for ten minutes.</span>}
+        {made && !ranOut && <span className="modal-sub">This code works once, on one machine, for ten minutes.</span>}
       </div>
     </Dialog>
   )
@@ -594,16 +594,16 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                           onChange={(e) => act(wake({ machineId, harness: h.id, on: e.target.checked }))}
                         />
                         <span className="wake-name">Auto-wake</span>
-                        {/* While it is on, said where it can be read and not only where a pointer rests: it runs an agent with nobody there */}
-                        {wakes && (
-                          <span className="row-sub">
-                            {h.runtime?.state === 'incompatible'
-                              ? 'On, waiting for the add-on to be repaired'
-                              : h.runtime?.idle === false
-                                ? 'On, waiting while this app is open'
-                                : 'Runs here with nobody watching when you use a page whose conversation is closed'}
-                          </span>
-                        )}
+                        {/* Said where it can be read, and not only where a pointer rests, before it is turned on as well as after: it runs an agent with nobody there */}
+                        <span className="row-sub">
+                          {wakes && h.runtime?.state === 'incompatible'
+                            ? 'On, waiting for the add-on to be repaired'
+                            : wakes && h.runtime?.idle === false
+                              ? 'On, waiting while this app is open'
+                              : wakes
+                                ? 'Runs here with nobody watching when you use a page whose conversation is closed.'
+                                : 'When on, runs here with nobody watching when you use a page whose conversation is closed.'}
+                        </span>
                       </label>
                       {modes && (
                         <div className="wake-modes">

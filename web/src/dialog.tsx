@@ -72,6 +72,12 @@ export function Copyable({ text, label = 'Copy', prompt = false, title }: { text
       {said || label}
     </button>
   )
+  // What became of the copying is said aloud too, as the button's own words changing is not always
+  const told = (
+    <span className="sr-only" role="status">
+      {said}
+    </span>
+  )
   const words = (
     <>
       {prompt && <span className="copyable-prompt">{prompt === true ? '$' : prompt}</span>}
@@ -84,6 +90,7 @@ export function Copyable({ text, label = 'Copy', prompt = false, title }: { text
         <div className="copyable-head">
           <span className="copyable-title">{title}</span>
           {button}
+          {told}
         </div>
         <div className="copyable-body">{words}</div>
       </div>
@@ -92,6 +99,7 @@ export function Copyable({ text, label = 'Copy', prompt = false, title }: { text
     <div className="copyable">
       {words}
       {button}
+      {told}
     </div>
   )
 }

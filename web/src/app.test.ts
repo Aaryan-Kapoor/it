@@ -184,7 +184,7 @@ describe('a browser that is not paired', () => {
     expect(host.textContent).toContain('Connect this browser')
     // On the machine It runs on, and on any other screen
     expect(host.querySelector('.copyable-text')!.textContent).toBe('it site')
-    expect(host.textContent).toContain('A second screen is added from Displays')
+    expect(host.textContent).toContain('open Displays and choose Add a display')
     expect(host.querySelector('input[aria-label="Pairing code"]')).not.toBeNull()
     expect(names()).toEqual(['/session/token'])
   })

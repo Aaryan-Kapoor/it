@@ -431,7 +431,11 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
         <button type="button" onClick={onClose}>
           Done
         </button>
-        {made && !ranOut && <span className="modal-sub">One screen, once, for ten minutes. It can open and answer every page, so pair only your own.</span>}
+        {made && !ranOut && (
+          <span className="modal-sub">
+            This code pairs one screen, once, within ten minutes. That screen can open and answer every page, so pair only your own.
+          </span>
+        )}
       </div>
     </Dialog>
   )

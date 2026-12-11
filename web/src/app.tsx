@@ -306,7 +306,7 @@ function NotPaired() {
             </p>
           )
         )}
-        <p className="door-foot">A second screen is added from Displays, on a browser that is already paired.</p>
+        <p className="door-foot">Pairing a phone or another screen? On a browser that is already paired, open Displays and choose Add a display.</p>
       </div>
     </main>
   )
