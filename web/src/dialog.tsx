@@ -1,5 +1,5 @@
 // The one box every dialog of the site is built to, and a button that copies what is beside it.
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { copy, IconCopy } from './brand'
 import { useDialogKeys } from './overlay'
 
@@ -103,5 +103,37 @@ export function Copyable({ text, label = 'Copy', prompt = false, title }: { text
       {words}
       {button}
     </div>
+  )
+}
+
+/**
+ * Why something stands as it does, a press away: a small i beside it, which shows the words
+ * under it and hides them again. They are in the page all the while, for whatever reads it whole,
+ * and are only out of sight until they are asked for.
+ */
+export function Why({ about, children }: { about: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  return (
+    <>
+      <button
+        type="button"
+        className="why"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-label={`Why: ${about}`}
+        title={open ? 'Hide why' : 'Why'}
+        onClick={() => setOpen(!open)}
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M8 7.2v4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          <circle cx="8" cy="4.9" r="0.95" fill="currentColor" />
+        </svg>
+      </button>
+      <span id={id} className="row-detail why-said" hidden={!open}>
+        {children}
+      </span>
+    </>
   )
 }
