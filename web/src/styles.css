@@ -3775,6 +3775,18 @@ form.row-main {
   gap: 4px 10px;
   cursor: pointer;
 }
+/* A size down from its app's own switch, as what belongs to it; the whole row is what is pressed */
+.wake-row input[role="switch"] {
+  width: 28px;
+  height: 16px;
+}
+.wake-row input[role="switch"]::after {
+  width: 10px;
+  height: 10px;
+}
+.wake-row input[role="switch"]:checked::after {
+  transform: translateX(12px);
+}
 .wake-name {
   flex: none;
   font-size: var(--t-sm);
