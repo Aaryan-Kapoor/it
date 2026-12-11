@@ -460,7 +460,8 @@ function make(convex: ConvexReactClient): Studio {
     // The pictures of the first screen, files and all, in one asking beside the index
     convex.query(api.pictures.first, { displayKey: displayKey(), scheme: schemeNow() }).then(
       (got) => {
-        if (complete && !index) return
+        // An answer that is no list of pictures, as from a backend without them, has nothing to draw
+        if ((complete && !index) || !Array.isArray(got)) return
         for (const { bytes, ...e } of got) {
           files.set(e.file, new Blob([bytes], { type: e.type }))
           if (complete) continue
