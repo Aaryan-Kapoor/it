@@ -1031,9 +1031,10 @@ describe('finding a page with the keyboard', () => {
       expect(field()).toBeNull()
       expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1)
     }
+    // Tab goes round what is in the tray, its own Close among it, and never out of it
     for (const shiftKey of [false, true]) {
       await key(panel, 'Tab', { shiftKey })
-      expect(document.activeElement).toBe(panel)
+      expect(panel.contains(document.activeElement)).toBe(true)
     }
     await key(panel, 'Escape')
     expect(host.querySelector('[role="dialog"]')).toBeNull()

@@ -3,7 +3,7 @@
 // own short words ("Link copied") are shown in the same place, and are kept nowhere.
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { IconBell } from './brand'
+import { IconBell, IconX } from './brand'
 import { ago, api, displayKey, type Id, navigate, refusal, useNow } from './lib'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
@@ -245,6 +245,10 @@ export function Bell({ compact = false }: { compact?: boolean }) {
                 Clear all
               </button>
             )}
+            {/* On a phone the tray is a sheet over the screen, and is closed from its own head as well */}
+            <button type="button" className="notif-close" aria-label="Close" title="Close" onClick={() => setOpen(false)}>
+              <IconX />
+            </button>
           </div>
           {(notes ?? []).length === 0 && <p className="notif-empty">Nothing new.</p>}
           {/* Said where notifications are read, on a screen that cannot be told of one once the site is closed */}
@@ -267,8 +271,15 @@ export function Bell({ compact = false }: { compact?: boolean }) {
                       Open
                     </button>
                   )}
-                  <button type="button" className="link notif-clear" onClick={() => void dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })}>
-                    Dismiss
+                  {/* An x to put it away, named for what it puts away */}
+                  <button
+                    type="button"
+                    className="notif-x"
+                    title="Dismiss"
+                    onClick={() => void dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })}
+                  >
+                    <IconX />
+                    <span className="sr-only">Dismiss</span>
                   </button>
                 </div>
               </li>
