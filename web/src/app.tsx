@@ -163,11 +163,22 @@ function Splash({ note, waits = false }: { note?: string; waits?: boolean }) {
         <Mark />
       </span>
       {note && <span className="muted">{note}</span>}
+      {/* What to do, as the two commands to run, each with what it is for */}
       {long && (
-        <p>
-          It is not answering yet. This goes on trying, and carries on by itself as soon as it does. If it never does, see that It is running on the machine it
-          was set up on: <code>it status</code> there says, and <code>it setup</code> starts it again.
-        </p>
+        <div className="splash-help">
+          <p>It is not answering yet. This goes on trying, and carries on by itself as soon as it does.</p>
+          <p className="splash-help-head">If it never does, on the machine It was set up on:</p>
+          <ul className="splash-help-steps">
+            <li>
+              <span>See whether it is running</span>
+              <Copyable text="it status" />
+            </li>
+            <li>
+              <span>Start it again</span>
+              <Copyable text="it setup" />
+            </li>
+          </ul>
+        </div>
       )}
     </main>
   )
@@ -264,14 +275,14 @@ function NotPaired() {
             <li>
               <span className="door-n">1</span>
               <div className="door-step">
-                <h2>Run this where It runs</h2>
+                <h2>Run this on the computer It is on</h2>
                 <Copyable prompt text={erased ? 'it setup && it site' : 'it site'} />
               </div>
             </li>
             <li>
               <span className="door-n">2</span>
               <div className="door-step">
-                <h2>Open the address it prints, or enter its code</h2>
+                <h2>Open the link it prints, or type its code here</h2>
                 <form
                   className="inline"
                   onSubmit={(e) => {
