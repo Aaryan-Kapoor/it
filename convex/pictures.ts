@@ -6,7 +6,7 @@
 // A screen is told of every picture there is in one small answer (`index`), asks for the files
 // it has not got in a few answers (`files`), and asks of the cards it has on the screen whether
 // their page's state has moved on since their picture was drawn (`revisions`).
-import { PICTURE } from '@it/protocol'
+import { PICTURE, QUOTA } from '@it/protocol'
 import { v } from 'convex/values'
 import type { Doc, Id } from './_generated/dataModel'
 import { mutation, type QueryCtx, query } from './_generated/server'
@@ -100,6 +100,34 @@ export const index = query({
       .withIndex('by_user', (q) => q.eq('userId', c.user._id))
       .collect()
     return all.map((p) => ({ artifactId: p.artifactId, version: p.version, revision: p.revision, at: p.at, type: p.type, file: p.file }))
+  },
+})
+
+/**
+ * The pictures of the pages a grid shows first, files and all, in the order it shows them when
+ * nothing else is chosen: pinned pages first, then the newest. Asked for once as the site opens,
+ * beside the index, so that the first screen of cards has its pictures in one asking.
+ */
+export const first = query({
+  args: { displayKey: v.string() },
+  handler: async (ctx, { displayKey }) => {
+    const c = await requireBrowser(ctx)
+    if (!(await shownOn(ctx, c, displayKey))) return []
+    const recent = await ctx.db
+      .query('artifacts')
+      .withIndex('by_user_updated', (q) => q.eq('userId', c.user._id))
+      .order('desc')
+      .take(QUOTA.artifacts)
+    const order = recent
+      .filter((a) => a.currentVersion !== undefined)
+      .sort((a, b) => Number(b.pinned ?? false) - Number(a.pinned ?? false) || b.updatedAt - a.updatedAt)
+    const out: { artifactId: Id<'artifacts'>; version: number; revision: number; at: number; type: string; file: Id<'pictureFiles'>; bytes: ArrayBuffer }[] = []
+    for (const a of order.slice(0, PICTURE.firstAtOnce)) {
+      const p = await pictureOf(ctx, a._id)
+      const f = p ? await ctx.db.get(p.file) : null
+      if (p && f) out.push({ artifactId: a._id, version: p.version, revision: p.revision, at: p.at, type: p.type, file: p.file, bytes: f.bytes })
+    }
+    return out
   },
 })
 

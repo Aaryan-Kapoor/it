@@ -272,6 +272,8 @@ export const PICTURE = {
   /** How many files of pictures a screen is given in one asking, and of how many pages it asks the state's revision at once. */
   filesAtOnce: 24,
   revisionsAtOnce: 48,
+  /** How many of the pages a grid shows first have their pictures sent whole as the site opens. */
+  firstAtOnce: 16,
 } as const
 
 export const LIMITS = {

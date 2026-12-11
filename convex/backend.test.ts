@@ -4297,6 +4297,26 @@ describe('showing a page', () => {
       expect(await code(asked(new Array(PICTURE.revisionsAtOnce + 1).fill(p.artifactId)))).toBe('invalid')
     })
 
+    test('the pictures of the pages a grid shows first are sent whole, pinned pages first and then the newest, and another person is sent none', async () => {
+      const { t, alice, p, keep } = await drawn()
+      await keep()
+      // A newer page, pinned below none, with a picture of its own
+      const m = await machineOf(t, 'alice')
+      const later = await publish(m, 'later')
+      const shown = await alice.browser.mutation(api.mounts.create, { artifactId: later.artifactId, displayKey: displayKey('alice'), picture: true })
+      await alice.browser.action(api.mounts.ticket, { mountId: shown.mountId })
+      await alice.browser.mutation(api.pictures.keep, { mountId: shown.mountId, revision: 0, bytes: webp(10) })
+      const first = () => alice.browser.query(api.pictures.first, { displayKey: displayKey('alice') })
+      expect((await first()).map((e) => [e.artifactId, new Uint8Array(e.bytes).length])).toEqual([
+        [later.artifactId, 22],
+        [p.artifactId, 52],
+      ])
+      await alice.browser.mutation(api.artifacts.organize, { artifactId: p.artifactId, pinned: true })
+      expect((await first()).map((e) => e.artifactId)).toEqual([p.artifactId, later.artifactId])
+      const bob = await person(t, 'bob')
+      expect(await bob.browser.query(api.pictures.first, { displayKey: displayKey('bob') })).toEqual([])
+    })
+
     test('a picture is another person’s to nobody, and goes, file and all, with its page', async () => {
       const { t, alice, p, keep, index, sizes } = await drawn()
       await keep()

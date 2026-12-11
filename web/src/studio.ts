@@ -35,8 +35,10 @@ const QUIET_MS = 500
 /** The size a canvas far from the screen is drawn at, where there is no room to draw it sharp. */
 const SMALL = { width: 128, height: 80 }
 /** How many pictures are decoded at once, and how many askings for files are on their way at once. */
-const DECODING = 4
-const FETCHING = 2
+const DECODING = 6
+const FETCHING = 3
+/** How many files the first asking is for: about a screen's worth, which comes soonest. */
+const FIRST_FILES = 12
 
 type Entry = { artifactId: Id<'artifacts'>; version: number; revision: number; at: number; type: string; file: Id<'pictureFiles'> }
 /** A page as the site lists it. */
@@ -118,6 +120,8 @@ export interface Studio {
 function make(convex: ConvexReactClient): Studio {
   /** Every picture there is, by page; `null` until the backend has said, and on a display given none. */
   let index: Map<string, Entry> | null = null
+  /** Whether the index is the backend's whole answer, and not only the pictures of the first screen. */
+  let complete = false
   const files = new Map<string, Blob>()
   const held = new Map<string, Held>()
   const cards = new Map<string, Card>()
@@ -183,7 +187,7 @@ function make(convex: ConvexReactClient): Studio {
     if (decoding >= DECODING) return false
     h.drawing = true
     decoding++
-    createImageBitmap(blob, { resizeWidth: width, resizeHeight: heightOf(width), resizeQuality: width > SMALL.width ? 'high' : 'medium' })
+    createImageBitmap(blob, { resizeWidth: width, resizeHeight: heightOf(width), resizeQuality: 'medium' })
       .then((picture) => {
         if (index?.get(artifactId)?.file !== entry.file) return picture.close()
         h.canvas.width = picture.width
@@ -255,7 +259,7 @@ function make(convex: ConvexReactClient): Studio {
       const file = index.get(id)?.file
       if (!file || files.has(file) || asking.has(file)) continue
       wanted.push(file)
-      if (wanted.length >= PICTURE.filesAtOnce) break
+      if (wanted.length >= (files.size === 0 && asking.size === 0 ? FIRST_FILES : PICTURE.filesAtOnce)) break
     }
     if (!wanted.length) return
     for (const f of wanted) asking.add(f)
@@ -291,14 +295,14 @@ function make(convex: ConvexReactClient): Studio {
     if (live.has(artifactId)) return true
     const card = cards.get(artifactId)
     const p = pages.get(artifactId)
-    if (!index || !card?.inView || !p || p.version === null || failed.get(artifactId) === p.version || shooting.has(artifactId)) return false
+    if (!index || !complete || !card?.inView || !p || p.version === null || failed.get(artifactId) === p.version || shooting.has(artifactId)) return false
     // A page that has a picture, of a version before, shows that until a new one is drawn out of sight: running it live is what the picture spares the screen
     return !index.has(artifactId)
   }
 
   function shootSome(order: string[]): void {
     const now = Date.now()
-    if (!index || document.visibilityState !== 'visible' || now < pausedUntil) return
+    if (!index || !complete || document.visibilityState !== 'visible' || now < pausedUntil) return
     const onGrid = cards.size > 0
     // Nothing is drawn out of sight until it is known which cards are on the screen, which show their page live instead, or a moment after the site has begun where there is no grid
     if (onGrid ? !looked : now - startedAt < SETTLE_MS) {
@@ -518,6 +522,7 @@ function make(convex: ConvexReactClient): Studio {
       if (got === null) {
         // A display that is given no pictures, as one that is locked, makes none and shows none
         index = null
+        complete = true
         for (const h of held.values()) blank(h)
         told()
         return
@@ -527,6 +532,7 @@ function make(convex: ConvexReactClient): Studio {
       for (const [id, e] of index ?? []) if (!now.has(id) && Date.now() - e.at < 10_000) now.set(id, e)
       for (const [id, h] of held) if (!now.has(id)) blank(h)
       index = now
+      complete = true
       // The files no picture names any more
       const named = new Set([...now.values()].map((e) => e.file as string))
       for (const f of files.keys()) if (!named.has(f)) files.delete(f)
@@ -535,6 +541,19 @@ function make(convex: ConvexReactClient): Studio {
     }
     w.onUpdate(read)
     read()
+    // The pictures of the first screen, files and all, in one asking beside the index
+    convex.query(api.pictures.first, { displayKey: displayKey() }).then(
+      (got) => {
+        if (complete && !index) return
+        for (const { bytes, ...e } of got) {
+          files.set(e.file, new Blob([bytes], { type: e.type }))
+          if (!complete) (index ??= new Map()).set(e.artifactId, e)
+        }
+        schedule()
+      },
+      // The index brings them all the same
+      () => {},
+    )
   }
 
   let scheduled = false

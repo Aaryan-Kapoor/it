@@ -1011,6 +1011,7 @@ describe('a display locked to a page', () => {
     await h.laptop.as.action(api.displays.lock, { displayId: h.tv.id, artifactId: h.workout })
     // Locked, it is given none, of the page it is locked to either, and what it drew before is not taken
     expect(await h.tv.as.query(api.pictures.index, { displayKey: h.tv.key })).toBeNull()
+    expect(await h.tv.as.query(api.pictures.first, { displayKey: h.tv.key })).toEqual([])
     expect(await h.tv.as.query(api.pictures.files, { displayKey: h.tv.key, files: [kept!.file] })).toEqual([])
     expect(await h.tv.as.query(api.pictures.revisions, { displayKey: h.tv.key, artifactIds: [h.workout] })).toEqual([])
     expect(await code(h.tv.as.mutation(api.pictures.keep, { mountId: before.mountId, revision: 0, bytes: webp }))).toBe('conflict')
