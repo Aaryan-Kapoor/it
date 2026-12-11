@@ -162,7 +162,7 @@ describe('the way into the tour, for someone with no pages', () => {
     expect(host.textContent).toContain('Pi needs add-on approval')
   })
 
-  test('says what a setup at a terminal would have asked: the other agent apps found, and another screen', async () => {
+  test('says what a setup at a terminal would have asked: the other agent apps found, in the step that connects them, and another screen', async () => {
     machines = [
       {
         harnesses: [
@@ -174,11 +174,11 @@ describe('the way into the tour, for someone with no pages', () => {
       },
     ]
     await shown()
-    const links = [...host.querySelectorAll('.hello-setup a')].map((a) => [a.textContent, a.getAttribute('href')])
-    expect(links).toEqual([
-      ['Codex and Pi are on this machine too. Connect them', '/machines'],
-      ['Add your phone or another screen', '/displays'],
-    ])
+    const links = (where: string) => [...host.querySelectorAll(`${where} a`)].map((a) => [a.textContent, a.getAttribute('href')])
+    // The first step is done, and says which other apps there are to connect
+    expect(host.querySelector('.hello-step')!.getAttribute('data-state')).toBe('done')
+    expect(links('.hello-steps')).toEqual([['Codex and Pi are on this machine too. Connect them', '/machines']])
+    expect(links('.hello-setup')).toEqual([['Add your phone or another screen', '/displays']])
   })
 
   test('a screen, which is not the owner’s browser, is offered none of that', async () => {
@@ -196,7 +196,8 @@ describe('the first screen, where no agent app is connected', () => {
     machines = [{ harnesses: [], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
     await shown()
     expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('No agent app is connected yet')
-    expect(host.querySelector('.hello-lede')!.textContent).toBe(
+    // The step to do now is connecting one, and it says why
+    expect(host.querySelector('.hello-step[data-state="now"] .hello-step-said')!.textContent).toBe(
       'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes, OpenCode and Pi.',
     )
     expect(host.querySelector('.hello-say .hello-label')!.textContent).toBe('Install one, then run this in a terminal')
@@ -241,9 +242,9 @@ describe('the first screen, where no agent app is connected', () => {
     ]
     await shown()
     expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('No agent app is connected yet')
-    expect(host.querySelector('.hello-lede')!.textContent).toBe(
-      'Codex and Pi are on this machine and not connected to It. Connect them, and ask your agent for the tour: it builds a page here, and what you do on the page goes back to it.',
-    )
+    // The step to do now names the apps found, each as a tag, over the one button that connects them
+    expect(host.querySelector('.hello-step[data-state="now"] .hello-step-title')!.textContent).toBe('Connect an agent app')
+    expect([...host.querySelectorAll('.hello-app')].map((app) => app.textContent)).toEqual(['Codex', 'Pi'])
     const go = host.querySelector('.hello-say a.hello-go')!
     expect([go.textContent, go.getAttribute('href')]).toEqual(['Connect Codex and Pi', '/machines'])
     expect(asksForAnAgent()).toBe(false)

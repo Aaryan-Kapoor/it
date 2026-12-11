@@ -223,7 +223,7 @@ export function TourAsk({ tour, quiet = false }: { tour: ReturnType<typeof useTo
 export function TourDialog({ onClose }: { onClose: () => void }) {
   const tour = useTour()
   return (
-    <Dialog eyebrow="Tour" title={tour.waiting || tour.coming ? 'Your agent gives the tour' : 'Hand this to your agent'} onClose={onClose}>
+    <Dialog title={tour.waiting || tour.coming ? 'Your agent gives the tour' : 'Hand this to your agent'} onClose={onClose}>
       {!tour.waiting && !tour.coming && <p className="modal-lede">Your agent gives the tour. Paste this into its chat.</p>}
       <div className="hello-say hello-say--dialog">
         <TourAsk tour={tour} quiet />
@@ -307,14 +307,26 @@ const noAgent = (apps: ReturnType<typeof useApps>, tour: { waiting: boolean; com
  * to, how to connect one once it is installed, and that any other agent can use It all the same.
  * `then` says what connecting one leads to on the screen it is on.
  */
-function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof useApps>>; then: string; lede: string }) {
+function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof useApps>>; then?: string; lede?: string }) {
   const { more } = apps
   if (more.length > 0)
     return (
       <>
-        <p className={lede}>
-          {`${listed(more)} ${more.length > 1 ? 'are' : 'is'} on this machine and not connected to It. Connect ${more.length > 1 ? 'them' : 'it'}, and ${then}`}
-        </p>
+        {lede ? (
+          <p className={lede}>
+            {`${listed(more)} ${more.length > 1 ? 'are' : 'is'} on this machine and not connected to It. Connect ${more.length > 1 ? 'them' : 'it'}, and ${then}`}
+          </p>
+        ) : (
+          // The apps found, each as a small tag, and the one button that connects them
+          <p className="hello-apps">
+            <span className="sr-only">Found on this machine: </span>
+            {more.map((name) => (
+              <span key={name} className="hello-app">
+                {name}
+              </span>
+            ))}
+          </p>
+        )}
         <div className="hello-say">
           <To href="/machines" className="hello-go">{`Connect ${listed(more)}`}</To>
         </div>
@@ -322,7 +334,9 @@ function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof use
     )
   return (
     <>
-      <p className={lede}>{`None of the agent apps It connects to was found on this machine. It connects to ${listed(SETUP_CONNECTS)}.`}</p>
+      <p
+        className={lede ?? 'hello-step-said'}
+      >{`None of the agent apps It connects to was found on this machine. It connects to ${listed(SETUP_CONNECTS)}.`}</p>
       <div className="hello-say">
         <div className="hello-label">Install one, then run this in a terminal</div>
         <Copyable text="it setup" />
@@ -331,6 +345,30 @@ function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof use
         </p>
       </div>
     </>
+  )
+}
+
+/** One step of how to begin: its number, or a tick once it is done, its name, and what there is to do in it. */
+function Step({ n, state, title, children }: { n: number; state: 'done' | 'now' | 'next'; title: string; children?: ReactNode }) {
+  return (
+    <li className="hello-step" data-state={state} aria-current={state === 'now' ? 'step' : undefined}>
+      <span className="hello-step-n" aria-hidden="true">
+        {state === 'done' ? (
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : (
+          n
+        )}
+      </span>
+      <div className="hello-step-body">
+        <h3 className="hello-step-title">
+          {title}
+          {state === 'done' && <span className="sr-only"> (done)</span>}
+        </h3>
+        {children}
+      </div>
+    </li>
   )
 }
 
@@ -480,42 +518,52 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
             <i className="hello-dot" />
           </span>
         </h2>
-        {none && apps ? (
-          <NoAgent apps={apps} lede="hello-lede" then="ask your agent for the tour: it builds a page here, and what you do on the page goes back to it." />
-        ) : (
-          <p className="hello-lede">Open your agent to start. It builds a page here, and what you do on the page goes back to the agent.</p>
-        )}
-        {apps && apps.connected.length > 0 && apps.ready.length === 0 && apps.approval.length === 0 && (
-          <p className="hello-hint">Your agent's machine is offline or paused. Check Machines before starting.</p>
-        )}
-        {apps && apps.approval.length > 0 && (
-          <p className="hello-hint">
-            {`${listed(apps.approval)} needs add-on approval. ${apps.approval.includes('Codex') ? CODEX_TRUST : 'Open the app to review it'}.`}
-            {apps.approval.includes('Codex') && ' Codex can still receive queued clicks in an open conversation.'}
-            {apps.approval.includes('Codex') && apps.t3 && ` ${CODEX_IN_T3}.`}
-          </p>
-        )}
-        {!none && (
-          <div className="hello-say">
-            <TourAsk tour={tour} />
-          </div>
-        )}
-        {up && !none && (
-          <div className="hello-say hello-say--quiet">
-            <div className="hello-label">Or ask for this</div>
-            <Copyable text={up.say} />
-          </div>
-        )}
-        {/* What a setup at a terminal asks and an agent's does not: the other agent apps, and the other screens */}
+        {/* How to begin, as steps that each say how they stand: done, the one to do now, or one still to come */}
+        <ol className="hello-steps">
+          {owner && apps && (
+            <Step n={1} state={apps.connected.length > 0 ? 'done' : 'now'} title="Connect an agent app">
+              {apps.connected.length > 0 ? (
+                <>
+                  <p className="hello-step-said">{`${listed(apps.connected)} ${apps.connected.length > 1 ? 'are' : 'is'} connected.`}</p>
+                  {apps.more.length > 0 && (
+                    <To href="/machines">{`${listed(apps.more)} ${apps.more.length > 1 ? 'are' : 'is'} on this machine too. Connect ${apps.more.length > 1 ? 'them' : 'it'}`}</To>
+                  )}
+                </>
+              ) : none ? (
+                <NoAgent apps={apps} />
+              ) : (
+                <To href="/machines">No agent app is connected yet. Connect one</To>
+              )}
+              {apps.connected.length > 0 && apps.ready.length === 0 && apps.approval.length === 0 && (
+                <p className="hello-hint hello-warn">Your agent's machine is offline or paused. Check Machines before starting.</p>
+              )}
+              {apps.approval.length > 0 && (
+                <p className="hello-hint hello-warn">
+                  {`${listed(apps.approval)} needs add-on approval. ${apps.approval.includes('Codex') ? CODEX_TRUST : 'Open the app to review it'}.`}
+                  {apps.approval.includes('Codex') && ' Codex can still receive queued clicks in an open conversation.'}
+                  {apps.approval.includes('Codex') && apps.t3 && ` ${CODEX_IN_T3}.`}
+                </p>
+              )}
+            </Step>
+          )}
+          <Step n={owner && apps ? 2 : 1} state={none ? 'next' : 'now'} title="Ask it for the tour">
+            {!none && (
+              <div className="hello-say">
+                <TourAsk tour={tour} />
+              </div>
+            )}
+          </Step>
+          <Step n={owner && apps ? 3 : 2} state="next" title="Use what it puts here">
+            <p className="hello-step-said">
+              {none
+                ? 'It builds a page here, and what you do on the page goes back to it.'
+                : 'Open your agent to start. It builds a page here, and what you do on the page goes back to the agent.'}
+            </p>
+          </Step>
+        </ol>
+        {/* What a setup at a terminal asks and an agent's does not: the other screens, and leaving the tour for later */}
         {owner && apps && (
           <ul className="hello-setup">
-            <li>
-              {none ? null : apps.connected.length === 0 ? (
-                <To href="/machines">No agent app is connected yet. Connect one</To>
-              ) : apps.more.length > 0 ? (
-                <To href="/machines">{`${listed(apps.more)} ${apps.more.length > 1 ? 'are' : 'is'} on this machine too. Connect ${apps.more.length > 1 ? 'them' : 'it'}`}</To>
-              ) : null}
-            </li>
             <li>
               <To href="/displays">Add your phone or another screen</To>
             </li>
@@ -549,6 +597,12 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
             </p>
           </div>
         </div>
+        {up && !none && (
+          <div className="hello-say hello-say--quiet hello-ask">
+            <div className="hello-label">Ask for this</div>
+            <Copyable text={up.say} />
+          </div>
+        )}
         <fieldset className="hello-things">
           <legend className="sr-only">Things It can be</legend>
           {things.map((thing, i) => (
