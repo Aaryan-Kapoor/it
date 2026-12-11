@@ -9075,9 +9075,10 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     answer()
     await until(() => stand.watching.has('machines:me'))
     stand.watching.get('machines:me')!({ wanted: ['codex', 'pi'] })
-    await until(() => calls('machines:report').some((r) => Array.isArray(r.starts) && r.starts.length > 0), 10_000)
-    // What it can start came from the looks it takes anyway, as it starts and as the person's choice of apps arrives: none was taken for it
-    expect(calls('machines:report').findLast((r) => Array.isArray(r.starts))!.starts).toEqual(['codex', 'pi'])
+    // What it can start came from the looks it takes anyway, as it starts and as the person's choice of apps arrives: none was taken for it.
+    // Its own report is waited for, and not the first that comes: on a slow machine a connector of the test before can still be heard a moment
+    const lastStarts = () => calls('machines:report').findLast((r) => Array.isArray(r.starts))?.starts
+    await until(() => JSON.stringify(lastStarts()) === JSON.stringify(['codex', 'pi']), 10_000)
     await pause(1500)
     expect(stand.detecting).toBe(2)
     const stopper = process.listeners('SIGTERM').find((l) => !had.has(l)) as (signal: string) => void
