@@ -134,6 +134,34 @@ function DisplayItem({
         </span>
       )}
       <span className="row-actions">
+        {(owner || here) && name === null && (
+          <button ref={renaming} type="button" className="link" onClick={() => setName(d.named ? d.name : '')}>
+            Rename
+          </button>
+        )}
+        {owner && (
+          <button
+            type="button"
+            className="link danger"
+            onClick={() =>
+              confirm(
+                [
+                  here
+                    ? 'Forget this display? This browser is signed out, and has to be paired again before it can be used.'
+                    : `Forget “${d.name}”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used.`,
+                  along,
+                ]
+                  .filter(Boolean)
+                  .join(' '),
+              ) && act(forget({ displayId: d.id as Id<'displays'> }))
+            }
+          >
+            Forget
+          </button>
+        )}
+      </span>
+      {/* What can be set for the display, a line each under its name */}
+      <div className="row-settings">
         {here && support !== 'unsupported' && (
           <label className="switch" title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : undefined}>
             <span>Notifications</span>
@@ -192,32 +220,7 @@ function DisplayItem({
             </select>
           </label>
         )}
-        {(owner || here) && name === null && (
-          <button ref={renaming} type="button" className="link" onClick={() => setName(d.named ? d.name : '')}>
-            Rename
-          </button>
-        )}
-        {owner && (
-          <button
-            type="button"
-            className="link danger"
-            onClick={() =>
-              confirm(
-                [
-                  here
-                    ? 'Forget this display? This browser is signed out, and has to be paired again before it can be used.'
-                    : `Forget “${d.name}”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used.`,
-                  along,
-                ]
-                  .filter(Boolean)
-                  .join(' '),
-              ) && act(forget({ displayId: d.id as Id<'displays'> }))
-            }
-          >
-            Forget
-          </button>
-        )}
-      </span>
+      </div>
     </li>
   )
 }
