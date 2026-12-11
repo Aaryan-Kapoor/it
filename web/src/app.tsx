@@ -171,11 +171,11 @@ function Splash({ note, waits = false }: { note?: string; waits?: boolean }) {
           <ul className="splash-help-steps">
             <li>
               <span>See whether it is running</span>
-              <Copyable text="it status" />
+              <Copyable prompt text="it status" />
             </li>
             <li>
               <span>Start it again</span>
-              <Copyable text="it setup" />
+              <Copyable prompt text="it setup" />
             </li>
           </ul>
         </div>
