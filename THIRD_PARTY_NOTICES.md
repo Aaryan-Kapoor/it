@@ -16,6 +16,7 @@ The `it` program is what a person is given. The service that shows pages is part
 | The backend's functions | `convex@1.46.0`, `jose@6.2.12` |
 | The site | `convex@1.46.0`, `qrcode-generator@2.0.4`, `react-dom@19.3.0`, `react@19.3.0`, `scheduler@0.28.0`, `vite@7.3.6` |
 | The script in every page | None |
+| The script that draws a picture of a page | `@zumer/snapdom@3.10.0` |
 
 ## The runtime inside the standalone programs: Bun 1.3.11
 
@@ -6938,6 +6939,36 @@ By Steve Matteson, for Google. License: Apache License 2.0. Served as: `mark.wof
 ```
 
 ## Packages
+
+### @zumer/snapdom 3.10.0
+
+License: MIT. Built into: the script that draws a picture of a page. Source: <https://github.com/zumerlab/snapdom>.
+
+`LICENSE`:
+
+```text
+MIT License
+
+Copyright (c) 2025 ZumerLab
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ### agent-base 7.1.4
 

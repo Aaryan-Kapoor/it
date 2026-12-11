@@ -2,7 +2,19 @@
 
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
-import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  Component,
+  type CSSProperties,
+  memo,
+  type ReactNode,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import {
   copy,
   IconBack,
@@ -23,7 +35,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
-import { Mounts } from './mount'
+import { Mounts, showAhead } from './mount'
 import { Bell, say } from './notifications'
 import {
   dismissMessage,
@@ -41,11 +53,13 @@ import {
   watchOutbox,
 } from './outbox'
 import { holdPending } from './pending'
-import { Preview } from './preview'
+import { Picture } from './picture'
+import { leave, prepare } from './prepared'
 import { progressFor } from './progress'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
 import { useSession } from './session'
+import { studio } from './studio'
 import { Starters, useTour, Welcome } from './welcome'
 
 export interface Card {
@@ -77,18 +91,91 @@ const SORTS: Record<Sort, (a: Card, b: Card) => number> = {
   za: (a, b) => b.title.localeCompare(a.title),
 }
 
+/** How many cards are drawn at once as the grid first appears, which is more than a screen holds; the rest are drawn a moment after. */
+const FIRST_CARDS = 36
+
+/** How long the pointer rests on a card before its page's showing is made ahead. */
+const REST_AHEAD_MS = 90
+
+/** A card's line of who made the page and when it last changed, which alone is drawn again as time passes: the grid's other cards are not. */
+function Ago({ agent, machine, updatedAt }: { agent: string | null; machine: string | null; updatedAt: number }) {
+  const now = useNow()
+  return <>{[agentName(agent), machine, ago(updatedAt, now)].filter(Boolean).join(' · ')}</>
+}
+/** The mark on a card whose page changed within the last minute, which alone is drawn again as time passes. */
+function Live({ updatedAt }: { updatedAt: number }) {
+  const now = useNow()
+  return now - updatedAt < LIVE_MS ? <span className="card-live">live</span> : null
+}
+
 /** A page changed this lately is marked as live on its card. */
 const LIVE_MS = 60_000
 
-/** Every page there is. Pinning one and deleting one are the owner's to do, and a screen is not offered them. */
-export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefined; owner: boolean; query: string; onQuery: (q: string) => void }) {
-  const now = useNow()
-  const [sort, setSort] = useState<Sort>('newest')
-  const [by, setBy] = useState<string | null>(null)
+/** Where the reader was on the grid before opening a page. Kept for this shell alone. */
+export interface GridPlace {
+  top: number
+  sort: Sort
+  by: string | null
+}
+
+/**
+ * Every page there is. Pinning one and deleting one are the owner's to do, and a screen is not
+ * offered them. Drawn again only when what it is given changes: a page opened over it, and going
+ * back to it, change nothing it shows, and three hundred cards are not drawn again for either.
+ */
+export const Grid = memo(function Grid({
+  pages,
+  owner,
+  query,
+  onQuery,
+  place,
+}: {
+  pages: Card[] | undefined
+  owner: boolean
+  query: string
+  onQuery: (q: string) => void
+  place?: GridPlace
+}) {
+  // The first cards are drawn at once and the rest a moment after, so that the screen has its
+  // cards as soon as can be. A grid that is to be put back where it was scrolled to is drawn whole
+  // The first cards are drawn at once and the rest just after, in the background, so that the
+  // screen has its cards as soon as can be and the pictures of those on it are drawn in between.
+  // A grid that is to be put back where it was scrolled to is drawn whole
+  // and the rest only once the first screen's pictures are drawn, so that drawing three hundred
+  // cards does not come between the first ones and their pictures
+  const pictures = studio(useConvex())
+  const firstDrawn = useSyncExternalStore(pictures.watch, pictures.firstScreenDrawn)
+  const shotsNamed = useBackendTakes(TAKES.shots)
+  const whole = useDeferredValue(pages !== undefined && (firstDrawn || !shotsNamed), false) || (place?.top ?? 0) > 0
+  const [sort, setSort] = useState<Sort>(place?.sort ?? 'newest')
+  const [by, setBy] = useState<string | null>(place?.by ?? null)
+  const restore = useCallback(
+    (grid: HTMLElement | null) => {
+      const site = grid?.closest<HTMLElement>('.site')
+      if (!place || !site) return
+      site.scrollTop = place.top
+      const remember = () => {
+        place.top = site.scrollTop
+      }
+      site.addEventListener('scroll', remember, { passive: true })
+      return () => site.removeEventListener('scroll', remember)
+    },
+    [place],
+  )
   // The card whose actions are open, on a screen that cannot hover to show them
   const [menu, setMenu] = useState<string | null>(null)
   const organize = useMutation(api.artifacts.organize)
   const remove = useMutation(api.artifacts.remove)
+  const shots = useBackendTakes(TAKES.shots)
+  const convex = useConvex()
+  const resting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(resting.current), [])
+  /** What a card shows until it has a picture of its page. */
+  const cover = (p: Card) => (
+    <span className="card-fallback card-fallback--bare" style={{ '--seed-h': hueOf(p.id) } as CSSProperties}>
+      <span className="card-fallback-kind">{agentName(p.agent) ?? NOUN.One}</span>
+    </span>
+  )
   // The agent apps that made these pages, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set((pages ?? []).map((p) => p.agent).filter((a): a is string => a !== null))].sort(), [pages])
   const filter = by !== null && agents.includes(by) ? by : null
@@ -132,7 +219,7 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
     return p.catch((err) => say(refusal(err).message, 'error'))
   }
   return (
-    <main className="grid-view">
+    <main className="grid-view" ref={restore}>
       {owner && <DeletionStatus />}
       <div className="grid-toolbar">
         {/* biome-ignore lint/a11y/useSemanticElements: a row of toggles, which a fieldset would draw a box around */}
@@ -144,13 +231,25 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                 type="button"
                 className={`grid-chip${filter === a ? ' grid-chip--active' : ''}`}
                 aria-pressed={filter === a}
-                onClick={() => setBy(a)}
+                onClick={() => {
+                  if (place) place.by = a
+                  setBy(a)
+                }}
               >
                 {a === null ? 'All' : agentName(a)}
               </button>
             ))}
         </div>
-        <select className="grid-sort" aria-label={`Sort ${NOUN.many}`} value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+        <select
+          className="grid-sort"
+          aria-label={`Sort ${NOUN.many}`}
+          value={sort}
+          onChange={(e) => {
+            const value = e.target.value as Sort
+            if (place) place.sort = value
+            setSort(value)
+          }}
+        >
           <option value="newest">Newest</option>
           <option value="oldest">Oldest</option>
           <option value="az">A–Z</option>
@@ -168,34 +267,46 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
             )}
           </li>
         )}
-        {shown.map((p, i) => (
-          <li
-            key={p.id}
-            className={`card page-card${menu === p.id ? ' is-menu-open' : ''}`}
-            style={i < 12 ? ({ '--card-delay': `${i * 0.035}s` } as CSSProperties) : undefined}
-          >
+        {(whole ? shown : shown.slice(0, FIRST_CARDS)).map((p) => (
+          <li key={p.id} className={`card page-card${menu === p.id ? ' is-menu-open' : ''}`}>
             <div className="card-frame-box">
               <a
                 href={`/p/${p.slug}`}
                 className="cover card-preview"
                 aria-label={p.title}
+                // The page is made ready as the pointer rests on its card, or as the card is pressed: its showing,
+                // and its frame with It's script alone. Nothing of the page runs until the click that opens it
+                onPointerEnter={(e) => {
+                  if (e.pointerType !== 'mouse') return
+                  clearTimeout(resting.current)
+                  resting.current = setTimeout(() => {
+                    showAhead(convex, p.id as Id<'artifacts'>)
+                    if (p.version !== null) prepare(p.slug)
+                  }, REST_AHEAD_MS)
+                }}
+                onPointerLeave={() => {
+                  clearTimeout(resting.current)
+                  leave(p.slug)
+                }}
+                onPointerDown={(e) => {
+                  showAhead(convex, p.id as Id<'artifacts'>)
+                  if (e.button === 0 && p.version !== null) prepare(p.slug)
+                }}
+                // And as the keyboard comes to it, which Enter then opens
+                onFocus={(e) => {
+                  if (!e.currentTarget.matches(':focus-visible') || p.version === null) return
+                  showAhead(convex, p.id as Id<'artifacts'>)
+                  prepare(p.slug)
+                }}
+                onBlur={() => leave(p.slug)}
                 onClick={(e) => {
                   e.preventDefault()
                   navigate(`/p/${p.slug}`)
                 }}
               >
-                <Preview
-                  // A new version is a new showing, and so a new picture
-                  key={`${p.id}:${p.version}`}
-                  artifactId={p.id as Id<'artifacts'>}
-                  title={p.title}
-                  cover={
-                    <span className="card-fallback card-fallback--bare" style={{ '--seed-h': hueOf(p.id) } as CSSProperties}>
-                      <span className="card-fallback-kind">{agentName(p.agent) ?? NOUN.One}</span>
-                    </span>
-                  }
-                />
-                {now - p.updatedAt < LIVE_MS && <span className="card-live">live</span>}
+                {/* A still picture of the page, where the backend keeps them, and otherwise its cover: no page runs on the grid */}
+                {shots && p.version !== null ? <Picture key={p.id} artifactId={p.id as Id<'artifacts'>} title={p.title} cover={cover(p)} /> : cover(p)}
+                <Live updatedAt={p.updatedAt} />
                 {p.pending > 0 && (
                   <span className="badge card-badge" title="Waiting for your agent">
                     {p.pending > 9 ? '9+' : p.pending}
@@ -259,7 +370,9 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                   {p.pinned && <span className="card-pin" role="img" aria-label="Pinned" />}
                   {p.title}
                 </a>
-                <span className="card-meta card-sub">{[agentName(p.agent), p.machine, ago(p.updatedAt, now)].filter(Boolean).join(' · ')}</span>
+                <span className="card-meta card-sub">
+                  <Ago agent={p.agent} machine={p.machine} updatedAt={p.updatedAt} />
+                </span>
               </div>
               {/* A screen that cannot hover is shown this in place of the tray, which it opens. Opened from the keyboard, it takes the focus to the first action */}
               {owner && (
@@ -288,7 +401,7 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
       </ul>
     </main>
   )
-}
+})
 
 /** Deletion receipts live on the backend, so closing a tab cannot hide unfinished cleanup. */
 export class DeletionStatus extends Component<{ empty?: boolean }, { error: unknown }> {
@@ -416,13 +529,40 @@ function Lock({ display, page, here }: { display: LockableDisplay; page: { id: s
   )
 }
 
-export function PageView({ slug, user, owner, display = null }: { slug: string; user: string; owner: boolean; display?: LockableDisplay | null }) {
+export function PageView({
+  slug,
+  user,
+  owner,
+  display = null,
+  listed,
+  prepared = false,
+}: {
+  slug: string
+  user: string
+  owner: boolean
+  display?: LockableDisplay | null
+  /** The page as the grid lists it, from which it is shown at once, while the rest of what is said of it is on its way. */
+  listed?: Card
+  /** Made ready, out of sight, as its card is pressed, before it is opened (`prepared.ts`): nothing of it is said to anyone until it is. */
+  prepared?: boolean
+}) {
   const { service } = useSession()
-  const page = useQuery(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
+  const asked = useQuery(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
+  // Until the page's own record comes, it is shown from what the grid lists of it, and its bar says
+  // only its name: what its agent is doing, and the rest, are said once they are known
+  const ready = asked !== undefined && asked !== null
+  const early = useMemo(
+    () =>
+      !ready && listed && listed.slug === slug && listed.version !== null
+        ? ({ ...listed, run: null, said: null, pending: 0 } as unknown as NonNullable<typeof asked>)
+        : undefined,
+    [ready, listed, slug],
+  )
+  const page = ready ? asked : early
   const now = useNow()
   useEffect(() => {
-    if (page) wasShown.add(slug)
-  }, [page, slug])
+    if (ready && !prepared) wasShown.add(slug)
+  }, [ready, slug, prepared])
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
   /** Whether the box to type to the page's agent in is open, and the button that opens it. */
@@ -433,21 +573,22 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
   // beside the title are not
   const recent = useQuery(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip')
   /** What is known of whether the page's agent is at work. Functions from before they said it, kept while this program's would not load, say nothing of a turn. */
-  const work: Work | undefined = page
-    ? { turn: (page as { turn?: Turn | null }).turn ?? null, machineSeenAt: page.machineSeenAt, stoppedAt: page.stoppedAt }
+  const work: Work | undefined = ready
+    ? { turn: (asked as { turn?: Turn | null }).turn ?? null, machineSeenAt: asked.machineSeenAt, stoppedAt: asked.stoppedAt }
     : undefined
-  const underWay = page ? inHand(recent, page.answeredAt ?? null, page.run !== null && page.run !== undefined, now, work) : false
+  const underWay = ready && page ? inHand(recent, page.answeredAt ?? null, page.run !== null && page.run !== undefined, now, work) : false
   // Every page is told what the bar goes by: whether its agent is at work, and where what was done on it has got to. As text, so that it is sent on only when it changes
   // Not while It cannot be reached: what the page was last told of its agent may be long out of date by then
   const unreachable = useUnreachable()
-  const progress = page ? progressFor(recent, unreachable ? undefined : work, now, (page as { listening?: Listening }).listening) : null
+  const progress = ready && page ? progressFor(recent, unreachable ? undefined : work, now, (page as { listening?: Listening }).listening) : null
   const progressSaid = progress ? JSON.stringify(progress) : null
   useEffect(() => {
-    if (page) document.title = `${page.title} · It`
+    if (!page || prepared) return
+    document.title = `${page.title} · It`
     return () => {
       document.title = 'It'
     }
-  }, [page])
+  }, [page, prepared])
   // A display locked to this page keeps to it: there is no way back from it while it is locked
   const lockedHere = display?.lockedTo?.slug === slug
   // Offered only where the backend has the lock: one whose functions are older has none
@@ -456,7 +597,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
   // something open over the page, the notifications among them, it closes that and no more, and
   // in fullscreen it leaves fullscreen and no more
   useEffect(() => {
-    if (lockedHere) return
+    if (lockedHere || prepared) return
     const key = (e: KeyboardEvent) =>
       e.key === 'Escape' &&
       !e.defaultPrevented &&
@@ -465,7 +606,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
       navigate('/')
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
-  }, [lockedHere])
+  }, [lockedHere, prepared])
   if (!page) return <main className="page-view" role="status" />
   return (
     <main className="page-view">
@@ -515,7 +656,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
         <RefusedLately user={user} artifactId={page.id} />
         {/* What became of what was done on the page is said aloud too, to whoever cannot see it change */}
         <span className="page-nav-said" role="status">
-          {page.run ? (
+          {!ready ? null : page.run ? (
             <Working
               // Another run of the conversation is another thing to stop: what was asked of the one before is not said of it
               key={page.run.identity}
@@ -592,7 +733,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
           <FullscreenButton />
         </div>
       </header>
-      {page.version !== null && (
+      {ready && page.version !== null && (
         <Talk
           // Another page is another box: what was being typed to one agent is not sent to the next
           key={page.id}
@@ -622,6 +763,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
           title={page.title}
           user={user}
           madeBy={{ agent: agentName(page.agent), machine: page.machine, owner: ownerOf(page) }}
+          prepared={prepared}
           progress={progressSaid}
           // Said of the version that failed, and of no other: a new version is a new page
           onFault={(message, agentTold) => setFault({ of: `${page.id}:${page.version}`, message, agentTold })}

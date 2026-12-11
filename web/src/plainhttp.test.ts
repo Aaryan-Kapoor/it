@@ -33,6 +33,8 @@ const client = {
   query: vi.fn(ask),
   action: vi.fn(ask),
   connectionState: () => ({ isWebSocketConnected: true }),
+  // The grid's pictures watch the backend too, and are told nothing here
+  watchQuery: () => ({ onUpdate: () => () => {}, localQueryResult: () => undefined }),
   subscribeToConnectionState: () => () => {},
 }
 /** What the queries the site watches say, by function. */

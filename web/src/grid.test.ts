@@ -8,6 +8,7 @@ import { getFunctionName } from 'convex/server'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import type { GridPlace } from './pages'
 
 const NOW = Date.UTC(2026, 10, 11, 12)
 const card = (id: string, title: string, pinned = false) => ({
@@ -76,6 +77,32 @@ afterEach(async () => {
   await act(async () => root.unmount())
   host.remove()
   vi.restoreAllMocks()
+})
+
+test('returning to the grid restores its scroll position, sort and agent filter', async () => {
+  const { Grid } = await import('./pages')
+  host = document.body.appendChild(document.createElement('div'))
+  host.className = 'site'
+  root = createRoot(host)
+  const pages = [card('plan', 'Plan'), { ...card('list', 'List'), agent: 'codex' }]
+  const place: GridPlace = { top: 0, sort: 'newest', by: null }
+  const show = () => act(async () => root.render(createElement(Grid, { pages, place, owner: true, query: '', onQuery: () => {} })))
+  await show()
+  const sort = host.querySelector('select')!
+  sort.value = 'az'
+  await act(async () => {
+    sort.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await press([...host.querySelectorAll('.grid-chip')].find((button) => button.textContent === 'Codex')!)
+  host.scrollTop = 420
+  host.dispatchEvent(new Event('scroll'))
+  await act(async () => root.render(null))
+  host.scrollTop = 0
+
+  await show()
+  expect(host.scrollTop).toBe(420)
+  expect(host.querySelector('select')?.value).toBe('az')
+  expect([...host.querySelectorAll('.card-title')].map((a) => a.textContent)).toEqual(['List'])
 })
 
 describe('the button that opens a card’s actions', () => {

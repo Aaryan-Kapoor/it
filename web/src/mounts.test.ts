@@ -39,6 +39,10 @@ const client = {
     const name = getFunctionName(fn as never)
     calls.push({ fn: name, args })
     if (name === 'mounts:advance') return advance(args.mountId)
+    if (name === 'mounts:show') {
+      const mountId = `shown-${calls.filter((c) => c.fn === name).length}`
+      return { mountId, version: newest, ticket: `ticket-for-${mountId}` }
+    }
     return { ticket: `ticket-for-${args.mountId}` }
   }),
 }
@@ -49,6 +53,14 @@ vi.mock('convex/react', () => ({
 }))
 const reported: [string, string | undefined][] = []
 vi.mock('./presence', () => ({ reportPage: (phase: string, mountId?: string) => reported.push([phase, mountId]) }))
+/** The grid's pictures, as an open page is asked to draw its own: whether one is wanted, and what was kept. */
+const pictures = { wanted: true, kept: [] as unknown[][] }
+vi.mock('./studio', () => ({
+  studio: () => ({
+    wantsPicture: () => pictures.wanted,
+    drawnOpen: async (...args: unknown[]) => void pictures.kept.push(args),
+  }),
+}))
 
 /** A wait of the machine's own, whatever clock a test holds: what is posted between a page and the site arrives in such turns. */
 const machineTimeout = setTimeout
@@ -73,7 +85,7 @@ const asked = (fn: string) => calls.filter((c) => c.fn === fn)
  */
 async function documentIn(
   frame: HTMLIFrameElement,
-  does: { live?: boolean; advanced?: (m: any) => unknown; carry?: unknown | (() => unknown); settles?: boolean } = {},
+  does: { live?: boolean; shoots?: boolean; advanced?: (m: any) => unknown; carry?: unknown | (() => unknown); settles?: boolean } = {},
 ) {
   const inside = frame.contentWindow as Window
   const name = `doc-${Math.random().toString(36).slice(2)}`
@@ -102,7 +114,7 @@ async function documentIn(
   await act(async () => {
     window.dispatchEvent(
       new MessageEvent('message', {
-        data: { type: 'it:hello', v: 1, doc: name, ...(does.live === false ? {} : { live: true }) },
+        data: { type: 'it:hello', v: 1, doc: name, ...(does.live === false ? {} : { live: true }), ...(does.shoots ? { shoots: true } : {}) },
         origin: 'null',
         source: inside,
       }),
@@ -128,7 +140,8 @@ beforeEach(async () => {
   localStorage.clear()
   localStorage.setItem('it.display', 'a-display-key-000001')
   const lib = await import('./lib')
-  lib.learnTakes(Object.values(TAKES))
+  // A showing asked for in two askings, as a backend that does not name the one asking takes it: these tests are of what comes after
+  lib.learnTakes(Object.values(TAKES).filter((t) => t !== TAKES.showAtOnce))
   const { outboxBelongsTo } = await import('./outbox')
   outboxBelongsTo('alice')
   host = document.body.appendChild(document.createElement('div'))
@@ -507,4 +520,73 @@ describe('a page published again while it is on the screen', () => {
     expect(frames().length).toBe(1)
     expect(frames()[0]).not.toBe(old)
   })
+})
+
+describe('a showing asked for in one asking', () => {
+  test('where the backend names it, a page is shown from one asking, and a showing made while the pointer rested on its card is taken as it is and counted once it is opened', async () => {
+    const lib = await import('./lib')
+    lib.learnTakes(Object.values(TAKES))
+    await render(1)
+    expect([...new Set(calls.map((c) => c.fn))]).toEqual(['mounts:show'])
+    expect(frames()[0]?.getAttribute('src')).toContain('/open/ticket-for-shown-1')
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    calls.length = 0
+    const { showAhead } = await import('./mount')
+    showAhead(client as never, 'page1' as never)
+    expect(calls.map((c) => [c.fn, (c.args as { ahead?: boolean }).ahead])).toEqual([['mounts:show', true]])
+    await render(1)
+    await settled()
+    // The showing made ahead was opened, and no other was asked for
+    expect(calls.map((c) => c.fn)).toEqual(['mounts:show', 'mounts:opened'])
+    expect(frames()[0]?.getAttribute('src')).toContain('/open/ticket-for-shown-1')
+  })
+})
+
+describe('a page that is open draws its own picture', () => {
+  test('a moment after it is shown, where none is had as it stands, it is asked once, and only the answer to that asking is heard', async () => {
+    pictures.wanted = true
+    pictures.kept.length = 0
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+    await render(1)
+    const doc = await documentIn(frames()[0]!, { shoots: true })
+    await act(() => pause(2700))
+    const shoots = doc.asks('it:shoot')
+    expect(shoots.length).toBe(1)
+    // Answers under no name, under another, and the one asked for again and again: none is a picture taken
+    for (let i = 0; i < 20; i++) {
+      await doc.send({ type: 'it:shot', requestId: '', ok: false })
+      await doc.send({ type: 'it:shot', requestId: `other-${i}`, ok: false })
+    }
+    await doc.send({ type: 'it:shot', requestId: shoots[0].requestId, ok: false })
+    await doc.send({ type: 'it:shot', requestId: shoots[0].requestId, ok: false })
+    expect(pictures.kept).toEqual([])
+    // And it is not asked again for that showing
+    await act(() => pause(2700))
+    expect(doc.asks('it:shoot').length).toBe(1)
+  }, 15_000)
+
+  test('a page whose picture is had as it stands, one whose script draws none, and one in a narrow window are not asked', async () => {
+    pictures.wanted = false
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+    await render(1)
+    const had = await documentIn(frames()[0]!, { shoots: true })
+    await act(() => pause(2700))
+    expect(had.asks('it:shoot')).toEqual([])
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    pictures.wanted = true
+    await render(1)
+    const none = await documentIn(frames()[0]!)
+    await act(() => pause(2700))
+    expect(none.asks('it:shoot')).toEqual([])
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true })
+    await render(1)
+    const narrow = await documentIn(frames()[0]!, { shoots: true })
+    await act(() => pause(2700))
+    expect(narrow.asks('it:shoot')).toEqual([])
+    Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true })
+  }, 20_000)
 })

@@ -24,14 +24,15 @@ import {
   type MediaKind,
   openedForAPage,
   type PageToSite,
+  PICTURE,
   SANDBOX,
   type SiteToPage,
   STORE_EVERY_MS,
   TAKES,
   WHO_MS,
 } from '@it/protocol'
-import { useConvex } from 'convex/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type ConvexReactClient, useConvex } from 'convex/react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { askTwice } from './backend'
 import { EmbedLayer } from './embeds'
 import {
@@ -66,6 +67,7 @@ import {
 } from './media'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
+import { studio } from './studio'
 
 type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string }
 /** What the site asks of the document in a frame and is answered, before the request is named. */
@@ -174,6 +176,37 @@ export interface MadeBy {
   owner: string
 }
 
+/** How long after a page opened by the person is shown it is asked to draw its picture, and how wide its window must be. */
+const OPEN_SHOT_MS = 2500
+const OPEN_SHOT_WIDE = 900
+
+/** How long a showing made ahead is kept for the page to be opened in: well within its ticket's minute. */
+const AHEAD_MS = 30_000
+type Ahead = { mountId: string; version: number; ticket: string }
+/** The one showing made ahead, for the page whose card the pointer last rested on. */
+let ahead: { artifactId: string; key: string; at: number; made: Promise<Ahead> } | null = null
+
+/**
+ * Makes a showing of a page ahead, as the person's pointer rests on its card or a finger first
+ * touches it, so that the page is shown the moment it is opened. One at a time, and only where
+ * the backend names it; a showing that cannot be had ahead is simply made when the page opens.
+ */
+export function showAhead(convex: ConvexReactClient, artifactId: Id<'artifacts'>): void {
+  if (!backendTakes(TAKES.showAtOnce)) return
+  const key = displayKey()
+  if (ahead?.artifactId === artifactId && ahead.key === key && Date.now() - ahead.at < AHEAD_MS) return
+  const made = convex.action(api.mounts.show, { artifactId, displayKey: key, ahead: true })
+  made.catch(() => {})
+  ahead = { artifactId, key, at: Date.now(), made }
+}
+/** The showing made ahead for this page on this display, taken once, where it is still fresh. */
+function takeAhead(artifactId: Id<'artifacts'>): Promise<Ahead> | null {
+  const was = ahead
+  if (!was || was.artifactId !== artifactId || was.key !== displayKey() || Date.now() - was.at >= AHEAD_MS) return null
+  ahead = null
+  return was.made
+}
+
 export function Mount({
   artifactId,
   title,
@@ -182,7 +215,8 @@ export function Mount({
   progress,
   onFault,
   version,
-  behind = false,
+  behind: behindAnother = false,
+  prepared = false,
   leaving,
   carryFrom,
   onSettled,
@@ -203,6 +237,12 @@ export function Mount({
   version?: number | null
   /** The showing is being made ready behind the one on the screen, to take its place: it says nothing of itself to anyone until it is in front. */
   behind?: boolean
+  /**
+   * The showing is made ready as the person presses the page's card, before they have opened it.
+   * It is held as a showing made ready behind another is, and is counted as a page shown once it
+   * is opened.
+   */
+  prepared?: boolean
   /** Given how to ask the document in this showing what it is carrying, for the showing that takes its place. */
   leaving?: { current: ((to: string) => Promise<unknown>) | null }
   /** Asks the showing this one takes the place of what its document was carrying, for this showing, which is named: this one's document is given it once it has said hello. */
@@ -223,6 +263,15 @@ export function Mount({
   /** The page's own script failed, with what it failed with; and again once its agent has been told. */
   onFault?: (message: string, agentTold: boolean) => void
 }) {
+  const behind = behindAnother || prepared
+  const isPrepared = useRef(prepared)
+  isPrepared.current = prepared
+  /** Whether the showing was made ready before it was opened, whose page is held until it is, and whether it is to be told to go on as soon as it says hello. */
+  const wasPrepared = useRef(prepared)
+  if (prepared) wasPrepared.current = true
+  const goWhenGreeted = useRef(false)
+  /** A showing made ahead and not yet counted as shown: it is, once it is opened. */
+  const openedLater = useRef<string | null>(null)
   const convex = useConvex()
   const frame = useRef<HTMLIFrameElement>(null)
   /** The layer over the page's frame that players and maps from the providers on It's list are hosted in. */
@@ -286,8 +335,23 @@ export function Mount({
   /** When this showing came in front of another while the browser was still reporting something the person did: it was done in the other. */
   const cameInFront = useRef(0)
   const wasBehind = useRef(behind)
+  // A page made ready before it was opened has had It's script alone: the rest of it is asked for
+  // the moment it is opened, before the browser draws anything, and not a frame later
+  useLayoutEffect(() => {
+    if (behind || !wasPrepared.current) return
+    wasPrepared.current = false
+    goWhenGreeted.current = true
+    if (port.current) {
+      goWhenGreeted.current = false
+      port.current.postMessage({ type: 'it:go' } satisfies SiteToPage)
+    }
+  }, [behind])
   useEffect(() => {
     if (behind) return
+    // A showing made ready before the page was opened is counted as shown now that it is
+    const later = openedLater.current
+    openedLater.current = null
+    if (later) void convex.mutation(api.mounts.opened, { mountId: later }).catch(() => {})
     // From here on what the document asks is taken as it comes, after what it asked while behind
     isBehind.current = false
     comeInFront.current?.()
@@ -298,10 +362,31 @@ export function Mount({
     keyboard.current = false
     // The document in it puts the keyboard where it was, as its window is given it
     frame.current?.focus()
-  }, [behind, keyboard])
+  }, [behind, keyboard, convex])
   /** The version of the page whose agent this showing has told that its script failed: it is told once for a version. */
   const faulted = useRef<number | null>(null)
   const liveState = useLiveState(artifactId)
+  /** Whether the page's script draws a picture of the page when asked, and the asking that is waited on. */
+  const pageShoots = useRef(false)
+  const shotAsked = useRef<{ requestId: string; mountId: string; version: number; revision: number } | null>(null)
+  // A moment after the page is shown, in front, to the person who opened it, it is asked to draw
+  // a picture of itself for its card on the grid, where none is had of it as it stands. Only of a
+  // page the person opened: no page is run that they have not. And only in a window as wide as a
+  // card's picture is drawn for, so that a phone's narrow page is not what every screen shows
+  const pictured = phase.is === 'shown' ? mount : null
+  useEffect(() => {
+    if (!pictured || behind || !backendTakes(TAKES.shots)) return
+    const at = setTimeout(() => {
+      const to = port.current
+      const revision = liveState.whole()?.type === 'it:state' ? (liveState.whole() as { revision: number }).revision : 0
+      if (!to || !pageShoots.current || window.innerWidth < OPEN_SHOT_WIDE || shotAsked.current) return
+      if (!studio(convex).wantsPicture(artifactId, pictured.version, revision)) return
+      const requestId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')
+      shotAsked.current = { requestId, mountId: pictured.mountId, version: pictured.version, revision }
+      to.postMessage({ type: 'it:shoot', requestId, width: PICTURE.width, height: PICTURE.height } satisfies SiteToPage)
+    }, OPEN_SHOT_MS)
+    return () => clearTimeout(at)
+  }, [pictured, behind, convex, artifactId, liveState])
   const again = useCallback(() => setAttempt((n) => n + 1), [])
   // What this tab shows, for what the display says of itself: this page's showing and how far it
   // has got, and nothing once the page is left
@@ -334,6 +419,24 @@ export function Mount({
       convex,
       async (calls) => {
         made = false
+        // A showing made while the person's pointer rested on the page's card is taken as it is, and counted as shown now
+        const ready = backendTakes(TAKES.showAtOnce) ? takeAhead(artifactId) : null
+        if (ready) {
+          const m = await ready.catch(() => null)
+          if (m && live) {
+            if (isPrepared.current) openedLater.current = m.mountId
+            else void calls.mutation(api.mounts.opened, { mountId: m.mountId }).catch(() => {})
+            return { address: `${pages()}/open/${m.ticket}${isPrepared.current ? '?hold' : ''}`, mountId: m.mountId, version: m.version }
+          }
+        }
+        if (backendTakes(TAKES.showAtOnce)) {
+          const ahead = isPrepared.current
+          const m = await calls.action(api.mounts.show, { artifactId, displayKey: displayKey(), ...(ahead ? { ahead: true } : {}) })
+          made = true
+          if (!live) return null
+          if (ahead) openedLater.current = m.mountId
+          return { address: `${pages()}/open/${m.ticket}${isPrepared.current ? '?hold' : ''}`, mountId: m.mountId, version: m.version }
+        }
         const m = await calls.mutation(api.mounts.create, { artifactId, displayKey: displayKey() })
         made = true
         if (!live) return null
@@ -938,6 +1041,22 @@ export function Mount({
         if (typeof message.requestId === 'string') asked.get(message.requestId)?.(message)
         return
       }
+      // The picture the page was asked to draw of itself, heard once, for the asking it answers:
+      // any other is let go of unread
+      if (message.type === 'it:shot') {
+        const picture = message.ok && typeof ImageBitmap !== 'undefined' && message.picture instanceof ImageBitmap ? message.picture : null
+        const was = shotAsked.current
+        if (!was || message.requestId !== was.requestId) {
+          picture?.close()
+          return
+        }
+        shotAsked.current = null
+        if (picture)
+          void studio(convex)
+            .drawnOpen(artifactId, was.mountId, was.version, was.revision, picture)
+            .catch(() => {})
+        return
+      }
       // A showing behind another is not the page yet. What its document asks of the site, as it
       // may the moment it loads, is kept until it is in front: nothing is sent to an agent, no
       // player is laid over the page and no microphone or camera is opened for a document the
@@ -1320,6 +1439,7 @@ export function Mount({
       if (type === 'it:hello') {
         const first = !ready
         pageLive.current = (e.data as { live?: unknown }).live === true
+        pageShoots.current = (e.data as { shoots?: unknown }).shoots === true
         if (!ready) {
           // The page's own script is running: the page is there to be seen
           ready = true
@@ -1362,6 +1482,11 @@ export function Mount({
         // A document that says hello while the frame is being asked is there to be asked again, as
         // the one this channel is for. Whether its own load is behind it was settled just now
         if (asking) askWho(false)
+        // Opened before its document said hello: it is told to go on with the rest of the page now
+        if (goWhenGreeted.current) {
+          goWhenGreeted.current = false
+          toPage(channel.port1, { type: 'it:go' })
+        }
         // And whether It is fullscreen, which also tells the page that the site takes its asking for it
         toPage(channel.port1, fullscreenSaid())
         // A document made ready behind the one on the screen is given what that one was carrying,

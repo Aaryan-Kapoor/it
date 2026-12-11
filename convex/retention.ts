@@ -41,6 +41,20 @@ async function removeHangers(ctx: MutationCtx, artifactId: Id<'artifacts'>): Pro
     .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
     .take(2)
   for (const r of revisions) await ctx.db.delete(r._id)
+  // The picture its card showed
+  const pictures = await ctx.db
+    .query('pictures')
+    .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
+    .take(4)
+  for (const p of pictures) {
+    await ctx.db.delete(p.file)
+    await ctx.db.delete(p._id)
+  }
+  const misses = await ctx.db
+    .query('pictureMisses')
+    .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
+    .take(2)
+  for (const m of misses) await ctx.db.delete(m._id)
   // What the page kept for itself, value by value
   const kept = await forgetKept(ctx, artifactId, LIGHT)
   const starts = await ctx.db
@@ -131,7 +145,19 @@ async function purge(ctx: MutationCtx, userId: Id<'users'>): Promise<boolean> {
   // With each record goes what was kept under its id to hold it to a pace, and, for a machine,
   // the proofs it has used: none of it is left for the hourly cleaning to come to. A showing's
   // record is among what goes here, though its display and its page are gone already.
-  for (const table of ['recipients', 'presence', 'displays', 'machines', 'sessions', 'invites', 'mounts', 'deletions'] as const) {
+  for (const table of [
+    'recipients',
+    'presence',
+    'displays',
+    'machines',
+    'sessions',
+    'invites',
+    'mounts',
+    'pictures',
+    'pictureFiles',
+    'pictureMisses',
+    'deletions',
+  ] as const) {
     const rows = await ctx.db
       .query(table)
       .withIndex('by_user', (q: any) => q.eq('userId', userId))

@@ -6,7 +6,7 @@ import { AUDIENCE, contentType } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
-import { action, internalMutation, mutation, type QueryCtx, query } from './_generated/server'
+import { action, internalMutation, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
 import { prefixOf } from './artifacts'
 import { displayByKey, ownArtifact, requireBrowser, speaksFor } from './lib/authz'
 import { askingUntil, overClashes } from './lib/clash'
@@ -14,7 +14,7 @@ import { counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
-import { mint } from './lib/signing'
+import { mint, warmKey } from './lib/signing'
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 
@@ -23,52 +23,115 @@ const TICKET_MS = 120_000
 /** A page a display shows within this long of an agent asking that display for it is shown at the agent's asking. */
 const ASKED_MS = 60_000
 
+const making = { artifactId: v.id('artifacts'), displayKey: v.string(), picture: v.optional(v.boolean()), ahead: v.optional(v.boolean()) }
+
+/**
+ * Makes a showing of a page on the display that asks. `picture`: it is a card's live preview on
+ * the grid, and not the page opened. `ahead`: it is made while the person's pointer rests on the
+ * page's card, before they have opened it, so that the page is shown the moment they do. Neither
+ * is counted as a page shown, and each is held to a limit of its own on the display it is for,
+ * so that neither stands in the way of a page being opened. A showing made ahead is counted as
+ * shown once it is opened (`opened`), and one that never is goes with the daily cleanup.
+ */
+async function makeMount(
+  ctx: MutationCtx,
+  { artifactId, displayKey, picture, ahead }: { artifactId: Id<'artifacts'>; displayKey: string; picture?: boolean; ahead?: boolean },
+) {
+  const c = await requireBrowser(ctx)
+  const { user } = c
+  // Opening a page is counted against the person, as it always was. A preview, and a showing
+  // made ahead, are counted against the display they are on, under limits of their own, so that
+  // one screen's grid stands in the way of neither another screen's nor of any page being opened
+  if (!picture && !ahead) await rateLimit(ctx, 'mount', user._id)
+  const shownOn = picture || ahead ? await displayByKey(ctx, c, displayKey) : null
+  if (shownOn) await rateLimit(ctx, picture ? 'picture' : 'ahead', shownOn._id)
+  const artifact = await ownArtifact(ctx, user._id, artifactId)
+  if (artifact.currentVersion === undefined) fail('not_found', 'That page has nothing published yet.')
+  const display = shownOn ?? (await displayByKey(ctx, c, displayKey))
+  // A display locked to a page shows that page and no other, whatever site asks. Nor does it
+  // show a grid, and so it is given no preview of any page, the one it is locked to included
+  if (display.lockedTo && (picture || display.lockedTo.artifactId !== artifactId)) {
+    log('mount.refused', { userId: user._id, displayId: display._id, reason: picture ? 'locked_preview' : 'locked' }, 'warn')
+    fail('forbidden', picture ? 'A display locked to a page shows no previews.' : 'This display is locked to another page.', { locked: true })
+  }
+  // An id nobody has used before, for every showing, always
+  const mountId = hex(crypto.getRandomValues(new Uint8Array(16)))
+  await ctx.db.insert('mounts', {
+    userId: user._id,
+    displayId: display._id,
+    artifactId,
+    version: artifact.currentVersion,
+    mountId,
+    createdAt: Date.now(),
+    ticketGiven: false,
+    epoch: display.epoch,
+    ...(picture ? { picture: true as const } : {}),
+    ...(ahead && !picture ? { ahead: true as const } : {}),
+  })
+  // Counted: that a page was shown, on what kind of screen, and whether an agent had just asked
+  // this display for it or the person opened it. A card's preview on the grid is no page shown,
+  // and a showing made ahead is counted when it is opened
+  if (!picture && !ahead) await countShown(ctx, display, artifactId)
+  return { mountId, version: artifact.currentVersion }
+}
+
+const countShown = async (ctx: MutationCtx, display: Doc<'displays'>, artifactId: Id<'artifacts'>) => {
+  const asked = display.showing?.artifactId === artifactId && Date.now() - display.showing.at < ASKED_MS
+  await counted(ctx, 'page.shown', { screen: display.screen ?? 'computer', by: asked ? 'agent' : 'person' })
+}
+
 export const create = mutation({
-  // `picture`: the showing is a card's live preview on the grid, and not the page opened. The
-  // site sends it only where `TAKES.pictures` is named, so a call without it is today's call
-  args: { artifactId: v.id('artifacts'), displayKey: v.string(), picture: v.optional(v.boolean()) },
-  handler: async (ctx, { artifactId, displayKey, picture }) => {
+  args: making,
+  handler: (ctx, args) => makeMount(ctx, args),
+})
+export const _create = internalMutation({ args: making, handler: (ctx, args) => makeMount(ctx, args) })
+
+/**
+ * A showing and its ticket in one asking, which spares the site a round trip on every page it
+ * opens. Each is made and given under exactly the rules `create` and `ticket` hold them to.
+ */
+export const show = action({
+  args: making,
+  handler: async (ctx, args): Promise<{ mountId: string; version: number; ticket: string }> => {
+    const until = askingUntil()
+    // The showing is made and its ticket taken in one transaction, while the key it is signed with is read
+    const [made] = await Promise.all([overClashes(() => ctx.runMutation(internal.mounts._createAndTake, args), { until }), warmKey(ctx, until)])
+    return { mountId: made.mountId, version: made.version, ticket: await mint(ctx, AUDIENCE.ticket, made.mountId, made.claims, 60, until) }
+  },
+})
+export const _createAndTake = internalMutation({
+  args: making,
+  handler: async (ctx, args) => {
+    const made = await makeMount(ctx, args)
+    return { ...made, claims: await takeMount(ctx, made.mountId) }
+  },
+})
+
+/** A showing made ahead has been opened: it is counted as a page shown, once. */
+export const opened = mutation({
+  args: { mountId: v.string() },
+  handler: async (ctx, { mountId }) => {
     const c = await requireBrowser(ctx)
-    const { user } = c
-    // Opening a page is counted against the person, as it always was. A preview is counted
-    // against the display it is on, under a limit of its own, so that one screen's grid stands
-    // in the way of neither another screen's grid nor of any page being opened
-    if (!picture) await rateLimit(ctx, 'mount', user._id)
-    const shownOn = picture ? await displayByKey(ctx, c, displayKey) : null
-    if (shownOn) await rateLimit(ctx, 'picture', shownOn._id)
-    const artifact = await ownArtifact(ctx, user._id, artifactId)
-    if (artifact.currentVersion === undefined) fail('not_found', 'That page has nothing published yet.')
-    const display = shownOn ?? (await displayByKey(ctx, c, displayKey))
-    // A display locked to a page shows that page and no other, whatever site asks. Nor does it
-    // show a grid, and so it is given no preview of any page, the one it is locked to included
-    if (display.lockedTo && (picture || display.lockedTo.artifactId !== artifactId)) {
-      log('mount.refused', { userId: user._id, displayId: display._id, reason: picture ? 'locked_preview' : 'locked' }, 'warn')
-      fail('forbidden', picture ? 'A display locked to a page shows no previews.' : 'This display is locked to another page.', { locked: true })
-    }
-    // An id nobody has used before, for every showing, always
-    const mountId = hex(crypto.getRandomValues(new Uint8Array(16)))
-    await ctx.db.insert('mounts', {
-      userId: user._id,
-      displayId: display._id,
-      artifactId,
-      version: artifact.currentVersion,
-      mountId,
-      createdAt: Date.now(),
-      ticketGiven: false,
-      epoch: display.epoch,
-      ...(picture ? { picture: true as const } : {}),
-    })
-    // Counted: that a page was shown, on what kind of screen, and whether an agent had just asked
-    // this display for it or the person opened it. A card's preview on the grid is no page shown
-    const asked = display.showing?.artifactId === artifactId && Date.now() - display.showing.at < ASKED_MS
-    if (!picture) await counted(ctx, 'page.shown', { screen: display.screen ?? 'computer', by: asked ? 'agent' : 'person' })
-    return { mountId, version: artifact.currentVersion }
+    const m = await ctx.db
+      .query('mounts')
+      .withIndex('by_mount', (q) => q.eq('mountId', mountId))
+      .unique()
+    if (!m || m.userId !== c.user._id || m.ahead !== true) return
+    const display = await ctx.db.get(m.displayId)
+    if (!display || !speaksFor(c, display)) return
+    await ctx.db.patch(m._id, { ahead: undefined })
+    await countShown(ctx, display, m.artifactId)
   },
 })
 
 export const _take = internalMutation({
   args: { mountId: v.string() },
-  handler: async (ctx, { mountId }) => {
+  handler: (ctx, { mountId }) => takeMount(ctx, mountId),
+})
+
+/** Gives the ticket of a showing, once, to the browser it was made for, under every rule a ticket is given under. */
+async function takeMount(ctx: MutationCtx, mountId: string) {
+  {
     const c = await requireBrowser(ctx)
     const { user } = c
     const m = await ctx.db
@@ -118,8 +181,8 @@ export const _take = internalMutation({
       e: display.epoch,
       p: prefixOf(user._id, m.artifactId, m.version),
     }
-  },
-})
+  }
+}
 
 /** Who published a version, as far as it matters to a document of the version before it: another's publish is never made to it. */
 const publisherOf = (by: Doc<'versions'>['by']): string => (by ? JSON.stringify([by.machineId, by.session ?? null, by.agent ?? null]) : '')

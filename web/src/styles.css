@@ -555,19 +555,6 @@ button {
   content-visibility: auto;
   contain-intrinsic-size: auto 260px;
   -webkit-tap-highlight-color: transparent;
-  animation: card-enter 0.42s var(--ease-out) both;
-  animation-delay: var(--card-delay, 0s);
-}
-
-@keyframes card-enter {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 
 .page-card.removing {
@@ -1206,16 +1193,6 @@ main:has(.modal-overlay) {
   flex-direction: column;
   overflow: hidden;
   background: var(--bg);
-  animation: view-in 0.24s var(--ease-out) both;
-}
-
-@keyframes view-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 
 .page-nav {
@@ -2665,6 +2642,27 @@ li.card {
   list-style: none;
 }
 
+/* A page made ready as its card is pressed: there, and seen by nobody. Nothing in it is drawn at
+   all, which its frame, said to be visible once its page says hello, cannot undo. */
+.page-container[data-hidden] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  visibility: hidden;
+  content-visibility: hidden;
+}
+
+/* The site kept, as the person left it, under a page opened from it. */
+.site[data-hidden] {
+  position: absolute;
+  inset: 0;
+  /* Unseen by being clear, which is the one element's own: hiding it any way that its cards
+     inherit would have the browser go over every card of the grid each time a page is opened
+     and each time it is left */
+  opacity: 0;
+  pointer-events: none;
+}
+
 .card-frame-box {
   position: relative;
 }
@@ -2704,6 +2702,20 @@ span.card-fallback {
 }
 .card-frame[data-shown="true"] {
   opacity: 1;
+}
+
+/* A still picture of the page, drawn at the card's own size, which fills the card. */
+.card-picture {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.card-picture:not([data-shown]) {
+  visibility: hidden;
 }
 
 .card-live,

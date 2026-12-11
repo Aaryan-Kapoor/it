@@ -2,7 +2,7 @@
 // The backend's own tests: who may do what, and that what is stored is what was meant.
 // They run against an in-memory copy of the backend; the service that runs it, with its content
 // service, is stood in for by a stub that records what the backend asked of it.
-import { ALIVE, BackendClock, describeClick, LEASE_MS, LIMITS, PUBLICATION, QUOTA, STORAGE, STORE_KEY, TURN_ON_AGAIN_MS } from '@it/protocol'
+import { ALIVE, BackendClock, describeClick, LEASE_MS, LIMITS, PICTURE, PUBLICATION, QUOTA, STORAGE, STORE_KEY, TURN_ON_AGAIN_MS } from '@it/protocol'
 import { type FunctionReturnType, getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { convexTest } from 'convex-test'
@@ -4223,6 +4223,203 @@ describe('showing a page', () => {
     expect(await code(bob.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: displayKey('alice'), picture: true }))).toBe('not_found')
   })
 
+  describe('a showing and its ticket in one asking, and one made ahead', () => {
+    test('one asking gives a showing with a ticket for it, held to the rules a showing and a ticket are, and counted as a page shown', async () => {
+      const { t, alice, p } = await showing()
+      await t.mutation(internal.network.report, { on: false, wanted: false, addresses: [], usage: true })
+      const made = await alice.browser.action(api.mounts.show, { artifactId: p.artifactId, displayKey: displayKey('alice') })
+      const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
+      const { payload } = await jwtVerify(made.ticket, jwks, { issuer: SITE, audience: 'it-content' })
+      expect([payload.m, payload.a, made.version]).toEqual([made.mountId, p.artifactId, 1])
+      // Its ticket was given, and is not given again
+      expect(await code(alice.browser.action(api.mounts.ticket, { mountId: made.mountId }))).toBe('conflict')
+      const notes = await t.run((ctx) => ctx.db.query('counted').collect())
+      expect(notes.map((n) => n.name)).toEqual(['page.shown'])
+      // Another person's page, and a display of another person's, are refused as they always are
+      const bob = await person(t, 'bob')
+      expect(await code(bob.browser.action(api.mounts.show, { artifactId: p.artifactId, displayKey: displayKey('bob') }))).toBe('not_found')
+      expect(await code(bob.browser.action(api.mounts.show, { artifactId: p.artifactId, displayKey: displayKey('alice') }))).toBe('not_found')
+    })
+
+    test('a showing made ahead is counted as shown only once it is opened, once, and only by the browser it was made for', async () => {
+      const { t, alice, p } = await showing()
+      await t.mutation(internal.network.report, { on: false, wanted: false, addresses: [], usage: true })
+      const made = await alice.browser.action(api.mounts.show, { artifactId: p.artifactId, displayKey: displayKey('alice'), ahead: true })
+      const counted = async () => (await t.run((ctx) => ctx.db.query('counted').collect())).length
+      expect(await counted()).toBe(0)
+      const bob = await person(t, 'bob')
+      await bob.browser.mutation(api.mounts.opened, { mountId: made.mountId })
+      expect(await counted()).toBe(0)
+      await alice.browser.mutation(api.mounts.opened, { mountId: made.mountId })
+      await alice.browser.mutation(api.mounts.opened, { mountId: made.mountId })
+      expect(await counted()).toBe(1)
+      // A showing that was not made ahead is never counted again by it
+      const plain = await alice.browser.action(api.mounts.show, { artifactId: p.artifactId, displayKey: displayKey('alice') })
+      await alice.browser.mutation(api.mounts.opened, { mountId: plain.mountId })
+      expect(await counted()).toBe(2)
+    })
+
+    test('showings made ahead are held to a limit of their own on the display, which leaves opening a page untouched', async () => {
+      const { alice, p, show } = await showing()
+      const ahead = () => alice.browser.action(api.mounts.show, { artifactId: p.artifactId, displayKey: displayKey('alice'), ahead: true })
+      const made = []
+      for (let i = 0; i < 31; i++) made.push(await code(ahead))
+      expect([made.filter((r) => r === 'ok').length, made.at(-1)]).toEqual([30, 'rate_limited'])
+      expect(await code(show)).toBe('ok')
+    })
+  })
+
+  describe('a still picture of a page, for its card', () => {
+    /** The first bytes of a WebP file, and enough after them to be taken for one. */
+    const webp = (more = 40) => new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x20, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, ...new Array(more).fill(7)]).buffer
+    async function drawn() {
+      const s = await showing()
+      const preview = await s.alice.browser.mutation(api.mounts.create, { artifactId: s.p.artifactId, displayKey: displayKey('alice'), picture: true })
+      await s.open(preview.mountId)
+      const keep = (bytes: ArrayBuffer = webp(), mountId = preview.mountId, by = s.alice) =>
+        by.browser.mutation(api.pictures.keep, { mountId, revision: 0, bytes })
+      const index = async (by = s.alice, key = displayKey('alice')) => (await by.browser.query(api.pictures.index, { displayKey: key }))?.pictures
+      const misses = async (by = s.alice, key = displayKey('alice')) => (await by.browser.query(api.pictures.index, { displayKey: key }))?.misses
+      const files = (ids: Id<'pictureFiles'>[], by = s.alice, key = displayKey('alice')) =>
+        by.browser.query(api.pictures.files, { displayKey: key, files: ids })
+      const sizes = async () => (await s.t.run((ctx) => ctx.db.query('pictureFiles').collect())).map((f) => f.bytes.byteLength)
+      return { ...s, preview, keep, index, misses, files, sizes }
+    }
+
+    test('the picture a showing drew is kept, one for a page, and every display of the person’s is told of it and given it', async () => {
+      const { t, keep, index, files, sizes } = await drawn()
+      expect(await index()).toEqual([])
+      const first = await keep()
+      expect(first.kept).toBe(true)
+      const [entry] = (await index())!
+      expect([entry?.version, entry?.revision, entry?.type, entry?.file === (first as { file: string }).file]).toEqual([1, 0, 'image/webp', true])
+      expect((await files([entry!.file])).map((f) => new Uint8Array(f.bytes).length)).toEqual([52])
+      // The next one takes its place, and the file before goes
+      const second = await keep(webp(80))
+      expect(await sizes()).toEqual([92])
+      expect(await files([entry!.file])).toEqual([])
+      // A screen of hers is told of the same picture and given it
+      const tv = await paired(t, 'alice', 'screen', 'alice-tv-display-key-01')
+      const onTv = (await index(tv as never, 'alice-tv-display-key-01'))!
+      expect(onTv.map((e) => e.file)).toEqual([(second as { file: Id<'pictureFiles'> }).file])
+      expect((await files([onTv[0]!.file], tv as never, 'alice-tv-display-key-01')).map((f) => new Uint8Array(f.bytes).length)).toEqual([92])
+    })
+
+    test('a picture is taken only for a showing that was opened, from the person it was given to, and only a file a browser makes of a picture, no larger than a card needs', async () => {
+      const { t, alice, p, keep, preview, sizes } = await drawn()
+      // A showing whose ticket nobody took was never shown, and one that is nobody's is none
+      const unopened = await alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: displayKey('alice'), picture: true })
+      expect([await code(() => keep(webp(), unopened.mountId)), await code(() => keep(webp(), 'f'.repeat(32)))]).toEqual(['conflict', 'conflict'])
+      const bob = await person(t, 'bob')
+      expect(await code(() => keep(webp(), preview.mountId, bob as never))).toBe('conflict')
+      // A screen of hers is not the display the showing was on
+      const tv = await paired(t, 'alice', 'screen', 'alice-tv-display-key-01')
+      expect(await code(() => keep(webp(), preview.mountId, tv as never))).toBe('conflict')
+      expect(await code(() => keep(new TextEncoder().encode('<script>alert(1)</script> and then some more').buffer as ArrayBuffer))).toBe('invalid')
+      expect(await code(() => keep(webp(PICTURE.bytes)))).toBe('invalid')
+      expect([await t.run((ctx) => ctx.db.query('pictures').collect()), await sizes()]).toEqual([[], []])
+      expect(await code(() => keep())).toBe('ok')
+    })
+
+    test('a picture that comes after the page was published again is passed over, and the one kept before is told as of the version before', async () => {
+      const { t, keep, index, sizes } = await drawn()
+      await keep()
+      const m = await machineOf(t, 'alice')
+      await publish(m, 'plan')
+      // The showing is of the version before
+      expect(await keep(webp(80))).toEqual({ kept: false })
+      expect([(await index())!.map((e) => e.version), await sizes()]).toEqual([[1], [52]])
+    })
+
+    test('a page has a picture for a screen set to light and one for a screen set to dark, each kept in the place of its own, and the first screen is sent its own where there is one', async () => {
+      const { alice, p, preview, keep, index } = await drawn()
+      await keep()
+      await alice.browser.mutation(api.pictures.keep, { mountId: preview.mountId, revision: 0, bytes: webp(60), scheme: 'dark' })
+      expect((await index())!.map((e) => [e.scheme, new Set([e.file]).size]).sort()).toEqual([
+        ['dark', 1],
+        ['light', 1],
+      ])
+      // Another dark one takes the place of the dark one, and leaves the light one
+      await alice.browser.mutation(api.pictures.keep, { mountId: preview.mountId, revision: 0, bytes: webp(70), scheme: 'dark' })
+      expect((await index())!.map((e) => e.scheme).sort()).toEqual(['dark', 'light'])
+      const first = (scheme: 'light' | 'dark') => alice.browser.query(api.pictures.first, { displayKey: displayKey('alice'), scheme })
+      expect((await first('dark')).map((e) => [e.artifactId, e.scheme, new Uint8Array(e.bytes).length])).toEqual([[p.artifactId, 'dark', 82]])
+      expect((await first('light')).map((e) => [e.scheme, new Uint8Array(e.bytes).length])).toEqual([['light', 52]])
+    })
+
+    test('a version no picture could be made of is told to every screen, until a picture is kept, and is gone with its page', async () => {
+      const { t, alice, p, preview, keep, misses } = await drawn()
+      await alice.browser.mutation(api.pictures.missed, { mountId: preview.mountId })
+      expect((await misses())!.map((m) => [m.artifactId, m.version])).toEqual([[p.artifactId, 1]])
+      const tv = await paired(t, 'alice', 'screen', 'alice-tv-display-key-01')
+      expect((await misses(tv as never, 'alice-tv-display-key-01'))!.length).toBe(1)
+      // Another person's showing says nothing of hers
+      const bob = await person(t, 'bob')
+      expect(await code(bob.browser.mutation(api.pictures.missed, { mountId: preview.mountId }))).toBe('conflict')
+      await keep()
+      expect(await misses()).toEqual([])
+      await alice.browser.mutation(api.pictures.missed, { mountId: preview.mountId })
+      await alice.browser.mutation(api.artifacts.remove, { artifactId: p.artifactId })
+      await settle(t)
+      expect(await t.run((ctx) => ctx.db.query('pictureMisses').collect())).toEqual([])
+    })
+
+    test('the state’s revision of the pages asked about is told, of the person’s own pages alone and of no more than a screen holds', async () => {
+      const { t, alice, p, keep } = await drawn()
+      await keep()
+      const asked = (ids: Id<'artifacts'>[], by = alice, key = displayKey('alice')) =>
+        by.browser.query(api.pictures.revisions, { displayKey: key, artifactIds: ids })
+      expect(await asked([p.artifactId])).toEqual([{ artifactId: p.artifactId, revision: 0 }])
+      await alice.browser.mutation(api.state.storeSet, { artifactId: p.artifactId, key: 'k', value: '1' })
+      expect((await asked([p.artifactId]))[0]!.revision).toBeGreaterThan(0)
+      const bob = await person(t, 'bob')
+      expect(await asked([p.artifactId], bob as never, displayKey('bob'))).toEqual([])
+      expect(await code(asked(new Array(PICTURE.revisionsAtOnce + 1).fill(p.artifactId)))).toBe('invalid')
+    })
+
+    test('the pictures of the pages a grid shows first are sent whole, pinned pages first and then the newest, and another person is sent none', async () => {
+      const { t, alice, p, keep } = await drawn()
+      await keep()
+      // A newer page, pinned below none, with a picture of its own
+      const m = await machineOf(t, 'alice')
+      const later = await publish(m, 'later')
+      const shown = await alice.browser.mutation(api.mounts.create, { artifactId: later.artifactId, displayKey: displayKey('alice'), picture: true })
+      await alice.browser.action(api.mounts.ticket, { mountId: shown.mountId })
+      await alice.browser.mutation(api.pictures.keep, { mountId: shown.mountId, revision: 0, bytes: webp(10) })
+      const first = () => alice.browser.query(api.pictures.first, { displayKey: displayKey('alice') })
+      expect((await first()).map((e) => [e.artifactId, new Uint8Array(e.bytes).length])).toEqual([
+        [later.artifactId, 22],
+        [p.artifactId, 52],
+      ])
+      await alice.browser.mutation(api.artifacts.organize, { artifactId: p.artifactId, pinned: true })
+      expect((await first()).map((e) => e.artifactId)).toEqual([p.artifactId, later.artifactId])
+      const bob = await person(t, 'bob')
+      expect(await bob.browser.query(api.pictures.first, { displayKey: displayKey('bob') })).toEqual([])
+    })
+
+    test('a picture is another person’s to nobody, and goes, file and all, with its page', async () => {
+      const { t, alice, p, keep, index, files, sizes } = await drawn()
+      await keep()
+      const [entry] = (await index())!
+      const bob = await person(t, 'bob')
+      expect(await index(bob as never, displayKey('bob'))).toEqual([])
+      expect(await bob.browser.query(api.pictures.files, { displayKey: displayKey('bob'), files: [entry!.file] })).toEqual([])
+      expect(
+        await code(bob.browser.query(api.pictures.files, { displayKey: displayKey('bob'), files: new Array(PICTURE.filesAtOnce + 1).fill(entry!.file) })),
+      ).toBe('invalid')
+      await alice.browser.mutation(api.artifacts.remove, { artifactId: p.artifactId })
+      // Gone with the page itself, before any cleanup that follows: no screen is told of it or given it
+      expect([await t.run((ctx) => ctx.db.query('pictures').collect()), await sizes()]).toEqual([[], []])
+      expect(await files([entry!.file])).toEqual([])
+      await settle(t)
+    })
+
+    test('the backend names keeping pictures among the later forms of a call it takes', async () => {
+      const { alice } = await showing()
+      expect(((await alice.browser.mutation(api.displays.heartbeat, { key: displayKey('alice') })) as { takes?: string[] }).takes).toContain('pictures.keep')
+    })
+  })
+
   test('the backend names previews among the later forms of a call it takes, to the site and at its door', async () => {
     const { t, alice } = await showing()
     const beat = await alice.browser.mutation(api.displays.heartbeat, { key: displayKey('alice') })
@@ -4461,7 +4658,7 @@ describe('showing a page', () => {
         Object.keys(mounts)
           .filter((name) => mounts[name]?.isPublic === true)
           .sort(),
-      ).toEqual(['advance', 'create', 'handsOn', 'ticket'])
+      ).toEqual(['advance', 'create', 'handsOn', 'opened', 'show', 'ticket'])
       expect(await advance()).toMatchObject({ version: 2 })
       // Signed out since: nothing is moved on for what was shown before
       await again({ 'style.css': 4 })
@@ -4748,6 +4945,8 @@ describe('displays and machines', () => {
         'actions.madeAt',
         'delivery.inboxPage.held',
         'mounts.picture',
+        'pictures.keep',
+        'mounts.show',
         'displays.show.displayId',
         'notifications.send.displayId',
         'displays.report',

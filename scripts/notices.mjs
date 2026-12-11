@@ -104,6 +104,11 @@ async function runtime() {
   const r = await esbuild({ ...quiet, entryPoints: ['packages/runtime/src/it.ts'], format: 'iife', minify: true, target: 'es2020' })
   return used(r.metafile)
 }
+/** The script that draws a page's picture, which a page fetches when it is asked for one, as `packages/runtime/build.mjs` builds it. */
+async function shooter() {
+  const r = await esbuild({ ...quiet, entryPoints: ['packages/runtime/src/shoot.ts'], format: 'esm', minify: true, target: 'es2020' })
+  return used(r.metafile)
+}
 
 /**
  * The backend's functions, read from the file of them that the program carries
@@ -307,6 +312,7 @@ const PARTS = [
   ["The backend's functions", functions],
   ['The site', site],
   ['The script in every page', runtime],
+  ['The script that draws a picture of a page', shooter],
 ]
 
 const packages = new Map()

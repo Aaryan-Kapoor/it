@@ -44,6 +44,13 @@ const RULES = {
    * nor what opening a page needs, which counts under `mount`.
    */
   picture: { perMinute: 240, burst: 120 },
+  /**
+   * Showings made while a pointer rests on a card, by display: a pointer swept across the grid
+   * uses these, and never what opening a page needs.
+   */
+  ahead: { perMinute: 120, burst: 30 },
+  /** Still pictures of pages kept for the grid's cards, by the display that made them. */
+  shot: { perMinute: 120, burst: 120 },
   publish: { perMinute: 60, burst: 30 },
   finish: { perMinute: 60, burst: 30 },
   patchState: { perMinute: 600, burst: 200 },

@@ -34,6 +34,7 @@ import {
   signOutLater,
   signOutTokenSpent,
   startLeaving,
+  useBackendTakes,
   usePath,
   useStored,
   wasErasedHere,
@@ -55,8 +56,9 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { Grid, PageView, wasShown } from './pages'
+import { Grid, type GridPlace, PageView, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
+import { forget, usePrepared } from './prepared'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
 import { ReloadNotice } from './reload'
@@ -64,11 +66,18 @@ import { ServiceNotice } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession } from './session'
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
+import { studio } from './studio'
 import { TourDialog, useTourOpens } from './welcome'
 
 export function App() {
   const { loaded, paired, user, session } = useSession()
   const { isLoading, isAuthenticated } = useConvexAuth()
+  // The pages, what is known of their pictures and the first screen's pictures are asked for the
+  // moment the live connection knows who this is, beside the display's registering and not after it
+  const early = useConvex()
+  useEffect(() => {
+    if (paired && isAuthenticated) studio(early).listed(undefined)
+  }, [paired, isAuthenticated, early])
   // Whose clicks may be sent from this browser right now: the person it is paired for, and
   // nobody else's. Which session of theirs it is goes with it, for whatever is begun under one
   outboxBelongsTo(paired ? user : null, paired ? session : null, loaded)
@@ -473,12 +482,59 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const key = displayKey()
   const display = useQuery(api.displays.mine, { key })
   const pages = useQuery(api.artifacts.list, {})
+  // The pages' still pictures are had, and made, from the moment the pages are known, whatever this browser shows
+  const shots = useBackendTakes(TAKES.shots)
+  useEffect(() => {
+    if (shots && !display?.lockedTo) studio(convex).listed(pages)
+  }, [shots, convex, pages, display?.lockedTo])
+  // The grid is hidden under a page opened from it, and nothing on it is drawn or shown live meanwhile
+  const pageOpen = path.startsWith('/p/')
+  const prepared = usePrepared()
+  // A page opened from its card is no longer one made ready: leaving it lets it go
+  const openSlug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
+  const lastOpen = useRef(openSlug)
+  /**
+   * The page just left, kept in the page layer out of sight until the grid has been drawn again:
+   * taking a page down is work for the browser, which then comes after the person sees the grid
+   */
+  const lingering = useRef<string | null>(null)
+  const [, drawnAgain] = useState(0)
+  const leftJustNow = openSlug === undefined ? (lingering.current ?? (lastOpen.current !== openSlug ? (lastOpen.current ?? null) : null)) : null
+  useEffect(() => {
+    const was = lastOpen.current
+    lastOpen.current = openSlug
+    if (was !== undefined && was !== openSlug) forget(was)
+    if (openSlug !== undefined || was === undefined) {
+      lingering.current = null
+      return
+    }
+    lingering.current = was
+    let second = 0
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => {
+        if (lingering.current !== was) return
+        lingering.current = null
+        drawnAgain((n) => n + 1)
+      })
+    })
+    return () => {
+      cancelAnimationFrame(first)
+      cancelAnimationFrame(second)
+    }
+  }, [openSlug])
+  useEffect(() => {
+    if (shots) studio(convex).gridHidden(pageOpen)
+  }, [shots, convex, pageOpen])
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
   useTourOpens(pages, path, display)
   const [leaving, setLeaving] = useState(false)
   const [stillIn, setStillIn] = useState(false)
   // What is typed into the search, the finder and the tour's dialog, which the bar opens and the shell shows
   const [query, setQuery] = useState('')
+  const gridPlace = useRef<GridPlace>({ top: 0, sort: 'newest', by: null })
+  /** Where the site was before a page was opened, which is what going back shows. */
+  const lastSitePath = useRef(path.startsWith('/p/') ? '' : path)
+  if (!path.startsWith('/p/')) lastSitePath.current = path
   const [finding, setFinding] = useState(false)
   const [tour, setTour] = useState(false)
   const closeFinder = useCallback(() => setFinding(false), [])
@@ -862,28 +918,40 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   if (display === undefined) return <Splash />
   if (lockedTo !== undefined && path !== `/p/${encodeURIComponent(lockedTo)}` && path !== '/settings') return <Splash />
   const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
+  // A page opened from the grid is shown over the grid, which is kept as the person left it,
+  // hidden and out of reach, so that going back to it is only showing it again
+  const sitePath = slug ? lastSitePath.current : path
+  const keepGrid = Boolean(slug) && sitePath === '/' && lockedTo === undefined
+  // The page layer holds the page that is open, or, while the grid is shown, the page made ready
+  // as its card is pressed, out of sight, which the click that opens it then only shows
+  const readied = !slug && path === '/' && prepared !== null && lockedTo === undefined ? prepared : null
+  const layerSlug = slug ?? leftJustNow ?? readied
+  const layerHidden = !slug
+  const page = layerSlug && (
+    <Guard key={layerSlug} shown={layerSlug} quiet={layerHidden}>
+      <PageView slug={layerSlug} user={user} owner={owner} display={display ?? null} listed={pages?.find((p) => p.slug === layerSlug)} prepared={layerHidden} />
+    </Guard>
+  )
   const view = (
-    <Guard key={path} shown={slug}>
-      {slug ? (
-        <PageView slug={slug} user={user} owner={owner} display={display ?? null} />
-      ) : owner && path === '/machines' ? (
+    <Guard key={sitePath}>
+      {owner && sitePath === '/machines' ? (
         <Machines />
-      ) : owner && path === '/displays' ? (
+      ) : owner && sitePath === '/displays' ? (
         <Displays thisDisplay={display?.id} />
-      ) : path === '/settings' ? (
+      ) : sitePath === '/settings' ? (
         <Settings user={user} owner={owner} display={display ?? null} onSignOut={signOut} />
       ) : (
         <>
           {/* A screen that was given an address of the owner's is shown its pages, and told why */}
-          {!owner && (path === '/machines' || path === '/displays') && (
+          {!owner && (sitePath === '/machines' || sitePath === '/displays') && (
             <p className="notice" role="status">
               <span>
-                This browser is paired as a screen, which can open every page and answer on it. {path === '/machines' ? 'Machines' : 'Displays'} is shown in a
-                browser paired as yours: run `it site` where It runs to pair one.
+                This browser is paired as a screen, which can open every page and answer on it. {sitePath === '/machines' ? 'Machines' : 'Displays'} is shown in
+                a browser paired as yours: run `it site` where It runs to pair one.
               </span>
             </p>
           )}
-          <Grid pages={pages} owner={owner} query={query} onQuery={setQuery} />
+          <Grid pages={pages} owner={owner} query={query} onQuery={setQuery} place={gridPlace.current} />
         </>
       )}
     </Guard>
@@ -900,23 +968,24 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   )
   return (
     <div className="shell" data-view={slug ? 'page' : 'site'}>
-      {slug ? (
-        <>
-          {notices}
-          <div className="page-container">{view}</div>
-        </>
-      ) : (
-        <Site>
+      {slug && notices}
+      {page && (
+        <div className="page-container" data-hidden={layerHidden || undefined} inert={layerHidden} aria-hidden={layerHidden || undefined}>
+          {page}
+        </div>
+      )}
+      {(!slug || keepGrid) && (
+        <Site hidden={Boolean(slug)}>
           <TopBar
             display={display ?? null}
             owner={owner}
             locked={lockedTo !== undefined}
             count={pages?.length}
             onSignOut={signOut}
-            search={path === '/' && (pages?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null}
+            search={sitePath === '/' && (pages?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null}
             onTour={() => setTour(true)}
           />
-          {notices}
+          {!slug && notices}
           {view}
         </Site>
       )}
@@ -928,11 +997,21 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   )
 }
 
-/** Everything of the site but a page that is shown: it scrolls under its own bar, which draws a line once something has passed under it. */
-function Site({ children }: { children: ReactNode }) {
+/**
+ * Everything of the site but a page that is shown: it scrolls under its own bar, which draws a
+ * line once something has passed under it. `hidden` while a page opened from the grid is shown
+ * over it: it is kept as it is, unseen, unread aloud and out of reach of the keyboard and pointer.
+ */
+function Site({ children, hidden = false }: { children: ReactNode; hidden?: boolean }) {
   const [scrolled, setScrolled] = useState(false)
   return (
-    <div className={`site${scrolled ? ' is-scrolled' : ''}`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}>
+    <div
+      className={`site${scrolled ? ' is-scrolled' : ''}`}
+      data-hidden={hidden || undefined}
+      inert={hidden}
+      aria-hidden={hidden || undefined}
+      onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}
+    >
       {children}
     </div>
   )
@@ -1322,7 +1401,7 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
 }
 
 /** Catches a refusal thrown while showing a view, such as a page that does not exist. */
-export class Guard extends Component<{ children: ReactNode; shown?: string }, { error: unknown }> {
+export class Guard extends Component<{ children: ReactNode; shown?: string; quiet?: boolean }, { error: unknown }> {
   override state = { error: null as unknown }
   static getDerivedStateFromError(error: unknown) {
     return { error }
@@ -1383,6 +1462,8 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
   override render() {
     if (!this.state.error) return this.props.children
     if (this.gone()) return <main className="page-view" role="status" />
+    // A view out of sight, as a page made ready or just left, says nothing of what went wrong
+    if (this.props.quiet) return null
     const r = refusal(this.state.error)
     // Being refused as nobody is not this view's to explain: it goes up, where the site asks whether this browser is still paired
     if (r.code === 'unauthenticated') throw this.state.error

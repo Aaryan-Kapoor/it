@@ -601,10 +601,39 @@ export default defineSchema({
     epoch: v.number(),
     /** A card's live preview on the grid, and not the page opened. It goes with the daily cleanup like every other mount. */
     picture: v.optional(v.literal(true)),
+    /** Made while the person's pointer rested on the page's card, and not yet opened: not yet counted as a page shown. */
+    ahead: v.optional(v.literal(true)),
   })
     .index('by_mount', ['mountId'])
     .index('by_created', ['createdAt'])
     // Whose they are, for erasing everything
+    .index('by_user', ['userId']),
+
+  // A still picture of each page, as its card on the grid shows it: one for a page, made by a
+  // paired browser from what a showing of the page drew of itself, and written over by the next.
+  // `version` is the version it is of, `revision` the state it was drawn with, and `file` the
+  // picture itself, of the type `type` names, which is kept apart so that a screen can be told of
+  // every picture there is without being sent any of them.
+  pictures: defineTable({
+    userId: v.id('users'),
+    artifactId: v.id('artifacts'),
+    /** Whether the page was drawn as a screen set to light or to dark shows it; light where not said. A page has a picture of each at most. */
+    scheme: v.optional(v.union(v.literal('light'), v.literal('dark'))),
+    version: v.number(),
+    revision: v.number(),
+    at: v.number(),
+    type: v.union(v.literal('image/webp'), v.literal('image/jpeg'), v.literal('image/png')),
+    size: v.number(),
+    file: v.id('pictureFiles'),
+  })
+    .index('by_artifact', ['artifactId'])
+    // Whose they are, for a screen's grid and for erasing everything
+    .index('by_user', ['userId']),
+  pictureFiles: defineTable({ userId: v.id('users'), bytes: v.bytes() }).index('by_user', ['userId']),
+  // A version of a page no picture could be made of, and when that was last found: no screen
+  // tries again until the page is published again or a day has passed
+  pictureMisses: defineTable({ userId: v.id('users'), artifactId: v.id('artifacts'), version: v.number(), at: v.number() })
+    .index('by_artifact', ['artifactId'])
     .index('by_user', ['userId']),
 
   notifications: defineTable({

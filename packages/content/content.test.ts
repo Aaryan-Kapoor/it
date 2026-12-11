@@ -32,6 +32,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import { type Asked, apartFromStyles, type ContentSettings, createContent as openContent, pagePolicy } from './src/index'
 import { limit } from './src/limits'
 import { createLog } from './src/log'
+import { RUNTIME, RUNTIME_VERSION, SHOOTER, SHOOTER_VERSION } from './src/runtime.generated'
 
 type Content = ReturnType<typeof openContent>
 /** Every service a test opened, so that each is closed before the folder they keep their files in is removed. */
@@ -632,7 +633,9 @@ describe('showings', () => {
     ] as const) {
       const page = await show(`${at}/v/1/index.html`, { host, headers: DOCUMENT })
       expectConfined(host, page, `${SANDBOX}; frame-ancestors ${framedBy}`)
-      expect(page.text).toContain(`window.__IT__={"app":"${site}","id":"plan","version":1,"keep":"/s/${token}/__it/keep"}`)
+      expect(page.text).toContain(
+        `window.__IT__={"app":"${site}","id":"plan","version":1,"keep":"/s/${token}/__it/keep","release":"/s/${token}/__it/release","shoot":"/__it/shoot.${SHOOTER_VERSION}.js"}`,
+      )
       expectConfined(host, await show('/nothing', { host }), `${SANDBOX}; frame-ancestors ${framedBy}`)
     }
     // The name a browser sent in its Host header is the one that counts, whatever the request was handed on as
@@ -1034,17 +1037,60 @@ describe('bytes', () => {
     expect(it).toBeGreaterThan(html)
     expect(it).toBeLessThan(r.text.indexOf('<title>'))
     expect(own).toBeGreaterThan(it)
-    expect(r.text).toContain(`window.__IT__={"app":"${SITE}","id":"plan","version":1,"keep":"${at}/__it/keep"}`)
+    expect(r.text).toContain(
+      `window.__IT__={"app":"${SITE}","id":"plan","version":1,"keep":"${at}/__it/keep","release":"${at}/__it/release","shoot":"/__it/shoot.${SHOOTER_VERSION}.js"}`,
+    )
     // How long it is with It in it is not said: that is known only once the whole page has been read
     expect(r.headers.get('content-length')).toBeNull()
-    const src = /<script src="(\/__it\/runtime\.[0-9a-f]+\.js)">/.exec(r.text)![1]!
-    const runtime = await get(src)
+    // The script itself is written into the page, which fetches nothing for it. It is served at its own address all the same
+    expect(r.text).toContain(`<script>${RUNTIME}</script>`)
+    const runtime = await get(`/__it/runtime.${RUNTIME_VERSION}.js`)
     expect(runtime.status).toBe(200)
     expect(runtime.headers.get('content-type')).toBe('text/javascript; charset=utf-8')
     expect(runtime.headers.get('cache-control')).toContain('immutable')
     expect(runtime.text).toContain('it:hello')
     // The script is the same for every page, and holds nothing of any
     expect(runtime.text.includes(token)).toBe(false)
+  })
+
+  test('a page made ready before it is opened is sent as far as It’s own script and no further, and the rest once its showing asks for it', async () => {
+    // A ticket redeemed as a page made ready marks its showing, and sends the frame to the page's own address, with nothing added to it
+    const marked = await redeem(`${await ticket(newMount())}?hold`)
+    const where = sentTo(marked)
+    expect([marked.status, where.endsWith('/v/1/index.html')]).toEqual([303, true])
+    const response = await content.showing(request(PAGES, where, { headers: DOCUMENT }), { port: PAGES, address: '127.0.0.1' })
+    expect(response.status).toBe(200)
+    const heldAt = where.split('/v/')[0]!
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    let text = ''
+    /** What comes within a moment, and whether the answer ended. A read still waiting when the moment is up is waited on the next time, so that nothing it brings is lost. */
+    let pending: Promise<ReadableStreamReadResult<Uint8Array>> | null = null
+    const readFor = async (ms: number): Promise<boolean> => {
+      for (;;) {
+        pending ??= reader.read()
+        const next = await Promise.race([pending, new Promise<null>((r) => setTimeout(() => r(null), ms))])
+        if (next === null) return false
+        pending = null
+        if (next.done) return true
+        text += decoder.decode(next.value, { stream: true })
+      }
+    }
+    expect(await readFor(150)).toBe(false)
+    // It, and nothing of the page's own after it
+    expect(text).toContain('window.__IT__=')
+    expect(text).toContain(`<script>${RUNTIME}</script>`)
+    expect(text).toContain(`"release":"${heldAt}/__it/release"`)
+    expect(text).not.toContain('Private page')
+    expect(text).not.toContain('<script src="asset.js">')
+    // The page's own files are named for the browser to fetch ahead, which runs nothing of them
+    expect(text).toContain('<link rel="preload" href="asset.js" as="script">')
+    // The showing asks for the rest: the person has opened the page
+    expect((await get(`${heldAt}/__it/release`)).status).toBe(204)
+    expect(await readFor(2000)).toBe(true)
+    expect(text).toContain('<h1>Private page</h1><script src="asset.js"></script>')
+    // The mark is taken by that document: the page loaded again under the same showing is given whole
+    expect((await get(where, DOCUMENT)).text).toContain('<h1>Private page</h1>')
   })
 
   test('a page’s own script that fetches one of its HTML files is given the file as it was published', async () => {
@@ -1071,12 +1117,12 @@ describe('bytes', () => {
     const r = await get(`${words.at}/v/1/index.html`, DOCUMENT)
     expect(r.text.startsWith('only words')).toBe(true)
     expect(r.text.indexOf('window.__IT__=')).toBeGreaterThan(-1)
-    expect(r.text).toMatch(/<script src="\/__it\/runtime\.[0-9a-f]+\.js"><\/script>$/)
+    expect(r.text.endsWith(`<script>${RUNTIME}</script>`)).toBe(true)
   })
 
   test('It goes where a browser would find the page’s first element, whatever comes before it and however the file is read', async () => {
     const prefix = `u/${USER}/page4/1/`
-    const tags = /<script>window\.__IT__=.*?<\/script><script src="[^"]+"><\/script>/
+    const tags = /<script>window\.__IT__=.*?<\/script><script>[\s\S]*?<\/script>/
     // Each page as it is sent, with a mark where It is. What a browser does not count as an
     // element (a doctype, comments of every shape, a closing tag, a stray "<") is passed over
     const sent: Record<string, string> = {
@@ -1248,7 +1294,7 @@ describe('bytes', () => {
     expect((await head(`/s/${'A'.repeat(43)}/v/1/media.bin`)).status).toBe(401)
     // The file is let go of each time: it can be asked for as often as anyone likes
     for (let i = 0; i < 300; i++) if ((await head(`${at}/v/1/media.bin`)).status !== 200) throw new Error('a file was not let go of')
-    const script = await head(/src="(\/__it\/runtime\.[0-9a-f]+\.js)"/.exec((await get(`${at}/v/1/index.html`, DOCUMENT)).text)![1]!)
+    const script = await head(`/__it/runtime.${RUNTIME_VERSION}.js`)
     expect([script.status, script.buf.length]).toEqual([200, 0])
   })
 
@@ -1283,7 +1329,7 @@ describe('bytes', () => {
     const closed = make().content
     await closed.close()
     const away = make({ backendSite: 'http://127.0.0.1:9' }).content
-    const runtime = /src="(\/__it\/runtime\.[0-9a-f]+\.js)"/.exec((await get(`${at}/v/1/index.html`, DOCUMENT)).text)![1]!
+    const runtime = `/__it/runtime.${RUNTIME_VERSION}.js`
     const unknown = `/s/${randomBytes(32).toString('base64url')}`
     const kinds: Record<string, Reply> = {
       'a page': await get(`${at}/v/1/index.html`, DOCUMENT),
@@ -1307,6 +1353,8 @@ describe('bytes', () => {
       })(),
       'the script It puts in a page': await get(runtime),
       'an earlier script': await get('/__it/runtime.000000000000.js'),
+      'the script that draws a page’s picture': await get(`/__it/shoot.${SHOOTER_VERSION}.js`),
+      'an earlier one of those': await get('/__it/shoot.000000000000.js'),
       'may I': await get(`${at}/v/1/asset.js`, { origin: 'null', 'access-control-request-method': 'GET' }, { method: 'OPTIONS' }),
       'may I, with no token': await get(`${unknown}/v/1/asset.js`, { origin: 'null', 'access-control-request-method': 'GET' }, { method: 'OPTIONS' }),
       'a method that is not reading': await show(`${at}/v/1/asset.js`, { method: 'POST', body: 'x' }),
@@ -1336,6 +1384,8 @@ describe('bytes', () => {
       'a ticket taken twice': 401,
       'the script It puts in a page': 200,
       'an earlier script': 404,
+      'the script that draws a page’s picture': 200,
+      'an earlier one of those': 404,
       'may I': 204,
       'may I, with no token': 401,
       'a method that is not reading': 405,
@@ -1348,14 +1398,21 @@ describe('bytes', () => {
     })
     for (const [kind, r] of Object.entries(kinds)) {
       expectConfined(kind, r)
-      // Only the script It puts in a page, which is the same for every page, may be kept
+      // Only the script It puts in a page and the one that draws a page's picture, which are the same for every page, may be kept
       expect([kind, r.headers.get('cache-control')]).toEqual([
         kind,
-        kind === 'the script It puts in a page' ? 'public, max-age=31536000, immutable' : 'no-store',
+        kind === 'the script It puts in a page' || kind === 'the script that draws a page’s picture' ? 'public, max-age=31536000, immutable' : 'no-store',
       ])
       // An answer that is not a file says nothing
       if (r.status >= 300) expect([kind, r.buf.length, r.headers.get('content-length')]).toEqual([kind, 0, '0'])
     }
+    // What draws a picture is a module, which a sandboxed document may fetch only where any origin may read it
+    const shooter = kinds['the script that draws a page’s picture']!
+    expect([shooter.text === SHOOTER, shooter.headers.get('content-type'), shooter.headers.get('access-control-allow-origin')]).toEqual([
+      true,
+      'text/javascript; charset=utf-8',
+      '*',
+    ])
   })
 
   test('what the site’s port answers forbids caching, sniffing, embedding and framing', async () => {
@@ -3765,7 +3822,7 @@ describe('behind a real server', () => {
     const page = await fetch(`${here}${first}`, { headers: DOCUMENT })
     expectConfined('the page', page, policy)
     expect(await page.text()).toContain(
-      `window.__IT__={"app":"http://127.0.0.1:${S - 1}","id":"served","version":1,"keep":"${first.split('/v/')[0]}/__it/keep"}`,
+      `window.__IT__={"app":"http://127.0.0.1:${S - 1}","id":"served","version":1,"keep":"${first.split('/v/')[0]}/__it/keep","release":"${first.split('/v/')[0]}/__it/release","shoot":"/__it/shoot.${SHOOTER_VERSION}.js"}`,
     )
     const whole = await fetch(`${at}/v/1/film.mp4`)
     expect([whole.status, whole.headers.get('content-type'), whole.headers.get('content-length')]).toEqual([200, 'video/mp4', '200000'])

@@ -124,8 +124,16 @@ function asUtf8(page: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> {
   })
 }
 
-/** The page with `tags` put first in it, as UTF-8. */
-export function withTags(page: ReadableStream<Uint8Array>, tags: Uint8Array): ReadableStream<Uint8Array> {
+/**
+ * The page with `tags` put first in it, as UTF-8. With `until`, nothing of the page after the
+ * tags is sent until it says yes; where it says no, the answer ends there, with nothing of the
+ * page's own that comes after the tags in it.
+ */
+export function withTags(page: ReadableStream<Uint8Array>, tags: Uint8Array, until?: Promise<boolean>): ReadableStream<Uint8Array> {
+  /** Whether the tags have been sent, which is said where they are, after which what comes waits for `until`; and whether it has said yes. */
+  let tagsSent = false
+  let let_through = until === undefined
+  const waiting: Uint8Array[] = []
   let state: State = 'text'
   let placed = false
   /** Pieces held back: from the "<" that may open a tag, up to where this piece began, and how many bytes they come to. */
@@ -166,6 +174,8 @@ export function withTags(page: ReadableStream<Uint8Array>, tags: Uint8Array): Re
       }
       if (inside) release(i + 1)
       out(tags)
+      tagsSent = true
+      tagsSent = true
       release(i + 1)
       placed = true
       out(piece.subarray(i + 1))
@@ -302,6 +312,8 @@ export function withTags(page: ReadableStream<Uint8Array>, tags: Uint8Array): Re
     // A tag longer than a tag has any reason to be is not waited for: It goes before it
     if (heldBytes > HELD_MOST) {
       out(tags)
+      tagsSent = true
+      tagsSent = true
       placed = true
       for (const h of held) out(h)
       held = null
@@ -313,6 +325,8 @@ export function withTags(page: ReadableStream<Uint8Array>, tags: Uint8Array): Re
     if (held) {
       // The page ended inside a tag, which a browser throws away: It goes before it
       out(tags)
+      tagsSent = true
+      tagsSent = true
       for (const h of held) out(h)
       return
     }
@@ -320,6 +334,7 @@ export function withTags(page: ReadableStream<Uint8Array>, tags: Uint8Array): Re
     if (state === 'comment') out(ascii(bang || dashes >= 2 ? '>' : dashes === 1 ? '->' : '-->'))
     else if (state === 'until-close' || state === 'declaration' || state === 'declaration-dash') out(ascii('>'))
     out(tags)
+    tagsSent = true
   }
 
   const reader = asUtf8(page).getReader()
@@ -327,20 +342,34 @@ export function withTags(page: ReadableStream<Uint8Array>, tags: Uint8Array): Re
     async pull(controller) {
       // One piece of the page at a time, and on to the next until one of them gives something to pass on
       for (;;) {
+        // The page held after the tags is let through, or ended, once it is said which
+        if (tagsSent && !let_through) {
+          if (!(await until)) {
+            waiting.length = 0
+            await reader.cancel().catch(() => {})
+            controller.close()
+            return
+          }
+          let_through = true
+          for (const w of waiting.splice(0)) controller.enqueue(w)
+        }
         const { done, value } = await reader.read()
-        const give = (bytes: Uint8Array) => {
-          if (bytes.byteLength > 0) controller.enqueue(bytes)
+        const pass = (bytes: Uint8Array) => {
+          if (bytes.byteLength === 0) return false
+          if (tagsSent && !let_through) waiting.push(bytes)
+          else controller.enqueue(bytes)
+          return true
         }
         if (done) {
-          if (!placed) atTheEnd(give)
+          if (!placed) atTheEnd(pass)
+          if (tagsSent && !let_through && !(await until)) waiting.length = 0
+          for (const w of waiting.splice(0)) controller.enqueue(w)
           controller.close()
           return
         }
         let gave = false
         read(value, (bytes) => {
-          if (bytes.byteLength === 0) return
-          controller.enqueue(bytes)
-          gave = true
+          if (pass(bytes)) gave = true
         })
         if (gave) return
       }
