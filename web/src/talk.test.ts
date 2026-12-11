@@ -197,6 +197,18 @@ describe('the box a person types to a page’s agent in', () => {
     expect(box()!.value).toBe(edited ? 'My local draft' : '')
   })
 
+  test('closes on Escape from its own buttons as from the box, and the page stays where it is', async () => {
+    await shown()
+    await act(async () => opener().click())
+    history.replaceState(null, '', '/p/plan')
+    const close = host.querySelector<HTMLButtonElement>('.page-talk-close')!
+    close.focus()
+    await act(async () => void close.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    await tick()
+    expect(box()).toBeNull()
+    expect(location.pathname).toBe('/p/plan')
+  })
+
   test('closes on Escape, which does not leave the page from there', async () => {
     await shown()
     await act(async () => opener().click())
@@ -271,8 +283,11 @@ describe('what a page’s agent said above the page', () => {
       await act(async () => void window.dispatchEvent(new Event('blur')))
       expect(line()).toBeNull()
       expect(host.querySelector('.page-talk--tucked')).not.toBeNull()
+      // The bubble says, in its name too, that a line waits in it
+      const waiting = [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Type to Claude Code, a new line waits')!
+      expect(waiting).toBeDefined()
       // Not put away for good: the box has it
-      await act(async () => opener().click())
+      await act(async () => waiting.click())
       expect(line()).toBe('Bigger now.')
     } finally {
       frame.remove()
