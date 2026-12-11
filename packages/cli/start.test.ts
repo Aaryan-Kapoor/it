@@ -11,6 +11,7 @@ import {
   CLAUDE_MODELS,
   claudeSessionFor,
   codexModelOffer,
+  fromHome,
   MACHINE_FOLDERS_MOST,
   machineFolders,
   START_FAILURES,
@@ -437,6 +438,16 @@ describe('the workspace an `it` command binds', () => {
 })
 
 describe('the folders a machine offers', () => {
+  test('a folder typed from the home folder is named whole from this machine’s home, and no other is changed', () => {
+    expect(fromHome('~', '/home/sam', 'linux')).toBe('/home/sam')
+    expect(fromHome('~/code/site', '/home/sam', 'linux')).toBe('/home/sam/code/site')
+    expect(fromHome('~\\code', '/home/sam', 'linux')).toBe('~\\code')
+    expect(fromHome('~code', '/home/sam', 'linux')).toBe('~code')
+    expect(fromHome('/work/~/site', '/home/sam', 'linux')).toBe('/work/~/site')
+    expect(fromHome('~\\code\\site', 'C:\\Users\\sam', 'win32')).toBe('C:\\Users\\sam\\code\\site')
+    expect(fromHome('~/code', 'C:\\Users\\sam', 'win32')).toBe('C:\\Users\\sam\\code')
+  })
+
   const there = new Set(['/work/site', '/work/api', '/home/a/notes', '/work/old/site', '/'])
   const isFolder = (f: string) => there.has(f)
 

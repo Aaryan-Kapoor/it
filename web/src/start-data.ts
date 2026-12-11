@@ -295,7 +295,7 @@ export function folderChoices(m: MachineRow | null, typed: string): { path: stri
 }
 
 /** Whether what is typed in the folder's menu is a path of its own, to be offered as the folder to use. */
-export const looksLikePath = (typed: string): boolean => /^(~|\/|[A-Za-z]:[\\/]|\\\\)/.test(typed.trim())
+export const looksLikePath = (typed: string): boolean => /^(~(?:$|[\\/])|\/|[A-Za-z]:[\\/]|\\\\)/.test(typed.trim())
 
 // ---------- the model and the effort ----------
 

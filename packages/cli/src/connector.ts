@@ -100,6 +100,7 @@ import {
   codexModelOffer,
   codexModelsFile,
   FOLDER_PATH_MOST,
+  fromHome,
   machineFolders,
   makeFolder,
   STARTED_BY_COMMAND,
@@ -172,6 +173,12 @@ import {
   wokenNote,
 } from './wake'
 import { wakeWhy } from './wake-why'
+
+/** What a start carries, with a folder typed from the home folder (`~/code`) named whole from this machine's home, as its app is started there. */
+const startHere = (payload: unknown): StartPayload | null => {
+  const start = startPayloadOf(payload)
+  return start && { ...start, folder: fromHome(start.folder) }
+}
 
 /** A click as an add-on receives it: its data as a value, the one wording agents read, and the few words a person is shown where an app has another place for the rest. */
 export interface Delivered extends Click {
@@ -4503,7 +4510,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       await release(click.id).catch(() => {})
     }
     const failed = (failure: StartFailure) => startEnded(key, run, 'failed', failure, click.id)
-    const start = startPayloadOf(click.payload)
+    const start = startHere(click.payload)
     if (!start || start.workspace !== key) return failed('invalid')
     // The app is to be connected at the moment its run begins: T3 Code's thread asks only that it is chosen, as a click put to a thread does
     const viaT3 = start.via === 't3'
@@ -4964,7 +4971,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       }
       // Claude Code: what was asked is read again from the start's own action, and the run begun again under the conversation It named
       const action = await call<{ payload: string; files?: Offered['files'] } | null>('query', api.delivery.get, { id: h.click }).catch(() => null)
-      const start = action ? startPayloadOf(action.payload) : null
+      const start = action ? startHere(action.payload) : null
       if (!start || start.workspace !== h.key) {
         await startEnded(h.key, h.run, 'failed', 'cut_off', h.click)
         continue
@@ -5055,7 +5062,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             )
           : undefined
         if (action === null) return await end('failed', 't3_unreachable')
-        const start = action ? startPayloadOf(action.payload) : null
+        const start = action ? startHere(action.payload) : null
         if (server && action && !start) return await end('failed', 'invalid')
         if (server && start) {
           const launched = await t3Launch(server, {

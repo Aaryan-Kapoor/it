@@ -162,6 +162,16 @@ export function claudeSessionFor(workspace: string): string {
 }
 
 /**
+ * A folder named from the home folder, as a person may type it (`~`, or `~/` and more, and `~\` on
+ * Windows too), named whole from this machine's home; any other as it is.
+ */
+export function fromHome(folder: string, home: string = os.homedir(), platform: NodeJS.Platform = process.platform): string {
+  if (folder === '~') return home
+  const p = platform === 'win32' ? path.win32 : path.posix
+  return (platform === 'win32' ? /^~[\\/]/ : /^~\//).test(folder) ? p.join(home, folder.slice(2)) : folder
+}
+
+/**
  * Whether a path names a folder from the top of its disk, and not from wherever a program happens
  * to be: on Windows with its drive or as a share on another computer (`\\server\share`), since
  * one that begins with a stroke alone is on whichever drive is current.
