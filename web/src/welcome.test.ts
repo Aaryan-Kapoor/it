@@ -535,11 +535,11 @@ describe('the film on the first screen', () => {
   test('has a button that stops it and starts it again, which the keyboard reaches, and says which of the two it would do', async () => {
     await shown()
     await act(async () => {})
-    const stops = () => host.querySelector<HTMLButtonElement>('.hello-things button[aria-label$="the film"]')!
-    expect([stops().textContent, stops().getAttribute('aria-label'), stops().tabIndex]).toEqual(['Pause', 'Pause the film', 0])
+    const stops = () => host.querySelector<HTMLButtonElement>('.hello-things button.hello-pause')!
+    expect([stops().textContent, stops().getAttribute('aria-label'), stops().tabIndex]).toEqual(['Pause', 'Pause the film and the moving lights', 0])
     await act(async () => stops().click())
     expect(film.told).toEqual([true])
-    expect([stops().textContent, stops().getAttribute('aria-label')]).toEqual(['Play', 'Play the film'])
+    expect([stops().textContent, stops().getAttribute('aria-label')]).toEqual(['Play', 'Play the film and the moving lights'])
     await act(async () => stops().click())
     expect(film.told).toEqual([true, false])
     // Begun standing still, for less motion, it is the way to have it played all the same

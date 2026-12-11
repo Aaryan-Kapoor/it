@@ -791,7 +791,12 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
             </button>
           ))}
           {things.length > 0 && (
-            <button type="button" className="hello-thing hello-pause" aria-label={still ? 'Play the film' : 'Pause the film'} onClick={() => setStill(!still)}>
+            <button
+              type="button"
+              className="hello-thing hello-pause"
+              aria-label={still ? 'Play the film and the moving lights' : 'Pause the film and the moving lights'}
+              onClick={() => setStill(!still)}
+            >
               {still ? 'Play' : 'Pause'}
             </button>
           )}
