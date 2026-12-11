@@ -607,6 +607,23 @@ export default defineSchema({
     // Whose they are, for erasing everything
     .index('by_user', ['userId']),
 
+  // A still picture of each page, as its card on the grid shows it: one for a page, made by a
+  // paired browser from what a showing of the page drew of itself, and written over by the next.
+  // `version` is the version it is of, `revision` the state it was drawn with, and `bytes` the
+  // file, of the type `type` names.
+  pictures: defineTable({
+    userId: v.id('users'),
+    artifactId: v.id('artifacts'),
+    version: v.number(),
+    revision: v.number(),
+    at: v.number(),
+    type: v.union(v.literal('image/webp'), v.literal('image/jpeg'), v.literal('image/png')),
+    bytes: v.bytes(),
+  })
+    .index('by_artifact', ['artifactId'])
+    // Whose they are, for erasing everything
+    .index('by_user', ['userId']),
+
   notifications: defineTable({
     userId: v.id('users'),
     text: v.string(),

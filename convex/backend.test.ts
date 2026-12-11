@@ -2,7 +2,7 @@
 // The backend's own tests: who may do what, and that what is stored is what was meant.
 // They run against an in-memory copy of the backend; the service that runs it, with its content
 // service, is stood in for by a stub that records what the backend asked of it.
-import { ALIVE, BackendClock, describeClick, LEASE_MS, LIMITS, PUBLICATION, QUOTA, STORAGE, STORE_KEY, TURN_ON_AGAIN_MS } from '@it/protocol'
+import { ALIVE, BackendClock, describeClick, LEASE_MS, LIMITS, PICTURE, PUBLICATION, QUOTA, STORAGE, STORE_KEY, TURN_ON_AGAIN_MS } from '@it/protocol'
 import { type FunctionReturnType, getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { convexTest } from 'convex-test'
@@ -4223,6 +4223,84 @@ describe('showing a page', () => {
     expect(await code(bob.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: displayKey('alice'), picture: true }))).toBe('not_found')
   })
 
+  describe('a still picture of a page, for its card', () => {
+    /** The first bytes of a WebP file, and enough after them to be taken for one. */
+    const webp = (more = 40) => new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x20, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, ...new Array(more).fill(7)]).buffer
+    async function drawn() {
+      const s = await showing()
+      const preview = await s.alice.browser.mutation(api.mounts.create, { artifactId: s.p.artifactId, displayKey: displayKey('alice'), picture: true })
+      await s.open(preview.mountId)
+      const keep = (bytes: ArrayBuffer = webp(), mountId = preview.mountId, by = s.alice) =>
+        by.browser.mutation(api.pictures.keep, { mountId, revision: 0, bytes })
+      const of = (by = s.alice, key = displayKey('alice')) => by.browser.query(api.pictures.of, { artifactId: s.p.artifactId, displayKey: key })
+      return { ...s, preview, keep, of }
+    }
+
+    test('the picture a showing drew is kept, one for a page, and every display of the person’s is given it as of the page as it stands', async () => {
+      const { t, keep, of } = await drawn()
+      expect(await of()).toBeNull()
+      expect(await keep()).toEqual({ kept: true })
+      const kept = await of()
+      expect([kept?.version, kept?.type, kept?.current, kept?.stale, new Uint8Array(kept!.bytes).length]).toEqual([1, 'image/webp', true, false, 52])
+      // The next one takes its place
+      expect(await keep(webp(80))).toEqual({ kept: true })
+      expect((await t.run((ctx) => ctx.db.query('pictures').collect())).map((p) => p.bytes.byteLength)).toEqual([92])
+      // A screen of hers is given the same picture
+      const tv = await paired(t, 'alice', 'screen', 'alice-tv-display-key-01')
+      expect(new Uint8Array((await of(tv as never, 'alice-tv-display-key-01'))!.bytes).length).toBe(92)
+    })
+
+    test('a picture is taken only for a showing that was opened, from the person it was given to, and only a file a browser makes of a picture, no larger than a card needs', async () => {
+      const { t, alice, p, keep, preview } = await drawn()
+      // A showing whose ticket nobody took was never shown, and one that is nobody's is none
+      const unopened = await alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: displayKey('alice'), picture: true })
+      expect([await code(() => keep(webp(), unopened.mountId)), await code(() => keep(webp(), 'f'.repeat(32)))]).toEqual(['conflict', 'conflict'])
+      const bob = await person(t, 'bob')
+      expect(await code(() => keep(webp(), preview.mountId, bob as never))).toBe('conflict')
+      // A screen of hers is not the display the showing was on
+      const tv = await paired(t, 'alice', 'screen', 'alice-tv-display-key-01')
+      expect(await code(() => keep(webp(), preview.mountId, tv as never))).toBe('conflict')
+      expect(await code(() => keep(new TextEncoder().encode('<script>alert(1)</script> and then some more').buffer as ArrayBuffer))).toBe('invalid')
+      expect(await code(() => keep(webp(PICTURE.bytes)))).toBe('invalid')
+      expect(await t.run((ctx) => ctx.db.query('pictures').collect())).toEqual([])
+      expect(await code(() => keep())).toBe('ok')
+    })
+
+    test('a picture that comes after the page was published again is passed over, and one kept before is said to be of the page as it was', async () => {
+      const { t, keep, of } = await drawn()
+      expect(await keep()).toEqual({ kept: true })
+      const m = await machineOf(t, 'alice')
+      await publish(m, 'plan')
+      expect([(await of())?.current, (await of())?.stale]).toEqual([false, true])
+      // The showing is of the version before
+      expect(await keep(webp(80))).toEqual({ kept: false })
+      expect((await t.run((ctx) => ctx.db.query('pictures').collect())).map((p) => [p.version, p.bytes.byteLength])).toEqual([[1, 52]])
+    })
+
+    test('a picture is said to be stale once the page’s state has changed since it was drawn', async () => {
+      const { alice, p, keep, of } = await drawn()
+      await keep()
+      expect((await of())?.stale).toBe(false)
+      await alice.browser.mutation(api.state.storeSet, { artifactId: p.artifactId, key: 'k', value: '1' })
+      expect([(await of())?.current, (await of())?.stale]).toEqual([true, true])
+    })
+
+    test('a picture is another person’s to nobody, and goes with its page', async () => {
+      const { t, alice, p, keep } = await drawn()
+      await keep()
+      const bob = await person(t, 'bob')
+      expect(await code(bob.browser.query(api.pictures.of, { artifactId: p.artifactId, displayKey: displayKey('bob') }))).toBe('not_found')
+      await alice.browser.mutation(api.artifacts.remove, { artifactId: p.artifactId })
+      await settle(t)
+      expect(await t.run((ctx) => ctx.db.query('pictures').collect())).toEqual([])
+    })
+
+    test('the backend names keeping pictures among the later forms of a call it takes', async () => {
+      const { alice } = await showing()
+      expect(((await alice.browser.mutation(api.displays.heartbeat, { key: displayKey('alice') })) as { takes?: string[] }).takes).toContain('pictures.keep')
+    })
+  })
+
   test('the backend names previews among the later forms of a call it takes, to the site and at its door', async () => {
     const { t, alice } = await showing()
     const beat = await alice.browser.mutation(api.displays.heartbeat, { key: displayKey('alice') })
@@ -4748,6 +4826,7 @@ describe('displays and machines', () => {
         'actions.madeAt',
         'delivery.inboxPage.held',
         'mounts.picture',
+        'pictures.keep',
         'displays.show.displayId',
         'notifications.send.displayId',
         'displays.report',

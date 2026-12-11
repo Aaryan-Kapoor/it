@@ -32,6 +32,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import { type Asked, apartFromStyles, type ContentSettings, createContent as openContent, pagePolicy } from './src/index'
 import { limit } from './src/limits'
 import { createLog } from './src/log'
+import { SHOOTER, SHOOTER_VERSION } from './src/runtime.generated'
 
 type Content = ReturnType<typeof openContent>
 /** Every service a test opened, so that each is closed before the folder they keep their files in is removed. */
@@ -632,7 +633,9 @@ describe('showings', () => {
     ] as const) {
       const page = await show(`${at}/v/1/index.html`, { host, headers: DOCUMENT })
       expectConfined(host, page, `${SANDBOX}; frame-ancestors ${framedBy}`)
-      expect(page.text).toContain(`window.__IT__={"app":"${site}","id":"plan","version":1,"keep":"/s/${token}/__it/keep"}`)
+      expect(page.text).toContain(
+        `window.__IT__={"app":"${site}","id":"plan","version":1,"keep":"/s/${token}/__it/keep","shoot":"/__it/shoot.${SHOOTER_VERSION}.js"}`,
+      )
       expectConfined(host, await show('/nothing', { host }), `${SANDBOX}; frame-ancestors ${framedBy}`)
     }
     // The name a browser sent in its Host header is the one that counts, whatever the request was handed on as
@@ -1034,7 +1037,7 @@ describe('bytes', () => {
     expect(it).toBeGreaterThan(html)
     expect(it).toBeLessThan(r.text.indexOf('<title>'))
     expect(own).toBeGreaterThan(it)
-    expect(r.text).toContain(`window.__IT__={"app":"${SITE}","id":"plan","version":1,"keep":"${at}/__it/keep"}`)
+    expect(r.text).toContain(`window.__IT__={"app":"${SITE}","id":"plan","version":1,"keep":"${at}/__it/keep","shoot":"/__it/shoot.${SHOOTER_VERSION}.js"}`)
     // How long it is with It in it is not said: that is known only once the whole page has been read
     expect(r.headers.get('content-length')).toBeNull()
     const src = /<script src="(\/__it\/runtime\.[0-9a-f]+\.js)">/.exec(r.text)![1]!
@@ -1307,6 +1310,8 @@ describe('bytes', () => {
       })(),
       'the script It puts in a page': await get(runtime),
       'an earlier script': await get('/__it/runtime.000000000000.js'),
+      'the script that draws a page’s picture': await get(`/__it/shoot.${SHOOTER_VERSION}.js`),
+      'an earlier one of those': await get('/__it/shoot.000000000000.js'),
       'may I': await get(`${at}/v/1/asset.js`, { origin: 'null', 'access-control-request-method': 'GET' }, { method: 'OPTIONS' }),
       'may I, with no token': await get(`${unknown}/v/1/asset.js`, { origin: 'null', 'access-control-request-method': 'GET' }, { method: 'OPTIONS' }),
       'a method that is not reading': await show(`${at}/v/1/asset.js`, { method: 'POST', body: 'x' }),
@@ -1336,6 +1341,8 @@ describe('bytes', () => {
       'a ticket taken twice': 401,
       'the script It puts in a page': 200,
       'an earlier script': 404,
+      'the script that draws a page’s picture': 200,
+      'an earlier one of those': 404,
       'may I': 204,
       'may I, with no token': 401,
       'a method that is not reading': 405,
@@ -1348,14 +1355,21 @@ describe('bytes', () => {
     })
     for (const [kind, r] of Object.entries(kinds)) {
       expectConfined(kind, r)
-      // Only the script It puts in a page, which is the same for every page, may be kept
+      // Only the script It puts in a page and the one that draws a page's picture, which are the same for every page, may be kept
       expect([kind, r.headers.get('cache-control')]).toEqual([
         kind,
-        kind === 'the script It puts in a page' ? 'public, max-age=31536000, immutable' : 'no-store',
+        kind === 'the script It puts in a page' || kind === 'the script that draws a page’s picture' ? 'public, max-age=31536000, immutable' : 'no-store',
       ])
       // An answer that is not a file says nothing
       if (r.status >= 300) expect([kind, r.buf.length, r.headers.get('content-length')]).toEqual([kind, 0, '0'])
     }
+    // What draws a picture is a module, which a sandboxed document may fetch only where any origin may read it
+    const shooter = kinds['the script that draws a page’s picture']!
+    expect([shooter.text === SHOOTER, shooter.headers.get('content-type'), shooter.headers.get('access-control-allow-origin')]).toEqual([
+      true,
+      'text/javascript; charset=utf-8',
+      '*',
+    ])
   })
 
   test('what the site’s port answers forbids caching, sniffing, embedding and framing', async () => {
@@ -3765,7 +3779,7 @@ describe('behind a real server', () => {
     const page = await fetch(`${here}${first}`, { headers: DOCUMENT })
     expectConfined('the page', page, policy)
     expect(await page.text()).toContain(
-      `window.__IT__={"app":"http://127.0.0.1:${S - 1}","id":"served","version":1,"keep":"${first.split('/v/')[0]}/__it/keep"}`,
+      `window.__IT__={"app":"http://127.0.0.1:${S - 1}","id":"served","version":1,"keep":"${first.split('/v/')[0]}/__it/keep","shoot":"/__it/shoot.${SHOOTER_VERSION}.js"}`,
     )
     const whole = await fetch(`${at}/v/1/film.mp4`)
     expect([whole.status, whole.headers.get('content-type'), whole.headers.get('content-length')]).toEqual([200, 'video/mp4', '200000'])

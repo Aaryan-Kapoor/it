@@ -44,6 +44,8 @@ const RULES = {
    * nor what opening a page needs, which counts under `mount`.
    */
   picture: { perMinute: 240, burst: 120 },
+  /** Still pictures of pages kept for the grid's cards, by the display that made them. */
+  shot: { perMinute: 120, burst: 120 },
   publish: { perMinute: 60, burst: 30 },
   finish: { perMinute: 60, burst: 30 },
   patchState: { perMinute: 600, burst: 200 },

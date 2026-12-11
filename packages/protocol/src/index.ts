@@ -29,6 +29,13 @@ export const TAKES = {
    */
   pictures: 'mounts.picture',
   /**
+   * A still picture of a page, which the page's own script draws of itself where the site asks
+   * (`it:shoot`) and the backend keeps (`pictures.keep`), one for each page: the grid shows it on
+   * the page's card, so that a card runs no page. The site asks for one, keeps one and shows one
+   * only where the backend names this.
+   */
+  shots: 'pictures.keep',
+  /**
    * A page shown on one display named by its id (`--on-id`). An older It refuses the whole call
    * with nothing said of why, so the command asks whether It names this before it sends anything,
    * and never falls back to a name: an id is asked for to reach exactly that display.
@@ -252,6 +259,18 @@ export function sizeSaid(bytes: number): string {
 }
 
 /** Hard limits. The backend enforces them; the CLI checks first so that errors are clear. */
+/**
+ * A page's still picture, as the grid shows it on the page's card: how large the site makes it,
+ * and the most the backend keeps of one.
+ */
+export const PICTURE = {
+  width: 640,
+  height: 400,
+  bytes: 200 * 1024,
+  /** How long the page's script may take to draw one before the site stops waiting. */
+  drawMs: 15_000,
+} as const
+
 export const LIMITS = {
   slug: 64,
   title: 200,
@@ -1346,7 +1365,14 @@ export type PageToSite =
    * its script can take a newer version's styles where it stands (`it:version`): a document
    * that does not say so is never asked to, and is shown afresh as it always was.
    */
-  | { type: 'it:hello'; v: typeof PROTOCOL_VERSION; doc: string; live?: true }
+  | { type: 'it:hello'; v: typeof PROTOCOL_VERSION; doc: string; live?: true; shoots?: true }
+  /**
+   * The answer to `it:shoot`: the picture the document drew of itself, as wide and as high as it
+   * was asked for, or that it could draw none. The site takes only its pixels, and makes the file
+   * that is kept itself.
+   */
+  | { type: 'it:shot'; requestId: string; ok: true; picture: CameraPicture }
+  | { type: 'it:shot'; requestId: string; ok: false }
   /**
    * `again` where the page sends an action again as it was, under the same id, over a new channel,
    * after it lost the one it was sent over before it was answered: the site then takes it as that
@@ -1548,6 +1574,12 @@ export type SiteToPage =
    * Answered with `it:advanced`. Sent only to a document that said `live` in its hello.
    */
   | { type: 'it:version'; requestId: string; version: number; styles: [string, string][]; changed: string[] }
+  /**
+   * Draw a still picture of what the document shows now, from its top left corner, `width` by
+   * `height` pixels. Answered with `it:shot`. Sent only to a document that said `shoots` in its
+   * hello.
+   */
+  | { type: 'it:shoot'; requestId: string; width: number; height: number }
   /** Another document of the page is about to take this one's place. Answered with `it:carry`. */
   | { type: 'it:leaving'; requestId: string }
   /** What the document this one takes the place of was carrying, to be put back here. Answered with `it:settled`. */

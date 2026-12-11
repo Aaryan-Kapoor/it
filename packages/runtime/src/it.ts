@@ -29,6 +29,8 @@ interface Config {
   version: number
   /** Where this showing is kept going by being asked. */
   keep: string
+  /** Where the script that draws a picture of the document is, for a document that is asked for one. */
+  shoot?: string
 }
 type Listener = (state: Record<string, unknown>) => void
 type State = Record<string, unknown>
@@ -371,6 +373,7 @@ function receive(message: SiteToPage): void {
   else if (message.type === 'it:microphone-sound' || message.type === 'it:microphone-state') heard(message)
   else if (message.type === 'it:fullscreen') fullscreenSaid(message.on === true, message.enabled === true)
   else if (message.type === 'it:progress') progressed(message.working, message.actions, message.notLoaded)
+  else if (message.type === 'it:shoot') shoot(message)
   else if (message.type === 'it:version') {
     // One at a time, each from where the last one left the document
     const requestId = message.requestId
@@ -780,8 +783,30 @@ window.addEventListener('message', (e) => {
 let doc = id()
 function hello(attempt = 0): void {
   if (port || attempt > 40) return
-  window.parent.postMessage({ type: 'it:hello', v: 1, doc, live: true } satisfies PageToSite, config.app)
+  window.parent.postMessage({ type: 'it:hello', v: 1, doc, live: true, ...(shootAt ? { shoots: true as const } : {}) } satisfies PageToSite, config.app)
   setTimeout(() => hello(attempt + 1), 250)
+}
+
+// The site asks for a still picture of the document, for the page's card on the grid. What draws
+// it is fetched the first time it is asked for, from an address made whole here for the reason
+// `keepAt` is, and the picture goes back as its pixels alone.
+const shootAt = typeof config.shoot === 'string' ? new URL(config.shoot, window.location.href).href : null
+let shooter: Promise<(width: number, height: number) => Promise<ImageBitmap>> | null = null
+function shoot(asked: Extract<SiteToPage, { type: 'it:shoot' }>): void {
+  const requestId = typeof asked.requestId === 'string' ? asked.requestId.slice(0, 100) : ''
+  const to = port
+  const none = () => to?.postMessage({ type: 'it:shot', requestId, ok: false } satisfies PageToSite)
+  const width = Math.floor(Number(asked.width))
+  const height = Math.floor(Number(asked.height))
+  if (!shootAt || !(width > 0 && width <= 2048 && height > 0 && height <= 2048)) {
+    none()
+    return
+  }
+  shooter ??= (import(/* @vite-ignore */ shootAt) as Promise<{ default: (width: number, height: number) => Promise<ImageBitmap> }>).then((m) => m.default)
+  shooter
+    .then((draw) => draw(width, height))
+    .then((picture) => to?.postMessage({ type: 'it:shot', requestId, ok: true, picture } satisfies PageToSite, [picture]))
+    .catch(none)
 }
 
 // A page that sits still asks for nothing, and its showing would run out. Asking this keeps it,

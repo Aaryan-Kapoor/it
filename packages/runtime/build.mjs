@@ -21,12 +21,28 @@ const out = await build({
   write: false,
   banner: { js: NOTICE },
 })
+// What draws a picture of a document, as a module of its own that a document fetches only when it
+// is asked for a picture
+const shot = await build({
+  entryPoints: [path.join(here, 'src/shoot.ts')],
+  bundle: true,
+  format: 'esm',
+  minify: true,
+  target: 'es2020',
+  write: false,
+  legalComments: 'inline',
+  banner: { js: NOTICE },
+})
+const shooter = shot.outputFiles[0].text
+const shooterVersion = createHash('sha256').update(shooter).digest('hex').slice(0, 12)
 const code = out.outputFiles[0].text
 const version = createHash('sha256').update(code).digest('hex').slice(0, 12)
 mkdirSync(path.join(here, 'dist'), { recursive: true })
 writeFileSync(path.join(here, 'dist/it.js'), code)
 writeFileSync(
   path.join(here, '../content/src/runtime.generated.ts'),
-  `// Written by packages/runtime/build.mjs. Do not edit.\nexport const RUNTIME_VERSION = ${JSON.stringify(version)}\nexport const RUNTIME = ${JSON.stringify(code)}\n`,
+  `// Written by packages/runtime/build.mjs. Do not edit.\nexport const RUNTIME_VERSION = ${JSON.stringify(version)}\nexport const RUNTIME = ${JSON.stringify(code)}\nexport const SHOOTER_VERSION = ${JSON.stringify(shooterVersion)}\nexport const SHOOTER = ${JSON.stringify(shooter)}\n`,
 )
+writeFileSync(path.join(here, 'dist/shoot.js'), shooter)
+console.log(`shooter ${shooterVersion}, ${shooter.length} bytes`)
 console.log(`runtime ${version}, ${code.length} bytes`)

@@ -30,7 +30,7 @@ import { createLimits, type Limits } from './limits'
 import { createLog, kind, type Log } from './log'
 import { withTags } from './page'
 import { createRecords, type Records } from './records'
-import { RUNTIME, RUNTIME_VERSION } from './runtime.generated'
+import { RUNTIME, RUNTIME_VERSION, SHOOTER, SHOOTER_VERSION } from './runtime.generated'
 
 export { removeAbandonedUploads } from './files'
 
@@ -380,7 +380,13 @@ type Bare = (status: number, headers?: Record<string, string>) => Response
 
 /** The two tags that put `It` in a page: what the page is, and the script itself. */
 function itTags(site: string, token: string, s: Showing): Uint8Array {
-  const config = JSON.stringify({ app: site, id: s.page, version: Number(s.version), keep: `/s/${token}/__it/keep` }).replace(/</g, '\\u003c')
+  const config = JSON.stringify({
+    app: site,
+    id: s.page,
+    version: Number(s.version),
+    keep: `/s/${token}/__it/keep`,
+    shoot: `/__it/shoot.${SHOOTER_VERSION}.js`,
+  }).replace(/</g, '\\u003c')
   return enc.encode(`<script>window.__IT__=${config}</script><script src="/__it/runtime.${RUNTIME_VERSION}.js"></script>`)
 }
 
@@ -759,6 +765,12 @@ async function showing(it: Service, request: Request, asked: Asked, bare: Bare, 
     // The same for every page, and named after what is in it: the one answer a browser may keep
     const headers = { ...says, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }
     return new Response(method === 'HEAD' ? null : RUNTIME, { headers })
+  }
+
+  if (reads && path === `/__it/shoot.${SHOOTER_VERSION}.js`) {
+    // What draws a picture of a document, which a document fetches as a module when the site asks it for one
+    const headers = { ...says, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }
+    return new Response(method === 'HEAD' ? null : SHOOTER, { headers })
   }
 
   const ticket = method === 'GET' ? path.match(/^\/open\/([^/]+)$/)?.[1] : undefined
