@@ -61,7 +61,7 @@ import {
 import { openPairing } from './browser'
 import { runSync } from './child'
 import { CODEX_SAVE_ESCALATE } from './codex-settings'
-import { choices, conversationIds, local, type Route, refusedFor } from './connector'
+import { choices, conversationIds, local, type Route, refusedFor, T3_THREAD_CLAIM } from './connector'
 import { deletePage, deletionStatus } from './delete'
 import { saveAttached } from './files'
 import * as flow from './flow'
@@ -136,6 +136,7 @@ import { keepToOwner } from './owner'
 import { conversationFolder, gather, noteConversation, publish, unlinkedNote } from './publish'
 import { alone, asAdmin, nothingLeft, standing, startBackend } from './serve/backend'
 import { HTTPS_NAME, noteHttps, noteNetwork, readConfig } from './serve/config'
+import { failure as endedSaying } from './serve/ended'
 import { begin } from './serve/firstrun'
 import { serve } from './serve/index'
 import { onTheInternet, reachable } from './serve/network'
@@ -963,8 +964,13 @@ async function factsHere(slug?: string, tour = false, unclaimedLeft?: 'unanswere
 
 /** What the connector says of the way to a conversation (`/route`), or null where it could not be asked or gave no answer that is one. */
 async function routeOf(session: { harness: string; id: string }): Promise<Route | null> {
+  // The thread of T3 Code this command says it runs in, which T3 Code sets for the commands of the Claude Code and Codex it runs:
+  // the connector reads that thread beside the running ones, and notes it only where T3 Code says it runs this conversation
+  const claimed = process.env.T3CODE_THREAD_ID ?? ''
+  const thread =
+    (session.harness === 'claude-code' || session.harness === 'codex') && T3_THREAD_CLAIM.test(claimed) ? `&thread=${encodeURIComponent(claimed)}` : ''
   // The connector gives T3 Code up to eight seconds, the first time a couple of them to issue It a session
-  const asked = await local<Partial<Route>>(`/route?harness=${encodeURIComponent(session.harness)}&session=${encodeURIComponent(session.id)}`, {
+  const asked = await local<Partial<Route>>(`/route?harness=${encodeURIComponent(session.harness)}&session=${encodeURIComponent(session.id)}${thread}`, {
     timeoutMs: 10_000,
   })
   // An answer that is not one is no answer: a connector from before it answered this says nothing of it
@@ -1644,8 +1650,9 @@ async function pathLine(): Promise<string | undefined> {
  * then its line in the shell's profile, and last its folder, with everything it kept. Asked
  * first, in words that say what goes: the pages go with the folder, and nothing brings them back.
  */
-/** PowerShell, given one thing to run, exactly as it is written. What it printed, or nothing where it could not be run or ended as a failure. */
-function inPowerShell(script: string): string | undefined {
+/** PowerShell, given one thing to run, exactly as it is written. What it printed, or why it printed nothing that can be gone by: that it could not be run, or how it ended. */
+function inPowerShell(script: string): { said: string } | { why: string } {
+  const began = Date.now()
   try {
     const ran = runSync(
       'powershell.exe',
@@ -1656,15 +1663,17 @@ function inPowerShell(script: string): string | undefined {
         timeout: 30_000,
       },
     )
-    return ran.status === 0 ? ran.stdout.trim() : undefined
-  } catch {
-    return undefined
+    if (ran.status === 0 && !ran.error) return { said: ran.stdout.trim() }
+    return { why: endedSaying('PowerShell', { ...ran, out: `${ran.stdout ?? ''}${ran.stderr ?? ''}`.trim() }, Date.now() - began, 30_000) }
+  } catch (err) {
+    return { why: `PowerShell could not be started (${(err as NodeJS.ErrnoException).code ?? 'error'})` }
   }
 }
-/** Takes a folder off the PATH Windows keeps for this account. Whether it was on it and is off now, was not on it, or could not be taken off. */
-function offWindowsPath(folder: string): 'off' | 'absent' | undefined {
-  const said = inPowerShell(windowsPathRemoval(folder))
-  return said === 'off' || said === 'absent' ? said : undefined
+/** Takes a folder off the PATH Windows keeps for this account. Whether it was on it and is off now, or was not on it, or else why it could not be taken off. */
+function offWindowsPath(folder: string): 'off' | 'absent' | { why: string } {
+  const asked = inPowerShell(windowsPathRemoval(folder))
+  if ('why' in asked) return asked
+  return asked.said === 'off' || asked.said === 'absent' ? asked.said : { why: 'PowerShell ended well without saying whether the folder was taken off' }
 }
 /** Whether this command has taken It off the machine. Nothing is counted after that: the folder a count is kept in is gone, or holds only what taking an add-on out later needs. */
 let takenOff = false
@@ -1780,7 +1789,10 @@ async function uninstall(a: Args) {
           if (process.platform === 'win32') {
             const taken = offWindowsPath(bin)
             if (taken === 'off') say(`${bin} is off your PATH.`)
-            else if (taken === undefined) left.push(`${bin} is still on your PATH. Take it off under “Edit environment variables for your account”.`)
+            else if (taken !== 'absent')
+              left.push(
+                `${bin} may still be on your PATH: Windows could not be asked to take it off (${taken.why}). Look under “Edit environment variables for your account”, and take it off there if it is.`,
+              )
           }
           // 4. What It's add-ons left in the apps' own folders that the apps do not clear away themselves
           crumbs(folder, say)
@@ -1891,7 +1903,10 @@ async function profileLines(bin: string, active = false, unresolved: () => void 
  * folder is on the PATH Windows keeps for the account.
  */
 async function onPathLater(bin: string): Promise<boolean> {
-  if (process.platform === 'win32') return inPowerShell(windowsPathHas(bin))?.trim() === 'on'
+  if (process.platform === 'win32') {
+    const asked = inPowerShell(windowsPathHas(bin))
+    return 'said' in asked && asked.said === 'on'
+  }
   for (const [file, line] of await profileLines(bin, true)) {
     try {
       if (readFileSync(file, 'utf8').split('\n').includes(line)) return true
