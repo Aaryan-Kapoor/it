@@ -32,7 +32,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import { type Asked, apartFromStyles, type ContentSettings, createContent as openContent, pagePolicy } from './src/index'
 import { limit } from './src/limits'
 import { createLog } from './src/log'
-import { SHOOTER, SHOOTER_VERSION } from './src/runtime.generated'
+import { RUNTIME, RUNTIME_VERSION, SHOOTER, SHOOTER_VERSION } from './src/runtime.generated'
 
 type Content = ReturnType<typeof openContent>
 /** Every service a test opened, so that each is closed before the folder they keep their files in is removed. */
@@ -1040,8 +1040,9 @@ describe('bytes', () => {
     expect(r.text).toContain(`window.__IT__={"app":"${SITE}","id":"plan","version":1,"keep":"${at}/__it/keep","shoot":"/__it/shoot.${SHOOTER_VERSION}.js"}`)
     // How long it is with It in it is not said: that is known only once the whole page has been read
     expect(r.headers.get('content-length')).toBeNull()
-    const src = /<script src="(\/__it\/runtime\.[0-9a-f]+\.js)">/.exec(r.text)![1]!
-    const runtime = await get(src)
+    // The script itself is written into the page, which fetches nothing for it. It is served at its own address all the same
+    expect(r.text).toContain(`<script>${RUNTIME}</script>`)
+    const runtime = await get(`/__it/runtime.${RUNTIME_VERSION}.js`)
     expect(runtime.status).toBe(200)
     expect(runtime.headers.get('content-type')).toBe('text/javascript; charset=utf-8')
     expect(runtime.headers.get('cache-control')).toContain('immutable')
@@ -1074,12 +1075,12 @@ describe('bytes', () => {
     const r = await get(`${words.at}/v/1/index.html`, DOCUMENT)
     expect(r.text.startsWith('only words')).toBe(true)
     expect(r.text.indexOf('window.__IT__=')).toBeGreaterThan(-1)
-    expect(r.text).toMatch(/<script src="\/__it\/runtime\.[0-9a-f]+\.js"><\/script>$/)
+    expect(r.text.endsWith(`<script>${RUNTIME}</script>`)).toBe(true)
   })
 
   test('It goes where a browser would find the page’s first element, whatever comes before it and however the file is read', async () => {
     const prefix = `u/${USER}/page4/1/`
-    const tags = /<script>window\.__IT__=.*?<\/script><script src="[^"]+"><\/script>/
+    const tags = /<script>window\.__IT__=.*?<\/script><script>[\s\S]*?<\/script>/
     // Each page as it is sent, with a mark where It is. What a browser does not count as an
     // element (a doctype, comments of every shape, a closing tag, a stray "<") is passed over
     const sent: Record<string, string> = {
@@ -1251,7 +1252,7 @@ describe('bytes', () => {
     expect((await head(`/s/${'A'.repeat(43)}/v/1/media.bin`)).status).toBe(401)
     // The file is let go of each time: it can be asked for as often as anyone likes
     for (let i = 0; i < 300; i++) if ((await head(`${at}/v/1/media.bin`)).status !== 200) throw new Error('a file was not let go of')
-    const script = await head(/src="(\/__it\/runtime\.[0-9a-f]+\.js)"/.exec((await get(`${at}/v/1/index.html`, DOCUMENT)).text)![1]!)
+    const script = await head(`/__it/runtime.${RUNTIME_VERSION}.js`)
     expect([script.status, script.buf.length]).toEqual([200, 0])
   })
 
@@ -1286,7 +1287,7 @@ describe('bytes', () => {
     const closed = make().content
     await closed.close()
     const away = make({ backendSite: 'http://127.0.0.1:9' }).content
-    const runtime = /src="(\/__it\/runtime\.[0-9a-f]+\.js)"/.exec((await get(`${at}/v/1/index.html`, DOCUMENT)).text)![1]!
+    const runtime = `/__it/runtime.${RUNTIME_VERSION}.js`
     const unknown = `/s/${randomBytes(32).toString('base64url')}`
     const kinds: Record<string, Reply> = {
       'a page': await get(`${at}/v/1/index.html`, DOCUMENT),

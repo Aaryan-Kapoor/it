@@ -36,6 +36,9 @@ const shot = await build({
 const shooter = shot.outputFiles[0].text
 const shooterVersion = createHash('sha256').update(shooter).digest('hex').slice(0, 12)
 const code = out.outputFiles[0].text
+// The script is written into every page inside a <script> element, which the words below would
+// end or change the reading of
+if (/<\/script|<!--|<script/i.test(code)) throw new Error('The in-page script holds words that would end the element it is written into a page in.')
 const version = createHash('sha256').update(code).digest('hex').slice(0, 12)
 mkdirSync(path.join(here, 'dist'), { recursive: true })
 writeFileSync(path.join(here, 'dist/it.js'), code)

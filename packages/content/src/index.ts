@@ -387,7 +387,11 @@ function itTags(site: string, token: string, s: Showing): Uint8Array {
     keep: `/s/${token}/__it/keep`,
     shoot: `/__it/shoot.${SHOOTER_VERSION}.js`,
   }).replace(/</g, '\\u003c')
-  return enc.encode(`<script>window.__IT__=${config}</script><script src="/__it/runtime.${RUNTIME_VERSION}.js"></script>`)
+  // The script itself is written into the page, and not fetched from its address: a sandboxed
+  // document is an origin of its own, of which the browser keeps no copy of anything for the
+  // next, so the script was fetched afresh for every page opened, a round trip before the page
+  // could say hello. It holds nothing that could end the element it is written in (build.mjs)
+  return enc.encode(`<script>window.__IT__=${config}</script><script>${RUNTIME}</script>`)
 }
 
 /** One of a showing's files, or as much of it as was asked for. */
