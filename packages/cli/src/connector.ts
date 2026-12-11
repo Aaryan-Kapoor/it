@@ -185,7 +185,7 @@ const WAIT_MS = 5_000 // an `it wait` that said so this recently is still waitin
 const WAIT_AGAIN_MS = 120_000 // how long after an `it wait` ended its conversation, where it is one never heard from, is taken to be coming to wait again
 const T3_TURN_SETTLE_MS = 3_000 // how long after such a wait ended T3 Code is first taken at its word that the conversation's thread runs no turn
 const T3_TURN_AGAIN_MS = 1_500 // how often T3 Code is asked that, for as long as a click waits for the answer
-const T3_TURN_FRESH_MS = 5_000 // and for how long what it said holds
+const T3_TURN_FRESH_MS = 2_000 // and for how long what it said holds, from when it was asked, and only until something is next put to the thread
 const QUEUE_WAITS = [0, 10_000, 60_000, 600_000] // how long before each try at a harness's own queue; after the last, the click is left waiting
 const QUEUE_AT_ONCE = 3 // how many of a harness's queue commands run at the same time
 const RUNS_AT_ONCE = 3 // and how many conversations are reopened and running at the same time
@@ -864,7 +864,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   /**
    * Whether T3 Code said a moment ago that a thread runs no turn, having been asked a few seconds
    * at least after `since`. A turn that T3 Code begins by itself as a wait ends, as it does to
-   * tell its agent that a command it left running has ended, has begun by then.
+   * tell its agent that a command it left running has ended, has begun by then. What it said is
+   * forgotten once something is put to the thread (`put`), which may start a turn there.
    */
   const t3Idle = (thread: string, since: number, now: number) => {
     const said = t3Turns.get(thread)
@@ -876,8 +877,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * Whether a click is left for an `it wait`: one that is waiting now, or, where the conversation
    * is one never heard from, one that ended or went quiet a little while ago, whose agent may be
    * about to wait again. That last is not so where the click is about to go to a thread of T3
-   * Code (`thread`) that T3 Code said, since the wait ended, runs no turn (`t3Idle`). No agent is
-   * then about to wait again there, and T3 Code starts a turn for the click. A wait that goes on
+   * Code (`thread`) that T3 Code said, since the wait ended, runs no turn (`t3Idle`), and the wait
+   * was the conversation's own: no agent is then about to wait again there, and T3 Code starts a
+   * turn for the click. A wait for one page (`it wait --id`) does not say which conversation is
+   * waiting, so it keeps its two minutes, whatever that thread is doing. A wait that goes on
    * after its turn, as one left running in the background does, is still asking, and is given the
    * click first.
    */
@@ -886,7 +889,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (!waitedFor(w, click)) return false
       if (now - w.seen < WAIT_MS) return true
       const last = w.endedAt ?? w.seen
-      return now - last < WAIT_AGAIN_MS && !heardFrom(click) && !(thread !== undefined && t3Idle(thread, last, now))
+      return now - last < WAIT_AGAIN_MS && !heardFrom(click) && !(thread !== undefined && w.slug === null && t3Idle(thread, last, now))
     })
   const held = new Map<string, Held>()
   /** Handed to an agent, and not yet confirmed to It: confirmed again and again until it is. */
@@ -1736,7 +1739,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       .catch(() => undefined)
       .then((running) => {
         t3TurnsAsking.delete(thread)
-        t3Turns.set(thread, { asked, running })
+        // Not over what was noted since it was asked, as that something was put to the thread
+        if ((t3Turns.get(thread)?.asked ?? 0) <= asked) t3Turns.set(thread, { asked, running })
         soon(10)
       })
   }
@@ -3954,7 +3958,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // The same message to the same thread, sent again where T3 Code was not heard to answer, is the same command to it, and lands once
       const carried = () => [click, ...withIt].map((c) => c.id)
       const named = (asMark: boolean) => (t3 && t3Unanswered.get(click.id)?.name) || `${asMark ? 'mark' : 'line'} ${carried().join(' ')}`
-      const put = (text: string) => (t3 ? t3Send(t3.server, t3.thread, text, named(text === MARK)) : codexPut(threadOf(follow(key)), text))
+      const put = (text: string) => {
+        if (!t3) return codexPut(threadOf(follow(key)), text)
+        // What T3 Code said of the thread's turn is not gone by again: this may start one (`t3Idle`)
+        t3Turns.set(t3.thread, { asked: Date.now(), running: undefined })
+        return t3Send(t3.server, t3.thread, text, named(text === MARK))
+      }
       if (!reopening && turnRunning(follow(key), Date.now())) {
         await recovery.keepWaiters([click, ...withIt], follow(key))
       }
