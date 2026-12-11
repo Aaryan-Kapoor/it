@@ -137,7 +137,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     await press('Add a display')
     expect(host.querySelector('.pair-address')).toBeNull()
     expect(host.querySelector('.qr')).toBeNull()
-    expect(host.textContent).toContain('It answers only its own machine for now. Turn the network on there:')
+    expect(host.textContent).toContain('Only this computer can reach It. Turn the network on there:')
     expect(text('.copyable-text')).toBe('it network on')
     // A second browser on the same machine can be paired with the code meanwhile
     expect(host.textContent).toContain('A browser on this machine can use http://localhost:3000 with')

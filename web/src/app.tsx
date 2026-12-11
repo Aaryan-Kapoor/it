@@ -275,7 +275,7 @@ function NotPaired() {
             <li>
               <span className="door-n">1</span>
               <div className="door-step">
-                <h2>Run this on the computer It is on</h2>
+                <h2>Run this on the computer where It is installed</h2>
                 <Copyable prompt text={erased ? 'it setup && it site' : 'it site'} />
               </div>
             </li>
