@@ -265,6 +265,9 @@ test('a page asked to draw itself is heard once, for the request it was asked, a
   const port = given[0]!
   const asks: { type: string; requestId?: string }[] = []
   port.onmessage = (m) => asks.push(m.data)
+  // Asked a moment after it has its state
+  await arrived(() => asks.some((a) => a.type === 'it:state'))
+  await act(() => vi.advanceTimersByTimeAsync(1000))
   await arrived(() => asks.some((a) => a.type === 'it:shoot'))
   const asked = asks.find((a) => a.type === 'it:shoot')!.requestId!
   // The answer to what was asked, then the same answer again, answers under no name and under others, many times over

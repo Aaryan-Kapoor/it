@@ -363,6 +363,9 @@ function make(convex: ConvexReactClient): Studio {
       later = setTimeout(schedule, scrolledAt + QUIET_MS - now)
       return
     }
+    // While cards on the screen are showing their pages live, as on the first visit, nothing else
+    // is drawn out of sight: it would share the browser's work with the pages being shown
+    if (live.size > 0) return
     const most = onGrid ? AT_ONCE.grid : AT_ONCE.away
     for (const id of order) {
       if (shooting.size >= most) return

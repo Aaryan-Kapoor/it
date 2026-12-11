@@ -18,6 +18,9 @@ const pages = () => `${location.protocol}//${location.hostname}:${contentPort(Nu
 /** The width a page is laid out at on a card, the same as its still picture was drawn at, and shrunk to the card. */
 const LAID_OUT = { width: PICTURE.width * 2, height: PICTURE.height * 2 }
 
+/** How long after a page shown live on its card has its state it is asked to draw itself. */
+const SHOT_AFTER_MS = 600
+
 /** Where a card shows its page live to have the page draw a still picture of itself (`studio.ts`). */
 export interface Draws {
   drawn(mountId: string, version: number, revision: number, picture: ImageBitmap): void
@@ -188,12 +191,19 @@ export function Preview({ artifactId, title, cover, draws }: { artifactId: Id<'a
   }, [])
 
   const shotRevision = useRef(0)
+  // The page is asked to draw itself a moment after it is shown, so that the cards beside it on
+  // the screen show their pages first: drawing is work, and done at once it would hold them up
+  const shotLater = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(shotLater.current), [])
   const askShot = useCallback(
     (revision: number) => {
       if (!drawsNow.current || !port) return
-      shotRevision.current = revision
-      shotAsked.current = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')
-      port.postMessage({ type: 'it:shoot', requestId: shotAsked.current, width: PICTURE.width, height: PICTURE.height } satisfies SiteToPage)
+      clearTimeout(shotLater.current)
+      shotLater.current = setTimeout(() => {
+        shotRevision.current = revision
+        shotAsked.current = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')
+        port.postMessage({ type: 'it:shoot', requestId: shotAsked.current, width: PICTURE.width, height: PICTURE.height } satisfies SiteToPage)
+      }, SHOT_AFTER_MS)
     },
     [port],
   )
