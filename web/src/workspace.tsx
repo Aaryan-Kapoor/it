@@ -10,7 +10,7 @@ import { useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { FilesSent } from './attach'
-import { copy } from './brand'
+import { copy, Mark } from './brand'
 import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { FIND_KEY } from './finder'
@@ -40,7 +40,7 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { I, type MenuProps, openSearch, PagesMark, Rename, Seat, SeatMenu, seatClock, TypeBox, Who } from './workspace-seat'
+import { I, type MenuProps, openSearch, Rename, Seat, SeatMenu, seatClock, TypeBox, Who } from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -788,7 +788,10 @@ function Corner(p: FormingProps) {
         }}
       >
         {I.back()}
-        <PagesMark className="ws-home-mark" />
+        {/* The mark is drawn inside the one link, which is named once, and is no link of its own */}
+        <span className="ws-home-mark" aria-hidden="true">
+          <Mark />
+        </span>
       </a>
       <div className="ws-corner-title">
         {p.renaming ? (
