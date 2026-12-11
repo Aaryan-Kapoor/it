@@ -267,7 +267,18 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                 <span className="card-meta card-sub">
                   {[agentName(p.agent), ago(p.updatedAt, now), machines > 1 ? p.machine : null]
                     .filter((part): part is string => Boolean(part))
-                    .flatMap((part, i) => (i === 0 ? [<span key={part}>{part}</span>] : [' · ', <span key={part}>{part}</span>]))}
+                    .flatMap((part, i) =>
+                      i === 0
+                        ? [<span key={part}>{part}</span>]
+                        : // The dot goes with what follows it, and the line breaks before it if at all
+                          [
+                            ' ',
+                            <span key={`by-${part}`} className="card-sep">
+                              {'·\u00a0'}
+                            </span>,
+                            <span key={part}>{part}</span>,
+                          ],
+                    )}
                 </span>
               </div>
               {/* A screen that cannot hover is shown this in place of the tray, which it opens. Opened from the keyboard, it takes the focus to the first action */}
@@ -916,6 +927,19 @@ function Talk({
   }, [open, lineAt])
   const waiting = !open && tucked && lineAt !== null
   useEffect(() => onWaiting(waiting), [waiting, onWaiting])
+  // How tall the agent's new line stands, for a notice to come up above it on a phone rather than over it
+  const peeking = !open && !tucked && lineAt !== null
+  useLayoutEffect(() => {
+    const el = peek.current
+    if (!peeking || !el || typeof ResizeObserver === 'undefined') return
+    const root = document.documentElement
+    const tall = new ResizeObserver(() => root.style.setProperty('--peek-h', `${el.offsetHeight}px`))
+    tall.observe(el)
+    return () => {
+      tall.disconnect()
+      root.style.removeProperty('--peek-h')
+    }
+  }, [peeking])
   // The box is as tall as what is in it, up to a few lines, after which it scrolls
   useLayoutEffect(() => {
     void text
