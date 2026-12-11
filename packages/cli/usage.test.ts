@@ -1542,9 +1542,10 @@ await sendNow('installation.removed', { age: 'under 1 day' })
         if (Array.isArray(may)) for (const value of may) expect(page, `${name}.${property}: ${value}`).toContain(`\`${value}\``)
       }
     }
-    // The service's failures are listed exactly, so that the page names no word that is not sent
+    // The service's failures are listed exactly, so that the page names no word that is not sent:
+    // its sentence on `what` runs up to the one on `phase`
     const failed = page.split('\n').find((line) => line.startsWith('| `service.failed` |'))
-    expect([...(failed ?? '').split(' | ')[2]!.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]).filter((word) => word !== 'what')).toEqual([
+    expect([...(failed ?? '').split(' | ')[2]!.split(' `phase`: ')[0]!.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]).filter((word) => word !== 'what')).toEqual([
       ...usage.ALLOWED['service.failed'].what,
     ])
     // And no event that does not exist
