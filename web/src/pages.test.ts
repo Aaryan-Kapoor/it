@@ -80,14 +80,22 @@ vi.mock('convex/react', () => ({
 const mounted = vi.hoisted(() => ({
   progress: undefined as string | null | undefined,
   onFault: undefined as ((message: string, agentTold: boolean) => void) | undefined,
+  /** The version the page's showings were last told is the newest, and how many times they were made anew. */
+  version: undefined as number | null | undefined,
+  made: 0,
 }))
-vi.mock('./mount', () => ({
-  Mount: (props: { progress?: string | null; onFault?: (message: string, agentTold: boolean) => void }) => {
-    mounted.progress = props.progress
-    mounted.onFault = props.onFault
-    return null
-  },
-}))
+vi.mock('./mount', async () => {
+  const { useState } = await import('react')
+  return {
+    Mounts: (props: { version?: number | null; progress?: string | null; onFault?: (message: string, agentTold: boolean) => void }) => {
+      useState(() => mounted.made++)
+      mounted.progress = props.progress
+      mounted.onFault = props.onFault
+      mounted.version = props.version
+      return null
+    },
+  }
+})
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root
@@ -1780,5 +1788,21 @@ describe('what the page’s bar says of clicks that were refused', () => {
   ])('what is said of %o', async (refused, words) => {
     const { refusedSaid } = await import('./pages')
     expect(refusedSaid(refused)).toBe(words)
+  })
+})
+
+describe('a page that is published again while it is on the screen', () => {
+  afterEach(() => void Object.assign(PAGE, { version: 1 }))
+  test('its showings are told of the new version, and are not made anew for it, forwards or back', async () => {
+    mounted.made = 0
+    await shown()
+    expect([mounted.made, mounted.version]).toEqual([1, 1])
+    Object.assign(PAGE, { version: 2 })
+    await drawnAgain()
+    expect([mounted.made, mounted.version]).toEqual([1, 2])
+    // An earlier version put back is said in the same way: what is done about it is the showings' own business
+    Object.assign(PAGE, { version: 1 })
+    await drawnAgain()
+    expect([mounted.made, mounted.version]).toEqual([1, 1])
   })
 })

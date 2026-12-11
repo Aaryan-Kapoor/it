@@ -29,7 +29,7 @@ vi.mock('convex/react', () => ({
   useMutation: () => async () => null,
   useQuery: (fn: unknown) => ({ 'artifacts:get': page, 'actions:forArtifact': [] })[getFunctionName(fn as never)],
 }))
-vi.mock('./mount', () => ({ Mount: () => null }))
+vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root
