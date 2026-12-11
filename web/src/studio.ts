@@ -29,6 +29,8 @@ const AHEAD_OF_CARDS = 16
 /** Where this browser keeps the width its cards were last drawn at, so that pictures can be drawn before the cards are there to be measured. */
 const ACROSS = 'it.cardAcross'
 const FETCHING = 3
+/** How long the rest of the grid waits at most for the first screen's pictures to be drawn. */
+const FIRST_SCREEN_MOST_MS = 500
 /** How long a file asked for and not given is left before it is asked for again. */
 const MISSING_MS = 30_000
 /** How many files the first asking is for: about a screen's worth, which comes soonest. */
@@ -124,6 +126,8 @@ export interface Studio {
   listed(pages: readonly Listed[] | undefined): void
   /** Hands a card its page's canvas, drawn on already where the picture is had. Gives back how the card lets go of it. */
   attach(box: HTMLElement, artifactId: Id<'artifacts'>): () => void
+  /** Whether the cards on the screen have their pictures drawn, or have waited long enough for them: the rest of the grid is drawn after. */
+  firstScreenDrawn(): boolean
   /** The grid is hidden under a page opened from it, or shown again. */
   gridHidden(hidden: boolean): void
   isHidden(): boolean
@@ -152,6 +156,17 @@ function make(convex: ConvexReactClient): Studio {
   let started = false
   /** Whether the grid is hidden under a page opened from it: it is kept as it is, and nothing on it is drawn. */
   let hidden = false
+  /** Whether the first screen's pictures are drawn, or have been waited for long enough. */
+  let firstDone = false
+  const firstScreen = () => {
+    if (firstDone) return
+    const shown = [...cards.values()].filter((c) => c.inView)
+    if (!shown.length || !index) return
+    if (shown.every((c) => !index?.has(c.artifactId) || held.get(c.artifactId)?.file)) {
+      firstDone = true
+      told()
+    }
+  }
   const watchers = new Set<() => void>()
   const told = () => {
     for (const fn of watchers) fn()
@@ -208,6 +223,7 @@ function make(convex: ConvexReactClient): Studio {
         h.file = entry.file
         h.width = width
         h.canvas.dataset.shown = width > SMALL.width ? 'true' : 'small'
+        firstScreen()
       })
       .catch(() => {
         h.unreadable = entry.file
@@ -377,7 +393,12 @@ function make(convex: ConvexReactClient): Studio {
     return out
   }
   // The screen changed between light and dark: each card shows the picture of its own scheme where there is one, and the rest are drawn
-  dark?.addEventListener('change', () => {
+  const onSchemeChange = (fn: () => void) => {
+    // Older Safari has only `addListener`, and some browsers neither
+    if (typeof dark?.addEventListener === 'function') dark.addEventListener('change', fn)
+    else if (typeof dark?.addListener === 'function') dark.addListener(fn)
+  }
+  onSchemeChange(() => {
     if (!index || !complete) return
     const now = chosen(latest)
     for (const [id, e] of index) if (!now.has(id) && justMadeHere(id)) now.set(id, e)
@@ -498,6 +519,13 @@ function make(convex: ConvexReactClient): Studio {
       const card: Card = { artifactId, box, across: 0, inView: !watched, near: !watched }
       cards.set(artifactId, card)
       byBox.set(box, card)
+      // The rest of the grid waits for the first screen's pictures no longer than this
+      if (!firstDone && cards.size === 1)
+        setTimeout(() => {
+          if (firstDone) return
+          firstDone = true
+          told()
+        }, FIRST_SCREEN_MOST_MS)
       box.prepend(h.canvas)
       onScreen?.observe(box)
       nearby?.observe(box)
@@ -521,6 +549,7 @@ function make(convex: ConvexReactClient): Studio {
       schedule()
     },
     isHidden: () => hidden,
+    firstScreenDrawn: () => firstDone,
     wantsPicture,
     drawnOpen: keepShot,
     watch(fn) {

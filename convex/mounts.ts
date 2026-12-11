@@ -14,7 +14,7 @@ import { counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
-import { mint } from './lib/signing'
+import { mint, warmKey } from './lib/signing'
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 
@@ -94,9 +94,16 @@ export const show = action({
   args: making,
   handler: async (ctx, args): Promise<{ mountId: string; version: number; ticket: string }> => {
     const until = askingUntil()
-    const made = await overClashes(() => ctx.runMutation(internal.mounts._create, args), { until })
-    const claims = await overClashes(() => ctx.runMutation(internal.mounts._take, { mountId: made.mountId }), { until })
-    return { ...made, ticket: await mint(ctx, AUDIENCE.ticket, made.mountId, claims, 60, until) }
+    // The showing is made and its ticket taken in one transaction, while the key it is signed with is read
+    const [made] = await Promise.all([overClashes(() => ctx.runMutation(internal.mounts._createAndTake, args), { until }), warmKey(ctx, until)])
+    return { mountId: made.mountId, version: made.version, ticket: await mint(ctx, AUDIENCE.ticket, made.mountId, made.claims, 60, until) }
+  },
+})
+export const _createAndTake = internalMutation({
+  args: making,
+  handler: async (ctx, args) => {
+    const made = await makeMount(ctx, args)
+    return { ...made, claims: await takeMount(ctx, made.mountId) }
   },
 })
 
@@ -119,7 +126,12 @@ export const opened = mutation({
 
 export const _take = internalMutation({
   args: { mountId: v.string() },
-  handler: async (ctx, { mountId }) => {
+  handler: (ctx, { mountId }) => takeMount(ctx, mountId),
+})
+
+/** Gives the ticket of a showing, once, to the browser it was made for, under every rule a ticket is given under. */
+async function takeMount(ctx: MutationCtx, mountId: string) {
+  {
     const c = await requireBrowser(ctx)
     const { user } = c
     const m = await ctx.db
@@ -169,8 +181,8 @@ export const _take = internalMutation({
       e: display.epoch,
       p: prefixOf(user._id, m.artifactId, m.version),
     }
-  },
-})
+  }
+}
 
 /** Who published a version, as far as it matters to a document of the version before it: another's publish is never made to it. */
 const publisherOf = (by: Doc<'versions'>['by']): string => (by ? JSON.stringify([by.machineId, by.session ?? null, by.agent ?? null]) : '')

@@ -59,6 +59,7 @@ import { progressFor } from './progress'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
 import { useSession } from './session'
+import { studio } from './studio'
 import { Starters, useTour, Welcome } from './welcome'
 
 export interface Card {
@@ -140,7 +141,12 @@ export const Grid = memo(function Grid({
   // The first cards are drawn at once and the rest just after, in the background, so that the
   // screen has its cards as soon as can be and the pictures of those on it are drawn in between.
   // A grid that is to be put back where it was scrolled to is drawn whole
-  const whole = useDeferredValue(pages !== undefined, false) || (place?.top ?? 0) > 0
+  // and the rest only once the first screen's pictures are drawn, so that drawing three hundred
+  // cards does not come between the first ones and their pictures
+  const pictures = studio(useConvex())
+  const firstDrawn = useSyncExternalStore(pictures.watch, pictures.firstScreenDrawn)
+  const shotsNamed = useBackendTakes(TAKES.shots)
+  const whole = useDeferredValue(pages !== undefined && (firstDrawn || !shotsNamed), false) || (place?.top ?? 0) > 0
   const [sort, setSort] = useState<Sort>(place?.sort ?? 'newest')
   const [by, setBy] = useState<string | null>(place?.by ?? null)
   const restore = useCallback(
@@ -286,6 +292,13 @@ export const Grid = memo(function Grid({
                   showAhead(convex, p.id as Id<'artifacts'>)
                   if (e.button === 0 && p.version !== null) prepare(p.slug)
                 }}
+                // And as the keyboard comes to it, which Enter then opens
+                onFocus={(e) => {
+                  if (!e.currentTarget.matches(':focus-visible') || p.version === null) return
+                  showAhead(convex, p.id as Id<'artifacts'>)
+                  prepare(p.slug)
+                }}
+                onBlur={() => leave(p.slug)}
                 onClick={(e) => {
                   e.preventDefault()
                   navigate(`/p/${p.slug}`)

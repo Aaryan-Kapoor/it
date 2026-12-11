@@ -15,6 +15,15 @@ interface Key {
   publicJwk: JWK
 }
 
+/** The key an action is about to sign with, read once while it does other work. */
+const warm = new WeakMap<ActionCtx, Promise<Key>>()
+/** Reads the key ahead, for the `mint` that follows in the same action. */
+export function warmKey(ctx: ActionCtx, until?: number): Promise<void> {
+  const key = signingKey(ctx, until)
+  warm.set(ctx, key)
+  return key.then(() => {})
+}
+
 /** The key, made the first time it is needed, asked for until `until` where the one signing gives a time (see `askingUntil`). */
 async function signingKey(ctx: ActionCtx, until?: number): Promise<Key> {
   const kept = await ctx.runQuery(internal.keys.current, {})
@@ -33,7 +42,8 @@ export async function mint(
   seconds: number,
   until?: number,
 ): Promise<string> {
-  const key = await signingKey(ctx, until)
+  const key = await (warm.get(ctx) ?? signingKey(ctx, until))
+  warm.delete(ctx)
   return new SignJWT(claims)
     .setProtectedHeader({ alg: 'ES256', kid: key.kid, typ: 'JWT' })
     .setIssuer(issuer())
