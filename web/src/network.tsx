@@ -311,12 +311,12 @@ export function NoAddress({ where }: { where: Where }) {
   if (where.state === 'off')
     return net.offered ? (
       <>
-        <p className="modal-lede">It answers only its own machine for now. Choose who else can reach it:</p>
+        <p className="modal-lede">Only this computer can reach It. Choose who else can:</p>
         <NetworkSwitch />
       </>
     ) : (
       <>
-        <p className="modal-lede">It answers only its own machine for now. Turn the network on there:</p>
+        <p className="modal-lede">Only this computer can reach It. Turn the network on there:</p>
         <Copyable prompt text="it network on" />
       </>
     )
