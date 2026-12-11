@@ -35,17 +35,33 @@ export function Dialog({ title, onClose, children, className = '' }: { title: st
 }
 
 /**
- * A command's words with a place to break after each slash, so that a long address goes onto the
- * next line a part at a time rather than at any letter. The words themselves are unchanged, and
- * so is what is copied.
+ * A command's words, with a place to break after each slash, and after a dot or a mark of a query
+ * that comes before more of an address, so that a long address goes onto the next line a part at
+ * a time rather than at any letter. A part with a hyphen is kept whole: broken at its hyphen, it
+ * would read as two words, or as a hyphen at the end of the line that is not there. The words
+ * themselves are unchanged, and so is what is copied.
  */
-function breakable(text: string): ReactNode[] {
+export function breakable(text: string): ReactNode[] {
   const out: ReactNode[] = []
   let at = 0
-  for (const part of text.split(/(?<=\/)/)) {
-    // Each break is known by where it falls in the words, which no other break shares
-    if (at > 0) out.push(<wbr key={`at-${at}`} />)
-    out.push(part)
+  let spaced = true
+  for (const part of text.split(/(\s+)|(?<=[/?&=])|(?<=\.)(?=[A-Za-z])/)) {
+    if (!part) continue
+    // Each part is known by where it falls in the words, which no other part shares
+    if (/^\s/.test(part)) out.push(part)
+    else {
+      if (!spaced) out.push(<wbr key={`at-${at}`} />)
+      out.push(
+        part.includes('-') ? (
+          <span key={`part-${at}`} className="nobr">
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )
+    }
+    spaced = /^\s/.test(part)
     at += part.length
   }
   return out
@@ -57,7 +73,20 @@ function breakable(text: string): ReactNode[] {
  * have a line of their own over it, and the words the whole width under them, which is how a
  * long command is shown whole.
  */
-export function Copyable({ text, label = 'Copy', prompt = false, title }: { text: string; label?: string; prompt?: boolean | string; title?: string }) {
+export function Copyable({
+  text,
+  label = 'Copy',
+  prompt = false,
+  title,
+  about,
+}: {
+  text: string
+  label?: string
+  prompt?: boolean | string
+  title?: string
+  /** What is copied, where there are several to copy, so that each button is told from the others by whoever hears it */
+  about?: string
+}) {
   const [said, setSaid] = useState('')
   const button = (
     <button
@@ -70,6 +99,7 @@ export function Copyable({ text, label = 'Copy', prompt = false, title }: { text
     >
       <IconCopy />
       {said || label}
+      {about && !said && <span className="sr-only">{`: ${about}`}</span>}
     </button>
   )
   // What became of the copying is said aloud too, as the button's own words changing is not always
@@ -107,29 +137,39 @@ export function Copyable({ text, label = 'Copy', prompt = false, title }: { text
 /**
  * Why something stands as it does, a press away: a small i beside it, which shows the words
  * under it and hides them again. Hidden, they are out of the way of the eye and of a screen
- * reader alike, and the button says whether they are shown. `opened` shows them from the start,
- * where they are the one thing there is to read.
+ * reader alike, and the button says whether they are shown.
  */
-export function Why({ about, children, opened = false }: { about: string; children: ReactNode; opened?: boolean }) {
-  const [open, setOpen] = useState(opened)
+export function Why({ about, children, tail }: { about: string; children: ReactNode; tail?: ReactNode }) {
+  const [open, setOpen] = useState(false)
   const id = useId()
+  const button = (
+    <button
+      type="button"
+      className="why"
+      aria-expanded={open}
+      aria-controls={id}
+      aria-label={`Why: ${about}`}
+      title={open ? 'Hide why' : 'Why'}
+      onClick={() => setOpen(!open)}
+    >
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
+        <path d="M8 7.2v4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        <circle cx="8" cy="4.9" r="0.95" fill="currentColor" />
+      </svg>
+    </button>
+  )
   return (
     <>
-      <button
-        type="button"
-        className="why"
-        aria-expanded={open}
-        aria-controls={id}
-        aria-label={`Why: ${about}`}
-        title={open ? 'Hide why' : 'Why'}
-        onClick={() => setOpen(!open)}
-      >
-        <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
-          <circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" strokeWidth="1.3" />
-          <path d="M8 7.2v4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          <circle cx="8" cy="4.9" r="0.95" fill="currentColor" />
-        </svg>
-      </button>
+      {/* The last word before it, given as `tail`, keeps it company on its line, so that it is never left on one by itself */}
+      {tail === undefined ? (
+        button
+      ) : (
+        <span className="nobr">
+          {tail}
+          {button}
+        </span>
+      )}
       <span id={id} className="row-detail why-said" hidden={!open}>
         {children}
       </span>

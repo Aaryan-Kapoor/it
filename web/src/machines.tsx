@@ -151,7 +151,7 @@ type JoinWay = 'sh' | 'windows' | 'has'
 const JOIN_WAYS: { way: JoinWay; label: string }[] = [
   { way: 'sh', label: 'macOS or Linux' },
   { way: 'windows', label: 'Windows' },
-  { way: 'has', label: 'Has It already' },
+  { way: 'has', label: 'Already has It' },
 ]
 
 /**
@@ -666,8 +666,17 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
       )}
       {notYet.length > 0 && (
         <div className="row not-yet">
-          <span className="row-sub not-yet-names">Not available yet: {notYet.map((h) => LABEL[h.id] ?? h.id).join(', ')}</span>
-          <Why about={`${notYet.map((h) => LABEL[h.id] ?? h.id).join(', ')} not available yet`} opened={usable.length === 0}>
+          <span className="row-sub not-yet-names">
+            Not available yet:{' '}
+            {notYet
+              .slice(0, -1)
+              .map((h) => `${LABEL[h.id] ?? h.id}, `)
+              .join('')}
+          </span>
+          <Why
+            about={`${notYet.map((h) => LABEL[h.id] ?? h.id).join(', ')} not available yet`}
+            tail={<span className="row-sub">{LABEL[notYet.at(-1)!.id] ?? notYet.at(-1)!.id}</span>}
+          >
             {notYet.map((h) => (
               <span key={h.id} className="not-yet-why">
                 {h.detail ? withCode(h.detail) : `It cannot connect to ${LABEL[h.id] ?? h.id} here yet.`}
