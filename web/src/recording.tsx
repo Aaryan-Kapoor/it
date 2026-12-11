@@ -7,6 +7,7 @@
 import type { MediaKind } from '@it/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { IconStop } from './brand'
+import { Why } from './dialog'
 import { ago, useNow } from './lib'
 import {
   cameraFor,
@@ -374,9 +375,9 @@ export function MediaGrants({ user }: { user: string }) {
         ))}
         {grants.length === 0 && (
           <li className="row">
-            <span className="row-main">
+            <span className="row-main row-main--why">
               <span className="row-name">No page may use the microphone or the camera here</span>
-              <span className="row-sub">A page that calls for one asks you first in its bar, and has it only while It's bar says so.</span>
+              <Why about="The microphone and the camera">A page that calls for one asks you first in its bar, and has it only while It's bar says so.</Why>
             </span>
           </li>
         )}

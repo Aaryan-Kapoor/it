@@ -414,7 +414,8 @@ describe('what each kind of session is shown', () => {
     host.remove()
     await start('/settings')
     expect(host.textContent).toContain('Paired as a screen')
-    expect([...host.querySelectorAll('main button')].map((b) => b.textContent)).toEqual(['Rename', 'Sign out'])
+    // What can be pressed to do something; a why button only shows words that are there already
+    expect([...host.querySelectorAll('main button:not(.why)')].map((b) => b.textContent)).toEqual(['Rename', 'Sign out'])
   })
 
   test('being refused something a session may not do is said where it happened, and does not sign the browser out', async () => {
