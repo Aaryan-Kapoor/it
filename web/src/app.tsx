@@ -232,6 +232,9 @@ function NotPaired() {
   })
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
+  // Opened with a screen's code, it offers that alone, and the owner's way in only when asked for
+  const [asOwner, setAsOwner] = useState(false)
+  const screenOnly = code === 'screen' && !asOwner
   const erased = wasErasedHere()
   return (
     <main className="door">
@@ -251,46 +254,53 @@ function NotPaired() {
           </p>
         )}
         {code === 'screen' && <ScreenOffered />}
-        <ol className="door-steps">
-          <li>
-            <span className="door-n">1</span>
-            <div className="door-step">
-              <h2>Run this where It runs</h2>
-              <Copyable prompt text={erased ? 'it setup && it site' : 'it site'} />
-            </div>
-          </li>
-          <li>
-            <span className="door-n">2</span>
-            <div className="door-step">
-              <h2>Open the address it prints, or enter its code</h2>
-              <form
-                className="inline"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  setBusy(true)
-                  // The whole address may be pasted: the code is what follows the last #
-                  void pair(typed.slice(typed.lastIndexOf('#') + 1)).finally(() => setBusy(false))
-                }}
-              >
-                <input
-                  className="mono"
-                  aria-label="Pairing code"
-                  placeholder="abcd efgh ijkl mnop qrst"
-                  autoCapitalize="none"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  maxLength={300}
-                  value={typed}
-                  onChange={(e) => setTyped(e.target.value)}
-                />
-                <button type="submit" className="primary" disabled={busy || !typed.trim()}>
-                  {busy ? 'Pairing…' : 'Pair this browser'}
-                </button>
-              </form>
-            </div>
-          </li>
-        </ol>
+        {screenOnly && (
+          <button type="button" className="link door-instead" onClick={() => setAsOwner(true)}>
+            Pair this browser as yours instead
+          </button>
+        )}
+        {!screenOnly && (
+          <ol className="door-steps">
+            <li>
+              <span className="door-n">1</span>
+              <div className="door-step">
+                <h2>Run this where It runs</h2>
+                <Copyable prompt text={erased ? 'it setup && it site' : 'it site'} />
+              </div>
+            </li>
+            <li>
+              <span className="door-n">2</span>
+              <div className="door-step">
+                <h2>Open the address it prints, or enter its code</h2>
+                <form
+                  className="inline"
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    setBusy(true)
+                    // The whole address may be pasted: the code is what follows the last #
+                    void pair(typed.slice(typed.lastIndexOf('#') + 1)).finally(() => setBusy(false))
+                  }}
+                >
+                  <input
+                    className="mono"
+                    aria-label="Pairing code"
+                    placeholder="abcd efgh ijkl mnop qrst"
+                    autoCapitalize="none"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    maxLength={300}
+                    value={typed}
+                    onChange={(e) => setTyped(e.target.value)}
+                  />
+                  <button type="submit" className="primary" disabled={busy || !typed.trim()}>
+                    {busy ? 'Pairing…' : 'Pair this browser'}
+                  </button>
+                </form>
+              </div>
+            </li>
+          </ol>
+        )}
         {wait !== null && code !== 'screen' && !busy ? (
           <p className="error" role="alert">
             {waitFirst(wait)}
@@ -306,7 +316,9 @@ function NotPaired() {
             </p>
           )
         )}
-        <p className="door-foot">Pairing a phone or another screen? On a browser that is already paired, open Displays and choose Add a display.</p>
+        {!screenOnly && (
+          <p className="door-foot">Pairing a phone or another screen? On a browser that is already paired, open Displays and choose Add a display.</p>
+        )}
       </div>
     </main>
   )
@@ -453,7 +465,7 @@ function GivenUp({ user }: { user: string }) {
   const what = [given.clicks && counted(given.clicks, 'click'), given.messages && counted(given.messages, 'typed message')].filter(Boolean).join(' and ')
   const one = given.clicks + given.messages === 1
   return (
-    <p className="notice" role="status">
+    <p className="notice" data-tone="bad" role="status">
       <span>
         {what.charAt(0).toUpperCase() + what.slice(1)} from this browser could not be sent, and {one ? 'was' : 'were'} given up.{' '}
         {one ? 'Do it again if it is still wanted.' : 'Do them again if they are still wanted.'}
@@ -1050,9 +1062,13 @@ function TopBar({
       </div>
       <div className="grid-actions">
         <Bell />
+        {/* The tour, which is worth taking, by its name where the bar has room for it */}
         {!locked && (
-          <button type="button" className="grid-icon-btn" title="Take the tour" aria-label="Take the tour" onClick={onTour}>
+          <button type="button" className="grid-icon-btn grid-tour" title="Take the tour" aria-label="Take the tour" onClick={onTour}>
             <IconGuide />
+            <span className="grid-tour-word" aria-hidden="true">
+              Tour
+            </span>
           </button>
         )}
         <div className="menu" ref={box}>
