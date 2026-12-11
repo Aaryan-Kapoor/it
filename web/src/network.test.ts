@@ -113,7 +113,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(host.querySelector('.qr path')!.getAttribute('d')).toMatch(/^(M\d+ \d+h1v1h-1z)+$/)
     expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
     expect(host.textContent).toContain(`Or open ${LAN} and type`)
-    expect(host.textContent).toContain('One screen, once, for ten minutes.')
+    expect(host.textContent).toContain('This code pairs one screen, once, within ten minutes.')
     // Nothing of the name this browser reached the site by, which opens nothing on another screen
     expect(host.querySelector('.pairing')!.textContent).not.toContain('localhost')
     // With one address there is nothing to choose
@@ -569,7 +569,7 @@ describe('adding a machine', () => {
       `curl -fsSL https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.sh | sh -s -- login --url ${LAN} --code ${CODE}`,
     )
     expect([...host.querySelectorAll('.pair-command')]).toHaveLength(1)
-    expect(host.textContent).toContain('One machine, once, for ten minutes.')
+    expect(host.textContent).toContain('This code works once, on one machine, for ten minutes.')
     expect(host.querySelector('.pairing')!.textContent).not.toContain('localhost')
     // On Windows It is installed first, and the joining alone is what is pasted where the install asks
     await press('Windows')
