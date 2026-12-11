@@ -42,7 +42,7 @@ A page is shown in a sandbox with no cookies and no storage that lasts, cannot f
 
 ## Keep the page in its state
 
-Everything a page shows that can change, and every control on it, lives in its state. Then you change what it shows with `it set` or `it patch`, and `it state` tells you what the user sees and has chosen. Publish again only when the page's files change: a new version reloads it on every screen and loses what was typed and not yet saved. Each control keeps its value with `It.store`, where you can set it too. What the user decides still comes to you as an action. `it help page` has the pattern.
+Everything a page shows that can change, and every control on it, lives in its state. Then you change what it shows with `it set` or `it patch`, and `it state` tells you what the user sees and has chosen. Publish again only when the page's files change: a new version that changes more than styles replaces the page and starts its script over. Each control keeps its value with `It.store`, where you can set it too. What the user decides still comes to you as an action. `it help page` has the pattern.
 
 ## Whether what they do arrives by itself
 

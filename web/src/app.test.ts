@@ -528,6 +528,7 @@ describe('something that failed while the site was being shown', () => {
     const trouble = { over: false }
     watched['machines:list'] = () => {
       if (!trouble.over) throw new ConvexError({ code: 'limit', message: 'Too much is being asked at once. Try again in a moment.' })
+      // Once it answers, it has no machine with an agent app, and the first screen says how to connect one
       return []
     }
     return trouble
@@ -546,7 +547,7 @@ describe('something that failed while the site was being shown', () => {
     expect(button('Try again')).toBeDefined()
     await press('Try again')
     expect(host.textContent).not.toContain('That did not work')
-    expect(host.textContent).toContain('Say this to your agent')
+    expect(host.querySelector('.hello-eyebrow')?.textContent).toBe('No agent app is connected yet')
   })
 
   test('the way back to the pages shows them where it was the pages that could not be shown, and a page that is not there is offered nothing to try again', async () => {
@@ -558,7 +559,7 @@ describe('something that failed while the site was being shown', () => {
     await press('Back to your pages')
     expect(location.pathname).toBe('/')
     expect(host.textContent).not.toContain('That did not work')
-    expect(host.textContent).toContain('Say this to your agent')
+    expect(host.querySelector('.hello-eyebrow')?.textContent).toBe('No agent app is connected yet')
     // A page that was deleted is said to be that, and asking for it again would find it no more there
     await act(async () => root.unmount())
     host.remove()
@@ -572,7 +573,7 @@ describe('something that failed while the site was being shown', () => {
     expect(button('Try again')).toBeUndefined()
     await press('Back to your pages')
     expect(location.pathname).toBe('/')
-    expect(host.textContent).toContain('Say this to your agent')
+    expect(host.querySelector('.hello-eyebrow')?.textContent).toBe('No agent app is connected yet')
   })
 
   test('a page that is taken away while it is on the screen, as a tour’s pages are when the tour is over, sends the screen back to the person’s pages and not to "No such page"', async () => {

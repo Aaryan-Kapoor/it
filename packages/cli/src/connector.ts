@@ -121,6 +121,7 @@ import {
   t3Offers,
   t3Refusal,
   t3Running,
+  t3RunsIn,
   t3RunsNow,
   t3Search,
   t3Send,
@@ -691,12 +692,19 @@ const lockLost = () => new Problem('Another connector has taken this folder’s 
  * it so gives up and says that one is already running. And the lock is looked at again before
  * anything is done as the folder's connector that another could not undo: before it listens,
  * and before it writes down where it listens.
+ *
+ * It runs until it is asked to stop or stops by itself, and says whether it stopped because
+ * this machine is not one of It's machines any more: it was revoked on the site, or everything
+ * It held was erased. It says so only on It's own word for it, which `token` marks (`gone`),
+ * and never for a refusal that does not say that. A service that is the connector alone has
+ * nothing left to run then, and ends, so it is said only once every run this connector started
+ * has been ended and answered for: see where it stops.
  */
 export async function runConnector(
   say: (line: string) => void,
   /** How long after it begins to listen it reopens nothing: `ADDONS_HEARD_MS`, which only a test that is about something else shortens. */
   addonsHeardMs = ADDONS_HEARD_MS,
-): Promise<void> {
+): Promise<boolean> {
   const began = performance.now()
   // Where this program is held up, doing nothing else, for seconds at a time, that is written down
   const unstall = stallsSaid(say, 'connector')
@@ -713,7 +721,7 @@ export async function runConnector(
   let mine = false
   const discovery = new ClaudeDiscovery()
   try {
-    await alone(
+    return await alone(
       'connector',
       () => {
         mine = true
@@ -772,6 +780,12 @@ export interface Route {
   runtime: AddonRuntime['state']
   thread: 'held' | 'none' | 'unknown'
 }
+/**
+ * What can be the id of a thread of T3 Code, as a command passes on the one its environment names
+ * (`T3CODE_THREAD_ID`): a word of printable characters, and not too long. Anything else is taken
+ * for no claim at all.
+ */
+export const T3_THREAD_CLAIM = /^[^\s\p{C}]{1,1000}$/u
 /**
  * What the page says after why a Claude Code conversation could not be reopened, where that
  * conversation has not loaded It's add-on either: what lets it hear the page, where it is still
@@ -833,7 +847,7 @@ const FITS_EVERY_MS = 60_000
 const REFUSED_EVERY_MS = 5_000
 
 /** Everything the connector does once the folder's lock is its own. */
-async function connecting(say: (line: string) => void, discovery: ClaudeDiscovery, addonsHeardMs: number): Promise<void> {
+async function connecting(say: (line: string) => void, discovery: ClaudeDiscovery, addonsHeardMs: number): Promise<boolean> {
   /** When this connector began, by the clock that only goes forward: how long each step of its start took is written down where it is long (`tookSaid`). */
   const connectingSince = performance.now()
   // Something that goes wrong again and again (the backend cannot be reached, say) is said once
@@ -1822,8 +1836,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * read (`t3RunsNow`), never every thread of a large workspace. A thread found to run it is
    * noted as a click's look notes it. Found in none, that is said for now and noted nowhere: a
    * click for the conversation once it has been closed asks T3 Code afresh, of every thread.
+   *
+   * `claimed` is the thread the command's environment names (`T3CODE_THREAD_ID`, which T3 Code
+   * sets for the commands of the Claude Code and Codex it runs). It is the command's word, so it
+   * only says which thread to read as well: that thread is noted only where T3 Code's own snapshot
+   * of it says it runs this very conversation now (`t3RunsIn`), as a thread the running threads
+   * are read for would be. Where it does not, or cannot be read, the claim counts for nothing and
+   * the running threads are read as they are without one. It notes nothing else, takes no note
+   * away, and holds nothing back.
    */
-  const wayFor = async (harness: string, id: string): Promise<Route> => {
+  const wayFor = async (harness: string, id: string, claimed?: string): Promise<Route> => {
     const key = follow(keyOf(harness, id))
     const now = Date.now()
     const listening = [keyOf(harness, id), key].some((k) => {
@@ -1842,9 +1864,45 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     const known = t3Known.get(key)
     if (known !== undefined && known !== 'asking' && known.thread) return { ...answer, thread: 'held' }
     const ids = [...new Set([id, threadOf(key)])]
-    const runs = await t3RunsNow(server, { harness, ids, cwd: conversationFolder({ harness, id }) }, AbortSignal.timeout(ROUTE_T3_MS)).catch(
-      (): T3Now => ({ status: 'unknown' }),
-    )
+    const of = { harness, ids, cwd: conversationFolder({ harness, id }) }
+    // The thread the command says it runs in is read beside the running threads, each in eight seconds of its own, so that a
+    // claim that is slow to be answered, or is not borne out, leaves the running threads all the time they have without one.
+    // Whichever finds the thread first is the answer: a claim borne out lets go of the reading of the running threads, and
+    // running threads that find it do not wait for the claim. Only where they find none is the claim waited for
+    const enough = new AbortController()
+    const running = t3RunsNow(server, of, AbortSignal.any([AbortSignal.timeout(ROUTE_T3_MS), enough.signal])).catch((): T3Now => ({ status: 'unknown' }))
+    const borne =
+      claimed === undefined
+        ? Promise.resolve(false)
+        : t3RunsIn(server, claimed, of, AbortSignal.timeout(ROUTE_T3_MS))
+            .catch(() => false)
+            .then((yes) => {
+              if (yes) say(`a command named the thread of T3 Code that runs its conversation, and T3 Code bore that out (t3_claim_borne)`)
+              else
+                seldom(
+                  't3-claim',
+                  'a command named a thread of T3 Code that T3 Code does not show running its conversation, or could not be asked about, so the thread it named counts for nothing (t3_claim_unborne)',
+                )
+              return yes
+            })
+    const runs = await new Promise<T3Now>((resolve) => {
+      let claim: boolean | undefined
+      let read: T3Now | undefined
+      const settle = () => {
+        if (claim === true && claimed !== undefined) {
+          enough.abort()
+          resolve({ status: 'found', thread: claimed })
+        } else if (read?.status === 'found' || (read !== undefined && claim !== undefined)) resolve(read)
+      }
+      void borne.then((yes) => {
+        claim = yes
+        settle()
+      })
+      void running.then((answer) => {
+        read = answer
+        settle()
+      })
+    })
     if (runs.status !== 'found') return { ...answer, thread: runs.status === 'none' ? 'none' : 'unknown' }
     if (notedThread(key) === undefined) say(`${a(harness)} conversation (${short(id)}) is held in a thread of T3 Code`)
     // A search for its thread that a click began is over, whether one is under way or only what
@@ -2537,6 +2595,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    */
   const hookSeen = new Map<string, { tag: string; at: number }>()
   const reopenedNow = new Map<string, AbortController>()
+  /**
+   * Every run this connector has started that has not been answered for yet. A run is answered
+   * for once it has ended by itself, or once it was ended and nothing of it is left, or once
+   * the ending of it has said that it cannot tell what is left (`carryOn`, `endTree`).
+   */
+  const runsGoing = new Set<Promise<void>>()
   /** The name each of them has with It, by which It says which run a person stopped. */
   const runNames = new Map<string, string>()
   /** Whether this connector is stopping: what it reopened is then ended with it, and is not taken for something a person stopped. */
@@ -3219,8 +3283,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       saidLast.delete(key)
       // Whether an attempt ended without the system saying that all of it was gone: nothing more is started beside it
       let uncertain = false
-      const reopen = (how: Carrying) =>
-        carryOn(
+      const reopen = (how: Carrying) => {
+        const run = carryOn(
           how,
           cwd,
           { harness: now.harness, session: now.id, run: runId },
@@ -3267,6 +3331,15 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             },
           },
         )
+        // Kept until it is answered for, for a connector that must not say it has stopped before then
+        const answered = run.then(
+          () => {},
+          () => {},
+        )
+        runsGoing.add(answered)
+        void answered.then(() => runsGoing.delete(answered))
+        return run
+      }
       // A Claude Code run is noted as It's from now, before it starts, so that a turn begun in it
       // by anything it starts is not taken for anyone's choice of mode
       const runFrom = Date.now()
@@ -5618,7 +5691,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     // command that publishes a page or says how It stands, run in that conversation
     if (req.method === 'GET' && url.pathname === '/route') {
       if (!harness || !id) return [400, { error: 'say which harness and session' }]
-      return [200, await wayFor(harness, id)]
+      // The thread of T3 Code the command says it runs in, where it says one: one that is no thread's id is no claim
+      const claimed = url.searchParams.get('thread') ?? ''
+      return [200, await wayFor(harness, id, T3_THREAD_CLAIM.test(claimed) ? claimed : undefined)]
     }
     // What the marks put into a conversation stand for: asked by the conversation's own hook
     // as the turn begins that a mark started, or at the next moment one of its hooks runs.
@@ -6108,10 +6183,28 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
 
   // ---- what It says ----
   let notOurs = false
-  /** It does not take this machine for one of the person's machines any more: it was revoked on the site, or everything It held was erased. Nothing more can be done from here, so the connector stops. */
-  const notOursNow = () => {
+  /**
+   * Whether It itself said that this machine is not one of its machines any more: that it was
+   * revoked on the site, or that It holds no record of it, as after everything was erased. A
+   * refusal as nobody that does not say so (a key that is not the one It has for this machine,
+   * a call refused though a fresh token was given) stops this connector all the same, and is
+   * not this.
+   */
+  let gone = false
+  /**
+   * It refused this machine as nobody, with `why`. Nothing more can be done from here as this
+   * machine, so the connector stops. Where the refusal is It's own word that the machine is not
+   * one of its machines any more, that is said, and is what `runConnector` answers.
+   */
+  const notOursNow = (why: unknown) => {
+    const saidSo = why instanceof Problem && why.gone === true
+    if (saidSo) gone = true
     if (notOurs) return
-    say("this machine is not one of It's machines any more; stopping")
+    say(
+      saidSo
+        ? "this machine is not one of It's machines any more; stopping"
+        : 'It would not take this machine for one of its machines, and did not say that it was revoked; stopping',
+    )
     notOurs = true
     eraseDeliveryRecovery()
     stopping?.(0)
@@ -6568,10 +6661,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           } else plainUntil = Date.now() + 10 * 60_000
         }
     })().catch((err) => {
-      // The bridge would give this machine no token, even a fresh one: it has been revoked.
-      // Found out here within half a minute, where the live connection would take until its own
+      // It refused this machine as nobody, even with a fresh token asked for: where the bridge
+      // would give it none and said that it was revoked, the refusal carries that word. Found
+      // out here within half a minute, where the live connection would take until its own
       // token ran out.
-      if ((err as { code?: string }).code === 'unauthenticated') notOursNow()
+      if ((err as { code?: string }).code === 'unauthenticated') notOursNow(err)
       else say(`report: ${why(err)}`)
     })
     // And what its starts offer to choose, where that has changed
@@ -6854,6 +6948,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   for (const run of reopenedNow.values()) run.abort()
   // What it started for a workspace ends with it too, and It is told so before this connector goes
   for (const started of startsNow.values()) started.stop.abort()
+  // Every run that is being ended now, the ones from before this connector started that it was
+  // looking at again and the ones it started for a workspace among them: each answers once
+  // nothing of it is left, or once the ending of it has said that it cannot tell, which is as
+  // long as that ending takes and no longer (`endTree`: some seven seconds on Linux and macOS,
+  // where what does not stop when asked is ended for it after five; on Windows as long as the
+  // run's keeper and its job take to end). A start also tells It how its run ended, and each
+  // call it makes for that has a limit of its own (`call`)
+  const runsEnded = Promise.allSettled([...runsGoing, ...[...settling.values()].map((s) => s.task), ...startsGoing])
   // Held no more from this moment, before It is told so: an add-on that asks while the telling
   // is on its way is given nothing that is about to be somebody else's
   const givenBack = [...held].filter(([, h]) => !h.served).map(([id]) => id)
@@ -6881,10 +6983,23 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     rmSync(infoFile(), { force: true })
     if (info.socket) rmSync(info.socket, { force: true })
   }
+  // A connector that says its machine is gone ends a service that is the connector alone, and
+  // the program with it. The few seconds above are what the handing back was given, and are
+  // not what the runs are given: a run that does not stop when it is asked to is ended for it
+  // some seconds later, by this program, and would run on with nothing looking after it if the
+  // program had ended by then. So that is waited for here, for as long as the ending of a run
+  // takes. A connector that stops for anything else does not wait: asked to stop, it stops in
+  // the time whoever asked gives it, and its runs are noted for the connector that starts next;
+  // stopped by itself for another reason, its service runs on, and the endings with it.
+  // (Decided once, here: It's word arriving later than this is not answered with, and the
+  // service then waits as it does for any other connector that stopped by itself)
+  const saysGone = gone
+  if (saysGone) await runsEnded
   over = true
   await recovery.close()
   say('stopped')
   process.exitCode = code
+  return saysGone
 }
 
 /** The code that proves a message came from someone who knows the token, without the token being sent. */

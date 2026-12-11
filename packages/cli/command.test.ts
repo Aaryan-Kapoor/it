@@ -47,6 +47,7 @@ import { VERSION } from './src/lib'
 import { aloneAt } from './src/serve/backend'
 import { instanceName } from './src/serve/config'
 import { afterHermes } from './src/setup'
+import { GUIDE } from './src/tour'
 import { bases, holdBase } from './test-ports'
 import { standInZsh, zsh } from './test-zsh'
 
@@ -385,10 +386,27 @@ sys.stdout.buffer.write(shown)
 sys.exit(os.waitstatus_to_exitcode(status))
 `
 /**
+ * Says how a text that was shown differs from the one that was expected: the length of each,
+ * where they first differ, and a little of each from there, so that a failure says whether the
+ * text was cut short or changed.
+ */
+function howTheyDiffer(shown: string, expected: string): string {
+  let at = 0
+  while (at < shown.length && at < expected.length && shown[at] === expected[at]) at++
+  const from = Math.max(0, at - 40)
+  return [
+    `${shown.length} characters were shown and ${expected.length} were expected, and they first differ at ${at}`,
+    `shown from ${from}: ${JSON.stringify(shown.slice(from, at + 80))}`,
+    `expected from ${from}: ${JSON.stringify(expected.slice(from, at + 80))}`,
+  ].join('; ')
+}
+/**
  * Runs the program at a terminal of its own, with nobody typing, and gives everything it showed
  * there, as a person would read it: what it printed and what it said along the way, in the
  * order they came. Usage reporting is off, so that the line a first command at a terminal says
- * of it is not among them.
+ * of it is not among them. A terminal ends each line it shows with a carriage return before the
+ * new line, and on macOS it puts a second one there now and then, where its queue filled as it
+ * wrote the first: a person sees one line end however many there are, and so does this.
  */
 function atTerminal(m: { home: string; it: string; bin: string }, args: string[], env: Record<string, string> = {}, runtime = process.execPath) {
   return new Promise<{ code: number | null; shown: string }>((resolve) => {
@@ -396,7 +414,7 @@ function atTerminal(m: { home: string; it: string; bin: string }, args: string[]
       python!,
       ['-c', AT_A_TERMINAL, runtime, program, ...args],
       { cwd: m.home, env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_ENABLED: 'false', ...env }, timeout: 60_000 },
-      (err, out) => resolve({ code: err ? ((err as { code?: number }).code ?? null) : 0, shown: String(out).replace(/\r\n/g, '\n') }),
+      (err, out) => resolve({ code: err ? ((err as { code?: number }).code ?? null) : 0, shown: String(out).replace(/\r+\n/g, '\n') }),
     )
     child.stdin?.end()
   })
@@ -2976,6 +2994,115 @@ describe.skipIf(process.platform === 'win32' || !python)('the lists a person ask
       await b.close()
     }
   })
+})
+
+describe.skipIf(process.platform === 'win32')('words a person types that It knows by other names', () => {
+  test('a word for something It does under another name is answered with the command that does it, and the refusal is otherwise as it was', async () => {
+    const m = machine(false)
+    const running =
+      '`it serve` runs It in this terminal, and `it service install | uninstall | status | logs` registers it to run in the background, takes it away, says how it is, or prints what it wrote down. Run `it help` for every command.'
+    const status = '`it status` says whether It is running, where its site is, and what is connected. Run `it help` for every command.'
+    const setup = '`it setup` sets It up on this machine and connects your agent apps. Run `it help` for every command.'
+    const logs = '`it service logs` prints what the background service last wrote down. Run `it help` for every command.'
+    for (const [word, hint] of [
+      ['start', running],
+      ['stop', running],
+      ['restart', running],
+      ['run', running],
+      [
+        'pair',
+        '`it site` opens the site in a browser on this machine and pairs that browser. Other screens are paired from there. Run `it help` for every command.',
+      ],
+      ['logs', logs],
+      ['log', logs],
+      ['install', setup],
+      ['connect', setup],
+      ['doctor', status],
+      ['check', status],
+      ['show', '`it open <id>` brings a page up on a display, and `it create` publishes one. Run `it help` for every command.'],
+      ['publish', '`it create` publishes a page, and `it open <id>` brings it up on a display. Run `it help` for every command.'],
+      ['-V', '`it version` says which version of It this is. Run `it help` for every command.'],
+      ['nonsense', 'Run `it help`.'],
+      ['Start', 'Run `it help`.'],
+    ] as const) {
+      const ran = await run(m, [word])
+      expect(ran.code, word).toBe(2)
+      expect(ran.out, word).toBe('')
+      // The JSON an agent reads keeps its shape: only the hint's words are new
+      expect(JSON.parse(ran.err.trim()), word).toEqual({ error: { code: 'invalid', message: `No such command: ${word}`, hint } })
+    }
+    // A near word runs nothing and writes nothing
+    expect(existsSync(path.join(m.it, 'usage.jsonl'))).toBe(false)
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('-h after a command', () => {
+  test('does what --help after it does', async () => {
+    const m = machine(false)
+    const help = await run(m, ['--help'])
+    expect(help.out).toContain('it tour --guide')
+    for (const words of [['setup'], ['tour'], ['status'], ['tour', 'show'], ['create', 'A title']]) {
+      const long = await run(m, [...words, '--help'])
+      const short = await run(m, [...words, '-h'])
+      expect([short.code, short.out, short.err], words.join(' ')).toEqual([0, long.out, ''])
+      expect(short.out).toBe(help.out)
+    }
+    // After --, -h is a word like any other
+    expect(error(await run(m, ['status', '--', '-h'])).message).toBe('It does not know what to do with "-h".')
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('`it tour` for an agent and for a person', () => {
+  test('read by anything that is not a terminal, it prints the guide byte for byte, and so it does with --guide', async () => {
+    const m = machine(false)
+    for (const words of [['tour'], ['tour', '--guide']]) {
+      const ran = await run(m, words)
+      expect([ran.code, ran.err], words.join(' ')).toEqual([0, ''])
+      expect(ran.out === GUIDE, words.join(' ')).toBe(true)
+    }
+    // An agent's conversation without a terminal is given it the same
+    const agent = await run(m, ['tour'], { IT_HARNESS: 'pi', IT_SESSION: 'conversation-1' })
+    expect(agent.out === GUIDE).toBe(true)
+    // --guide is for the guide alone, and the tour's other commands refuse it
+    for (const words of [
+      ['tour', 'show', 'menu', '--guide'],
+      ['tour', 'clear', '--guide'],
+      ['tour', 'next', '--guide'],
+    ]) {
+      const ran = await run(m, words)
+      expect([ran.code, error(ran).code, error(ran).message]).toEqual([2, 'invalid', `\`it ${words[0]} ${words[1]}\` does not take --guide.`])
+    }
+  })
+
+  test.skipIf(!python)(
+    'a person at a terminal is told that their agent gives the tour, and the guide is printed for an agent there and with --guide',
+    async () => {
+      const m = machine(false)
+      const person = await atTerminal(m, ['tour'])
+      expect([person.code, person.shown]).toEqual([
+        0,
+        [
+          'The tour is given by your agent, on your screen, and takes a couple of minutes. To start it, say this to your agent:',
+          '',
+          '  Give me the It tour.',
+          '',
+          'An agent that wants the guide it follows prints it with `it tour --guide`.',
+          '',
+        ].join('\n'),
+      ])
+      for (const [words, env] of [
+        [['tour', '--guide'], {}],
+        [['tour', '--json'], {}],
+        [['tour'], { IT_HARNESS: 'pi', IT_SESSION: 'conversation-1' }],
+        [['tour'], { PI_SESSION_ID: 'a-conversation' }],
+        [['tour'], { CODEX_THREAD_ID: 'a-thread' }],
+      ] as const) {
+        const shown = await atTerminal(m, [...words], env)
+        expect(shown.code, `${words.join(' ')} ${JSON.stringify(env)}`).toBe(0)
+        expect(shown.shown === GUIDE, `${words.join(' ')} ${JSON.stringify(env)}: ${howTheyDiffer(shown.shown, GUIDE)}`).toBe(true)
+      }
+    },
+  )
 })
 
 describe.skipIf(process.platform === 'win32' || process.platform !== 'linux')('an account that stays after logout because It asked', () => {
@@ -5917,6 +6044,12 @@ describe.skipIf(process.platform === 'win32')('a machine that It gives no token,
             [[503, {}], 'unavailable', 'It could not check this machine’s proof of who it is just now. Try again in a moment.'],
             // A refusal that is none of the ones It is known to make
             [[400, {}], 'error', 'It would not check this machine’s proof of who it is (400).'],
+            // The proof refused with nothing that can be read, with no reason, or with one this program does not know: nothing of having been revoked is said, which It did not say
+            ...[{}, 'not JSON at all', { reason: 'a-reason-of-a-later-it' }].map((said): [[number, unknown], string, string] => [
+              [401, said],
+              'refused',
+              'It refused this machine’s proof of who it is, and did not say why in words this program knows. Try again in a moment.',
+            ]),
             // And what is no token, though it was answered as one
             [[200, {}], 'error', 'It answered this machine’s proof with something that is no token.'],
             [[200, { token: 7, expires_in: 300 }], 'error', 'It answered this machine’s proof with something that is no token.'],
@@ -6567,6 +6700,77 @@ describe.skipIf(process.platform !== 'linux' || !python)('a setup that leads a p
       expect(shown.filter((line) => line.includes('Agent apps'))).toEqual([expect.stringContaining('none found that It can connect yet')])
       expect(shown).toContain('Left for you')
       expect(shown).toContain('! Pi: It needs Pi 0.82.0 or newer, and this one is 0.81.0. Update Pi, then run `it setup` again.')
+    } finally {
+      await here.close()
+    }
+  }, 60_000)
+
+  test('started by the install script in a terminal that did not have It’s folder, leaves the folder for someone whose shell It does not know to add, and nothing for a shell whose file holds the line', async () => {
+    const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
+    try {
+      const bin = path.join(here.m.it, 'bin')
+      // As the script starts setup: with the folder on the PATH of this one run, and the word that the terminal did not have it
+      const lent = { ...here.env, PATH: `${here.m.bin}${path.delimiter}${bin}`, IT_INSTALL_FLOW: '1', IT_INSTALL_ON_PATH: '0' }
+      const shown = async (shell: string) =>
+        (await atTerminal(here.m, ['setup'], { ...lent, SHELL: shell })).shown.split('\n').map((line) => line.slice(line.lastIndexOf('\x1b[2K') + 1).trim())
+      // The script wrote its line into .profile, which nushell never reads
+      writeFileSync(path.join(here.m.home, '.profile'), `\n# It\nexport PATH='${bin}':"$PATH"\n`)
+      const unknown = await shown('/usr/bin/nu')
+      expect(unknown).toContain('Left for you')
+      expect(unknown).toContain(
+        '! `it` is not on your PATH yet, so an agent that runs it by name will not find it. Add this folder to the PATH in the file your shell, nu, reads when it starts, then open a new terminal:',
+      )
+      expect(unknown).toContain(bin)
+      expect(unknown.join('\n')).not.toContain('export PATH')
+      // And which dash reads, so a new terminal has the folder
+      expect((await shown('/usr/bin/dash')).join('\n')).not.toContain('PATH')
+    } finally {
+      await here.close()
+    }
+  })
+
+  /** Each line a setup at a terminal left standing, as a person reads it once everything drawn in its place has been. */
+  const standing = (shown: string) => shown.split('\n').map((line) => line.slice(line.lastIndexOf('\x1b[2K') + 1).trim())
+  // Said last whether It goes on running once setup ends or not: here there is no service manager, and the person is told to start it
+  const LOOKED_FOR =
+    'No agent app is connected, because none that It connects to was found on this machine. It looks for Claude Code, Codex, Hermes Agent, OpenCode and Pi: install one, then run `it setup` again to connect it. Any other agent can use It with what `it skill` prints.'
+
+  test('ends, where no agent app was found, by naming the apps It looks for and saying what to do', async () => {
+    const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
+    try {
+      const ran = await atTerminal(here.m, ['setup'], here.env)
+      const shown = standing(ran.shown)
+      expect(shown.filter((line) => line.includes('Agent apps'))).toEqual([expect.stringContaining('none found on this machine')])
+      expect(shown).toContain(LOOKED_FOR)
+      expect(ran.shown).not.toContain('Give me the It tour.')
+    } finally {
+      await here.close()
+    }
+  }, 60_000)
+
+  test('ends, where the only agent app is too old to connect, as it does where none was found', async () => {
+    const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
+    try {
+      writeFileSync(path.join(here.m.bin, 'pi'), '#!/bin/sh\necho 0.81.0\n')
+      chmodSync(path.join(here.m.bin, 'pi'), 0o755)
+      expect(standing((await atTerminal(here.m, ['setup'], here.env)).shown)).toContain(LOOKED_FOR)
+    } finally {
+      await here.close()
+    }
+  }, 60_000)
+
+  test('ends, where an agent app was found and left unconnected, by naming it and saying that `it setup` connects it', async () => {
+    const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
+    try {
+      writeFileSync(path.join(here.m.bin, 'pi'), '#!/bin/sh\necho 0.82.0\n')
+      chmodSync(path.join(here.m.bin, 'pi'), 0o755)
+      const ran = await atTerminal(here.m, ['setup', '--without', 'pi'], here.env)
+      const shown = standing(ran.shown)
+      expect(shown).toContain(
+        'No agent app is connected. Pi is on this machine: `it setup` connects it. Any other agent can use It with what `it skill` prints.',
+      )
+      expect(shown.join('\n')).not.toContain('It looks for')
+      expect(ran.shown).not.toContain('Give me the It tour.')
     } finally {
       await here.close()
     }
@@ -8367,6 +8571,86 @@ describe.skipIf(process.platform === 'win32')('`it setup`, and whether an agent 
       await b.close()
     }
   })
+
+  /** What setup says of the PATH where SHELL names `shell`, given whatever else `env` sets. */
+  async function saidOfPath(m: ReturnType<typeof machine>, b: Awaited<ReturnType<typeof backend>>, shell: string, env: Record<string, string> = {}) {
+    const ran = await run(m, ['setup', '--yes', '--no-service'], { ...b.env, SHELL: shell, ...env })
+    expect(ran.code).toBe(0)
+    return ran.err
+  }
+  /** The install script's line for the machine's folder, written into its `.profile` as the script writes it. */
+  function lineInProfile(m: ReturnType<typeof machine>) {
+    const line = `export PATH='${path.join(m.it, 'bin')}':"$PATH"`
+    writeFileSync(path.join(m.home, '.profile'), `\n# It\n${line}\n`)
+    return line
+  }
+  /** What setup says to someone whose shell It does not know: the folder, and no line. */
+  const FOLDER_TO_ADD = (m: ReturnType<typeof machine>, shell: string) =>
+    `\`it\` is not on your PATH yet, so an agent that runs it by name will not find it. Add this folder to the PATH in the file ${shell} reads when it starts, then open a new terminal:\n\n  ${path.join(m.it, 'bin')}\n`
+
+  test('does not accept the line in .profile as proof where the shell is nushell, elvish, xonsh, csh or tcsh, which never read .profile, and names the folder with no line in another shell’s words', async () => {
+    const m = machine()
+    lineInProfile(m)
+    const b = await backend({ it: m.it })
+    try {
+      for (const shell of ['/usr/bin/nu', '/usr/bin/elvish', '/usr/bin/xonsh', '/bin/csh', '/bin/tcsh']) {
+        const said = await saidOfPath(m, b, shell)
+        expect(said, shell).toContain(FOLDER_TO_ADD(m, `your shell, ${path.basename(shell)},`))
+        expect(said, shell).not.toContain('export PATH')
+      }
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('accepts the line in .profile as proof where the shell is sh, dash, ash or a Korn shell, which read .profile as a login shell, and offers the line where it is not there', async () => {
+    const m = machine()
+    const line = lineInProfile(m)
+    const b = await backend({ it: m.it })
+    try {
+      for (const shell of ['/bin/sh', '/usr/bin/dash', '/bin/ash', '/bin/ksh', '/usr/bin/ksh93', '/bin/mksh', '/usr/local/bin/oksh', '/bin/posh'])
+        expect(await saidOfPath(m, b, shell), shell).not.toContain('PATH')
+      rmSync(path.join(m.home, '.profile'))
+      expect(await saidOfPath(m, b, '/bin/ksh')).toContain(
+        `Add this line to the file your shell reads when it starts, then open a new terminal:\n\n  ${line}\n`,
+      )
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('says to a shell It does not know that `it` is not on the PATH yet and names the folder to add, with no `export` line, and does not repeat a name it cannot print', async () => {
+    const m = machine()
+    lineInProfile(m)
+    const b = await backend({ it: m.it })
+    try {
+      const said = await saidOfPath(m, b, '/opt/shells/some-shell')
+      expect(said).toContain(FOLDER_TO_ADD(m, 'your shell, some-shell,'))
+      expect(said).not.toContain('export')
+      // A name with more in it than a name has is not written out to the terminal
+      const odd = await saidOfPath(m, b, '/opt/shells/odd \u001b[31mshell')
+      expect(odd).toContain(FOLDER_TO_ADD(m, 'your shell'))
+      expect(odd).not.toContain('export')
+      expect(odd).not.toContain('\u001b')
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('where the install script lent its folder to the PATH of the setup it started, in a terminal that did not have it, still says so to a shell It does not know', async () => {
+    const m = machine()
+    lineInProfile(m)
+    const b = await backend({ it: m.it })
+    try {
+      const lent = { PATH: `${m.bin}${path.delimiter}${path.join(m.it, 'bin')}`, IT_INSTALL_ON_PATH: '0' }
+      expect(await saidOfPath(m, b, '/usr/bin/nu', lent)).toContain(FOLDER_TO_ADD(m, 'your shell, nu,'))
+      // A shell whose file holds the line has the folder in every new terminal, and one whose terminal had the folder already has it
+      expect(await saidOfPath(m, b, '/usr/bin/dash', lent)).not.toContain('PATH')
+      expect(await saidOfPath(m, b, '/usr/bin/nu', { ...lent, IT_INSTALL_ON_PATH: '1' })).not.toContain('PATH')
+    } finally {
+      await b.close()
+    }
+  })
 })
 
 describe('whether what the person does arrives by itself, as a page’s command tells its agent', () => {
@@ -8440,6 +8724,41 @@ describe('whether what the person does arrives by itself, as a page’s command 
       expect(notes(m)['pi:pi-open']).not.toHaveProperty('addon')
       await run(m, ['create', 'Other', '--id', 'other', '--html', '<p>hi</p>'], { ...b.env, PI_SESSION_ID: 'pi-loaded', IT_PI_SESSION: 'pi-loaded' })
       expect(notes(m)['pi:pi-loaded']).not.toHaveProperty('addon')
+    } finally {
+      await c.close()
+      await b.close()
+    }
+  })
+
+  test('a page made or updated in a thread of T3 Code passes on to the connector the thread its environment names, for Claude Code and Codex alone, and only what can be a thread’s id', async () => {
+    const m = machine()
+    b = await publishing(m)
+    const c = await connectorSaying(m, { connected: true, listening: false, runtime: 'inactive', thread: 'held' })
+    try {
+      const thread = 'mcp:dacf5dbc-8f4f-45ce-a3f7-ce0a5ec5538f'
+      await run(m, ['create', 'Plan', '--id', 'plan', '--html', '<p>hi</p>'], { ...b.env, CLAUDE_CODE_SESSION_ID: claude, T3CODE_THREAD_ID: thread })
+      await run(m, ['update', 'plan', '--html', '<p>again</p>'], { ...b.env, CODEX_THREAD_ID: 'codex-1', T3CODE_THREAD_ID: thread })
+      // T3 Code names a delegated thread with a longer id, which is passed on whole
+      const delegated = 'thread:delegated-task:command%3Amcp%3Aafd77451%3Adelegate-task%3Ae82ef3c6'
+      await run(m, ['update', 'plan', '--html', '<p>again</p>'], { ...b.env, CLAUDE_CODE_SESSION_ID: claude, T3CODE_THREAD_ID: delegated })
+      expect(c.asked).toEqual([
+        `/route?harness=claude-code&session=${claude}&thread=${encodeURIComponent(thread)}`,
+        `/route?harness=codex&session=codex-1&thread=${encodeURIComponent(thread)}`,
+        `/route?harness=claude-code&session=${claude}&thread=${encodeURIComponent(delegated)}`,
+      ])
+      c.asked.length = 0
+      // A value that cannot be a thread's id is no claim, nor is one in an app that T3 Code does not run through It, nor one where no conversation is named
+      await run(m, ['update', 'plan', '--html', '<p>again</p>'], { ...b.env, CLAUDE_CODE_SESSION_ID: claude, T3CODE_THREAD_ID: 'two words' })
+      await run(m, ['update', 'plan', '--html', '<p>again</p>'], { ...b.env, CLAUDE_CODE_SESSION_ID: claude, T3CODE_THREAD_ID: 'x'.repeat(1001) })
+      await run(m, ['update', 'plan', '--html', '<p>again</p>'], { ...b.env, CLAUDE_CODE_SESSION_ID: claude, T3CODE_THREAD_ID: '' })
+      await run(m, ['update', 'plan', '--html', '<p>again</p>'], { ...b.env, PI_SESSION_ID: 'pi-1', IT_PI_SESSION: 'pi-1', T3CODE_THREAD_ID: thread })
+      await run(m, ['update', 'plan', '--html', '<p>again</p>'], { ...b.env, T3CODE_THREAD_ID: thread })
+      expect(c.asked).toEqual([
+        `/route?harness=claude-code&session=${claude}`,
+        `/route?harness=claude-code&session=${claude}`,
+        `/route?harness=claude-code&session=${claude}`,
+        '/route?harness=pi&session=pi-1',
+      ])
     } finally {
       await c.close()
       await b.close()
@@ -8771,26 +9090,27 @@ else if (said === 'plugin install it-bridge@it --scope user') {
     chmodSync(path.join(m.bin, 'claude'), 0o755)
   }
 
-  test('it ends with words for the person, which the agent is told to say word for word in the message with the pairing link', async () => {
-    // A machine joining an It on another computer, which is set up as a first setup is and needs no backend program of its own
-    const joining = async (env: Record<string, string>, answer = (_url: string) => '{"ok":true}') => {
-      const m = machine(false)
-      claudeStandIn(m)
-      const answers = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(answer(req.url ?? '')))
-      const socket = path.join(m.it, 'connector.sock')
-      await new Promise<void>((r) => answers.listen(socket, r))
-      writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ socket, token: 'ef'.repeat(24), pid: process.pid, version: 'x', startedAt: 0 }))
-      const b = await backend(m, (asked) => (asked.path === 'machines:me' ? { id: 'machine-2', name: 'the laptop', wanted: [] } : null))
-      try {
-        return await run(m, ['login', '--url', b.url, '--code', 'Ab3dEf6hIj9kLm2nOp5q', '--name', 'the laptop', '--only', 'claude-code', '--no-service'], {
-          CLAUDE_CONFIG_DIR: path.join(m.home, 'claude'),
-          ...env,
-        })
-      } finally {
-        await new Promise((r) => answers.close(r))
-        await b.close()
-      }
+  // A machine joining an It on another computer, which is set up as a first setup is and needs no backend program of its own
+  const joining = async (env: Record<string, string>, answer = (_url: string) => '{"ok":true}') => {
+    const m = machine(false)
+    claudeStandIn(m)
+    const answers = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(answer(req.url ?? '')))
+    const socket = path.join(m.it, 'connector.sock')
+    await new Promise<void>((r) => answers.listen(socket, r))
+    writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ socket, token: 'ef'.repeat(24), pid: process.pid, version: 'x', startedAt: 0 }))
+    const b = await backend(m, (asked) => (asked.path === 'machines:me' ? { id: 'machine-2', name: 'the laptop', wanted: [] } : null))
+    try {
+      return await run(m, ['login', '--url', b.url, '--code', 'Ab3dEf6hIj9kLm2nOp5q', '--name', 'the laptop', '--only', 'claude-code', '--no-service'], {
+        CLAUDE_CONFIG_DIR: path.join(m.home, 'claude'),
+        ...env,
+      })
+    } finally {
+      await new Promise((r) => answers.close(r))
+      await b.close()
     }
+  }
+
+  test('it ends with words for the person, which the agent is told to say word for word in the message with the pairing link', async () => {
     // Inside a Claude Code conversation, which It's add-on does not run in
     const ran = await joining({
       CLAUDE_CODE_SESSION_ID: '11111111-2222-4333-8444-555555555555',
@@ -8836,6 +9156,31 @@ else if (said === 'plugin install it-bridge@it --scope user') {
     expect(held.tell).toBe(`Tell the person this in your next message, word for word: “${t3ClaudeLine('2.1.321')}”`)
     expect(held.next).toContain(`tells them this, word for word: “${t3ClaudeLine('2.1.321')}”`)
     expect(inThread.err).not.toContain(reloadLine('2.1.321'))
+  })
+
+  test('where T3 Code is on the machine and the connector cannot say whether a thread holds the conversation, the words say what is so in a thread and outside one', async () => {
+    // T3 Code is known to be on a machine by the folder it keeps its things in
+    const t3 = mkdtempSync(path.join(scratch, 't3-'))
+    mkdirSync(path.join(t3, 'userdata'))
+    const inClaude = {
+      CLAUDE_CODE_SESSION_ID: '11111111-2222-4333-8444-555555555555',
+      CLAUDE_CODE_EXECPATH: '/home/someone/.local/share/claude/versions/2.1.321',
+      T3CODE_HOME: t3,
+    }
+    const way = (thread: string) => (url: string) =>
+      url.startsWith('/route?harness=claude-code&session=11111111-2222-4333-8444-555555555555')
+        ? JSON.stringify({ connected: true, listening: false, runtime: 'inactive', thread })
+        : '{"ok":true}'
+    // T3 Code is running and has not said: neither that nothing reaches the conversation, which is untrue in a thread, nor that it does
+    const either =
+      'Type /reload-plugins in this chat, so that what you do on It’s pages reaches me without you telling me. If I’m still replying, it takes effect when I’m done. In a T3 Code thread it reaches me already, and typing it lets it reach me in the middle of a reply too.'
+    const unsaid = await joining(inClaude, way('unknown'))
+    expect(printed(unsaid).tell).toBe(`Tell the person this in your next message, word for word: “${either}”`)
+    expect(unsaid.err.trimEnd().endsWith(`Tell them this in your next message, word for word:\n\n  ${either}`)).toBe(true)
+    // The connector gave no answer that is one: the same
+    expect(printed(await joining(inClaude)).tell).toBe(`Tell the person this in your next message, word for word: “${either}”`)
+    // T3 Code said that no thread holds it: said outright, as on a machine without T3 Code
+    expect(printed(await joining(inClaude, way('none'))).tell).toBe(`Tell the person this in your next message, word for word: “${reloadLine('2.1.321')}”`)
   })
 })
 

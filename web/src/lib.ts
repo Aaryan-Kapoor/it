@@ -595,3 +595,10 @@ export function useStored(key: string, initial = ''): [string, (v: string) => vo
 /** Each agent app as a person knows it, by the name It has for it. */
 const AGENTS: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', openclaw: 'OpenClaw', hermes: 'Hermes', opencode: 'OpenCode', pi: 'Pi' }
 export const agentName = (a: string | null) => (a ? (AGENTS[a] ?? a) : null)
+/**
+ * The agent apps that `it setup` connects once one is installed, by the same names: every one
+ * It has a name for but OpenClaw, whose add-on setup offers only to someone who asks for it.
+ */
+export const SETUP_CONNECTS: string[] = Object.entries(AGENTS)
+  .filter(([id]) => id !== 'openclaw')
+  .map(([, name]) => name)

@@ -29,7 +29,7 @@ import { LIMITS, UPLOAD } from '@it/protocol'
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose'
 import { type Browser, type BrowserType, chromium, firefox } from 'playwright'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
-import { type Asked, type ContentSettings, createContent as openContent, pagePolicy } from './src/index'
+import { type Asked, apartFromStyles, type ContentSettings, createContent as openContent, pagePolicy } from './src/index'
 import { limit } from './src/limits'
 import { createLog } from './src/log'
 
@@ -673,6 +673,336 @@ describe('showings', () => {
       expect([port, r.status, r.buf.length]).toEqual([port, 404, 0])
       expect([port, (await redeem(ticket(newMount()), { port })).status]).toEqual([port, 404])
     }
+  })
+})
+
+describe('a showing moved on to a newer version', () => {
+  ownService()
+  const NEXT = `u/${USER}/page1/2/`
+  const THIRD = `u/${USER}/page1/3/`
+  const styled = (look: string, more = '') =>
+    INDEX.replace('</head>', `<style>${look}</style><style media="print">p { margin: 0 }</style></head>`).replace('</h1>', `</h1>${more}`)
+  /** The versions of a page whose document has styles: each is opened as the version shown, and moved on to the next. */
+  const LOOKS = `u/${USER}/looks/`
+  beforeAll(async () => {
+    await seedFiles(NEXT, { 'index.html': INDEX, 'asset.js': 'window.loaded = 2', 'style.css': 'h1 { color: green }' })
+    await seedFiles(THIRD, { 'index.html': INDEX, 'style.css': 'h1 { color: blue }' })
+    await seedFiles(`u/${USER}/page2/2/`, { 'index.html': '<h1>Another page, again</h1>' })
+    await seedFiles(`${LOOKS}1/`, { 'index.html': styled('h1 { color: red }'), 'sub/more.html': '<style>a{}</style><p>more</p>', 'notes.txt': 'one' })
+    await seedFiles(`${LOOKS}2/`, {
+      'index.html': styled('h1 { color: green }\r\nh2 { color: red }'),
+      'sub/more.html': '<style>b{}</style><p>more</p>',
+      'notes.txt': 'two',
+    })
+  })
+  /** What the backend asks to have an open showing moved on, and what it is answered. */
+  const ask = (s: Opened, over: Record<string, unknown> = {}) => ({
+    mount: s.m,
+    userId: USER,
+    displayId: 'display1',
+    epoch: 0,
+    from: PREFIX,
+    prefix: NEXT,
+    ...over,
+  })
+  const onward = async (s: Opened, over: Record<string, unknown> = {}) => {
+    const r = await control('advance', ask(s, over))
+    return { status: r.status, said: r.status === 200 ? (JSON.parse(r.text) as { moved: boolean; styles?: [string, string][]; why?: string }) : null }
+  }
+  const asDocument = { headers: { accept: 'text/html,application/xhtml+xml' } }
+  /** Which version a showing is of, by what its addresses give. */
+  const versionOf = async (s: Opened) => /"version":(\d+)/.exec((await show(`${s.at}/v/1/index.html`, asDocument)).text)?.[1]
+  /** A showing of a page with styles, and what is answered when it is to be moved on to a second version with `document` as its file. */
+  const restyle = async (document: string | Buffer, h = 'index.html', first: string | Buffer = styled('h1 { color: red }')) => {
+    const n = randomBytes(4).readUInt32BE()
+    const [from, to] = [`u/${USER}/looks${n}/1/`, `u/${USER}/looks${n}/2/`]
+    await seedFiles(from, { 'index.html': first })
+    await seedFiles(to, { 'index.html': document })
+    const s = await open({ a: `looks${n}`, p: from })
+    return { s, ...(await onward(s, { from, prefix: to, h })) }
+  }
+
+  test('the backend has the showing moved on: the addresses it was opened under give the new version’s files', async () => {
+    const s = await open()
+    const moved = await onward(s)
+    // No document of the page differs, the backend says: there are no styles to answer with
+    expect(moved).toEqual({ status: 200, said: { moved: true, styles: [] } })
+    expect((await show(`${s.at}/v/1/style.css`)).text).toBe('h1 { color: green }')
+    expect((await show(`${s.at}/v/2/style.css`)).text).toBe('h1 { color: green }')
+    expect((await show(`${s.at}/v/1/media.bin`)).status).toBe(404)
+    // A document opened under it now is the new version's, and is told so
+    expect(await versionOf(s)).toBe('2')
+    expect((await show(`${s.at}/__it/keep`)).status).toBe(204)
+    // Asked again, as when an answer was lost, it is moved no further: it is not of the version it is to be moved on from
+    expect((await onward(s)).said).toEqual({ moved: false, why: 'of_another_version' })
+    // And on again, from the version it is of now
+    expect((await onward(s, { from: NEXT, prefix: THIRD })).said).toEqual({ moved: true, styles: [] })
+    expect((await show(`${s.at}/v/1/style.css`)).text).toBe('h1 { color: blue }')
+    expect((await show(`${s.at}/v/2/style.css`)).text).toBe('h1 { color: blue }')
+    expect((await show(`${s.at}/v/4/style.css`)).status).toBe(404)
+    expect(wrote((e) => e.event === 'showing.advanced' && e.mount === s.m && e.to === '2')).toMatchObject({ u: USER, d: 'display1', from: '1' })
+  })
+
+  test('where a document of the page differs, it is compared here, and the answer is the styles that differ, as a browser reads them', async () => {
+    const s = await open({ a: 'looks', p: `${LOOKS}1/` })
+    const moved = await onward(s, { from: `${LOOKS}1/`, prefix: `${LOOKS}2/`, h: 'index.html' })
+    expect(moved.said).toEqual({ moved: true, styles: [['h1 { color: red }', 'h1 { color: green }\nh2 { color: red }']] })
+    expect(await versionOf(s)).toBe('2')
+    // A document in a folder of the page, the same
+    const deep = await open({ a: 'looks', p: `${LOOKS}1/` })
+    expect((await onward(deep, { from: `${LOOKS}1/`, prefix: `${LOOKS}2/`, h: 'sub/more.html' })).said).toEqual({ moved: true, styles: [['a{}', 'b{}']] })
+  })
+
+  test('nothing is moved where anything but the words of its styles differs', async () => {
+    const more: [string, string | Buffer][] = [
+      ['a word of the page', styled('h1 { color: red }').replace('Private page', 'Public page')],
+      ['an element more', styled('h1 { color: red }', '<p>More</p>')],
+      ['a script', styled('h1 { color: green }').replace('asset.js', 'other.js')],
+      ['what a `<style>` is for', styled('h1 { color: red }').replace('media="print"', 'media="screen"')],
+      ['a `<style>` more', styled('h1 { color: red }').replace('</head>', '<style>b { }</style></head>')],
+      ['a `<style>` with something in it that could begin an element', styled('h1 { color: red } </style><script>x()</script><style>')],
+      ['a `<style>` that is not ended', styled('h1 { color: red }').replace('</style></head>', '</head>')],
+      ['what is not written as UTF-8', Buffer.concat([Buffer.from(styled('h1 { color: green }')), Buffer.from([0xff, 0xfe])])],
+    ]
+    for (const [what, document] of more) {
+      const { s, said } = await restyle(document)
+      expect([what, said]).toEqual([what, { moved: false, why: 'more_than_styles' }])
+      expect(await versionOf(s)).toBe('1')
+    }
+    expect(wrote((e) => e.event === 'advance.refused' && e.reason === 'more_than_styles')).toBeTruthy()
+    // Styles that only look alike inside a script are a script that differs
+    const inScript = (css: string) => `<h1>x</h1><script>document.write("<style>" + '${css}' + "</style>")</script>`
+    expect((await restyle(inScript('b { }'), 'index.html', inScript('a { }'))).said?.moved).toBe(false)
+    // An element written into a drawing, whose attribute only looks like the end of a title and a style after it
+    const inDrawing = (does: string) => `<svg><title><img src=x onerror="/*</title><style>*/${does}/*</style>*/"></svg>`
+    expect((await restyle(inDrawing('steal()'), 'index.html', inDrawing('void 0'))).said?.moved).toBe(false)
+    // A document the new version does not have
+    expect((await restyle(styled('h1 { color: green }'), 'gone.html')).said?.moved).toBe(false)
+    // One that is no document, or is named as no file of the page is, is nothing the backend asks
+    const s = await open({ a: 'looks', p: `${LOOKS}1/` })
+    for (const h of ['notes.txt', '../../page1/2/index.html', 7])
+      expect([h, (await onward(s, { from: `${LOOKS}1/`, prefix: `${LOOKS}2/`, h })).status]).toEqual([h, 400])
+    expect(await versionOf(s)).toBe('1')
+  })
+
+  test('a `<style>` that had the same words as another of the file is not changed where the page stands', async () => {
+    // The page's script finds a style by its words: the other may be where the browser did not put it, or not made at all
+    const twins = (look: string) =>
+      `<template><style>${look}</style><p>row</p></template><select><option><style>a</style>one</select><style>p { color: red }</style><style>a</style>`
+    expect((await restyle(twins('p { color: blue }'), 'index.html', twins('p { color: red }'))).said).toEqual({ moved: false, why: 'styles_alike' })
+    expect(wrote((e) => e.event === 'advance.refused' && e.reason === 'styles_alike')).toBeTruthy()
+    // Twins that stay as they were are nothing to it, and a style that becomes the twin of another is found by the words it had
+    const one = (look: string) => `<style>a</style><style>a</style><style>${look}</style>`
+    expect((await restyle(one('a'), 'index.html', one('b'))).said).toEqual({ moved: true, styles: [['b', 'a']] })
+  })
+
+  test('a document too long to be compared, or with more styles than are answered, is shown afresh', async () => {
+    const long = (look: string) => `${styled(look)}<!--${'x'.repeat(4 * 1024 * 1024)}-->`
+    const { s, said } = await restyle(long('h1 { color: green }'), 'index.html', long('h1 { color: red }'))
+    expect(said?.moved).toBe(false)
+    expect(await versionOf(s)).toBe('1')
+    const many = (colour: string) => styled(`h1 { color: ${colour} } /*${'x'.repeat(300 * 1024)}*/`)
+    const big = await restyle(many('green'), 'index.html', many('red'))
+    expect(big.said).toEqual({ moved: false, why: 'styles_too_long' })
+    expect(await versionOf(big.s)).toBe('1')
+    // Short styles, but more of them changed than the page is given at once
+    const countless = (n: number, colour: string) => Array.from({ length: n }, (_, i) => `<style>.c${i} { color: ${colour} }</style>`).join('')
+    const most = await restyle(countless(501, 'green'), 'index.html', countless(501, 'red'))
+    expect(most.said).toEqual({ moved: false, why: 'styles_too_long' })
+    expect(await versionOf(most.s)).toBe('1')
+    expect((await restyle(countless(500, 'green'), 'index.html', countless(500, 'red'))).said?.moved).toBe(true)
+  })
+
+  test('the styles of a document are told apart from the rest of it, as a browser would read the file', () => {
+    const apart = (html: string) => apartFromStyles(html)
+    expect(apart('<!doctype html><style>a{}</style><p>x</p><STYLE media="print">b{}</STYLE >')).toEqual({
+      rest: '<!doctype html><style></style><p>x</p><STYLE media="print"></STYLE >',
+      styles: ['a{}', 'b{}'],
+    })
+    // Two files that are the same but for their styles are the same apart from them, empty or not, whatever their line ends
+    expect(apart('<style></style>')?.rest).toBe(apart('<style>a{}</style>')?.rest)
+    expect(apart('<style>a{}</style>\r\n<p>\r')?.rest).toBe('<style></style>\n<p>\n')
+    // What is taken out holds no `<`, so it can begin and end nothing
+    expect(apart('<style>a{}<b></style><p>')?.styles).toEqual([])
+    // Not an element that is only named alike, and one named in capitals the same
+    expect(apart('<styled>a{}</styled><style-x>b</style-x>')?.styles).toEqual([])
+    expect(apart('<style>a{}</STYLE>')?.styles).toEqual(['a{}'])
+    expect(apart('<style>a{}</styled></style>')?.styles).toEqual([])
+    // Nothing that only looks like a `<style>`: in a script, a comment, an attribute or a field's words
+    const looksLike = '<style>X</style>'
+    for (const within of [
+      `<script>document.write("${looksLike}")</script>`,
+      `<script type="module">a = '${looksLike}'</script >`,
+      `<!-- ${looksLike} -->`,
+      `<p title="${looksLike}">`,
+      `<p title='${looksLike}'>`,
+      `<p title = "a>b ${looksLike}">`,
+      `<p data-a=">" onclick="draw('${looksLike}')">`,
+      `<p =x" title="${looksLike}">`,
+      `<p a="1"b="${looksLike}">`,
+      `<br/ title="${looksLike}">`,
+      `</p title="${looksLike}">`,
+      `<textarea>${looksLike}</textarea>`,
+      `<title>${looksLike}</title>`,
+      `<xmp>${looksLike}</xmp>`,
+      `<noscript>${looksLike}</noscript>`,
+      `<iframe>${looksLike}</iframe>`,
+      `<script>x</script x="${looksLike}">`,
+    ])
+      expect([within, apart(`<p>a</p>${within}<p>b</p>`)?.styles]).toEqual([within, []])
+    // And one that stands after any of those is still found
+    for (const before of [
+      '<script>a = "</style>"</script>',
+      '<!-- <style> -->',
+      '<p title="<style>">',
+      '<textarea><style></textarea>',
+      '<!doctype html>',
+      '<?x <style> ?>',
+      '</ <style> >',
+      '</>',
+      '< a <',
+      '<p a=b>',
+    ])
+      expect([before, apart(`${before}${looksLike}`)?.styles]).toEqual([before, ['X']])
+    // A template is read as any other element, and so is a script that speaks of a shadow root
+    expect(apart('<template id="row"><p>x</p></template><script>el.shadowRoot</script><style>a{}</style>')?.styles).toEqual(['a{}'])
+    // An attribute with no quotes ends at a space or at the tag's end, and a quote in it is only a letter
+    expect(apart(`<p a=b"c>${looksLike}`)?.styles).toEqual(['X'])
+    expect(apart(`<p a="b>${looksLike}`)).toBeNull()
+    // What cannot be read with certainty is not read at all
+    for (const unsure of [
+      '<p',
+      '<!-- never ended',
+      '<!--> <style>a{}</style>',
+      '<!---> <style>a{}</style>',
+      '<!-- a --!> <style>a{}</style> -->',
+      '<!-- <!-- --> <style>a{}</style>',
+      '<script><!-- </script> --> "<style>" + x + "</style>" </script>',
+      '<svg><title><script>x</script></title></svg>',
+      '<select><textarea><SCRIPT>x</script></textarea>',
+      '<plaintext>',
+      '<svg><![CDATA[ x ]]></svg>',
+      '<frameset>',
+      // Written as closing itself, it holds nothing in a drawing, and what follows is the page's own
+      '<svg><style/><a onclick="x()">OLD</a></style></svg>',
+      '<svg><script/><style>a{}</style></svg>',
+      // A shadow root written into the file, open or closed, and as older browsers wrote it
+      '<div><template shadowrootmode="closed"><style>a{}</style></template></div>',
+      '<div><TEMPLATE id=x\nShadowRootMode=open><style>a{}</style></template></div>',
+      '<div><template shadowroot="open"><style>a{}</style></template></div>',
+      // or one where the word is found anywhere in the tag, since how its attributes run together is not read here
+      '<div><template a="x"shadowrootmode=open><style>a{}</style></template></div>',
+      '<div><template data-x="shadowrootmode"><style>a{}</style></template></div>',
+      // A style or a script never ended, which a browser ends at the file's end
+      '<style>a{}',
+      '<p>a</p><script>x = 1',
+    ])
+      expect([unsure, apart(unsure)]).toEqual([unsure, null])
+  })
+
+  test('in a file with a drawing, a formula or a list to choose from, what a browser may read as elements is never taken for words', () => {
+    // Inside any of the three, a browser reads these as elements: the tag in each is a tag, and its attribute holds what looks like styles
+    const handler = (does: string) => `/*</title><style>*/${does}/*</style>*/`
+    for (const [open, close] of [
+      ['<svg><title>', '</svg>'],
+      ['<svg><desc><title>', '</svg>'],
+      ['<math><title>', '</math>'],
+      ['<SVG viewBox="0 0 1 1"><title>', '</SVG>'],
+      ['<select><title>', '</select>'],
+    ]) {
+      const file = (does: string) => `<p>a</p>${open}<img src=x onerror="${handler(does)}">${close}`
+      expect([open, apartFromStyles(file('void 0'))]).toEqual([open, null])
+    }
+    for (const unsure of [
+      '<svg><script><a onclick="/*</script><style>W</style>*/"></svg>',
+      '<math><textarea><img onerror="/*</textarea><style>W</style>*/"></math>',
+      '<svg><style><a onclick="/*</style><style>W</style>*/"></svg>',
+      '<select><xmp><input onfocus="</xmp><style>W</style>"></select>',
+      '<svg><noscript><a onclick="</noscript><style>W</style>"></svg>',
+      // Anywhere in the file, since where a drawing ends is not gone into either
+      '<svg></svg><script>if (a < b) draw()</script><style>W</style>',
+      '<script>if (a < b) draw()</script><style>W</style><svg/>',
+      // And a style holding a character reference, which a browser reads as one where the style is no raw text
+      '<svg><style>a::after { content: "&lt;" }</style></svg>',
+      '<select><option>x</option></select><style>a{}&amp;</style>',
+    ])
+      expect([unsure, apartFromStyles(unsure)]).toEqual([unsure, null])
+    // With nothing in them that could begin an element, they are the same words however they are read
+    expect(apartFromStyles('<svg><title>A drawing</title><style>a{}</style></svg><script>draw(1 > 0)</script><style>b{}</style>')?.styles).toEqual([
+      'a{}',
+      'b{}',
+    ])
+    expect(apartFromStyles('<select><option>One</option></select><textarea>a > b</textarea><style>b{}</style>')?.styles).toEqual(['b{}'])
+    // And a file with none of the three is read as it always was
+    expect(apartFromStyles('<script>if (a < b) draw("<p>")</script><style>W</style><p class="svg">')?.styles).toEqual(['W'])
+  })
+
+  test('only the showing the backend means is moved, and only on to a later version of its own page', async () => {
+    const s = await open()
+    const another = await open()
+    const wrong: [string, Record<string, unknown>, 'no_showing' | 'not_that_showing' | 'of_another_version' | 400][] = [
+      ['no showing there is', { mount: 'f'.repeat(32) }, 'no_showing'],
+      ['another person’s', { userId: 'user2' }, 'not_that_showing'],
+      ['another display’s', { displayId: 'display2' }, 'not_that_showing'],
+      ['from before a sign-out', { epoch: 1 }, 'not_that_showing'],
+      ['from a version it is not of', { from: NEXT, prefix: THIRD }, 'of_another_version'],
+      ['of another page', { from: `u/${USER}/page2/1/`, prefix: `u/${USER}/page2/2/` }, 'of_another_version'],
+      ['on to another page', { prefix: `u/${USER}/page2/2/` }, 400],
+      ['on to another person’s page', { prefix: 'u/user2/page1/2/' }, 400],
+      ['on to the version it is of', { prefix: PREFIX }, 400],
+      ['on to an earlier version', { from: NEXT, prefix: PREFIX }, 400],
+      ['on to a place that is no version’s', { prefix: `u/${USER}/page1/` }, 400],
+      ['from a place that is no version’s', { from: `u/${USER}/page1/` }, 400],
+      ['named as no showing is', { mount: 'nonsense' }, 400],
+      ['with no person', { userId: undefined }, 400],
+      ['with a sign-out number that is none', { epoch: '0' }, 400],
+    ]
+    for (const [what, over, answer] of wrong) {
+      const r = await onward(s, over)
+      expect([what, r.status === 200 ? r.said : r.status]).toEqual([what, answer === 400 ? 400 : { moved: false, why: answer }])
+    }
+    expect(await versionOf(s)).toBe('1')
+    expect(await versionOf(another)).toBe('1')
+    // Only the backend asks: signed by it, for this and for this exact body, and from this machine
+    const body = ask(s)
+    const stranger = await generateKeyPair('ES256')
+    const signedBy = (opts: Parameters<typeof sign>[3], op = 'advance', audience = 'it-control', what: unknown = body) =>
+      sign(audience, op, { h: sha256(JSON.stringify(what)) }, opts)
+    for (const [what, token] of [
+      ['signed by someone else', signedBy({ key: stranger.privateKey })],
+      ['signed for another thing asked', signedBy({}, 'verify')],
+      ['signed for another body', signedBy({}, 'advance', 'it-control', ask(another))],
+      ['a ticket that opens a showing', ticket(s.m, { v: '2', p: NEXT })],
+      ['signed for the pages’ port', signedBy({}, 'advance', 'it-content')],
+    ] as [string, Promise<string>][])
+      expect([what, (await control('advance', body, await token)).status]).toEqual([what, 401])
+    expect((await control('advance', body, undefined, { address: '192.168.1.77' })).status).toBe(404)
+    // And nothing a page can reach moves a showing: there is no address under its own for it
+    for (const method of ['GET', 'POST']) {
+      const r = await show(`${s.at}/__it/advance/${await signedBy({})}`, { method, ...(method === 'GET' ? {} : { body: JSON.stringify(body) }) })
+      expect([method, r.status]).toEqual([method, method === 'GET' ? 404 : 405])
+    }
+    expect(
+      (await show(`/control/advance`, { method: 'POST', body: JSON.stringify(body), headers: { authorization: `Bearer ${await signedBy({})}` } })).status,
+    ).not.toBe(200)
+    expect(await versionOf(s)).toBe('1')
+  })
+
+  test('a showing that has ended, or whose display was signed out, is not moved on', async () => {
+    const s = await open({ d: 'display-out' })
+    expect((await control('revoke', { userId: USER, displayId: 'display-out', epoch: 1 })).status).toBe(200)
+    const r = await onward(s, { displayId: 'display-out' })
+    expect(r.said?.moved).toBe(false)
+    expect((await onward(s, { displayId: 'display-out', epoch: 1 })).said?.moved).toBe(false)
+  })
+
+  test('a version deleted since is not moved on to', async () => {
+    const prefix = `u/${USER}/page1/9/`
+    await seedFiles(prefix, { 'index.html': INDEX })
+    const s = await open()
+    expect((await control('delete', { prefix })).status).toBe(200)
+    expect((await onward(s, { prefix })).said).toEqual({ moved: false, why: 'deleted' })
+    expect(await versionOf(s)).toBe('1')
   })
 })
 
@@ -2644,6 +2974,130 @@ describe('large files', () => {
     expect(await json(part(prefix, small, 0, 15))).toEqual([200, { ok: true, next: 15 }])
     expect(await json(part(prefix, small, 15, 15))).toEqual([200, { ok: true }])
     expect((await control('verify', { prefix, files: [entry('film.webm', small)] })).json()).toEqual({ ok: true, missing: [] })
+  })
+
+  /**
+   * Holds the service up at the next file it opens to write where parts arrive, and gives a
+   * promise that it has got that far and what lets it go on, or makes that one opening fail as a
+   * full disk does. Opened again afterwards, a file is opened as usual.
+   */
+  async function atTheNextArrival(on: { settings: ContentSettings }, fails = false) {
+    const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).open
+    const tmp = path.join(on.settings.dir, 'tmp') + path.sep
+    let arrive!: () => void
+    let goOn!: () => void
+    const reached = new Promise<void>((resolve) => {
+      arrive = resolve
+    })
+    const waiting = new Promise<void>((resolve) => {
+      goOn = resolve
+    })
+    let met = false
+    vi.mocked(fsp.open).mockImplementation((async (...given: Parameters<typeof real>) => {
+      if (met || given[1] !== 'wx' || !String(given[0]).startsWith(tmp)) return real(...given)
+      met = true
+      arrive()
+      if (fails) throw Object.assign(new Error('a private word about the disk'), { code: 'ENOSPC' })
+      await waiting
+      return real(...given)
+    }) as typeof real)
+    return { reached, goOn, usual: () => vi.mocked(fsp.open).mockImplementation(real) }
+  }
+
+  test('two first parts of one file that come at the same moment begin one file between them, and nothing of the other is left where parts arrive', async () => {
+    const own = make()
+    const on = own.content
+    const tmp = path.join(own.settings.dir, 'tmp')
+    const prefix = filmPrefix('twice')
+    const small = randomBytes(30)
+    const files = [entry('index.html', 'x'), entry('film.webm', small)]
+    await control('stage', { prefix, files }, undefined, { on })
+    const held = await atTheNextArrival(own)
+    try {
+      // The first has its place and is opening its file when the second comes
+      const first = part(prefix, small, 0, 10, { on })
+      await held.reached
+      const second = await part(prefix, small, 0, 10, { on })
+      expect([second.status, second.json()]).toEqual([409, { error: 'out_of_order', next: 0 }])
+      held.goOn()
+      const begun = await first
+      expect([begun.status, begun.json()]).toEqual([200, { ok: true, next: 10 }])
+      // One file is arriving, and it is the one the rest is added to
+      expect(arrivingUnder(tmp)).toHaveLength(1)
+      expect((await part(prefix, small, 10, 20, { on })).json()).toEqual({ ok: true })
+      expect(arrivingUnder(tmp)).toEqual([])
+      expect((await control('verify', { prefix, files: files.slice(1) }, undefined, { on })).json()).toEqual({ ok: true, missing: [] })
+    } finally {
+      held.usual()
+      await on.close()
+    }
+  })
+
+  test('a first part whose file cannot be opened leaves the file free to be begun again, and one let go of while its file is opened leaves nothing behind', async () => {
+    const own = make()
+    const on = own.content
+    const tmp = path.join(own.settings.dir, 'tmp')
+    const prefix = filmPrefix('unopened')
+    const small = randomBytes(30)
+    const files = [entry('index.html', 'x'), entry('film.webm', small)]
+    await control('stage', { prefix, files }, undefined, { on })
+    const failing = await atTheNextArrival(own, true)
+    try {
+      expect((await part(prefix, small, 0, 10, { on })).status).toBe(503)
+      expect(arrivingUnder(tmp)).toEqual([])
+      // Sent again, it is taken: the place it had is not held by the part that failed
+      expect((await part(prefix, small, 0, 10, { on })).json()).toEqual({ ok: true, next: 10 })
+      expect((await part(prefix, small, 10, 20, { on })).json()).toEqual({ ok: true })
+      expect(arrivingUnder(tmp)).toEqual([])
+    } finally {
+      failing.usual()
+    }
+    // The version is deleted while the first part of another file of it is opening its file
+    const again = filmPrefix('unopened-deleted')
+    await control('stage', { prefix: again, files }, undefined, { on })
+    const held = await atTheNextArrival(own)
+    try {
+      const first = part(again, small, 0, 10, { on })
+      await held.reached
+      expect((await control('delete', { prefix: again }, undefined, { on })).status).toBe(200)
+      held.goOn()
+      const answered = await first
+      expect([answered.status, answered.json()]).toEqual([409, { error: 'out_of_order', next: 0 }])
+      // The file that was made after the deletion had looked is removed by the part that made it
+      expect(arrivingUnder(tmp)).toEqual([])
+      expect((await part(again, small, 0, 10, { on })).status).toBe(403)
+    } finally {
+      held.usual()
+    }
+    // And one deleted after the part's sender read what was declared, and before the file has its place among those arriving
+    const early = filmPrefix('unopened-deleted-early')
+    await control('stage', { prefix: early, files }, undefined, { on })
+    const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).statfs
+    let asked!: () => void
+    let answer!: () => void
+    const reached = new Promise<void>((resolve) => {
+      asked = resolve
+    })
+    const waiting = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    vi.mocked(fsp.statfs).mockImplementationOnce((async (...given: Parameters<typeof real>) => {
+      asked()
+      await waiting
+      return real(...given)
+    }) as typeof real)
+    try {
+      const first = part(early, small, 0, 10, { on })
+      await reached
+      expect((await control('delete', { prefix: early }, undefined, { on })).json()).toMatchObject({ more: false })
+      answer()
+      // Nothing of it is begun: no part is answered as taken, and no file is made for one
+      expect((await first).status).toBe(403)
+      expect(arrivingUnder(tmp)).toEqual([])
+    } finally {
+      vi.mocked(fsp.statfs).mockImplementation(real)
+      await on.close()
+    }
   })
 
   test('a file sent in parts whose bytes are not the ones declared is not kept, and parts are held to the file and to what a request carries', async () => {

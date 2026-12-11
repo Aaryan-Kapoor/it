@@ -1165,8 +1165,54 @@ describe('what an event may hold', () => {
       'other',
       'other',
     ])
-    expect(['port_taken', 'backend_exited', undefined, 'a path /home/someone'].map(usage.failureOf)).toEqual(['port_taken', 'backend_exited', 'other', 'other'])
+    expect(['port_taken', 'backend_exited', undefined, 'a path /home/someone', 'constructor'].map(usage.failureOf)).toEqual([
+      'port_taken',
+      'backend_exited',
+      'other',
+      'other',
+      'other',
+    ])
     expect(['0.1.6', '0.2.0-rc.1', 'not a version'].map(usage.three)).toEqual(['0.1.6', '0.2.0', '0.0.0'])
+  })
+  test('the service that failed is counted by the code of the problem it ended with, for every code a start or a run of it can end with', () => {
+    // What the service's start can end with: the settings and the folder, fetching the backend
+    // program, the folder's lock, a backend program left from before, the database and the
+    // functions, and the door
+    const codes = [
+      'invalid',
+      'settings',
+      'not_set_up',
+      'blocked',
+      'record_unread',
+      'home_unfit',
+      'offline',
+      'checksum',
+      'unsupported',
+      'backend_releases',
+      'backend_program',
+      'lock_not_taken',
+      'already_running',
+      'still_running',
+      'cannot_list_processes',
+      'backend_older',
+      'copy_failed',
+      'database_unfinished',
+      'database_unopened',
+      'backend_silent',
+      'backend_exited',
+      'port_in_use',
+      'port_changed',
+      'functions_refused',
+      'settings_refused',
+      'port_taken',
+      'cannot_listen',
+    ]
+    expect(codes.map(usage.failureOf)).toEqual(codes)
+    // Where a command can end with the same problem, the word is the one `command.run` sends
+    for (const code of codes.filter((code) => usage.resultOf(code) !== 'other')) expect(usage.failureOf(code)).toBe(usage.resultOf(code))
+    // Every word is one the table allows, and "other" is left for what has no word
+    for (const code of [...codes, undefined, 'error']) expect(usage.ALLOWED['service.failed'].what).toContain(usage.failureOf(code))
+    expect(usage.failureOf('error')).toBe('other')
   })
   test('this machine is told in a few fixed words, each one the table allows, and never by its name', () => {
     told()
@@ -1496,6 +1542,11 @@ await sendNow('installation.removed', { age: 'under 1 day' })
         if (Array.isArray(may)) for (const value of may) expect(page, `${name}.${property}: ${value}`).toContain(`\`${value}\``)
       }
     }
+    // The service's failures are listed exactly, so that the page names no word that is not sent
+    const failed = page.split('\n').find((line) => line.startsWith('| `service.failed` |'))
+    expect([...(failed ?? '').split(' | ')[2]!.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]).filter((word) => word !== 'what')).toEqual([
+      ...usage.ALLOWED['service.failed'].what,
+    ])
     // And no event that does not exist
     const named = [...page.matchAll(/^\| `([a-z]+\.[a-z]+)` \|/gm)].map((m) => m[1])
     expect(named.sort()).toEqual(Object.keys(usage.ALLOWED).sort())

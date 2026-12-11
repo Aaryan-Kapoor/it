@@ -174,8 +174,13 @@ export interface Attendance {
   stop(): void
 }
 
-/** Looks at the person's presence at the frame that `frame` gives, from now until `stop`. */
-export function attendance(frame: () => HTMLIFrameElement | null): Attendance {
+/**
+ * Looks at the person's presence at the frame that `frame` gives, from now until `stop`. Where the
+ * frame can be put in front of another of the site's in the same place, `cameInFront` gives when
+ * that last happened while the tab said the person had just acted: that was of a press in the
+ * other, and is counted as one elsewhere.
+ */
+export function attendance(frame: () => HTMLIFrameElement | null, cameInFront: () => number = () => 0): Attendance {
   const activation = (navigator as { userActivation?: Activation }).userActivation
   const showing = () => document.visibilityState === 'visible'
   /** Whether the keyboard is in the frame, whether or not the tab is showing. */
@@ -208,7 +213,7 @@ export function attendance(frame: () => HTMLIFrameElement | null): Attendance {
     if (e.target === frame() && e.target !== null) begin()
   }
   document.addEventListener('load', loaded, true)
-  const lastElsewhere = () => Math.max(touched, doc.before, overAnother(frame()))
+  const lastElsewhere = () => Math.max(touched, doc.before, overAnother(frame()), cameInFront())
   const look = () => {
     if (inFrame() && (activation ? activation.isActive && Date.now() - lastElsewhere() > SITE_TOUCH_MS : true)) doc.touchedAt = Date.now()
   }

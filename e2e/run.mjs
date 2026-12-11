@@ -3657,8 +3657,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const before2 = frameOf(page).url()
   const v2 = await it(A, ['update', slug, '--html', '<h1 id="v">version two</h1><p data-it-bind="status"></p>'])
   check('an update is a new version of the same page', v2.version === 2)
-  // The site shows the new version by itself, in a frame of its own. Nothing here stops the run
-  // when it does not: the checks say so
+  // The site shows the new version by itself. This one differs from the first in more than its
+  // styles, so it is shown in a frame of its own, made ready behind the one on the screen.
+  // Nothing here stops the run when it does not: the checks say so
   const frame2 = await pageIn(page, { id: slug, version: 2 }).catch(() => undefined)
   check('the open page changes to it by itself', Boolean(frame2) && (await page.frameLocator('.mount iframe').locator('#v').isVisible()))
   const stateShown = await until(
@@ -3677,6 +3678,75 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       .frames()
       .map((f) => f.url())
       .join(' ')}; state shown: ${stateShown}`,
+  )
+  // A version that differs in its styles alone is given to the document that is open, where it
+  // stands. First one with styles and a field in it, which takes the page's place from behind
+  const styled = (colour, more = '') =>
+    `<style>#v { color: ${colour} }</style><h1 id="v">version three</h1><input id="typed"><p data-it-bind="status"></p>${more}`
+  const v3 = await it(A, ['update', slug, '--html', styled('rgb(1, 2, 3)')])
+  const frame3 = await pageIn(page, { id: slug, version: 3 }).catch(() => undefined)
+  await frame3?.locator('#typed').fill('typed before the page changed')
+  const openedAt = frame3
+    ? await frame3
+        .evaluate(() => {
+          window.sameDocument = true
+          return location.href
+        })
+        .catch(() => undefined)
+    : undefined
+  const v4 = await it(A, ['update', slug, '--html', styled('rgb(4, 5, 6)')])
+  const colourOf = () =>
+    frame3
+      ?.locator('#v')
+      .evaluate((el) => getComputedStyle(el).color)
+      .catch(() => undefined)
+  const restyled = await until(async () => (await colourOf()) === 'rgb(4, 5, 6)', 15_000)
+  const inPlace = frame3
+    ? await frame3
+        .evaluate(
+          (now) => ({
+            same: window.sameDocument === true,
+            at: location.href,
+            version: window.It?.version,
+            typed: document.querySelector('#typed')?.value,
+            state: document.querySelector('p')?.textContent === now,
+          }),
+          DEPLOYING,
+        )
+        .catch((e) => ({ failed: String(e.message ?? e) }))
+    : {}
+  check(
+    'a version that differs in its styles alone is given to the open document where it stands: nothing is loaded, and it is the new version from then on',
+    v3.version === 3 &&
+      v4.version === 4 &&
+      Boolean(restyled) &&
+      inPlace.same === true &&
+      inPlace.at === openedAt &&
+      inPlace.version === 4 &&
+      inPlace.typed === 'typed before the page changed' &&
+      inPlace.state === true,
+    JSON.stringify({ v3: v3.version, v4: v4.version, colour: await colourOf(), inPlace, openedAt }),
+  )
+  check('and there is still the one frame', (await page.locator('.mount iframe').count()) === 1, String(await page.locator('.mount iframe').count()))
+  // A version with a script more is another document: it takes the place of the one on the
+  // screen from behind it, and what the person had typed is carried over
+  await it(A, ['update', slug, '--html', styled('rgb(4, 5, 6)', '<script>window.five = true</script>')])
+  const frame5 = await pageIn(page, { id: slug, version: 5 }).catch(() => undefined)
+  const carriedOver = frame5
+    ? await frame5
+        .evaluate(() => ({ typed: document.querySelector('#typed')?.value, script: window.five === true, same: window.sameDocument === true }))
+        .catch((e) => ({ failed: String(e.message ?? e) }))
+    : {}
+  check(
+    'a version that differs in more than its styles takes the page’s place from behind it, with what the person had typed',
+    Boolean(frame3) &&
+      Boolean(frame5) &&
+      frame5.url() !== frame3.url() &&
+      carriedOver.typed === 'typed before the page changed' &&
+      carriedOver.script === true &&
+      carriedOver.same === false &&
+      (await page.locator('.mount iframe').count()) === 1,
+    JSON.stringify(carriedOver),
   )
   const back = await it(A, ['rollback', slug, '1'])
   check(
@@ -6625,10 +6695,17 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   else console.log('  skip  the connector of the machine that was enrolled anew: the quick run does not wait for a connector to look again')
   const three = began(await open('owner'))
   await three.page.goto(`${APP}/pages`)
+  // The first screen of an It that has never been used: no page, no tour that was had or
+  // declined (after which the screen is things to ask for, `.starters`), and none of the agent
+  // apps the erased It had connected, so that the screen leads with connecting one
   check(
     'and a browser paired after that finds nothing left of what was there',
     (await until(
-      async () => (await three.page.getByText('Say this to your agent').isVisible()) && (await three.page.locator('a.cover').count()) === 0,
+      async () =>
+        (await three.page.locator('main.hello').isVisible()) &&
+        (await three.page.locator('.hello-eyebrow').textContent()) === 'No agent app is connected yet' &&
+        (await three.page.locator('.starters').count()) === 0 &&
+        (await three.page.locator('a.cover').count()) === 0,
       60_000,
       1000,
     )) &&
@@ -6636,13 +6713,16 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       (await it(A, ['displays'])).length === 1,
     (await three.page.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 200),
   )
-  // An agent that waits to give the tour puts a button on that first screen, in place of the
-  // sentence to carry to it, and is the one that hears of the button being pressed
+  // An agent that waits to give the tour puts a button on that first screen, in place of how to
+  // connect an agent app, and is the one that hears of the button being pressed. The button is
+  // found on the first screen by what it says: the link there that connects an app looks the
+  // same, and the bar above has a button of that name that opens the tour's dialog
   // The tour is an agent's to give, from inside a conversation: its pages are that conversation's
   const touring = { extraEnv: { IT_HARNESS: 'pi', IT_SESSION: 'the-tour-conversation' } }
   const waitingToTour = it(A, ['tour', '--wait', '--timeout', '60'], { raw: true, ...touring })
-  const tourOffered = await until(() => three.page.locator('.hello-go').isVisible(), 30_000, 500)
-  if (tourOffered) await three.page.locator('.hello-go').click()
+  const takeTheTour = three.page.locator('main.hello').getByRole('button', { name: 'Take the tour', exact: true })
+  const tourOffered = await until(() => takeTheTour.isVisible(), 30_000, 500)
+  if (tourOffered) await takeTheTour.click()
   const tourGiven = await waitingToTour
   check(
     'an agent that waits to give the tour puts a button on the first screen, and is told when it is pressed, with the tour to give',
@@ -8031,6 +8111,21 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         1000,
       )),
     said.slice(-800),
+  )
+  // The connector is all a joined machine's service runs, so with it stopped for that reason the
+  // service has nothing left to run: its program ends by itself, with nobody asking, and ends
+  // well, which is what leaves it stopped under whatever keeps the service running (#426)
+  check(
+    'and the service of the revoked machine, which was the connector alone, then ended by itself and ended well',
+    // What it said last may arrive a moment after it has ended
+    Boolean(
+      await until(
+        () => (connectorAtTheEnd.exitCode !== null || connectorAtTheEnd.signalCode !== null) && /Z service stopped\n/.test(connectorAtTheEnd.log),
+        20_000,
+        250,
+      ),
+    ) && connectorAtTheEnd.exitCode === 0,
+    `ended with ${connectorAtTheEnd.exitCode ?? connectorAtTheEnd.signalCode ?? 'nothing: it is still running'}; it last said: ${connectorAtTheEnd.log.slice(-200)}`,
   )
   const journal = (existsSync(path.join(C, 'journal.jsonl')) ? readFileSync(path.join(C, 'journal.jsonl'), 'utf8') : '')
     .split('\n')

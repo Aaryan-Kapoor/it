@@ -9,11 +9,12 @@ import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { PORTS, TAKES } from '@it/protocol'
+import { PORTS, PROTOCOL_VERSION, TAKES } from '@it/protocol'
 import { ConvexHttpClient } from 'convex/browser'
 import { makeFunctionReference } from 'convex/server'
 import { build } from 'esbuild'
 import { zipSync } from 'fflate'
+import { exportJWK, generateKeyPair } from 'jose'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { FUNCTIONS_HASH, functions } from './src/functions.generated'
 import { ask, backendAt, Problem, VERSION } from './src/lib'
@@ -928,11 +929,15 @@ describe.skipIf(!program)('the backend program, started by the service', () => {
       // Seen the next time this one looks at its lock, which is every few seconds
       await backend.ended
       await backend.stop()
-      // On Windows a line may come between the two, which says that the program was ended
-      expect(said.filter((line) => !line.startsWith('backend: did not stop when asked')).slice(-2)).toEqual([
-        'backend: another service has taken this folder; stopping',
-        'backend: stopped',
-      ])
+      // On Windows lines may come between the two, which say that Windows is asked to end the program and that it has ended, or that the helper that asks it to stop failed
+      expect(
+        said
+          .filter(
+            (line) =>
+              !/^backend: (did not stop when asked|could not be asked to stop|may not have been asked to stop|has gone, though|has ended \(pid)/.test(line),
+          )
+          .slice(-2),
+      ).toEqual(['backend: another service has taken this folder; stopping', 'backend: stopped'])
       expect(readFileSync(lock(), 'utf8')).toBe(theirs)
       rmSync(lock())
     },
@@ -2085,6 +2090,146 @@ describe.skipIf(!program || process.platform === 'win32')('the service, run as t
       await backend.stop()
     }
   }, 120_000)
+})
+
+describe.skipIf(process.platform === 'win32')('a service that is the connector alone, by what the It it joined answers its proof of who it is', () => {
+  let scratch: string
+  let it: string
+  beforeAll(async () => {
+    scratch = mkdtempSync(path.join(os.tmpdir(), 'it-joined-'))
+    it = path.join(scratch, 'it.mjs')
+    await build({
+      entryPoints: [path.join(__dirname, 'src/main.ts')],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      target: 'node22',
+      outfile: it,
+      banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+      loader: { '.md': 'text', '.txt': 'text' },
+      logLevel: 'silent',
+    })
+    mkdirSync(path.join(scratch, 'commands'))
+    symlinkSync(process.execPath, path.join(scratch, 'commands', 'node'))
+  })
+  afterAll(() => rmSync(scratch, { recursive: true, force: true }))
+
+  /** What the It that was joined answers at its door when asked which address it signs under. */
+  type Door = 'the same address' | 'not answering'
+  const started: { child: ChildProcess; it: http.Server }[] = []
+  afterEach(async () => {
+    for (const { child, it } of started.splice(0)) {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill('SIGTERM')
+        await new Promise((resolve) => child.once('exit', resolve))
+      }
+      it.closeAllConnections()
+      await closed(it)
+    }
+  })
+  /**
+   * A machine that joined an It on another computer, whose service is the connector alone, run
+   * as the program itself against a stand-in for that It: one that takes every call, answers
+   * every proof of who the machine is as the test says, and takes no live connection.
+   */
+  async function service(refusal: string, door: Door) {
+    let tokens = 0
+    let at = ''
+    const joined = http.createServer((req, res) => {
+      req.resume().on('end', () => {
+        const answer = (status: number, body: string) => res.writeHead(status, { 'content-type': 'application/json' }).end(body)
+        if (req.url === '/cli/config')
+          return door === 'not answering'
+            ? answer(500, '')
+            : answer(200, JSON.stringify({ protocol: PROTOCOL_VERSION, issuer: at, takes: Object.values(TAKES), now: Date.now() }))
+        if (req.url === '/bridge/token') {
+          tokens++
+          return answer(401, refusal)
+        }
+        answer(200, JSON.stringify({ status: 'success', value: null, logLines: [] }))
+      })
+    })
+    joined.on('upgrade', (_req, socket) => socket.destroy())
+    await new Promise<void>((resolve) => joined.listen(0, '127.0.0.1', resolve))
+    at = `http://127.0.0.1:${(joined.address() as net.AddressInfo).port}`
+    const key = await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey)
+    writeFileSync(path.join(folder, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'the laptop', key, at, issuer: at }))
+    const child = spawn(process.execPath, [it, 'serve', '--log', path.join(folder, 'service.log')], {
+      cwd: folder,
+      env: {
+        PATH: path.join(scratch, 'commands'),
+        HOME: folder,
+        IT_HOME: folder,
+        IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage',
+        IT_HARNESSES: 'none',
+        IT_SHELL_ENV: 'off',
+      },
+      stdio: 'ignore',
+    })
+    started.push({ child, it: joined })
+    const ended = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)))
+    const lines = () =>
+      (existsSync(path.join(folder, 'service.log')) ? readFileSync(path.join(folder, 'service.log'), 'utf8') : '')
+        .split('\n')
+        .filter(Boolean)
+        .map((line) => line.replace(/^\S+ /, ''))
+    return { child, ended, lines, tokens: () => tokens }
+  }
+  const said = (reason: unknown) => JSON.stringify({ error: 'Refused.', reason })
+  const NOT_OURS = "this machine is not one of It's machines any more; stopping"
+
+  test.each([
+    ['that the machine was revoked', said('revoked')],
+    ['that It holds no record of the machine, as after everything was erased', said('unknown')],
+  ])(
+    'answered %s, the service says so, stops, and ends well by itself',
+    async (_name, refusal) => {
+      const ran = await service(refusal, 'the same address')
+      expect(await Promise.race([ran.ended, new Promise((resolve) => setTimeout(() => resolve('still running'), 40_000))])).toBe(0)
+      expect(ran.lines()).toContain(NOT_OURS)
+      expect(ran.lines().slice(-2)).toEqual(['stopped', 'service stopped'])
+      expect(existsSync(path.join(folder, 'connector.json'))).toBe(false)
+    },
+    60_000,
+  )
+
+  test.each([
+    ['nothing that can be read', 'not JSON at all', 'the same address'],
+    ['no reason', '{}', 'the same address'],
+    ['a reason this program does not know', said('a-reason-of-a-later-it'), 'the same address'],
+    ['that the proof does not verify, while its door does not answer which address it signs under', said('signature'), 'not answering'],
+    ['that the machine’s clock is wrong', JSON.stringify({ reason: 'clock', now: 1 }), 'the same address'],
+  ] as [string, string, Door][])(
+    'answered %s, the service runs on with its connector, which asks again',
+    async (_name, refusal, door) => {
+      const ran = await service(refusal, door)
+      expect(await until(() => existsSync(path.join(folder, 'connector.json')))).toBe(true)
+      // Refused as it started, and asked again and again since: the refusal is waited out
+      expect(await until(() => ran.tokens() >= 4 || ran.child.exitCode !== null, 40_000)).toBe(true)
+      expect([ran.child.exitCode, ran.tokens() >= 4]).toEqual([null, true])
+      expect(ran.lines()).not.toContain(NOT_OURS)
+      expect(ran.lines()).not.toContain('stopped')
+      expect(existsSync(path.join(folder, 'connector.json'))).toBe(true)
+      // Asked to stop, it stops as it always does
+      ran.child.kill('SIGTERM')
+      expect(await ran.ended).toBe(0)
+    },
+    90_000,
+  )
+
+  test('answered that the proof does not verify, under the address it has, the connector stops, and the service waits where it is and does not end', async () => {
+    const ran = await service(said('signature'), 'the same address')
+    expect(await until(() => ran.lines().includes('stopped'), 40_000)).toBe(true)
+    // It does not say that the machine was revoked, which It did not say
+    expect(ran.lines()).not.toContain(NOT_OURS)
+    expect(ran.lines()).toContain('It would not take this machine for one of its machines, and did not say that it was revoked; stopping')
+    await new Promise((resolve) => setTimeout(resolve, 3000))
+    expect(ran.child.exitCode).toBeNull()
+    expect(ran.lines()).not.toContain('service stopped')
+    ran.child.kill('SIGTERM')
+    expect(await ran.ended).toBe(0)
+    expect(ran.lines().at(-1)).toBe('service stopped')
+  }, 90_000)
 })
 
 describe('a backend program that cannot be run on this system at all', () => {

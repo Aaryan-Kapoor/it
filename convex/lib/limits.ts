@@ -34,6 +34,12 @@ const RULES = {
   storeSet: { perMinute: 7200, burst: 1200 },
   mount: { perMinute: 120, burst: 60 },
   /**
+   * Open showings asked how they are to come to a page's newest version, each screen once for each
+   * publish. Counted apart from `mount`, so that a page published many times over never uses up
+   * what opening a page needs.
+   */
+  advance: { perMinute: 240, burst: 120 },
+  /**
    * Cards' live previews on the grid, each a showing too, kept by display and not by person: one
    * screen's grid, opened again and again, then never uses up what another screen's grid needs,
    * nor what opening a page needs, which counts under `mount`.
