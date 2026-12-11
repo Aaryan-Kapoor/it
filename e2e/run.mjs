@@ -7452,8 +7452,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       await onPages.goto(`${APP}/`)
       const pill = onPages.locator('.pl-words')
       await awaited('the pages did not show the pill', () => pill.isVisible(), 20_000)
-      // Pressed, the pill is the composer, with the keyboard in its words
-      await pill.click()
+      // Pressed on its words, the pill is the composer, with the keyboard in them. Its middle may be the count of what needs the person
+      await pill.click({ position: { x: 90, y: 28 } })
       await onPages.locator('.cp-words').fill(prompt)
       // Each choice is made in a menu, which a control of the composer opens over it
       const menu = (name) => onPages.locator(`.cp [data-menu="${name}"]`)
