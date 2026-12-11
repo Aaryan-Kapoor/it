@@ -321,6 +321,8 @@ export function TourDialog({ onClose }: { onClose: () => void }) {
   const tour = useTour()
   return (
     <Dialog title={tour.waiting || tour.coming ? 'Your agent gives the tour' : 'Ask your agent for the tour'} onClose={onClose}>
+      {/* What the tour teaches, drawn, over what to say to have it */}
+      {!tour.waiting && !tour.coming && <Loop />}
       <div className="hello-say hello-say--dialog">
         <TourAsk tour={tour} quiet />
       </div>
@@ -473,7 +475,7 @@ function Loop() {
 /** The loop's three stops, each with a small drawing of its own */
 const LOOP: { says: string; draw: ReactNode }[] = [
   {
-    says: 'Your agent makes a page',
+    says: 'Agent makes a page',
     draw: (
       <>
         <rect x="4" y="5" width="14" height="15.5" rx="2.5" />
@@ -483,7 +485,7 @@ const LOOP: { says: string; draw: ReactNode }[] = [
     ),
   },
   {
-    says: 'You use it, on any screen',
+    says: 'You use it anywhere',
     draw: (
       <>
         <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
@@ -493,7 +495,7 @@ const LOOP: { says: string; draw: ReactNode }[] = [
     ),
   },
   {
-    says: 'Your agent hears what you did',
+    says: 'Agent hears what you did',
     draw: (
       <>
         <path d="M5 4.5h14a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-8l-4.5 3.5V17H5a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z" />
@@ -725,21 +727,18 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
               )}
             </Step>
           )}
+          {/* The loop the tour teaches is drawn whether or not an agent is there to give the tour yet: it is what It is */}
           <Step n={owner && apps ? 2 : 1} state={none ? 'next' : 'now'} title="Ask your agent for the tour" recommended>
+            {!none && <p className="hello-tour-why">A new way to work with your agent. Learn it first: it takes a couple of minutes.</p>}
+            <Loop />
             {!none && (
-              <>
-                <p className="hello-tour-why">A new way to work with your agent. Learn it first: it takes a couple of minutes.</p>
-                <Loop />
-                <div className="hello-say">
-                  <TourAsk tour={tour} />
-                </div>
-              </>
+              <div className="hello-say">
+                <TourAsk tour={tour} />
+              </div>
             )}
           </Step>
           <Step n={owner && apps ? 3 : 2} state="next" title="Use the pages your agent makes">
-            <p className="hello-step-said">
-              {none ? 'Your agent builds a page here, and what you do on the page goes back to it.' : 'Open your agent to start. Ask it for anything.'}
-            </p>
+            {!none && <p className="hello-step-said">After the tour, open your agent and ask it for anything.</p>}
           </Step>
         </ol>
         {/* What a setup at a terminal asks and an agent's does not: the other screens, and leaving the tour for later */}
