@@ -116,7 +116,7 @@ describe('the way into the tour, for someone with no pages', () => {
       return host.querySelector('.hello-eyebrow')!.textContent
     }
     expect(await said({})).toBe('It is ready to show pages')
-    expect(host.textContent).toContain('Open your agent to start.')
+    expect(host.textContent).toContain('After the tour, open your agent and ask it for anything.')
     expect(await said({ off: true })).toBe('It is ready to show pages')
     expect(await said({ lastSeenAt: NOW - 10 * 60_000 })).toBe('It is ready to show pages')
     expect(await said({ connectorVersion: null })).toBe('It is ready to show pages')
@@ -204,7 +204,7 @@ describe('the first screen, where no agent app is connected', () => {
     expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')
     expect(host.textContent).toContain('Any other agent can use It too: give it what it skill prints.')
     expect(asksForAnAgent()).toBe(false)
-    expect(host.textContent).not.toContain('Open your agent to start')
+    expect(host.textContent).not.toContain('After the tour, open your agent')
     expect(host.textContent).not.toContain('Or ask for this')
     // Nor is the person sent to the Machines page, where there is nothing to connect
     expect([...host.querySelectorAll('a')].map((a) => a.getAttribute('href'))).not.toContain('/machines')
