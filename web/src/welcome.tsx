@@ -312,19 +312,9 @@ function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof use
   if (more.length > 0)
     return (
       <>
-        {lede ? (
+        {lede && (
           <p className={lede}>
             {`${listed(more)} ${more.length > 1 ? 'are' : 'is'} on this machine and not connected to It. Connect ${more.length > 1 ? 'them' : 'it'}, and ${then}`}
-          </p>
-        ) : (
-          // The apps found, each as a small tag, and the one button that connects them
-          <p className="hello-apps">
-            <span className="sr-only">Found on this machine: </span>
-            {more.map((name) => (
-              <span key={name} className="hello-app">
-                {name}
-              </span>
-            ))}
           </p>
         )}
         <div className="hello-say">
@@ -348,10 +338,26 @@ function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof use
   )
 }
 
-/** One step of how to begin: its number, or a tick once it is done, its name, and what there is to do in it. */
-function Step({ n, state, title, children }: { n: number; state: 'done' | 'now' | 'next'; title: string; children?: ReactNode }) {
+/**
+ * One step of how to begin: its number, or a tick once it is done, its name, and what there is to
+ * do in it. The step that is `recommended` says so in a tag beside its name, and stands out of the
+ * others in a card of its own once it is the one to do.
+ */
+function Step({
+  n,
+  state,
+  title,
+  recommended = false,
+  children,
+}: {
+  n: number
+  state: 'done' | 'now' | 'next'
+  title: string
+  recommended?: boolean
+  children?: ReactNode
+}) {
   return (
-    <li className="hello-step" data-state={state} aria-current={state === 'now' ? 'step' : undefined}>
+    <li className="hello-step" data-state={state} data-recommended={recommended || undefined} aria-current={state === 'now' ? 'step' : undefined}>
       <span className="hello-step-n" aria-hidden="true">
         {state === 'done' ? (
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
@@ -364,6 +370,7 @@ function Step({ n, state, title, children }: { n: number; state: 'done' | 'now' 
       <div className="hello-step-body">
         <h3 className="hello-step-title">
           {title}
+          {recommended && <span className="hello-step-tag">Recommended</span>}
           {state === 'done' && <span className="sr-only"> (done)</span>}
         </h3>
         {children}
@@ -521,7 +528,7 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
         {/* How to begin, as steps that each say how they stand: done, the one to do now, or one still to come */}
         <ol className="hello-steps">
           {owner && apps && (
-            <Step n={1} state={apps.connected.length > 0 ? 'done' : 'now'} title="Connect an agent app">
+            <Step n={1} state={apps.connected.length > 0 ? 'done' : none ? 'now' : 'next'} title="Connect an agent app">
               {apps.connected.length > 0 ? (
                 <>
                   <p className="hello-step-said">{`${listed(apps.connected)} ${apps.connected.length > 1 ? 'are' : 'is'} connected.`}</p>
@@ -546,18 +553,18 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
               )}
             </Step>
           )}
-          <Step n={owner && apps ? 2 : 1} state={none ? 'next' : 'now'} title="Ask it for the tour">
+          <Step n={owner && apps ? 2 : 1} state={none ? 'next' : 'now'} title="Ask your agent for the tour" recommended>
             {!none && (
               <div className="hello-say">
                 <TourAsk tour={tour} />
               </div>
             )}
           </Step>
-          <Step n={owner && apps ? 3 : 2} state="next" title="Use what it puts here">
+          <Step n={owner && apps ? 3 : 2} state="next" title="Use the pages your agent makes">
             <p className="hello-step-said">
               {none
-                ? 'It builds a page here, and what you do on the page goes back to it.'
-                : 'Open your agent to start. It builds a page here, and what you do on the page goes back to the agent.'}
+                ? 'Your agent builds a page here, and what you do on the page goes back to it.'
+                : 'Open your agent to start. Your agent builds a page here, and what you do on the page goes back to it.'}
             </p>
           </Step>
         </ol>

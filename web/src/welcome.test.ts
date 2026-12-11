@@ -242,9 +242,8 @@ describe('the first screen, where no agent app is connected', () => {
     ]
     await shown()
     expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('No agent app is connected yet')
-    // The step to do now names the apps found, each as a tag, over the one button that connects them
+    // The step to do now is connecting them, with the one button that names them and connects them
     expect(host.querySelector('.hello-step[data-state="now"] .hello-step-title')!.textContent).toBe('Connect an agent app')
-    expect([...host.querySelectorAll('.hello-app')].map((app) => app.textContent)).toEqual(['Codex', 'Pi'])
     const go = host.querySelector('.hello-say a.hello-go')!
     expect([go.textContent, go.getAttribute('href')]).toEqual(['Connect Codex and Pi', '/machines'])
     expect(asksForAnAgent()).toBe(false)
