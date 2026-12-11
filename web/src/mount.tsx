@@ -24,6 +24,7 @@ import {
   type MediaKind,
   openedForAPage,
   type PageToSite,
+  PICTURE,
   SANDBOX,
   type SiteToPage,
   STORE_EVERY_MS,
@@ -66,6 +67,7 @@ import {
 } from './media'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
+import { studio } from './studio'
 
 type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string }
 /** What the site asks of the document in a frame and is answered, before the request is named. */
@@ -173,6 +175,10 @@ export interface MadeBy {
   /** The conversation that has the page now (media.ts `ownerOf`). */
   owner: string
 }
+
+/** How long after a page opened by the person is shown it is asked to draw its picture, and how wide its window must be. */
+const OPEN_SHOT_MS = 2500
+const OPEN_SHOT_WIDE = 900
 
 /** How long a showing made ahead is kept for the page to be opened in: well within its ticket's minute. */
 const AHEAD_MS = 30_000
@@ -360,6 +366,27 @@ export function Mount({
   /** The version of the page whose agent this showing has told that its script failed: it is told once for a version. */
   const faulted = useRef<number | null>(null)
   const liveState = useLiveState(artifactId)
+  /** Whether the page's script draws a picture of the page when asked, and the asking that is waited on. */
+  const pageShoots = useRef(false)
+  const shotAsked = useRef<{ requestId: string; mountId: string; version: number; revision: number } | null>(null)
+  // A moment after the page is shown, in front, to the person who opened it, it is asked to draw
+  // a picture of itself for its card on the grid, where none is had of it as it stands. Only of a
+  // page the person opened: no page is run that they have not. And only in a window as wide as a
+  // card's picture is drawn for, so that a phone's narrow page is not what every screen shows
+  const pictured = phase.is === 'shown' ? mount : null
+  useEffect(() => {
+    if (!pictured || behind || !backendTakes(TAKES.shots)) return
+    const at = setTimeout(() => {
+      const to = port.current
+      const revision = liveState.whole()?.type === 'it:state' ? (liveState.whole() as { revision: number }).revision : 0
+      if (!to || !pageShoots.current || window.innerWidth < OPEN_SHOT_WIDE || shotAsked.current) return
+      if (!studio(convex).wantsPicture(artifactId, pictured.version, revision)) return
+      const requestId = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')
+      shotAsked.current = { requestId, mountId: pictured.mountId, version: pictured.version, revision }
+      to.postMessage({ type: 'it:shoot', requestId, width: PICTURE.width, height: PICTURE.height } satisfies SiteToPage)
+    }, OPEN_SHOT_MS)
+    return () => clearTimeout(at)
+  }, [pictured, behind, convex, artifactId, liveState])
   const again = useCallback(() => setAttempt((n) => n + 1), [])
   // What this tab shows, for what the display says of itself: this page's showing and how far it
   // has got, and nothing once the page is left
@@ -1014,6 +1041,22 @@ export function Mount({
         if (typeof message.requestId === 'string') asked.get(message.requestId)?.(message)
         return
       }
+      // The picture the page was asked to draw of itself, heard once, for the asking it answers:
+      // any other is let go of unread
+      if (message.type === 'it:shot') {
+        const picture = message.ok && typeof ImageBitmap !== 'undefined' && message.picture instanceof ImageBitmap ? message.picture : null
+        const was = shotAsked.current
+        if (!was || message.requestId !== was.requestId) {
+          picture?.close()
+          return
+        }
+        shotAsked.current = null
+        if (picture)
+          void studio(convex)
+            .drawnOpen(artifactId, was.mountId, was.version, was.revision, picture)
+            .catch(() => {})
+        return
+      }
       // A showing behind another is not the page yet. What its document asks of the site, as it
       // may the moment it loads, is kept until it is in front: nothing is sent to an agent, no
       // player is laid over the page and no microphone or camera is opened for a document the
@@ -1396,6 +1439,7 @@ export function Mount({
       if (type === 'it:hello') {
         const first = !ready
         pageLive.current = (e.data as { live?: unknown }).live === true
+        pageShoots.current = (e.data as { shoots?: unknown }).shoots === true
         if (!ready) {
           // The page's own script is running: the page is there to be seen
           ready = true

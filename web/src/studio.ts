@@ -8,32 +8,18 @@
 // this screen. Where all of them would take more of the browser's memory than this screen gives
 // them, the ones furthest from the screen are drawn small, and drawn sharp again as they near it.
 //
-// A picture is made where none has been made of the page as it stands: as soon as an agent
-// publishes, by a screen that has the site open, off to one side where nobody sees it, a couple
-// at a time; and for a card on the screen that has none yet, from the page itself, shown live on
-// the card as it was before there were pictures, and let go of once it has drawn itself.
-import { CHANNEL_VERSION, contentPort, type PageToSite, PICTURE, parseJson, SANDBOX, type SiteToPage, STORE_KEY } from '@it/protocol'
+// A picture is made only of a page the person has opened, by the page itself, a moment after it
+// is shown (`mount.tsx`): no page is run that the person has not opened, since some pages begin
+// something, or send something, as they are opened. A card whose page has never been opened, or
+// has none as it stands, shows the picture of a version before, or its cover.
+import { PICTURE } from '@it/protocol'
 import type { ConvexReactClient } from 'convex/react'
-import { useSyncExternalStore } from 'react'
-import { askTwice } from './backend'
-import { api, displayKey, type Id, refusal } from './lib'
+import { api, displayKey, type Id } from './lib'
 
 /** How far beyond the screen a card is near enough to be drawn sharp whatever the room. */
 const NEAR = '1800px 0px'
-/** How many pages are shown out of sight at once to have their pictures drawn: with the grid open, and without. */
-const AT_ONCE = { grid: 3, away: 1 }
-/** How wide and high a page is laid out to be drawn: out of sight, and live on its card. */
-export const SHOWN = { width: PICTURE.width * 2, height: PICTURE.height * 2 }
-/** How long a page shown out of sight may take from being asked for to its picture. */
-const WHOLE_MS = 12_000
-/** How long a page no picture could be made of is left before it is tried again, at the same version. */
-const MISSED_MS = 86_400_000
 /** How long a picture is kept as it is after it was made, though the page's state has changed since. */
 const AFRESH_MS = 60_000
-/** How long after the site has begun pictures are made where the grid is not open. */
-const SETTLE_MS = 1500
-/** How long after the grid was last scrolled pictures are made again, which is heavy. */
-const QUIET_MS = 500
 /** The size a canvas far from the screen is drawn at, where there is no room to draw it sharp. */
 const SMALL = { width: 128, height: 80 }
 /** How many pictures are decoded at once, and how many askings for files are on their way at once. */
@@ -98,9 +84,6 @@ function keepAcross(across: number): void {
   }
 }
 
-const pagesAt = () => `${location.protocol}//${location.hostname}:${contentPort(Number(location.port) || (location.protocol === 'https:' ? 443 : 80))}`
-const random = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')
-
 /** How much of the browser's memory this screen gives to drawn pictures: more on one that says it has more. */
 function budget(): number {
   const gb = (navigator as { deviceMemory?: number }).deviceMemory
@@ -135,19 +118,13 @@ export interface Studio {
   listed(pages: readonly Listed[] | undefined): void
   /** Hands a card its page's canvas, drawn on already where the picture is had. Gives back how the card lets go of it. */
   attach(box: HTMLElement, artifactId: Id<'artifacts'>): () => void
-  /** Whether a card shows its page live for now, to have its picture drawn from it: it is on the screen, and there is no picture of the page at all. */
-  wantsLive(artifactId: Id<'artifacts'>): boolean
   /** The grid is hidden under a page opened from it, or shown again. */
   gridHidden(hidden: boolean): void
   isHidden(): boolean
-  /** A page is being made ready as its card is pressed, or no longer is: nothing is drawn out of sight meanwhile. */
-  quiet(now: boolean): void
-  /** The card has begun to show its page live, and goes on until the page's picture is drawn on its canvas. */
-  holdLive(artifactId: Id<'artifacts'>): void
-  /** Keeps the picture that a page shown live on its card drew of itself. */
-  drawnLive(artifactId: Id<'artifacts'>, mountId: string, version: number, revision: number, picture: ImageBitmap): void
-  /** The page shown live on its card could not draw itself: it is not shown live for that again. */
-  liveFailed(artifactId: Id<'artifacts'>): void
+  /** Whether a picture is wanted of a page that is open, at the version and state's revision it shows: there is none of it in this screen's scheme as it stands. */
+  wantsPicture(artifactId: Id<'artifacts'>, version: number, revision: number): boolean
+  /** Keeps the picture an open page drew of itself. */
+  drawnOpen(artifactId: Id<'artifacts'>, mountId: string, version: number, revision: number, picture: ImageBitmap): Promise<void>
   watch(fn: () => void): () => void
 }
 
@@ -161,32 +138,12 @@ function make(convex: ConvexReactClient): Studio {
   const cards = new Map<string, Card>()
   const byBox = new Map<Element, Card>()
   let pages = new Map<string, Listed>()
-  /** Pages no picture could be made of, at the version that failed. */
-  const failed = new Map<string, number>()
-  /** Pages being drawn out of sight now, and pages shown live on their card until their picture is drawn. */
-  const shooting = new Set<string>()
-  /** The versions of pages no picture could be made of, as the backend says, and when. */
-  const misses = new Map<string, { version: number; at: number }>()
-  /** How each page being drawn out of sight now is let go of before it is done. */
-  const stops = new Map<string, () => void>()
-  const live = new Set<string>()
-  /** The state's revision of the pages on the screen, as the backend last said. */
-  const revisions = new Map<string, number>()
   const asking = new Set<string>()
   let fetching = 0
   let decoding = 0
-  let scrolledAt = 0
-  let pausedUntil = 0
   let started = false
-  /** Whether the grid is hidden under a page opened from it: it is kept as it is, and nothing on it is drawn or shown live. */
+  /** Whether the grid is hidden under a page opened from it: it is kept as it is, and nothing on it is drawn. */
   let hidden = false
-  /** Whether a page is being made ready as its card is pressed, while which nothing is drawn out of sight. */
-  let quieted = false
-  let startedAt = 0
-  /** Whether the browser has said which cards are on the screen. */
-  let looked = false
-  let later: ReturnType<typeof setTimeout> | undefined
-  let room: HTMLElement | null = null
   const watchers = new Set<() => void>()
   const told = () => {
     for (const fn of watchers) fn()
@@ -243,8 +200,6 @@ function make(convex: ConvexReactClient): Studio {
         h.file = entry.file
         h.width = width
         h.canvas.dataset.shown = width > SMALL.width ? 'true' : 'small'
-        // A card shown live lets its page go once its picture is drawn sharp
-        if (width > SMALL.width && live.delete(artifactId)) told()
       })
       .catch(() => {
         h.unreadable = entry.file
@@ -331,54 +286,13 @@ function make(convex: ConvexReactClient): Studio {
 
   // ---------- what is to be made ----------
 
-  /** Whether the picture kept of a page is of it as it stands: of its newest version, and of the state it has now, give or take a minute. */
-  const current = (p: Listed): boolean => {
-    const e = index?.get(p.id)
+  /** Whether the picture kept of a page is of it as an open page shows it: its version, this screen's scheme, and its state, give or take a minute. */
+  const wantsPicture = (artifactId: string, version: number, revision: number): boolean => {
+    if (!index || !complete) return false
+    const e = index.get(artifactId)
     // A picture drawn as the other scheme shows the page in colours this screen does not
-    if (!e || e.version !== p.version || e.scheme !== schemeNow()) return false
-    const r = revisions.get(p.id)
-    return r === undefined || r <= e.revision || Date.now() - e.at < AFRESH_MS
-  }
-  const wantsLive = (artifactId: string): boolean => {
-    if (hidden) return false
-    if (live.has(artifactId)) return true
-    const card = cards.get(artifactId)
-    const p = pages.get(artifactId)
-    if (!index || !complete || !card?.inView || !p || p.version === null || failed.get(artifactId) === p.version || shooting.has(artifactId)) return false
-    // A page that has a picture, of a version before, shows that until a new one is drawn out of sight: running it live is what the picture spares the screen
-    return !index.has(artifactId)
-  }
-
-  function shootSome(order: string[]): void {
-    const now = Date.now()
-    // Nothing is drawn out of sight while a page is open: a page shown out of sight can hold
-    // most of the few connections a browser makes to the pages' port, and the open page's own
-    // files would wait behind it
-    if (!index || !complete || hidden || quieted || document.visibilityState !== 'visible' || now < pausedUntil) return
-    const onGrid = cards.size > 0 && !hidden
-    // Nothing is drawn out of sight until it is known which cards are on the screen, which show their page live instead, or a moment after the site has begun where there is no grid
-    if (onGrid ? !looked : now - startedAt < SETTLE_MS) {
-      clearTimeout(later)
-      later = setTimeout(schedule, onGrid ? 100 : startedAt + SETTLE_MS - now)
-      return
-    }
-    if (onGrid && now - scrolledAt < QUIET_MS) {
-      clearTimeout(later)
-      later = setTimeout(schedule, scrolledAt + QUIET_MS - now)
-      return
-    }
-    // While cards on the screen are showing their pages live, as on the first visit, nothing else
-    // is drawn out of sight: it would share the browser's work with the pages being shown
-    if (live.size > 0) return
-    const most = onGrid ? AT_ONCE.grid : AT_ONCE.away
-    for (const id of order) {
-      if (shooting.size >= most) return
-      const p = pages.get(id)
-      if (!p || p.version === null || current(p) || shooting.has(id) || live.has(id) || failed.get(id) === p.version || wantsLive(id)) continue
-      const miss = misses.get(id)
-      if (miss && miss.version === p.version && now - miss.at < MISSED_MS) continue
-      void shoot(p)
-    }
+    if (!e || e.version !== version || e.scheme !== schemeNow()) return true
+    return revision > e.revision && Date.now() - e.at >= AFRESH_MS
   }
 
   // ---------- keeping a picture ----------
@@ -406,128 +320,12 @@ function make(convex: ConvexReactClient): Studio {
     schedule()
   }
 
-  /** The page's whole state, as a document that has just been given its channel is sent it. */
-  const stateOf = async (artifactId: Id<'artifacts'>): Promise<Extract<SiteToPage, { type: 'it:state' }>> => {
-    const answer = (await convex.query(api.state.live, { artifactId })) as { revision: number; state?: string; kept?: [string, string | null][] }
-    const parsed = answer.state === undefined ? undefined : parseJson(answer.state)
-    const agent = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {}
-    const kept = (answer.kept ?? []).filter((k): k is [string, string] => k[1] !== null).map(([key, json]) => [key, parseJson(json)] as const)
-    return { type: 'it:state', state: kept.length > 0 ? { ...agent, [STORE_KEY]: Object.fromEntries(kept) } : agent, revision: answer.revision }
-  }
-
-  /** Where pages are shown to be drawn: in the window's corner, a pixel of it, under everything and seen by nobody. A frame that is off the screen altogether is not drawn by the browser, and its page would have nothing to draw of itself. */
-  const darkroom = (): HTMLElement => {
-    if (room?.isConnected) return room
-    room = document.createElement('div')
-    room.className = 'darkroom'
-    room.setAttribute('aria-hidden', 'true')
-    document.body.append(room)
-    return room
-  }
-
-  async function shoot(p: Listed): Promise<void> {
-    const artifactId = p.id as Id<'artifacts'>
-    shooting.add(p.id)
-    let frame: HTMLIFrameElement | null = null
-    let channel: MessageChannel | null = null
-    let onMessage: ((e: MessageEvent) => void) | null = null
-    let over: ReturnType<typeof setTimeout> | undefined
-    let shown: string | null = null
-    try {
-      const made = await askTwice(convex, async (calls) => {
-        const m = await calls.mutation(api.mounts.create, { artifactId, displayKey: displayKey(), picture: true })
-        const { ticket } = await calls.action(api.mounts.ticket, { mountId: m.mountId })
-        return { address: `${pagesAt()}/open/${ticket}`, mountId: m.mountId, version: m.version }
-      })
-      shown = made.mountId
-      const state = await stateOf(artifactId)
-      const picture = await new Promise<ImageBitmap>((resolve, reject) => {
-        over = setTimeout(() => reject(new Error('slow')), WHOLE_MS)
-        // Let go of at once when a page is opened, which is to have the browser's connections to itself
-        stops.set(p.id, () => reject(new Error('stopped')))
-        const requestId = random()
-        let answered = ''
-        let taken = false
-        const mine = document.createElement('iframe')
-        frame = mine
-        mine.className = 'darkroom-frame'
-        mine.setAttribute('sandbox', SANDBOX)
-        mine.setAttribute('allow', "focus-without-user-activation 'none'")
-        mine.referrerPolicy = 'no-referrer'
-        mine.tabIndex = -1
-        mine.width = String(SHOWN.width)
-        mine.height = String(SHOWN.height)
-        onMessage = (e: MessageEvent) => {
-          if (e.source !== mine.contentWindow) return
-          const said = e.data as { type?: unknown; doc?: unknown; shoots?: unknown } | null
-          if (said?.type !== 'it:hello' || typeof said.doc !== 'string' || !said.doc || said.doc === answered) return
-          // A document whose script draws no picture, as one of an It before this, has none to give
-          if (said.shoots !== true) return reject(new Error('cannot'))
-          answered = said.doc
-          channel?.port1.close()
-          channel = new MessageChannel()
-          const port = channel.port1
-          port.onmessage = (m) => {
-            const asked = m.data as PageToSite | null
-            if (asked?.type === 'it:shot') {
-              const picture = asked.ok && typeof ImageBitmap !== 'undefined' && asked.picture instanceof ImageBitmap ? asked.picture : null
-              // Taken once, for the picture asked for: any other is let go of unread
-              if (asked.requestId !== requestId || taken) return picture?.close()
-              taken = true
-              if (picture) resolve(picture)
-              else reject(new Error('none'))
-              return
-            }
-            if (asked?.type === 'it:lapsed') return reject(new Error('lapsed'))
-            // Nothing done in it reaches the backend: what it asks is refused, so that a script waiting on an answer is given one
-            if (asked?.type !== 'it:action' && asked?.type !== 'it:store') return
-            const id = typeof asked.requestId === 'string' ? asked.requestId.slice(0, 100) : ''
-            port.postMessage({
-              type: 'it:result',
-              requestId: id,
-              ok: false,
-              error: 'This is a picture of the page. Open the page to use it.',
-            } satisfies SiteToPage)
-          }
-          ;(e.source as Window).postMessage({ type: 'it:port', v: CHANNEL_VERSION }, '*', [channel.port2])
-          port.postMessage(state)
-          port.postMessage({ type: 'it:shoot', requestId, width: PICTURE.width, height: PICTURE.height } satisfies SiteToPage)
-        }
-        window.addEventListener('message', onMessage)
-        mine.src = made.address
-        darkroom().append(mine)
-      })
-      await keepShot(p.id, made.mountId, made.version, state.revision, picture)
-    } catch (err) {
-      const said = refusal(err) as { code: string; retryAfterMs?: unknown }
-      if (said.code === 'rate_limited') pausedUntil = Math.max(pausedUntil, Date.now() + (typeof said.retryAfterMs === 'number' ? said.retryAfterMs : 1000))
-      else if (p.version !== null && !(err instanceof Error && err.message === 'stopped')) {
-        failed.set(p.id, p.version)
-        // Said to every screen, which then leaves the page as it is until it is published again or a day has passed
-        if (shown) void convex.mutation(api.pictures.missed, { mountId: shown }).catch(() => {})
-      }
-    } finally {
-      clearTimeout(over)
-      if (onMessage) window.removeEventListener('message', onMessage)
-      ;(channel as MessageChannel | null)?.port1.close()
-      ;(frame as HTMLIFrameElement | null)?.remove()
-      shooting.delete(p.id)
-      stops.delete(p.id)
-      schedule()
-    }
-  }
-
   // ---------- the cards on the screen ----------
 
   const seen = (which: 'inView' | 'near') => (entries: IntersectionObserverEntry[]) => {
     for (const e of entries) {
       const card = byBox.get(e.target)
       if (card) card[which] = e.isIntersecting
-    }
-    if (which === 'inView') {
-      looked = true
-      askRevisions()
-      told()
     }
     schedule()
   }
@@ -548,44 +346,6 @@ function make(convex: ConvexReactClient): Studio {
           schedule()
         })
       : null
-  window.addEventListener(
-    'scroll',
-    () => {
-      scrolledAt = Date.now()
-    },
-    { capture: true, passive: true },
-  )
-  document.addEventListener('visibilitychange', () => schedule())
-
-  // The state's revision of the pages on the screen, so that a picture of a page whose state has
-  // moved on is made again. Asked of the cards on the screen alone, once the grid has been still
-  let revisionWatch: (() => void) | null = null
-  let revisionKey = ''
-  let revisionLater: ReturnType<typeof setTimeout> | undefined
-  function askRevisions(): void {
-    clearTimeout(revisionLater)
-    revisionLater = setTimeout(() => {
-      const ids = [...cards.values()]
-        .filter((c) => c.inView)
-        .map((c) => c.artifactId)
-        .slice(0, PICTURE.revisionsAtOnce)
-      const key = ids.join()
-      if (key === revisionKey) return
-      revisionKey = key
-      revisionWatch?.()
-      revisionWatch = null
-      if (!ids.length) return
-      const w = convex.watchQuery(api.pictures.revisions, { displayKey: displayKey(), artifactIds: ids })
-      revisionWatch = w.onUpdate(() => {
-        try {
-          for (const r of w.localQueryResult() ?? []) revisions.set(r.artifactId, r.revision)
-          schedule()
-        } catch {
-          // Nothing is known of them, and their pictures stay as they are
-        }
-      })
-    }, QUIET_MS)
-  }
 
   // ---------- the index ----------
 
@@ -613,7 +373,6 @@ function make(convex: ConvexReactClient): Studio {
   function start(): void {
     if (started) return
     started = true
-    startedAt = Date.now()
     // The pages, heard of the moment they arrive, before the site has drawn their cards: their
     // first pictures are decoding while it does
     const list = convex.watchQuery(api.artifacts.list, {})
@@ -637,10 +396,6 @@ function make(convex: ConvexReactClient): Studio {
         return
       }
       if (answer === undefined) return
-      if (answer !== null) {
-        misses.clear()
-        for (const m of answer.misses) misses.set(m.artifactId, m)
-      }
       const got = answer?.pictures ?? null
       if (got === null) {
         // A display that is given no pictures, as one that is locked, makes none and shows none
@@ -707,7 +462,6 @@ function make(convex: ConvexReactClient): Studio {
         if (cards.size) fetchFiles(order)
         paint(order)
       }
-      shootSome(order)
     })
   }
 
@@ -745,41 +499,15 @@ function make(convex: ConvexReactClient): Studio {
         schedule()
       }
     },
-    wantsLive,
     gridHidden(now) {
       if (hidden === now) return
       hidden = now
-      if (now) {
-        live.clear()
-        for (const stop of [...stops.values()]) stop()
-      }
       told()
       schedule()
     },
     isHidden: () => hidden,
-    quiet(now) {
-      if (quieted === now) return
-      quieted = now
-      if (now) for (const stop of [...stops.values()]) stop()
-      schedule()
-    },
-    holdLive(artifactId) {
-      live.add(artifactId)
-    },
-    drawnLive(artifactId, mountId, version, revision, picture) {
-      keepShot(artifactId, mountId, version, revision, picture).catch(() => {
-        failed.set(artifactId, version)
-        live.delete(artifactId)
-        told()
-      })
-    },
-    liveFailed(artifactId) {
-      const p = pages.get(artifactId)
-      if (p?.version != null) failed.set(artifactId, p.version)
-      live.delete(artifactId)
-      told()
-      schedule()
-    },
+    wantsPicture,
+    drawnOpen: keepShot,
     watch(fn) {
       watchers.add(fn)
       return () => void watchers.delete(fn)
@@ -796,9 +524,4 @@ export function studio(convex: ConvexReactClient): Studio {
     studios.set(convex, made)
   }
   return made
-}
-
-/** Whether a card shows its page live for now, as the grid's pictures say. */
-export function useWantsLive(s: Studio, artifactId: Id<'artifacts'>): boolean {
-  return useSyncExternalStore(s.watch, () => s.wantsLive(artifactId))
 }

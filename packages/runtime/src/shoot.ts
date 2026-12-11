@@ -17,7 +17,8 @@ export default async function shoot(width: number, height: number): Promise<Imag
   await within(document.fonts.ready, FONTS_MS)
   await new Promise((done) => setTimeout(done, STILL_MS))
   const across = Math.max(1, window.innerWidth)
-  const down = Math.max(1, window.innerHeight)
+  // The picture is of the document from its top, as tall as the picture's own shape makes it at this width
+  const down = Math.max(1, window.innerHeight, (across * height) / width)
   // Only what is on the first screen is drawn: the picture shows no more, and copying every
   // element of a long page is what makes drawing it slow, which holds up every other page the
   // browser shows in the same process meanwhile. What lies wholly below or beside the screen is

@@ -492,10 +492,6 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     lastOpen.current = openSlug
     if (was !== undefined && was !== openSlug) forget(was)
   }, [openSlug])
-  // Nor is anything drawn out of sight while a page is being made ready: it would share the browser's work with it
-  useEffect(() => {
-    if (shots) studio(convex).quiet(prepared !== null)
-  }, [shots, convex, prepared])
   useEffect(() => {
     if (shots) studio(convex).gridHidden(pageOpen)
   }, [shots, convex, pageOpen])
