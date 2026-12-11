@@ -35,15 +35,15 @@ vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
 let root: Root
 let host: HTMLElement
 const opener = () => [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Type to Claude Code')!
-const box = () => host.querySelector<HTMLInputElement>('.page-talk-form input')
+const box = () => host.querySelector<HTMLTextAreaElement>('.page-talk-form textarea')
 const send = () => host.querySelector<HTMLButtonElement>('.page-talk-send')!
-const line = () => host.querySelector('.page-talk-said span')?.textContent ?? null
+const line = () => host.querySelector('.page-talk-said .page-talk-text')?.textContent ?? null
 const tick = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)))
 /** Types into the box as a person does, so that the site hears of it. */
 async function type(text: string) {
   const input = box()!
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text)
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
