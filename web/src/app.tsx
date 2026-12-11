@@ -72,6 +72,12 @@ import { TourDialog, useTourOpens } from './welcome'
 export function App() {
   const { loaded, paired, user, session } = useSession()
   const { isLoading, isAuthenticated } = useConvexAuth()
+  // The pages, what is known of their pictures and the first screen's pictures are asked for the
+  // moment the live connection knows who this is, beside the display's registering and not after it
+  const early = useConvex()
+  useEffect(() => {
+    if (paired && isAuthenticated) studio(early).listed(undefined)
+  }, [paired, isAuthenticated, early])
   // Whose clicks may be sent from this browser right now: the person it is paired for, and
   // nobody else's. Which session of theirs it is goes with it, for whatever is begun under one
   outboxBelongsTo(paired ? user : null, paired ? session : null, loaded)
