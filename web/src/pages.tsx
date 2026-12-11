@@ -2,7 +2,19 @@
 
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
-import { Component, type CSSProperties, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  Component,
+  type CSSProperties,
+  memo,
+  type ReactNode,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import {
   copy,
   IconBack,
@@ -78,6 +90,9 @@ const SORTS: Record<Sort, (a: Card, b: Card) => number> = {
   za: (a, b) => b.title.localeCompare(a.title),
 }
 
+/** How many cards are drawn at once as the grid first appears, which is more than a screen holds; the rest are drawn a moment after. */
+const FIRST_CARDS = 36
+
 /** How long the pointer rests on a card before its page's showing is made ahead. */
 const REST_AHEAD_MS = 90
 
@@ -110,6 +125,12 @@ export const Grid = memo(function Grid({
   place?: GridPlace
 }) {
   const now = useNow()
+  // The first cards are drawn at once and the rest a moment after, so that the screen has its
+  // cards as soon as can be. A grid that is to be put back where it was scrolled to is drawn whole
+  // The first cards are drawn at once and the rest just after, in the background, so that the
+  // screen has its cards as soon as can be and the pictures of those on it are drawn in between.
+  // A grid that is to be put back where it was scrolled to is drawn whole
+  const whole = useDeferredValue(pages !== undefined, false) || (place?.top ?? 0) > 0
   const [sort, setSort] = useState<Sort>(place?.sort ?? 'newest')
   const [by, setBy] = useState<string | null>(place?.by ?? null)
   const restore = useCallback(
@@ -230,7 +251,7 @@ export const Grid = memo(function Grid({
             )}
           </li>
         )}
-        {shown.map((p) => (
+        {(whole ? shown : shown.slice(0, FIRST_CARDS)).map((p) => (
           <li key={p.id} className={`card page-card${menu === p.id ? ' is-menu-open' : ''}`}>
             <div className="card-frame-box">
               <a
@@ -483,13 +504,37 @@ function Lock({ display, page, here }: { display: LockableDisplay; page: { id: s
   )
 }
 
-export function PageView({ slug, user, owner, display = null }: { slug: string; user: string; owner: boolean; display?: LockableDisplay | null }) {
+export function PageView({
+  slug,
+  user,
+  owner,
+  display = null,
+  listed,
+}: {
+  slug: string
+  user: string
+  owner: boolean
+  display?: LockableDisplay | null
+  /** The page as the grid lists it, from which it is shown at once, while the rest of what is said of it is on its way. */
+  listed?: Card
+}) {
   const { service } = useSession()
-  const page = useQuery(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
+  const asked = useQuery(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
+  // Until the page's own record comes, it is shown from what the grid lists of it, and its bar says
+  // only its name: what its agent is doing, and the rest, are said once they are known
+  const ready = asked !== undefined && asked !== null
+  const early = useMemo(
+    () =>
+      !ready && listed && listed.slug === slug && listed.version !== null
+        ? ({ ...listed, run: null, said: null, pending: 0 } as unknown as NonNullable<typeof asked>)
+        : undefined,
+    [ready, listed, slug],
+  )
+  const page = ready ? asked : early
   const now = useNow()
   useEffect(() => {
-    if (page) wasShown.add(slug)
-  }, [page, slug])
+    if (ready) wasShown.add(slug)
+  }, [ready, slug])
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
   /** Whether the box to type to the page's agent in is open, and the button that opens it. */
@@ -500,14 +545,14 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
   // beside the title are not
   const recent = useQuery(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip')
   /** What is known of whether the page's agent is at work. Functions from before they said it, kept while this program's would not load, say nothing of a turn. */
-  const work: Work | undefined = page
-    ? { turn: (page as { turn?: Turn | null }).turn ?? null, machineSeenAt: page.machineSeenAt, stoppedAt: page.stoppedAt }
+  const work: Work | undefined = ready
+    ? { turn: (asked as { turn?: Turn | null }).turn ?? null, machineSeenAt: asked.machineSeenAt, stoppedAt: asked.stoppedAt }
     : undefined
-  const underWay = page ? inHand(recent, page.answeredAt ?? null, page.run !== null && page.run !== undefined, now, work) : false
+  const underWay = ready && page ? inHand(recent, page.answeredAt ?? null, page.run !== null && page.run !== undefined, now, work) : false
   // Every page is told what the bar goes by: whether its agent is at work, and where what was done on it has got to. As text, so that it is sent on only when it changes
   // Not while It cannot be reached: what the page was last told of its agent may be long out of date by then
   const unreachable = useUnreachable()
-  const progress = page ? progressFor(recent, unreachable ? undefined : work, now, (page as { listening?: Listening }).listening) : null
+  const progress = ready && page ? progressFor(recent, unreachable ? undefined : work, now, (page as { listening?: Listening }).listening) : null
   const progressSaid = progress ? JSON.stringify(progress) : null
   useEffect(() => {
     if (page) document.title = `${page.title} · It`
@@ -582,7 +627,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
         <RefusedLately user={user} artifactId={page.id} />
         {/* What became of what was done on the page is said aloud too, to whoever cannot see it change */}
         <span className="page-nav-said" role="status">
-          {page.run ? (
+          {!ready ? null : page.run ? (
             <Working
               // Another run of the conversation is another thing to stop: what was asked of the one before is not said of it
               key={page.run.identity}
@@ -659,7 +704,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
           <FullscreenButton />
         </div>
       </header>
-      {page.version !== null && (
+      {ready && page.version !== null && (
         <Talk
           // Another page is another box: what was being typed to one agent is not sent to the next
           key={page.id}

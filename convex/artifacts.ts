@@ -23,6 +23,8 @@ const card = (a: Doc<'artifacts'>, pending: number, machineName: string | null) 
   updatedAt: a.updatedAt,
   agent: a.agent ?? null,
   machine: machineName,
+  // Which machine, by its id, which with the conversation says whose the page is: a screen can begin showing the page from this alone
+  machineId: a.machineId ?? null,
   session: a.session ?? null,
   pending,
   pinned: a.pinned ?? false,

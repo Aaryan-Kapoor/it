@@ -884,7 +884,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const keepGrid = Boolean(slug) && sitePath === '/' && lockedTo === undefined
   const page = slug && (
     <Guard key={path} shown={slug}>
-      <PageView slug={slug} user={user} owner={owner} display={display ?? null} />
+      <PageView slug={slug} user={user} owner={owner} display={display ?? null} listed={pages?.find((p) => p.slug === slug)} />
     </Guard>
   )
   const view = (

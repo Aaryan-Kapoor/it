@@ -37,7 +37,11 @@ const QUIET_MS = 500
 /** The size a canvas far from the screen is drawn at, where there is no room to draw it sharp. */
 const SMALL = { width: 128, height: 80 }
 /** How many pictures are decoded at once, and how many askings for files are on their way at once. */
-const DECODING = 6
+const DECODING = 8
+/** How many of the first pages are drawn sharp before their cards are on the screen, which is about a screen and a half. */
+const AHEAD_OF_CARDS = 16
+/** Where this browser keeps the width its cards were last drawn at, so that pictures can be drawn before the cards are there to be measured. */
+const ACROSS = 'it.cardAcross'
 const FETCHING = 3
 /** How many files the first asking is for: about a screen's worth, which comes soonest. */
 const FIRST_FILES = 12
@@ -69,6 +73,24 @@ interface Card {
   across: number
   inView: boolean
   near: boolean
+}
+
+/** The width, in the screen's own pixels, this browser's cards were last measured at, if it has been kept. */
+function lastAcross(): number {
+  try {
+    const n = Number(localStorage.getItem(ACROSS))
+    return Number.isFinite(n) && n > 0 && n <= 4096 ? n : 0
+  } catch {
+    return 0
+  }
+}
+function keepAcross(across: number): void {
+  if (Math.abs(across - lastAcross()) < 2) return
+  try {
+    localStorage.setItem(ACROSS, String(Math.round(across)))
+  } catch {
+    // Measured afresh on the next visit
+  }
 }
 
 const pagesAt = () => `${location.protocol}//${location.hostname}:${contentPort(Number(location.port) || (location.protocol === 'https:' ? 443 : 80))}`
@@ -245,17 +267,22 @@ function make(convex: ConvexReactClient): Studio {
   /** Draws every picture there is: sharp nearest the screen first while there is room, every card on the screen and near it sharp whatever the room, and the rest small. */
   function paint(order: string[]): void {
     if (!index) return
-    const measured = [...cards.values()].find((c) => c.across > 0)?.across
-    // The first size report arrives before paint. Guessing first can decode a whole batch twice.
+    const measured = [...cards.values()].find((c) => c.across > 0)?.across || lastAcross()
+    // A width guessed wrong would have a whole batch decoded twice: with none measured on this
+    // screen yet, now or on an earlier visit, nothing is drawn until the first card is measured
     if (sizes && !measured) return
-    const guess = measured ?? 320 * devicePixelRatio
+    const guess = measured || 320 * devicePixelRatio
+    // Before the cards are there, only the first of them are drawn, ready for the cards to be handed them
+    const before = cards.size === 0
     let left = allowed
+    let ahead = 0
     for (const id of order) {
       if (!index.has(id)) continue
+      if (before && ahead++ >= AHEAD_OF_CARDS) return
       const card = cards.get(id)
       const width = Math.max(SMALL.width + 1, Math.min(PICTURE.width, Math.round(card?.across || guess)))
       const cost = 4 * width * heightOf(width)
-      const sharp = !!card && (card.inView || card.near || left >= cost)
+      const sharp = before || (!!card && (card.inView || card.near || left >= cost))
       if (sharp) left -= cost
       if (!draw(id, sharp ? width : SMALL.width)) return
     }
@@ -490,7 +517,10 @@ function make(convex: ConvexReactClient): Studio {
           for (const e of entries) {
             const card = byBox.get(e.target)
             const across = e.devicePixelContentBoxSize?.[0]?.inlineSize ?? e.contentRect.width * devicePixelRatio
-            if (card && across > 0) card.across = across
+            if (card && across > 0) {
+              card.across = across
+              keepAcross(across)
+            }
           }
           schedule()
         })
@@ -540,6 +570,19 @@ function make(convex: ConvexReactClient): Studio {
     if (started) return
     started = true
     startedAt = Date.now()
+    // The pages, heard of the moment they arrive, before the site has drawn their cards: their
+    // first pictures are decoding while it does
+    const list = convex.watchQuery(api.artifacts.list, {})
+    const heard = () => {
+      try {
+        const got = list.localQueryResult()
+        if (got) take(got as Listed[])
+      } catch {
+        // The site hears of it as well, and says so
+      }
+    }
+    list.onUpdate(heard)
+    heard()
     const w = convex.watchQuery(api.pictures.index, { displayKey: displayKey() })
     const read = () => {
       let answer: { pictures: Entry[]; misses: { artifactId: string; version: number; at: number }[] } | null | undefined
@@ -594,6 +637,16 @@ function make(convex: ConvexReactClient): Studio {
     )
   }
 
+  /** The pages there are, in the order the grid shows them when nothing else is chosen. */
+  let tookFrom: readonly Listed[] | null = null
+  function take(list: readonly Listed[]): void {
+    if (list === tookFrom) return
+    tookFrom = list
+    const sorted = [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
+    pages = new Map(sorted.map((p) => [p.id, p]))
+    schedule()
+  }
+
   let scheduled = false
   function schedule(): void {
     if (scheduled) return
@@ -601,9 +654,11 @@ function make(convex: ConvexReactClient): Studio {
     queueMicrotask(() => {
       scheduled = false
       const order = nearestFirst()
-      // While a page is open its grid keeps the canvases exactly as the reader left them.
-      if (cards.size && !hidden) {
-        fetchFiles(order)
+      // While a page is open its grid keeps the canvases exactly as the reader left them. Before
+      // the grid's cards are there, the pictures of the first of them are drawn, from what came
+      // with the index, so that the cards have them the moment they are
+      if (!hidden) {
+        if (cards.size) fetchFiles(order)
         paint(order)
       }
       shootSome(order)
@@ -613,10 +668,7 @@ function make(convex: ConvexReactClient): Studio {
   return {
     listed(list) {
       start()
-      if (!list) return
-      const sorted = [...list].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt)
-      pages = new Map(sorted.map((p) => [p.id, p]))
-      schedule()
+      if (list) take(list)
     },
     attach(box, artifactId) {
       start()
