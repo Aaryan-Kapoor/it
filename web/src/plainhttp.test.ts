@@ -485,7 +485,7 @@ describe('the whole site, paired, on plain http', () => {
 
     // The tour's sentence, copied
     await press('Take the tour')
-    await press('Copy prompt', host.querySelector('.modal-panel')!)
+    await press('Copy', host.querySelector('.modal-panel')!)
     expect(copied).toEqual(['Give me the It tour.'])
     expect(host.querySelector('.modal-panel .copyable-btn')?.textContent).toBe('Copied')
     await key(document, 'Escape')
