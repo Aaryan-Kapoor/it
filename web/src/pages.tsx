@@ -96,6 +96,17 @@ const FIRST_CARDS = 36
 /** How long the pointer rests on a card before its page's showing is made ahead. */
 const REST_AHEAD_MS = 90
 
+/** A card's line of who made the page and when it last changed, which alone is drawn again as time passes: the grid's other cards are not. */
+function Ago({ agent, machine, updatedAt }: { agent: string | null; machine: string | null; updatedAt: number }) {
+  const now = useNow()
+  return <>{[agentName(agent), machine, ago(updatedAt, now)].filter(Boolean).join(' · ')}</>
+}
+/** The mark on a card whose page changed within the last minute, which alone is drawn again as time passes. */
+function Live({ updatedAt }: { updatedAt: number }) {
+  const now = useNow()
+  return now - updatedAt < LIVE_MS ? <span className="card-live">live</span> : null
+}
+
 /** A page changed this lately is marked as live on its card. */
 const LIVE_MS = 60_000
 
@@ -124,7 +135,6 @@ export const Grid = memo(function Grid({
   onQuery: (q: string) => void
   place?: GridPlace
 }) {
-  const now = useNow()
   // The first cards are drawn at once and the rest a moment after, so that the screen has its
   // cards as soon as can be. A grid that is to be put back where it was scrolled to is drawn whole
   // The first cards are drawn at once and the rest just after, in the background, so that the
@@ -283,7 +293,7 @@ export const Grid = memo(function Grid({
               >
                 {/* A still picture of the page, where the backend keeps them, and otherwise its cover: no page runs on the grid */}
                 {shots && p.version !== null ? <Picture key={p.id} artifactId={p.id as Id<'artifacts'>} title={p.title} cover={cover(p)} /> : cover(p)}
-                {now - p.updatedAt < LIVE_MS && <span className="card-live">live</span>}
+                <Live updatedAt={p.updatedAt} />
                 {p.pending > 0 && (
                   <span className="badge card-badge" title="Waiting for your agent">
                     {p.pending > 9 ? '9+' : p.pending}
@@ -347,7 +357,9 @@ export const Grid = memo(function Grid({
                   {p.pinned && <span className="card-pin" role="img" aria-label="Pinned" />}
                   {p.title}
                 </a>
-                <span className="card-meta card-sub">{[agentName(p.agent), p.machine, ago(p.updatedAt, now)].filter(Boolean).join(' · ')}</span>
+                <span className="card-meta card-sub">
+                  <Ago agent={p.agent} machine={p.machine} updatedAt={p.updatedAt} />
+                </span>
               </div>
               {/* A screen that cannot hover is shown this in place of the tray, which it opens. Opened from the keyboard, it takes the focus to the first action */}
               {owner && (

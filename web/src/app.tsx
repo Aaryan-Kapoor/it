@@ -487,10 +487,34 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // A page opened from its card is no longer one made ready: leaving it lets it go
   const openSlug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   const lastOpen = useRef(openSlug)
+  /**
+   * The page just left, kept in the page layer out of sight until the grid has been drawn again:
+   * taking a page down is work for the browser, which then comes after the person sees the grid
+   */
+  const lingering = useRef<string | null>(null)
+  const [, drawnAgain] = useState(0)
+  const leftJustNow = openSlug === undefined ? (lingering.current ?? (lastOpen.current !== openSlug ? (lastOpen.current ?? null) : null)) : null
   useEffect(() => {
     const was = lastOpen.current
     lastOpen.current = openSlug
     if (was !== undefined && was !== openSlug) forget(was)
+    if (openSlug !== undefined || was === undefined) {
+      lingering.current = null
+      return
+    }
+    lingering.current = was
+    let second = 0
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => {
+        if (lingering.current !== was) return
+        lingering.current = null
+        drawnAgain((n) => n + 1)
+      })
+    })
+    return () => {
+      cancelAnimationFrame(first)
+      cancelAnimationFrame(second)
+    }
   }, [openSlug])
   useEffect(() => {
     if (shots) studio(convex).gridHidden(pageOpen)
@@ -895,10 +919,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // The page layer holds the page that is open, or, while the grid is shown, the page made ready
   // as its card is pressed, out of sight, which the click that opens it then only shows
   const readied = !slug && path === '/' && prepared !== null && lockedTo === undefined ? prepared : null
-  const layerSlug = slug ?? readied
+  const layerSlug = slug ?? leftJustNow ?? readied
   const layerHidden = !slug
   const page = layerSlug && (
-    <Guard key={layerSlug} shown={layerSlug}>
+    <Guard key={layerSlug} shown={layerSlug} quiet={layerHidden}>
       <PageView slug={layerSlug} user={user} owner={owner} display={display ?? null} listed={pages?.find((p) => p.slug === layerSlug)} prepared={layerHidden} />
     </Guard>
   )
@@ -1371,7 +1395,7 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
 }
 
 /** Catches a refusal thrown while showing a view, such as a page that does not exist. */
-export class Guard extends Component<{ children: ReactNode; shown?: string }, { error: unknown }> {
+export class Guard extends Component<{ children: ReactNode; shown?: string; quiet?: boolean }, { error: unknown }> {
   override state = { error: null as unknown }
   static getDerivedStateFromError(error: unknown) {
     return { error }
@@ -1432,6 +1456,8 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
   override render() {
     if (!this.state.error) return this.props.children
     if (this.gone()) return <main className="page-view" role="status" />
+    // A view out of sight, as a page made ready or just left, says nothing of what went wrong
+    if (this.props.quiet) return null
     const r = refusal(this.state.error)
     // Being refused as nobody is not this view's to explain: it goes up, where the site asks whether this browser is still paired
     if (r.code === 'unauthenticated') throw this.state.error

@@ -2656,7 +2656,10 @@ li.card {
 .site[data-hidden] {
   position: absolute;
   inset: 0;
-  visibility: hidden;
+  /* Unseen by being clear, which is the one element's own: hiding it any way that its cards
+     inherit would have the browser go over every card of the grid each time a page is opened
+     and each time it is left */
+  opacity: 0;
   pointer-events: none;
 }
 
