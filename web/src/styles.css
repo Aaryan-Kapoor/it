@@ -52,16 +52,16 @@
   /* The two colours, and the three surfaces mixed from them. In the dark the ground is black,
      with nothing lit, as an OLED screen shows it */
   --bg: #000000;
-  --fg: #f4f4f5;
-  --surface: #0f0f11;
-  --surface-2: #161619;
-  --sunken: #060607;
-  --control: #18181b;
-  --control-hover: #202024;
+  --fg: #f5f5f5;
+  --surface: #0e0e0e;
+  --surface-2: #151515;
+  --sunken: #070707;
+  --control: #171717;
+  --control-hover: #1f1f1f;
 
-  --fg-muted: #a5a5ae;
-  --fg-faint: #77777f;
-  --fg-ghost: #3b3b41;
+  --fg-muted: #a3a3a3;
+  --fg-faint: #767676;
+  --fg-ghost: #3a3a3a;
 
   --panel: rgba(255, 255, 255, 0.045);
   --panel-2: rgba(255, 255, 255, 0.08);
@@ -70,7 +70,7 @@
   --line-strong: rgba(255, 255, 255, 0.15);
   --highlight: rgba(255, 255, 255, 0.045);
   --scrim: rgba(0, 0, 0, 0.58);
-  --ring: rgba(244, 244, 245, 0.62);
+  --ring: rgba(245, 245, 245, 0.62);
 
   --ok: #34d399;
   --wait: #f5b942;
@@ -84,7 +84,7 @@
   --accent: var(--fg);
 
   /* What sits over a page's picture, whatever its colours */
-  --chip-bg: rgba(10, 10, 11, 0.82);
+  --chip-bg: rgba(10, 10, 10, 0.82);
   --chip-fg: #ffffff;
   --chip-line: rgba(255, 255, 255, 0.14);
   --chip-hover: rgba(255, 255, 255, 0.16);
@@ -141,26 +141,26 @@
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: light;
-    --bg: #f5f5f6;
-    --fg: #111113;
+    --bg: #f5f5f5;
+    --fg: #111111;
     --surface: #ffffff;
     --surface-2: #ffffff;
-    --sunken: #f2f2f4;
+    --sunken: #f2f2f2;
     --control: #ffffff;
-    --control-hover: #f4f4f5;
+    --control-hover: #f4f4f4;
 
-    --fg-muted: #5d5d66;
-    --fg-faint: #85858e;
-    --fg-ghost: #d2d2d7;
+    --fg-muted: #5e5e5e;
+    --fg-faint: #868686;
+    --fg-ghost: #d4d4d4;
 
-    --panel: rgba(17, 17, 19, 0.035);
-    --panel-2: rgba(17, 17, 19, 0.065);
-    --line: rgba(17, 17, 19, 0.09);
-    --line-soft: rgba(17, 17, 19, 0.065);
-    --line-strong: rgba(17, 17, 19, 0.16);
+    --panel: rgba(0, 0, 0, 0.035);
+    --panel-2: rgba(0, 0, 0, 0.065);
+    --line: rgba(0, 0, 0, 0.09);
+    --line-soft: rgba(0, 0, 0, 0.065);
+    --line-strong: rgba(0, 0, 0, 0.16);
     --highlight: rgba(255, 255, 255, 0);
     --scrim: rgba(24, 24, 27, 0.3);
-    --ring: rgba(17, 17, 19, 0.55);
+    --ring: rgba(0, 0, 0, 0.55);
 
     --ok: #0a7a4e;
     --wait: #b54708;
@@ -168,15 +168,15 @@
     --danger-solid: #d92d20;
 
     --chip-bg: rgba(255, 255, 255, 0.9);
-    --chip-fg: #111113;
-    --chip-line: rgba(17, 17, 19, 0.12);
-    --chip-hover: rgba(17, 17, 19, 0.08);
-    --chip-shadow: 0 1px 2px rgba(16, 18, 22, 0.1), 0 6px 18px -8px rgba(16, 18, 22, 0.3);
+    --chip-fg: #111111;
+    --chip-line: rgba(0, 0, 0, 0.12);
+    --chip-hover: rgba(0, 0, 0, 0.08);
+    --chip-shadow: 0 1px 2px rgba(0, 0, 0, 0.1), 0 6px 18px -8px rgba(0, 0, 0, 0.3);
 
-    --shadow-raised: 0 1px 2px rgba(16, 18, 22, 0.06);
-    --shadow-card: 0 1px 2px rgba(16, 18, 22, 0.06), 0 8px 24px -14px rgba(16, 18, 22, 0.16);
-    --shadow-lift: 0 2px 6px rgba(16, 18, 22, 0.07), 0 18px 40px -18px rgba(16, 18, 22, 0.22);
-    --shadow-pop: 0 2px 8px rgba(16, 18, 22, 0.08), 0 32px 80px -28px rgba(16, 18, 22, 0.3);
+    --shadow-raised: 0 1px 2px rgba(0, 0, 0, 0.06);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 24px -14px rgba(0, 0, 0, 0.16);
+    --shadow-lift: 0 2px 6px rgba(0, 0, 0, 0.07), 0 18px 40px -18px rgba(0, 0, 0, 0.22);
+    --shadow-pop: 0 2px 8px rgba(0, 0, 0, 0.08), 0 32px 80px -28px rgba(0, 0, 0, 0.3);
   }
 }
 
@@ -1893,9 +1893,9 @@ input.card-title::selection {
   .page-talk {
     --interactive: #ffffff;
     --line: rgba(0, 0, 0, 0.1);
-    --fg: #0b0c0e;
-    --fg-muted: color-mix(in oklab, #0b0c0e 62%, #f6f6f7);
-    --fg-ghost: color-mix(in oklab, #0b0c0e 22%, #f6f6f7);
+    --fg: #0b0b0b;
+    --fg-muted: color-mix(in oklab, #0b0b0b 62%, #f6f6f6);
+    --fg-ghost: color-mix(in oklab, #0b0b0b 22%, #f6f6f6);
   }
 }
 
