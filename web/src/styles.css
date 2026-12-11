@@ -4810,27 +4810,42 @@ a.hello-go {
   text-wrap: pretty;
 }
 /* The loop the tour teaches: three stops, each a small drawing over a few words, joined by
-   arrows, with a line under them back to the first; a light goes from one to the next */
+   arrows, with an arc over them from the last back down into the first; a light goes from one
+   to the next. The arc runs from the middle of the first stop to the middle of the last */
 .hello-loop {
+  --loop-gap: 22px;
+  --loop-end: calc((100% - 2 * var(--loop-gap)) / 6);
   position: relative;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 22px;
+  gap: var(--loop-gap);
   width: 100%;
-  margin: 2px 0 12px;
+  margin: 16px 0 2px;
   padding: 0;
   list-style: none;
 }
+.hello-loop::before {
+  content: "";
+  position: absolute;
+  left: var(--loop-end);
+  right: var(--loop-end);
+  top: -12px;
+  height: 12px;
+  border: 1px solid var(--line-strong);
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+}
+/* Its head, pointing down into the first stop */
 .hello-loop::after {
   content: "";
   position: absolute;
-  left: 16.6%;
-  right: 16.6%;
-  bottom: -12px;
-  height: 14px;
-  border: 1px solid var(--line-strong);
-  border-top: 0;
-  border-radius: 0 0 12px 12px;
+  left: calc(var(--loop-end) - 3px);
+  top: -5px;
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid var(--fg-faint);
+  border-bottom: 1.5px solid var(--fg-faint);
+  transform: rotate(45deg);
 }
 .hello-loop-part {
   position: relative;
@@ -4920,7 +4935,7 @@ a.hello-go {
 }
 @media (max-width: 380px) {
   .hello-loop {
-    gap: 14px;
+    --loop-gap: 14px;
   }
   .hello-loop-part:not(:last-child)::after {
     right: -12px;
@@ -5958,6 +5973,9 @@ fieldset.media-bar {
   /* How an app stands goes under its name, as a tag in line with what is said of it */
   .checks .row > .row-main {
     flex-basis: 100%;
+  }
+  .row:not(:has(> .row-main > .row-sub)):has(> .row-actions) > .row-main {
+    flex: 1 1 120px;
   }
   .checks .check-note {
     flex: none;
