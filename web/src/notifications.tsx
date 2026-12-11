@@ -74,11 +74,12 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
       <p className={`note-text ${kind}-text`}>{n.text}</p>
       {n.buttons.length > 0 && (
         <div className="note-buttons toast-actions">
-          {n.buttons.map((b) => (
+          {n.buttons.map((b, i) => (
             <button
               key={b.action}
               type="button"
-              className={`toast-btn${n.answer === b.action ? ' toast-btn--chosen' : ''}`}
+              // The agent's first answer is the one it offers first, and is drawn as the one to press
+              className={`toast-btn${i === 0 ? ' toast-btn--first' : ''}${n.answer === b.action ? ' toast-btn--chosen' : ''}`}
               aria-pressed={n.answer === b.action}
               disabled={n.answer !== null || sending !== null}
               onClick={(e) => {
@@ -125,6 +126,9 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
     </>
   )
 }
+
+/** A notification's words cut to a few, to name a button that belongs to it */
+const short = (text: string) => (text.length > 60 ? `${text.slice(0, 57).trimEnd()}…` : text)
 
 /** New notifications, shown over whatever is on screen. */
 export function Toasts() {
@@ -254,14 +258,25 @@ function TrayItem({ n, place, now, onOpen, onDismiss }: { n: Note; place: string
       <div className="note-foot">
         <span className="notif-item-meta">{ago(n.at, now)}</span>
         {n.slug && (
-          <button type="button" className="link notif-clear" onClick={onOpen}>
-            Open
+          <button type="button" className="link notif-open" onClick={onOpen}>
+            Open page<span className="sr-only">{`: ${short(n.text)}`}</span>
           </button>
         )}
         {/* An x to put it away, named for what it puts away */}
-        <button type="button" className="notif-x" title="Dismiss" onClick={onDismiss}>
+        <button
+          type="button"
+          className="notif-x"
+          title="Dismiss"
+          onClick={(e) => {
+            // The keyboard goes on to the next one's x, or the one before's, or the tray, and is not left nowhere as this one goes
+            const item = e.currentTarget.closest('li')
+            const next = (item?.nextElementSibling ?? item?.previousElementSibling)?.querySelector<HTMLButtonElement>('.notif-x')
+            ;(next ?? item?.closest<HTMLElement>('.notif-panel'))?.focus()
+            onDismiss()
+          }}
+        >
           <IconX />
-          <span className="sr-only">Dismiss</span>
+          <span className="sr-only">{`Dismiss: ${short(n.text)}`}</span>
         </button>
       </div>
     </li>
@@ -328,7 +343,11 @@ export function Bell({ compact = false }: { compact?: boolean }) {
               <button
                 type="button"
                 className="link notif-clear"
-                onClick={() => void dismiss({ key: displayKey(), ids: (notes ?? []).map((n) => n.id as Id<'notifications'>) })}
+                onClick={() => {
+                  // What the keyboard was on goes, and the tray it was in stays
+                  panel.current?.focus()
+                  void dismiss({ key: displayKey(), ids: (notes ?? []).map((n) => n.id as Id<'notifications'>) })
+                }}
               >
                 Clear all
               </button>
