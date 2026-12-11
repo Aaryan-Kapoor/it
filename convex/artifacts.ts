@@ -249,7 +249,7 @@ export async function removeArtifact(ctx: MutationCtx, a: Doc<'artifacts'>) {
   for (const p of await ctx.db
     .query('pictures')
     .withIndex('by_artifact', (q) => q.eq('artifactId', a._id))
-    .take(2)) {
+    .take(4)) {
     await ctx.db.delete(p.file)
     await ctx.db.delete(p._id)
   }

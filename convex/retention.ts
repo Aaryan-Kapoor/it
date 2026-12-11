@@ -45,7 +45,7 @@ async function removeHangers(ctx: MutationCtx, artifactId: Id<'artifacts'>): Pro
   const pictures = await ctx.db
     .query('pictures')
     .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
-    .take(2)
+    .take(4)
   for (const p of pictures) {
     await ctx.db.delete(p.file)
     await ctx.db.delete(p._id)

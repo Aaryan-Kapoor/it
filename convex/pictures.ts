@@ -30,11 +30,17 @@ function typeOf(bytes: Uint8Array): Doc<'pictures'>['type'] | null {
   return null
 }
 
-const pictureOf = (ctx: QueryCtx, artifactId: Id<'artifacts'>) =>
-  ctx.db
+type Scheme = 'light' | 'dark'
+const scheme = v.optional(v.union(v.literal('light'), v.literal('dark')))
+const schemeOf = (p: Doc<'pictures'>): Scheme => p.scheme ?? 'light'
+/** The picture of a page drawn in the scheme asked for, or, with `either`, in the other where there is none in that one. */
+async function pictureOf(ctx: QueryCtx, artifactId: Id<'artifacts'>, wanted: Scheme, either = false): Promise<Doc<'pictures'> | null> {
+  const both = await ctx.db
     .query('pictures')
     .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
-    .first()
+    .take(4)
+  return both.find((p) => schemeOf(p) === wanted) ?? (either ? (both[0] ?? null) : null)
+}
 
 /** The display that asks, where it may be shown pictures: a display locked to a page shows no grid, and is given none. */
 async function shownOn(ctx: QueryCtx, c: Browser, displayKey: string): Promise<Doc<'displays'> | null> {
@@ -68,8 +74,9 @@ const missOf = (ctx: QueryCtx, artifactId: Id<'artifacts'>) =>
     .first()
 
 export const keep = mutation({
-  args: { mountId: v.string(), revision: v.number(), bytes: v.bytes() },
-  handler: async (ctx, { mountId, revision, bytes }) => {
+  // `scheme`: whether the screen that drew it shows pages as light or as dark
+  args: { mountId: v.string(), revision: v.number(), bytes: v.bytes(), scheme },
+  handler: async (ctx, { mountId, revision, bytes, scheme: drawnIn = 'light' }) => {
     const c = await requireBrowser(ctx)
     const { user } = c
     const { m, display } = await showingFor(ctx, c, mountId)
@@ -77,11 +84,12 @@ export const keep = mutation({
     if (bytes.byteLength > PICTURE.bytes || !type) fail('invalid', 'That is no picture It keeps.')
     const artifact = await ctx.db.get(m.artifactId)
     if (!artifact || artifact.userId !== user._id || artifact.currentVersion !== m.version) return { kept: false as const }
-    const before = await pictureOf(ctx, m.artifactId)
+    const before = await pictureOf(ctx, m.artifactId, drawnIn)
     const file = await ctx.db.insert('pictureFiles', { userId: user._id, bytes })
     const now = {
       userId: user._id,
       artifactId: m.artifactId,
+      scheme: drawnIn,
       version: m.version,
       revision: Math.max(0, Math.floor(revision)),
       at: Date.now(),
@@ -137,7 +145,15 @@ export const index = query({
       .withIndex('by_user', (q) => q.eq('userId', c.user._id))
       .collect()
     return {
-      pictures: all.map((p) => ({ artifactId: p.artifactId, version: p.version, revision: p.revision, at: p.at, type: p.type, file: p.file })),
+      pictures: all.map((p) => ({
+        artifactId: p.artifactId,
+        scheme: schemeOf(p),
+        version: p.version,
+        revision: p.revision,
+        at: p.at,
+        type: p.type,
+        file: p.file,
+      })),
       misses: misses.map((m) => ({ artifactId: m.artifactId, version: m.version, at: m.at })),
     }
   },
@@ -149,8 +165,9 @@ export const index = query({
  * beside the index, so that the first screen of cards has its pictures in one asking.
  */
 export const first = query({
-  args: { displayKey: v.string() },
-  handler: async (ctx, { displayKey }) => {
+  // `scheme`: whether the screen shows pages as light or as dark, whose pictures are sent where there are any
+  args: { displayKey: v.string(), scheme },
+  handler: async (ctx, { displayKey, scheme: wanted = 'light' }) => {
     const c = await requireBrowser(ctx)
     if (!(await shownOn(ctx, c, displayKey))) return []
     const recent = await ctx.db
@@ -161,11 +178,21 @@ export const first = query({
     const order = recent
       .filter((a) => a.currentVersion !== undefined)
       .sort((a, b) => Number(b.pinned ?? false) - Number(a.pinned ?? false) || b.updatedAt - a.updatedAt)
-    const out: { artifactId: Id<'artifacts'>; version: number; revision: number; at: number; type: string; file: Id<'pictureFiles'>; bytes: ArrayBuffer }[] = []
+    const out: {
+      artifactId: Id<'artifacts'>
+      scheme: Scheme
+      version: number
+      revision: number
+      at: number
+      type: string
+      file: Id<'pictureFiles'>
+      bytes: ArrayBuffer
+    }[] = []
     for (const a of order.slice(0, PICTURE.firstAtOnce)) {
-      const p = await pictureOf(ctx, a._id)
+      const p = await pictureOf(ctx, a._id, wanted, true)
       const f = p ? await ctx.db.get(p.file) : null
-      if (p && f) out.push({ artifactId: a._id, version: p.version, revision: p.revision, at: p.at, type: p.type, file: p.file, bytes: f.bytes })
+      if (p && f)
+        out.push({ artifactId: a._id, scheme: schemeOf(p), version: p.version, revision: p.revision, at: p.at, type: p.type, file: p.file, bytes: f.bytes })
     }
     return out
   },

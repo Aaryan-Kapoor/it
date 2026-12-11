@@ -46,7 +46,12 @@ const FETCHING = 3
 /** How many files the first asking is for: about a screen's worth, which comes soonest. */
 const FIRST_FILES = 12
 
-type Entry = { artifactId: Id<'artifacts'>; version: number; revision: number; at: number; type: string; file: Id<'pictureFiles'> }
+type Scheme = 'light' | 'dark'
+type Entry = { artifactId: Id<'artifacts'>; scheme: Scheme; version: number; revision: number; at: number; type: string; file: Id<'pictureFiles'> }
+
+/** Whether this screen shows pages as light or as dark, as the site and the pages both follow the browser's setting. */
+const dark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null
+const schemeNow = (): Scheme => (dark?.matches ? 'dark' : 'light')
 /** A page as the site lists it. */
 export interface Listed {
   id: string
@@ -325,7 +330,8 @@ function make(convex: ConvexReactClient): Studio {
   /** Whether the picture kept of a page is of it as it stands: of its newest version, and of the state it has now, give or take a minute. */
   const current = (p: Listed): boolean => {
     const e = index?.get(p.id)
-    if (!e || e.version !== p.version) return false
+    // A picture drawn as the other scheme shows the page in colours this screen does not
+    if (!e || e.version !== p.version || e.scheme !== schemeNow()) return false
     const r = revisions.get(p.id)
     return r === undefined || r <= e.revision || Date.now() - e.at < AFRESH_MS
   }
@@ -375,11 +381,21 @@ function make(convex: ConvexReactClient): Studio {
     picture.close()
     if (!blob) throw new Error('large')
     const bytes = await blob.arrayBuffer()
-    const kept = await convex.mutation(api.pictures.keep, { mountId, revision, bytes })
+    const drawnIn = schemeNow()
+    const kept = await convex.mutation(api.pictures.keep, { mountId, revision, bytes, scheme: drawnIn })
     if (!kept.kept) return
     // Drawn at once, and kept for every other display, which the index says a moment later
     files.set(kept.file, blob)
-    index?.set(artifactId, { artifactId: artifactId as Id<'artifacts'>, version, revision, at: Date.now(), type: blob.type, file: kept.file })
+    if (drawnIn === schemeNow())
+      index?.set(artifactId, {
+        artifactId: artifactId as Id<'artifacts'>,
+        scheme: drawnIn,
+        version,
+        revision,
+        at: Date.now(),
+        type: blob.type,
+        file: kept.file,
+      })
     schedule()
   }
 
@@ -566,6 +582,27 @@ function make(convex: ConvexReactClient): Studio {
 
   // ---------- the index ----------
 
+  /** Every picture the backend last told of, of both schemes. */
+  let latest: Entry[] = []
+  /** For each page, its picture in this screen's scheme, or in the other where it has none yet, which is shown until one is drawn. */
+  const chosen = (all: Entry[]): Map<string, Entry> => {
+    const want = schemeNow()
+    const out = new Map<string, Entry>()
+    for (const e of all) {
+      const had = out.get(e.artifactId)
+      if (!had || (had.scheme !== want && e.scheme === want)) out.set(e.artifactId, e)
+    }
+    return out
+  }
+  // The screen changed between light and dark: each card shows the picture of its own scheme where there is one, and the rest are drawn
+  dark?.addEventListener('change', () => {
+    if (!index || !complete) return
+    const now = chosen(latest)
+    for (const [id, e] of index) if (!now.has(id) && Date.now() - e.at < 10_000) now.set(id, e)
+    index = now
+    schedule()
+  })
+
   function start(): void {
     if (started) return
     started = true
@@ -606,9 +643,11 @@ function make(convex: ConvexReactClient): Studio {
         told()
         return
       }
-      const now = new Map<string, Entry>(got.map((e) => [e.artifactId, e]))
+      latest = got
+      const now = chosen(got)
       // A picture made in this browser a moment ago is there before the index says so
-      for (const [id, e] of index ?? []) if (!now.has(id) && Date.now() - e.at < 10_000) now.set(id, e)
+      for (const [id, e] of index ?? [])
+        if (Date.now() - e.at < 10_000 && (!now.has(id) || (e.scheme === schemeNow() && now.get(id)?.scheme !== e.scheme))) now.set(id, e)
       for (const [id, h] of held) if (!now.has(id)) blank(h)
       index = now
       complete = true
@@ -621,7 +660,7 @@ function make(convex: ConvexReactClient): Studio {
     w.onUpdate(read)
     read()
     // The pictures of the first screen, files and all, in one asking beside the index
-    convex.query(api.pictures.first, { displayKey: displayKey() }).then(
+    convex.query(api.pictures.first, { displayKey: displayKey(), scheme: schemeNow() }).then(
       (got) => {
         if (complete && !index) return
         for (const { bytes, ...e } of got) {

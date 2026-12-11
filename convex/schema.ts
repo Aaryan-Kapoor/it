@@ -617,6 +617,8 @@ export default defineSchema({
   pictures: defineTable({
     userId: v.id('users'),
     artifactId: v.id('artifacts'),
+    /** Whether the page was drawn as a screen set to light or to dark shows it; light where not said. A page has a picture of each at most. */
+    scheme: v.optional(v.union(v.literal('light'), v.literal('dark'))),
     version: v.number(),
     revision: v.number(),
     at: v.number(),

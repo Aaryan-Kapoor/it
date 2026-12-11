@@ -4331,6 +4331,22 @@ describe('showing a page', () => {
       expect([(await index())!.map((e) => e.version), await sizes()]).toEqual([[1], [52]])
     })
 
+    test('a page has a picture for a screen set to light and one for a screen set to dark, each kept in the place of its own, and the first screen is sent its own where there is one', async () => {
+      const { alice, p, preview, keep, index } = await drawn()
+      await keep()
+      await alice.browser.mutation(api.pictures.keep, { mountId: preview.mountId, revision: 0, bytes: webp(60), scheme: 'dark' })
+      expect((await index())!.map((e) => [e.scheme, new Set([e.file]).size]).sort()).toEqual([
+        ['dark', 1],
+        ['light', 1],
+      ])
+      // Another dark one takes the place of the dark one, and leaves the light one
+      await alice.browser.mutation(api.pictures.keep, { mountId: preview.mountId, revision: 0, bytes: webp(70), scheme: 'dark' })
+      expect((await index())!.map((e) => e.scheme).sort()).toEqual(['dark', 'light'])
+      const first = (scheme: 'light' | 'dark') => alice.browser.query(api.pictures.first, { displayKey: displayKey('alice'), scheme })
+      expect((await first('dark')).map((e) => [e.artifactId, e.scheme, new Uint8Array(e.bytes).length])).toEqual([[p.artifactId, 'dark', 82]])
+      expect((await first('light')).map((e) => [e.scheme, new Uint8Array(e.bytes).length])).toEqual([['light', 52]])
+    })
+
     test('a version no picture could be made of is told to every screen, until a picture is kept, and is gone with its page', async () => {
       const { t, alice, p, preview, keep, misses } = await drawn()
       await alice.browser.mutation(api.pictures.missed, { mountId: preview.mountId })
