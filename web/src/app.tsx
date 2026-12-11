@@ -1058,7 +1058,7 @@ function TopBar({
             value={search.query}
             onChange={(e) => search.onQuery(e.target.value)}
           />
-          <button type="button" className="grid-kbd" title={`Find a ${NOUN.one} (⌘K)`} aria-label={`Find a ${NOUN.one}`} onClick={search.onFind}>
+          <button type="button" className="grid-kbd" title={`Find a ${NOUN.one} (⌘K)`} aria-label={`Find a ${NOUN.one} (⌘K)`} onClick={search.onFind}>
             ⌘K
           </button>
         </span>
