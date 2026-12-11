@@ -18,7 +18,7 @@ import {
 } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
-import { Copyable, Dialog } from './dialog'
+import { Copyable, Dialog, Why } from './dialog'
 import { ago, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
 import { NoAddress, OtherAddresses, useWhere } from './network'
 import { RevokeMachine } from './paired'
@@ -479,6 +479,9 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
     )
   const machineId = m.id as Id<'machines'>
   const known = m.harnesses.filter((h) => (HARNESSES as readonly string[]).includes(h.id))
+  // Apps It cannot connect to here yet are named together in one line: there is nothing to do about them on this page
+  const usable = known.filter((h) => h.addon !== 'unavailable')
+  const notYet = known.filter((h) => h.addon === 'unavailable')
 
   return (
     <section className="panel">
@@ -531,119 +534,137 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
           {m.connectorVersion === null ? 'Run it setup on this machine to look for agent apps.' : 'No agent app was found on this machine.'}
         </p>
       ) : (
-        <ul className="rows checks">
-          {known.map((h) => {
-            const wanted = m.wanted.includes(h.id)
-            const fixed = h.addon === 'unavailable' || h.addon === 'too_old'
-            const is = standing(h, wanted, online)
-            // Only for a selected app It can reopen a closed conversation of
-            const couldWake = wanted && !fixed && (WAKES as readonly string[]).includes(h.id)
-            // And only on a machine of a system It reopens conversations on
-            const wakeable = couldWake && wakesOn(m.system, m.reopens)
-            const wakes = m.wakes.some((w) => w.harness === h.id)
-            // Whether a conversation It reopens runs under the app's own automatic reviewer: only for an app that has one, and only said where Auto-wake is on
-            // The mode its reopened conversations run in: only for an app that offers a choice, and only said where Auto-wake is on
-            const modes = wakeable && wakes ? WAKE_MODES[h.id as AppName] : undefined
-            const mode = wakeModeOf(m.wakeModes, h.id)
-            // Whether the person has chosen a mode for it here, or the app's default is in force only because nothing was chosen.
-            // Showing the choice never chooses: only a click does
-            const chosenHere = (m.wakeModes ?? []).some((w) => w.harness === h.id)
-            return (
-              <li key={h.id} className="row">
-                <label className="row-main switch-row">
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-checked={wanted}
-                    checked={wanted}
-                    disabled={fixed}
-                    // One box at a time: two ticked in quick succession must not undo each other
-                    onChange={(e) => act(toggle({ machineId, harness: h.id, on: e.target.checked }))}
-                  />
-                  <span className="row-name check-name">
-                    {LABEL[h.id] ?? h.id}
-                    {h.version && <span className="mono row-version">{h.version}</span>}
-                  </span>
-                </label>
-                <span className="status check-note" data-tone={is.tone} title={is.title}>
-                  {is.word}
-                </span>
-                {/* Why, and what to do about it, in words that can be read without a pointer */}
-                {is.tone !== 'ok' && is.detail && <span className="row-detail">{is.detail}</span>}
-                {wanted && h.addon === 'disabled' && (TURNS_ON as readonly string[]).includes(h.id) && <TurnBackOn m={m} h={h} online={online} act={act} />}
-                {wakeable && (
-                  <label
-                    className="row-detail switch-row wake-row"
-                    title="Runs this agent on this machine, with nobody watching, when you use a page whose conversation is closed."
-                  >
+        usable.length > 0 && (
+          <ul className="rows checks">
+            {usable.map((h) => {
+              const wanted = m.wanted.includes(h.id)
+              const fixed = h.addon === 'unavailable' || h.addon === 'too_old'
+              const is = standing(h, wanted, online)
+              // Only for a selected app It can reopen a closed conversation of
+              const couldWake = wanted && !fixed && (WAKES as readonly string[]).includes(h.id)
+              // And only on a machine of a system It reopens conversations on
+              const wakeable = couldWake && wakesOn(m.system, m.reopens)
+              const wakes = m.wakes.some((w) => w.harness === h.id)
+              // Whether a conversation It reopens runs under the app's own automatic reviewer: only for an app that has one, and only said where Auto-wake is on
+              // The mode its reopened conversations run in: only for an app that offers a choice, and only said where Auto-wake is on
+              const modes = wakeable && wakes ? WAKE_MODES[h.id as AppName] : undefined
+              const mode = wakeModeOf(m.wakeModes, h.id)
+              // Whether the person has chosen a mode for it here, or the app's default is in force only because nothing was chosen.
+              // Showing the choice never chooses: only a click does
+              const chosenHere = (m.wakeModes ?? []).some((w) => w.harness === h.id)
+              return (
+                <li key={h.id} className="row">
+                  <label className="row-main switch-row">
                     <input
                       type="checkbox"
                       role="switch"
-                      aria-checked={wakes}
-                      aria-label={`Auto-wake ${LABEL[h.id] ?? h.id}`}
-                      checked={wakes}
-                      // A connection failure must not stop the owner from turning existing permission off.
-                      disabled={!wakes && h.addon !== 'connected' && h.addon !== 'needs_approval'}
-                      onChange={(e) => act(wake({ machineId, harness: h.id, on: e.target.checked }))}
+                      aria-checked={wanted}
+                      checked={wanted}
+                      disabled={fixed}
+                      // One box at a time: two ticked in quick succession must not undo each other
+                      onChange={(e) => act(toggle({ machineId, harness: h.id, on: e.target.checked }))}
                     />
-                    <span className="wake-name">Auto-wake</span>
-                    {/* Said where it can be read, and not only where a pointer rests: it is on from the start, and it runs an agent with nobody there */}
-                    <span className="row-sub">
-                      {wakes && h.runtime?.state === 'incompatible'
-                        ? 'On, waiting for the add-on to be repaired'
-                        : wakes && h.runtime?.idle === false
-                          ? 'On, waiting while this app is open'
-                          : wakes
-                            ? 'On. When you use a page whose conversation is closed, It reopens it and runs this agent here with nobody watching'
-                            : 'Off. A click waits until you open its conversation again'}
+                    <span className="row-name check-name">
+                      {LABEL[h.id] ?? h.id}
+                      {h.version && <span className="mono row-version">{h.version}</span>}
                     </span>
                   </label>
-                )}
-                {modes && (
-                  <div className="row-detail wake-modes">
-                    <label className="wake-name wake-modes-name" htmlFor={`wake-mode-${machineId}-${h.id}`}>
-                      How {LABEL[h.id] ?? h.id} is reopened
-                    </label>
-                    {modes.choices.length === 1 ? (
-                      // One mode is no choice: its name, as plain text
-                      <span id={`wake-mode-${machineId}-${h.id}`} className="wake-mode-one">
-                        {modes.choices[0]!.label}
-                      </span>
-                    ) : (
-                      <select
-                        id={`wake-mode-${machineId}-${h.id}`}
-                        className="grid-sort wake-mode-pick"
-                        // Nothing chosen shows the starting value as that, and choosing the same mode makes it a choice of the person's own
-                        value={chosenHere ? (mode ?? '') : ''}
-                        onChange={(e) => {
-                          if (e.target.value) act(chooseMode({ machineId, harness: h.id, mode: e.target.value }))
-                        }}
+                  <span className="status check-note" data-tone={is.tone} title={is.title}>
+                    {is.word}
+                  </span>
+                  {/* Why, and what to do about it: in words that can be read without a pointer where something is wrong, and a press away where nothing is */}
+                  {is.tone !== 'ok' &&
+                    is.detail &&
+                    (is.tone === 'bad' ? <span className="row-detail">{is.detail}</span> : <Why about={LABEL[h.id] ?? h.id}>{is.detail}</Why>)}
+                  {wanted && h.addon === 'disabled' && (TURNS_ON as readonly string[]).includes(h.id) && <TurnBackOn m={m} h={h} online={online} act={act} />}
+                  {wakeable && (
+                    <div className="row-detail wake">
+                      <label
+                        className="switch-row wake-row"
+                        title="Runs this agent on this machine, with nobody watching, when you use a page whose conversation is closed."
                       >
-                        {!chosenHere && (
-                          <option value="">{`Starting value: ${modes.choices.find((c) => c.id === modes.default)?.label ?? modes.default}`}</option>
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          aria-checked={wakes}
+                          aria-label={`Auto-wake ${LABEL[h.id] ?? h.id}`}
+                          checked={wakes}
+                          // A connection failure must not stop the owner from turning existing permission off.
+                          disabled={!wakes && h.addon !== 'connected' && h.addon !== 'needs_approval'}
+                          onChange={(e) => act(wake({ machineId, harness: h.id, on: e.target.checked }))}
+                        />
+                        <span className="wake-name">Auto-wake</span>
+                        {/* While it is on, said where it can be read and not only where a pointer rests: it runs an agent with nobody there */}
+                        {wakes && (
+                          <span className="row-sub">
+                            {h.runtime?.state === 'incompatible'
+                              ? 'On, waiting for the add-on to be repaired'
+                              : h.runtime?.idle === false
+                                ? 'On, waiting while this app is open'
+                                : 'Runs here with nobody watching when you use a page whose conversation is closed'}
+                          </span>
                         )}
-                        {modes.choices.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.recommended ? `${c.label} (recommended)` : c.label}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    {/* One line, for the mode in force now: on a machine whose It is from before the choice, what that It does instead */}
-                    <span className="row-sub wake-mode-say">
-                      {!(m.modes ?? []).includes(h.id)
-                        ? chosenHere
-                          ? 'This machine runs an older It, which holds to this choice only once it is updated.'
-                          : `This machine runs an older It, which reopens ${LABEL[h.id] ?? h.id} as it always did until it is updated.`
-                        : (modes.choices.find((c) => c.id === mode)?.says ?? modes.choices[0]!.says)}
-                    </span>
-                  </div>
-                )}
-                {couldWake && !wakeable && <span className="row-detail row-sub">{noWakeHere(m.system)}</span>}
-              </li>
-            )
-          })}
-        </ul>
+                      </label>
+                      {modes && (
+                        <div className="wake-modes">
+                          <label className="wake-name wake-modes-name" htmlFor={`wake-mode-${machineId}-${h.id}`}>
+                            How {LABEL[h.id] ?? h.id} is reopened
+                          </label>
+                          {modes.choices.length === 1 ? (
+                            // One mode is no choice: its name, as plain text
+                            <span id={`wake-mode-${machineId}-${h.id}`} className="wake-mode-one">
+                              {modes.choices[0]!.label}
+                            </span>
+                          ) : (
+                            <select
+                              id={`wake-mode-${machineId}-${h.id}`}
+                              className="grid-sort wake-mode-pick"
+                              // Nothing chosen shows the starting value as that, and choosing the same mode makes it a choice of the person's own
+                              value={chosenHere ? (mode ?? '') : ''}
+                              onChange={(e) => {
+                                if (e.target.value) act(chooseMode({ machineId, harness: h.id, mode: e.target.value }))
+                              }}
+                            >
+                              {!chosenHere && (
+                                <option value="">{`Starting value: ${modes.choices.find((c) => c.id === modes.default)?.label ?? modes.default}`}</option>
+                              )}
+                              {modes.choices.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                  {c.recommended ? `${c.label} (recommended)` : c.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          {/* One line, for the mode in force now: on a machine whose It is from before the choice, what that It does instead */}
+                          <span className="row-sub wake-mode-say">
+                            {!(m.modes ?? []).includes(h.id)
+                              ? chosenHere
+                                ? 'This machine runs an older It, which holds to this choice only once it is updated.'
+                                : `This machine runs an older It, which reopens ${LABEL[h.id] ?? h.id} as it always did until it is updated.`
+                              : (modes.choices.find((c) => c.id === mode)?.says ?? modes.choices[0]!.says)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {couldWake && !wakeable && <span className="row-detail row-sub">{noWakeHere(m.system)}</span>}
+                </li>
+              )
+            })}
+          </ul>
+        )
+      )}
+      {notYet.length > 0 && (
+        <div className="row not-yet">
+          <span className="row-sub not-yet-names">Not available yet: {notYet.map((h) => LABEL[h.id] ?? h.id).join(', ')}</span>
+          <Why about={`${notYet.map((h) => LABEL[h.id] ?? h.id).join(', ')} not available yet`}>
+            {notYet.map((h) => (
+              <span key={h.id} className="not-yet-why">
+                {h.detail ?? `It cannot connect to ${LABEL[h.id] ?? h.id} here yet.`}
+              </span>
+            ))}
+          </Why>
+        </div>
       )}
       {error && (
         <p className="error" role="alert">

@@ -258,7 +258,7 @@ describe('what is said of an agent app on a machine', () => {
     expect(notes()).toEqual(['Installed'])
     const note = host.querySelector('.check-note')!
     expect([note.getAttribute('data-tone'), note.getAttribute('title')]).toEqual([null, resting])
-    expect(host.querySelector('.row-detail:not(.wake-row)')).toBeNull()
+    expect(host.querySelector('.row-detail:not(.wake)')).toBeNull()
   })
 
   test('an app that runs an earlier build of its add-on is said to want a restart, with why, and Auto-wake is not said to wait for a repair', async () => {
