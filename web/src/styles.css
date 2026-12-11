@@ -112,7 +112,9 @@
   /* Type */
   --font: "It Text", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Helvetica Neue", Arial, sans-serif;
   --font-display: "It Display", var(--font);
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --mono:
+    ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Cascadia Mono", Consolas, "JetBrains Mono", "Noto Sans Mono", "DejaVu Sans Mono", "Liberation Mono",
+    monospace;
   --t-xs: 11.5px;
   --t-sm: 12.5px;
   --t-base: 13.5px;
@@ -167,7 +169,7 @@
     --line-strong: rgba(0, 0, 0, 0.16);
     --line-control: rgba(0, 0, 0, 0.46);
     --seg-on: #ffffff;
-    --seg-on-line: rgba(0, 0, 0, 0.42);
+    --seg-on-line: rgba(0, 0, 0, 0.6);
     --highlight: rgba(255, 255, 255, 0);
     --scrim: rgba(24, 24, 27, 0.3);
     --ring: rgba(0, 0, 0, 0.8);
@@ -571,7 +573,7 @@ button.link.danger:hover:not(:disabled) {
 }
 :where(.list-view, .modal-panel, .door-card, .reminders) :where(input:not([type="checkbox"], [type="radio"]), select):focus {
   border-color: var(--ring);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--fg) 10%, transparent);
+  box-shadow: 0 0 0 1px var(--ring);
 }
 /* A choice draws its own arrow, the same on every system */
 :where(.list-view, .modal-panel, .door-card, .reminders) select {
@@ -653,6 +655,15 @@ input[role="switch"]:disabled {
   opacity: 0.4;
   cursor: default;
 }
+/* In light, off is a white knob on a pale track, so that it is not read as on drawn the other way round */
+@media (prefers-color-scheme: light) {
+  input[role="switch"]:not(:checked)::after {
+    background: #ffffff;
+    box-shadow:
+      0 0 0 1px var(--line-strong),
+      0 1px 2px rgba(0, 0, 0, 0.18);
+  }
+}
 
 .switch {
   display: inline-flex;
@@ -718,9 +729,8 @@ input[role="switch"]:disabled {
   border-color: var(--line-strong);
   background: var(--panel);
 }
-/* Something It asks for, which goes once it is answered */
+/* Something It asks for, which goes once it is answered: edged as a control is, and not dashed, which reads as a place left empty */
 .chip.ask {
-  border-style: dashed;
   border-color: var(--line-strong);
 }
 .chip.x {
@@ -737,6 +747,13 @@ input[role="switch"]:disabled {
 .chip.quiet:hover {
   color: var(--fg-muted);
   background: var(--panel-2);
+}
+/* In the bar, as tall as everything else in it */
+.grid-header .chip:not(.quiet) {
+  height: var(--ctl-h);
+}
+.grid-header .chip.x {
+  width: var(--ctl-h);
 }
 .chip-pair {
   display: inline-flex;
@@ -771,6 +788,10 @@ input[role="switch"]:disabled {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: all;
+}
+/* A part of a command with a hyphen in it stays on one line: broken there, it would read as two */
+.nobr {
+  white-space: nowrap;
 }
 .copyable-prompt {
   flex: none;
@@ -1067,7 +1088,7 @@ input[role="switch"]:disabled {
 .grid-search:focus {
   border-color: var(--ring);
   background: var(--sunken);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--fg) 10%, transparent);
+  box-shadow: 0 0 0 1px var(--ring);
 }
 .grid-search::-webkit-search-cancel-button {
   display: none;
@@ -1788,7 +1809,7 @@ input.card-title {
 
 input.card-title:focus {
   border-color: var(--ring);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--fg) 10%, transparent);
+  box-shadow: 0 0 0 1px var(--ring);
 }
 
 input.card-title::selection {
@@ -2362,15 +2383,17 @@ input.card-title::selection {
   box-shadow: 0 0 0 2px var(--bg);
 }
 
-/* The agent's line: who said it and when, the words, and the way to put it away */
+/* The agent's line: who said it and when, over the words, and the way to put it away */
 .page-talk-said {
   position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 8px;
   margin: 0;
   padding-right: 30px;
+}
+.page-talk-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
 }
 .page-talk-who {
   font-size: var(--t-sm);
@@ -2378,13 +2401,11 @@ input.card-title::selection {
   color: var(--fg);
 }
 .page-talk-when {
-  order: 1;
   font-size: var(--t-xs);
   color: var(--fg-muted);
 }
 .page-talk-said .page-talk-text {
-  order: 2;
-  flex-basis: 100%;
+  display: block;
   margin-top: 3px;
   max-height: 9em;
   overflow-y: auto;
@@ -2428,7 +2449,7 @@ input.card-title::selection {
   height: 30px;
   padding: 0 14px;
   border: 0;
-  border-radius: var(--r-pill);
+  border-radius: var(--r-sm);
   background: var(--fg);
   color: var(--bg);
   font-size: var(--t-sm);
@@ -2464,6 +2485,16 @@ input.card-title::selection {
   font-size: var(--t-sm);
   font-weight: 600;
 }
+/* The agent's mark, as at the head of the open panel, a size down */
+.page-talk-meta .page-talk-avatar {
+  align-self: center;
+  width: 20px;
+  height: 20px;
+  font-size: var(--t-xs);
+}
+.page-talk-thread .page-talk-meta .page-talk-avatar {
+  display: none;
+}
 .page-talk-name {
   flex: 1;
   min-width: 0;
@@ -2481,23 +2512,29 @@ input.card-title::selection {
   overflow-y: auto;
   padding: 12px;
 }
-/* In the conversation, the agent's line is a bubble on the left, and what was sent one on the right */
+/* In the conversation, the agent's line is a bubble on the left, with when it was said under it as
+   under what was sent, which is a bubble on the right. Who said it is the panel's own head */
 .page-talk-thread .page-talk-said {
   align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
   max-width: 92%;
-  padding: 9px 34px 10px 12px;
-  border-radius: 14px 14px 14px 4px;
-  background: var(--panel-2);
+  padding: 0;
+}
+.page-talk-thread .page-talk-meta {
+  order: 1;
 }
 .page-talk-thread .page-talk-who {
   display: none;
 }
 .page-talk-thread .page-talk-said .page-talk-text {
-  margin-top: 2px;
-}
-.page-talk-thread .page-talk-x {
-  top: 2px;
-  right: 2px;
+  margin-top: 0;
+  padding: 8px 12px;
+  border-radius: 14px 14px 14px 4px;
+  background: var(--panel-2);
+  line-height: 1.45;
 }
 .page-talk-mine {
   align-self: flex-end;
@@ -2535,22 +2572,28 @@ input.card-title::selection {
 .page-talk-form {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   gap: 6px;
   padding: 8px;
   border-top: 1px solid var(--line-soft);
 }
+/* As tall as what is typed in it, up to a few lines */
 .page-talk-box {
   flex: 1;
   min-width: 0;
   height: 40px;
-  padding: 0 12px;
+  min-height: 40px;
+  max-height: calc(5 * 1.4em + 20px);
+  padding: 9px 12px;
+  font: inherit;
+  font-size: var(--t-body);
+  line-height: 1.4;
+  resize: none;
+  overflow-y: auto;
   border: 1px solid var(--line-control);
   border-radius: var(--r-md);
   background: var(--sunken);
   color: var(--fg);
-  font: inherit;
-  font-size: var(--t-body);
   transition:
     border-color 0.15s var(--ease-swift),
     box-shadow 0.15s var(--ease-swift);
@@ -2561,7 +2604,7 @@ input.card-title::selection {
 .page-talk-box:focus {
   outline: none;
   border-color: var(--ring);
-  box-shadow: 0 0 0 3px color-mix(in oklab, var(--fg) 10%, transparent);
+  box-shadow: 0 0 0 1px var(--ring);
 }
 .page-talk-send {
   flex: none;
@@ -2591,6 +2634,20 @@ input.card-title::selection {
 @media (prefers-reduced-motion: reduce) {
   .page-talk {
     animation: none;
+  }
+}
+@media (max-width: 520px) {
+  /* On a phone a new line comes up from the foot of the screen, under the thumb, as the notices
+     do, and leaves the top of the page to be read. The bar it hangs from is at the top of the
+     screen and blurs what is under it, which makes it what the card is placed in: the foot of
+     the screen is the height of the screen under the bar's own foot */
+  .page-talk--peek {
+    top: auto;
+    bottom: calc(100% - 100dvh + 12px + env(safe-area-inset-bottom, 0px));
+    left: 8px;
+    right: 8px;
+    width: auto;
+    transform-origin: bottom center;
   }
 }
 
@@ -2919,7 +2976,7 @@ main:has(.modal-overlay) {
   margin: 22px calc(-1 * var(--modal-pad)) calc(-1 * var(--modal-pad));
   padding: 14px var(--modal-pad);
   border-top: 1px solid var(--line);
-  background: color-mix(in oklab, var(--surface-2) 92%, var(--fg));
+  background: color-mix(in oklab, var(--surface-2) 97%, var(--fg));
   border-radius: 0 0 calc(var(--r-xl) - 1px) calc(var(--r-xl) - 1px);
 }
 .modal-actions .modal-sub {
@@ -3021,8 +3078,10 @@ main:has(.modal-overlay) {
   transition: background 0.1s var(--ease-swift);
 }
 
+/* Where the arrow keys are: a fill, and a bar at its start that can be seen whatever the fill is drawn on */
 .finder-result--active {
   background: var(--panel-2);
+  box-shadow: inset 3px 0 0 var(--fg);
 }
 
 .finder-result-title {
@@ -3146,6 +3205,16 @@ main:has(.modal-overlay) {
   cursor: default;
   opacity: 0.4;
 }
+/* The agent's first answer, drawn as the one to press */
+.toast-btn--first {
+  color: var(--bg);
+  background: var(--fg);
+  border-color: var(--fg);
+  box-shadow: none;
+}
+.toast-btn--first:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--fg) 86%, var(--bg));
+}
 .toast-btn--chosen {
   opacity: 1;
   border-color: var(--fg);
@@ -3207,6 +3276,13 @@ main:has(.modal-overlay) {
   top: -3px;
   right: -3px;
 }
+/* In the bar over the grid, the count keeps clear of the button beside the bell */
+.grid-header .notif-btn {
+  margin-right: 4px;
+}
+.grid-header .notif-btn .notif-badge {
+  right: -1px;
+}
 
 .notif-panel {
   position: fixed;
@@ -3238,7 +3314,6 @@ main:has(.modal-overlay) {
 .notif-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
   padding: 6px 6px 8px 10px;
 }
@@ -3247,9 +3322,13 @@ main:has(.modal-overlay) {
   font-weight: 600;
   color: var(--fg);
 }
-.notif-clear {
+.notif-clear,
+.notif-open {
   font: inherit;
   font-size: var(--t-sm);
+}
+.notif-head .notif-clear {
+  margin-left: auto;
 }
 
 .notif-item {
@@ -3302,6 +3381,12 @@ main:has(.modal-overlay) {
 .notif-close {
   display: none;
 }
+.notif-head .notif-close {
+  margin-left: auto;
+}
+.notif-head .notif-clear + .notif-close {
+  margin-left: 0;
+}
 .notif-item-text {
   font-size: var(--t-base);
   line-height: 1.5;
@@ -3343,31 +3428,10 @@ main:has(.modal-overlay) {
   color: var(--fg-muted);
 }
 
-/* A notification in one row under its words where there is room: the agent's own buttons on
-   the left, and when it came, Open and Dismiss on the right */
-.notif-item {
-  flex-flow: row wrap;
-  align-items: center;
-  column-gap: 8px;
-}
-.notif-item > .note-text,
-.notif-item > .error {
-  flex-basis: 100%;
-}
-.notif-item > .note-buttons {
-  flex: 0 1 auto;
-}
-.notif-item > .note-foot {
-  flex: 1 1 auto;
-  justify-content: flex-end;
-}
+/* Every notification is laid out the same: its words, the agent's buttons if it has any, and a
+   foot with when it came on the left and Open page and the x on the right */
 .note-foot .notif-item-meta {
-  margin-right: auto;
   padding-left: 2px;
-}
-.notif-item > .note-buttons ~ .note-foot .notif-item-meta {
-  margin-left: auto;
-  margin-right: 4px;
 }
 /* What a notification says once one of its buttons was pressed */
 /* Only there to be read out: what is in it is laid out as if it were not */
@@ -3584,6 +3648,15 @@ form.row-main {
 .row-settings:empty {
   display: none;
 }
+.switch-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.switch-sub {
+  font-size: var(--t-sm);
+  color: var(--fg-faint);
+}
 .row-settings .switch {
   justify-content: space-between;
   gap: 16px;
@@ -3771,6 +3844,12 @@ form.row-main {
 }
 .row-main--why > .row-name {
   display: inline;
+}
+/* A display's name heads its card as a machine's heads its own */
+.row--display > .row-main > .row-name {
+  font-size: var(--t-md);
+  font-weight: 600;
+  letter-spacing: -0.016em;
 }
 .row-main--why > .why {
   display: inline-grid;
@@ -4076,16 +4155,50 @@ form.row-main {
   color: var(--fg-muted);
   font-size: var(--t-base);
 }
-/* What to do where It goes on not answering: a quiet card under the mark */
-.splash p:has(code) {
-  max-width: 440px;
+/* What to do where It goes on not answering: a quiet card under the mark, with the two commands
+   in rows of their own, each with what it is for */
+.splash-help {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(420px, 100%);
   margin-top: 8px;
-  padding: 14px 16px;
+  padding: 16px;
   border-radius: var(--r-lg);
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--line);
   text-align: left;
-  line-height: 1.6;
+}
+.splash-help > p {
+  max-width: none;
+  line-height: 1.5;
+}
+.splash .splash-help .splash-help-head {
+  margin-top: 4px;
+  color: var(--fg);
+  font-weight: 500;
+}
+.splash-help-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.splash-help-steps li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  align-items: center;
+  gap: 12px;
+  font-size: var(--t-sm);
+  color: var(--fg-muted);
+}
+@media (max-width: 420px) {
+  .splash-help-steps li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
 }
 /* While It is waited for, the mark breathes */
 .splash[role="status"] .mark {
@@ -4391,6 +4504,13 @@ form.row-main {
   animation: rise-in 0.7s var(--ease-out) 0.18s both;
 }
 
+/* In the tour's dialog the sentence takes the dialog's width, as everything else in a dialog does */
+.hello-say--dialog {
+  max-width: none;
+  margin-top: 0;
+  animation: none;
+}
+
 .hello-label {
   font-size: var(--t-sm);
   font-weight: 600;
@@ -4433,9 +4553,10 @@ form.row-main {
   background: var(--bg);
 }
 
+/* Its ring goes round it, on the light of the slab, where one drawn inside would be the colour of the button */
 .hello-say:not(.hello-say--quiet) .copyable-btn:focus-visible {
-  outline-color: var(--bg);
-  outline-offset: -4px;
+  outline: 2px solid var(--bg);
+  outline-offset: 2px;
 }
 .hello-say:not(.hello-say--quiet) .copyable-btn:hover {
   background: color-mix(in oklab, var(--bg) 84%, var(--fg));
@@ -4641,9 +4762,6 @@ a.hello-go {
     inset 0 1px 0 var(--highlight),
     var(--shadow-card);
 }
-.hello-step[data-recommended][data-state="now"] .hello-step-n {
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--fg) 14%, transparent);
-}
 /* The tour's card, once it is the step to do: a light goes round its edge, the one thing on the
    screen that moves besides the film, so that the eye goes to it */
 @property --tour-turn {
@@ -4691,49 +4809,81 @@ a.hello-go {
   color: var(--fg);
   text-wrap: pretty;
 }
-/* The loop the tour teaches: three stops joined in a line, with a light that goes from one to the next */
+/* The loop the tour teaches: three stops, each a small drawing over a few words, joined by
+   arrows, with a line under them back to the first; a light goes from one to the next */
 .hello-loop {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  gap: 22px;
   width: 100%;
-  margin: 0;
+  margin: 2px 0 12px;
   padding: 0;
   list-style: none;
+}
+.hello-loop::after {
+  content: "";
+  position: absolute;
+  left: 16.6%;
+  right: 16.6%;
+  bottom: -12px;
+  height: 14px;
+  border: 1px solid var(--line-strong);
+  border-top: 0;
+  border-radius: 0 0 12px 12px;
 }
 .hello-loop-part {
   position: relative;
   display: flex;
   flex-direction: column;
+  align-items: center;
   gap: 8px;
-  padding: 10px;
-  border-radius: var(--r-md);
-  background: var(--panel);
-  box-shadow: inset 0 0 0 1px var(--line-soft);
+  text-align: center;
   font-size: var(--t-sm);
   line-height: 1.35;
   color: var(--fg-muted);
+  text-wrap: balance;
   animation: loop-lit 4.5s ease-in-out infinite;
   animation-delay: calc(var(--i) * 1.5s);
 }
+/* The arrow on to the next stop */
 .hello-loop-part:not(:last-child)::after {
   content: "";
   position: absolute;
-  top: 18px;
-  right: -6px;
-  width: 6px;
-  height: 1px;
-  background: var(--line-strong);
+  top: 21px;
+  right: -17px;
+  width: 7px;
+  height: 7px;
+  border-top: 1.5px solid var(--fg-faint);
+  border-right: 1.5px solid var(--fg-faint);
+  transform: rotate(45deg);
 }
-.hello-loop-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--fg-ghost);
-  animation: loop-dot 4.5s ease-in-out infinite;
+.hello-loop-icon {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: var(--r-md);
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  color: var(--fg-muted);
+  animation: loop-icon 4.5s ease-in-out infinite;
   animation-delay: calc(var(--i) * 1.5s);
 }
 @keyframes loop-lit {
+  0%,
+  40%,
+  100% {
+    color: var(--fg-muted);
+  }
+  12%,
+  28% {
+    color: var(--fg);
+  }
+}
+@keyframes loop-icon {
   0%,
   40%,
   100% {
@@ -4742,27 +4892,26 @@ a.hello-go {
   }
   12%,
   28% {
-    color: var(--fg);
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ok) 55%, transparent);
+    color: var(--ok);
+    box-shadow:
+      inset 0 0 0 1px color-mix(in oklab, var(--ok) 60%, transparent),
+      0 0 0 4px color-mix(in oklab, var(--ok) 14%, transparent);
   }
 }
-@keyframes loop-dot {
-  0%,
-  40%,
-  100% {
-    background: var(--fg-ghost);
-    box-shadow: none;
-  }
-  12%,
-  28% {
-    background: var(--ok);
-    box-shadow: 0 0 0 4px color-mix(in oklab, var(--ok) 22%, transparent);
-  }
+/* Stilled with the film's own button, the light round the card and the one along the loop stand
+   still too, as they do for someone who has asked their system for less motion */
+.hello[data-still] .hello-step[data-recommended][data-state="now"] .hello-step-body::before,
+.hello[data-still] .hello-loop-part,
+.hello[data-still] .hello-loop-icon {
+  animation: none;
+}
+.hello[data-still] .hello-step[data-recommended][data-state="now"] .hello-step-body::before {
+  background: color-mix(in oklab, var(--ok) 45%, var(--line-strong));
 }
 @media (prefers-reduced-motion: reduce) {
   .hello-step[data-recommended][data-state="now"] .hello-step-body::before,
   .hello-loop-part,
-  .hello-loop-dot {
+  .hello-loop-icon {
     animation: none;
   }
   .hello-step[data-recommended][data-state="now"] .hello-step-body::before {
@@ -4771,14 +4920,10 @@ a.hello-go {
 }
 @media (max-width: 380px) {
   .hello-loop {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .hello-loop-part {
-    flex-direction: row;
-    align-items: center;
+    gap: 14px;
   }
   .hello-loop-part:not(:last-child)::after {
-    display: none;
+    right: -12px;
   }
 }
 
@@ -5777,11 +5922,18 @@ fieldset.media-bar {
   .row-main {
     flex-basis: 200px;
   }
+  /* But a row with nothing said under its name keeps its one control beside the name, as a
+     switch is: going under, it would make the row twice as tall for nothing */
+  .row:not(:has(> .row-main > .row-sub)) > .row-actions {
+    flex-basis: auto;
+    margin-left: auto;
+    justify-content: flex-end;
+  }
   .row-settings .lock-pick select {
     width: 60%;
   }
   .panel-head {
-    padding: 14px 10px 14px 16px;
+    padding: 14px 16px;
   }
   .panel-note {
     padding: 0 16px 16px;
@@ -5901,16 +6053,6 @@ fieldset.media-bar {
   .notif-close {
     display: grid;
   }
-  .hello-loop {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .hello-loop-part {
-    flex-direction: row;
-    align-items: center;
-  }
-  .hello-loop-part:not(:last-child)::after {
-    display: none;
-  }
   /* The sections share the width between them */
   .grid-brand nav .grid-chip {
     flex: 1 1 0;
@@ -5950,9 +6092,16 @@ fieldset.media-bar {
   }
 }
 
-@media (max-width: 380px) {
+/* One card across only on the narrowest phones: a 375 px phone still has two, and sees four at once */
+@media (max-width: 359px) {
   .grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 380px) {
+  /* A short value stays on its row's line, as the others do */
+  .row-main {
+    flex-basis: 150px;
   }
   /* The ways to add a machine keep their whole names, on two lines where one is too short */
   .pair-way {
@@ -5972,9 +6121,20 @@ fieldset.media-bar {
 }
 
 /* A very wide screen has larger cards */
+/* On a very wide screen, as a television is, read from further off: the words a size up, and the
+   lists wider, so that they are not a narrow strip a long way from the bar */
 @media (min-width: 1800px) {
   :root {
     --card-min: 340px;
+    --list-w: 880px;
+    --t-xs: 12.5px;
+    --t-sm: 13.5px;
+    --t-base: 15px;
+    --t-body: 15.5px;
+    --t-md: 16.5px;
+    --t-lead: 17.5px;
+    --t-lg: 19px;
+    --t-xl: 24px;
   }
 }
 
@@ -5997,8 +6157,14 @@ fieldset.media-bar {
   .why,
   .not-yet .why,
   .row-main--why > .why {
-    width: 36px;
-    height: 36px;
+    width: 40px;
+    height: 40px;
+  }
+  /* Beside words, it does not make their line taller */
+  .not-yet .why,
+  .row-main--why > .why {
+    margin-top: -12px;
+    margin-bottom: -10px;
   }
   .copyable-btn,
   .card-action,
