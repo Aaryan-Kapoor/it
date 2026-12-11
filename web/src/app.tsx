@@ -1127,7 +1127,6 @@ function TopBar({
         <span className="grid-meta-live" role="status">
           <span className="live-dot" />
         </span>
-        <span className="grid-version">{`v${version}`}</span>
       </div>
       <div className="grid-actions">
         <Bell />

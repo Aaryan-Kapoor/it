@@ -11,7 +11,7 @@ import { About } from './about'
 import { useChoices } from './composer-choices'
 import { keepStay, stayKept } from './composer-data'
 import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid } from './composer-menus'
-import { Dialog } from './dialog'
+import { Dialog, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { keepLiveFirst, liveFirstNow } from './grid-data'
 import {
@@ -350,13 +350,13 @@ function Links() {
   if (!said?.links) return null
   return (
     <section>
-      <div className="section-head">
+      <div className="section-head section-head--why">
         <h3>Links agents give</h3>
+        <Why about="Links agents give">
+          The address in the link an agent gives you for a page. A browser is paired for one address, so open the link in a browser that was paired at it.
+        </Why>
       </div>
       <div className="panel panel-pad">
-        <p className="panel-said">
-          The address in the link an agent gives you for a page. A browser is paired for one address, so open the link in a browser that was paired at it.
-        </p>
         <LinkChoice />
       </div>
     </section>
@@ -481,13 +481,13 @@ function LivePreviews() {
   const named = useBackendTakes(TAKES.pictures)
   return (
     <li className="row">
-      <span className="row-main">
+      <span className="row-main row-main--why">
         <span className="row-name">Live previews</span>
-        <span className="row-sub">
+        <Why about="Live previews">
           {named
             ? 'How many cards on this screen show their page running. The rest show a picture. Each live preview takes some of this device’s memory.'
             : 'How many cards on this screen show their page running. It’s backend functions are older, so at most nine do.'}
-        </span>
+        </Why>
       </span>
       <span className="row-actions">
         <select
@@ -762,9 +762,11 @@ export function Settings({
           {display && <DisplayItem d={display} here owner={false} now={now} act={act} />}
           <LivePreviews />
           <li className="row">
-            <span className="row-main">
+            <span className="row-main row-main--why">
               <span className="row-name">{owner ? 'Paired as yours' : 'Paired as a screen'}</span>
-              <span className="row-sub">{owner ? 'Everything on the site can be done from here.' : 'It can open every page and answer on it.'}</span>
+              <Why about={owner ? 'Paired as yours' : 'Paired as a screen'}>
+                {owner ? 'Everything on the site can be done from here.' : 'It can open every page and answer on it.'}
+              </Why>
             </span>
             <span className="row-actions">
               <button type="button" onClick={onSignOut}>
