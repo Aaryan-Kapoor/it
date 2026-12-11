@@ -180,7 +180,8 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
               <a
                 href={`/p/${p.slug}`}
                 className="cover card-preview"
-                aria-label={p.title}
+                // Named for the page, and for what its badges say, which a name in place of the link's content would hide
+                aria-label={[p.title, now - p.updatedAt < LIVE_MS && 'live', p.pending > 0 && `${p.pending} waiting`].filter(Boolean).join(', ')}
                 onClick={(e) => {
                   e.preventDefault()
                   navigate(`/p/${p.slug}`)
@@ -483,7 +484,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
       e.key === 'Escape' &&
       !e.defaultPrevented &&
       !escapeLeavesFullscreen() &&
-      !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open, .page-talk--peek') &&
+      !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open') &&
       navigate('/')
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
@@ -918,10 +919,19 @@ function Talk({
     // On a screen a finger is used on, a tap in the page need not move the focus, so the line
     // goes back into the bubble by itself after a while
     const touch = typeof matchMedia === 'function' && matchMedia('(hover: none)').matches
-    // Not while the person is in it, as someone reading it with a screen reader is
-    const later = touch ? setTimeout(() => !peek.current?.contains(document.activeElement) && setTucked(true), TUCK_MS) : undefined
+    // Not once the person has touched it or the keyboard is in it, as someone reading it is
+    const held = { now: false }
+    const hold = () => {
+      held.now = true
+    }
+    const card = peek.current
+    card?.addEventListener('pointerdown', hold)
+    card?.addEventListener('focusin', hold)
+    const later = touch ? setTimeout(() => !held.now && !card?.contains(document.activeElement) && setTucked(true), TUCK_MS) : undefined
     return () => {
       window.removeEventListener('blur', turned)
+      card?.removeEventListener('pointerdown', hold)
+      card?.removeEventListener('focusin', hold)
       clearTimeout(later)
     }
   }, [open, lineAt])
@@ -1139,6 +1149,10 @@ function Talk({
             <IconSend />
           </button>
           {restored && restored.text !== text && <span className="sr-only" role="status">{`Saved message: ${restored.text}`}</span>}
+          {/* That it went is said aloud as well as shown, from a region that is there before it */}
+          <span className="sr-only" role="status">
+            {lastSent !== null && !restored ? `Sent: ${lastSent}` : ''}
+          </span>
           {(error || restored?.refused) && (
             <span className="error" role="alert">
               {error || restored?.refused}
