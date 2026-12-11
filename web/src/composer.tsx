@@ -331,7 +331,16 @@ export function Composer({
                 </button>
               )}
               {!busy && (
-                <button type="button" className="cp-att-x" aria-label={`Take off ${p.file.name}`} onClick={() => att.remove(p.id)}>
+                <button
+                  type="button"
+                  className="cp-att-x"
+                  aria-label={`Take off ${p.file.name}`}
+                  onClick={() => {
+                    att.remove(p.id)
+                    // The keys go back to the words, where they were before the file was taken off
+                    field.current?.focus({ preventScroll: true })
+                  }}
+                >
                   <Glyph name="x" size={12} />
                 </button>
               )}

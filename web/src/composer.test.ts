@@ -1047,6 +1047,8 @@ describe('what goes with it', () => {
     expect(host.querySelector('.cp-atts')!.nextElementSibling).toBe(area())
     await click(host.querySelector('[aria-label="Take off home.md"]'))
     expect(chips()).toEqual(['hero-sketch.png'])
+    // The keys are back in the words, so that Escape still closes the composer
+    expect(document.activeElement).toBe(area())
   })
 
   test('two files go with a start in five steps, all under the start’s one id, and only then is it made', async () => {
