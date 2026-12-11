@@ -30,7 +30,7 @@ import {
 import { useConvex, useMutation } from 'convex/react'
 import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { type Attendance, attendance, frameSays } from './attended'
+import { actedIn, attendance, frameSays } from './attended'
 import { askTwice } from './backend'
 import { ageSaid, api, backendNow, displayKey, refusal, useNow } from './lib'
 import { thisSession } from './outbox'
@@ -39,6 +39,8 @@ export type Call = AttentionCall
 
 /** What became of a call's answer, as its small page is told. */
 type Outcome = { ok: true; actionId: string } | { ok: false; error: string }
+/** What a call's small page sends the site, as far as the site reads it before it is checked. */
+type Asked = { type?: unknown; requestId?: unknown; envelope?: { clientActionId?: unknown; name?: unknown; payload?: unknown } }
 
 /** What is said when the small page of a call sends its answer after the call was closed. */
 export const CALL_CLOSED = 'That call is no longer open.'
@@ -208,8 +210,8 @@ export function CallFrame({
   hushed.current = quiet
   const keyed = useRef(onKey)
   keyed.current = onKey
-  /** The person's presence at the small page in its showing now. */
-  const present = useRef<Attendance | null>(null)
+  /** When the small page last came into view while the browser said the person had just acted. */
+  const cameInView = useRef(0)
   const limit = most ?? CALL_FRAME.maxHeight
 
   // A showing of the call's small page, as a page's is asked for: a mount, and its one ticket
@@ -244,14 +246,17 @@ export function CallFrame({
   }, [convex, call.id, again])
 
   // The small page's own script says hello, and is given a channel that says the site frames a
-  // call. Over it the site takes its height and its actions, and refuses whatever else it asks.
-  // A channel is for the one document that said hello for it, and is closed at the next load of the
-  // frame, whichever document that is: one that is still there says hello again and is given
-  // another, and one that has gone is spoken for by nobody, wherever its end of the channel is now
+  // call. Over it the site takes its height, its keys and, where the browser does not say whose an
+  // answer is, its answer, and refuses whatever else it asks. A channel is for the one document that
+  // said hello for it, and is closed at the next load of the frame, whichever document that is: one
+  // that is still there says hello again and is given another, and one that has gone is spoken for
+  // by nobody, wherever its end of the channel is now
   useEffect(() => {
     if (!address) return
     let live = true
     let channel: MessageChannel | null = null
+    /** Tells the document that has the channel now. */
+    let tell: ((message: SiteToPage) => void) | null = null
     let doc = ''
     let later: ReturnType<typeof setTimeout> | undefined
     /** When each of its last actions was sent, for how many it may send. */
@@ -266,33 +271,85 @@ export function CallFrame({
      * of the first, and never sent twice.
      */
     const answers = new Map<string, Promise<Outcome>>()
-    // Whether the person was at the small page when it sent something (attended.ts): a press or a
-    // key in it, as the browser reports it, and not one on the site, nor one made before it came
-    // into view, after which the small page took the keyboard by itself, nor one made in another
-    // document of the frame
-    const presence = attendance(() => frame.current)
-    present.current = presence
+    // Whether the person was at the small page when it sent its answer (attended.ts). Where the
+    // browser says it of the message itself, as Chromium does, that word on the answer alone; and
+    // elsewhere as a page's action is judged, but for a press made before the small page came into view
+    const says = frameSays()
+    const presence = attendance(
+      () => frame.current,
+      () => cameInView.current,
+    )
+    /** Takes an answer the small page sent, judged as `was` says, and tells it over `reply` what became of it. */
+    const answer = (asked: Asked, was: boolean | (() => Promise<boolean>), reply: (message: SiteToPage) => void) => {
+      const requestId = typeof asked.requestId === 'string' ? asked.requestId.slice(0, 100) : ''
+      const refuse = (error: string) => reply({ type: 'it:result', requestId, ok: false, error })
+      const e2 = asked.envelope ?? {}
+      const clientActionId = typeof e2.clientActionId === 'string' ? e2.clientActionId : ''
+      const answering = (outcome: Outcome) =>
+        outcome.ok ? reply({ type: 'it:result', requestId, ok: true, actionId: outcome.actionId }) : refuse(outcome.error)
+      // An answer that was on its way when the channel it came over was closed, sent again: it is
+      // told what became of it, and is not sent again
+      const before = clientActionId ? answers.get(clientActionId) : undefined
+      if (before) return void before.then((outcome) => live && answering(outcome))
+      // One that is framed where the person cannot see it answers nothing
+      if (hushed.current) return refuse(CALL_UNSEEN)
+      const now = Date.now()
+      while (sent.length && now - sent[0]! > 60_000) sent.shift()
+      if (sent.length >= ANSWERS_A_MINUTE) return refuse('This page is sending too much at once. Try again in a moment.')
+      sent.push(now)
+      let sends: { name: string; payload: string }
+      try {
+        sends = answerOf(e2)
+      } catch (err) {
+        return refuse(err instanceof Error ? err.message.slice(0, 500) : 'That cannot be sent.')
+      }
+      const made = backendNow()
+      // Said by the site, not the page: whether the person was at the small page when it sent this
+      const send = (attended: boolean): Promise<Outcome> =>
+        convex
+          .mutation(api.attention.answer, {
+            call: call.id,
+            displayKey: displayKey(),
+            expectedSession: thisSession(),
+            ...(made ? { madeAt: made.at, madeWithin: made.within } : {}),
+            envelope: { v: PROTOCOL_VERSION, clientActionId, ...sends, attended },
+          })
+          .then(
+            ({ actionId }) => {
+              if (live) answered.current?.()
+              return { ok: true as const, actionId }
+            },
+            (err) => ({ ok: false as const, error: (refusal(err) as { closed?: boolean }).closed ? CALL_CLOSED : refusal(err).message }),
+          )
+      // So soon after a press elsewhere that it cannot yet be told whose this is: sent once it can,
+      // and only while the small page is still the one in front of the person
+      const outcome: Promise<Outcome> =
+        typeof was !== 'function'
+          ? send(was)
+          : was().then((sure) =>
+              !live ? { ok: false as const, error: CALL_CLOSED } : hushed.current ? { ok: false as const, error: CALL_UNSEEN } : send(sure),
+            )
+      if (clientActionId) answers.set(clientActionId, outcome)
+      void outcome.then((r) => live && answering(r))
+    }
     const onMessage = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return
-      const said = e.data as { type?: unknown; doc?: unknown } | null
-      // What the browser says of the person acting in the small page, on a message from its own window
-      if (said?.type === 'it:touch') return presence.told(e)
+      const said = e.data as (Asked & { doc?: unknown }) | null
+      // The answer, where the browser says whose it is: on the small page's own window, with that
+      // word, and taken only while a document of the frame has a channel to be told over
+      if (said?.type === 'it:action') {
+        if (says && tell) answer(said, actedIn(e, frame.current), tell)
+        return
+      }
       if (said?.type !== 'it:hello' || typeof said.doc !== 'string' || !said.doc || said.doc === doc) return
-      // Another document in the frame, or one that asks again: nothing known of the person at the one before is its
-      const speaks = presence.begin()
       doc = said.doc
       channel?.port1.close()
       channel = new MessageChannel()
       const mine = channel.port1
-      const tell = (message: SiteToPage) => mine.postMessage(message)
+      const told = (message: SiteToPage) => mine.postMessage(message)
+      tell = told
       mine.onmessage = (m) => {
-        const asked = m.data as {
-          type?: unknown
-          requestId?: unknown
-          height?: unknown
-          key?: unknown
-          envelope?: { clientActionId?: unknown; name?: unknown; payload?: unknown }
-        } | null
+        const asked = m.data as (Asked & { height?: unknown; key?: unknown }) | null
         if (asked?.type === 'it:height') {
           const tall = frameHeight(asked.height)
           if (tall === null || tall === tallNow || !follows) return
@@ -310,18 +367,10 @@ export function CallFrame({
           return
         }
         if (asked?.type === 'it:key') {
-          // Believed only where the person is at the small page, as attended.ts tells it: a small page
-          // that took the keyboard by itself steps and closes nothing
+          // Taken while the keyboard is in the small page, in a tab that is showing, and its call is
+          // the one in view: at most it goes to the call beside it, or closes the window
           const key = asked.key as CallKey
-          if (hushed.current || !CALL_KEYS.includes(key)) return
-          const step = () => live && !hushed.current && !speaks.gone && keyed.current?.(key)
-          const was = presence.attended(speaks)
-          if (was === true) return void step()
-          // Where the browser speaks of one frame, its word on the key may come a moment after the
-          // key does. It is waited for, and the key is taken only while this document is the one in
-          // the frame and its call is still the one in view. A key that waits out a press elsewhere
-          // in a browser that speaks only of the tab would come seconds late, and is not taken
-          if (typeof was === 'function' && frameSays()) void was().then((sure) => sure && step())
+          if (!hushed.current && CALL_KEYS.includes(key) && presence.inFrame()) keyed.current?.(key)
           return
         }
         if (asked?.type === 'it:lapsed') {
@@ -335,62 +384,14 @@ export function CallFrame({
           else later ??= setTimeout(afresh, wait)
           return
         }
-        if (asked?.type !== 'it:action' && asked?.type !== 'it:store') return
-        const requestId = typeof asked.requestId === 'string' ? asked.requestId.slice(0, 100) : ''
-        const refuse = (error: string) => tell({ type: 'it:result', requestId, ok: false, error })
-        if (asked.type === 'it:store') return refuse('The small page of a call keeps nothing. Keep it on the page the call is for.')
-        const e2 = asked.envelope ?? {}
-        const clientActionId = typeof e2.clientActionId === 'string' ? e2.clientActionId : ''
-        const answering = (outcome: Outcome) =>
-          outcome.ok ? tell({ type: 'it:result', requestId, ok: true, actionId: outcome.actionId }) : refuse(outcome.error)
-        // An answer that was on its way when the channel it came over was closed, sent again over
-        // this one: it is told what became of it, and is not sent again
-        const before = clientActionId ? answers.get(clientActionId) : undefined
-        if (before) return void before.then((outcome) => live && answering(outcome))
-        // One that is framed where the person cannot see it answers nothing
-        if (hushed.current) return refuse(CALL_UNSEEN)
-        const now = Date.now()
-        while (sent.length && now - sent[0]! > 60_000) sent.shift()
-        if (sent.length >= ANSWERS_A_MINUTE) return refuse('This page is sending too much at once. Try again in a moment.')
-        sent.push(now)
-        // Said by the site, not the page: whether the person was at the small page when it sent this,
-        // and at this document of it
-        const was = presence.attended(speaks)
-        let sends: { name: string; payload: string }
-        try {
-          sends = answerOf(e2)
-        } catch (err) {
-          return refuse(err instanceof Error ? err.message.slice(0, 500) : 'That cannot be sent.')
+        if (asked?.type === 'it:store') {
+          const requestId = typeof asked.requestId === 'string' ? asked.requestId.slice(0, 100) : ''
+          return told({ type: 'it:result', requestId, ok: false, error: 'The small page of a call keeps nothing. Keep it on the page the call is for.' })
         }
-        const made = backendNow()
-        const send = (attended: boolean): Promise<Outcome> =>
-          convex
-            .mutation(api.attention.answer, {
-              call: call.id,
-              displayKey: displayKey(),
-              expectedSession: thisSession(),
-              ...(made ? { madeAt: made.at, madeWithin: made.within } : {}),
-              envelope: { v: PROTOCOL_VERSION, clientActionId, ...sends, attended },
-            })
-            .then(
-              ({ actionId }) => {
-                if (live) answered.current?.()
-                return { ok: true as const, actionId }
-              },
-              (err) => ({ ok: false as const, error: (refusal(err) as { closed?: boolean }).closed ? CALL_CLOSED : refusal(err).message }),
-            )
-        // So soon after a press elsewhere, or before the frame's word on it has come, that it
-        // cannot yet be told whose this is: sent once it can, as the person's only where this
-        // document is still the one in the frame, and only while the small page is still the one
-        // in front of the person
-        const outcome: Promise<Outcome> =
-          typeof was !== 'function'
-            ? send(was)
-            : was().then((sure) =>
-                !live ? { ok: false as const, error: CALL_CLOSED } : hushed.current ? { ok: false as const, error: CALL_UNSEEN } : send(sure),
-              )
-        if (clientActionId) answers.set(clientActionId, outcome)
-        void outcome.then((r) => live && answering(r))
+        if (asked?.type !== 'it:action') return
+        // Where the browser says whose an answer is, it says it on the window alone: what comes
+        // over the channel, which a small page can hand to another document, is nobody's press
+        answer(asked, says ? false : presence.attended(), told)
       }
       ;(e.source as Window).postMessage({ type: 'it:port', v: CHANNEL_VERSION, call: true }, '*', [channel.port2])
       setShown(true)
@@ -405,6 +406,7 @@ export function CallFrame({
       if (!channel) return
       channel.port1.close()
       channel = null
+      tell = null
       shown?.contentWindow?.postMessage({ type: 'it:gone' }, '*')
     }
     shown?.addEventListener('load', loaded)
@@ -415,13 +417,12 @@ export function CallFrame({
       clearTimeout(later)
       channel?.port1.close()
       presence.stop()
-      if (present.current === presence) present.current = null
     }
   }, [address, convex, call.id])
   // Coming into view, as the next call in the window does just after the person answered the one
-  // before, the small page starts afresh: what the browser says of a press made before is not its
+  // before, while the browser still says the person had just acted: that press was not in this one
   useEffect(() => {
-    if (!quiet) present.current?.anew()
+    if (!quiet && (navigator as { userActivation?: { isActive: boolean } }).userActivation?.isActive) cameInView.current = Date.now()
   }, [quiet])
 
   if (failed) return <p className="call-failed">{failed}</p>

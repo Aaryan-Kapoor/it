@@ -246,7 +246,9 @@ function emit(): void {
  */
 function post(to: MessagePort, message: PageToSite): void {
   try {
-    to.postMessage(message)
+    if (message.type === 'it:action' && answersOnWindow())
+      window.parent.postMessage(message, { targetOrigin: config.app, includeUserActivation: true } as WindowPostMessageOptions)
+    else to.postMessage(message)
   } catch {
     if (!('requestId' in message)) return
     const answer = waiting.get(message.requestId)
@@ -263,42 +265,20 @@ function post(to: MessagePort, message: PageToSite): void {
 }
 
 function send(message: PageToSite): void {
-  // The browser's word on the person goes on the window, a moment ahead of the action itself
-  if (message.type === 'it:action') touched(true)
   if (port) post(port, message)
   else unsent.push(message)
 }
 
-// Where the browser can say so (`includeUserActivation`, which Chromium has), the site is told on
-// the window, with the browser's own word on whether the person had just pressed, tapped or typed
-// in this document, which no script can set: as each press, tap or key here happens; while the
-// browser says the person has acted here, which a press in a frame inside the page makes it say
-// too; and just before an action is sent. An action can follow the press that caused it by some
-// seconds, after the browser has stopped saying so, and the site counts a press for half a minute.
-// It is told only that one happened, at most four times a second, and nothing of what was pressed.
-// The site believes it only from this window: the channel can be handed to another document, and
-// the browser would speak of that one.
+// The small page of a call sends its answer on its window, where the browser can add its own word
+// on whether the person had just pressed, tapped or typed in this document, which no script can
+// set (`includeUserActivation`, which Chromium has), and the site takes the answer as the person's
+// only by that word. It goes only while the site has given this document a channel that says it
+// frames a call, and what the site says of it comes back over that channel, as for any action.
+// Everywhere else, and in any other page, an action goes over the channel.
 const STAMPS: boolean = typeof MessageEvent === 'function' && 'userActivation' in MessageEvent.prototype
-let toldAt = 0
-function touched(soon = false): void {
-  if (!STAMPS || (!soon && Date.now() - toldAt < 250)) return
-  toldAt = Date.now()
-  try {
-    window.parent.postMessage({ type: 'it:touch' } satisfies PageToSite, { targetOrigin: config.app, includeUserActivation: true } as WindowPostMessageOptions)
-  } catch {
-    // A browser that takes no options here says nothing, and the site goes by what else it knows
-  }
-}
-if (STAMPS) {
-  const acted = (e: Event) => {
-    if (e.isTrusted) touched()
-  }
-  for (const kind of ['pointerdown', 'pointerup', 'keydown', 'touchend']) addEventListener(kind, acted, true)
-  const activation = (navigator as { userActivation?: { isActive: boolean } }).userActivation
-  setInterval(() => {
-    if (activation?.isActive) touched()
-  }, 500)
-}
+/** Whether the site frames this document as the small page of a call, as the channel in use says. */
+let framesCall = false
+const answersOnWindow = () => STAMPS && framesCall
 
 // The site ends what a document asked of the microphone or the camera at the first load of the
 // page's frame after it was asked for, since it cannot tell a document's own load from the next
@@ -755,6 +735,7 @@ function lost(): void {
   port.onmessage = null
   port.close()
   port = null
+  framesCall = false
   players.lost()
   agentSeat.lost()
   tall.lost()
@@ -810,6 +791,7 @@ window.addEventListener('message', (e) => {
   if (type !== 'it:port' || !e.ports[0] || port) return
   port = e.ports[0]
   channel = typeof e.data.v === 'number' ? e.data.v : 0
+  framesCall = e.data.call === true
   siteDoes = {
     media: e.data.media === true,
     sound: e.data.sound === true,

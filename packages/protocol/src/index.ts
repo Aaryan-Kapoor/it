@@ -1921,7 +1921,10 @@ export type PageToSite =
   /**
    * `again` where the page sends an action again as it was, under the same id, over a new channel,
    * after it lost the one it was sent over before it was answered: the site then takes it as that
-   * action, and never as new work it knows nothing of.
+   * action, and never as new work it knows nothing of. The small page of a call sends it on its
+   * window instead, where the browser can say with it whether the person had just acted there
+   * (`MessageEvent.userActivation`), while the site has given the page a channel that says it
+   * frames a call; the site answers over that channel.
    */
   | { type: 'it:action'; requestId: string; envelope: ActionEnvelope; again?: true }
   /** Values the page keeps for itself, set within a moment of each other: each name with the last value set under it, as JSON text, of which `null` takes the value away. */
@@ -2018,14 +2021,6 @@ export type PageToSite =
    * (`call: true` on its port). No other key is told, and nothing that is typed.
    */
   | { type: 'it:key'; key: CallKey }
-  /**
-   * The person may have pressed, tapped or typed in the page just now. Posted on the window, never
-   * on the channel, and only where the browser adds its own word on that to a message
-   * (`MessageEvent.userActivation`). The site believes that word alone, and only on a message whose
-   * source is the frame's own window: the message proves nothing, since a page's script can send it
-   * too, and a channel can be handed to another document, of which the browser would speak.
-   */
-  | { type: 'it:touch' }
   /**
    * The answer to `it:version`: whether this document now has that version's styles. Where it
    * does not, `why` says in a few words of the script's own what stood in the way, and the site

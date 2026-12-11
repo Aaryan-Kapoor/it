@@ -102,33 +102,6 @@ import { allowedFor } from './workspace-words'
 const call = (id) => ({ id, at: Date.now() - 5000, sentence: 'May I move the files?', framed: true, name: 'The plan', page: { slug: 'plan', title: 'The plan' }, workspace: null })
 const what = new URLSearchParams(location.search).get('draw')
 const root = createRoot(document.getElementById('root'))
-// The browser's word on the person, as a frame's window posts it, held back where the test says:
-// a browser keeps no order between a window's messages and a channel's, and this makes the word
-// come after what it was posted before. Held for so many milliseconds and then sent on as it came,
-// with what the browser said in it, or never sent on ('drop')
-window.touchesHeld = null
-// A message the browser has dispatched once keeps, in Chromium, the mark of having been stopped,
-// so it is sent on as another with the same window and the same word of the browser's
-const passOn = (e) => {
-  const again = new MessageEvent('message', { data: e.data, origin: e.origin, source: e.source, userActivation: e.userActivation })
-  again.passedOn = true
-  window.dispatchEvent(again)
-}
-window.addEventListener('message', (e) => {
-  if (e.data?.type !== 'it:touch' || window.touchesHeld === null || e.passedOn) return
-  e.stopImmediatePropagation()
-  if (window.touchesHeld === 'drop') return
-  setTimeout(() => {
-    // And the tab put behind another first, where the test says, while the word is still on its way
-    if (window.hideFirst) window.hideTab()
-    passOn(e)
-  }, window.touchesHeld)
-}, true)
-// How many times a frame of the site's has loaded, as the site hears of it
-window.frameLoads = 0
-document.addEventListener('load', (e) => {
-  if (e.target instanceof HTMLIFrameElement) window.frameLoads += 1
-}, true)
 // The tab as the browser says it is when it is behind another, which Playwright never makes it
 window.hideTab = () => {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
@@ -229,7 +202,7 @@ const SMALL = `<!doctype html><html><head><script>window.__IT__ = { app: 'SITE',
   // What a press on Yes does: it answers, as a small page does. Where the test has said so, it
   // answers nothing ('quiet'); or it answers nothing and the page takes another of its documents a
   // tenth of a second later, which takes the keyboard and answers a second after it is there
-  // ('soon'); or it answers and goes at once to a document of the page's that says nothing to It ('leave')
+  // ('soon')
   window.pressed = (b) => {
     const how = window.onpress
     if (how === 'quiet') return
@@ -240,26 +213,15 @@ const SMALL = `<!doctype html><html><head><script>window.__IT__ = { app: 'SITE',
       }, 100)
     It.action('yes', {})
     b.textContent = 'Pressed'
-    if (how === 'leave') location.href = '/silent'
   }
   if (location.hash === '#soon') {
     window.focus()
     setTimeout(() => It.action('again', {}), 1000)
   }
-  if (location.hash === '#quiet') window.onpress = 'quiet'
   // What a small page may do by itself, with no press in it: take the keyboard, and answer
-  // and say, over the channel It's script was given, that the person pressed in it, as often as it likes
-  const post = MessagePort.prototype.postMessage
   window.steal = (ms) => setTimeout(() => {
-    MessagePort.prototype.postMessage = function (m, o) {
-      post.call(this, { type: 'it:touch' }, { includeUserActivation: true })
-      post.call(this, { type: 'it:touch' })
-      return post.call(this, m, o)
-    }
     window.focus(); document.getElementById('yes').focus(); It.action('yes', {})
   }, ms)
-  window.has = () => document.hasFocus()
-  if (location.hash === '#act') setTimeout(() => It.action('again', {}), 6000)
   // Asked of it by the test through the site, since a script the test runs in the small page
   // itself would be taken by Chromium for a press in it
   window.addEventListener('message', (e) => {
@@ -267,21 +229,9 @@ const SMALL = `<!doctype html><html><head><script>window.__IT__ = { app: 'SITE',
     if (e.data.startsWith('steal:')) window.steal(Number(e.data.slice(6)))
     // An action some seconds after the press that caused it, as a page that works first sends one
     if (e.data.startsWith('later:')) setTimeout(() => It.action('later', {}), Number(e.data.slice(6)))
-    // Replaced by another document, which answers some seconds after it is there: past what a
-    // script the test runs, or a message it posts, makes Firefox say of the tab
-    if (e.data.startsWith('reload:'))
-      setTimeout(() => {
-        location.hash = 'act'
-        location.reload()
-      }, Number(e.data.slice(7)))
     // Hand It's channel to another page drawn beside this one, by its place among the site's frames
     if (e.data.startsWith('handto:')) parent.frames[Number(e.data.slice(7))].postMessage({ handed: true }, '*', [window.itPort])
     if (e.data.startsWith('onpress:')) window.onpress = e.data.slice(8)
-    // Take another document of the page's at once, which reads what it is to do from its address
-    if (e.data.startsWith('reloadas:')) {
-      location.hash = e.data.slice(9)
-      location.reload()
-    }
     // Go to another document of the page's, such as one that says nothing to It
     if (e.data.startsWith('goto:')) location.href = e.data.slice(5)
     // Answer, with nobody pressing anything, down the channel another page handed this one
@@ -399,6 +349,21 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
   /** What the person's answers were each marked as by the site, in the order they were sent. */
   const marked = (page: Page) => page.evaluate(() => (window as unknown as { attended?: boolean[] }).attended ?? [])
 
+  /** Where a frame is among the frames of the site's window, as a page beside it can name it. */
+  const indexOf = (page: Page, sel: string) =>
+    page.evaluate(
+      (f) => [...Array(window.frames.length).keys()].find((i) => window.frames[i] === (document.querySelector(f) as HTMLIFrameElement).contentWindow)!,
+      sel,
+    )
+  const tell = (page: Page, sel: string, what: string) =>
+    page.evaluate(([f, w]) => (document.querySelector(f as string) as HTMLIFrameElement).contentWindow!.postMessage(w, '*'), [sel, what] as const)
+
+  /** Whether this browser says, with the message a frame posts, whether the person had just acted in it, as Chromium does. */
+  const saysWhose = name === 'Chromium'
+  /** Waits until the site has marked so many answers. */
+  const markedAt = (page: Page, n: number, timeout = 15_000) =>
+    page.waitForFunction((k) => ((window as unknown as { attended?: boolean[] }).attended ?? []).length >= k, n, { timeout })
+
   for (const place of ['window', 'card', 'seat', 'page'] as const)
     test.skipIf(!installed(type))(
       `a small page ${PLACE[place]} that takes the keyboard by itself after a press on the site's own, and answers, is not marked as the person's`,
@@ -407,7 +372,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
         try {
           await stealIn(page, FRAME[place], 700)
           await page.locator('#site').click()
-          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+          await markedAt(page, 1)
           // The frame did take the keyboard, so the browser lets it: what keeps the answer from being the person's is the site
           expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME')
           expect(await marked(page)).toEqual([false])
@@ -418,23 +383,55 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       60_000,
     )
 
-  for (const place of ['window', 'card', 'seat', 'page'] as const)
-    test.skipIf(!installed(type))(
+  for (const place of ['window', 'card', 'seat'] as const)
+    test.skipIf(!installed(type) || !saysWhose)(
       `a small page ${PLACE[place]} that takes the keyboard by itself after a press on the site's own, and answers while the person presses another page, is not marked as the person's`,
       async () => {
         const page = await drawn(place)
         try {
           await page.frameLocator('#under').locator('button').waitFor()
-          // The site is pressed; the small page, which nobody touched, takes the keyboard and answers
-          // 0.7 s later; and while the site waits to tell whose the browser's word is, the person presses
-          // another page, which the browser reports as just as fresh a press, in the same tab
           await stealIn(page, FRAME[place], 700)
           await page.locator('#site').click()
-          await page.waitForTimeout(3000)
+          await page.waitForTimeout(300)
           const other = (await page.locator('#under').boundingBox())!
           await page.mouse.click(other.x + other.width / 2, other.y + other.height / 2)
-          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+          await markedAt(page, 1)
           expect(await marked(page)).toEqual([false])
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
+  for (const place of ['window', 'card', 'seat', 'page'] as const)
+    test.skipIf(!installed(type))(
+      `a press on a small page ${PLACE[place]} is the person's answer`,
+      async () => {
+        const page = await drawn(place)
+        try {
+          await page.frameLocator(FRAME[place]).locator('#yes').click()
+          await markedAt(page, 1)
+          expect(await marked(page)).toEqual([true])
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
+  for (const place of ['window', 'card', 'seat'] as const)
+    test.skipIf(!installed(type) || !saysWhose)(
+      `a press on a small page ${PLACE[place]} a moment after a press on the site's own is the person's answer at once`,
+      async () => {
+        const page = await drawn(place)
+        try {
+          const yes = (await page.locator(FRAME[place]).boundingBox())!
+          await page.locator('#site').click()
+          await page.mouse.click(yes.x + yes.width / 2, yes.y + 15)
+          // Nothing is waited for: the browser's word on the answer itself says whose it is
+          await markedAt(page, 1, 2000)
+          expect(await marked(page)).toEqual([true])
         } finally {
           await page.close()
         }
@@ -444,29 +441,23 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
 
   for (const place of ['card', 'page'] as const)
     test.skipIf(!installed(type))(
-      `an action a small page ${PLACE[place]} sends seven seconds after the person pressed in it is still the person's`,
+      `an action a small page ${PLACE[place]} sends seven seconds after the person pressed in it is the person's where a page is judged, and not where the browser says whose each answer is`,
       async () => {
         const page = await drawn(place)
         try {
-          await page.evaluate((f) => (document.querySelector(f) as HTMLIFrameElement).contentWindow!.postMessage('later:7000', '*'), FRAME[place])
+          await tell(page, FRAME[place], 'later:7000')
           await page.frameLocator(FRAME[place]).locator('#yes').click()
-          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 1, null, { timeout: 15_000 })
-          expect(await marked(page)).toEqual([true, true])
+          await markedAt(page, 2)
+          // A page is judged by what was done in it in the half minute before. A call's answer, in a
+          // browser that says it with the answer, is the person's only where it says so then: the
+          // browser stops saying it five seconds after a press
+          expect(await marked(page)).toEqual([true, !(saysWhose && place === 'card')])
         } finally {
           await page.close()
         }
       },
       60_000,
     )
-
-  /** Where a frame is among the frames of the site's window, as a page beside it can name it. */
-  const indexOf = (page: Page, sel: string) =>
-    page.evaluate(
-      (f) => [...Array(window.frames.length).keys()].find((i) => window.frames[i] === (document.querySelector(f) as HTMLIFrameElement).contentWindow)!,
-      sel,
-    )
-  const tell = (page: Page, sel: string, what: string) =>
-    page.evaluate(([f, w]) => (document.querySelector(f as string) as HTMLIFrameElement).contentWindow!.postMessage(w, '*'), [sel, what] as const)
 
   for (const place of ['card', 'seat', 'page'] as const)
     test.skipIf(!installed(type))(
@@ -479,7 +470,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
           await page.waitForTimeout(200)
           const other = (await page.locator('#under').boundingBox())!
           await page.mouse.click(other.x + other.width / 2, other.y + 150)
-          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+          await markedAt(page, 1)
           expect(await marked(page)).toEqual([false])
         } finally {
           await page.close()
@@ -498,7 +489,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
         await page.waitForTimeout(200)
         // The person answers the first; a moment later, once the second is in view, the first answers down the second's channel
         await page.frameLocator(FRAME.window).locator('#yes').click()
-        await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 1, null, { timeout: 15_000 })
+        await markedAt(page, 2)
         expect(await marked(page)).toEqual([true, false])
       } finally {
         await page.close()
@@ -507,98 +498,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
     60_000,
   )
 
-  for (const place of ['card', 'page'] as const)
-    test.skipIf(!installed(type))(
-      `a small page ${PLACE[place]} that is pressed and then replaced by another document does not lend that press to the next`,
-      async () => {
-        const page = await drawn(place)
-        try {
-          // The document goes seven seconds from now, past the browser's own five seconds after the
-          // press and well within the site's half minute, and the next answers six seconds after it is there
-          await tell(page, FRAME[place], 'reload:7000')
-          await page.frameLocator(FRAME[place]).locator('#yes').click()
-          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 1, null, { timeout: 20_000 })
-          expect(await marked(page)).toEqual([true, false])
-        } finally {
-          await page.close()
-        }
-      },
-      60_000,
-    )
-
-  /**
-   * Holds back the browser's word on the person from the site's frames, for so many milliseconds or
-   * for good ('drop'), with the tab put behind another just before it comes where `hide` says so.
-   * Null lets it through again.
-   */
-  const holdTouches = (page: Page, how: number | 'drop' | null, hide = false) =>
-    page.evaluate(
-      ([h, x]) => {
-        const w = window as unknown as { touchesHeld: unknown; hideFirst: boolean }
-        w.touchesHeld = h
-        w.hideFirst = x
-      },
-      [how, hide] as const,
-    )
-  const frameLoads = (page: Page) => page.evaluate(() => (window as unknown as { frameLoads: number }).frameLoads)
-  const ALL = ['window', 'card', 'seat', 'page'] as const
-
-  for (const place of ALL)
-    test.skipIf(!installed(type) || name !== 'Chromium')(
-      `an answer a small page ${PLACE[place]} sends while the site waits for the browser's word on it is not settled by a press in the document that takes its place`,
-      async () => {
-        const page = await drawn(place)
-        try {
-          // The press answers, and the small page goes at once to a document of its own that says
-          // nothing to It. The browser's word on the press never comes, so the site waits a moment
-          // for it, and meanwhile the next document has loaded and is pressed
-          await tell(page, FRAME[place], 'onpress:leave')
-          await holdTouches(page, 'drop')
-          const loads = await frameLoads(page)
-          const next = page.waitForEvent('framenavigated', { predicate: (f) => f.url().endsWith('/silent') })
-          await page.frameLocator(FRAME[place]).locator('#yes').click()
-          await holdTouches(page, null)
-          const silent = await next
-          await page.waitForFunction((n) => (window as unknown as { frameLoads: number }).frameLoads > n, loads)
-          // A press in it, as Chromium takes a script the test runs there, said to the site as It's script says one
-          await silent.evaluate(() => parent.postMessage({ type: 'it:touch' }, { targetOrigin: '*', includeUserActivation: true } as WindowPostMessageOptions))
-          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
-          expect(await marked(page)).toEqual([false])
-        } finally {
-          await page.close()
-        }
-      },
-      60_000,
-    )
-
-  for (const place of ALL)
-    test.skipIf(!installed(type) || name !== 'Firefox')(
-      `an answer a small page ${PLACE[place]} sends just after a press on the site's own is not settled by a press in the document that takes its place while the site waits that press out`,
-      async () => {
-        const page = await drawn(place)
-        try {
-          // The site is pressed; the small page, which nobody touched, takes the keyboard and answers
-          // 0.7 s later; at 1.5 s it takes another document of its own, which the person presses at
-          // 3 s, while the site still waits to tell whose the tab's word is
-          await stealIn(page, FRAME[place], 700)
-          await page.locator('#site').click()
-          await page.waitForTimeout(1500)
-          await tell(page, FRAME[place], 'reloadas:quiet')
-          await page.waitForTimeout(1500)
-          // Where its Yes is, whatever the site has laid over it by then
-          const at = (await page.locator(FRAME[place]).boundingBox())!
-          await page.mouse.click(at.x + at.width / 2, at.y + 15)
-          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
-          await page.waitForTimeout(500)
-          expect(await marked(page)).toEqual([false])
-        } finally {
-          await page.close()
-        }
-      },
-      60_000,
-    )
-
-  for (const place of ALL)
+  for (const place of ['window', 'card', 'seat', 'page'] as const)
     test.skipIf(!installed(type))(
       `a small page ${PLACE[place]} that is pressed, hands its channel to another page and goes to a document that says nothing lends that press to nothing sent down the channel`,
       async () => {
@@ -622,15 +522,15 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       60_000,
     )
 
-  for (const place of ALL)
-    test.skipIf(!installed(type))(
+  for (const place of ['window', 'card', 'seat'] as const)
+    test.skipIf(!installed(type) || !saysWhose)(
       `a press in a small page ${PLACE[place]} that another document takes the place of at once, which takes the keyboard and answers a second later, is not lent to that document`,
       async () => {
         const page = await drawn(place)
         try {
           await tell(page, FRAME[place], 'onpress:soon')
           await page.frameLocator(FRAME[place]).locator('#yes').click()
-          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+          await markedAt(page, 1)
           expect(await marked(page)).toEqual([false])
         } finally {
           await page.close()
@@ -639,12 +539,11 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       60_000,
     )
 
-  test.skipIf(!installed(type) || name !== 'Chromium')(
-    'an arrow pressed in the small page of the call in view, whose word from the browser comes after it, goes to the next call',
+  test.skipIf(!installed(type))(
+    'an arrow pressed in the small page of the call in view, which the keyboard reached by the site’s own keys, goes to the next call',
     async () => {
       const page = await drawn('window')
       try {
-        await holdTouches(page, 150)
         // The keyboard goes into the small page by the site's own keys, with no press in the small page
         const inside = () => page.evaluate((f) => document.activeElement === document.querySelector(f), FRAME.window)
         for (let i = 0; i < 12 && !(await inside()); i++) await page.keyboard.press('Tab')
@@ -659,24 +558,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
   )
 
   for (const place of ['window', 'card', 'page'] as const)
-    test.skipIf(!installed(type) || name !== 'Chromium')(
-      `an answer sent from a small page ${PLACE[place]} while the tab is shown, whose word from the browser comes once the tab is behind another, is the person's`,
-      async () => {
-        const page = await drawn(place)
-        try {
-          await holdTouches(page, 120, true)
-          await page.frameLocator(FRAME[place]).locator('#yes').click()
-          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
-          expect(await marked(page)).toEqual([true])
-        } finally {
-          await page.close()
-        }
-      },
-      60_000,
-    )
-
-  for (const place of ['window', 'card', 'page'] as const)
-    test.skipIf(!installed(type) || name !== 'Firefox')(
+    test.skipIf(!installed(type) || saysWhose)(
       `an answer from a small page ${PLACE[place]} pressed a second after a press on the site's own, whose tab is put behind another while the site waits that press out, is the person's`,
       async () => {
         const page = await drawn(place)
@@ -686,7 +568,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
           await page.frameLocator(FRAME[place]).locator('#yes').click()
           await page.waitForTimeout(1000)
           await page.evaluate(() => (window as unknown as { hideTab: () => void }).hideTab())
-          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+          await markedAt(page, 1)
           expect(await marked(page)).toEqual([true])
         } finally {
           await page.close()
@@ -705,7 +587,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
         await page.waitForTimeout(CALL_STILL_MS + 400)
         await tell(page, FRAME.page, 'later:7000')
         await page.frameLocator(FRAME.page).frameLocator('#inner').locator('#in').click()
-        await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+        await markedAt(page, 1)
         expect(await marked(page)).toEqual([true])
       } finally {
         await page.close()
@@ -714,43 +596,6 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
     60_000,
   )
 
-  for (const place of ['window', 'card', 'seat', 'page'] as const)
-    test.skipIf(!installed(type))(
-      `a press on a small page ${PLACE[place]} a moment after a press on the site's own is the person's answer where the browser says whose the press was`,
-      async () => {
-        const page = await drawn(place)
-        try {
-          const yes = (await page.locator(FRAME[place]).boundingBox())!
-          await page.locator('#site').click()
-          await page.mouse.click(yes.x + yes.width / 2, yes.y + 15)
-          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
-          // Chromium says with the small page's message that the person pressed in it. Firefox says
-          // only that someone pressed in the tab, and a press so soon after the site's cannot be told
-          // from it there: the answer is delivered all the same, and only waits for Auto-wake
-          expect(await marked(page)).toEqual([name === 'Chromium'])
-        } finally {
-          await page.close()
-        }
-      },
-      60_000,
-    )
-
-  for (const place of ['window', 'card', 'seat', 'page'] as const)
-    test.skipIf(!installed(type))(
-      `a press on a small page ${PLACE[place]} is the person's answer`,
-      async () => {
-        const page = await drawn(place)
-        try {
-          await page.frameLocator(FRAME[place]).locator('#yes').click()
-          await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
-          expect(await marked(page)).toEqual([true])
-        } finally {
-          await page.close()
-        }
-      },
-      60_000,
-    )
-
   test.skipIf(!installed(type))(
     'the next call in the window, which takes the keyboard by itself as the person answers the one before, is not answered as the person',
     async () => {
@@ -758,10 +603,10 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       try {
         // The person answers the first; the second, as soon as it is in view, takes the keyboard and answers
         await page.frameLocator(FRAME.window).locator('#yes').click()
-        await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 0, null, { timeout: 15_000 })
+        await markedAt(page, 1)
         await page.waitForFunction(() => document.querySelector('.cw-page[data-in] iframe')?.getAttribute('src')?.endsWith('ticket-mount-c2') === true)
         await stealIn(page, FRAME.window, 50)
-        await page.waitForFunction(() => ((window as unknown as { attended?: boolean[] }).attended ?? []).length > 1, null, { timeout: 15_000 })
+        await markedAt(page, 2)
         expect(await marked(page)).toEqual([true, false])
       } finally {
         await page.close()

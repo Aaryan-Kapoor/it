@@ -301,19 +301,66 @@ describe('the frame of a call', () => {
     expect(keys).toEqual(['Escape', 'ArrowLeft', 'ArrowRight'])
   })
 
-  test('takes no key, and no answer as the person’s, from a small page that took the keyboard by itself just after a press on the site', async () => {
+  test('takes no answer as the person’s from a small page that took the keyboard by itself just after a press on the site, where the browser speaks only of the tab', async () => {
     // The browser says the person has just acted, which a press on the site itself makes it say
-    Object.defineProperty(navigator, 'userActivation', { value: { isActive: true }, configurable: true })
+    const word = { isActive: true }
+    Object.defineProperty(navigator, 'userActivation', { value: word, configurable: true })
     try {
-      const keys: string[] = []
-      await framed({ onKey: (key: string) => void keys.push(key) })
+      await framed()
       const { port } = await greeted()
       window.dispatchEvent(new Event('pointerdown'))
       frame().focus()
-      await send(port, { type: 'it:key', key: 'Escape' })
-      expect(keys).toEqual([])
+      await send(port, action('delete'))
+      // Held while the site's own press may be what the browser speaks of, and then, with nobody
+      // having pressed in the small page since, not the person's
+      expect(answers()).toEqual([])
+      word.isActive = false
+      await act(() => new Promise((r) => setTimeout(r, 5100)))
+      await arrived(() => answers().length === 1)
+      expect(answers()[0]!.args.envelope).toMatchObject({ clientActionId: 'click-00000001', attended: false })
     } finally {
       delete (navigator as { userActivation?: unknown }).userActivation
+    }
+  }, 15_000)
+
+  test('where the browser says whose an answer is, takes it as the person’s only by that word on the answer itself, from the small page’s own window', async () => {
+    // Chromium adds to a message the browser's word on whether the person had just acted in the document that posted it
+    const proto = MessageEvent.prototype as { userActivation?: unknown }
+    Object.defineProperty(proto, 'userActivation', { configurable: true, get: () => null })
+    try {
+      await framed()
+      const { port } = await greeted()
+      const got = heard(port)
+      /** The small page's answer, posted on a window with what the browser says with it. */
+      const posted = (id: string, isActive: boolean | null, from: Window = frame().contentWindow as Window) =>
+        act(async () => {
+          const e = new MessageEvent('message', { data: action('yes', {}, id), origin: 'null', source: from })
+          Object.defineProperty(e, 'userActivation', { value: isActive === null ? null : { isActive, hasBeenActive: true } })
+          window.dispatchEvent(e)
+          await turn()
+          await turn()
+        })
+      await posted('click-00000001', true)
+      await posted('click-00000002', false)
+      await posted('click-00000003', null)
+      // A word from another window is not the small page's
+      await posted('click-00000004', true, window)
+      // What comes over the channel, which the small page can hand to another document, is nobody's press
+      await send(port, action('yes', {}, 'click-00000005'))
+      expect(answers().map((a) => [a.args.envelope.clientActionId, a.args.envelope.attended])).toEqual([
+        ['click-00000001', true],
+        ['click-00000002', false],
+        ['click-00000003', false],
+        ['click-00000005', false],
+      ])
+      // Each is told over the small page's channel what became of it, and the answer from another window is not taken at all
+      expect(got.map((m) => m.requestId)).toEqual(['r-click-00000001', 'r-click-00000002', 'r-click-00000003', 'r-click-00000005'])
+      // The same answer again, as the page sends one that was on its way when its channel was lost, is told what became of the first
+      await posted('click-00000001', false)
+      expect(answers()).toHaveLength(4)
+      expect(got.at(-1)).toEqual({ type: 'it:result', requestId: 'r-click-00000001', ok: true, actionId: 'action-1' })
+    } finally {
+      delete proto.userActivation
     }
   })
 })
