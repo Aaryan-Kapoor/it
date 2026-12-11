@@ -728,7 +728,9 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
         [['open', 'plan', 'Kitchen'], 'Kitchen'],
         [['delete', 'plan', 'other'], 'other'],
         [['status', 'now'], 'now'],
-        [['tour', 'show', 'start', 'again', 'more'], 'more'],
+        [['tour', 'show', 'start', 'again', 'more'], 'again'],
+        [['tour', 'show', 'start', 'again'], 'again'],
+        [['tour', 'clear', 'all'], 'all'],
         [['tour', 'answer', 'action-1', '{"say":"two', 'words"}'], 'words"}'],
       ] as const) {
         const ran = await run(m, [...args], b.env)
@@ -3041,14 +3043,223 @@ describe.skipIf(process.platform === 'win32')('-h after a command', () => {
     const m = machine(false)
     const help = await run(m, ['--help'])
     expect(help.out).toContain('it tour --guide')
-    for (const words of [['setup'], ['tour'], ['status'], ['tour', 'show'], ['create', 'A title']]) {
+    for (const words of [
+      [],
+      ['setup'],
+      ['tour'],
+      ['status'],
+      ['tour', 'show'],
+      ['tour', 'answer'],
+      ['patch'],
+      ['service', 'install'],
+      ['network', 'on'],
+      ['runs', 'clear'],
+      ['create', '--open'],
+    ]) {
       const long = await run(m, [...words, '--help'])
       const short = await run(m, [...words, '-h'])
       expect([short.code, short.out, short.err], words.join(' ')).toEqual([0, long.out, ''])
       expect(short.out).toBe(help.out)
     }
+    // Before a command's first value, with its values after it, it is still the help
+    expect((await run(m, ['patch', '-h', 'board', '{"a":1}'])).out).toBe(help.out)
     // After --, -h is a word like any other
     expect(error(await run(m, ['status', '--', '-h'])).message).toBe('It does not know what to do with "-h".')
+  })
+
+  test('after a value it is a word of that value, which a command that takes no more words refuses', async () => {
+    const m = machine(false)
+    for (const word of ['-h', '--help'])
+      for (const words of [
+        ['create', 'A title', word],
+        ['tour', 'show', 'menu', word],
+        ['open', 'board', word],
+        ['patch', 'board', word],
+        ['wait', '--timeout', '5', word],
+      ]) {
+        const ran = await run(m, words)
+        expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+        expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+        expect(error(ran).hint, words.join(' ')).toMatch(new RegExp(` To see the help, put ${word} straight after \`it ${words[0]}\`\\.$`))
+      }
+  })
+
+  test('the hint after a refused word for help names -h or --help, never a word that would turn the help off and run the command', async () => {
+    const m = machine(false)
+    const help = (await run(m, ['--help'])).out
+    for (const [word, ask] of [
+      ['-h', '-h'],
+      ['--help', '--help'],
+      ['--help=yes', '--help'],
+      ['--help=false', '--help'],
+      ['--help=no', '--help'],
+      ['--help=0', '--help'],
+    ] as const) {
+      const ran = await run(m, ['delete', 'board', word])
+      expect([word, ran.code, ran.out]).toEqual([word, 2, ''])
+      expect(error(ran).message).toBe(`It does not know what to do with "${word}".`)
+      expect(error(ran).hint).toMatch(new RegExp(` To see the help, put ${ask} straight after \`it delete\`\\.$`))
+      // Doing as the hint says prints the help, and deletes nothing
+      const followed = await run(m, ['delete', ask, 'board'])
+      expect([word, followed.code, followed.out === help]).toEqual([word, 0, true])
+    }
+  })
+
+  test('a word for help with no word of the text before it is refused by `it say`, `it notify` and `it set`, and after -- is the text', async () => {
+    const m = machine()
+    const b = await backend(m, (asked) =>
+      asked.path === 'notifications:send'
+        ? { id: 'n1', displays: ['Desk'], displayIds: ['d'], notShown: [] }
+        : asked.path === 'state:patch'
+          ? { revision: 2 }
+          : null,
+    )
+    try {
+      for (const [word, ask] of [
+        ['-h', '-h'],
+        ['--help', '--help'],
+        ['--help=false', '--help'],
+      ] as const) {
+        b.asked.length = 0
+        for (const [words, as] of [
+          [['notify', '--on', 'Kitchen', word], 'text'],
+          [['notify', '--id', 'board', word, 'for', 'help'], 'text'],
+          [['say', 'board', word], 'text'],
+          [['set', 'board', 'note', word], 'value'],
+        ] as const) {
+          const ran = await run(m, [...words], b.env)
+          expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+          expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+          expect(error(ran).hint, words.join(' ')).toContain(
+            ` To see the help, put ${ask} straight after \`it ${words[0]}\`. To give ${word} as the ${as}, put -- before it.`,
+          )
+        }
+        expect(b.asked).toEqual([])
+        // After --, the word is the whole of the text or the value
+        expect((await run(m, ['say', 'board', '--', word], b.env)).code).toBe(0)
+        expect(b.asked.find((x) => x.path === 'artifacts:say')?.args).toEqual({ slug: 'board', text: word })
+        expect((await run(m, ['notify', '--', word], b.env)).code).toBe(0)
+        expect(b.asked.find((x) => x.path === 'notifications:send')?.args).toEqual({ text: word })
+        expect((await run(m, ['set', 'board', 'note', '--', word], b.env)).code).toBe(0)
+        expect(b.asked.find((x) => x.path === 'state:patch')?.args).toEqual({ slug: 'board', patch: JSON.stringify({ note: word }) })
+        // With a word of the text before it, it is text as written
+        b.asked.length = 0
+        expect((await run(m, ['say', 'board', 'press', word, 'for', 'help'], b.env)).code).toBe(0)
+        expect(b.asked.find((x) => x.path === 'artifacts:say')?.args).toEqual({ slug: 'board', text: `press ${word} for help` })
+      }
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('after -- a word for help is taken as written, within the number of words the command takes', async () => {
+    const m = machine()
+    const b = await backend(m, ({ path: fn, args }) => {
+      if (fn === 'publish:begin') return { artifactId: 'artifact-1', slug: args.slug, version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+      if (fn === 'publish:finish') return { slug: 'shown', version: 1, url: 'https://site.example/p/shown' }
+      return null
+    })
+    try {
+      for (const word of ['-h', '--help']) {
+        b.asked.length = 0
+        const ran = await run(m, ['create', '--html', '<p>x</p>', '--', word], b.env)
+        expect([word, ran.code, ran.err]).toEqual([word, 0, ''])
+        expect(b.asked.find((x) => x.path === 'publish:begin')!.args).toMatchObject({ title: word })
+        // One word more than the command takes is still refused, and says nothing of the help
+        const more = await run(m, ['delete', '--', 'board', word], b.env)
+        expect([word, more.code, error(more).message]).toEqual([word, 2, `It does not know what to do with "${word}".`])
+        expect(error(more).hint).not.toContain('To see the help')
+      }
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('after -- a word more than a part of a command takes is refused, and the part does nothing', async () => {
+    const m = machine()
+    const b = await backend(m, () => null)
+    try {
+      for (const word of ['-h', '--help', '--help=false', 'extra'])
+        for (const [words, usage] of [
+          // `clear` removes the tour's pages and `show` publishes one: neither may run with a word it has no use for
+          [['tour', 'clear', '--', word], 'Usage: it tour clear'],
+          [['tour', '--', 'clear', word], 'Usage: it tour clear'],
+          [['tour', 'show', 'menu', '--', word], 'Usage: it tour show (<name> | next)'],
+          [['tour', 'show', 'next', '--', word], 'Usage: it tour show (<name> | next)'],
+          [['tour', 'show', '--', 'menu', word], 'Usage: it tour show (<name> | next)'],
+          [['tour', 'answer', 'a1', '{}', '--', word], 'Usage: it tour answer <action-id>'],
+          [['service', 'status', '--', word], 'Usage: it service install | uninstall | status | logs'],
+          [['runs', 'clear', '--', word], 'Usage: it runs [clear]'],
+          [['network', 'on', '--', word], 'Usage: it network [on | off | tailscale | internet]'],
+          [['https', 'off', '--', word], 'Usage: it https [on | off]'],
+          [['telemetry', 'off', '--', word], 'Usage: it telemetry [on | off]'],
+          [['updates', 'off', '--', word], 'Usage: it updates [on | off]'],
+        ] as const) {
+          b.asked.length = 0
+          const ran = await run(m, [...words], b.env)
+          expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+          expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+          expect(error(ran).hint, words.join(' ')).toMatch(new RegExp(`^${usage.replace(/[|()[\]]/g, '\\$&')}`))
+          expect(error(ran).hint, words.join(' ')).not.toContain('To see the help')
+          expect(b.asked, words.join(' ')).toEqual([])
+        }
+      // `it tour next` says so in its own words, and waits for nothing
+      for (const word of ['-h', '--help', 'extra']) {
+        const ran = await run(m, ['tour', 'next', '--', word], b.env)
+        expect([word, ran.code, ran.out, error(ran).message]).toEqual([word, 2, '', '`it tour next` takes nothing after it.'])
+      }
+      expect(b.asked).toEqual([])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('a word for help that Windows PowerShell 5.1 split out of a value is part of the value: never the help, and never a success that changed nothing', async () => {
+    const m = machine()
+    const b = await backend(m, (asked) =>
+      asked.path === 'notifications:send'
+        ? { id: 'n1', displays: ['Desk'], displayIds: ['d'], notShown: [] }
+        : asked.path === 'state:patch'
+          ? { revision: 2 }
+          : null,
+    )
+    try {
+      const help = (await run(m, ['--help'])).out
+      for (const word of ['-h', '--help']) {
+        // `{"note": "press -h for help"}` in single quotes, as Windows PowerShell 5.1 hands it on:
+        // without its double quotes, and in words split where a space falls outside them
+        const split = ['{note: press', word, 'for', 'help}']
+        b.asked.length = 0
+        for (const [words, hint] of [
+          [['patch', 'board', ...split], 'If your shell split the JSON at a space, write it to a file and run `it patch board --file <path>`.'],
+          [['patch', 'board', ...split, '--if-revision', '3'], 'If your shell split the JSON at a space'],
+          [['create', 'Plan', '--html', '<p>hi</p>', '--state', ...split], 'give it with `--state-file <path>`.'],
+          [['create', '--state', ...split, 'Plan', '--html', '<p>hi</p>'], 'give it with `--state-file <path>`.'],
+          [['tour', 'answer', 'action-1', ...split], 'If your shell split the JSON at a space or at an apostrophe in it'],
+        ] as const) {
+          const ran = await run(m, [...words], b.env)
+          expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+          expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+          expect(error(ran).hint, words.join(' ')).toContain(hint)
+        }
+        // `it set board note '{"text": "press -h for help"}'`: the value is refused as JSON that lost its quotes
+        const set = await run(m, ['set', 'board', 'note', ...split], b.env)
+        expect([set.code, set.out]).toEqual([2, ''])
+        expect(error(set).message).toBe(
+          `The value {note: press ${word} for help} begins and ends as JSON does, but is not JSON and has no double quotes, as when a shell takes them out of an argument, which Windows PowerShell 5.1 does. Nothing was changed.`,
+        )
+        expect(b.asked).toEqual([])
+        // Text is taken as it was written: `it say board 'He said "press -h for help"'` and the same with `it notify`
+        const said = await run(m, ['say', 'board', 'He said press', word, 'for', 'help'], b.env)
+        expect([said.code, said.out === help]).toEqual([0, false])
+        expect(b.asked.find((x) => x.path === 'artifacts:say')?.args).toEqual({ slug: 'board', text: `He said press ${word} for help` })
+        const sent = await run(m, ['notify', 'He said press', word, 'for', 'help'], b.env)
+        expect([sent.code, sent.out === help]).toEqual([0, false])
+        expect(b.asked.find((x) => x.path === 'notifications:send')?.args).toEqual({ text: `He said press ${word} for help` })
+      }
+    } finally {
+      await b.close()
+    }
   })
 })
 
@@ -5868,12 +6079,13 @@ describe.skipIf(process.platform === 'win32')('what a person is told when someth
 
   test('the help says how It is set up, opened and run, and how another machine joins', async () => {
     const ran = await run(machine(), ['help'])
-    // The real parser accepts the options the command's own usage lines advertise.
+    // The real parser accepts the options the command's own usage lines advertise. --help is
+    // first, since after a value, a switch's among them, it is a word of that value
     for (const line of ran.out.split('\n')) {
       const cmd = /^ {2}it ([a-z]+)\b/.exec(line)?.[1]
       if (!cmd) continue
       const flags = [...line.matchAll(/--([a-z]+(?:-[a-z]+)*)/g)].flatMap((m) => (BOOLEAN.has(m[1]!) ? [m[0]] : [m[0], 'value']))
-      const accepted = await run(machine(false), [cmd, ...flags, '--help'])
+      const accepted = await run(machine(false), [cmd, '--help', ...flags])
       expect([cmd, flags, accepted.code, accepted.err]).toEqual([cmd, flags, 0, ''])
     }
     expect(ran.out).toMatch(/^ {2}it setup \[--all \| --only a,b \| --without a,b \| --none\] \[--name <name>\] \[--no-service\]$/m)

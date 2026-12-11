@@ -42,7 +42,24 @@ import {
   withoutFiles,
 } from '@it/protocol'
 import { MORE, SKILL } from './addons.generated'
-import { type Args, commandLine, fileText, json, loose, need, nested, OPTIONS, optionsFor, outputArgs, parse, setValue, text } from './args'
+import {
+  type Args,
+  askHelp,
+  beforeDashes,
+  commandLine,
+  fileText,
+  helpWord,
+  json,
+  loose,
+  need,
+  nested,
+  OPTIONS,
+  optionsFor,
+  outputArgs,
+  parse,
+  setValue,
+  text,
+} from './args'
 import {
   type Arrives,
   afterSetupForAgent,
@@ -765,6 +782,17 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   save: [2, 'save <action-id> <file> [--number <n>]'],
   ack: [1, 'ack <action-id> [--failed]'],
 }
+const TOUR_ANSWER_USAGE = "tour answer <action-id> [- | '<json>' | --file <path>] [--wait | --no-wait] [--timeout <seconds>]"
+// The parts of a command that take a number of words of their own, counting the part's name:
+// with one count for the whole command, a word more than `tour clear` takes, given after --,
+// would let it remove the tour's pages. `tour next` refuses any word after it by itself
+const PART_WORDS: Record<string, Record<string, [most: number, usage: string]>> = {
+  tour: {
+    show: [2, 'tour show (<name> | next)'],
+    answer: [3, TOUR_ANSWER_USAGE],
+    clear: [1, 'tour clear'],
+  },
+}
 const RUNNING =
   '`it serve` runs It in this terminal, and `it service install | uninstall | status | logs` registers it to run in the background, takes it away, says how it is, or prints what it wrote down.'
 /**
@@ -799,8 +827,14 @@ const noSuchCommand = (cmd: string): Problem =>
  */
 function noMore(cmd: string, a: Args): void {
   if (!Object.hasOwn(WORDS, cmd)) return
-  const [most, usage] = WORDS[cmd]!
-  if (a._.length <= most) return
+  const parts = Object.hasOwn(PART_WORDS, cmd) ? PART_WORDS[cmd]! : {}
+  const part = a._[0]
+  const [most, usage] = part !== undefined && Object.hasOwn(parts, part) ? parts[part]! : WORDS[cmd]!
+  // A word for help after a value is a word like any other (see `parse`), and none of these
+  // commands takes it as a value. After --, every word is taken as written
+  const stray = beforeDashes(a).findIndex(helpWord)
+  if (a._.length <= most && stray === -1) return
+  const extra = stray !== -1 && stray < most ? stray : most
   // A patch with more words after it, or a page made with --state and more words after its
   // title, is one whose JSON a shell split at a space, as Windows PowerShell 5.1 does to JSON
   // whose quotes were written \" and that has a space in a value
@@ -812,7 +846,36 @@ function noMore(cmd: string, a: Args): void {
         : cmd === 'tour' && a._[0] === 'answer'
           ? ` If your shell split the JSON at a space or at an apostrophe in it: ${PLAIN_ANSWER(a._[1] ?? '<action-id>')}`
           : ''
-  throw new Problem(`It does not know what to do with "${a._[most]}".`, 'invalid', `Usage: it ${usage}${split}`)
+  const word = a._[extra]!
+  const help = extra === stray ? ` To see the help, put ${askHelp(word)} straight after \`it ${cmd}\`.` : ''
+  throw new Problem(`It does not know what to do with "${word}".`, 'invalid', `Usage: it ${usage}${split}${help}`)
+}
+
+/** The commands that take the rest of their words as text or as a value: the index of its first word, its usage, and what it is called. */
+const FREE: Record<string, [from: number, usage: string, as: string]> = {
+  say: [1, 'say <id> "<text>"', 'text'],
+  notify: [0, 'notify "<text>"', 'text'],
+  set: [2, SET_USAGE, 'value'],
+}
+/**
+ * Refuses a word for help that `it say`, `it notify` or `it set` would take as the start of its
+ * text or value. After a word of the text it is text, as in `it say board press -h for help`.
+ * With none before it, as in `it say board -h` or `it notify --on Kitchen -h`, it was most likely
+ * meant as the help, and taken as text it would replace what the page says or send a notification
+ * that says only that. After --, it is taken as written.
+ */
+function noHelpAsText(cmd: string, a: Args): void {
+  if (!Object.hasOwn(FREE, cmd)) return
+  const [from, usage, as] = FREE[cmd]!
+  const word = beforeDashes(a)
+    .slice(0, from + 1)
+    .find(helpWord)
+  if (word === undefined) return
+  throw new Problem(
+    `It does not know what to do with "${word}".`,
+    'invalid',
+    `Usage: it ${usage} To see the help, put ${askHelp(word)} straight after \`it ${cmd}\`. To give ${word} as the ${as}, put -- before it.`,
+  )
 }
 
 function object(value: unknown, what: string): Record<string, unknown> {
@@ -1249,7 +1312,7 @@ function pictureFolderFor(c: { session: { harness: string; id: string } | null }
 export const PLAIN_ANSWER = (id: string) =>
   `Give the JSON as one argument in single quotes, on one line, with every apostrophe in its words written as ’ or as \\u0027: \`it tour answer ${id} '{"say":"That’s it."}'\`. In PowerShell, write it the same way, with each apostrophe as two, ’ ‘ “ ” – — ― as \`\\u2019\`, \`\\u2018\`, \`\\u201c\`, \`\\u201d\`, \`\\u2013\`, \`\\u2014\` and \`\\u2015\`, and no \`--%\`: \`it tour answer ${id} '{"say":"That''s it."}'\`. Do not pipe it in there, which turns every letter outside ASCII into a question mark.`
 async function tourAnswer(a: Args, counted: (code?: string) => void) {
-  const USAGE = "tour answer <action-id> [- | '<json>' | --file <path>] [--wait | --no-wait] [--timeout <seconds>]"
+  const USAGE = TOUR_ANSWER_USAGE
   if (a._[0] === 'answer') {
     const id = need(a._[1], 'which action', USAGE)
     if (a.flags.wait === true && a.flags['no-wait'] === true)
@@ -3837,7 +3900,7 @@ async function main(given: string[]): Promise<void> {
     throw new Problem('`it action` only reads actions. Use `it save <action-id> <file> [--number <n>]` to save a file.', 'invalid')
   if ((cmd === 'action' || cmd === 'save') && rest.includes('--'))
     throw new Problem('`it action` and `it save` do not take --. Use `it save <action-id> <file> [--number <n>]` to save a file.', 'invalid')
-  const a = parse(rest)
+  const a = parse(rest, cmd)
   optionsFor(cmd, a)
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h' || a.flags.help) {
     // An explicit opt-out must reach the background service even when this command only prints help.
@@ -3852,6 +3915,7 @@ async function main(given: string[]): Promise<void> {
   // The table also names a command with its subcommand, as `tour show`, which is no word a command line can name
   if (!Object.hasOwn(OPTIONS, cmd) || cmd.includes(' ')) throw noSuchCommand(cmd)
   noMore(cmd, a)
+  noHelpAsText(cmd, a)
   if (cmd === 'setup' || cmd === 'login') checkInstallationFolder(home())
   // A rejected command changes no reporting setting either.
   usage.heed()
