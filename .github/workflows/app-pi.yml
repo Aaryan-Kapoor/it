@@ -87,7 +87,7 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: |
-          bun build packages/cli/src/main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-windows-x64-baseline --outfile "$RUNNER_TEMP/it-windows-x64.exe"
+          bun build packages/cli/src/main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --sourcemap=linked --target=bun-windows-x64-baseline --outfile "$RUNNER_TEMP/it-windows-x64.exe"
           echo "IT_BIN=$RUNNER_TEMP\it-windows-x64.exe" >> "$GITHUB_ENV"
       - name: Install the browser the page is clicked in
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times

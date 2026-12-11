@@ -48,7 +48,9 @@ A nonempty record that cannot be read still stops reporting until you clear it. 
 
 ## What is sent
 
-Each event is a name, the hour it happened in, an id of its own, and the properties in this table. Every property is one of the listed values: there is no free text anywhere in an event, and the program refuses to send an event that holds anything else. Where a number is counted it is sent as a band, never as the number.
+Each event is a name, the hour it happened in, an id of its own, and the properties in this table. Every property is one of the listed values, or has the fixed shape the table gives for it: there is no free text anywhere in an event, and the program refuses to send an event that holds anything else. Where a number is counted it is sent as a band, never as the number.
+
+Three properties have a shape and no list, and all three are of a failure of It's own: `kind`, the name of an error's class; `code`, the system's code for what went wrong; and `frames`, the places in It's own published source where the error was thrown. [What a failure says](#what-a-failure-says) describes each. An error's own words are never sent, because they can quote a path, a title or whatever the error was given.
 
 The agent apps are named as `claude-code`, `codex`, `openclaw`, `hermes`, `opencode` and `pi`. An app It does not know is `other`, and `unknown` means the command was not run inside any.
 
@@ -72,12 +74,27 @@ The agent apps are named as `claude-code`, `codex`, `openclaw`, `hermes`, `openc
 | `tour.shown` | `it tour show` brings up a page of It's own tour | `page`: which of the tour's pages, one of `start`, `menu`, `whiteboard`, `chess`, `checklist`, `drums`, `button` or `done`. `agent`: which agent app gives the tour |
 | `tour.ended` | `it tour clear` removes the tour's pages | `seen`: how many of the tour's five things had been shown, one of `0`, `1`, `2`, `3`, `4` or `5` |
 | `upgrade.done` | A newer It has been put in place of this one | `from` and `to`: the three numbers of each version. `by`: `command` for `it upgrade`, `site` for the button on the site. `result`: `ok`, or `failed` when the new version is in place and It could not be started again as it |
-| `service.failed` | The background service ends because something went wrong | `what`: the code of the problem it ended with, one of `backend_program`, `backend_silent`, `backend_exited`, `port_taken`, `lock_lost`, `functions`, `door`, `invalid`, `settings`, `not_set_up`, `blocked`, `record_unread`, `home_unfit`, `offline`, `checksum`, `unsupported`, `backend_releases`, `lock_not_taken`, `already_running`, `still_running`, `cannot_list_processes`, `backend_older`, `copy_failed`, `database_unfinished`, `database_unopened`, `port_in_use`, `port_changed`, `functions_refused`, `settings_refused` or `cannot_listen`, and `other` for anything else |
+| `service.failed` | The background service ends because something went wrong, or cannot start. A start that fails again and again is counted when the number of its tries first falls in each band of `tries`, and not for every try | `what`: the code of the problem it ended with, one of `backend_program`, `backend_silent`, `backend_exited`, `port_taken`, `lock_lost`, `functions`, `door`, `invalid`, `settings`, `not_set_up`, `blocked`, `record_unread`, `home_unfit`, `offline`, `checksum`, `unsupported`, `backend_releases`, `lock_not_taken`, `already_running`, `still_running`, `cannot_list_processes`, `backend_older`, `copy_failed`, `database_unfinished`, `database_unopened`, `port_in_use`, `port_changed`, `functions_refused`, `settings_refused` or `cannot_listen`, and `other` for anything else. `phase`: the step the service was at, one of `settings`, `ports`, `lock`, `program`, `database`, `backend`, `functions`, `door` or `connector` while it starts, `running` once it has started, and `none` before any of them. `code`: the system's code for what went wrong, where the error carried one, and `none` otherwise. `exit`: how the backend program ended, where it ended by itself: `code 0`, `code 1`, `code 2`, `code 101`, `code 134`, `code 137`, `code 139`, `code 143` or `code other` for the number it ended with, `SIGKILL`, `SIGSEGV`, `SIGABRT`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGTERM`, `SIGINT`, `SIGHUP`, `SIGPIPE` or `signal other` for the signal that ended it, and `none` where it did not end. `uptime`: how long the service had run, in the bands of `after` below. `tries`: how many starts in a row have failed, one of `1`, `2 to 5`, `6 to 20`, `21 to 100` or `over 100`. `version`, `os` and `arch`: as for `service.started`, and said here as well because a service that never starts sends no `service.started` |
+| `service.crashed` | The background service is ended by an error that nothing in It caught, or cannot start because of an error that is not one of It's own problems | `kind`: the name of the error's class, such as `TypeError`. `code`: as for `service.failed`. `frames`: where in It's own source the error was thrown. `phase`, `uptime`, `version`, `os` and `arch`: as for `service.failed`. `build`: how this It is installed, one of `script`, `source` or `other`, as `installed` says in `service.started` |
+| `service.lost` | The background service starts and finds that the one before it ended without saying how: the machine lost power or was switched off, the system ended the program, or the runtime itself failed | `phase`: the step that service was at. `uptime`: how long it had run when it was last known to be running. `version`: the three numbers of its version. `os` and `arch`: as for `service.started` |
+| `command.crashed` | An `it` command ends with an error that is not one of It's own problems, or with a problem It has no word for, which `command.run` counts as `error`. The service itself and what agent apps run as hooks are not counted | `command`: which command, as for `command.run`. `kind`: the name of the error's class, or `Problem` for a problem of It's own. `code` and `frames`: as for `service.crashed`. `version`, `build`, `os` and `arch`: as for `service.crashed` |
 | `installation.removed` | `it uninstall` takes It off the machine. It is sent by that command itself, before anything is removed | `age`: how long the installation had been counting, in the bands of `installation.seen` |
 
 Five of these happen between a display and the backend, where the program that sends is not: `page.shown`, `screen.connected`, `display.paired`, `answer.sent` and `notification.ended`. The backend notes each as it happens, as a name and these same properties and nothing else, and only while reporting is on. The background service takes the notes from it a few times a minute and sends them like any other event. A note nobody came for is removed after a week. A note carries no installation id. When the service tells the backend that reporting is off, the backend ends that reporting generation and removes its notes. Notes from an earlier generation cannot be collected, even while deletion is pending or after the clock moves backward. The service also discards notes waiting when it starts or finds a changed reporting id, and rejects a reply that arrives across an id change. This covers reporting turned off and on between collections or while the service was stopped. Counts around those changes can be lost.
 
 What a page's files hold is looked at once, on your machine, to answer one question: whether they call It to send something back. Only the answer, `true` or `false`, is sent.
+
+### What a failure says
+
+When It itself fails, it reports enough to find the fault in its code, and nothing of what you were doing.
+
+- `kind` is the name of the error's class, such as `TypeError` or `RangeError`. A program gives an error its class and nobody types it. It is sent only where it is one word of letters and digits, of forty characters at most. Something thrown that is no error is `Thrown`, and a name of any other shape is `Other`.
+- `code` is the system's or the runtime's own code for what went wrong, such as `ENOSPC` for a disk that is full or `EACCES` for a file It may not open. It is sent only where it is a capital `E` followed by capital letters, digits and underscores, of forty-one characters at most, and is `none` otherwise.
+- `frames` says where the error was thrown and what had called that, nearest first: at most six places, with commas between them. A place is one of three things. It is a file of It's published source with a line and a column in it, such as `packages/cli/src/serve/index.ts:141:7`, which anyone can open in the source. Or it is `own` and a position, such as `own:2:1375`, where the program runs as one file that does not name its source. Or it is `ext`, for anything that is not It's own code: the runtime, a library, the system. `frames` is `none` where the error says nothing of where it came from. A place is never a path on your machine: the program sends one only where it has the shape of a file under It's own source, and sends `ext` for everything else.
+
+A failure carries `version`, `os` and `arch` of its own. The place in the source means something only for one version, and a service that never managed to start has sent nothing else that says which system it is on.
+
+The service keeps one small file while it runs, `running.json` in It's folder, with its process number, its version, the step it is at and when it started, and writes it again once a minute. It removes the file as it ends. A service that starts and finds the file left behind by a program that is gone counts `service.lost`. The file is sent nowhere.
 
 ### What the three paths mean
 
@@ -121,7 +138,7 @@ When a hand-over is `declined` or `failed`, `why` says what stopped it, as one o
 
 ## What is never sent
 
-Page contents and titles, the names and data of actions, prompts, file paths, project and repository names, display and machine names, and anything else that says who you are, are never sent. Conversation ids are never sent either, nor the ids of pages or of clicks.
+Page contents and titles, the names and data of actions, prompts, the paths of files and folders on your machine, project and repository names, display and machine names, an error's own words, and anything else that says who you are, are never sent. Conversation ids are never sent either, nor the ids of pages or of clicks.
 
 ## What the request itself reveals
 
@@ -134,7 +151,7 @@ Sending anything over the network tells the receiver more than what is in the me
 
 ## What the receiver keeps
 
-The receiver at `itcan.do` keeps every event it is sent, for good: the event's name, its hour, its id, its properties, the hash that names the installation, and when it arrived. From the request it keeps two more things and nothing else: the version of It that the `user-agent` names, and the two-letter code of the country the request came from, which the host works out. The network address itself is not written down anywhere, in the events or beside them.
+The receiver at `itcan.do` keeps every event it is sent: the event's name, its hour, its id, its properties, the hash that names the installation, and when it arrived. It keeps them for good, except the three that are error reports, `service.crashed`, `service.lost` and `command.crashed`, which it deletes once they are 18 months old. From the request it keeps two more things and nothing else: the version of It that the `user-agent` names, and the two-letter code of the country the request came from, which the host works out. The network address itself is not written down anywhere, in the events or beside them.
 
 An event whose name or values are not in the table above is not kept. The privacy policy at `https://itcan.do/privacy` says the same, with who keeps it and how to ask about it.
 
@@ -155,6 +172,8 @@ The background service sends events in batches of up to twenty, as JSON, to `htt
 A batch that cannot be delivered is tried four more times, after waits of 2 seconds, 15 seconds, 1 minute and 5 minutes, and is then dropped. It is also dropped if the service stops while it is waiting to be tried again. The waits are counted on a clock that does not move when the machine's clock is set.
 
 Reporting does its work after the thing it counts, and no page being published or answer being delivered waits for a request.
+
+A failure of the service is the one thing the service sends by itself as it ends: `service.failed` and `service.crashed` go at once, each in a request of its own that is given two and a half seconds at most. A service that cannot start has nothing running to send for it, and one that fails at every start would otherwise never be heard of. Where the request could not be made, because the machine is offline say, the event is left with the others for the next service to send. `it telemetry off` stops these as it stops every other event.
 
 `IT_TELEMETRY_URL` sends the batches to another address, which is how the tests check what is sent. It has to reach the background service, which is what sends: the address is carried into the service when the service is installed, so set it before running `it setup`, or run `it service install` again after setting it. `it telemetry` shows the address that the command you ran would use, and says so when the service may be sending to another.
 

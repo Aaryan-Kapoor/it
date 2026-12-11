@@ -7,11 +7,26 @@ import path from 'node:path'
 import { contentPort } from '@it/protocol'
 import { connectorHeld, runConnector } from '../connector'
 import { eraseDeliveryRecovery } from '../delivery-recovery'
+import { beginRun, endRun, serviceCrashed, serviceNow, step, systemCodeOf } from '../failing'
 import { elsewhere, inHome, type Machine, machine, machineFile, notSetUp, Problem, readJson, why, writePrivate } from '../lib'
 import { conversationsFile } from '../publish'
 import { launcherLooked, RESTART_CODE, startsByItself, stopFile, supervised } from '../service'
 import { standalone, sweepOldPrograms } from '../upgrade'
-import { ageBand, begin, countBand, counting, failureOf, record, recordNoted, sinceBegun } from '../usage'
+import {
+  ageBand,
+  begin,
+  countBand,
+  counting,
+  exitOf,
+  failureOf,
+  firstOfBand,
+  record,
+  recordNoted,
+  sendOrLeave,
+  sinceBegun,
+  thisProgram,
+  triesBand,
+} from '../usage'
 import { asAdmin, type Backend, endOf, removeCopies, startBackend } from './backend'
 import { backendFolder, noteNetwork, readConfig, type ServiceConfig } from './config'
 import { makeContent, startDoor } from './door'
@@ -73,32 +88,70 @@ export async function serve(say: (line: string) => void = (line) => void process
   // Counting begins with the service where no command has begun it, so that a service that
   // cannot start is counted as one that could not
   begin()
+  // The run before this one, where it ended without saying how: its note was left behind
+  const lost = beginRun()
+  if (lost) {
+    const { os, arch } = thisProgram()
+    record('service.lost', { ...lost, os, arch })
+  }
+  /** What a part of the service said had failed, as it happened: the backend program ending by itself, with how it ended, or the door. */
+  let cause: Cause | undefined
+  /** Whether this run's failure has been counted. A service ends with one failure, and it is counted once. */
+  let counted = false
+  /**
+   * Counts that the service failed: by the one word of what went wrong, where It has a word
+   * for it, and never by what was said of it, with the step it was at, how long it had run, how
+   * the backend program ended where that is what happened, and how many starts in a row have
+   * failed. A start that fails again and again is counted when the number of its tries first
+   * falls in each band, and not for every try. An error that is no problem of It's own is
+   * counted with where it was thrown as well.
+   */
+  const count = async (err: unknown, tries = 1) => {
+    if (counted) return
+    counted = true
+    if (!firstOfBand(tries)) return
+    await sendOrLeave('service.failed', {
+      what: cause?.what ?? failureOf(err instanceof Problem ? err.code : undefined),
+      code: err instanceof Problem ? 'none' : systemCodeOf(err),
+      tries: triesBand(tries),
+      ...serviceNow(),
+      ...(cause ? { exit: cause.exit } : {}),
+    })
+    if (err !== undefined && !(err instanceof Problem)) await serviceCrashed(err)
+  }
   try {
     failed = await recoverStartup(
       async (ready) => {
+        step('settings')
         const config = elsewhere() ? null : readConfig()
         if (!config && !elsewhere()) throw notSetUp()
         if (!config) {
           machine()
+          step('connector')
           ready()
           // On Windows, where a service the launcher started takes over from another connector only as the program installed now (#353)
           // The connector is all this service runs, so it ends with a connector whose machine is not one of It's any more
           return connector(say, asked.signal, told, process.platform === 'win32' && supervised(), true)
         }
-        return here(config, say, asked, told, ready)
+        return here(config, say, asked, told, ready, (failed) => {
+          cause ??= failed
+        })
       },
-      { supervised: supervised(), signal: asked.signal, say },
+      { supervised: supervised(), signal: asked.signal, say, failure: (err, failures) => (taskEnded ? undefined : count(err, failures)) },
     )
+    // Failed once it was running: the backend program ended by itself, or the door could not be kept
+    if (failed && cause && !taskEnded) await count(undefined)
   } catch (err) {
     // Asked to stop while it was still starting, it has stopped, which is no failure. Nor is
     // anything that went wrong once its task had ended: nothing is to start it again then
     if (taskEnded) say(`stopping, it could not start: ${err instanceof Problem ? err.code : why(err)}`)
     else if (!(err instanceof Problem && err.code === 'stopped')) {
-      // Counted by the one word of what went wrong, where It has a word for it, and never by what was said of it
-      record('service.failed', { what: failureOf(err instanceof Problem ? err.code : undefined) })
+      await count(err)
       throw err
     }
   } finally {
+    // The run has ended and has said how, so its note goes
+    endRun()
     clearInterval(asking)
     clearInterval(keeping)
     unwatch()
@@ -113,6 +166,12 @@ export async function serve(say: (line: string) => void = (line) => void process
   const restart = process.exitCode === RESTART_CODE
   say(restart ? 'service stopped, to be started again by its launcher as the program installed now' : 'service stopped')
   if (failed && !taskEnded) process.exitCode = restart ? RESTART_CODE : 1
+}
+
+/** What a part of the service says of its own failure as it happens. */
+interface Cause {
+  what: 'backend_exited' | 'door'
+  exit: ReturnType<typeof exitOf>
 }
 
 /** The ports the door listens on: the site's, and the pages'. */
@@ -166,8 +225,10 @@ async function here(
   asked: AbortController,
   told: () => NodeJS.Signals,
   ready: () => void,
+  failing: (cause: Cause) => void,
 ): Promise<boolean> {
   let failed = false
+  step('ports')
   await portsFree(config)
   const backend = await startBackend(config, say, asked.signal)
   /** Set once the service itself is stopping the backend, which is then not a backend that ended by itself. */
@@ -176,19 +237,21 @@ async function here(
     void backend.ended.then((end) => {
       if (asked.signal.aborted || stopping) return
       say(`backend: ended by itself (${endOf(end)}); stopping`)
-      record('service.failed', { what: 'backend_exited' })
+      failing({ what: 'backend_exited', exit: exitOf(end) })
       failed = true
       asked.abort()
     })
+    step('door')
     const door = asked.signal.aborted
       ? null
       : await keptDoor(config, backend, say, asked.signal, () => {
-          record('service.failed', { what: 'door' })
+          failing({ what: 'door', exit: 'none' })
           failed = true
           asked.abort()
         })
     try {
       if (door) {
+        step('connector')
         ready()
         say(`service started (pid ${process.pid}); the site is on port ${config.port}`)
       }
@@ -829,6 +892,8 @@ export async function connector(
   /** How many times in a row another connector was found holding this folder, and when that was last said. */
   let heldTimes = 0
   let heldSaidAt = 0
+  /** How many times in a row the connector could not start, or ended with an error. */
+  let notStarted = 0
   while (!asked.aborted) {
     try {
       // A previous connector or service may have stopped with cleanup still pending. Do this
@@ -883,6 +948,18 @@ export async function connector(
         await pause(HELD_WAITS[0])
         continue
       }
+      // Counted as a failure of the service at the step it is at, which is the connector's start
+      // or its running: when the number of tries first falls in each band, and not for every try
+      notStarted++
+      if (firstOfBand(notStarted)) {
+        record('service.failed', {
+          what: failureOf(err instanceof Problem ? err.code : undefined),
+          code: err instanceof Problem ? 'none' : systemCodeOf(err),
+          tries: triesBand(notStarted),
+          ...serviceNow(),
+        })
+        if (!(err instanceof Problem)) void serviceCrashed(err)
+      }
       await pause(30_000)
       continue
     } finally {
@@ -891,6 +968,7 @@ export async function connector(
     }
     // Stopped to make way for a newer It, or to be started again as one, which its launcher does
     if (process.exitCode === 1 || process.exitCode === RESTART_CODE) return true
+    notStarted = 0
     // Nothing is left for a service that is the connector alone to run: it ends, and ends well
     if (alone && notOurs) return false
     ended = id

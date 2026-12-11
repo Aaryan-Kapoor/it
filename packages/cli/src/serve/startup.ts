@@ -144,7 +144,18 @@ const codeOf = (err: unknown) => {
 /** A successful start clears the failure count. Only failures that need a person stop automatic attempts. */
 export async function recoverStartup(
   run: (ready: () => void) => Promise<boolean>,
-  { supervised, signal, say }: { supervised: boolean; signal: AbortSignal; say: (line: string) => void },
+  {
+    supervised,
+    signal,
+    say,
+    failure,
+  }: {
+    supervised: boolean
+    signal: AbortSignal
+    say: (line: string) => void
+    /** Told of a start that failed, and how many in a row have: whether or not another is tried, which is not said to whoever called. */
+    failure?: (err: unknown, failures: number) => void | Promise<void>
+  },
 ): Promise<boolean> {
   if (!supervised) {
     if (read() === 'unreadable') await forgetUnread(say)
@@ -210,6 +221,10 @@ export async function recoverStartup(
     if (ready || (signal.aborted && !endedBeforeReady) || (err instanceof Problem && err.code === 'stopped')) throw err
     const code = codeOf(err)
     const failures = (before?.failures ?? 0) + 1
+    // Counting it stops nothing: whatever that does, the start is tried again as it would have been
+    try {
+      await failure?.(err, failures)
+    } catch {}
     const delay = needsChange.has(code) ? undefined : STARTUP_WAITS[Math.min(failures, STARTUP_WAITS.length) - 1]
     try {
       writePrivate(file(), { key, failures, code, retryAt: delay === undefined ? null : Date.now() + delay } satisfies Attempt)

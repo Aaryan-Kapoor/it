@@ -93,7 +93,7 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: |
-          bun build packages/cli/src/main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --target=bun-windows-x64-baseline --outfile "$RUNNER_TEMP/it-windows-x64.exe"
+          bun build packages/cli/src/main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --sourcemap=linked --target=bun-windows-x64-baseline --outfile "$RUNNER_TEMP/it-windows-x64.exe"
           echo "IT_BIN=$RUNNER_TEMP\it-windows-x64.exe" >> "$GITHUB_ENV"
       # The Python that runs Codex's terminal, named by its path, since the run gives Codex a PATH of its own
       - if: runner.os == 'Windows'

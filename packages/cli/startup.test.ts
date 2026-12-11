@@ -67,6 +67,50 @@ describe('a background service that cannot start', () => {
     }
   })
 
+  test('tells whoever counts failures of every failed start and how many in a row, also where no other is tried', async () => {
+    const told: [unknown, number][] = []
+    const failing = (error: unknown) =>
+      recoverStartup(
+        async () => {
+          throw error
+        },
+        { ...options(), failure: (err, failures) => void told.push([err, failures]) },
+      )
+    const offline = new Problem('private explanation', 'offline')
+    await expect(failing(offline)).rejects.toBe(offline)
+    vi.setSystemTime(Date.now() + STARTUP_WAITS[0])
+    await expect(failing(offline)).rejects.toBe(offline)
+    expect(told).toEqual([
+      [offline, 1],
+      [offline, 2],
+    ])
+    // One that a person must change something for is not tried again, and is told of all the same
+    resetStartup()
+    const unread = new Problem('private explanation', 'record_unread')
+    expect(await failing(unread)).toBe(false)
+    expect(told.at(-1)).toEqual([unread, 1])
+    // With automatic starts stopped, nothing is started, so nothing fails
+    expect(await failing(unread)).toBe(false)
+    expect(told).toHaveLength(3)
+  })
+  test('a count of failures that throws stops nothing', async () => {
+    const offline = new Problem('private explanation', 'offline')
+    await expect(
+      recoverStartup(
+        async () => {
+          throw offline
+        },
+        {
+          ...options(),
+          failure: () => {
+            throw new Error('the count failed')
+          },
+        },
+      ),
+    ).rejects.toBe(offline)
+    expect(startupStatus()).toMatchObject({ failures: 1, code: 'offline' })
+  })
+
   test.each([
     new Problem('The backend program could not be fetched.', 'offline'),
     ...['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT'].map((code) => Object.assign(new Error('private explanation'), { code })),

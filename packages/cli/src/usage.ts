@@ -211,6 +211,74 @@ const FAILURES = [
 export const failureOf = (code: string | undefined): (typeof FAILURES)[number] =>
   (FAILURES as readonly string[]).includes(code ?? '') ? (code as (typeof FAILURES)[number]) : 'other'
 
+/**
+ * Which step of its start the service was at, or that it was running. A failure is counted with
+ * the step it happened in, so that one word says how far a start got.
+ */
+const PHASES = ['settings', 'ports', 'lock', 'program', 'database', 'backend', 'functions', 'door', 'connector', 'running', 'none'] as const
+export type Phase = (typeof PHASES)[number]
+
+/**
+ * How the backend program ended, where it ended by itself: the signal that ended it, or the
+ * code it ended with, each as one of a few words. `none` where it did not end.
+ */
+const EXITS = [
+  'none',
+  'code 0',
+  'code 1',
+  'code 2',
+  'code 101',
+  'code 134',
+  'code 137',
+  'code 139',
+  'code 143',
+  'code other',
+  'SIGKILL',
+  'SIGSEGV',
+  'SIGABRT',
+  'SIGBUS',
+  'SIGILL',
+  'SIGFPE',
+  'SIGTERM',
+  'SIGINT',
+  'SIGHUP',
+  'SIGPIPE',
+  'signal other',
+] as const
+/** How a program ended, as one of those words. */
+export const exitOf = (end: { code: number | null; signal: string | null } | null | undefined): (typeof EXITS)[number] => {
+  if (!end) return 'none'
+  if (end.signal) return (EXITS as readonly string[]).includes(end.signal) ? (end.signal as (typeof EXITS)[number]) : 'signal other'
+  const word = `code ${end.code ?? 'other'}`
+  return (EXITS as readonly string[]).includes(word) ? (word as (typeof EXITS)[number]) : 'code other'
+}
+
+/** How many times in a row a start has failed, as a band. */
+const TRIES = ['1', '2 to 5', '6 to 20', '21 to 100', 'over 100'] as const
+export const triesBand = (n: number): (typeof TRIES)[number] => (n < 2 ? TRIES[0] : n <= 5 ? TRIES[1] : n <= 20 ? TRIES[2] : n <= 100 ? TRIES[3] : TRIES[4])
+/** Whether this failed start is the first to fall in its band, which is when it is counted: a start that fails for a day is counted five times, and not once for every try. */
+export const firstOfBand = (n: number): boolean => n <= 1 || triesBand(n) !== triesBand(n - 1)
+
+/**
+ * The kind of an error that nothing of It's own foresaw: the name of its class, which a program
+ * gives and a person never types, where that is one plain word.
+ */
+const KIND_SHAPE = /^[A-Za-z][A-Za-z0-9]{2,39}$/
+/** The system's or the runtime's own code for what went wrong, such as ENOSPC, or `none`. */
+const CODE_SHAPE = /^(E[A-Z0-9_]{2,40}|none)$/
+/**
+ * Where in It's own published source an error was thrown and what had called that, nearest
+ * first: up to six places, each a file of It's source and a line and column in it, `own` and a
+ * position for a place in the program where it runs as one file, or `ext` for anything that is
+ * not It's own code. `none` where the error says nothing of where.
+ */
+const PLACE =
+  '(?:(?:packages/[a-z]{1,12}/src|convex)/(?:[A-Za-z0-9_-]{1,30}/){0,6}[A-Za-z0-9_-]{1,40}(?:\\.[A-Za-z0-9_-]{1,12}){0,2}\\.tsx?:\\d{1,6}(?::\\d{1,6})?|own:\\d{1,8}:\\d{1,8}|ext)'
+export const FRAMES_SHAPE = new RegExp(`^(?:none|${PLACE}(?:,${PLACE}){0,5})$`)
+/** One place alone, as `FRAMES_SHAPE` takes it. */
+export const PLACE_SHAPE = new RegExp(`^${PLACE}$`)
+const BUILDS = ['script', 'source', 'other'] as const
+
 const TOUR_PAGES = ['start', 'menu', 'whiteboard', 'chess', 'checklist', 'drums', 'button', 'done'] as const
 export type TourPage = (typeof TOUR_PAGES)[number]
 
@@ -276,7 +344,39 @@ export const ALLOWED = {
   'tour.shown': { page: TOUR_PAGES, agent: AGENTS },
   'tour.ended': { seen: ['0', '1', '2', '3', '4', '5'] },
   'upgrade.done': { from: VERSION_SHAPE, to: VERSION_SHAPE, by: ['command', 'site'], result: ['ok', 'failed'] },
-  'service.failed': { what: FAILURES },
+  'service.failed': {
+    what: FAILURES,
+    phase: PHASES,
+    code: CODE_SHAPE,
+    exit: EXITS,
+    uptime: TIMES,
+    tries: TRIES,
+    version: VERSION_SHAPE,
+    os: SYSTEMS,
+    arch: CHIPS,
+  },
+  'service.crashed': {
+    kind: KIND_SHAPE,
+    code: CODE_SHAPE,
+    frames: FRAMES_SHAPE,
+    phase: PHASES,
+    uptime: TIMES,
+    version: VERSION_SHAPE,
+    build: BUILDS,
+    os: SYSTEMS,
+    arch: CHIPS,
+  },
+  'service.lost': { phase: PHASES, uptime: TIMES, version: VERSION_SHAPE, os: SYSTEMS, arch: CHIPS },
+  'command.crashed': {
+    command: COMMANDS,
+    kind: KIND_SHAPE,
+    code: CODE_SHAPE,
+    frames: FRAMES_SHAPE,
+    version: VERSION_SHAPE,
+    build: BUILDS,
+    os: SYSTEMS,
+    arch: CHIPS,
+  },
   'installation.removed': { age: AGES },
 } as const
 export type EventName = keyof typeof ALLOWED
@@ -1127,41 +1227,95 @@ export function thisMachine(role: 'serves' | 'joined'): Properties<'machine.seen
 }
 
 /**
- * Sends one event at once, from the command that records it, and waits a few seconds at most
+ * Sends one event at once, from the program that records it, and waits a few seconds at most
  * for it: for what the background service will not be there to send, which is that It was
- * taken off the machine. Nothing is sent where reporting is off or has not begun, and whatever
- * goes wrong here stops nothing.
+ * taken off the machine, or that the service itself is ending because something went wrong.
+ * Nothing is sent where reporting is off or has not begun, and whatever goes wrong here stops
+ * nothing. Whether the receiver took it.
  */
-export async function sendNow<N extends EventName>(name: N, properties: Properties<N>): Promise<void> {
+export async function sendNow<N extends EventName>(name: N, properties: Properties<N>, most = 4000): Promise<boolean> {
   try {
     const fits = allowed(name, properties)
-    if (!fits) return
+    if (!fits) return false
     // Decided on in one step with beginning the request, under the file the sender makes for
     // that step, and for the same reason: a command that turns reporting off in this moment
     // waits for the file to go, so that no request begins once it has returned.
     const began = performance.now()
     let answer: Promise<Response>
     const release = decision()
-    if (!release) return
+    if (!release) return false
     try {
       const { off, kept } = standing()
       const id = off ? null : identity(kept)
-      if (!id) return
+      if (!id) return false
       const hour = new Date()
       hour.setUTCMinutes(0, 0, 0)
       const body = JSON.stringify({ v: 1, installation: id.who, events: [{ id: randomUUID(), name, at: hour.toISOString(), properties: fits }] })
       // Whoever turned reporting off in the meantime has stopped waiting for this step to end
-      if (performance.now() - began > DECIDING_MOST_MS) return
+      if (performance.now() - began > DECIDING_MOST_MS) return false
       answer = fetch(url(), {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'user-agent': `it/${VERSION}` },
         body,
         redirect: 'error',
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(most),
       })
     } finally {
       release()
     }
-    await answer.then((r) => void r.body?.cancel().catch(() => {}))
+    return await answer.then((r) => {
+      void r.body?.cancel().catch(() => {})
+      return r.ok
+    })
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Counts a failure of the program that is ending because of it. What this program still held in
+ * memory is left as lines first, for the next service to send, since a program that is ending
+ * sends no more of it. The failure itself is then sent at once, for a few seconds at most,
+ * because a service that cannot start has no connector to send for it, and a start that fails
+ * every time would otherwise never be heard of. Where it could not be sent, because the machine
+ * is offline say, it is left as a line like the rest. It never throws.
+ */
+export async function sendOrLeave<N extends EventName>(name: N, properties: Properties<N>, most = 2500): Promise<void> {
+  try {
+    leave()
+    if (await sendNow(name, properties, most)) return
+    // Left as a line whoever this program is: what it keeps in memory dies with it
+    const was = sending
+    sending = false
+    // Read afresh, so that the line is made under the id there is this moment
+    known = null
+    try {
+      record(name, properties)
+    } finally {
+      sending = was
+    }
+  } catch {}
+}
+
+/**
+ * Leaves what this program holds in memory, and has not tried to send, as lines for the next
+ * service to pick up, and holds it no longer. For a program that is about to end without
+ * stopping its sender: stopping the sender does the same.
+ */
+export function leave(): void {
+  try {
+    if (!sending) return
+    const { off, kept } = standing()
+    const tag = off ? null : tagFrom(kept)
+    const untried = [...batches.filter((b) => b.tries === 0).flatMap((b) => b.events), ...queue].filter((e) => e.tag === tag)
+    for (let i = batches.length - 1; i >= 0; i--) if (batches[i]!.tries === 0) batches.splice(i, 1)
+    queue.length = 0
+    oldestAt = null
+    if (untried.length)
+      addLines(
+        spoolFile(),
+        untried.map((e) => JSON.stringify(e)),
+        SPOOL_MOST_BYTES,
+      )
   } catch {}
 }
