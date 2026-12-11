@@ -1175,8 +1175,9 @@ export function Mount({
       port.current = null
       onItsLoad = false
       embeds?.clear()
-      // The seat floats until the next document says where it goes
-      seatNow.current?.clear()
+      // The seat floats until the next document says where it goes. A showing behind another has
+      // no say in it yet: the seat is the showing's in front until this one takes its place
+      if (!isBehind.current) seatNow.current?.clear()
       // And what it asked of the microphone and the camera: the next document asks for itself
       docs += 1
       if (question) {
@@ -1459,7 +1460,7 @@ export function Mount({
       doneAsking()
       unhost?.()
       embeds?.dispose()
-      seatNow.current?.clear()
+      if (!isBehind.current) seatNow.current?.clear()
       port.current?.close()
       port.current = null
       askPage.current = null
@@ -1562,14 +1563,18 @@ export function Mount({
   }, [progress])
   // And so does It going fullscreen or leaving it, however that came about
   useEffect(() => onFullscreenChange(() => port.current?.postMessage(fullscreenSaid())), [])
-  // And so does whether the seat is drawn over the page, in a workspace
+  // And so does whether the seat is drawn over the page, in a workspace: by the showing in front
+  // alone, which a showing made ready behind it becomes as it takes its place, with what its
+  // document said of the seat meanwhile taken up just before
   useEffect(
     () =>
-      seat?.attach(
-        () => frame.current,
-        (message) => port.current?.postMessage(message),
-      ),
-    [seat],
+      behind
+        ? undefined
+        : seat?.attach(
+            () => frame.current,
+            (message) => port.current?.postMessage(message),
+          ),
+    [seat, behind],
   )
 
   // The page has another owner: what is done for it under the one before is let go

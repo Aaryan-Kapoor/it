@@ -18,7 +18,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
-import { Mount } from './mount'
+import { Mounts } from './mount'
 import { say } from './notifications'
 import { refusedClick, refusedLately, thisSession } from './outbox'
 import { ActionStatus, RefusedClick, RefusedLately, type Turn, useUnreachable } from './pages'
@@ -395,9 +395,12 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       {w.face && phase !== 'forming' && (
         <div className="ws-face" ref={faceBox}>
           {page ? (
-            <Mount
-              key={`${page.id}:${page.version}:${display?.epoch ?? 0}`}
+            // A new version is not a new showing: the document on the screen becomes it where it
+            // stands, or one made ready behind it takes its place (Mounts), under the same seat
+            <Mounts
+              key={`${page.id}:${display?.epoch ?? 0}`}
               artifactId={page.id as Id<'artifacts'>}
+              version={page.version}
               title={page.title}
               user={user}
               madeBy={{ agent: app, machine: page.machine, owner: ownerOf(page) }}
