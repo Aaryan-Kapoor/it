@@ -134,6 +134,16 @@ test('putting one away leaves the keyboard on the next one, and putting the last
   expect(document.activeElement).toBe(host.querySelector('.notif-panel'))
 })
 
+test('on a phone the dimmed screen round the tray closes it, and takes the tap, which goes to nothing under it', async () => {
+  await drawn()
+  await act(async () => bell().click())
+  const scrim = host.querySelector<HTMLElement>('.notif-scrim')!
+  expect(scrim.getAttribute('aria-hidden')).toBe('true')
+  await act(async () => scrim.click())
+  expect(host.querySelector('.notif-panel')).toBeNull()
+  expect(host.querySelector('.notif-scrim')).toBeNull()
+})
+
 test('closing and reopening the tray restores the pending choice without allowing a different answer', async () => {
   await drawn()
   await act(async () => bell().click())
