@@ -12,8 +12,20 @@
 .site .pl-dock[data-shape="room"] {
   top: calc(var(--header-h) + 32px);
 }
-main.grid-view--pill {
-  padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+/* Wherever the pill floats, the foot of what is under it, the grid or the first screen of someone
+   with no pages, can be scrolled clear of it. A browser that cannot tell where the pill is gives
+   the grid that room alone */
+.site:has(.pl-dock) {
+  padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px));
+}
+/* The first screen is a screen of its own over the site, and keeps its foot clear of the pill itself */
+.site:has(.pl-dock) .hello {
+  padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px));
+}
+@supports not selector(:has(*)) {
+  main.grid-view--pill {
+    padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 /* The filters: by agent app, where more than one app made the cards, and by state, each state with
