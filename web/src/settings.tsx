@@ -404,7 +404,14 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
           </button>
         </>
       ) : !made ? (
-        !error && <p className="modal-lede">Making a code…</p>
+        // Refused, it can be asked for again from here, and the dialog is not left with nothing to do in it
+        error ? (
+          <button type="button" className="primary" onClick={() => void add()}>
+            Try again
+          </button>
+        ) : (
+          <p className="modal-lede">Making a code…</p>
+        )
       ) : address ? (
         <>
           <p className="modal-lede">Scan this on the other screen, or open the address there.</p>
@@ -412,7 +419,7 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
           <p className="mono pair-address">{breakable(address)}</p>
           <OtherAddresses where={where} />
           <p className="pair-or">
-            Or open <span className="mono">{where.address}</span> and type
+            Or open <span className="mono">{breakable(where.address ?? '')}</span> and type
           </p>
           <p className="mono pair-code">{spaced(made.code)}</p>
           <PhoneNote />
@@ -433,7 +440,7 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
       )}
       <div className="modal-actions">
         <button type="button" onClick={onClose}>
-          Done
+          {made ? 'Done' : 'Close'}
         </button>
         {made && !ranOut && (
           <span className="modal-sub">
@@ -483,8 +490,7 @@ function LivePreviews() {
   return (
     <li className="row">
       <span className="row-main row-main--why">
-        <span className="row-name">Live previews</span>
-        <Why about="Live previews">
+        <Why about="Live previews" tail={<span className="row-name">Live previews</span>}>
           {named
             ? 'How many cards on this screen show their page running. The rest show a picture. Each live preview takes some of this device’s memory.'
             : 'How many cards on this screen show their page running. It’s backend functions are older, so at most nine do.'}
@@ -615,8 +621,9 @@ export function Settings({ user, owner, display, onSignOut }: { user: string; ow
             {/* What a screen may do is said where it can be read: what a browser paired as one can do is not to be looked for */}
             {owner ? (
               <span className="row-main row-main--why">
-                <span className="row-name">Paired as yours</span>
-                <Why about="Paired as yours">Everything on the site can be done from here.</Why>
+                <Why about="Paired as yours" tail={<span className="row-name">Paired as yours</span>}>
+                  Everything on the site can be done from here.
+                </Why>
               </span>
             ) : (
               <span className="row-main">
