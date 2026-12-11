@@ -19,7 +19,7 @@ import { anyApi } from 'convex/server'
 import { build } from 'esbuild'
 import { exportJWK, generateKeyPair } from 'jose'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
-import { ask, bodyOf, direct, headIn, live } from './src/lib'
+import { ask, bodyOf, direct, headIn, live, type Problem, token } from './src/lib'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -820,6 +820,126 @@ describe('a live connection that is closed', () => {
       rmSync(home, { recursive: true, force: true })
     }
   }, 60_000)
+})
+
+// ---------- a proof that It refuses ----------
+
+describe('a machine’s proof of who it is that It refuses', () => {
+  /** What It says at its door of the address it signs under: the one this machine has for it, unless a test says otherwise. */
+  type Door = 'the same address' | 'not answering'
+  /**
+   * A machine that joined the It a test stands in for, in a folder of its own, for as long as
+   * `run` takes: what that It answers a proof with, and how often it was asked for a token.
+   */
+  async function joined(refusal: string, door: Door, run: (it: { tokens: () => number }) => Promise<void>) {
+    let tokens = 0
+    const it = await standIn((asked, socket) => {
+      if (asked.headers.upgrade) return socket.destroy()
+      if (asked.path === '/cli/config')
+        return door === 'not answering'
+          ? whole(socket, 500, '')
+          : whole(socket, 200, JSON.stringify({ protocol: 1, issuer: it.url }), ['Content-Type: application/json'])
+      if (asked.path === '/bridge/token') {
+        tokens++
+        return whole(socket, 401, refusal, ['Content-Type: application/json'])
+      }
+      whole(socket, 404, '')
+    })
+    const home = mkdtempSync(path.join(os.tmpdir(), 'it-refused-'))
+    const { privateKey } = await generateKeyPair('ES256', { extractable: true })
+    writeFileSync(
+      path.join(home, 'machine.json'),
+      JSON.stringify({ id: 'machine-1', name: 'test', key: await exportJWK(privateKey), at: it.url, issuer: it.url }),
+    )
+    const before = { IT_HOME: process.env.IT_HOME, IT_URL: process.env.IT_URL, IT_SITE_URL: process.env.IT_SITE_URL, IT_PORT: process.env.IT_PORT }
+    process.env.IT_HOME = home
+    for (const name of ['IT_URL', 'IT_SITE_URL', 'IT_PORT']) delete process.env[name]
+    try {
+      await run({ tokens: () => tokens })
+    } finally {
+      for (const [name, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+      rmSync(home, { recursive: true, force: true })
+    }
+  }
+  /** What asking for a token failed with: its code, and whether it is It's own word that this machine is not one of its machines. */
+  const refused = () =>
+    token(true).then(
+      () => 'given a token',
+      (err: Problem) => ({ code: err.code, gone: err.gone === true }),
+    )
+  const said = (reason: unknown) => JSON.stringify({ error: 'Refused.', reason })
+  /** Every answer that refuses a proof, with what the machine makes of it. */
+  const ANSWERS: [name: string, refusal: string, door: Door, code: string, gone: boolean][] = [
+    // It's own word that the machine is not one of its machines: it was revoked, or It holds no record of it, as after everything was erased
+    ['that the machine was revoked', said('revoked'), 'the same address', 'unauthenticated', true],
+    ['that It holds no record of the machine', said('unknown'), 'the same address', 'unauthenticated', true],
+    // A refusal that does not say so says nothing of whether the machine was revoked
+    ['nothing that can be read', 'not JSON at all', 'the same address', 'refused', false],
+    ['no reason', '{}', 'the same address', 'refused', false],
+    ['a reason that is no word', said(7), 'the same address', 'refused', false],
+    ['a reason this program does not know', said('a-reason-of-a-later-it'), 'the same address', 'refused', false],
+    // A proof that does not verify, where the door cannot be asked whether It signs under another address now: it may only be made out to the old one
+    ['that the proof does not verify, while the door does not answer', said('signature'), 'not answering', 'unavailable', false],
+    // And where the door says the address is the one this machine has: the key is not the one It has, which is no word that the machine was revoked
+    ['that the proof does not verify, under the address this machine has', said('signature'), 'the same address', 'unauthenticated', false],
+    ['that the machine’s clock is wrong', JSON.stringify({ reason: 'clock', now: 1 }), 'the same address', 'clock', false],
+  ]
+  test.each(ANSWERS)(
+    'with %s: only It’s own word that the machine was revoked, or that it holds no record of it, is taken for that',
+    async (_name, refusal, door, code, gone) => {
+      await joined(refusal, door, async () => {
+        expect(await refused()).toEqual({ code, gone })
+      })
+    },
+  )
+
+  test.each(ANSWERS.filter(([, , , code]) => code !== 'unauthenticated'))(
+    'with %s, a live connection goes on asking, and is not told that the machine is gone',
+    async (_name, refusal, door) => {
+      await joined(refusal, door, async (it) => {
+        const gone: unknown[] = []
+        let troubles = 0
+        const client = live(
+          (why) => gone.push(why),
+          () => troubles++,
+        )
+        try {
+          // Asked, refused, and asked again a second later: the refusal is trouble to wait out
+          expect(await until(() => it.tokens() >= 2 && troubles >= 1, 20_000)).toBe(true)
+          expect(gone).toEqual([])
+        } finally {
+          await client.close()
+        }
+      })
+    },
+    60_000,
+  )
+
+  test.each(ANSWERS.filter(([, , , code]) => code === 'unauthenticated'))(
+    'with %s, a live connection gives up, and says with the refusal whether that was It’s word that the machine is gone',
+    async (_name, refusal, door, _code, gone) => {
+      await joined(refusal, door, async () => {
+        const told: Problem[] = []
+        let troubles = 0
+        const client = live(
+          (why) => told.push(why),
+          () => troubles++,
+        )
+        try {
+          expect(await until(() => told.length > 0, 20_000)).toBe(true)
+          // Each time it is refused so, it is told with the refusal itself, and none of it is waited out as trouble
+          expect([...new Set(told.map((why) => `${why.code} ${why.gone === true}`))]).toEqual([`unauthenticated ${gone}`])
+          expect(troubles).toBe(0)
+        } finally {
+          await client.close()
+        }
+      })
+    },
+    60_000,
+  )
 })
 
 // ---------- with a proxy named in the environment ----------

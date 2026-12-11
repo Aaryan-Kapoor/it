@@ -2975,3 +2975,197 @@ describe('what a page asks of the microphone and the camera before the site has 
     await expect(mic).resolves.toMatchObject({ state: 'live' })
   })
 })
+
+describe('a newer version of the page', () => {
+  const RED = 'h1 { color: red }'
+  const GREEN = 'h1 { color: green }'
+  const FIRST = `<style id="look">${RED}</style><link rel="stylesheet" href="style.css"><h1 id="t">Plan</h1><input id="name">`
+  /** A page in a showing, which notes everything its script asks of the pages' port but to keep its showing. */
+  function shown(body: string, before: (w: any) => void = () => {}) {
+    const asked: string[] = []
+    const p = load(body, (w) => {
+      w.fetch = async (url: string) => {
+        const address = new w.URL(url, w.document.baseURI).href
+        if (!address.endsWith('/__it/keep')) asked.push(address)
+        return { status: 204 }
+      }
+      before(w)
+    })
+    const port = p.answer()
+    p.fromSite({ type: 'it:state', state: {}, revision: 1 })
+    const told = (version: number, styles: unknown = [[RED, GREEN]], changed = ['index.html']) =>
+      p.fromSite({ type: 'it:version', requestId: `r${version}`, version, styles, changed })
+    const answers = () => port.sent.filter((m) => m.type === 'it:advanced')
+    const links = () => Array.from(p.w.document.querySelectorAll('link')) as any[]
+    const happens = (el: any, kind: 'load' | 'error') => el.dispatchEvent(new p.w.Event(kind))
+    return { p, port, asked, told, answers, links, happens }
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 20))
+
+  test('the script says in its hello that it can take one’s styles where it stands', async () => {
+    const p = load()
+    await p.advance(10)
+    expect(p.hellos[0]).toMatchObject({ type: 'it:hello', live: true })
+  })
+
+  test('handed one’s styles, it takes them, asks for its stylesheets again, and says so once they have arrived', async () => {
+    const { p, port, asked, told, answers, links, happens } = shown(FIRST)
+    const typed = p.w.document.querySelector('#name')
+    typed.value = 'typed by the person'
+    const own = links()[0]
+    told(4, [[RED, GREEN]], ['index.html', 'style.css'])
+    await settle()
+    expect(p.w.document.querySelector('#look').textContent).toBe(GREEN)
+    expect(links().map((l) => l.getAttribute('href'))).toEqual(['style.css', '/s/a-token/v/3/style.css?it=4'])
+    // Not yet: the stylesheet of the new version has not arrived, and until it has the page is not that version
+    expect(answers()).toEqual([])
+    expect(p.It.version).toBe(3)
+    happens(links()[1], 'load')
+    happens(own, 'load')
+    await settle()
+    expect(answers()).toEqual([{ type: 'it:advanced', requestId: 'r4', ok: true }])
+    expect(links().map((l) => l.getAttribute('href'))).toEqual(['/s/a-token/v/3/style.css?it=4'])
+    expect(links()[0]).toBe(own)
+    expect(p.w.document.querySelector('#name')).toBe(typed)
+    expect(typed.value).toBe('typed by the person')
+    // It asked the pages' port for nothing: its showing was moved on before it was told, and not by it
+    expect(asked).toEqual([])
+    // From now on it is that version: what the page reads of itself, and what an action says it was made on
+    expect(p.It.version).toBe(4)
+    void p.It.action('approve')
+    expect(port.sent.at(-1)).toMatchObject({ type: 'it:action', envelope: { contentVersion: 4 } })
+  })
+
+  test('where a stylesheet of the new version does not arrive, it says so, and is not that version', async () => {
+    const { p, told, answers, links, happens } = shown(FIRST)
+    told(4, [], ['style.css'])
+    await settle()
+    happens(links()[1], 'error')
+    await settle()
+    expect(answers()).toEqual([{ type: 'it:advanced', requestId: 'r4', ok: false, why: 'a stylesheet of the new version did not arrive' }])
+    expect(links().map((l) => l.getAttribute('href'))).toEqual(['style.css'])
+    expect(p.It.version).toBe(3)
+  })
+
+  test('one after another, each from where the last left it', async () => {
+    const { p, told, answers } = shown(FIRST)
+    told(4)
+    told(5, [[GREEN, 'h1 { color: blue }']])
+    await settle()
+    expect(answers().map((m) => [m.requestId, m.ok])).toEqual([
+      ['r4', true],
+      ['r5', true],
+    ])
+    expect(p.w.document.querySelector('#look').textContent).toBe('h1 { color: blue }')
+    expect(p.It.version).toBe(5)
+    // A version it is of already, or an earlier one, is none to become
+    told(5, [['h1 { color: blue }', RED]])
+    told(2, [['h1 { color: blue }', RED]])
+    await settle()
+    expect(
+      answers()
+        .slice(2)
+        .map((m) => [m.requestId, m.ok]),
+    ).toEqual([
+      ['r5', false],
+      ['r2', false],
+    ])
+    expect(p.w.document.querySelector('#look').textContent).toBe('h1 { color: blue }')
+    expect(p.It.version).toBe(5)
+  })
+
+  test('where the change is not one it can make, it changes nothing and says why', async () => {
+    // Another of the page's documents, a stylesheet this one does not link, a file that is neither, and styles that are none
+    const cases: [unknown, string[]][] = [
+      [[[RED, GREEN]], ['index.html', 'chart.html']],
+      [[[RED, GREEN]], ['other.css']],
+      [[[RED, GREEN]], ['data.json']],
+      ['nonsense', ['index.html']],
+      [[[RED]], ['index.html']],
+      [[[RED, 7]], ['index.html']],
+      [undefined, ['index.html']],
+    ]
+    for (const [styles, changed] of cases) {
+      const { p, asked, port, answers } = shown(FIRST)
+      p.fromSite({ type: 'it:version', requestId: 'r4', version: 4, styles, changed })
+      await settle()
+      expect(answers()).toMatchObject([{ requestId: 'r4', ok: false }])
+      expect(typeof answers()[0].why).toBe('string')
+      expect(asked).toEqual([])
+      expect(p.w.document.querySelector('#look').textContent).toBe(RED)
+      expect(p.It.version).toBe(3)
+      void p.It.action('approve')
+      expect(port.sent.at(-1)).toMatchObject({ envelope: { contentVersion: 3 } })
+    }
+  })
+
+  test('styles the page’s own script has rewritten since are not written over, and it does not say it is the new version', async () => {
+    const { p, told, answers } = shown(FIRST)
+    p.w.document.querySelector('#look').textContent = 'h1 { color: purple }'
+    told(4)
+    await settle()
+    expect(answers()).toMatchObject([{ requestId: 'r4', ok: false, why: 'the page has changed its styles since it was loaded' }])
+    expect(p.w.document.querySelector('#look').textContent).toBe('h1 { color: purple }')
+    expect(p.It.version).toBe(3)
+  })
+
+  test('a document that is leaving says what it carries, and one that arrives puts it back and says when it is to be seen', async () => {
+    const old = shown(FIRST)
+    old.p.w.document.querySelector('#name').value = 'Ana'
+    old.p.fromSite({ type: 'it:leaving', requestId: 'l1' })
+    const carry = old.port.sent.find((m) => m.type === 'it:carry')
+    expect(carry).toMatchObject({ requestId: 'l1', carry: { v: 3, fields: [['#name', 'value', 'Ana']] } })
+    const next = shown(`<p>New words</p>${FIRST}`)
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', carry: carry.carry })
+    await settle()
+    await next.p.advance(2000)
+    expect(next.p.w.document.querySelector('#name').value).toBe('Ana')
+    expect(next.port.sent.filter((m) => m.type === 'it:settled')).toEqual([{ type: 'it:settled', requestId: 'a1' }])
+    // What is no carry is let go, and it still says it is to be seen
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a2', carry: 'nonsense' })
+    await settle()
+    expect(next.port.sent.filter((m) => m.type === 'it:settled').length).toBe(2)
+  })
+
+  test('brought a second time once it is to be seen, what the old document carried by then is put back at once, in place of the first', async () => {
+    const next = shown(FIRST)
+    const carry = (fields: unknown[]) => ({ v: 3, counts: {}, scroll: [0, 0], scrolls: [], open: [], fields })
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', carry: carry([['#name', 'value', 'Ana']]) })
+    await settle()
+    await next.p.advance(2000)
+    expect(next.port.sent.filter((m) => m.type === 'it:settled')).toEqual([{ type: 'it:settled', requestId: 'a1' }])
+    // Typed in further in the old document meanwhile
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a2', carry: carry([['#name', 'value', 'Anabel']]) })
+    expect(next.p.w.document.querySelector('#name').value).toBe('Anabel')
+    expect(next.port.sent.filter((m) => m.type === 'it:settled').map((m) => m.requestId)).toEqual(['a1', 'a2'])
+    // And cleared there since: it is not left behind here
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a3', carry: carry([]) })
+    expect(next.p.w.document.querySelector('#name').value).toBe('')
+  })
+
+  test('brought a second time before it is to be seen, it is the last that is put back, and both askings are answered', async () => {
+    const next = shown(FIRST)
+    const carry = (value: string) => ({ v: 3, counts: {}, fields: [['#name', 'value', value]] })
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', carry: carry('Ana') })
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a2', carry: carry('Anabel') })
+    await settle()
+    await next.p.advance(2000)
+    expect(next.p.w.document.querySelector('#name').value).toBe('Anabel')
+    expect(
+      next.port.sent
+        .filter((m) => m.type === 'it:settled')
+        .map((m) => m.requestId)
+        .sort(),
+    ).toEqual(['a1', 'a2'])
+  })
+
+  test('a field the page draws only after it has arrived has its words by the time it says it is to be seen', async () => {
+    const next = shown('<div id="form"></div>')
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', carry: { v: 3, counts: {}, fields: [['#late', 'value', 'Ana']] } })
+    await settle()
+    next.p.w.document.querySelector('#form').innerHTML = '<input id="late">'
+    await next.p.advance(2000)
+    expect(next.port.sent.filter((m) => m.type === 'it:settled')).toEqual([{ type: 'it:settled', requestId: 'a1' }])
+    expect(next.p.w.document.querySelector('#late').value).toBe('Ana')
+  })
+})

@@ -3071,6 +3071,20 @@ span.card-fallback {
   /* What is laid over the page stays beneath the site's own menus and toasts */
   isolation: isolate;
 }
+/* A page's showings: the one in front, and behind it one being made ready to take its place */
+.mounts {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.mounts > .mount {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+.mounts > .mount[data-behind] {
+  z-index: 0;
+}
 .mount > iframe {
   position: absolute;
   inset: 0;

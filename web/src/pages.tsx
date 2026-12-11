@@ -23,7 +23,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
-import { Mount } from './mount'
+import { Mounts } from './mount'
 import { Bell, say } from './notifications'
 import {
   dismissMessage,
@@ -617,12 +617,14 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
       ) : (
-        // A new version is a new showing: the session a page gets is for one version only
-        <Mount
+        // A new version is not a new showing: the document on the screen becomes it where it
+        // stands, or one made ready behind it takes its place (Mounts)
+        <Mounts
           // A lock to another page ends what this display showed, as a sign-out does, and raises its
           // sign-out number: the page it is locked to is then shown afresh
-          key={`${page.id}:${page.version}:${display?.epoch ?? 0}`}
+          key={`${page.id}:${display?.epoch ?? 0}`}
           artifactId={page.id as Id<'artifacts'>}
+          version={page.version}
           title={page.title}
           user={user}
           madeBy={{ agent: agentName(page.agent), machine: page.machine, owner: ownerOf(page) }}
