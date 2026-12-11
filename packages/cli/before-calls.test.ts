@@ -153,8 +153,8 @@ describe.skipIf(!program || process.platform === 'win32')('a database the build 
     expect(said).toContainEqual('backend: a copy of the database was kept before it is changed (database_copied)')
     expect(readdirSync(path.join(folder, 'backend')).filter((name) => name.startsWith('before-functions-'))).toHaveLength(1)
     expect(await fetch(`${next.site}/health`).then((r) => r.json())).toMatchObject({ ok: true, it: true })
-    // Loaded, with everything that build wrote still there as it wrote it
-    expect((await rows(next, 'workspaceNow'))[0]!.ask).toMatchObject({ id: 'qopenopenopenopen' })
+    // Loaded, with everything that build wrote still there. Its open question may be settled already,
+    // by the job the backend runs every minute by itself, which can come as soon as the functions are in
     expect((await rows(next, 'workspaceMessages')).map((m) => m._id)).toEqual([made.asked, made.answered, made.said])
 
     // Settled, as the backend settles it every minute by itself
