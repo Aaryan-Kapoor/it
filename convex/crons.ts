@@ -6,6 +6,8 @@ const crons = cronJobs()
 crons.interval('requeue expired leases', { minutes: 1 }, internal.delivery.reap, {})
 // A click kept before It kept when clicks were made is given the time it arrived as that
 crons.interval('date old clicks', { minutes: 1 }, internal.delivery.dateOld, {})
+// What a stop from before stops had a place in the order took, and its own steps left waiting, is dropped
+crons.interval('clear old stops', { minutes: 1 }, internal.artifacts.clearOldStops, {})
 // A message to the content service whose retry was lost is started again
 crons.interval('retry content jobs', { minutes: 5 }, internal.content.kick, {})
 crons.interval('sweep old records', { hours: 1 }, internal.retention.sweep, {})
