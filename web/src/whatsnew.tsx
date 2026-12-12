@@ -2,7 +2,7 @@
 // with the very styles the site draws it with, one headline and one sentence. It is opened from the
 // bar's More menu, and from the pill's first word to someone who has not used it yet (pillhint.tsx),
 // and never by itself. Another change adds its own panel to NEWS, in the place it should be read.
-import { type ReactNode, useEffect, useState } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
 import { AppMark } from './appmark'
 import { Dialog } from './dialog'
 import { Glyph } from './glyphs'
@@ -17,42 +17,10 @@ export interface News {
   sentence: string
   /** A picture of it, drawn with the site's own styles. */
   picture?: () => ReactNode
+  /** Whether the picture can be used, as a small page in a call can: then it takes the pointer and the keys, and is read aloud. */
+  live?: boolean
   /** A figure said large instead of a picture, such as how much faster something is. */
   figure?: string
-}
-
-/** The pill at rest, as it stands at the foot of Pages, with what needs the person counted. */
-function PillAtRest({ needs }: { needs: number }) {
-  return (
-    <div className="pl" data-shape="rest">
-      <div className="pl-rest">
-        <span className="pl-add">
-          <Glyph name="plus" size={18} />
-        </span>
-        <span className="pl-say">
-          <span>Make something new</span>
-        </span>
-        {needs > 0 && (
-          <span className="pl-live">
-            <span className="pl-n pl-need">
-              <i />
-              <b>
-                {needs}
-                <span> need you</span>
-              </b>
-            </span>
-          </span>
-        )}
-        <span className="pl-who">
-          <span className="cp-mk">
-            <AppMark harness="claude-code" size={12} />
-          </span>
-          <span>Opus · studio</span>
-        </span>
-        <span className="pl-key">/</span>
-      </div>
-    </div>
-  )
 }
 
 /** The composer the pill grows into, with something written and every choice beside it. */
@@ -103,32 +71,125 @@ function ComposerPicture() {
   )
 }
 
-/** The window of the calls, with the small page an agent sent and the pill's count beneath it. */
-function CallsPicture() {
+/** How long the cut in the picture of a call runs, in seconds, and how many frames a second it has. */
+const CUT_S = 8
+const CUT_FPS = 24
+/** The moment `t` of the cut, from 0 to 1, as an editor says it: minutes, seconds and frames. */
+const cutTime = (t: number): string => {
+  const frames = Math.round(t * CUT_S * CUT_FPS)
+  const s = Math.floor(frames / CUT_FPS)
+  const two = (n: number) => String(n).padStart(2, '0')
+  return `00:${two(s)}:${two(frames % CUT_FPS)}`
+}
+/** One colour between two, `t` of the way. */
+const mix = (a: string, b: string, t: number): string => `color-mix(in oklab, ${b} ${Math.round(t * 100)}%, ${a})`
+
+/**
+ * The scene of the cut at the moment `t`: a red sky going down to orange at the horizon, a pale
+ * sun that sets behind three ridges of dark mountains, and a lake that holds its light in lines.
+ */
+function Scene({ t, id }: { t: number; id: string }) {
+  const sunY = 34 + t * 66
+  const sunX = 196 - t * 26
+  const below = Math.max(0, Math.min(1, (sunY - 70) / 30))
   return (
-    <div className="wn-calls">
-      <div className="pl" data-shape="window">
-        <section className="cw">
-          <header className="cw-head">
-            <span className="cw-name">
-              <span>Launch plan</span>
-            </span>
-            <span className="cw-gap" />
-            <span className="cw-pager">
-              <span className="cw-place">1 of 2</span>
-            </span>
-            <span className="cw-later">Later</span>
-          </header>
-          <div className="wn-call-page">
-            <b>Ship on Thursday or Friday?</b>
-            <span>
-              <i data-on="">Thursday</i>
-              <i>Friday</i>
-            </span>
+    <svg viewBox="0 0 320 150" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <defs>
+        <linearGradient id={`${id}-sky`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor={mix('#c9312b', '#4a1440', t)} />
+          <stop offset="0.55" stopColor={mix('#ff6a3a', '#c33a33', t)} />
+          <stop offset="1" stopColor={mix('#ffc06a', '#ff7a3c', t)} />
+        </linearGradient>
+        <radialGradient id={`${id}-glow`}>
+          <stop offset="0" stopColor="#fff6c4" stopOpacity="0.95" />
+          <stop offset="0.35" stopColor="#ffe08a" stopOpacity="0.5" />
+          <stop offset="1" stopColor="#ff9a4a" stopOpacity="0" />
+        </radialGradient>
+        <clipPath id={`${id}-lake`}>
+          <rect x="0" y="102" width="320" height="48" />
+        </clipPath>
+      </defs>
+      <rect width="320" height="102" fill={`url(#${id}-sky)`} />
+      <circle cx={sunX} cy={sunY} r="46" fill={`url(#${id}-glow)`} />
+      <circle cx={sunX} cy={sunY} r="15" fill="#fff4bd" />
+      <path d="M0 78 L34 58 L58 70 L92 44 L120 66 L150 52 L182 72 L214 48 L246 68 L280 50 L320 66 L320 102 L0 102 Z" fill="#5b2353" />
+      <path d="M0 88 L28 72 L64 86 L98 64 L134 84 L166 70 L204 88 L236 70 L270 86 L300 74 L320 82 L320 102 L0 102 Z" fill="#3f1742" />
+      <path d="M0 98 L40 86 L78 96 L116 84 L156 98 L198 88 L238 98 L276 88 L320 96 L320 102 L0 102 Z" fill="#280e2e" />
+      <rect y="102" width="320" height="48" fill={mix('#3a1638', '#1c0a20', t)} />
+      <g clipPath={`url(#${id}-lake)`} opacity={1 - below * 0.8}>
+        <ellipse cx={sunX} cy={204 - sunY} rx="40" ry="16" fill={`url(#${id}-glow)`} />
+        {[106, 112, 118, 124, 131, 138, 145].map((y, i) => (
+          <rect key={y} x={sunX - 26 + i * 2} y={y} width={52 - i * 6} height="1.6" rx="0.8" fill="#ffe7a8" opacity={0.75 - i * 0.09} />
+        ))}
+      </g>
+    </svg>
+  )
+}
+
+/**
+ * A small page an agent might send in a call: a cut of a film, with its scene, its frames and a
+ * scrubber, drawn here inside the window of calls, which can be dragged or moved with the arrow
+ * keys and sends nothing.
+ */
+function CutPicture() {
+  const [t, setT] = useState(0.3)
+  const view = useRef<HTMLDivElement>(null)
+  const at = (x: number) => {
+    const r = view.current?.getBoundingClientRect()
+    if (r?.width) setT(Math.max(0, Math.min(1, (x - r.left) / r.width)))
+  }
+  const frames = 8
+  const picked = Math.round(t * (frames - 1))
+  return (
+    <div className="pl wn-call" data-shape="window">
+      <section className="cw">
+        <header className="cw-head">
+          <span className="cw-name">
+            <span>Trailer, first cut</span>
+          </span>
+          <span className="cw-gap" />
+          <span className="cw-pager">
+            <span className="cw-place">1 of 2</span>
+          </span>
+          <span className="cw-later">Later</span>
+        </header>
+        <div className="wn-cut" style={{ '--t': t } as CSSProperties}>
+          <div
+            ref={view}
+            className="wn-cut-view"
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId)
+              at(e.clientX)
+            }}
+            onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && at(e.clientX)}
+          >
+            <Scene t={t} id="wn-cut" />
+            <b className="wn-cut-title">Afterglow</b>
           </div>
-        </section>
-      </div>
-      <PillAtRest needs={2} />
+          <div className="wn-cut-strip" aria-hidden="true">
+            {Array.from({ length: frames }, (_, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the frames are a fixed row, one for each moment
+              <span key={i} className="wn-cut-frame" data-on={i === picked ? '' : undefined}>
+                <Scene t={i / (frames - 1)} id={`wn-frame-${i}`} />
+              </span>
+            ))}
+          </div>
+          <div className="wn-cut-bar">
+            <input
+              type="range"
+              className="wn-cut-scrub"
+              min={0}
+              max={CUT_S * CUT_FPS}
+              step={1}
+              value={Math.round(t * CUT_S * CUT_FPS)}
+              aria-label="Scrub the cut"
+              aria-valuetext={cutTime(t)}
+              onChange={(e) => setT(Number(e.target.value) / (CUT_S * CUT_FPS))}
+            />
+            <span className="wn-cut-time">{cutTime(t)}</span>
+          </div>
+        </div>
+      </section>
     </div>
   )
 }
@@ -167,8 +228,9 @@ export const NEWS: News[] = [
   {
     id: 'calls',
     headline: 'Your agent can call you',
-    sentence: 'When an agent needs you, open the count on the pill and answer without leaving Pages.',
-    picture: CallsPicture,
+    sentence: 'An agent builds what it needs from you in HTML, right in the call, like this cut to scrub. Try it.',
+    picture: CutPicture,
+    live: true,
   },
   {
     id: 'clicks',
@@ -200,18 +262,27 @@ export function WhatsNew({ onClose, news = NEWS }: { onClose: () => void; news?:
   const last = at >= news.length - 1
   if (!item) return null
   const to = (n: number) => setAt(Math.max(0, Math.min(news.length - 1, n)))
+  const Picture = item.picture
   return (
     <Dialog eyebrow="What’s new" title={item.headline} onClose={onClose} className="wn">
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the arrows go from one to the next wherever the keyboard is in it */}
       <div
         onKeyDown={(e) => {
+          // The arrows in something of the picture's own, as its scrubber, are that thing's
+          if ((e.target as HTMLElement).closest('.wn-stage')) return
           if (e.key === 'ArrowRight') to(at + 1)
           else if (e.key === 'ArrowLeft') to(at - 1)
         }}
       >
-        <div className="wn-stage" aria-hidden="true" inert>
-          {item.figure ? <span className="wn-figure">{item.figure}</span> : item.picture?.()}
-        </div>
+        {item.live ? (
+          <div className="wn-stage" data-live="">
+            {Picture && <Picture key={item.id} />}
+          </div>
+        ) : (
+          <div className="wn-stage" aria-hidden="true" inert>
+            {item.figure ? <span className="wn-figure">{item.figure}</span> : Picture && <Picture key={item.id} />}
+          </div>
+        )}
         <p className="wn-line">{item.sentence}</p>
         <div className="wn-foot">
           <span className="wn-dots">

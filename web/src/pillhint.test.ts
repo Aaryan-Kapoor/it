@@ -165,6 +165,35 @@ describe('What’s new', () => {
     expect(closed()).toBe(1)
   })
 
+  test('holds in the call’s panel a small page that can be used: its scrubber moves the scene and lights its frame, and its arrows scrub and do not turn the panel', async () => {
+    await opened()
+    // The other panels' pictures are no part of what is pressed or read aloud; this one is
+    await click(button('Next'))
+    const stage = host.querySelector('.wn-stage')!
+    expect(stage.hasAttribute('inert')).toBe(false)
+    expect(stage.getAttribute('aria-hidden')).toBeNull()
+    expect(stage.querySelector('.cw-head')?.textContent).toContain('Trailer, first cut')
+    const scrub = host.querySelector('input.wn-cut-scrub') as HTMLInputElement
+    expect(scrub.getAttribute('aria-label')).toBe('Scrub the cut')
+    expect(scrub.getAttribute('aria-valuetext')).toBe('00:02:10')
+    const sun = () => Number(host.querySelector('.wn-cut-view svg circle:nth-of-type(2)')?.getAttribute('cy'))
+    const lit = () => [...host.querySelectorAll('.wn-cut-frame')].findIndex((f) => f.hasAttribute('data-on'))
+    const before = sun()
+    expect(lit()).toBe(2)
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      set.call(scrub, '192')
+      scrub.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(scrub.getAttribute('aria-valuetext')).toBe('00:08:00')
+    expect(host.querySelector('.wn-cut-time')?.textContent).toBe('00:08:00')
+    // The sun has set lower, behind the mountains, and the last frame is the one lit
+    expect(sun()).toBeGreaterThan(before)
+    expect(lit()).toBe(7)
+    await act(async () => scrub.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })))
+    expect(title()).toBe('Your agent can call you')
+  })
+
   test('says a figure large where an entry has one in place of a picture', async () => {
     await opened([{ id: 'speed', headline: 'Pages open faster', sentence: 'The grid of pages draws at once.', figure: '12×' }])
     expect(host.querySelector('.wn-figure')?.textContent).toBe('12×')
