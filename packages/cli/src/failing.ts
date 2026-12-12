@@ -9,7 +9,7 @@
 // program, or the runtime itself failed. That is counted too, as `service.lost`.
 import { readFileSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { inHome, Problem, VERSION, writePrivate } from './lib'
-import { commandOf, exitOf, type Phase, PLACE_SHAPE, record, sendOrLeave, thisProgram, three, timeBand } from './usage'
+import { commandOf, exitOf, generation, type Phase, PLACE_SHAPE, record, sendOrLeave, thisProgram, three, timeBand } from './usage'
 
 let phase: Phase = 'none'
 const began = performance.now()
@@ -134,15 +134,18 @@ interface Run {
   version: string
   phase: Phase
   started: number
+  /** The tag of the id reporting was on under when the run began: a run is reported lost under that id alone. */
+  under: string
 }
 /** Writes the note of this run as it stands. Nothing goes by it but a count, so a note that cannot be written is done without. */
 function note(): void {
   if (!noting) return
   try {
-    writePrivate(noteFile(), { pid: process.pid, version: three(VERSION), phase, started: startedAt } satisfies Run)
+    writePrivate(noteFile(), { pid: process.pid, version: three(VERSION), phase, started: startedAt, under } satisfies Run)
   } catch {}
 }
 let startedAt = Date.now()
+let under = ''
 const alive = (pid: number): boolean => {
   try {
     process.kill(pid, 0)
@@ -157,7 +160,9 @@ const PHASE_WORDS: readonly string[] = ['settings', 'ports', 'lock', 'program', 
  * Begins the note of this run, and says what the note of the run before shows, if one was left:
  * the step that run was at and how long it had run when it was last known to, for a run that
  * ended without taking its note away. A note left by a program that is still running is another
- * service's, and is left alone: nothing is begun then.
+ * service's, and is left alone: nothing is begun then. A note is kept only while reporting is on,
+ * and a run is said to be lost only under the id it began under: where reporting was off then,
+ * or has been turned off or off and on again since, nothing is said of it.
  */
 export function beginRun(): { phase: Phase; uptime: ReturnType<typeof timeBand>; version: string } | null {
   let lost: { phase: Phase; uptime: ReturnType<typeof timeBand>; version: string } | null = null
@@ -169,6 +174,8 @@ export function beginRun(): { phase: Phase; uptime: ReturnType<typeof timeBand>;
     if (typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && pid !== process.pid && alive(pid) && Date.now() - last < 3 * BEAT_MS) return null
     if (
       was &&
+      typeof was.under === 'string' &&
+      was.under === generation() &&
       typeof was.started === 'number' &&
       typeof was.version === 'string' &&
       /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(was.version) &&
@@ -179,6 +186,15 @@ export function beginRun(): { phase: Phase; uptime: ReturnType<typeof timeBand>;
       lost = { phase: was.phase as Phase, uptime: timeBand(Math.max(0, last - was.started)), version: was.version }
     }
   } catch {}
+  const now = generation()
+  if (!now) {
+    // Reporting is off, or has not begun: no note is kept, and one from before is not kept either
+    try {
+      rmSync(noteFile(), { force: true })
+    } catch {}
+    return null
+  }
+  under = now
   noting = true
   startedAt = Date.now()
   note()

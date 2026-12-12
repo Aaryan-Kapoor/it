@@ -658,6 +658,19 @@ function identity(kept: Settings): { who: string; tag: string } | null {
 }
 const tagFrom = (kept: Settings): string | null => identity(kept)?.tag ?? null
 /**
+ * The tag of the id counting goes on under this moment, or null where reporting is off or has
+ * not begun. Turning reporting off forgets the id and turning it on makes a new one, so what is
+ * noted under one tag is reported under that id alone, and never under one made after it.
+ */
+export function generation(): string | null {
+  try {
+    const { off, kept } = standing()
+    return off ? null : tagFrom(kept)
+  } catch {
+    return null
+  }
+}
+/**
  * Whether counts are being sent from this installation as things stand this moment: reporting
  * is on, and there is an id to send under. Before that, and whenever it is off, nothing is
  * counted. Where that cannot be read, it is said that none are.
@@ -1233,7 +1246,7 @@ export function thisMachine(role: 'serves' | 'joined'): Properties<'machine.seen
  * Nothing is sent where reporting is off or has not begun, and whatever goes wrong here stops
  * nothing. Whether the receiver took it.
  */
-export async function sendNow<N extends EventName>(name: N, properties: Properties<N>, most = 4000): Promise<boolean> {
+export async function sendNow<N extends EventName>(name: N, properties: Properties<N>, most = 4000, under?: string): Promise<boolean> {
   try {
     const fits = allowed(name, properties)
     if (!fits) return false
@@ -1248,6 +1261,8 @@ export async function sendNow<N extends EventName>(name: N, properties: Properti
       const { off, kept } = standing()
       const id = off ? null : identity(kept)
       if (!id) return false
+      // Bound to the id it happened under: one made since is not sent for it
+      if (under !== undefined && id.tag !== under) return false
       const hour = new Date()
       hour.setUTCMinutes(0, 0, 0)
       const body = JSON.stringify({ v: 1, installation: id.who, events: [{ id: randomUUID(), name, at: hour.toISOString(), properties: fits }] })
@@ -1278,22 +1293,25 @@ export async function sendNow<N extends EventName>(name: N, properties: Properti
  * sends no more of it. The failure itself is then sent at once, for a few seconds at most,
  * because a service that cannot start has no connector to send for it, and a start that fails
  * every time would otherwise never be heard of. Where it could not be sent, because the machine
- * is offline say, it is left as a line like the rest. It never throws.
+ * is offline say, it is left as a line like the rest. Either way it goes under the id there was
+ * when it happened: where reporting has been turned off since, or off and on again, it is
+ * neither sent nor left. It never throws.
  */
 export async function sendOrLeave<N extends EventName>(name: N, properties: Properties<N>, most = 2500): Promise<void> {
   try {
+    const under = generation()
+    if (!under) return
+    const kept = allowed(name, properties)
+    if (!kept) return
+    const hour = new Date()
+    hour.setUTCMinutes(0, 0, 0)
     leave()
-    if (await sendNow(name, properties, most)) return
-    // Left as a line whoever this program is: what it keeps in memory dies with it
-    const was = sending
-    sending = false
-    // Read afresh, so that the line is made under the id there is this moment
-    known = null
-    try {
-      record(name, properties)
-    } finally {
-      sending = was
-    }
+    if (await sendNow(name, properties, most, under)) return
+    // Left as a line whoever this program is, since what it keeps in memory dies with it, and
+    // only while the id it happened under is still the one counting goes on under
+    if (generation() !== under) return
+    const event: Recorded = { id: randomUUID(), name, at: hour.toISOString(), properties: kept, tag: under }
+    addLines(spoolFile(), [JSON.stringify(event)], SPOOL_MOST_BYTES)
   } catch {}
 }
 

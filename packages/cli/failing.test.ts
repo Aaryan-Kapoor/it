@@ -224,6 +224,68 @@ describe('what is counted of a failure', () => {
   })
 })
 
+describe('a failure across turning reporting off and on', () => {
+  test('a failure that could not be sent is not left under the id made when reporting was turned on again', async () => {
+    usage.begin()
+    let held: (() => void) | undefined
+    const asked = new Promise<void>((resolve) => {
+      held = resolve
+    })
+    let answer: ((code: number) => void) | undefined
+    const server = http.createServer((req, res) => {
+      req.resume()
+      answer = (code) => res.writeHead(code).end()
+      held!()
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('The test server has no port.')
+    process.env.IT_TELEMETRY_URL = `http://127.0.0.1:${address.port}/usage`
+    try {
+      const sent = failing.serviceCrashed(thrown(['f (packages/cli/src/connector.ts:5:5)']))
+      await asked
+      // Reporting is turned off and on again while the failure is being sent, and the receiver then fails
+      const before = usage.generation()
+      usage.set(false)
+      usage.set(true)
+      expect(usage.generation()).not.toBe(before)
+      answer!(500)
+      await sent
+      expect(lines()).toEqual([])
+    } finally {
+      server.closeAllConnections()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+  test('a failure is not sent under an id made after it happened', async () => {
+    usage.begin()
+    const bodies: string[] = []
+    const server = http.createServer((req, res) => {
+      let body = ''
+      req.on('data', (d) => (body += d))
+      req.on('end', () => {
+        bodies.push(body)
+        res.writeHead(204).end()
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('The test server has no port.')
+    process.env.IT_TELEMETRY_URL = `http://127.0.0.1:${address.port}/usage`
+    try {
+      const before = usage.generation()!
+      usage.set(false)
+      usage.set(true)
+      await expect(
+        usage.sendNow('service.lost', { phase: 'running', uptime: 'under 1 second', version: '0.1.45', os: 'linux', arch: 'x64' }, 2500, before),
+      ).resolves.toBe(false)
+      expect(bodies).toEqual([])
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    }
+  })
+})
+
 describe('a connector that cannot start', () => {
   /** A stand-in for the receiver, which keeps the events it is sent. */
   const receiver = async () => {
@@ -304,7 +366,15 @@ describe('a connector that cannot start', () => {
 })
 
 describe('the note of a run', () => {
-  const run = (over: Record<string, unknown> = {}) => ({ pid: 2 ** 22 + 12345, version: '0.1.45', phase: 'backend', started: Date.now() - 600_000, ...over })
+  const run = (over: Record<string, unknown> = {}) => ({
+    pid: 2 ** 22 + 12345,
+    version: '0.1.45',
+    phase: 'backend',
+    started: Date.now() - 600_000,
+    under: usage.generation(),
+    ...over,
+  })
+  beforeEach(() => usage.begin())
   test('a service notes its run with the step it is at, and takes the note away as it ends', () => {
     expect(failing.beginRun()).toBeNull()
     failing.step('door')
@@ -327,6 +397,28 @@ describe('the note of a run', () => {
     failing.step('door')
     failing.endRun()
     expect(readFileSync(note(), 'utf8')).toBe(before)
+  })
+  test('a run is said to be lost under the id it began under, and never under one made after it', () => {
+    writeFileSync(note(), JSON.stringify(run()))
+    const last = new Date(Date.now() - 300_000)
+    utimesSync(note(), last, last)
+    usage.set(false)
+    usage.set(true)
+    expect(failing.beginRun()).toBeNull()
+    // This run is noted under the new id
+    expect(JSON.parse(readFileSync(note(), 'utf8'))).toMatchObject({ pid: process.pid, under: usage.generation() })
+  })
+  test('while reporting is off no note is kept, and one left from before is taken away', () => {
+    writeFileSync(note(), JSON.stringify(run()))
+    const last = new Date(Date.now() - 300_000)
+    utimesSync(note(), last, last)
+    usage.set(false)
+    expect(failing.beginRun()).toBeNull()
+    failing.step('door')
+    expect(existsSync(note())).toBe(false)
+    // A run begun while it was off, and lost, is not said to be lost once it is on again
+    usage.set(true)
+    expect(failing.beginRun()).toBeNull()
   })
   test('a note that is not as It wrote it says nothing, and the run is noted anew', () => {
     for (const text of [
