@@ -1,7 +1,7 @@
 // The site's outbox: a click is kept in this browser only while nobody knows what became of it.
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, type Mock, test, vi } from 'vitest'
 import { type ByteStore, kept as bytesKept, inMemory, keepBytesIn } from './kept'
 import { api, forgetAll, keepFor, learnClock, letGoElsewhere, readClocks } from './lib'
 import {
@@ -437,7 +437,7 @@ describe('the outbox', () => {
       // An older backend, which refuses a call with an argument it does not know
       const older = (answers: unknown[]) => {
         const b = backend(answers)
-        const mutation = b.client as unknown as { mutation: ReturnType<typeof vi.fn> }
+        const mutation = b.client as unknown as { mutation: Mock<(fn: unknown, args: Record<string, unknown>) => Promise<unknown>> }
         const inner = mutation.mutation.getMockImplementation()!
         mutation.mutation.mockImplementation((fn: unknown, args: Record<string, unknown>) =>
           'madeAt' in args || 'madeWithin' in args
