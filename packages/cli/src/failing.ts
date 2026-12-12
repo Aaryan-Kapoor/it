@@ -95,8 +95,13 @@ const program = () => {
  * Counts that the service was ended by an error nothing caught, or could not start for one that
  * is no problem of It's own, with its kind and where it was thrown.
  */
-export function serviceCrashed(err: unknown): Promise<void> {
-  return sendOrLeave('service.crashed', { kind: kindOf(err), code: systemCodeOf(err), frames: framesOf(err), phase, uptime: uptime(), ...program() })
+export function serviceCrashed(err: unknown, under: string | null = generation()): Promise<void> {
+  return sendOrLeave(
+    'service.crashed',
+    { kind: kindOf(err), code: systemCodeOf(err), frames: framesOf(err), phase, uptime: uptime(), ...program() },
+    undefined,
+    under,
+  )
 }
 /**
  * Counts that a command ended with an error that is no problem of It's own, or with a problem

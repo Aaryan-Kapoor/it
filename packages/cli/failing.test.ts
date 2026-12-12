@@ -288,13 +288,15 @@ describe('a failure across turning reporting off and on', () => {
 
 describe('a connector that cannot start', () => {
   /** A stand-in for the receiver, which keeps the events it is sent. */
-  const receiver = async () => {
-    const events: { name: string; properties: Record<string, unknown> }[] = []
+  const receiver = async (beforeAnswering: (received: number) => void = () => {}) => {
+    const events: { name: string; properties: Record<string, unknown>; installation: string }[] = []
     const server = http.createServer((req, res) => {
       let body = ''
       req.on('data', (d) => (body += d))
       req.on('end', () => {
-        events.push(...JSON.parse(body).events)
+        const { installation, events: sent } = JSON.parse(body)
+        events.push(...sent.map((e: object) => ({ ...e, installation })))
+        beforeAnswering(events.length)
         res.writeHead(204).end()
       })
     })
@@ -305,13 +307,13 @@ describe('a connector that cannot start', () => {
     return { events, close: () => new Promise<void>((resolve) => server.close(() => resolve())) }
   }
   /** Runs the service's connector loop with a connector that fails to start every time, for as many tries as are asked. */
-  const failing = async (tries: number) => {
+  const failing = async (tries: number, error: () => unknown = () => new Problem('It’s folder has a name too long for this system.', 'home_unfit')) => {
     let started = 0
     vi.doMock('./src/connector', async (original) => ({
       ...(await original<typeof import('./src/connector')>()),
       runConnector: async () => {
         started++
-        throw new Problem('It’s folder has a name too long for this system.', 'home_unfit')
+        throw error()
       },
     }))
     writeFileSync(path.join(home, 'machine.json'), JSON.stringify({ id: 'machine-1' }))
@@ -346,6 +348,35 @@ describe('a connector that cannot start', () => {
       expect(events.map((e) => e.name)).toEqual(['service.failed', 'service.failed', 'service.failed'])
       expect(events[0]!.properties).toMatchObject({ what: 'home_unfit', code: 'none' })
       // Sent, so nothing is left to be sent a second time
+      expect(lines()).toEqual([])
+    } finally {
+      await close()
+    }
+  })
+  test('an error that is none of It’s problems is sent as a failure and as a crash, both under one id', async () => {
+    usage.begin()
+    const { events, close } = await receiver()
+    try {
+      await failing(1, () => thrown(['run (packages/cli/src/connector.ts:5:5)']))
+      await vi.waitFor(() => expect(events.map((e) => e.name)).toEqual(['service.failed', 'service.crashed']), { timeout: 5000 })
+      expect(events[1]!.properties).toMatchObject({ kind: 'TypeError', frames: 'packages/cli/src/connector.ts:5:5' })
+      expect(events[1]!.installation).toBe(events[0]!.installation)
+      expect(lines()).toEqual([])
+    } finally {
+      await close()
+    }
+  })
+  test('where reporting is turned off and on again while the failure is sent, its crash is not sent under the new id', async () => {
+    usage.begin()
+    const { events, close } = await receiver((received) => {
+      if (received !== 1) return
+      usage.set(false)
+      usage.set(true)
+    })
+    try {
+      await failing(1, () => thrown(['run (packages/cli/src/connector.ts:5:5)']))
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(events.map((e) => e.name)).toEqual(['service.failed'])
       expect(lines()).toEqual([])
     } finally {
       await close()

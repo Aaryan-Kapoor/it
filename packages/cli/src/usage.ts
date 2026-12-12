@@ -1294,12 +1294,12 @@ export async function sendNow<N extends EventName>(name: N, properties: Properti
  * because a service that cannot start has no connector to send for it, and a start that fails
  * every time would otherwise never be heard of. Where it could not be sent, because the machine
  * is offline say, it is left as a line like the rest. Either way it goes under the id there was
- * when it happened: where reporting has been turned off since, or off and on again, it is
- * neither sent nor left. It never throws.
+ * when it happened, which a caller that sends two events of one failure gives both: where
+ * reporting has been turned off since, or off and on again, it is neither sent nor left. It
+ * never throws.
  */
-export async function sendOrLeave<N extends EventName>(name: N, properties: Properties<N>, most = 2500): Promise<void> {
+export async function sendOrLeave<N extends EventName>(name: N, properties: Properties<N>, most = 2500, under: string | null = generation()): Promise<void> {
   try {
-    const under = generation()
     if (!under) return
     const kept = allowed(name, properties)
     if (!kept) return

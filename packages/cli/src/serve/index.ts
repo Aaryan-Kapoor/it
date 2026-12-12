@@ -20,6 +20,7 @@ import {
   exitOf,
   failureOf,
   firstOfBand,
+  generation,
   record,
   recordNoted,
   sendOrLeave,
@@ -113,14 +114,21 @@ export async function serve(say: (line: string) => void = (line) => void process
     if (counted) return
     counted = true
     if (!firstOfBand(tries)) return
-    await sendOrLeave('service.failed', {
-      what: cause?.what ?? failureOf(err instanceof Problem ? err.code : undefined),
-      code: err instanceof Problem ? 'none' : systemCodeOf(err),
-      tries: triesBand(tries),
-      ...serviceNow(),
-      ...(cause ? { exit: cause.exit } : {}),
-    })
-    if (err !== undefined && !(err instanceof Problem)) await serviceCrashed(err)
+    // Both events of this failure go under the reporting id there was as it happened, or neither
+    const under = generation()
+    await sendOrLeave(
+      'service.failed',
+      {
+        what: cause?.what ?? failureOf(err instanceof Problem ? err.code : undefined),
+        code: err instanceof Problem ? 'none' : systemCodeOf(err),
+        tries: triesBand(tries),
+        ...serviceNow(),
+        ...(cause ? { exit: cause.exit } : {}),
+      },
+      undefined,
+      under,
+    )
+    if (err !== undefined && !(err instanceof Problem)) await serviceCrashed(err, under)
   }
   try {
     failed = await recoverStartup(
@@ -982,13 +990,20 @@ export async function connector(
       // It is sent at once, since a connector that cannot start has no sender running to send it.
       notStarted++
       if (firstOfBand(notStarted)) {
-        await sendOrLeave('service.failed', {
-          what: failureOf(err instanceof Problem ? err.code : undefined),
-          code: err instanceof Problem ? 'none' : systemCodeOf(err),
-          tries: triesBand(notStarted),
-          ...serviceNow(),
-        })
-        if (!(err instanceof Problem)) await serviceCrashed(err)
+        // Both events of this failure go under the reporting id there was as it happened, or neither
+        const under = generation()
+        await sendOrLeave(
+          'service.failed',
+          {
+            what: failureOf(err instanceof Problem ? err.code : undefined),
+            code: err instanceof Problem ? 'none' : systemCodeOf(err),
+            tries: triesBand(notStarted),
+            ...serviceNow(),
+          },
+          undefined,
+          under,
+        )
+        if (!(err instanceof Problem)) await serviceCrashed(err, under)
       }
       await pause(30_000)
       continue
