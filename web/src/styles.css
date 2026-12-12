@@ -2551,7 +2551,8 @@ input.card-title::selection {
   margin-top: 0;
   padding: 8px 12px;
   border-radius: 14px 14px 14px 4px;
-  background: var(--panel-2);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
   line-height: 1.45;
 }
 .page-talk-mine {
@@ -2563,11 +2564,12 @@ input.card-title::selection {
   max-width: 85%;
   margin: 0;
 }
+/* What the person sent, as a workspace draws it */
 .page-talk-thread .page-talk-mine .page-talk-text {
   padding: 8px 12px;
   border-radius: 14px 14px 4px 14px;
-  background: var(--fg);
-  color: var(--bg);
+  background: var(--panel-2);
+  color: var(--fg);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -3328,6 +3330,16 @@ main:has(.modal-overlay) {
 }
 .shell[data-view="page"] .toast-stack {
   top: calc(var(--nav-h) + 10px + env(safe-area-inset-top, 0px));
+}
+/* Calls come before notices. Over a page with a call open under the bar, a notice goes to the foot
+   of the screen, where it does not cover the call; and while the window of calls is open, notices
+   wait behind it, to be seen in the tray or once it is closed */
+.shell[data-view="page"]:has(.page-call) .toast-stack {
+  top: auto;
+  bottom: 16px;
+}
+.shell:has(.pl[data-shape="window"]) .toast-stack {
+  visibility: hidden;
 }
 
 .toast {
@@ -6343,6 +6355,12 @@ fieldset.media-bar {
   .shell[data-view="page"] .toast-stack {
     top: auto;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  /* On a phone, where the pill or a workspace's box has the foot of the screen, a notice comes from the top instead, and covers neither */
+  .shell:has(.pl-dock) .toast-stack,
+  .shell:has(.ws-dock) .toast-stack {
+    top: calc(10px + env(safe-area-inset-top, 0px));
+    bottom: auto;
   }
   /* Over a page, a notice rises above the agent's new line, which has the foot of the screen, and does not cover it */
   .shell[data-view="page"]:has(.page-talk--peek) .toast-stack {
