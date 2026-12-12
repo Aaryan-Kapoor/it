@@ -213,10 +213,8 @@ const CARRIED = {
       file: 'src/vendor/jwt-decode/LICENSE',
     },
     // The client Convex gives programs that are not browsers has these three bundled into it.
-    // Its ws is the version Convex bundled, which need not be the ws installed beside it: the
-    // root package.json overrides the installed one, which only Convex's command line loads, so
-    // that one's license would not be the bundled version's. Its words are kept here, as the
-    // other two are.
+    // Its ws is the version Convex bundled, which need not be the ws installed beside it, so its
+    // words are kept here by that version, as the other two are.
     {
       name: 'ws',
       when: /\/dist\/esm\/browser\/simple_client-node\.js$/,
