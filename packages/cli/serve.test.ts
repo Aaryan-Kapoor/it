@@ -106,6 +106,21 @@ const until = async (what: () => boolean | Promise<boolean>, ms = 20_000) => {
   return false
 }
 
+/** A line that says only how long a step of a start took, past `SLOW_MS` (lib.ts): `timing: <step> <n>ms`. */
+const TIMING = /^timing: [a-z][a-z_]* \d+ms$/
+/**
+ * A service's log as its lines, each without the moment it was written: what the service did, in
+ * the order it did it. A line that says only how long a step took is left out: a slow or busy
+ * machine writes one wherever a step happened to be slow, and it says nothing of what the
+ * service did. Every other line stays, an unexpected one among them.
+ */
+const logLines = (text: string): string[] =>
+  text
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.replace(/^\S+ /, ''))
+    .filter((line) => !TIMING.test(line))
+
 /**
  * What a command says to do where It is not running and this folder registered no service. The
  * program is run here with a PATH that has no `systemctl`, so on Linux no systemd for the
@@ -1295,11 +1310,7 @@ describe.skipIf(!program || process.platform === 'win32')('the service, run as t
     )
   const kept = (name: string) => JSON.parse(readFileSync(path.join(folder, name), 'utf8'))
   const log = () => (existsSync(path.join(folder, 'service.log')) ? readFileSync(path.join(folder, 'service.log'), 'utf8') : '')
-  const lines = () =>
-    log()
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => line.replace(/^\S+ /, ''))
+  const lines = () => logLines(log())
 
   test('`it serve` on a machine where It was never set up says to run `it setup` with no terminal to say it to, and starts nothing', async () => {
     // Its output is taken as an agent takes it: not to a terminal, where it would be sent back to run `it serve` in one
@@ -2228,11 +2239,7 @@ describe.skipIf(process.platform === 'win32')('a service that is the connector a
     })
     started.push({ child, it: joined })
     const ended = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)))
-    const lines = () =>
-      (existsSync(path.join(folder, 'service.log')) ? readFileSync(path.join(folder, 'service.log'), 'utf8') : '')
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => line.replace(/^\S+ /, ''))
+    const lines = () => logLines(existsSync(path.join(folder, 'service.log')) ? readFileSync(path.join(folder, 'service.log'), 'utf8') : '')
     return { child, ended, lines, tokens: () => tokens }
   }
   const said = (reason: unknown) => JSON.stringify({ error: 'Refused.', reason })
