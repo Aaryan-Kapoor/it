@@ -26,6 +26,7 @@ import { AppBox, type MenuName } from './composer-menus'
 import { Glyph } from './glyphs'
 import { useBackendTakes, whenLetGo } from './lib'
 import { type Look, lookOf, morph, stillPlease, takeOff } from './morph'
+import { notePillHinted, PillHint, pillHinted } from './pillhint'
 import { pressClosedMenu, usePhone } from './pop'
 import type { MachineRow, ScreenRow } from './start-data'
 import { onStartFill, type StartFill, takeStartFiles, takeStartFill } from './startfill'
@@ -117,6 +118,8 @@ export function Pill({
   const count = useRef<HTMLButtonElement>(null)
   const calls = useQueue()
   const whoId = useId()
+  /** Whether the pill's first word has been closed, or the pill used, in this browser (pillhint.tsx). */
+  const [hinted, setHinted] = useState(pillHinted)
   const holdsNow = useRef(holds)
   holdsNow.current = holds
   /** Set where the next change of shape is made at once: a start, whose glass flies instead. */
@@ -284,6 +287,12 @@ export function Pill({
 
   const typed = draft.text.trim()
   const needs = calls.queue.length
+  // The pill used, by whatever way it was opened, is the first word seen to its end
+  useEffect(() => {
+    if (holds === 'rest' || hinted) return
+    notePillHinted()
+    setHinted(true)
+  }, [holds, hinted])
   const shape = holds === 'rest' ? 'rest' : holds === 'calls' ? 'window' : big && !phone ? 'room' : 'composer'
 
   // The pill is drawn changing from the shape it had to the one it has now. How it looked is read
@@ -383,6 +392,7 @@ export function Pill({
       )}
       <div className="pl-dock" data-shape={shape}>
         {takesFiles && att.chooser}
+        {!hinted && holds === 'rest' && needs === 0 && !typed && <PillHint onTry={() => setHolds('composer')} onGone={() => setHinted(true)} />}
         <div className="pl" ref={shell} data-shape={shape} data-drop={dropping ? '' : undefined}>
           {holds === 'rest' ? (
             <div className="pl-rest">
