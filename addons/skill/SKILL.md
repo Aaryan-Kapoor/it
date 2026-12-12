@@ -23,7 +23,7 @@ In everyday work, reach for It unasked for:
 
 ## Keep one page current
 
-One piece of work has one page, under a stable id: make it early in a long task and patch it as the work moves, never a page for each step. Every page of work in progress takes their input, a status page too: skip, stop or a note on each step, where the step is. Unless what they do arrives by itself, look for it between steps with `it actions --id <id>`. When the user acts on a page, answer on it, and keep using it while the work goes on; do not drop back to chat after one exchange. In a first session, leave them a page that stays useful afterwards, such as one about their work that you keep current, not one question.
+One piece of work has one page, under a stable id: make it early in a long task and patch it as the work moves, never a page for each step. Every page of work in progress takes their input, a status page too: skip, stop or a note on each step. Unless what they do arrives by itself, look for it between steps with `it actions --id <id>`. When the user acts on a page, answer on it and keep using it; do not drop back to chat after one exchange. In a first session, leave them a page about their work that you keep current, not one question.
 
 Everything a page shows that can change, and every control on it, lives in its state: start it with `--state`, change it with `it set` or `it patch`, and read what the user sees and chose with `it state`. Publish again only when the page's files change: a new version that changes more than styles replaces the page and starts its script over.
 
@@ -41,15 +41,15 @@ Run it by that name alone, `it` (on Windows `it.exe`), every time. One command a
 
 Make the first version one the user does not send back, and no bigger than the task needs.
 
-- **Do the task first, then the page.** Work as an expert would: make the calls, rank what matters, give the order and the reason in a line. On data, lead with what you make of it, and claim no more than it shows. Check that its numbers, times and claims agree with each other. Fill in what you can, and ask once, at the top, for what only the user knows.
+- **Do the task first, then the page.** Work as an expert would: make the calls, rank what matters, give the order and the reason in a line. On data, lead with what you make of it, and claim no more than it shows. Check that its numbers, times and claims agree. Fill in what you can, and ask once, at the top, for what only the user knows.
 - **Build an app to work in, not a web page to read.** Whatever they will use more than once (a workspace, a tool, a board, a review) fills the screen and does not scroll as a whole. The work itself (the canvas, the board, the document, the list with its detail) takes most of the room, tools sit in a bar, what is selected opens in a panel beside it, and a long list scrolls inside its own pane. Parts too long to share a screen sit behind tabs, small work stays whole, and a phone shows one pane at a time. They act on the things themselves: select, drag, type in place, with keys for what they do often. Leave out what a web page has: a title with a paragraph under it, sections stacked down the page, cards to read, your explanations.
 - **Match the form to the task.** Steps you are taking are a checklist you tick as you go, a comparison is side by side, a draft is an editor, a status is a board, and a decision is one small screen: a card per decision, your pick marked, a note on each and one Send.
-- **Design for how it will be used.** Which screen (a phone in the hand, a TV across the room, a laptop beside this conversation), what they will judge by, what they do next: put that first and largest. Fit that screen and a phone, and use the width of a wide one. What needs no judgement of yours, such as the next slide, the page does by itself. Where the task suits two screens at once, such as slides on the TV and their controls on a phone, ask whether they want that, and make it one page with a view for each screen, kept in step through `It.store`.
-- **Show the thing.** Making it clear is your work, not theirs: lead with the screenshot, a mockup of exactly what others will see, a chart of the real data, a picture of each option. A picture shows the answer and never decorates. Say once what holds for every item, and show on each only what differs. Words are labels and a line per item, plain, with no paragraphs, hedges or captions that repeat what is shown.
+- **Design for how it will be used.** Which screen (a phone in the hand, a TV across the room, a laptop beside this conversation), what they will judge by, what they do next: put that first and largest. Fit that screen and a phone, and use the width of a wide one. What needs no judgement of yours, such as the next slide, the page does by itself. Where a task suits two screens, such as slides on the TV and a remote on their phone, ask whether they want that: one page, a view for each, kept in step through `It.store`.
+- **Show the thing.** Making it clear is your work, not theirs: lead with the screenshot, a mockup of exactly what others will see, a chart of the real data, a picture of each option. A picture shows the answer and never decorates. Say once what holds for every item, and show on each only what differs. Words are labels and a line per item, with no paragraphs, hedges or captions.
 - **Bring an answer, not homework.** Show a proposal or a finished thing with your pick marked, and ask them only to decide: what follows from their choice, such as the merge, you do yourself and show as done. Offer a choice only where it is the user's, as a few options you would ship. Ask nothing they would answer with "you decide".
-- **Work in it with them, in the work and not beside it.** Think what they will want to say back, and make that the easiest thing on the page: your likely answer as one tap, a field filled with your guess. They edit, pick, and hand you any part where it is, and not only in words: a note, an ask, a rewrite, a what if, a photo, a file, a sketch, a point on the plan (`it help page`). The page as a whole takes a note too: put these on the work itself, not in a panel about you, and leave no page without a way to send you a note. You answer by changing that part where they can see: the step ticks, the chart redraws, and a change to their work shows in place as a proposal, the new beside the old, with Accept, Decline and a word of why, marked as yours, never over what they typed. Show which part you are on while you work. Text they will paste elsewhere is editable, saved as they type, with a Copy button, in a box that grows to show all of it.
-- **Make it look made for this.** A working tool can be quiet, but never rough. A page others will see, or that stands for something, should be striking and distinct. Start from the look the project or an existing page has, and use a design skill if you have one. Avoid the generated look: gradients, glows, a dark blue default, emoji icons, a card around everything. More function never excuses less design: controls sit where they act and stay quiet until needed. A control looks like a control and is easy to tap, text reads in light and dark, and the page paints its own background.
-- **Look once before you give the link.** Where you can, open it at phone width and at its screen's size, one screenshot of each, and fix what is wrong: a script error, something cut off or out of line, sideways scrolling, what you can guess they would send back. Then stop testing.
+- **Work in it with them, in the work and not beside it.** Think what they will want to say back, and make that the easiest thing on the page: your likely answer as one tap, a field filled with your guess. They edit, pick, and hand you any part where it is, and not only in words: a note, an ask, a rewrite, a what if, a photo, a file, a sketch, a point on the plan (`it help page`). The page as a whole takes a note too: leave no page without one. You answer by changing that part where they can see: the step ticks, the chart redraws, and a change to their work shows in place as a proposal, the new beside the old, with Accept, Decline and a word of why, marked as yours, never over what they typed. Show which part you are on while you work. Text they will paste elsewhere is editable, saved as they type, with a Copy button, in a box that grows to show all of it.
+- **Make it look made for this.** A working tool can be quiet, but never rough. A page others will see should be striking and distinct. Start from the project's own look, and use a design skill if you have one. Avoid the generated look: gradients, glows, a dark blue default, emoji icons, a card around everything. More function never excuses less design: controls sit where they act and stay quiet until needed. A control looks like a control and is easy to tap, text reads in light and dark, and the page paints its own background.
+- **Look once before you give the link.** Where you can, take one screenshot at phone width and one at its screen's size, and fix what is wrong: a script error, something cut off or out of line, sideways scrolling. Then stop testing.
 
 ## Writing the page
 
@@ -62,13 +62,13 @@ Make the first version one the user does not send back, and no bigger than the t
 
 - **`It.action(name, data)`** sends one action to you. Its promise resolves when It has accepted it, and rejects when it was refused.
 - **Files go in the data as they are**: `It.action('receipt', { photo: input.files[0] })` sends a `File` or `Blob` (input, drop, `canvas.toBlob`) whole. Never slice one or write it as text. A photo is shrunk to 1600 px unless a third argument says `{ original: true }`.
-- **`It.stage(key, value)` then `It.commit(name)`** are for anything with several choices: staging is local, and one commit sends everything staged as a single action, so that you are woken once, on what the user decided.
+- **`It.stage(key, value)` then `It.commit(name)`** are for anything with several choices: one commit sends all that is staged as one action, so you are woken once.
 - **`It.state`** is the page's state, a JSON object you change from the command line: `it set deploy-plan status "Deploying… 3 of 7"`, `it patch deploy-plan '{"steps":{"build":"done"}}'`. A patch merges into what is there; `it set` replaces the whole value at its key. It is empty when the page's scripts first run and arrives a moment later: **`It.onState(fn)`** runs `fn(state)` when it arrives and whenever it changes.
 - **`data-it-bind="path"`** puts a value from the state into an element's text (or the value of an input, a text box, a dropdown or a progress bar, or an image's source). **`data-it-show="path"`** shows an element only while the value is truthy, and `"!path"` reverses it.
 - **`It.store.set(key, value)` / `It.store.get(key)`** keep what the page itself changes, such as a draft, with the page and on every display: set at each change, one key for each thing. Read it inside `It.onState`, since before the state arrives `It.store.get` returns `undefined`, and put a draft back once, never over what is being typed.
 - **`It.onProgress(fn)`** tells the page whether you have what was done on it and are at work: `it help page`.
 
-A page is shown in a sandbox with no cookies and no storage that lasts, cannot frame its own files, and may hold and send only so much. Before you write a page that stores more than drafts and choices, uses the mic or camera, loads a worker, frames a file, drives a player, is big or busy, or republishes after failing, read `it help page`.
+A page is shown in a sandbox with no cookies and no storage that lasts, and may hold and send only so much. Before you write a page that stores more than drafts and choices, uses the mic or camera, loads a worker, frames a file, drives a player, is big or busy, or republishes after failing, read `it help page`.
 
 ## Whether what they do arrives by itself
 
@@ -84,11 +84,11 @@ A page is shown in a sandbox with no cookies and no storage that lasts, cannot f
 
 ## Bring them back
 
-When a long task finishes, or you need an approval or an answer to go on, send one notification with the page's id: `it notify "Tests pass. The release notes are ready for you" --id release`. One line, at most 1000 characters, only for what they would want to be interrupted for, and never one per step. A button on it needs `--id`, for the page its press comes back on, and is written `--button "Label=action"`.
+When a long task finishes, or you need an approval or an answer to go on, send one notification with the page's id: `it notify "Tests pass. The release notes are ready for you" --id release`. One line, at most 1000 characters, only for what is worth an interruption, never one per step. A button on it needs `--id`, for the page its press comes back to.
 
 ## Rules
 
-- **Every question gets its own page.** There is no stock "ask" card: build the plan itself with Approve on it, the options side by side, the form.
+- **A question goes on a page**: the plan itself with an Approve button on it, the options side by side, the form. `it attention` calls the user to it, and never asks again a choice the page carries.
 - **What the user asks you to do, you do.** When they ask to play against you, or to have you judge, pick or answer, each thing they do comes to you as an action and you answer it on the page: never write an opponent or the answers into its script.
 - **Show that you heard, then answer.** Change the page's state at once (a `status` line bound with `data-it-bind`), do the work, then show the result in the same place.
 - **A page never locks itself.** Its script is not told when you answer, so it never switches buttons off to wait for you. Show that something is on its way with state, and clear it in the `it patch` that carries your answer.
@@ -104,18 +104,24 @@ Run no command that is not here or in `it help`: there are no others.
 | `it create <title> --id <id> (--file f \| --dir d \| --html '<…>' \| pipe)` | Publish a page and print its `url`. `--state '{…}'` sets its starting state, `--open` shows it now, `--take` makes another conversation's page yours |
 | `it update <id> (--file …)` | Publish a new version of a page |
 | `it set <id> <key> <value>` · `it patch <id> '<json>' [--if-revision <n>]` · `it state <id>` | Change or read a page's state. Keys may be dotted (`steps.build`), and `null` in a patch deletes |
-| `it say <id> "<text>"` | A line of your own words above the page. With no text, it is taken away |
+| `it say <id> "<text>"` | A line of your own words above the page |
 | `it open <id> [--on "<display>"]` | Bring a page up on the display in use, or one the user named |
 | `it notify "<text>" [--id <id>] [--button "Label=action"]` | A short message, which a closed display may get as a notification |
 | `it wait [--id <id>] [--follow] [--timeout <seconds>]` | Block until the user acts, then print the action |
 | `it save <action-id> <file> [--number <n>]` | Save a file the action carried |
 | `it actions [--id <id>]` · `it action <action-id>` · `it ack <action-id> [--failed]` | List what waits on your pages, print one, and mark one as handled |
 | `it list` · `it read <id>` · `it delete <id>` · `it displays` · `it site` · `it status` | The pages, one page, removing one, the displays, pairing this machine's browser, and how It stands |
-| `it help <topic>` | More, when you need it: `showing`, `page`, `waiting`, `actions` |
+| `it attention "<sentence>" [--id <id>]` | Call the user when you need them: `it help attention` |
+| `it doing "<text>"` · `it say "<text>"` · `it title "<text>"` | In a workspace: what you are doing now, your words, and its name |
+| `it help <topic>` | More, when you need it: `showing`, `page`, `waiting`, `actions`, `workspace`, `attention` |
+
+## When the user started you from It
+
+Where what you read first begins `[It] The user started you from It`, they see nothing you print: answer with a page, say what you are doing with `it doing` and what you tell them with `it say`, and read `it help workspace` first.
 
 ## When you are reopened
 
-When It reopens this conversation for what a page sent, nobody is watching: do what it asks and nothing more, show on the page that you have, and leave what wants the user's eye for when they are back. `it help actions` says the rest.
+When It reopens this conversation for what a page sent, nobody is watching: do only what it asks, and show on the page that you have. `it help actions` says the rest.
 
 ## The tour
 

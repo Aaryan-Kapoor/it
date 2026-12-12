@@ -475,3 +475,56 @@ describe('a click with files', () => {
     expect([...bytes.held.keys()]).toEqual([])
   })
 })
+
+describe('a message with files, typed to a workspace', () => {
+  test('has its files taken for the workspace, uploaded, and found whole, and the message names them; with nothing typed it still goes', async () => {
+    const b = it()
+    vi.stubGlobal('XMLHttpRequest', undefined)
+    const { messageWorkspace, pendingMessages, workspaceOutbox } = await import('./outbox')
+    await messageWorkspace(b.client, 'alice', 'wabcdefghijklmnop', 'typed-0000000001', '', [photo(3000, 'sketch.png')])
+    // Taken under the message's own id, for the workspace and not a page
+    expect(b.state.prepared[0]).toMatchObject({ workspace: 'wabcdefghijklmnop', clientActionId: 'typed-0000000001' })
+    expect(b.state.prepared[0]!.artifactId).toBeUndefined()
+    expect(b.state.uploads.map((u) => u.n)).toEqual([1])
+    // Only once It has them whole is the message sent, naming them
+    const sent = b.state.submitted.at(-1)!
+    expect(sent).toMatchObject({ key: 'wabcdefghijklmnop', clientActionId: 'typed-0000000001', text: '', attachment: 'att1' })
+    // And nothing of it is left behind here
+    expect(pendingMessages('alice', workspaceOutbox('wabcdefghijklmnop'))).toEqual([])
+    expect(stored()).toEqual([])
+  })
+
+  test('is kept here, files and all, while there is no connection, shown as waiting with what it carries, and sent once it is back', async () => {
+    const b = it()
+    vi.stubGlobal('XMLHttpRequest', undefined)
+    const { messageWorkspace, pendingMessages, workspaceOutbox, drain } = await import('./outbox')
+    b.state.door = () => 'offline'
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    try {
+      const going = messageWorkspace(b.client, 'alice', 'wabcdefghijklmnop', 'typed-0000000002', 'Use this one', [photo(2000, 'q4.csv')]).catch((e) => e)
+      await vi.advanceTimersByTimeAsync(1)
+      const held = pendingMessages('alice', workspaceOutbox('wabcdefghijklmnop'))
+      expect(held).toHaveLength(1)
+      expect(held[0]).toMatchObject({ text: 'Use this one', files: [{ name: 'q4.csv', type: 'image/jpeg', size: 2000 }] })
+      // The connection comes back
+      b.state.door = () => 200
+      await vi.advanceTimersByTimeAsync(5_000)
+      await going
+    } finally {
+      vi.useRealTimers()
+    }
+    await drain(b.client, 'alice')
+    expect(b.state.submitted.some((s) => s.clientActionId === 'typed-0000000002' && s.attachment === 'att1')).toBe(true)
+    expect(pendingMessages('alice', workspaceOutbox('wabcdefghijklmnop'))).toEqual([])
+  })
+
+  test('is refused before anything is kept where its files are more than a message may carry', async () => {
+    const b = it()
+    const { messageWorkspace } = await import('./outbox')
+    await expect(
+      messageWorkspace(b.client, 'alice', 'wabcdefghijklmnop', 'typed-0000000003', 'all of them', [sized(LIMITS.actionFileBytes + 1, 'film.mov')]),
+    ).rejects.toThrow('A file sent with an action is at most 1 GB.')
+    expect(stored()).toEqual([])
+    expect(b.state.prepared).toEqual([])
+  })
+})

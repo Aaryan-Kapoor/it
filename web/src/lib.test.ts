@@ -1,9 +1,10 @@
 // The sign-out token a browser keeps: when it can be counted on, and when it is spent. One small
 // thing the site works out for itself: whether a browser has been paired again since it
-// registered as a display. And letting go of everything the site keeps in a browser, in the tab
-// that does it and in a tab that is told.
+// registered as a display. Letting go of everything the site keeps in a browser, in the tab
+// that does it and in a tab that is told. And how long ago something was, said by itself.
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import {
+  ageSaid,
   backendTakes,
   displayKey,
   forgetAll,
@@ -272,5 +273,29 @@ describe('what the backend takes', () => {
     learnTakes(['mounts.picture'])
     expect(told.mock.calls.length).toBe(2)
     learnTakes([])
+  })
+})
+
+describe('how long ago something was, said by itself', () => {
+  const NOW = new Date(2026, 11, 5, 18, 42).getTime()
+  const MIN = 60_000
+  const HOUR = 60 * MIN
+  const DAY = 24 * HOUR
+
+  test('is as few words as say it, and none of them “ago”', () => {
+    const age = (ms: number) => ageSaid(NOW - ms, NOW)
+    expect(age(30_000)).toBe('now')
+    expect(age(6 * MIN)).toBe('6 min')
+    expect(age(3 * HOUR)).toBe('3 h')
+    expect(age(DAY)).toBe('yesterday')
+    expect(age(2 * DAY)).toBe('2 days')
+    expect(age(8 * DAY)).toBe('last week')
+    expect(age(21 * DAY)).toBe('3 weeks')
+    expect(age(90 * DAY)).not.toMatch(/ago|week|day/)
+  })
+
+  test('a few hours past midnight are still hours, and not yesterday', () => {
+    const justPast = new Date(2026, 11, 6, 1, 30).getTime()
+    expect(ageSaid(justPast - 3 * HOUR, justPast)).toBe('3 h')
   })
 })

@@ -10,6 +10,7 @@ import { prefixOf } from './artifacts'
 import { door, pagesBytes, site } from './config'
 import { CHECK_MS, isNoRoom, removeLater } from './content'
 import { artifactBySlug, ownArtifact, requireMachine } from './lib/authz'
+import { endCallOn } from './lib/calls'
 import { askingUntil, overClashes } from './lib/clash'
 import { fail } from './lib/errors'
 import { quota, rateLimit } from './lib/limits'
@@ -178,8 +179,8 @@ export const _begin = internalMutation({
       if (new TextEncoder().encode(args.state).length > LIMITS.stateBytes) fail('limit', 'The starting state is too large.')
       const parsed = parseJson(args.state)
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) fail('invalid', 'State is a JSON object.')
-      // What it says the page keeps is held to what a page could keep, as a patch's is
-      if (Object.hasOwn(parsed, STORE_KEY)) checkKept((parsed as Record<string, unknown>)[STORE_KEY])
+      // What it says the page keeps is held to what a page could keep, as a patch's is, and to how many values a page may keep
+      if (Object.hasOwn(parsed, STORE_KEY)) checkKept((parsed as Record<string, unknown>)[STORE_KEY], true)
     }
     if (args.session && (args.session.harness.length > 40 || args.session.id.length > 200)) fail('invalid', 'That is not a session.')
     // Taking a page over means its clicks come to the conversation that said so, so there has to be one
@@ -208,10 +209,13 @@ export const _begin = internalMutation({
       }
     }
 
-    const mine = await ctx.db
-      .query('artifacts')
-      .withIndex('by_user_slug', (q) => q.eq('userId', user._id))
-      .take(QUOTA.artifacts + 1)
+    // Workspaces' own records are read with the pages and are none: they count against workspaces, and not here
+    const mine = (
+      await ctx.db
+        .query('artifacts')
+        .withIndex('by_user_slug', (q) => q.eq('userId', user._id))
+        .take(QUOTA.artifacts + LIMITS.workspaces + 1)
+    ).filter((a) => a.workspace === undefined)
 
     const now = Date.now()
     // Making a page of one's own is a conversation's to do: from a plain terminal there is none to keep a page for
@@ -680,8 +684,9 @@ export const _finish = internalMutation({
         : {}),
       ...(moves ? { machineId: ver.by!.machineId, session: ver.by!.session, agent: ver.by!.agent ?? a.agent } : {}),
     })
-    // Clicks already waiting on the page go where the page went
+    // Clicks already waiting on the page go where the page went, and a call the conversation it had before made for it ends
     if (moves) await ctx.scheduler.runAfter(0, internal.actions.readdress, { artifactId: a._id })
+    if (moves) await endCallOn(ctx, a._id, 'handed')
     // A conversation that published a page which stays another conversation's is told so. Left
     // unsaid, it tells its person "click and I will answer", and the clicks go to a conversation
     // that may have been closed the day before.

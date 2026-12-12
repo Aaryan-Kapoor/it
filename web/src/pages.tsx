@@ -19,6 +19,8 @@ import {
   IconX,
   Mark,
 } from './brand'
+import { type Call, CallCard, SeenCall, useSeen } from './call'
+import { OthersNeed } from './calls'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
@@ -63,7 +65,7 @@ export interface Card {
 export { agentName }
 
 /** A hue for a page, from its id: the same page has the same one on every display, and two neighbours seldom share one. */
-function hueOf(id: string): number {
+export function hueOf(id: string): number {
   let h = 2166136261
   for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619)
   return (h >>> 0) % 360
@@ -428,13 +430,21 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
   /** Whether the box to type to the page's agent in is open, and the button that opens it. */
   const [talking, setTalking] = useState(false)
   const talkButton = useRef<HTMLButtonElement>(null)
+  // A call its agent made for this page: one that is its sentence alone ends as the owner opens the page, and is kept in sight here
+  const call = (page as { call?: Call | null } | null | undefined)?.call ?? null
+  const seen = useSeen(call, owner)
   // Whether something done here is with the page's agent, or on its way to it, and not yet
   // answered: shown as a line that moves under the bar, which is seen where the few words
   // beside the title are not
   const recent = useQuery(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip')
   /** What is known of whether the page's agent is at work. Functions from before they said it, kept while this program's would not load, say nothing of a turn. */
   const work: Work | undefined = page
-    ? { turn: (page as { turn?: Turn | null }).turn ?? null, machineSeenAt: page.machineSeenAt, stoppedAt: page.stoppedAt }
+    ? {
+        turn: (page as { turn?: Turn | null }).turn ?? null,
+        machineSeenAt: page.machineSeenAt,
+        stoppedAt: page.stoppedAt,
+        stoppedSequence: (page as { stoppedSequence?: number | null }).stoppedSequence ?? null,
+      }
     : undefined
   const underWay = page ? inHand(recent, page.answeredAt ?? null, page.run !== null && page.run !== undefined, now, work) : false
   // Every page is told what the bar goes by: whether its agent is at work, and where what was done on it has got to. As text, so that it is sent on only when it changes
@@ -550,6 +560,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
               harness={page.session?.harness ?? page.agent}
               agent={agentName(page.agent)}
               stoppedAt={page.stoppedAt}
+              stoppedSequence={(page as { stoppedSequence?: number | null }).stoppedSequence ?? null}
               wakeFailed={page.wakeFailed}
               answeredAt={page.answeredAt ?? null}
               turn={(page as { turn?: Turn | null }).turn ?? null}
@@ -563,6 +574,8 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
         </span>
         {/* The microphone and the camera, all of it in It's own bar, where nothing on the page can cover it */}
         <MediaBar page={page.id} />
+        {/* The other pages that need the person, and the way to the first of them. A display locked to this page leads nowhere else */}
+        {owner && !lockedHere && <OthersNeed mine={(c) => c.page?.slug === slug} />}
         <div className="page-nav-actions">
           <MediaAllowed user={user} page={page.id} title={page.title} />
           {page.version !== null && (
@@ -608,6 +621,8 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
           }}
         />
       )}
+      {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
+      {call ? <CallCard call={call} most={320} className="page-call" /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
       ) : (
@@ -656,7 +671,7 @@ function FullscreenButton() {
 }
 
 /** A saved click from before an upgrade could not be confirmed and must not disappear silently. */
-function RefusedClick({ user, artifactId }: { user: string; artifactId: string }) {
+export function RefusedClick({ user, artifactId }: { user: string; artifactId: string }) {
   useSyncExternalStore(watchOutbox, outboxChanges)
   const refused = refusedClick(user, artifactId)
   return refused ? (
@@ -671,7 +686,7 @@ function RefusedClick({ user, artifactId }: { user: string; artifactId: string }
  * clicks that came faster than It takes them, or one refused for another reason. Said for a while
  * after the last of them, since what was refused is gone and the person may want to do it again.
  */
-function RefusedLately({ user, artifactId }: { user: string; artifactId: string }) {
+export function RefusedLately({ user, artifactId }: { user: string; artifactId: string }) {
   useSyncExternalStore(watchOutbox, outboxChanges)
   const refused = refusedLately(user, artifactId)
   // Gone by itself once the while has passed
@@ -711,6 +726,21 @@ export interface Work {
   turn?: Turn | null
   machineSeenAt?: number | null
   stoppedAt?: number | null
+  /** Where that stop stands in the order the person's clicks and stops were written in. Nothing where the stop is from before stops had a place in it, or the backend does not say. */
+  stoppedSequence?: number | null
+}
+/**
+ * Whether something done on a page was done before the page's last stop. Where both have a
+ * place in the order the person's clicks and stops were written in, that order says, and the
+ * clock is not asked: once the backend's clock has been set back, what was done after a stop
+ * carries an earlier time than the stop. What has no place was done before anything had one,
+ * and so before a stop that has one. And a stop with no place is from that time too: it is told
+ * by the clock, as it was, and of nothing that has a place, all of which came after it.
+ */
+export function beforeStop(x: { at: number; sequence?: number | null }, stop: Pick<Work, 'stoppedAt' | 'stoppedSequence'> | undefined): boolean {
+  if (stop?.stoppedAt == null) return false
+  if (stop.stoppedSequence != null) return x.sequence == null || x.sequence < stop.stoppedSequence
+  return x.sequence == null && x.at <= stop.stoppedAt
 }
 /**
  * What is known of the agent's turn for something done on a page that was handed to it and that
@@ -721,7 +751,7 @@ export interface Work {
  * was running. And a turn is not said to be running past a stop the person asked for.
  */
 export function turnFor(
-  last: { at: number; delivery: string; route?: string | null; outcome?: string | null; handedAt?: number | null },
+  last: { at: number; delivery: string; route?: string | null; outcome?: string | null; handedAt?: number | null; sequence?: number | null },
   work: Work | undefined,
   now: number,
 ): 'running' | 'ended' | null {
@@ -729,7 +759,7 @@ export function turnFor(
   if (!turn || last.delivery !== 'handed_off' || last.route === 'stopped') return null
   if (last.outcome !== null && last.outcome !== undefined && last.outcome !== 'running') return null
   if (turn.endedAt !== null) return last.handedAt != null && turn.endedAt >= last.handedAt ? 'ended' : null
-  if (work.stoppedAt != null && last.at <= work.stoppedAt) return null
+  if (beforeStop(last, work)) return null
   return work.machineSeenAt != null && now - work.machineSeenAt < ALIVE.onlineMs ? 'running' : null
 }
 /**
@@ -1089,7 +1119,7 @@ function Working({
 export const SENDING_SAID_MS = 700
 
 /** Where the last thing the person did has got to: saved here, accepted, or with the agent. */
-function ActionStatus({
+export function ActionStatus({
   artifactId,
   user,
   machine,
@@ -1105,12 +1135,14 @@ function ActionStatus({
   harness,
   agent,
   stoppedAt,
+  stoppedSequence,
   wakeFailed,
   answeredAt,
   turn,
   faulted = false,
   slug,
   conversation = true,
+  workspace = false,
 }: {
   artifactId: Id<'artifacts'>
   user: string
@@ -1135,6 +1167,8 @@ function ActionStatus({
   agent: string | null
   /** When a person last stopped the page's agent, if they have. */
   stoppedAt: number | null
+  /** Where that stop stands in the order the person's clicks and stops were written in (see `beforeStop`). */
+  stoppedSequence: number | null
   /** Why the page's conversation could not be reopened, the last time that was tried and did not work. */
   wakeFailed: { at: number; why: string } | null
   /** When the page's agent last changed the page, by publishing it or writing its state. */
@@ -1151,6 +1185,11 @@ function ActionStatus({
    * only when that agent waits on it with `it wait`.
    */
   conversation?: boolean
+  /**
+   * Whether the page is a workspace's. What is done on it reopens the workspace's conversation as
+   * what is typed to it does, whatever Auto-wake is set to, so nothing is said of Auto-wake.
+   */
+  workspace?: boolean
 }) {
   const convex = useConvex()
   const setWake = useMutation(api.machines.wake)
@@ -1258,7 +1297,7 @@ function ActionStatus({
   // still waiting for a machine or for an agent, is said for as long as it waits, with what
   // can be done about it: gone from the bar, it looked done when nothing had come of it.
   // (An agent that is still at work on it is neither: its turn is said for as long as it runs)
-  const atWork = turnFor(last, { turn, machineSeenAt, stoppedAt }, now)
+  const atWork = turnFor(last, { turn, machineSeenAt, stoppedAt, stoppedSequence }, now)
   if (now - last.at > 10 * 60_000 && last.delivery === 'handed_off' && atWork !== 'running') return working ? <WorkingNow agent={agent} /> : null
   // The agent was stopped after the last thing done here: said as that, whatever became of it.
   // What was waiting then went with the stop, and the next thing done reopens the conversation.
@@ -1266,15 +1305,23 @@ function ActionStatus({
   // came after that, on this page or another of the conversation's, changed nothing about it)
   const settled = last.delivery === 'handed_off' && last.route !== 'stopped' && (last.outcome === 'succeeded' || last.outcome === 'failed')
   // (A turn that is running now began after that stop, or it would not be said to be running)
-  if (stoppedAt !== null && last.at <= stoppedAt && !settled && working) return <WorkingNow agent={agent} />
-  if (stoppedAt !== null && last.at <= stoppedAt && !settled) {
+  // (Whether it was done before the stop is told by where the two stand in the order they were written in, where they have a place in it: see `beforeStop`)
+  // (And so is what that very stop dropped as it arrived: something a browser held from before the stop and sent after it)
+  const withThatStop = last.route === 'stopped' && stoppedSequence !== null && (last as { stoppedSequence?: number | null }).stoppedSequence === stoppedSequence
+  const stopped = stoppedAt !== null && (beforeStop(last, { stoppedAt, stoppedSequence }) || withThatStop)
+  if (stopped && !settled && working) return <WorkingNow agent={agent} />
+  if (stopped && !settled) {
     // Everything of that conversation's that was waiting went with the stop, and is said to have.
-    // Each is counted by when it was dropped: what an earlier stop of the same conversation
-    // dropped was done before this one too, and is none of this one's. (Functions from before
-    // they said when leave only the hour before the stop to go by)
-    const dropped = (recent ?? []).filter(
-      (x) => x.route === 'stopped' && x.at <= stoppedAt && (x.handedAt == null ? stoppedAt - x.at < 3_600_000 : x.handedAt >= stoppedAt),
-    ).length
+    // Each is counted by the stop it went with: what an earlier stop of the same conversation
+    // dropped was done before this one too, and is none of this one's. Where the stop or what it
+    // dropped does not say which stop that was, each is counted by when it was dropped. (Functions
+    // from before they said when leave only the hour before the stop to go by)
+    const dropped = (recent ?? []).filter((x) => {
+      if (x.route !== 'stopped') return false
+      const by = (x as { stoppedSequence?: number | null }).stoppedSequence
+      if (stoppedSequence !== null && by != null) return by === stoppedSequence
+      return x.at <= stoppedAt && (x.handedAt == null ? stoppedAt - x.at < 3_600_000 : x.handedAt >= stoppedAt)
+    }).length
     return <span className="status">{dropped > 1 ? `Stopped, with ${dropped - 1} more that ${dropped === 2 ? 'was' : 'were'} waiting` : 'Stopped'}</span>
   }
   // Dropped by a stop the page no longer says the time of, having changed conversation or machine
@@ -1356,7 +1403,7 @@ function ActionStatus({
         Sent. {addonRuntime?.detail}
       </span>
     )
-  const offer = mayWake && wakes && readiness?.state === 'connected' && !wakes.on && slow && !busy && !tooOld
+  const offer = !workspace && mayWake && wakes && readiness?.state === 'connected' && !wakes.on && slow && !busy && !tooOld
   // Its app is not connected on that machine. The machine hands nothing to such an app and
   // reopens no conversation of it, whatever Auto-wake is set to, so opening the conversation
   // brings nothing and neither would waking it: said as that, with where it is put right
@@ -1398,7 +1445,7 @@ function ActionStatus({
   // is what would get it there. (While a run It reopened is working, the bar is about that run,
   // with Stop: a run of the conversation gives back what was set aside for it by itself)
   const askRetry = () => {
-    if (!confirm(retryAsked(agent ?? 'your agent', machine ?? 'its machine'))) return
+    if (!confirm(retryAsked(agent ?? 'your agent', machine ?? 'its machine', workspace))) return
     setRetrying(true)
     const release = holdPending(user)
     retry({ artifactId, expectedSession: thisSession() })
@@ -1494,12 +1541,15 @@ function ActionStatus({
             ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Your agent gets this when it next waits on this page: it wait --id ${slug}`
             : slow && tooOld
               ? `Done more than a day ago${waiting > 1 ? ` (${waiting})` : ''}. ${agent ?? 'Your agent'} gets it when its conversation is next open`
-              : // The person turned Auto-wake off for this app on that machine: said as that, and not as a fault of the add-on
-                slow && wakes && !wakes.on
-                ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on under Machines' : 'It can be turned on under Machines, in a browser paired as yours'}`
-                : slow && !wakes?.on
-                  ? `Sent. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines`
-                  : `Sent. Waiting for your agent${waiting > 1 ? ` (${waiting})` : ''}`}
+              : // A workspace's conversation is reopened for it whatever Auto-wake is set to: it is on its way there
+                slow && workspace
+                ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. It reopens ${agent ?? 'its agent'}’s conversation for this, as it does for what you type`
+                : // The person turned Auto-wake off for this app on that machine: said as that, and not as a fault of the add-on
+                  slow && wakes && !wakes.on
+                  ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on under Machines' : 'It can be turned on under Machines, in a browser paired as yours'}`
+                  : slow && !wakes?.on
+                    ? `Sent. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines`
+                    : `Sent. Waiting for your agent${waiting > 1 ? ` (${waiting})` : ''}`}
       </span>
       {offer && (
         <button
@@ -1519,7 +1569,7 @@ function ActionStatus({
 }
 
 /** Whether It has not been reachable for longer than a connection takes to come back by itself. */
-function useUnreachable(): boolean {
+export function useUnreachable(): boolean {
   const convex = useConvex()
   const connected = useSyncExternalStore(
     useCallback((fn: () => void) => convex.subscribeToConnectionState(fn), [convex]),
@@ -1543,8 +1593,8 @@ const WAKE_OFFER_MS = 3_000
 /** How long It has not been reachable before the page says so: longer than a connection takes to come back by itself. */
 const DOWN_MS = 5_000
 /** What the person is asked before what was set aside on a page is tried again, which may reopen its conversation with nobody there. */
-export const retryAsked = (agent: string, machine: string): string =>
-  `Try again to hand this to ${agent}? ${machine} tries it as it would anything just done here, which reopens its conversation, with nobody watching, where Auto-wake is on.`
+export const retryAsked = (agent: string, machine: string, workspace = false): string =>
+  `Try again to hand this to ${agent}? ${machine} tries it as it would anything just done here, which reopens its conversation, with nobody watching${workspace ? '' : ', where Auto-wake is on'}.`
 /** What the person is asked before closed conversations of an agent app may be reopened on a machine, where they switch it on from a page. */
 export const wakeAsked = (agent: string, machine: string): string =>
   `Turn on Auto-wake for ${agent} on ${machine}? It then runs ${agent} there, with nobody watching, when you use a page whose conversation is closed. You can turn it off under Machines.`

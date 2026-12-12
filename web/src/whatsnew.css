@@ -1,0 +1,522 @@
+/* What's new: the site's dialog a little wider, a stage for each picture, a headline and a sentence,
+   and the way from one to the next. The pictures are the pill, the composer and the window of calls
+   drawn with their own styles (pill.css), made smaller on the stage. */
+
+.modal-panel.wn {
+  width: min(580px, 100%);
+}
+.wn-stage {
+  --pl-glass: rgba(10, 10, 10, 0.78);
+  --pl-glass-open: rgba(9, 9, 9, 0.95);
+  --pl-shadow: 0 1px 1px rgba(0, 0, 0, 0.4), 0 18px 50px -12px rgba(0, 0, 0, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 232px;
+  container-type: inline-size;
+  margin: 4px 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: radial-gradient(120% 90% at 50% 0%, color-mix(in oklab, var(--fg) 9%, transparent), transparent 62%), linear-gradient(var(--panel), var(--panel));
+  overflow: hidden;
+  user-select: none;
+}
+@media (prefers-color-scheme: light) {
+  .wn-stage {
+    --pl-glass: rgba(255, 255, 255, 0.82);
+    --pl-glass-open: rgba(255, 255, 255, 0.97);
+    --pl-shadow: 0 1px 2px rgba(16, 18, 22, 0.08), 0 16px 44px -14px rgba(16, 18, 22, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  }
+}
+/* Each picture comes in as it is shown, where nothing asks for stillness */
+@media (prefers-reduced-motion: no-preference) {
+  .wn-stage > * {
+    animation: wn-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+@keyframes wn-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+}
+.wn-stage .pl {
+  pointer-events: none;
+}
+/* The composer, as large as it is drawn, made smaller to fit */
+.wn-stage > .pl[data-shape="composer"] {
+  width: 700px;
+  zoom: 0.7;
+}
+.wn-stage .cp-words {
+  min-height: 0;
+  margin: 0;
+  padding: 18px 20px 8px;
+  color: var(--fg);
+}
+/* The window of a call with the small page an agent built in it: a cut of a film, which can be
+   scrubbed by dragging its scene or its scrubber, or with the arrow keys */
+.wn-stage[data-live] {
+  height: 292px;
+}
+.wn-call {
+  width: 620px;
+  zoom: 0.74;
+}
+.wn-stage .wn-call {
+  pointer-events: auto;
+}
+.wn-cut {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 12px;
+  background: #140b16;
+  color: #f4e9cf;
+}
+.wn-cut-view {
+  position: relative;
+  height: 168px;
+  border-radius: 10px;
+  overflow: hidden;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.wn-cut-view svg,
+.wn-cut-frame svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.wn-cut-title {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 22px;
+  color: #f6ecd2;
+  font:
+    800 54px / 1 "Arial Narrow",
+    "Roboto Condensed",
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  font-stretch: condensed;
+  letter-spacing: 0.16em;
+  text-align: center;
+  text-transform: uppercase;
+  text-shadow: 0 2px 18px rgba(60, 10, 30, 0.45);
+  transform: scaleX(0.84);
+  pointer-events: none;
+}
+.wn-cut-strip {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 5px;
+}
+.wn-cut-frame {
+  height: 34px;
+  border-radius: 4px;
+  overflow: hidden;
+  opacity: 0.62;
+  outline: 2px solid transparent;
+  outline-offset: 1px;
+}
+.wn-cut-frame[data-on] {
+  opacity: 1;
+  outline-color: #fff1c9;
+}
+.wn-cut-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.wn-cut-scrub {
+  flex: 1;
+  height: 40px;
+  margin: 0;
+  background: none;
+  accent-color: #fff1c9;
+  cursor: pointer;
+}
+.wn-cut-scrub::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #fff1c9 calc(var(--t) * 100%), rgba(255, 241, 201, 0.22) 0);
+}
+.wn-cut-scrub::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 241, 201, 0.22);
+}
+.wn-cut-scrub::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: #fff1c9;
+}
+.wn-cut-scrub::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  margin-top: -12px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff1c9;
+  box-shadow: 0 0 0 5px rgba(255, 241, 201, 0.18);
+}
+.wn-cut-scrub::-moz-range-thumb {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff1c9;
+  box-shadow: 0 0 0 5px rgba(255, 241, 201, 0.18);
+}
+.wn-cut-scrub {
+  -webkit-appearance: none;
+  appearance: none;
+}
+.wn-cut-scrub:focus-visible {
+  outline: 2px solid #fff1c9;
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+.wn-cut-time {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(246, 236, 210, 0.78);
+}
+/* The one question the call asks, over the trailer */
+.wn-cut-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+.wn-cut-ask b {
+  font-size: 18px;
+  font-weight: 650;
+}
+.wn-cut-ask span {
+  color: rgba(246, 236, 210, 0.66);
+  font-size: 13px;
+}
+.wn-cut-use,
+.wn-cut-again {
+  flex: none;
+  height: 42px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 21px;
+  font-size: 14.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.wn-cut-use {
+  background: #fff1c9;
+  color: #2a0f24;
+}
+.wn-cut-again {
+  margin-left: auto;
+  background: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 241, 201, 0.4);
+  color: #f4e9cf;
+}
+.wn-cut-use:focus-visible,
+.wn-cut-again:focus-visible {
+  outline: 2px solid #fff1c9;
+  outline-offset: 3px;
+}
+/* The premiere page the agent is building, drawn small, with the frame that was used as its cover */
+.wn-premiere {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  gap: 14px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #f6efe0;
+  color: #2a0f24;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wn-premiere {
+    animation: wn-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+.wn-premiere-cover {
+  position: relative;
+  height: 196px;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.wn-premiere-cover svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.wn-premiere-cover .wn-cut-title {
+  top: 18px;
+  font-size: 40px;
+}
+.wn-premiere-info {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+.wn-premiere-info b {
+  font:
+    800 30px / 1 "Arial Narrow",
+    "Roboto Condensed",
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.wn-premiere-info span {
+  color: #6b4a5c;
+  font-size: 14px;
+}
+.wn-premiere-info i {
+  align-self: flex-start;
+  margin-top: 10px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: #2a0f24;
+  color: #f6efe0;
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 650;
+}
+.wn-cut-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+}
+.wn-cut-done svg {
+  color: #b5f0a0;
+}
+.wn-cut-done span {
+  color: rgba(246, 236, 210, 0.66);
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+/* A press on a page going to its agent */
+.wn-click {
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+.wn-click-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--panel-2);
+  font-size: 14px;
+}
+.wn-click-page i {
+  align-self: flex-start;
+  padding: 7px 14px;
+  border-radius: 9px;
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 600;
+}
+.wn-click-way {
+  position: relative;
+  width: 84px;
+  height: 2px;
+  background: repeating-linear-gradient(90deg, var(--line-strong) 0 6px, transparent 6px 11px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wn-click-way::after {
+    content: "";
+    position: absolute;
+    top: -3px;
+    left: 0;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--fg);
+    animation: wn-go 1.6s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+  }
+}
+@keyframes wn-go {
+  0% {
+    left: 0;
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  85% {
+    opacity: 1;
+  }
+  100% {
+    left: 76px;
+    opacity: 0;
+  }
+}
+.wn-click-agent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--panel-2);
+  font-size: 14px;
+  font-weight: 600;
+}
+.wn-click-agent svg {
+  color: var(--ok);
+}
+/* A figure said large */
+.wn-figure {
+  font-size: 84px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.wn-line {
+  margin: 0 0 22px;
+  color: var(--fg-muted);
+  font-size: 15px;
+  line-height: 1.55;
+}
+.wn-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wn-dots {
+  display: flex;
+  gap: 4px;
+  margin-right: auto;
+}
+.wn-dot {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.wn-dot::before {
+  content: "";
+  display: block;
+  width: 7px;
+  height: 7px;
+  margin: auto;
+  border-radius: 50%;
+  background: var(--line-strong);
+  transition: transform 0.2s var(--ease-out);
+}
+.wn-dot[aria-current]::before {
+  background: var(--fg);
+  transform: scale(1.25);
+}
+.wn-back,
+.wn-next {
+  height: 38px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 19px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.wn-back {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg);
+}
+.wn-next {
+  min-width: 92px;
+  background: var(--fg);
+  color: var(--bg);
+}
+.wn-foot button:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+/* Each picture is made as small as the stage it is on needs, so that all of it is always in sight */
+@container (max-width: 479px) {
+  .wn-stage > .pl[data-shape="composer"] {
+    zoom: 0.58;
+  }
+  .wn-call {
+    zoom: 0.62;
+  }
+  .wn-click {
+    zoom: 0.9;
+  }
+}
+@container (max-width: 419px) {
+  .wn-stage > .pl[data-shape="composer"] {
+    zoom: 0.5;
+  }
+  .wn-call {
+    width: 520px;
+    zoom: 0.66;
+  }
+  .wn-click {
+    zoom: 0.8;
+  }
+}
+@container (max-width: 359px) {
+  .wn-stage > .pl[data-shape="composer"] {
+    zoom: 0.42;
+  }
+  .wn-call {
+    width: 400px;
+    zoom: 0.7;
+  }
+  .wn-click {
+    zoom: 0.7;
+  }
+  .wn-figure {
+    font-size: 64px;
+  }
+}
+@container (max-width: 309px) {
+  .wn-stage > .pl[data-shape="composer"] {
+    zoom: 0.38;
+  }
+  .wn-call {
+    width: 400px;
+    zoom: 0.62;
+  }
+  .wn-click {
+    zoom: 0.62;
+  }
+}
+@container (max-width: 279px) {
+  .wn-stage > .pl[data-shape="composer"] {
+    zoom: 0.34;
+  }
+  .wn-call {
+    width: 400px;
+    zoom: 0.55;
+  }
+  .wn-click {
+    zoom: 0.56;
+  }
+}
+@media (max-width: 520px) {
+  .wn-stage {
+    height: 184px;
+  }
+  .wn-stage[data-live] {
+    height: 276px;
+  }
+}

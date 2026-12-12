@@ -26,6 +26,7 @@ export const BOOLEAN = new Set([
   'supervised',
   'refresh',
   'everywhere',
+  'off',
   'guide',
 ])
 /** The switches that take a value: every other name a command line gives is refused, so that a misspelt one is never taken for nothing and the word after it never lost. */
@@ -74,6 +75,9 @@ export const OPTIONS: Record<string, readonly string[]> = {
   patch: ['replace', 'if-revision', 'file'],
   state: [],
   say: [],
+  doing: [],
+  title: [],
+  attention: ['id', 'html', 'file', 'off'],
   open: ['on', 'on-id', 'everywhere'],
   notify: ['id', 'on', 'on-id', 'everywhere', 'sticky', 'button'],
   displays: [],

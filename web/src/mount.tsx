@@ -32,6 +32,7 @@ import {
 } from '@it/protocol'
 import { useConvex } from 'convex/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { attendance, SITE_TOUCH_MS, siteTouchedAt } from './attended'
 import { askTwice } from './backend'
 import { EmbedLayer } from './embeds'
 import {
@@ -66,6 +67,7 @@ import {
 } from './media'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
+import type { SeatSpot } from './seat'
 
 type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string }
 /** What the site asks of the document in a frame and is answered, before the request is named. */
@@ -105,23 +107,6 @@ const ACTION_PER_SECOND = 15
  */
 const STORE_BURST = 40
 const STORE_PER_SECOND = 2 * (1000 / STORE_EVERY_MS)
-/** How long after the person last did something in a page an action from it still counts as theirs. */
-const ATTENDED_MS = 30_000
-/**
- * How long the browser goes on saying "the person just acted" after a click on the site itself:
- * five seconds, in every browser that says it at all, and a moment more for the clocks to agree.
- */
-const SITE_TOUCH_MS = 5020
-// When the person last clicked, tapped or pressed a key on the site itself. The site sees its
-// own, and never those inside a page's frame, which belong to another origin; a page can cause
-// neither. Noted from the moment the site loads, so that the click which opens a page counts.
-let siteTouchedAt = 0
-const siteTouched = () => {
-  siteTouchedAt = Date.now()
-}
-// A touch counts from when the finger lifts, which is when the browser starts saying so, as
-// well as from when it lands
-for (const kind of ['pointerdown', 'pointerup', 'mouseup', 'touchend', 'click', 'keydown', 'keyup']) window.addEventListener(kind, siteTouched, true)
 /** How long a page has to load and say hello. */
 const READY_MS = 20_000
 /** How long a page may take to say hello before the person is told where pages come from, which a page usually does in a second or two. */
@@ -181,6 +166,7 @@ export function Mount({
   madeBy,
   progress,
   onFault,
+  seat,
   version,
   behind = false,
   leaving,
@@ -222,6 +208,13 @@ export function Mount({
   /** Told what the page's own script failed with, each time it says so. */
   /** The page's own script failed, with what it failed with; and again once its agent has been told. */
   onFault?: (message: string, agentTold: boolean) => void
+  /**
+   * Where the page is shown in its workspace, which draws the seat of its agent over it: the
+   * page's channel says the site draws a seat, the page is told whether it is shown, and where
+   * it wants it goes to the spot (seat.ts). The same spot for the whole of a showing. A page shown
+   * by itself has none, and its channel says nothing of a seat.
+   */
+  seat?: SeatSpot
 }) {
   const convex = useConvex()
   const frame = useRef<HTMLIFrameElement>(null)
@@ -301,6 +294,9 @@ export function Mount({
   }, [behind, keyboard])
   /** The version of the page whose agent this showing has told that its script failed: it is told once for a version. */
   const faulted = useRef<number | null>(null)
+  /** The workspace's seat, where the page is shown in one: kept apart from the channel, as `told` is. */
+  const seatNow = useRef(seat)
+  seatNow.current = seat
   const liveState = useLiveState(artifactId)
   const again = useCallback(() => setAttempt((n) => n + 1), [])
   // What this tab shows, for what the display says of itself: this page's showing and how far it
@@ -400,57 +396,14 @@ export function Mount({
     /** The framing again that a showing which ran out too soon after the last one is waiting for. */
     let later: ReturnType<typeof setTimeout> | undefined
 
-    // "At the page" means the person did something in it lately. A browser tells this page when
-    // the person has just clicked, tapped or typed anywhere in it, frames included, and a script
-    // cannot make it say so. That is looked at often, and a look that finds it true while the
-    // frame has the keyboard is remembered for a while, since a page may send its action some
-    // seconds after the click that caused it. Where a browser does not tell, the frame having
-    // the keyboard is all there is to go on.
-    //
-    // The browser says the same for a few seconds after a click on the site itself: on the card
-    // that opened this page, say. That is not the person doing something in the page, and a
-    // page could take the keyboard for itself in that moment. So what the browser says within
-    // those few seconds of a click on the site is not counted. A page that sends an action in
-    // that time is asked to wait until they are over, and then it is looked at again: a real
-    // click in the page is still being reported by the browser then, and the site's own is not.
-    let touchedAt = 0
-    const activation = (navigator as { userActivation?: { isActive: boolean } }).userActivation
-    // A page can also be brought up while the browser is still reporting a click made somewhere
-    // else: in the page that was showing before, say, when an agent shows another. That click
-    // was not made in this page either, and is waited out in the same way.
-    const before = activation?.isActive ? Date.now() : 0
-    // Nor was one made in the document this one has since taken the place of, in front of the person
-    const lastElsewhere = () => Math.max(siteTouchedAt, before, cameInFront.current)
-    const inFrame = () => document.visibilityState === 'visible' && document.activeElement === frame.current
-    const look = () => {
-      if (inFrame() && (activation ? activation.isActive && Date.now() - lastElsewhere() > SITE_TOUCH_MS : true)) touchedAt = Date.now()
-    }
-    const looking = setInterval(look, 500)
-    /**
-     * Whether the person was at the page when it sent an action. What matters is how things
-     * stood at that moment, so that is noted at once; where the person goes while the answer
-     * is being waited for (back to the grid, to another tab) changes nothing.
-     */
-    const attended = (): boolean | (() => Promise<boolean>) => {
-      look()
-      const focused = inFrame()
-      if (!focused) return false
-      if (Date.now() - touchedAt < ATTENDED_MS) return true
-      const noted = siteTouchedAt
-      const unsure = lastElsewhere() + SITE_TOUCH_MS - Date.now()
-      if (!activation?.isActive || unsure <= 0) return false
-      // The browser says the person has just acted, but so soon after a click on the site
-      // itself that it cannot yet be told which click it means. Once the site's own has worn
-      // off, a click in the page is still being reported. Another click on the site meanwhile
-      // makes it impossible to tell, and then it is not counted.
-      return async () => {
-        // Looked at the moment the earlier click has stopped being what the browser may be
-        // reporting, and no later: a click made in the page soon after is itself only
-        // reported for so long
-        await new Promise((r) => setTimeout(r, unsure))
-        return siteTouchedAt === noted && activation.isActive
-      }
-    }
+    // Whether the person was at the page when it sent an action (attended.ts): something done in
+    // it lately, as the browser reports it, and not a click on the site or before the page was
+    // shown, nor one in the document this one has since taken the place of, in front of the person
+    const presence = attendance(
+      () => frame.current,
+      () => cameInFront.current,
+    )
+    const { activation, inFrame, lastElsewhere, attended } = presence
     const toPage = (to: MessagePort, message: SiteToPage) => to.postMessage(message)
     // The players and maps of the document the frame shows now, which go when it does
     const embeds = layer.current
@@ -947,6 +900,12 @@ export function Mount({
         return
       }
       if (embeds?.take(message)) return
+      // Where the page wants the seat: only noted, and laid on the site's next frame (seat.ts). A
+      // showing with no seat said nothing of one, and what a page says of it anyway goes nowhere
+      if (message.type === 'it:seat') {
+        seatNow.current?.take(message)
+        return
+      }
       if (message.type === 'it:lapsed') {
         // The page's showing is over. Show it again. It is not let go by, since a document says
         // that its showing is over only once, and the page would stay as it is with nothing
@@ -1205,6 +1164,9 @@ export function Mount({
       port.current = null
       onItsLoad = false
       embeds?.clear()
+      // The seat floats until the next document says where it goes. A showing behind another has
+      // no say in it yet: the seat is the showing's in front until this one takes its place
+      if (!isBehind.current) seatNow.current?.clear()
       // And what it asked of the microphone and the camera: the next document asks for itself
       docs += 1
       if (question) {
@@ -1256,9 +1218,9 @@ export function Mount({
         // site's for its own. Once the site's has worn off, a click in the page is still being
         // reported, and the address is opened then. Another click on the site meanwhile makes
         // it impossible to tell, and then it is not opened at all.
-        const noted = siteTouchedAt
+        const noted = siteTouchedAt()
         setTimeout(() => {
-          if (live && siteTouchedAt === noted && activation?.isActive && inFrame()) open()
+          if (live && siteTouchedAt() === noted && activation?.isActive && inFrame()) open()
         }, unsure)
         return
       }
@@ -1293,7 +1255,7 @@ export function Mount({
         // page after that one has worn off counts. Nor may this showing have been put in front
         // of another so recently that the click was in the document before it, which is not this
         // one's to act on. Leaving needs none of this
-        const elsewhere = Math.max(siteTouchedAt, cameInFront.current)
+        const elsewhere = Math.max(siteTouchedAt(), cameInFront.current)
         if (asked.on && (!inFrame() || (activation && !activation.isActive) || Date.now() - elsewhere <= SITE_TOUCH_MS || fullscreenJustLeft()))
           return refuse(NOT_FROM_THE_PAGE)
         ;(asked.on ? enterFullscreen() : leaveFullscreen()).then(
@@ -1352,7 +1314,16 @@ export function Mount({
         // With what the site does for a page beyond what every site has done: a page's script does none of these where a site does not say so, as one open since before It was updated does not
         // `loaded` says whether the site has counted this document's own load already, as `it:loaded` says later
         ;(e.source as Window).postMessage(
-          { type: 'it:port', v: CHANNEL_VERSION, embeds: embeds !== null, media: true, sound: true, opens: true, loaded: onItsLoad },
+          {
+            type: 'it:port',
+            v: CHANNEL_VERSION,
+            embeds: embeds !== null,
+            media: true,
+            sound: true,
+            opens: true,
+            loaded: onItsLoad,
+            ...(seatNow.current ? { seat: true } : {}),
+          },
           '*',
           [channel.port2],
         )
@@ -1364,6 +1335,8 @@ export function Mount({
         if (asking) askWho(false)
         // And whether It is fullscreen, which also tells the page that the site takes its asking for it
         toPage(channel.port1, fullscreenSaid())
+        // And, in a workspace, whether the seat is drawn over the page
+        if (seatNow.current) toPage(channel.port1, { type: 'it:seat', shown: seatNow.current.shown })
         // A document made ready behind the one on the screen is given what that one was carrying,
         // asked for now, at the last moment, so that nothing typed while this one loaded is left
         // behind. It says when it has put it back and drawn itself, and is then put in front
@@ -1451,7 +1424,7 @@ export function Mount({
       clearTimeout(slowly)
       clearTimeout(timer)
       clearTimeout(later)
-      clearInterval(looking)
+      presence.stop()
       window.removeEventListener('message', onMessage)
       document.removeEventListener('securitypolicyviolation', frameRefused)
       framed?.removeEventListener('load', loaded)
@@ -1468,6 +1441,7 @@ export function Mount({
       doneAsking()
       unhost?.()
       embeds?.dispose()
+      if (!isBehind.current) seatNow.current?.clear()
       port.current?.close()
       port.current = null
       askPage.current = null
@@ -1570,6 +1544,19 @@ export function Mount({
   }, [progress])
   // And so does It going fullscreen or leaving it, however that came about
   useEffect(() => onFullscreenChange(() => port.current?.postMessage(fullscreenSaid())), [])
+  // And so does whether the seat is drawn over the page, in a workspace: by the showing in front
+  // alone, which a showing made ready behind it becomes as it takes its place, with what its
+  // document said of the seat meanwhile taken up just before
+  useEffect(
+    () =>
+      behind
+        ? undefined
+        : seat?.attach(
+            () => frame.current,
+            (message) => port.current?.postMessage(message),
+          ),
+    [seat, behind],
+  )
 
   // The page has another owner: what is done for it under the one before is let go
   const owner = madeBy?.owner ?? ''

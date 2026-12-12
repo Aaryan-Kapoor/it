@@ -508,3 +508,59 @@ describe('a page published again while it is on the screen', () => {
     expect(frames()[0]).not.toBe(old)
   })
 })
+
+describe('a page published again in its workspace, under its agent’s seat', () => {
+  test('the seat stays where the document in front wants it while the new version makes itself ready behind, and goes where the new one wants it once that is in front', async () => {
+    const { SeatSpot } = await import('./seat')
+    /** What the spot asked to have drawn on the site's next frame, which the test draws when it says. */
+    const drawing: (() => void)[] = []
+    const draw = () => {
+      for (const fn of drawing.splice(0)) fn()
+    }
+    /** Each frame the spot laid the seat against. */
+    const measured: (HTMLIFrameElement | null)[] = []
+    const spot = new SeatSpot({
+      measure: (_holder, frame) => {
+        measured.push(frame)
+        return frame ? { frame: { left: 0, top: 0, width: 1000, height: 800 }, scaleX: 1, scaleY: 1, holder: { width: 1000, height: 800 } } : null
+      },
+      frames: { next: (fn) => drawing.push(fn), cancel: () => {} },
+    })
+    const { Mounts } = await import('./mount')
+    const show = (version: number) =>
+      act(async () => {
+        root.render(createElement(Mounts, { artifactId: 'page1' as never, title: 'Plan', user: 'alice', version, seat: spot }))
+        await pause()
+      })
+    const at = (x: number, y: number) => ({ placed: true, style: { transform: `translate(${x}px, ${y}px)` } })
+
+    await show(1)
+    const old = frames()[0]!
+    const doc = await documentIn(old, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'a script in the page changed' }) })
+    await doc.send({ type: 'it:seat', rect: { x: 10, y: 20, width: 300, height: 200 } })
+    draw()
+    expect(spot.place()).toMatchObject(at(10, 20))
+    expect(doc.heard).toContainEqual({ type: 'it:seat', shown: true })
+
+    newest = 2
+    await show(2)
+    await settled()
+    expect(frames().length).toBe(2)
+    const next = await documentIn(frames()[1]!, { settles: false })
+    // What the new document says of the seat waits with the rest of what it asks until it is in front
+    await next.send({ type: 'it:seat', rect: { x: 400, y: 300, width: 300, height: 200 } })
+    measured.length = 0
+    spot.soon()
+    draw()
+    expect(spot.place()).toMatchObject(at(10, 20))
+    expect(measured).toEqual([old])
+
+    await next.send({ type: 'it:settled', requestId: next.asks('it:arrive')[0]?.requestId })
+    await settled()
+    expect(frames().length).toBe(1)
+    draw()
+    expect(spot.place()).toMatchObject(at(400, 300))
+    expect(measured.at(-1)).toBe(frames()[0])
+    expect(next.heard.filter((m) => m.type === 'it:seat').at(-1)).toEqual({ type: 'it:seat', shown: true })
+  })
+})
