@@ -94,7 +94,7 @@ When It itself fails, it reports enough to find the fault in its code, and nothi
 
 A failure carries `version`, `os` and `arch` of its own. The place in the source means something only for one version, and a service that never managed to start has sent nothing else that says which system it is on.
 
-The service keeps one small file while it runs, `running.json` in It's folder, with its process number, its version, the step it is at and when it started, and writes it again once a minute. It removes the file as it ends. A service that starts and finds the file left behind by a program that is gone counts `service.lost`. The file is sent nowhere.
+While reporting is on, the service keeps one small file as it runs, `running.json` in It's folder, with its process number, its version, the step it is at, when it started, and a tag for the installation's id it began under, and writes it again once a minute. It removes the file as it ends. A service that starts and finds the file left behind by a program that is gone counts `service.lost`, but only under that same id: where reporting was off when that run began, or has been turned off since, or off and on again, nothing is counted, and a service that starts while reporting is off removes the file. The file is sent nowhere.
 
 ### What the three paths mean
 
@@ -151,7 +151,7 @@ Sending anything over the network tells the receiver more than what is in the me
 
 ## What the receiver keeps
 
-The receiver at `itcan.do` keeps every event it is sent: the event's name, its hour, its id, its properties, the hash that names the installation, and when it arrived. It keeps them for good, except the three that are error reports, `service.crashed`, `service.lost` and `command.crashed`, which it deletes once they are 18 months old. From the request it keeps two more things and nothing else: the version of It that the `user-agent` names, and the two-letter code of the country the request came from, which the host works out. The network address itself is not written down anywhere, in the events or beside them.
+The receiver at `itcan.do` keeps every event it is sent: the event's name, its hour, its id, its properties, the hash that names the installation, and when it arrived. It keeps them for good, except the three that are error reports, `service.crashed`, `service.lost` and `command.crashed`, which it deletes once they are 18 months old. Two things stay after that. `service.failed` is not an error report and is kept for good, even where it was sent beside a `service.crashed` for the same failure. And the receiver keeps one line for each installation, worked out from everything it was sent, the error reports among it: the hash that names the installation, when it was first and last heard from, the first and last version and country, and how many of its events were kept. That line is kept for good as well. From the request it keeps two more things and nothing else: the version of It that the `user-agent` names, and the two-letter code of the country the request came from, which the host works out. The network address itself is not written down anywhere, in the events or beside them.
 
 An event whose name or values are not in the table above is not kept. The privacy policy at `https://itcan.do/privacy` says the same, with who keeps it and how to ask about it.
 
@@ -173,7 +173,7 @@ A batch that cannot be delivered is tried four more times, after waits of 2 seco
 
 Reporting does its work after the thing it counts, and no page being published or answer being delivered waits for a request.
 
-A failure of the service is the one thing the service sends by itself as it ends: `service.failed` and `service.crashed` go at once, each in a request of its own that is given two and a half seconds at most. A service that cannot start has nothing running to send for it, and one that fails at every start would otherwise never be heard of. Where the request could not be made, because the machine is offline say, the event is left with the others for the next service to send. `it telemetry off` stops these as it stops every other event.
+A failure of the service is the one thing the service sends by itself as it ends: `service.failed` and `service.crashed` go at once, each in a request of its own that is given two and a half seconds at most. A service that cannot start has nothing running to send for it, and one that fails at every start would otherwise never be heard of. Where the request could not be made, because the machine is offline say, the event is left with the others for the next service to send. A failure belongs to the installation's id it happened under, so where reporting is turned off before it could be sent, or off and on again, it is neither sent nor left. `it telemetry off` stops these as it stops every other event.
 
 `IT_TELEMETRY_URL` sends the batches to another address, which is how the tests check what is sent. It has to reach the background service, which is what sends: the address is carried into the service when the service is installed, so set it before running `it setup`, or run `it service install` again after setting it. `it telemetry` shows the address that the command you ran would use, and says so when the service may be sending to another.
 
