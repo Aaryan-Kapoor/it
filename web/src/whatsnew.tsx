@@ -228,7 +228,7 @@ export const NEWS: News[] = [
   {
     id: 'calls',
     headline: 'Your agent can call you',
-    sentence: 'An agent builds what it needs from you in HTML, right in the call, like this cut to scrub. Try it.',
+    sentence: 'Your agent can build a tool right inside a call. Drag the timeline to pick a frame.',
     picture: CutPicture,
     live: true,
   },
