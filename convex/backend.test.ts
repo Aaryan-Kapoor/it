@@ -4770,6 +4770,7 @@ describe('displays and machines', () => {
         'turns.say',
         'machines.notLoaded',
         'mounts.advance',
+        'delivery.receipts',
       ],
       now: expect.any(Number),
     })
