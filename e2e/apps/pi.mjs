@@ -571,8 +571,18 @@ body = (async () => {
       .then(() => true)
       .catch(() => false)
     check('and the reopened Pi answers on the page', reopenedOnPage, (await it(['read', slug])).state)
-    const wokeWith = (await it(['read', slug])).recentActions?.find((a) => a.id === againId)
-    check('It records that it reopened the conversation for that click', wokeWith?.delivery === 'handed_off' && wokeWith?.route === 'queue', wokeWith)
+    // It hears that the reopened conversation has the click once that run has ended, which may be
+    // a moment after the page shows its answer, so It is asked until it has heard
+    const wokeAction = async () => (await it(['read', slug])).recentActions?.find((a) => a.id === againId)
+    const wokeWith = await untilTrue(async () => {
+      const one = await wokeAction()
+      return one?.delivery === 'handed_off' ? one : null
+    }, patience(60_000))
+    check(
+      'It records that it reopened the conversation for that click',
+      wokeWith?.delivery === 'handed_off' && wokeWith?.route === 'queue',
+      wokeWith ?? (await wokeAction().catch((e) => ({ error: e.message }))),
+    )
     const over = await untilTrue(async () => ((await it(['status'])).machine?.runs?.length === 0 ? true : null), patience(60_000))
     check('and the reopened Pi ends by itself once it has answered', over, (await it(['status'])).machine?.runs)
 
