@@ -2,17 +2,22 @@
 // which threads are looked into first for a conversation, and which thread is the conversation's.
 // The asking and the sending themselves need a T3 Code that is running, and are tried against one.
 import { execFile } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
-import type { AddressInfo } from 'node:net'
+import net, { type AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, describe, expect, test } from 'vitest'
+import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import {
+  addressOf,
   conversationsOf,
   holderIn,
+  knock,
   likeliest,
   nearby,
+  refusalsAfter,
+  refusedFor,
   sendEnded,
   sendIds,
   type T3Search,
@@ -26,6 +31,7 @@ import {
   t3RunsNow,
   t3Search,
   t3Server,
+  t3Tells,
   t3ThreadOf,
   timesRefused,
   wentUnanswered,
@@ -63,6 +69,352 @@ describe('the T3 Code server that is asked', () => {
       expect([origin, t3Server(home({ pid: process.pid, origin }))]).toEqual([origin, undefined])
     expect(t3Server(home({ pid: 'no number', origin: 'http://127.0.0.1:3774' }))).toBeUndefined()
     expect(t3Server(home('not what T3 Code writes'))).toBeUndefined()
+  })
+})
+
+describe('a note of its server that T3 Code left behind when it ended', () => {
+  /** A folder of T3 Code's whose note names this process, which is running and is not T3 Code, and an address on this machine. */
+  const notedAt = (port: number, folder = mkdtempSync(path.join(scratch, 'left-'))) => {
+    mkdirSync(path.join(folder, 'userdata'), { recursive: true })
+    writeFileSync(path.join(folder, 'userdata', 'server-runtime.json'), JSON.stringify({ version: 1, pid: process.pid, origin: `http://127.0.0.1:${port}` }))
+    return folder
+  }
+  /** Something that listens on this machine and takes every connection, and never says a word over one: a server too slow to answer. */
+  const silent = (port = 0) =>
+    new Promise<{ port: number; close: () => Promise<void> }>((resolve, reject) => {
+      const held = new Set<net.Socket>()
+      const server = net.createServer((socket) => {
+        held.add(socket)
+        socket.on('error', () => {})
+        socket.on('close', () => held.delete(socket))
+      })
+      server.once('error', reject)
+      server.listen(port, '127.0.0.1', () =>
+        resolve({
+          port: (server.address() as AddressInfo).port,
+          close: () =>
+            new Promise((closed) => {
+              for (const socket of held) socket.destroy()
+              server.close(() => closed())
+            }),
+        }),
+      )
+    })
+  /** A port of this machine at which nothing listens: one that was listened at a moment ago. */
+  const unheard = async () => {
+    const was = await silent()
+    await was.close()
+    return was.port
+  }
+  const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
+  /** For how long an address has to refuse here before its note is taken to be left over: a few seconds, where It gives it ten. */
+  const FOR_MS = 3000
+  const look = (folder: string) => t3Server(folder, FOR_MS)
+  /** Looks for the server every little while until it is found, or is found no more, and says whether it came to that in time. */
+  const comesTo = async (folder: string, found: boolean, withinMs = 40_000) => {
+    for (const until = Date.now() + withinMs; Date.now() < until; await pause(50)) if ((look(folder) !== undefined) === found) return true
+    return false
+  }
+  /** What was said of each of T3 Code's folders: a note that an earlier test left is asked about for a while yet, and what is said of it is not this test's. */
+  const said: { line: string; home: string }[] = []
+  const saidOf = (folder: string) => said.filter((of) => of.home === folder).map((of) => of.line)
+  beforeAll(() => t3Tells((line, home) => said.push({ line, home })))
+  afterAll(() => t3Tells(undefined))
+
+  test('names no server once its address has refused every connection for long enough, though the number of its process is now another program’s, and that is said without the address or the folder', async () => {
+    const port = await unheard()
+    const folder = notedAt(port)
+    const began = Date.now()
+    // Not before the address has been asked: unasked, a T3 Code that is running would be taken for gone
+    expect(look(folder)).toMatchObject({ origin: `http://127.0.0.1:${port}`, home: folder })
+    // Nor on the word of a refusal or two, which a server whose queue is full gives as well
+    await pause(1000)
+    expect(look(folder)).toBeDefined()
+    expect(await comesTo(folder, false)).toBe(true)
+    expect(Date.now() - began).toBeGreaterThanOrEqual(FOR_MS)
+    // It stays so for as long as the note names that process and that address
+    await pause(300)
+    expect(look(folder)).toBeUndefined()
+    const lines = saidOf(folder)
+    expect(lines.length).toBeGreaterThan(0)
+    expect(lines.every((line) => line.includes('t3_note_stale'))).toBe(true)
+    for (const line of lines) expect([line.includes(String(port)), line.includes(folder), line.includes(String(process.pid))]).toEqual([false, false, false])
+  }, 90_000)
+
+  test('still names the server after a refusal, a long while in which this program was held up and asked nothing, and one more refusal', async () => {
+    const port = await unheard()
+    const folder = notedAt(port)
+    // Longer here than the other tests give it, so that what is looked at below is well clear of when the note is rightly given up
+    const lookFor = () => t3Server(folder, 5000)
+    expect(lookFor()).toBeDefined()
+    // The first refusal is heard, even where one is two seconds in coming, as where the system tries again before it gives one
+    await pause(2500)
+    expect(lookFor()).toBeDefined()
+    // The program is held up, as one is whose loop is stalled: for longer than an address has to refuse here, and nothing is asked meanwhile
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 7000)
+    // The asking that was put off is made now, late, and refused. Two refusals with nothing asked between them are not a run of them
+    await pause(2500)
+    expect(lookFor()).toBeDefined()
+    expect(saidOf(folder)).toEqual([])
+    // The address goes on refusing, and its note is given up once it has refused for long enough while it was being asked
+    for (const until = Date.now() + 40_000; lookFor() !== undefined && Date.now() < until; ) await pause(50)
+    expect(lookFor()).toBeUndefined()
+    expect(saidOf(folder).length).toBeGreaterThan(0)
+  }, 90_000)
+
+  /** A moment by the three clocks, in milliseconds from where a test begins, with the calendar's clock and the one that counts a sleep at another moment only where a test says so. */
+  const at = (ran: number, day = ran, up = ran) => ({ ran, day: 1_800_000_000_000 + day, up })
+  /** The run of refusals after each of these askings was refused in turn, each given by when it was asked and when that was heard. */
+  const refusedAt = (...askings: [asked: ReturnType<typeof at>, heard?: ReturnType<typeof at>][]) =>
+    askings.reduce<ReturnType<typeof refusalsAfter>>((run, [asked, heard]) => refusalsAfter(run, 'refused', asked, heard ?? asked), undefined)
+
+  test('counts an address as refusing only from the first refusal heard to the last one asked for', () => {
+    // Asked every two seconds and refused at once, as on Linux and macOS: ten seconds are up with the sixth asking
+    const every = (ms: number, times: number, comes = 0) =>
+      Array.from({ length: times }, (_, n): [ReturnType<typeof at>, ReturnType<typeof at>] => [at(n * ms), at(n * ms + comes)])
+    expect(refusedFor(refusedAt(...every(2000, 5)))).toBe(8000)
+    expect(refusedFor(refusedAt(...every(2000, 6)))).toBe(10_000)
+    // Where a refusal is two seconds in coming, as where the system tries again before it gives one, the first is heard two seconds in, and ten seconds are up with the seventh
+    expect(refusedFor(refusedAt(...every(2000, 6, 2000)))).toBe(8000)
+    expect(refusedFor(refusedAt(...every(2000, 7, 2000)))).toBe(10_000)
+    // One refusal is no time at all, however long it was in coming, and neither is none
+    expect(refusedFor(refusedAt([at(0), at(4000)]))).toBeLessThanOrEqual(0)
+    expect(refusedFor(undefined)).toBe(0)
+  })
+
+  test('begins the count again with a refusal that comes too long after the asking before it, whichever clock says so', () => {
+    // A refusal, a minute in which nothing was asked, and one more refusal: the minute is not counted
+    expect(refusedFor(refusedAt([at(0)], [at(60_000)]))).toBe(0)
+    expect(refusedAt([at(0)], [at(60_000)])).toEqual({ since: at(60_000), asked: at(60_000) })
+    // Nor is it for the refusals after: ten seconds are counted from the late one
+    expect(refusedFor(refusedAt([at(0)], [at(60_000)], [at(62_000)], [at(64_000)], [at(66_000)], [at(68_000)]))).toBe(8000)
+    expect(refusedFor(refusedAt([at(0)], [at(60_000)], [at(62_000)], [at(64_000)], [at(66_000)], [at(68_000)], [at(70_000)]))).toBe(10_000)
+    // Six seconds from one asking to the next refusal are one run, and a moment more by either clock are two, where the clock that counts a sleep reads two seconds less, as it can on macOS, where it is read to the second
+    expect(refusedFor(refusedAt([at(0)], [at(6000, 6000, 4000)]))).toBe(6000)
+    expect(refusedFor(refusedAt([at(0)], [at(6001, 6001, 4000)]))).toBe(0)
+    expect(refusedFor(refusedAt([at(0)], [at(6000, 6001, 4000)]))).toBe(0)
+    expect(refusedFor(refusedAt([at(0)], [at(4000, 4000, 2000), at(6000, 6000, 4000)]))).toBe(4000)
+    expect(refusedFor(refusedAt([at(0)], [at(4000, 4000, 2000), at(6001, 6001, 4000)]))).toBeLessThan(0)
+    // By that clock four seconds are one run and a moment more are two, since it may say up to two seconds less than passed
+    expect(refusedFor(refusedAt([at(0)], [at(4000)]))).toBe(4000)
+    expect(refusedFor(refusedAt([at(0)], [at(4000, 4000, 4001)]))).toBe(0)
+    // An asking made in time and heard late, as where this program was held up while it waited: the refusals before it are not counted, and the one after it is one run with it
+    expect(refusedAt([at(0)], [at(2000), at(6500)])).toEqual({ since: at(6500), asked: at(2000) })
+    expect(refusedAt([at(0)], [at(2000), at(6500)], [at(6500)])).toEqual({ since: at(6500), asked: at(6500) })
+    expect(refusedFor(refusedAt([at(0)], [at(2000), at(6500)], [at(6500)], [at(8500)]))).toBe(2000)
+    // A machine that slept for an hour between two askings two seconds apart. Where the clock that only goes forward stood still meanwhile, as under Node on Linux, the calendar's says so, and so does the clock that counts a sleep
+    expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(4000, 3_604_000, 3_604_000)]))).toBe(0)
+    // And where it went on through the sleep, as on Windows, it says so itself, whatever the calendar's says
+    expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(3_604_000)]))).toBe(0)
+    expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(3_604_000, 4000)]))).toBe(0)
+    // A calendar set back an hour in the middle ends nothing, and lengthens nothing: the time is told by the clock that only goes forward
+    expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(4000, 4000 - 3_600_000)], [at(6000, 6000 - 3_600_000)]))).toBe(6000)
+    // Nor does one set forward by less than refusals may be apart count for anything
+    expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(4000, 7000)], [at(6000, 9000)]))).toBe(6000)
+  })
+
+  test('begins the count again after a sleep that the clock that only goes forward missed and a calendar set back as far hid, by the clock that counts a sleep', () => {
+    const run = refusedAt([at(0)], [at(2000)], [at(4000)], [at(6000)], [at(8000)])
+    expect(refusedFor(run)).toBe(8000)
+    // A minute asleep, as the clock that only goes forward does not count it under Node on Linux, and the calendar set back a minute before the next refusal: both say two seconds, and only the clock that counts a sleep says sixty-two
+    const woke = { ran: 10_000, day: 1_800_000_000_000 + 10_000, up: 70_000 }
+    expect(refusedFor(refusalsAfter(run, 'refused', woke, woke))).toBe(0)
+    // The same on Windows and on macOS, where the clock that only goes forward counts the sleep itself, under Node
+    expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(64_000, 4000, 64_000)]))).toBe(0)
+    // Without the sleep the run goes on, on macOS too, where the clock that counts a sleep is read to the second and two seconds may read as three
+    expect(
+      refusedFor(refusedAt([at(0)], [at(2000)], [at(4000, 4000, 5000)], [at(6000, 6000, 6000)], [at(8000, 8000, 9000)], [at(10_000, 10_000, 10_000)])),
+    ).toBe(10_000)
+    // A shorter sleep that the calendar set back hides from the other two clocks still begins the count again, once that clock says more than four seconds
+    expect(refusedFor(refusedAt([at(0)], [at(2000)], [at(4000, 4000, 7000)]))).toBe(0)
+  })
+
+  test('gives no note up where the clock that counts a sleep cannot be read, or falls behind the clock that only goes forward, since a sleep could then be hidden', () => {
+    const never = (...ups: number[]) => refusedAt(...ups.map((up, n): [ReturnType<typeof at>] => [at(n * 2000, n * 2000, up)]))
+    // Not read at all, as where Node cannot and Bun says nought: every refusal is the first of a run, and ten seconds are never up
+    expect(refusedFor(never(...Array.from({ length: 10 }, () => Number.NaN)))).toBe(0)
+    // Read at some askings and not at the one after
+    expect(refusedFor(never(0, 2000, 4000, Number.NaN, 8000, 10_000))).toBe(2000)
+    // Gone back, or forward by more than two seconds less than the clock that only goes forward, which is more than its grain can say
+    expect(refusedFor(never(0, 2000, 4000, 1999))).toBe(0)
+    expect(refusedFor(never(0, 2000, 4000, 3999))).toBe(0)
+    expect(refusedFor(never(0, 2000, 4000, 4000))).toBe(6000)
+  })
+
+  test('begins the count again where two readings cannot both be true, as where one was taken while the calendar was set', () => {
+    // On macOS the clock that counts a sleep is the calendar less the moment the machine started, read one after the other, so a calendar set forward a minute between the two reads makes one reading a minute too high. Here that is the first asking's, and its refusal is heard with a reading that is right, a minute lower
+    const firstAsked = { ran: 0, day: 1_800_000_000_000, up: 160_000 }
+    const firstHeard = { ran: 1, day: 1_800_000_000_001, up: 100_001 }
+    // Then the machine sleeps a minute, which the clock that only goes forward does not count there, and the calendar is set back two minutes before the next asking. The refusals after it come two seconds apart
+    const after = (ran: number) => ({ ran, day: 1_800_000_000_000 + ran - 60_000, up: 100_000 + 60_000 + ran })
+    const sequence: [ReturnType<typeof at>, ReturnType<typeof at>][] = [[firstAsked, firstHeard]]
+    for (let ran = 2000; ran <= 12_000; ran += 2000) sequence.push([after(ran), after(ran + 1)])
+    // The first two refusals were heard a minute and two seconds apart, and no clock may hide that: the count begins with the second, and the note is still believed where it would have been given up
+    expect(refusedAt(...sequence.slice(0, 2))).toEqual({ since: after(2001), asked: after(2000) })
+    expect(refusedFor(refusedAt(...sequence.slice(0, 2)))).toBeLessThanOrEqual(0)
+    expect(refusedFor(refusedAt(...sequence))).toBe(10_000 - 1)
+    expect(refusedAt(...sequence)?.since).toEqual(after(2001))
+    // The refusal whose asking and hearing cannot both be true is not counted at all, and leaves no run behind it
+    expect(refusedAt([firstAsked, firstHeard])).toBeUndefined()
+    // The clock that only goes forward cannot read less after than before
+    const run = refusedAt([at(0)], [at(2000)], [at(4000)], [at(6000)], [at(8000)])
+    expect(refusalsAfter(run, 'refused', at(10_000), at(9999))).toBeUndefined()
+    // Nor can the clock that counts a sleep say less passed than that one does, by more than its grain: not where it goes back
+    expect(refusalsAfter(run, 'refused', at(10_000), at(10_000, 10_000, 7999))).toBeUndefined()
+    expect(refusedFor(refusalsAfter(run, 'refused', at(10_000), at(10_000, 10_000, 8000)))).toBe(10_000)
+    // and not where it goes forward by less
+    expect(refusalsAfter(run, 'refused', at(10_000), at(12_001, 12_001, 10_000))).toBeUndefined()
+    expect(refusedFor(refusalsAfter(run, 'refused', at(10_000), at(12_000, 12_000, 10_000)))).toBe(10_000)
+    // Between the asking before and this hearing the same holds, and there the count begins again with this refusal
+    expect(refusalsAfter(run, 'refused', at(10_000, 10_000, 5999), at(10_000, 10_000, 5999))).toEqual({
+      since: at(10_000, 10_000, 5999),
+      asked: at(10_000, 10_000, 5999),
+    })
+    // The calendar can be set to anything, so no reading of it contradicts another: set back an hour while a refusal was in coming, it ends nothing
+    expect(refusedFor(refusalsAfter(run, 'refused', at(10_000), at(10_000, 10_000 - 3_600_000)))).toBe(10_000)
+    // And the refusal after a contradiction is the first of a run, though it follows closely
+    const then = refusalsAfter(run, 'refused', at(10_000), at(9999))
+    expect(refusedFor(refusalsAfter(then, 'refused', at(12_000), at(12_000)))).toBe(0)
+  })
+
+  test('begins the count again after a connection that was taken, one neither taken nor refused in time, and any other error', () => {
+    const run = refusedAt([at(0)], [at(2000)], [at(4000)], [at(6000)], [at(8000)])
+    expect(refusedFor(run)).toBe(8000)
+    for (const how of ['taken', 'unsure'] as const) {
+      const then = refusalsAfter(run, how, at(10_000), at(10_000))
+      expect([how, then]).toEqual([how, undefined])
+      // The refusal after it is the first of a run, though it follows the last one closely
+      expect([how, refusedFor(refusalsAfter(then, 'refused', at(12_000), at(12_000)))]).toEqual([how, 0])
+    }
+    // Refused again at once, that would have been ten seconds
+    expect(refusedFor(refusalsAfter(run, 'refused', at(10_000), at(10_000)))).toBe(10_000)
+  })
+
+  test('takes for a refusal only an address that refused at every address its name stands for, and for unsure a timeout and every other error', async () => {
+    /** What stands in for a connection: it does what a test has it do once it is asked for, and notes that it was let go of. */
+    class StandIn extends EventEmitter {
+      gone = false
+      unref() {
+        return this
+      }
+      destroy() {
+        this.gone = true
+        return this
+      }
+    }
+    const asked: StandIn[] = []
+    const answering = (does: (socket: StandIn) => void) => () => {
+      const socket = new StandIn()
+      asked.push(socket)
+      setTimeout(() => does(socket), 10)
+      return socket as unknown as net.Socket
+    }
+    const failing = (err: unknown) =>
+      knock(
+        '127.0.0.1',
+        1,
+        2000,
+        answering((socket) => socket.emit('error', err)),
+      )
+    const coded = (code: string) => Object.assign(new Error(code), { code })
+    /** What Node gives for a name that stands for more than one address, as `localhost` does: one error that holds each address's own. */
+    const each = (...codes: string[]) => Object.assign(new Error('each address failed'), { errors: codes.map(coded) })
+    expect(await failing(coded('ECONNREFUSED'))).toBe('refused')
+    expect(await failing(each('ECONNREFUSED', 'ECONNREFUSED'))).toBe('refused')
+    // A mix of errors is no refusal: one of the addresses did not say that nothing listens there
+    for (const codes of [
+      ['ECONNREFUSED', 'ETIMEDOUT'],
+      ['ETIMEDOUT', 'ECONNREFUSED'],
+      ['ECONNREFUSED', 'EADDRNOTAVAIL'],
+      ['ENETUNREACH', 'EHOSTUNREACH'],
+    ])
+      expect([codes, await failing(each(...codes))]).toEqual([codes, 'unsure'])
+    for (const code of ['ETIMEDOUT', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'EADDRNOTAVAIL', 'EMFILE', 'EACCES'])
+      expect([code, await failing(coded(code))]).toEqual([code, 'unsure'])
+    expect(await failing(new Error('with no code at all'))).toBe('unsure')
+    expect(await failing(undefined)).toBe('unsure')
+    // An address that says nothing in the time it is given is not one that refused, and the asking is let go of
+    asked.length = 0
+    const began = Date.now()
+    expect(
+      await knock(
+        '127.0.0.1',
+        1,
+        300,
+        answering(() => {}),
+      ),
+    ).toBe('unsure')
+    expect(Date.now() - began).toBeGreaterThanOrEqual(250)
+    expect(asked.map((socket) => socket.gone)).toEqual([true])
+    // Nor is one that could not be asked at all
+    expect(
+      await knock('127.0.0.1', 1, 300, () => {
+        throw new Error('no connection could be asked for')
+      }),
+    ).toBe('unsure')
+    expect(
+      await knock(
+        '127.0.0.1',
+        1,
+        2000,
+        answering((socket) => socket.emit('connect')),
+      ),
+    ).toBe('taken')
+    // And as this program asks by itself, of real addresses: one where nothing listens, and one where something does
+    expect(await knock('127.0.0.1', await unheard())).toBe('refused')
+    const there = await silent()
+    try {
+      expect(await knock('127.0.0.1', there.port)).toBe('taken')
+    } finally {
+      await there.close()
+    }
+  })
+
+  test('still names the server where it takes a connection and answers nothing: a T3 Code that is slow is running', async () => {
+    const slow = await silent()
+    try {
+      const folder = notedAt(slow.port)
+      expect(look(folder)).toBeDefined()
+      // Longer than an address that refuses is given here, even where each refusal is two seconds in coming, as where the system tries again before it gives one
+      await pause(FOR_MS + 5000)
+      expect(look(folder)).toMatchObject({ origin: `http://127.0.0.1:${slow.port}` })
+      expect(saidOf(folder)).toEqual([])
+    } finally {
+      await slow.close()
+    }
+  }, 90_000)
+
+  test('names the server again once something listens at its address, and at once where T3 Code notes another', async () => {
+    const port = await unheard()
+    const folder = notedAt(port)
+    look(folder)
+    expect(await comesTo(folder, false)).toBe(true)
+    // T3 Code is started again, and notes a server at another address: nothing is known of that one yet, so it is taken at its word
+    const again = await silent()
+    let late: Awaited<ReturnType<typeof silent>> | undefined
+    try {
+      notedAt(again.port, folder)
+      expect(look(folder)).toMatchObject({ origin: `http://127.0.0.1:${again.port}` })
+      // And one that noted its server long before it listened is found once it does, when its address is next asked
+      notedAt(port, folder)
+      look(folder)
+      expect(await comesTo(folder, false)).toBe(true)
+      late = await silent(port)
+      expect(await comesTo(folder, true)).toBe(true)
+    } finally {
+      await again.close()
+      await late?.close()
+    }
+  }, 120_000)
+
+  test('asks the port its note writes, whatever plain http would leave unsaid, and takes a note at its word whose port is none', () => {
+    expect(addressOf('http://127.0.0.1:80')).toEqual({ host: '127.0.0.1', port: 80 })
+    expect(addressOf('http://localhost:3773')).toEqual({ host: 'localhost', port: 3773 })
+    expect(addressOf('http://[::1]:65535')).toEqual({ host: '::1', port: 65535 })
+    for (const origin of ['http://127.0.0.1:0', 'http://127.0.0.1:65536', 'http://127.0.0.1:99999', 'http://127.0.0.1', 'http://10.0.0.5:3773'])
+      expect([origin, addressOf(origin)]).toEqual([origin, undefined])
+    // A port no server can listen at was a server's before, and looking for it does not fail now
+    for (const port of [0, 65536, 99999]) expect(look(notedAt(port))).toMatchObject({ origin: `http://127.0.0.1:${port}` })
   })
 })
 

@@ -29,6 +29,7 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, readlinkSync, realpathSync } from 'node:fs'
+import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { direct, directWebSocket, readJson } from './lib'
@@ -160,12 +161,309 @@ export function t3Command(
   return found ? { command: found } : null
 }
 
+/** How soon after the address a note names was last asked for a connection, and took one, it is asked for one again. */
+const LISTENS_AGAIN_MS = 5_000
+/** How soon after an address that refused a connection was asked for it, it is asked for one again. */
+const REFUSED_AGAIN_MS = 2_000
+/**
+ * How long an address has to have refused every connection it was asked for before the note that
+ * names it is taken to be left over. A server that is running can refuse one too, as Windows has
+ * one do whose queue of connections is full, so a refusal or two say little. One that refuses
+ * for this long could not have been asked anything in that time either.
+ */
+const REFUSED_FOR_MS = 10_000
+/**
+ * How long after the asking before it began a refusal may be heard and still count as one of the
+ * same run. A refusal says only what the address did at some moment between the asking and the
+ * hearing, so this is the longest that an address can have gone without being seen to refuse
+ * inside a run. Where nothing runs late a refusal is heard two seconds after the asking before it
+ * began, on Windows as well: from Windows 10's version 1709, Node and Bun have the system give up
+ * at once on an address of this machine that refuses, where it would otherwise try again for two
+ * seconds. The clock that counts a sleep is taken to say two seconds more than it reads
+ * (`UP_GRAIN_MS`), so by it a refusal has to be heard within four seconds, which leaves two for a
+ * timer or a program that is late, and by the other two within six. Past it this program was
+ * held up, the machine slept or a timer ran late, and the address may have taken connections all
+ * the while: the refusals before say nothing of that time, and the run begins again with this
+ * one. A shorter stall, sleep or late asking does not end the run.
+ */
+const REFUSED_APART_MS = 6_000
+/** How long an address is given to take a connection. One that has not by then has not refused one. */
+const LISTENS_MS = 5_000
+/** As many of T3 Code's folders as this is kept for, which is one where It runs, and more only where it is tried. */
+const LISTENING_MOST = 64
+
+/**
+ * How much less than passed between them two readings of the clock that counts a sleep can say.
+ * macOS gives it in whole seconds, as the calendar's second less the second the machine started
+ * in, and Bun on Linux gives it rounded up to the second, so each reading can be up to a second
+ * off, and what two of them say passed up to two seconds short.
+ */
+const UP_GRAIN_MS = 2_000
+
+/**
+ * A moment by three of the machine's clocks: the one that only goes forward, the calendar's, and
+ * the one that counts from when the machine started, its sleeps among it. The first tells how
+ * long something lasted, which the calendar's cannot, since it is set back and forward. Under
+ * Node on Linux, and under Bun on macOS, it stands still while the machine sleeps, and the
+ * calendar's then shows the sleep only where it was not set back by as much meanwhile. The third
+ * counts a sleep however the calendar is set, and is the one that sees such a sleep: Linux reads
+ * it from the clock its kernel keeps for that (`/proc/uptime` under Node, `sysinfo` under Bun),
+ * Windows from the count of milliseconds since it started, sleeps included (`GetTickCount64`),
+ * and macOS as the calendar less the moment it started, which it moves with the calendar whenever
+ * the calendar is set. macOS reads those two one after the other, though, so a reading taken
+ * just as the calendar is set can be off by as much as the calendar was moved, and `agree` is
+ * what notices that. Where the third cannot be read, it is not a number.
+ */
+export interface Moment {
+  ran: number
+  day: number
+  up: number
+}
+/** The clock that counts from when the machine started, in milliseconds, or not a number where it cannot be read: Node throws, and Bun says nought. */
+const upNow = (): number => {
+  try {
+    const up = os.uptime()
+    return Number.isFinite(up) && up > 0 ? up * 1000 : Number.NaN
+  } catch {
+    return Number.NaN
+  }
+}
+const moment = (): Moment => ({ ran: performance.now(), day: Date.now(), up: upNow() })
+/**
+ * Whether two moments, the second taken after the first, can both have been read as they were.
+ * The clock that only goes forward cannot read less at the second, and the clock that counts a
+ * sleep counts all the time that one counts and the sleeps besides, so what it says passed cannot
+ * fall short of what that one says by more than its grain of two seconds. Where the other reads
+ * the same at both, it cannot go back by more than two seconds. The calendar can be set
+ * to anything at any time, so no reading of it contradicts another. Where the clock that counts
+ * a sleep cannot be read at either moment, the two are never taken to agree.
+ */
+const agree = (from: Moment, to: Moment): boolean => to.ran >= from.ran && to.up - from.up >= to.ran - from.ran - UP_GRAIN_MS
+/**
+ * How long passed between two moments at the most: the longest of what the three clocks say,
+ * the one that counts a sleep given what its grain may have hidden, so that a sleep any of them
+ * saw is counted. Where the two moments do not `agree`, one of them was misread, and a sleep
+ * could be hidden behind it, so no time at all is said to be short enough.
+ */
+const passed = (from: Moment, to: Moment): number =>
+  agree(from, to) ? Math.max(to.ran - from.ran, to.day - from.day, to.up - from.up + UP_GRAIN_MS) : Number.POSITIVE_INFINITY
+
+/** A run of refusals: when its first was heard, and when the asking that its latest answered began. */
+export interface Refusals {
+  since: Moment
+  asked: Moment
+}
+/** What an address said when it was asked for a connection. */
+type Knocked = 'taken' | 'refused' | 'unsure'
+
+/**
+ * The run of refusals after one more answer, which was asked for at one moment and heard at
+ * another. The whole rule is this. Anything but a refusal ends the run: a connection taken, one
+ * neither taken nor refused in time, or any other error. So does a refusal whose own asking and
+ * hearing do not `agree`, since one of the two was misread, and it is not counted either: the
+ * asking is not kept to be compared with the next hearing, and the count begins again with the
+ * next refusal. Any other refusal goes on with the run where its hearing agrees with the asking
+ * before it began and was no more than `REFUSED_APART_MS` after it, by whichever clock says
+ * longer (`passed`), and otherwise begins a run of its own.
+ */
+export function refusalsAfter(run: Refusals | undefined, how: Knocked, asked: Moment, heard: Moment): Refusals | undefined {
+  if (how !== 'refused' || !agree(asked, heard)) return undefined
+  return run && passed(run.asked, heard) <= REFUSED_APART_MS ? { since: run.since, asked } : { since: heard, asked }
+}
+
+/**
+ * For how long a run of refusals shows its address to have refused: from when the first was
+ * heard, which is no earlier than the address refused it, to when the asking for the latest
+ * began, which is no later. It is told by the clock that only goes forward, which no correction
+ * of the calendar's lengthens. A sleep longer than refusals of one run may be apart begins
+ * another run, and a shorter one that this clock does not count makes the count shorter than
+ * the time that passed, never longer.
+ */
+export function refusedFor(run: Refusals | undefined): number {
+  return run ? run.asked.ran - run.since.ran : 0
+}
+
+/**
+ * What is known of whether anything listens at the address a note names, for each of T3 Code's
+ * folders: the process and the address the note named, the run of refusals its address is in,
+ * whether that run was long enough that the note is taken to be left over, when the address was
+ * last asked, whether it is being asked now, and the asking that is put off until a moment from now.
+ */
+interface Listening {
+  noted: string
+  refused: Refusals | undefined
+  gone: boolean
+  askedAt: number
+  asking: boolean
+  again: ReturnType<typeof setTimeout> | undefined
+}
+const listening = new Map<string, Listening>()
+/** Where what the looking for T3 Code's server has to say is said: the connector's log, once the connector has named it. */
+let tell: ((line: string, home: string) => void) | undefined
+/**
+ * Names where the looking for T3 Code's server says what it finds. The lines hold nothing of the
+ * person's: no folder, no address. Which of T3 Code's folders a line is about is given beside
+ * it, for whoever looks in more than one, and is not for the log.
+ */
+export function t3Tells(say: ((line: string, home: string) => void) | undefined): void {
+  tell = say
+}
+
+/**
+ * The machine's own address and the port that an origin in T3 Code's note names, as the origin
+ * itself writes them: a port that plain http would leave unsaid is still the one written.
+ * Nothing for a port no server can listen at.
+ */
+export function addressOf(origin: string): { host: string; port: number } | undefined {
+  const named = /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):(\d{1,5})$/.exec(origin)
+  const port = Number(named?.[2])
+  return named && port >= 1 && port <= 65535 ? { host: named[1]!.replace(/^\[|\]$/g, ''), port } : undefined
+}
+
+/** Whether an error is an address refusing a connection, at every address its name stands for. */
+const refusedBy = (err: unknown): boolean => {
+  const e = err as { code?: unknown; errors?: unknown } | null
+  return Array.isArray(e?.errors) && e.errors.length > 0 ? e.errors.every(refusedBy) : e?.code === 'ECONNREFUSED'
+}
+
+/** As much of a connection as asking for one takes. */
+type Asked = Pick<net.Socket, 'once' | 'unref' | 'destroy'>
+
+/**
+ * Asks an address on this machine for a connection, and sends nothing over it: `taken` where
+ * something listens there and took it, `refused` where it was refused, and `unsure` where
+ * neither was said in time, as where what listens is too busy to take one, or where anything
+ * else went wrong. The connection is this program's own, to the address itself, as every one to
+ * T3 Code is, whatever proxy the environment names. A test names how long the address is given,
+ * and what stands in for the connection.
+ */
+export function knock(
+  host: string,
+  port: number,
+  withinMs = LISTENS_MS,
+  connect: (to: { host: string; port: number }) => Asked = (to) => net.connect(to),
+): Promise<Knocked> {
+  return new Promise((resolve) => {
+    let socket: Asked | undefined
+    const end = (how: Knocked) => {
+      clearTimeout(timer)
+      socket?.destroy()
+      resolve(how)
+    }
+    const timer = setTimeout(() => end('unsure'), withinMs)
+    // A program that has nothing else to do does not go on running for this
+    timer.unref?.()
+    try {
+      socket = connect({ host, port })
+      socket.unref()
+      socket.once('connect', () => end('taken'))
+      socket.once('error', (err) => end(refusedBy(err) ? 'refused' : 'unsure'))
+    } catch {
+      end('unsure')
+    }
+  })
+}
+
+/**
+ * Whether the process a note names can be T3 Code's server, as far as is known at this moment.
+ *
+ * A note outlasts a T3 Code that ended without taking it away, as one that was killed or a
+ * machine that lost its power leaves it, and the number of its process is later given to some
+ * other program. That program is running, so the number alone would say that T3 Code is, and
+ * every click for a closed conversation would wait for T3 Code's word on it, which never comes.
+ * A server that is running listens at the address it noted, so that address is asked for a
+ * connection, away from whoever asks here, and what it said is what the next look goes by.
+ *
+ * Only an address that has refused every connection for `forMs` says that T3 Code is gone, and
+ * only refusals that were heard one soon after another add up to that (`refusalsAfter`,
+ * `refusedFor`): a refusal heard too long after the asking before it began (`passed`, more than
+ * six seconds by the clock that only goes forward or the calendar's, or four by the one that
+ * counts a sleep) begins the count again, whether this program was held up, the machine slept or
+ * an asking came late. A shorter while of any of those does not, and counts toward the ten
+ * seconds as if the address had been asked all the while. Two readings of the clocks that cannot
+ * both be true (`agree`) begin the count again as well, since a sleep could hide behind the one
+ * that is wrong. A server that takes a
+ * connection, or is too busy to take or refuse one in time, is running, however slowly it
+ * answers, and so is one that has not been asked yet, or has refused for a shorter while: taken
+ * for gone, a conversation one of its threads holds could be reopened beside the thread. A
+ * T3 Code that refuses for that long while it is running is taken for gone until it takes a
+ * connection: it could not have been asked which thread holds a conversation in that time
+ * either, and a click waits no longer than that for its word as it is.
+ *
+ * While the address refuses and its note is still believed, it is asked again every two seconds
+ * by itself, whether or not anything looks for T3 Code. Otherwise it is asked only as it is
+ * looked for: no sooner than five seconds after the last asking while the note is believed, so
+ * that a T3 Code that ends later is noticed, and no sooner than two once the note is taken to
+ * be left over, so that one that listens again at the address it noted is found. A look goes by
+ * what was last heard, so such a T3 Code is found by the look after the one that asked.
+ */
+function mayRun(home: string, pid: number, origin: string, forMs: number): boolean {
+  const at = addressOf(origin)
+  // Nothing can be asked of an address that is none: the note is taken at its word, as it was
+  if (!at) return true
+  const noted = `${pid} ${origin}`
+  let known = listening.get(home)
+  if (known?.noted !== noted) {
+    // Another process or another address is another server, of which nothing is known yet
+    clearTimeout(known?.again)
+    if (listening.size >= LISTENING_MOST) {
+      for (const dropped of listening.values()) clearTimeout(dropped.again)
+      listening.clear()
+    }
+    known = { noted, refused: undefined, gone: false, askedAt: Number.NEGATIVE_INFINITY, asking: false, again: undefined }
+    listening.set(home, known)
+  }
+  if (!known.asking && performance.now() - known.askedAt >= (known.gone ? REFUSED_AGAIN_MS : LISTENS_AGAIN_MS)) knockFor(home, known, at, forMs)
+  return !known.gone
+}
+
+/** Asks the address a note names for a connection, and keeps what it said for the next look. */
+function knockFor(home: string, known: Listening, at: { host: string; port: number }, forMs: number): void {
+  // This is the asking that was put off, or comes in its place
+  clearTimeout(known.again)
+  known.again = undefined
+  known.asking = true
+  const asked = moment()
+  known.askedAt = asked.ran
+  void knock(at.host, at.port).then((how) => {
+    known.asking = false
+    // The note names another server by now: what this one said is nobody's
+    if (listening.get(home) !== known) return
+    const heard = moment()
+    known.refused = refusalsAfter(known.refused, how, asked, heard)
+    if (how !== 'refused') {
+      known.gone = false
+      return
+    }
+    // A note that was given up stays so for as long as its address refuses, however seldom it is asked: only what is not a refusal brings it back
+    if (!known.gone && refusedFor(known.refused) < forMs) {
+      // Not yet for long enough: asked again two seconds after this asking began, whether or not anything looks for T3 Code meanwhile
+      known.again = setTimeout(
+        () => {
+          known.again = undefined
+          if (listening.get(home) === known && !known.asking && !known.gone) knockFor(home, known, at, forMs)
+        },
+        Math.max(0, REFUSED_AGAIN_MS - (heard.ran - asked.ran)),
+      )
+      known.again.unref?.()
+      return
+    }
+    known.gone = true
+    tell?.(
+      `T3 Code’s note of its server names a process that is running and an address that has refused every connection for ${Math.round(forMs / 1000)} seconds, so the note is taken to be left over from a T3 Code that has ended, and T3 Code as not running here (t3_note_stale)`,
+      home,
+    )
+  })
+}
+
 /**
  * The T3 Code server running for this person on this machine, or nothing. T3 Code notes where
  * its server is in the folder it keeps its things in, which is `~/.t3` unless `T3CODE_HOME`
- * names another. Only a server that answers on this machine itself is ever asked anything.
+ * names another. Only a server that answers on this machine itself is ever asked anything, and
+ * a note whose address has refused every connection for `refusedForMs` is of no server
+ * (`mayRun`): `REFUSED_FOR_MS`, which only a test shortens.
  */
-export function t3Server(home = process.env.T3CODE_HOME || path.join(os.homedir(), '.t3')): T3 | undefined {
+export function t3Server(home = process.env.T3CODE_HOME || path.join(os.homedir(), '.t3'), refusedForMs = REFUSED_FOR_MS): T3 | undefined {
   const noted = readJson<{ pid?: unknown; origin?: unknown; serverVersion?: unknown }>(path.join(home, 'userdata', 'server-runtime.json'))
   if (!noted || typeof noted.pid !== 'number' || typeof noted.origin !== 'string') return undefined
   if (!/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/.test(noted.origin)) return undefined
@@ -174,6 +472,8 @@ export function t3Server(home = process.env.T3CODE_HOME || path.join(os.homedir(
   } catch {
     return undefined
   }
+  // The number may be another program's by now
+  if (!mayRun(home, noted.pid, noted.origin, refusedForMs)) return undefined
   // Its own program where the system names it and it is T3 Code's, and otherwise the one T3 Code keeps in its folder
   const program = programOf(noted.pid)
   if (program && /^t3(\.exe)?$/i.test(path.basename(program))) return { origin: noted.origin, home, command: [program] }
