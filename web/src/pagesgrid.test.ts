@@ -186,7 +186,10 @@ const item = (title: string) => card(title).closest('.page-card') as HTMLElement
 const filter = (name: string) =>
   [...host.querySelectorAll<HTMLButtonElement>('.grid-toolbar .grid-chip')].find((b) => b.textContent === name) as HTMLButtonElement
 const chips = () => [...host.querySelectorAll<HTMLButtonElement>('.grid-toolbar .grid-chip')].map((b) => b.textContent)
-const sub = (title: string) => item(title).querySelector('.card-sub')!.textContent
+const sub = (title: string) =>
+  item(title)
+    .querySelector('.card-sub')!
+    .textContent!.replace(/\u00a0/g, ' ')
 const action = (title: string, name: string) => item(title).querySelector<HTMLButtonElement>(`.card-action[aria-label="${name}"]`) as HTMLButtonElement
 const more = (title: string) => item(title).querySelector('.card-more') as HTMLButtonElement
 const menu = () => document.querySelector('.menu-pop') as HTMLElement | null
@@ -270,10 +273,10 @@ describe('the cards', () => {
 
   test('under a card are its name, with a pin before a pinned one’s, and one line: the agent app, the machine and how long ago, and the other display it is for', async () => {
     await draw()
-    expect(sub('Outage note to customers')).toBe('Codex · laptop · 14 min ago')
-    expect(sub('Three days in Lisbon')).toBe('Claude Code · laptop · 50 min ago')
+    expect(sub('Outage note to customers')).toBe('Codex · 14 min ago · laptop')
+    expect(sub('Three days in Lisbon')).toBe('Claude Code · 50 min ago · laptop')
     // A workspace says how it runs, as in a thread of T3 Code
-    expect(sub('Release notes for version 50')).toBe('Claude Code in T3 Code · studio · 2 min agoTV')
+    expect(sub('Release notes for version 50')).toBe('Claude Code in T3 Code · 2 min ago · studioTV')
     expect(item('Release notes for version 50').querySelector('.card-screen')!.textContent).toBe('TV')
     expect(item('Pull request 557').querySelector('.card-screen')).toBeNull()
     const pin = item('This morning’s brief').querySelector('.card-title > .card-pin')
@@ -292,7 +295,7 @@ describe('the cards', () => {
     await draw()
     expect(item('Where sign-ups fall away').querySelector('.card-live')!.textContent).toBe('live')
     expect(item('Outage note to customers').querySelector('.card-live')).toBeNull()
-    expect(sub('Where sign-ups fall away')).toBe('Codex · laptop · just now')
+    expect(sub('Where sign-ups fall away')).toBe('Codex · just now · laptop')
     const badge = item('Ship version 50?').querySelector('.card-badge') as HTMLElement
     expect([badge.textContent, badge.getAttribute('title')]).toEqual(['2 waiting', 'Waiting for your agent'])
     expect(item('Plenty waiting').querySelector('.card-badge')!.textContent).toBe('9+ waiting')
@@ -791,7 +794,7 @@ describe('the archived pages', () => {
     expect(archived.textContent).toBe('Archived')
     await click(archived)
     expect(names()).toEqual(['A scoreboard for the quiz'])
-    expect(sub('A scoreboard for the quiz')).toBe('Claude Code · studio · 3 d ago')
+    expect(sub('A scoreboard for the quiz')).toBe('Claude Code · 3 d ago · studio')
     expect(item('A scoreboard for the quiz').querySelector('.card-actions')).toBeNull()
     await click(item('A scoreboard for the quiz').querySelector('.card-back') as HTMLButtonElement)
     expect(calls('workspaces:unarchive')).toEqual([{ key: OLD.key }])
