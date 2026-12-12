@@ -101,7 +101,8 @@ describe('an agent app that has It’s add-on turned off', () => {
     await shown()
     const claude = row('Claude Code')
     expect(claude.textContent).toContain('Turning It’s add-on back on in Claude Code…')
-    expect(claude.querySelectorAll('button')).toHaveLength(0)
+    // Nothing that does anything: the why beside its status only shows words
+    expect(claude.querySelectorAll('button:not(.why)')).toHaveLength(0)
   })
 
   test('says why the machine could not turn it back on, and offers to try again', async () => {
@@ -182,7 +183,7 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     machines = [connected()]
     await shown()
     expect(options('Codex')).toEqual([
-      ['', 'Starting value: Approve for me'],
+      ['', 'Approve for me (default)'],
       ['full-access', 'Full Access (recommended)'],
       ['approve-for-me', 'Approve for me'],
       ['ask', 'Ask for approval'],
@@ -220,7 +221,7 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     machines = [connected()]
     await shown()
     expect(options('Claude Code')).toEqual([
-      ['', 'Starting value: Auto'],
+      ['', 'Auto (default)'],
       ['bypassPermissions', 'Bypass Permissions (recommended)'],
       ['auto', 'Auto'],
       ['acceptEdits', 'Accept edits'],

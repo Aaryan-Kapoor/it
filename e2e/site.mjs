@@ -606,8 +606,11 @@ export async function machineCommand(owner) {
   try {
     await tab.goto(`${APP}/machines`)
     // The dialog has answered once it shows something to copy: the command, or the one that turns the network on
-    // The dialog shows two commands: the line that installs It and joins, and the joining alone, which is the one read here
-    await pressedForACode(tab, 'Add a machine', tab.locator('.pair-command.join .copyable'))
+    await pressedForACode(tab, 'Add a machine', tab.locator('.pairing .pair-command .copyable').first())
+    // It shows the line that installs It and joins under its first way, and the joining alone, which is the one
+    // read here, under the way for a computer that has It already, as a person chooses it
+    const joinOnly = tab.locator('.pairing').getByRole('tab', { name: 'Has It', exact: true })
+    if (await joinOnly.isVisible()) await joinOnly.click()
     await tab.locator('.pair-command.join .copyable').waitFor({ timeout: 15_000 })
     const command = await tab
       .locator('.pair-command.join code')

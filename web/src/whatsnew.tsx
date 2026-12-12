@@ -248,6 +248,56 @@ function ClickPicture() {
   )
 }
 
+/** One small screen of the site, as the new look draws it: the bar, a few pages and the pill. */
+function LookScreen({ scheme, phone = false }: { scheme: 'dark' | 'light'; phone?: boolean }) {
+  // What each card's picture is: colour bars, a chart, lines of words and a warm page
+  const cards = phone ? ['bars', 'chart'] : ['bars', 'chart', 'words', 'warm']
+  return (
+    <div className={`wn-look-screen${phone ? ' wn-look-screen--phone' : ''}`} data-scheme={scheme}>
+      <span className="wn-look-bar">
+        <b className="wn-look-mark">
+          it
+          <i />
+        </b>
+        {!phone && (
+          <span className="wn-look-tabs">
+            <span data-on="">Pages</span>
+            <span>Machines</span>
+            <span>Displays</span>
+          </span>
+        )}
+      </span>
+      <span className="wn-look-grid">
+        {cards.map((kind) => (
+          <span key={kind} className="wn-look-card">
+            <span className="wn-look-thumb" data-kind={kind}>
+              {kind === 'bars' && [0, 1, 2, 3].map((i) => <i key={i} />)}
+              {kind === 'chart' && [5, 8, 6, 10, 12].map((h) => <i key={h} style={{ height: `${h * 3}px` }} />)}
+              {kind === 'words' && [0, 1, 2].map((i) => <i key={i} />)}
+            </span>
+            <span className="wn-look-line" />
+            <span className="wn-look-line wn-look-line--short" />
+          </span>
+        ))}
+      </span>
+      <span className="wn-look-pill">
+        <i className="wn-look-plus" />
+      </span>
+    </div>
+  )
+}
+
+/** The site in its new look: on pure black and on light grey, and on a phone. */
+function LookPicture() {
+  return (
+    <div className="wn-look" aria-hidden="true">
+      <LookScreen scheme="dark" />
+      <LookScreen scheme="light" />
+      <LookScreen scheme="dark" phone />
+    </div>
+  )
+}
+
 /**
  * Everything that is new, in the order it is read. A change that adds something to tell adds an
  * entry here: a picture drawn with the site's own styles, or a figure said large.
@@ -265,6 +315,12 @@ export const NEWS: News[] = [
     sentence: 'When your agent needs a decision, answer from the pill without going back to the page.',
     picture: CoverPicture,
     live: true,
+  },
+  {
+    id: 'look',
+    headline: 'A new look',
+    sentence: 'Pure black or quiet grey, fewer words and more pictures, on every screen.',
+    picture: LookPicture,
   },
   {
     id: 'clicks',

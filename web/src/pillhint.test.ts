@@ -28,6 +28,11 @@ let host: HTMLElement
 const settle = (ms = 20) => act(async () => new Promise((r) => setTimeout(r, ms)))
 const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click())
 const hint = () => host.querySelector('.pl-hint')
+/** The name the open dialog is known by: its title, which names it */
+const dialogName = () => {
+  const d = host.querySelector('[role="dialog"]')
+  return d?.getAttribute('aria-label') ?? (d && document.getElementById(d.getAttribute('aria-labelledby') ?? '')?.textContent) ?? null
+}
 const composer = () => host.querySelector('.cp')
 const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === text)
 
@@ -120,7 +125,7 @@ describe('the pill’s first word', () => {
   test('opens What’s new, which is then always at hand from the bar’s menu and not from the word', async () => {
     await shown()
     await click(button('What’s new'))
-    expect(host.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Start an agent from Pages')
+    expect(dialogName()).toBe('Start an agent from Pages')
     expect(hint()).toBeNull()
     expect(localStorage.getItem('it.pillHint')).toBe('seen')
   })
@@ -135,14 +140,14 @@ describe('What’s new', () => {
     await act(async () => root.render(createElement(WhatsNew, { onClose: () => void closed++, ...(news ? { news: news as never } : {}) })))
     return { closed: () => closed }
   }
-  const title = () => host.querySelector('[role="dialog"]')?.getAttribute('aria-label')
+  const title = dialogName
   const line = () => host.querySelector('.wn-line')?.textContent
   const current = () => host.querySelector('.wn-dot[aria-current]')?.getAttribute('aria-label')
 
   test('shows one thing at a time, with its picture, and goes on and back by its buttons, its dots and the arrows', async () => {
     const { NEWS } = await import('./whatsnew')
     const { closed } = await opened()
-    expect(NEWS.map((n) => n.id)).toEqual(['pill', 'calls', 'clicks'])
+    expect(NEWS.map((n) => n.id)).toEqual(['pill', 'calls', 'look', 'clicks'])
     expect(title()).toBe('Start an agent from Pages')
     expect(line()).toBe('Tap the pill, pick an agent and say what you need.')
     expect(host.querySelector('.wn-stage .cp')).not.toBeNull()
@@ -152,15 +157,19 @@ describe('What’s new', () => {
     await click(button('Next'))
     expect(title()).toBe('Your agent can ask you')
     expect(host.querySelector('.wn-stage .cw-head')).not.toBeNull()
-    expect(current()).toBe('2 of 3: Your agent can ask you')
+    expect(current()).toBe('2 of 4: Your agent can ask you')
     await act(async () => button('Next')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+    // The new look, drawn on pure black, on light grey and on a phone
+    expect(title()).toBe('A new look')
+    expect(host.querySelectorAll('.wn-stage .wn-look-screen')).toHaveLength(3)
+    await click(button('Next'))
     expect(title()).toBe('More reliable clicks')
     expect(button('Done')).not.toBeUndefined()
     await act(async () => button('Done')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })))
-    expect(title()).toBe('Your agent can ask you')
+    expect(title()).toBe('A new look')
     await click(host.querySelector('.wn-dot'))
     expect(title()).toBe('Start an agent from Pages')
-    await click(host.querySelectorAll('.wn-dot')[2])
+    await click(host.querySelectorAll('.wn-dot')[3])
     await click(button('Done'))
     expect(closed()).toBe(1)
   })

@@ -108,6 +108,7 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
 
   const ready = pages !== undefined && list !== undefined && screens !== undefined
   const all = useMemo(() => (ready ? cardsOf(pages, list, screens, now, seen) : []), [ready, pages, list, screens, now, seen])
+  const machineCount = useMemo(() => new Set(all.map((c) => c.machine).filter(Boolean)).size, [all])
   const filter: Filter = showing === 'archived' ? 'all' : showing
   // The agent apps that made these cards, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set(all.map((c) => c.agent).filter((a): a is string => a !== null))].sort(), [all])
@@ -397,6 +398,7 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
                   c={c}
                   now={now}
                   delay={i}
+                  machines={machineCount}
                   renaming={renaming === c.key}
                   onRenamed={() => {
                     setRenaming(null)
@@ -565,6 +567,7 @@ function Card({
   onMenu,
   tray,
   bringBack,
+  machines = 2,
 }: {
   c: GridCard
   now: number
@@ -578,6 +581,8 @@ function Card({
   tray?: Tray
   /** Brings it back, where it is archived: offered in the tray's place. */
   bringBack?: () => void
+  /** How many machines the cards come from: a card names its machine only where there are more than one, since the same name on every card says nothing. */
+  machines?: number
 }) {
   const hold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const held = useRef(false)
@@ -607,7 +612,17 @@ function Card({
           className="cover card-preview"
           href={c.href}
           data-key={c.key}
-          aria-label={[c.title, said, c.sentence, c.unseen ? 'Finished' : null].filter(Boolean).join(', ')}
+          // Named for the page, how it stands, and what its badges say, which a name in place of the link's content would hide
+          aria-label={[
+            c.title,
+            said,
+            c.sentence,
+            c.unseen ? 'Finished' : null,
+            now - c.at < LIVE_MS ? 'live' : null,
+            c.pending > 0 ? `${c.pending} waiting` : null,
+          ]
+            .filter(Boolean)
+            .join(', ')}
           onClick={open}
           onContextMenu={
             onMenu &&
@@ -699,8 +714,23 @@ function Card({
               {c.title}
             </a>
           )}
+          {/* Who made it, when, and where, each kept whole on its line, with what parts them breaking between them.
+              When comes before where, which is the first to go where there is no room */}
           <span className="card-meta card-sub">
-            {[c.app, c.machine, ago(c.at, now)].filter(Boolean).join(' · ')}
+            {[c.app, ago(c.at, now), machines > 1 ? c.machine : null]
+              .filter((part): part is string => Boolean(part))
+              .flatMap((part, i) =>
+                i === 0
+                  ? [<span key={part}>{part}</span>]
+                  : // The dot goes with what follows it, and the line breaks before it if at all
+                    [
+                      ' ',
+                      <span key={`by-${part}`} className="card-sep">
+                        {'·\u00a0'}
+                      </span>,
+                      <span key={part}>{part}</span>,
+                    ],
+              )}
             {c.screen && (
               <span className="card-screen">
                 <Glyph name="display" size={12} />

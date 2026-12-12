@@ -2477,7 +2477,7 @@ try {
       (await until(
         async () =>
           (await page
-            .locator('.page-talk-said span')
+            .locator('.page-talk-said .page-talk-text')
             .textContent()
             .catch(() => '')) === saidAbove,
       )),
