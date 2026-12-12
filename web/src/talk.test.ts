@@ -272,6 +272,21 @@ describe('what a page’s agent said above the page', () => {
     expect(line()).toBe('Bigger now.')
   })
 
+  test('waits in the bubble while the agent has a call open for the page, which comes first', async () => {
+    page = {
+      ...page,
+      said: { text: 'Bigger now.', at: NOW - 60_000 },
+      call: { id: 'call1', sentence: 'May I delete the 312 files?', at: NOW - 30_000, framed: false },
+    }
+    await shown()
+    expect(host.querySelector('.page-call')).not.toBeNull()
+    expect(host.querySelector('.page-talk--peek')).toBeNull()
+    const bubble = host.querySelector<HTMLButtonElement>('.talk-btn')!
+    expect([bubble.getAttribute('data-waiting'), bubble.getAttribute('aria-label')]).toEqual(['true', 'Type to Claude Code, a new line waits'])
+    await act(async () => bubble.click())
+    expect(line()).toBe('Bigger now.')
+  })
+
   test('goes back into the bubble once the person turns to the page, and is there when the box is opened', async () => {
     page = { ...page, said: { text: 'Bigger now.', at: NOW - 60_000 } }
     await shown()

@@ -641,6 +641,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
             onOpen={() => setTalking(true)}
             onAway={() => talkButton.current?.focus()}
             onWaiting={setTalkWaiting}
+            calling={call !== null}
             // Closed from the box, with Escape: the keyboard goes back to the button that opened it
             onClose={() => {
               setTalking(false)
@@ -880,6 +881,7 @@ function Talk({
   onClose,
   onAway,
   onWaiting,
+  calling = false,
 }: {
   user: string
   artifactId: Id<'artifacts'>
@@ -890,6 +892,8 @@ function Talk({
   onClose: () => void
   /** Gives the keyboard back to the bubble, when the line it was on goes away from under it */
   onAway: () => void
+  /** Whether the agent has a call open for the page, under the bar: a call comes first, so a new line waits in the bubble rather than coming out over it */
+  calling?: boolean
   /** Told whether a line is tucked into the bubble, waiting to be read, so that the bubble can say so */
   onWaiting: (waiting: boolean) => void
 }) {
@@ -934,11 +938,18 @@ function Talk({
   // What the person sent last, said under the agent's line until the agent says something newer
   const [lastSent, setLastSent] = useState<string | null>(null)
   const lineAt = line?.at ?? null
+  // Whether a call is open now, as a new line comes: it is read there and not passed in, since a new line is what this answers to
+  const callingNow = useRef(calling)
+  callingNow.current = calling
   useEffect(() => {
     void lineAt
-    setTucked(false)
+    setTucked(callingNow.current)
     setLastSent(null)
   }, [lineAt])
+  // A call that opens puts a line that is out back into the bubble
+  useEffect(() => {
+    if (calling) setTucked(true)
+  }, [calling])
   useEffect(() => {
     if (open || lineAt === null) return
     const turned = () => {
