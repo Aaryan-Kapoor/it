@@ -5,9 +5,21 @@ import { useDialogKeys } from './overlay'
 
 /**
  * A dialog over whatever is on screen, named by its title. Escape closes it, and so does a click
- * outside the box.
+ * outside the box. `eyebrow`, where a dialog has one, says over the title what kind of thing it is.
  */
-export function Dialog({ title, onClose, children, className = '' }: { title: string; onClose: () => void; children: ReactNode; className?: string }) {
+export function Dialog({
+  title,
+  eyebrow,
+  onClose,
+  children,
+  className = '',
+}: {
+  title: string
+  eyebrow?: string
+  onClose: () => void
+  children: ReactNode
+  className?: string
+}) {
   // Drawn hidden and shown a moment later, so that it eases in
   const [shown, setShown] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
@@ -25,6 +37,7 @@ export function Dialog({ title, onClose, children, className = '' }: { title: st
         <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>
           <IconX />
         </button>
+        {eyebrow && <div className="modal-eyebrow">{eyebrow}</div>}
         <h2 className="modal-title" id={named}>
           {title}
         </h2>
