@@ -256,8 +256,10 @@ describe('the agent skill', () => {
     // It is read whole every time, by every agent that uses It: what it once held was 27 KB. It
     // grew by half a kilobyte when it came to say that a page keeps all it shows, and its controls, in its state,
     // and by a line when a page came to be told whether its agent has what was done on it and is at work,
-    // and by six hundred bytes when it came to say what an agent the user started from It does first
-    expect(Buffer.byteLength(short)).toBeLessThan(13_800)
+    // and by six hundred bytes when it came to say what an agent the user started from It does first.
+    // It grew by five kilobytes when it came to say how to design a page, when to reach for It in
+    // everyday work, how to keep one page current and work on it with the user, and when to send a notification
+    expect(Buffer.byteLength(short)).toBeLessThan(18_000)
     expect(readdirSync(new URL('./more', import.meta.url)).sort()).toEqual(PARTS.map((part) => `${part}.md`))
     // A part nothing in the skill points to is never opened
     for (const part of PARTS) expect(short, part).toContain(`\`it help ${part}\``)
