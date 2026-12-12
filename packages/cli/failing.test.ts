@@ -224,6 +224,85 @@ describe('what is counted of a failure', () => {
   })
 })
 
+describe('a connector that cannot start', () => {
+  /** A stand-in for the receiver, which keeps the events it is sent. */
+  const receiver = async () => {
+    const events: { name: string; properties: Record<string, unknown> }[] = []
+    const server = http.createServer((req, res) => {
+      let body = ''
+      req.on('data', (d) => (body += d))
+      req.on('end', () => {
+        events.push(...JSON.parse(body).events)
+        res.writeHead(204).end()
+      })
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('The test server has no port.')
+    process.env.IT_TELEMETRY_URL = `http://127.0.0.1:${address.port}/usage`
+    return { events, close: () => new Promise<void>((resolve) => server.close(() => resolve())) }
+  }
+  /** Runs the service's connector loop with a connector that fails to start every time, for as many tries as are asked. */
+  const failing = async (tries: number) => {
+    let started = 0
+    vi.doMock('./src/connector', async (original) => ({
+      ...(await original<typeof import('./src/connector')>()),
+      runConnector: async () => {
+        started++
+        throw new Problem('It’s folder has a name too long for this system.', 'home_unfit')
+      },
+    }))
+    writeFileSync(path.join(home, 'machine.json'), JSON.stringify({ id: 'machine-1' }))
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const { connector } = await import('./src/serve/index')
+    const asked = new AbortController()
+    const ran = connector(
+      () => {},
+      asked.signal,
+      () => 'SIGTERM',
+    )
+    // Each try is followed by a pause of half a minute before the next, and its report goes over
+    // the network, which is given its turn between the pauses
+    const turn = () => new Promise<void>((resolve) => setImmediate(resolve))
+    while (started < tries) {
+      await vi.advanceTimersByTimeAsync(30_000)
+      await turn()
+    }
+    expect(started).toBe(tries)
+    asked.abort()
+    await ran
+    vi.useRealTimers()
+    vi.doUnmock('./src/connector')
+  }
+
+  test('reports its failure itself, at once, in the first try of each band and no other', async () => {
+    usage.begin()
+    const { events, close } = await receiver()
+    try {
+      await failing(6)
+      await vi.waitFor(() => expect(events.map((e) => e.properties.tries)).toEqual(['1', '2 to 5', '6 to 20']), { timeout: 5000 })
+      expect(events.map((e) => e.name)).toEqual(['service.failed', 'service.failed', 'service.failed'])
+      expect(events[0]!.properties).toMatchObject({ what: 'home_unfit', code: 'none' })
+      // Sent, so nothing is left to be sent a second time
+      expect(lines()).toEqual([])
+    } finally {
+      await close()
+    }
+  })
+  test('sends nothing and leaves nothing where reporting is turned off', async () => {
+    usage.begin()
+    process.env.DO_NOT_TRACK = '1'
+    const { events, close } = await receiver()
+    try {
+      await failing(2)
+      expect(events).toEqual([])
+      expect(lines()).toEqual([])
+    } finally {
+      await close()
+    }
+  })
+})
+
 describe('the note of a run', () => {
   const run = (over: Record<string, unknown> = {}) => ({ pid: 2 ** 22 + 12345, version: '0.1.45', phase: 'backend', started: Date.now() - 600_000, ...over })
   test('a service notes its run with the step it is at, and takes the note away as it ends', () => {

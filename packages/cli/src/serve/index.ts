@@ -976,16 +976,17 @@ export async function connector(
         continue
       }
       // Counted as a failure of the service at the step it is at, which is the connector's start
-      // or its running: when the number of tries first falls in each band, and not for every try
+      // or its running: when the number of tries first falls in each band, and not for every try.
+      // It is sent at once, since a connector that cannot start has no sender running to send it.
       notStarted++
       if (firstOfBand(notStarted)) {
-        record('service.failed', {
+        await sendOrLeave('service.failed', {
           what: failureOf(err instanceof Problem ? err.code : undefined),
           code: err instanceof Problem ? 'none' : systemCodeOf(err),
           tries: triesBand(notStarted),
           ...serviceNow(),
         })
-        if (!(err instanceof Problem)) void serviceCrashed(err)
+        if (!(err instanceof Problem)) await serviceCrashed(err)
       }
       await pause(30_000)
       continue
