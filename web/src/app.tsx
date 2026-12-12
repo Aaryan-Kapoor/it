@@ -70,6 +70,7 @@ import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { TourDialog, useTourOpens } from './welcome'
+import { openWhatsNew, useWhatsNew, WhatsNew } from './whatsnew'
 import { WorkspaceView } from './workspace'
 
 export function App() {
@@ -498,6 +499,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const [tour, setTour] = useState(false)
   const closeFinder = useCallback(() => setFinding(false), [])
   const closeTour = useCallback(() => setTour(false), [])
+  // What's new, opened from the bar's More menu or from the pill's first word, and by nothing else
+  const [news, closeNews] = useWhatsNew()
   // The finder opens on its key from anywhere on the site but a dialog
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -999,6 +1002,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       {/* A display locked to a page is offered no other page to find */}
       {finding && listed && lockedTo === undefined && <Finder pages={listed} onClose={closeFinder} />}
       {tour && <TourDialog onClose={closeTour} />}
+      {news && <WhatsNew onClose={closeNews} />}
       <Toasts />
     </div>
   )
@@ -1147,6 +1151,9 @@ function TopBar({
           {menu && (
             // biome-ignore lint/a11y/useKeyWithClickEvents: the items themselves are buttons
             <div className="menu-list" role="menu" onClick={() => setMenu(false)}>
+              <button type="button" role="menuitem" onClick={openWhatsNew}>
+                What’s new
+              </button>
               <button type="button" role="menuitem" onClick={() => navigate('/settings')}>
                 Settings
               </button>

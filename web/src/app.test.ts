@@ -946,9 +946,9 @@ describe('the owner, where It has workspaces', () => {
     expect(bar.querySelector('.bell')).not.toBeNull()
     expect(bar.querySelector('button[aria-label="Take the tour"]')).not.toBeNull()
     expect(bar.querySelector('button[aria-label="More"]')).not.toBeNull()
-    // Settings is reached from the menu, as the way out is
+    // What's new and Settings are reached from the menu, as the way out is
     await act(async () => bar.querySelector<HTMLButtonElement>('button[aria-label="More"]')!.click())
-    expect([...bar.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual(['Settings', 'Sign out'])
+    expect([...bar.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent)).toEqual(['What’s new', 'Settings', 'Sign out'])
     // The front screen is the grid, with the pill that starts an agent over its foot
     expect(names()).toEqual(expect.arrayContaining(['Kitchen plan', 'Evening chess']))
     expect(host.querySelector('.pl-dock .pl')).not.toBeNull()
