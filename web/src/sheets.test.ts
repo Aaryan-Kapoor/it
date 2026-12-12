@@ -47,6 +47,7 @@ const UNSTYLED = new Set([
   'tray-panel',
   'wake-mode-say',
   'wake-modes-name',
+  'windows',
 ])
 
 /** Every whole class a component names in its markup, by the file it is named in; the parts of a name that is put together as the page runs are left out. */

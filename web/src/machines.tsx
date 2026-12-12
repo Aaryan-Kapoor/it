@@ -676,9 +676,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
             tail={<span className="row-sub">{LABEL[notYet.at(-1)!.id] ?? notYet.at(-1)!.id}</span>}
           >
             {notYet.map((h) => (
-              <span key={h.id} className="not-yet-why">
-                {h.detail ? withCode(h.detail) : `It cannot connect to ${LABEL[h.id] ?? h.id} here yet.`}
-              </span>
+              <span key={h.id}>{h.detail ? withCode(h.detail) : `It cannot connect to ${LABEL[h.id] ?? h.id} here yet.`}</span>
             ))}
           </Why>
         </div>
