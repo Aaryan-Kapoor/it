@@ -23,7 +23,7 @@ import { mkdir, open, rm } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { type Harness, PORTS, TOKEN_WAIT_MS } from '@it/protocol'
+import { type Harness, PORTS, TOKEN_WAIT_MS, WORKSPACE_ID } from '@it/protocol'
 import { ConvexClient, ConvexHttpClient } from 'convex/browser'
 import { anyApi } from 'convex/server'
 import { ConvexError } from 'convex/values'
@@ -1826,10 +1826,46 @@ export function proxiedForClaude(env: NodeJS.ProcessEnv): boolean {
 
 export function harnessEnv(): NodeJS.ProcessEnv {
   const keep = new Set<string>(PROFILE_VARS)
-  const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => keep.has(k) || !/^(CLAUDE|CODEX_|IT_SESSION$|IT_HARNESS$)/.test(k)))
+  const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => keep.has(k) || !/^(CLAUDE|CODEX_)/.test(k)))
   // And what the person's shell has that this program was not started with, where it was asked.
-  // An app this program starts, as a conversation It reopens, runs `it` by its name alone.
-  return itFirst({ ...own, ...fromShell })
+  // An app this program starts, as a conversation It reopens, runs `it` by its name alone. What
+  // marks a conversation is taken out of both: a shell started from inside an agent's
+  // conversation has that conversation's marks as well.
+  return itFirst(withoutMarks({ ...own, ...fromShell }))
+}
+
+/**
+ * What says, in a command's environment, which conversation the command runs in, or which run or
+ * workspace of It's it belongs to: each agent app's own mark (`OWN_MARKS`), the pair It's add-ons
+ * write, Pi's add-on's note, Hermes's word that it answers one question and ends, a reopened run's
+ * name, and the three that bind a workspace It started (`WORKSPACE_VARS`). This program may itself
+ * be running inside a conversation, or inside a run It started, and an app it starts is a
+ * conversation of its own: with any of these in its environment, the `it` its agent runs would
+ * act for the conversation this program was started from, or bind a workspace to the wrong one.
+ * And Electron's switch that has a program of its run as Node, which T3 Code's server is started
+ * with, and which would have any Electron app an agent starts do the same.
+ */
+export const SESSION_MARKS: readonly string[] = [
+  'CODEX_THREAD_ID',
+  'OPENCLAW_SESSION_ID',
+  'HERMES_SESSION_ID',
+  'HERMES_SINGLE_QUERY_SESSION',
+  'OPENCODE_SESSION_ID',
+  'PI_SESSION_ID',
+  'CLAUDE_CODE_SESSION_ID',
+  'IT_HARNESS',
+  'IT_SESSION',
+  'IT_PI_SESSION',
+  'IT_RUN',
+  'IT_WORKSPACE',
+  'IT_WORKSPACE_FOR',
+  'IT_WORKSPACE_SESSION',
+  'ELECTRON_RUN_AS_NODE',
+]
+/** An environment without any of `SESSION_MARKS`, however its names are written on Windows, where a variable's name is the same in any capitals. */
+export function withoutMarks(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  const marks = new Set(SESSION_MARKS)
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !marks.has(platform === 'win32' ? k.toUpperCase() : k)))
 }
 
 /**
@@ -2000,6 +2036,53 @@ export function sessionAsked(
   return as(nearest, true)
 }
 
+/** The pattern of a workspace's id, as the backend makes one. */
+export { WORKSPACE_ID }
+/**
+ * The variables an agent app that It starts for a workspace is given: the workspace's id, the app
+ * It started, and, where It chose the conversation's id itself (Claude Code's), that id. The `it`
+ * command the agent runs reads them (`workspaceAsked`), and binds the workspace to its own
+ * conversation only where they say that this conversation is the one It started.
+ */
+export const WORKSPACE_VARS = { id: 'IT_WORKSPACE', app: 'IT_WORKSPACE_FOR', session: 'IT_WORKSPACE_SESSION' } as const
+
+/** A workspace It started, and the conversation an `it` command runs in, which the command tells It is the workspace's. */
+export interface Binding {
+  workspace: string
+  conversation: { harness: string; id: string }
+}
+
+/**
+ * The workspace this command's conversation was started for, with the conversation, or nothing.
+ * An app It starts for a workspace hands the variables It gave it to everything it starts, so
+ * they reach commands of other conversations too: of a helper the agent starts, and of another
+ * agent app started from inside this one, which runs a conversation of its own and must not take
+ * the workspace. So the workspace is given with the conversation only where all of this holds:
+ *
+ * - its id has the shape a workspace's id has, and the app It started is named;
+ * - the conversation the command runs in is known (`sessionAsked`), and is not a choice among
+ *   the marks of several apps;
+ * - it is a conversation of the app It started: a different app started from inside it is not;
+ * - and where It chose the conversation's id itself, it is that very conversation: a second
+ *   conversation of the same app, started from inside the first, has an id of its own.
+ *
+ * Where It could not choose the id (every app but Claude Code), a second conversation of the
+ * same app started inside the first one can still be taken for it, if it runs `it` before the
+ * first one ever does: the backend binds a workspace once, to the first conversation that says it
+ * is the workspace's, and refuses every other.
+ */
+export function workspaceAsked(e: NodeJS.ProcessEnv = process.env, ...given: [asked?: Asking | undefined]): Binding | undefined {
+  const workspace = e[WORKSPACE_VARS.id]
+  const app = e[WORKSPACE_VARS.app]
+  if (!workspace || !WORKSPACE_ID.test(workspace) || !app) return undefined
+  // Which conversation this is, asked only of a command that names a workspace: every command asks this, and most name none
+  const asked = given.length ? given[0] : sessionAsked(e)
+  if (!asked || asked.unsettled.length > 0 || asked.session.harness !== app) return undefined
+  const chosen = e[WORKSPACE_VARS.session]
+  if (chosen && chosen !== asked.session.id) return undefined
+  return { workspace, conversation: { harness: asked.session.harness, id: asked.session.id } }
+}
+
 /**
  * Whether Codex may be the agent app that ran this command: the app whose conversation it was
  * taken to be in, or one whose mark was on it too where which app ran it could not be told.
@@ -2098,4 +2181,33 @@ export function joinLine(pasted: string): { url: string; code: string } | undefi
     /--url[\s=]+["']?(https?:\/\/[^\s"']+)["']?/.exec(pasted)?.[1] ?? /(?:^|\s)["']?(https?:\/\/(?!itcan\.do|github\.com\/)[^\s"']+)["']?/.exec(pasted)?.[1]
   const code = /--code[\s=]+["']?([A-Za-z0-9_-]{6,64})["']?/.exec(pasted)?.[1] ?? /(?:^|\s)([A-Za-z0-9]{16,64})\s*$/.exec(pasted.trim())?.[1]
   return url && code ? { url, code } : undefined
+}
+
+/** How long a step of a start may take before it is written in the log, by its name and how many milliseconds it took. */
+export const SLOW_MS = 3000
+/**
+ * Writes in the log how long a step took, where it took longer than `SLOW_MS`: its name and a
+ * count of milliseconds, and nothing else. A machine whose start is slow then says where the
+ * time went, as on a Windows runner, which nobody working on It can watch.
+ */
+export function tookSaid(say: (line: string) => void, name: string, since: number): void {
+  const ms = Math.round(performance.now() - since)
+  if (ms > SLOW_MS) say(`timing: ${name} ${ms}ms`)
+}
+/**
+ * Writes in the log each time this program could do nothing for longer than `SLOW_MS`, as where
+ * something it ran held it up without letting anything else run, with how many milliseconds:
+ * nothing it answers, a connector's add-ons and `it status` among them, is answered meanwhile.
+ * Stopped with what it returns.
+ */
+export function stallsSaid(say: (line: string) => void, name: string): () => void {
+  let last = performance.now()
+  const timer = setInterval(() => {
+    const now = performance.now()
+    const late = Math.round(now - last - 1000)
+    if (late > SLOW_MS) say(`timing: ${name}_held ${late}ms`)
+    last = now
+  }, 1000)
+  timer.unref?.()
+  return () => clearInterval(timer)
 }

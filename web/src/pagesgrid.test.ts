@@ -1,0 +1,899 @@
+// The owner's grid of pages in a stand-in browser with a stand-in backend. What it must get right:
+// one card for every workspace and every page that is no workspace's face, each with what every
+// page's card has (its picture or coloured stand-in, "live", the count of what waits for its agent,
+// the line of who made it, where and when, and the tray with the button that opens it on a screen
+// that cannot hover) and each state drawn one way; the filters by agent app and by state; the order,
+// with the pinned first, and that no card moves because an agent finished; the search, what it says
+// where nothing is found, and "Make it"; the keys; a card's menu, with renaming, archiving and
+// deleting; the archived pages and bringing one back; and the pill that starts an agent, with the
+// new card coming up first after the pinned.
+import { TAKES } from '@it/protocol'
+import { getFunctionName } from 'convex/server'
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+
+const NOW = Date.now()
+const MIN = 60_000
+const asked: { name: string; args: Record<string, unknown> }[] = []
+let data: Record<string, unknown> = {}
+vi.mock('convex/react', () => ({
+  useAction: () => async () => null,
+  useConvex: () => ({
+    query: async (fn: unknown) => data[getFunctionName(fn as never)] ?? {},
+    mutation: async (fn: unknown, args: Record<string, unknown>) => {
+      asked.push({ name: getFunctionName(fn as never), args })
+      return { key: 'wnewaaaaaaaaaaaaaaaa' }
+    },
+    subscribeToConnectionState: () => () => {},
+    connectionState: () => ({ isWebSocketConnected: true }),
+  }),
+  useMutation: (fn: unknown) => async (args: Record<string, unknown>) => {
+    asked.push({ name: getFunctionName(fn as never), args })
+    return {}
+  },
+  useQuery: (fn: unknown, args: unknown) => (args === 'skip' ? undefined : data[getFunctionName(fn as never)]),
+}))
+const went: string[] = []
+vi.mock('./lib', async (original) => ({
+  ...(await original<typeof import('./lib')>()),
+  navigate: (to: string) => void went.push(to),
+  displayKey: () => 'display-key-0000000000',
+}))
+vi.mock('./session', () => ({ useSession: () => ({ service: undefined }) }))
+vi.mock('./mount', () => ({ Mount: () => null }))
+// The picture on a card has tests of its own: here it only says which page it is of
+vi.mock('./preview', () => ({
+  Preview: ({ artifactId, cover }: { artifactId: string; cover: unknown }) => createElement('span', { 'data-picture': artifactId }, cover as never),
+}))
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const facts = {
+  start: 'handed_off',
+  startStopped: false,
+  bound: true,
+  via: null,
+  run: null,
+  turn: null,
+  ended: null,
+  stoppedAt: null,
+  machine: { seenAt: NOW, off: false, revoked: false },
+}
+const working = { ...facts, turn: { since: NOW - 3 * MIN, endedAt: null } }
+const ws = (key: string, title: string, over: Record<string, unknown> = {}) => ({
+  key,
+  title,
+  harness: 'claude-code',
+  via: null,
+  machine: { id: 'm1', name: 'studio' },
+  folder: 'it',
+  folderPath: '~/code/it',
+  status: 'idle',
+  failure: null,
+  stopping: false,
+  facts,
+  said: null,
+  doing: null,
+  doings: [],
+  waitsOn: null,
+  call: null,
+  pinned: false,
+  mode: null,
+  face: null,
+  showOn: null,
+  createdAt: NOW - 90 * MIN,
+  updatedAt: NOW - 30 * MIN,
+  archivedAt: null,
+  ...over,
+})
+const page = (slug: string, title: string, over: Record<string, unknown> = {}) => ({
+  id: `id-${slug}`,
+  slug,
+  title,
+  version: 1,
+  updatedAt: NOW - 20 * MIN,
+  agent: 'codex',
+  machine: 'laptop',
+  session: { harness: 'codex', id: `s-${slug}` },
+  pending: 0,
+  pinned: false,
+  call: null,
+  work: { turn: null, machineSeenAt: NOW, stoppedAt: null },
+  saidAt: null,
+  ...over,
+})
+const CALL = { id: 'c1', sentence: 'The fix is drafted. It is on the page, to merge or to leave.', at: NOW - 4 * MIN, framed: true }
+// Six cards. Newest first with what needs the person and what is at work leading: PR, Runs, Notes, Brief (pinned), Outage, Lisbon
+const PR = ws('wpraaaaaaaaaaaaaaaaa', 'Pull request 557', { call: CALL, face: { slug: 'pr', title: 'Pull request 557', version: 2 }, updatedAt: NOW - 6 * MIN })
+const RUNS = ws('wrunsaaaaaaaaaaaaaaa', 'Test run time', {
+  facts: working,
+  face: { slug: 'runs', title: 'Test run time', version: 1 },
+  doing: { text: 'finding what got slower on Tuesday', at: NOW - 10_000 },
+  updatedAt: NOW - MIN,
+})
+const NOTES = ws('wnotesaaaaaaaaaaaaaa', 'Release notes for version 50', {
+  facts: working,
+  via: 't3',
+  doings: [
+    { text: 'Reading the 38 changes since version 49.', at: NOW - 3 * MIN },
+    { text: 'Writing “What is new”', at: NOW - MIN },
+  ],
+  doing: { text: 'Writing “What is new”', at: NOW - MIN },
+  updatedAt: NOW - 2 * MIN,
+  showOn: 'd-tv',
+})
+const LISBON = ws('wlisbonaaaaaaaaaaaaa', 'Three days in Lisbon', { machine: { id: 'm2', name: 'laptop' }, updatedAt: NOW - 50 * MIN })
+const PAGES = [
+  page('pr', 'Pull request 557', { agent: 'claude-code', machine: 'studio', updatedAt: NOW - 6 * MIN }),
+  page('runs', 'Test run time', { agent: 'claude-code', machine: 'studio', updatedAt: NOW - 5 * MIN }),
+  page('brief', 'This morning’s brief', { pinned: true, updatedAt: NOW - 42 * MIN }),
+  page('outage', 'Outage note to customers', { updatedAt: NOW - 14 * MIN }),
+]
+const machine = {
+  id: 'm1',
+  name: 'studio',
+  lastSeenAt: NOW,
+  connectorVersion: '0.2.0',
+  runsIt: true,
+  harnesses: [{ id: 'claude-code', version: '2.1.4', addon: 'connected' }],
+  wanted: ['claude-code'],
+  starts: ['claude-code'],
+  folders: [{ path: '~/code/it', name: 'it', at: NOW }],
+}
+const screen = (over: Record<string, unknown>) => ({
+  here: false,
+  kind: 'computer',
+  viewport: null,
+  paired: true,
+  agents: true,
+  lastSeenAt: NOW,
+  usedAt: null,
+  awakeUntil: NOW + MIN,
+  shows: null,
+  asked: null,
+  lockedTo: null,
+  ...over,
+})
+
+let root: Root
+let host: HTMLElement
+let query = ''
+const queries: string[] = []
+/** Draws the grid, or draws it again with what the backend says now and what is typed into the search. */
+async function draw() {
+  const { learnTakes } = await import('./lib')
+  learnTakes([TAKES.workspaces, TAKES.pins, TAKES.screens, TAKES.showOn, TAKES.archived, TAKES.attention])
+  const { PagesGrid } = await import('./grid')
+  const { Toasts } = await import('./notifications')
+  if (!host?.isConnected) {
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+  }
+  const onQuery = (q: string) => {
+    queries.push(q)
+    query = q
+  }
+  await act(async () =>
+    root.render(createElement('div', null, createElement(PagesGrid, { pages: data['artifacts:list'] as never, query, onQuery }), createElement(Toasts))),
+  )
+}
+/** Each card's picture, which is its link and where the keys go. */
+const cards = () => [...host.querySelectorAll<HTMLElement>('.page-card .card-preview')]
+const titleOf = (c: Element) => c.closest('.page-card')?.querySelector('.card-title')
+const names = () => cards().map((c) => titleOf(c)?.textContent)
+const card = (title: string) => cards().find((c) => titleOf(c)?.textContent === title) as HTMLElement
+const item = (title: string) => card(title).closest('.page-card') as HTMLElement
+const filter = (name: string) =>
+  [...host.querySelectorAll<HTMLButtonElement>('.grid-toolbar .grid-chip')].find((b) => b.textContent === name) as HTMLButtonElement
+const chips = () => [...host.querySelectorAll<HTMLButtonElement>('.grid-toolbar .grid-chip')].map((b) => b.textContent)
+const sub = (title: string) => item(title).querySelector('.card-sub')!.textContent
+const action = (title: string, name: string) => item(title).querySelector<HTMLButtonElement>(`.card-action[aria-label="${name}"]`) as HTMLButtonElement
+const more = (title: string) => item(title).querySelector('.card-more') as HTMLButtonElement
+const menu = () => document.querySelector('.menu-pop') as HTMLElement | null
+const rows = () => [...(menu()?.querySelectorAll('button') ?? [])].map((b) => b.textContent)
+const row = (label: string) => [...(menu()?.querySelectorAll('button') ?? [])].find((b) => b.textContent === label) as HTMLButtonElement
+const box = () => host.querySelector('.cp-words') as HTMLTextAreaElement | null
+const toasts = () => [...host.querySelectorAll('.toast')].map((t) => t.textContent)
+const click = (el: Element) => act(async () => (el as HTMLElement).click())
+async function key(on: EventTarget, k: string, more: KeyboardEventInit = {}) {
+  let event!: KeyboardEvent
+  await act(async () => {
+    event = new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...more })
+    on.dispatchEvent(event)
+  })
+  return event
+}
+async function typeIn(field: HTMLInputElement, text: string) {
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+  await act(async () => {
+    set.call(field, text)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+const calls = (name: string) => asked.filter((a) => a.name === name).map((a) => a.args)
+
+beforeEach(async () => {
+  // What was left in the composer is kept for as long as the tab is open, so each test lets go of the one before
+  const { changeDraft } = await import('./attach')
+  changeDraft('it:new', () => ({ text: '', files: [], failed: null }))
+  // The clock stands where the cards below were written
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(NOW)
+  asked.length = 0
+  went.length = 0
+  queries.length = 0
+  query = ''
+  localStorage.clear()
+  // This browser has kept what was opened for two hours, and nothing since
+  localStorage.setItem('it.grid.seen', JSON.stringify({ since: NOW - 120 * MIN, at: {} }))
+  history.replaceState(null, '', '/')
+  data = {
+    'workspaces:list': [LISBON, NOTES, PR, RUNS],
+    'artifacts:list': PAGES,
+    'machines:list': [machine],
+    'displays:screens': [screen({ id: 'd-here', name: 'Desk', here: true }), screen({ id: 'd-tv', name: 'TV', kind: 'tv' })],
+    'workspaces:archived': { count: 0, workspaces: [], next: null },
+    'deletions:list': [],
+    'notifications:list': [],
+  }
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+  document.querySelector('.menu-pop')?.remove()
+  vi.useRealTimers()
+})
+
+describe('the cards', () => {
+  test('every workspace and every page that is no workspace’s face is one card, which opens it, the pinned first', async () => {
+    await draw()
+    expect(names()).toEqual([
+      'This morning’s brief',
+      'Pull request 557',
+      'Test run time',
+      'Release notes for version 50',
+      'Outage note to customers',
+      'Three days in Lisbon',
+    ])
+    // A workspace's picture is the page its conversation opened last, and a page's is the page
+    expect(card('Pull request 557').querySelector('[data-picture]')!.getAttribute('data-picture')).toBe('id-pr')
+    expect(card('Outage note to customers').querySelector('[data-picture]')!.getAttribute('data-picture')).toBe('id-outage')
+    expect(card('Pull request 557').getAttribute('href')).toBe(`/w/${PR.key}`)
+    expect(card('Outage note to customers').getAttribute('href')).toBe('/p/outage')
+    // The picture is the stop for the keys, and the name under it opens the same and is no second stop
+    expect(titleOf(card('Outage note to customers'))!.getAttribute('tabindex')).toBe('-1')
+    await click(card('Pull request 557'))
+    await click(card('Outage note to customers'))
+    await click(titleOf(card('Three days in Lisbon'))!)
+    expect(went).toEqual([`/w/${PR.key}`, '/p/outage', `/w/${LISBON.key}`])
+  })
+
+  test('under a card are its name, with a pin before a pinned one’s, and one line: the agent app, the machine and how long ago, and the other display it is for', async () => {
+    await draw()
+    expect(sub('Outage note to customers')).toBe('Codex · laptop · 14 min ago')
+    expect(sub('Three days in Lisbon')).toBe('Claude Code · laptop · 50 min ago')
+    // A workspace says how it runs, as in a thread of T3 Code
+    expect(sub('Release notes for version 50')).toBe('Claude Code in T3 Code · studio · 2 min agoTV')
+    expect(item('Release notes for version 50').querySelector('.card-screen')!.textContent).toBe('TV')
+    expect(item('Pull request 557').querySelector('.card-screen')).toBeNull()
+    const pin = item('This morning’s brief').querySelector('.card-title > .card-pin')
+    expect(pin!.getAttribute('aria-label')).toBe('Pinned')
+    expect(item('This morning’s brief').querySelector('.card-title')!.firstElementChild).toBe(pin)
+    expect(item('Outage note to customers').querySelector('.card-pin')).toBeNull()
+  })
+
+  test('a card that changed in the last minute is marked live, and one whose page holds clicks its agent has not taken shows how many', async () => {
+    data['artifacts:list'] = [
+      ...PAGES,
+      page('fresh', 'Where sign-ups fall away', { updatedAt: NOW - 20_000 }),
+      page('ship', 'Ship version 50?', { pending: 2 }),
+      page('many', 'Plenty waiting', { pending: 12 }),
+    ]
+    await draw()
+    expect(item('Where sign-ups fall away').querySelector('.card-live')!.textContent).toBe('live')
+    expect(item('Outage note to customers').querySelector('.card-live')).toBeNull()
+    expect(sub('Where sign-ups fall away')).toBe('Codex · laptop · just now')
+    const badge = item('Ship version 50?').querySelector('.card-badge') as HTMLElement
+    expect([badge.textContent, badge.getAttribute('title')]).toEqual(['2 waiting', 'Waiting for your agent'])
+    expect(item('Plenty waiting').querySelector('.card-badge')!.textContent).toBe('9+ waiting')
+    expect(item('Outage note to customers').querySelector('.card-badge')).toBeNull()
+    // A workspace's card counts what waits on its page
+    data['artifacts:list'] = PAGES.map((p) => (p.slug === 'pr' ? { ...p, pending: 1 } : p))
+    await draw()
+    expect(item('Pull request 557').querySelector('.card-badge')!.textContent).toBe('1 waiting')
+  })
+
+  test('a page with nothing to show yet has the coloured stand-in, with its agent app’s name, and keeps its hue on every drawing', async () => {
+    data['artifacts:list'] = [...PAGES, page('draft', 'A draft', { version: null })]
+    await draw()
+    const stand = item('A draft').querySelector('.card-fallback') as HTMLElement
+    expect(stand.querySelector('.card-fallback-kind')!.textContent).toBe('Codex')
+    const hue = stand.style.getPropertyValue('--seed-h')
+    expect(Number(hue)).toBeGreaterThanOrEqual(0)
+    await draw()
+    expect((item('A draft').querySelector('.card-fallback') as HTMLElement).style.getPropertyValue('--seed-h')).toBe(hue)
+  })
+
+  test('a card that needs the person has an amber edge and the call’s own sentence, and the tray every card has', async () => {
+    await draw()
+    expect(item('Pull request 557').dataset.state).toBe('needs')
+    expect(card('Pull request 557').querySelector('.card-state')!.textContent).toBe(CALL.sentence)
+    expect(card('Pull request 557').querySelector('.card-state[data-mark]')).toBeNull()
+    expect(host.querySelectorAll('.page-card[data-state="needs"]')).toHaveLength(1)
+    expect([...item('Pull request 557').querySelectorAll('.card-action')].map((b) => b.getAttribute('aria-label'))).toEqual(['Copy link', 'Pin', 'Archive'])
+    expect(more('Pull request 557').getAttribute('aria-label')).toBe('Actions for Pull request 557')
+    // Its picture's name says it to whoever cannot see the edge
+    expect(card('Pull request 557').getAttribute('aria-label')).toBe(`Pull request 557, Needs you, ${CALL.sentence}`)
+  })
+
+  test('a card at work says what its agent is doing on its picture, and before it has a page shows the agent’s words under a Working mark', async () => {
+    await draw()
+    expect(item('Test run time').dataset.state).toBe('working')
+    expect(card('Test run time').querySelector('.card-state')!.textContent).toBe('finding what got slower on Tuesday')
+    const notes = card('Release notes for version 50')
+    expect(notes.querySelector('.card-state[data-mark="Working"]')!.textContent).toBe('Working')
+    expect([...notes.querySelectorAll('.card-words > span')].map((s) => s.textContent)).toEqual([
+      'Reading the 38 changes since version 49.',
+      'Writing “What is new”',
+    ])
+    // The caret is after the words of an agent that is at work
+    expect(notes.querySelector('.card-words')!.hasAttribute('data-live')).toBe(true)
+  })
+
+  test('a white dot is before the name of a card something came of since it was last opened here, and opening it takes the dot away', async () => {
+    await draw()
+    const dotted = () =>
+      cards()
+        .filter((c) => titleOf(c)?.querySelector('.card-unseen'))
+        .map((c) => titleOf(c)!.textContent)
+    // The two pages changed within the two hours this browser has kept, and nobody opened them; the cards with a chip have no dot
+    expect(dotted()).toEqual(['This morning’s brief', 'Outage note to customers'])
+    const { noteSeen, pageCard } = await import('./grid-data')
+    noteSeen(pageCard('outage'), NOW)
+    act(() => root.unmount())
+    host.remove()
+    await draw()
+    expect(dotted()).toEqual(['This morning’s brief'])
+  })
+})
+
+describe('a card’s tray', () => {
+  test('on a desk, every action is one press away on the card, and the button that opens them is named for its page and says whether they are open', async () => {
+    await draw()
+    expect([...item('Outage note to customers').querySelectorAll('.card-action')].map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Copy link',
+      'Pin',
+      'Delete',
+    ])
+    expect(action('Outage note to customers', 'Pin').getAttribute('title')).toBe('Pin to the front')
+    expect(action('This morning’s brief', 'Unpin').getAttribute('aria-pressed')).toBe('true')
+    const button = more('Outage note to customers')
+    expect([button.getAttribute('aria-label'), button.getAttribute('aria-expanded'), button.getAttribute('aria-controls')]).toEqual([
+      'Actions for Outage note to customers',
+      'false',
+      item('Outage note to customers').querySelector('.card-actions')!.id,
+    ])
+  })
+
+  test('the button opens its card’s tray and closes it again, and opening another card’s closes the first', async () => {
+    await draw()
+    const open = (title: string) => item(title).classList.contains('is-menu-open')
+    await click(more('Outage note to customers'))
+    expect([open('Outage note to customers'), more('Outage note to customers').getAttribute('aria-expanded')]).toEqual([true, 'true'])
+    await click(more('Three days in Lisbon'))
+    expect([open('Outage note to customers'), open('Three days in Lisbon')]).toEqual([false, true])
+    await click(more('Three days in Lisbon'))
+    expect(open('Three days in Lisbon')).toBe(false)
+  })
+
+  test('opened from the keyboard it takes the focus to the first action, and Escape closes it and gives the focus back', async () => {
+    await draw()
+    const button = more('Outage note to customers')
+    await act(async () => {
+      button.focus()
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }))
+      await new Promise((r) => requestAnimationFrame(r))
+    })
+    expect(document.activeElement).toBe(action('Outage note to customers', 'Copy link'))
+    await key(document.activeElement!, 'Escape')
+    expect(item('Outage note to customers').classList.contains('is-menu-open')).toBe(false)
+    expect(document.activeElement).toBe(button)
+  })
+
+  test('pins and unpins a page and a workspace, each as the backend takes it, and opens nothing', async () => {
+    await draw()
+    await click(action('Outage note to customers', 'Pin'))
+    await click(action('This morning’s brief', 'Unpin'))
+    await click(action('Three days in Lisbon', 'Pin'))
+    expect(calls('artifacts:organize')).toEqual([
+      { artifactId: 'id-outage', pinned: true },
+      { artifactId: 'id-brief', pinned: false },
+    ])
+    expect(calls('workspaces:pin')).toEqual([{ key: LISBON.key }])
+    expect(went).toEqual([])
+  })
+
+  test('a pinned card goes to the front at once, whatever the grid held', async () => {
+    await draw()
+    data['artifacts:list'] = PAGES.map((p) => (p.slug === 'outage' ? { ...p, pinned: true } : p))
+    await draw()
+    // Among the pinned, the chosen order: the newer first
+    expect(names().slice(0, 2)).toEqual(['Outage note to customers', 'This morning’s brief'])
+  })
+
+  test('copies a card’s link, which for a workspace is the workspace’s own', async () => {
+    const copied: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (t: string) => void copied.push(t) } })
+    await draw()
+    await click(action('Outage note to customers', 'Copy link'))
+    await click(action('Three days in Lisbon', 'Copy link'))
+    await act(async () => new Promise((r) => setTimeout(r, 10)))
+    expect(copied).toEqual([`${location.origin}/p/outage`, `${location.origin}/w/${LISBON.key}`])
+    expect(toasts()).toContain('Link copied')
+  })
+
+  test('deletes a page only once the person has said yes, and archives a workspace, with Undo', async () => {
+    await draw()
+    const asks: string[] = []
+    vi.stubGlobal('confirm', (words: string) => {
+      asks.push(words)
+      return asks.length > 1
+    })
+    await click(action('Outage note to customers', 'Delete'))
+    expect(calls('artifacts:remove')).toEqual([])
+    await click(action('Outage note to customers', 'Delete'))
+    expect(asks).toEqual(['Delete “Outage note to customers”? It will leave every display.', 'Delete “Outage note to customers”? It will leave every display.'])
+    expect(calls('artifacts:remove')).toEqual([{ artifactId: 'id-outage' }])
+    vi.unstubAllGlobals()
+    await click(action('Three days in Lisbon', 'Archive'))
+    expect(calls('workspaces:archive')).toEqual([{ key: LISBON.key }])
+    expect(toasts()).toContain('Archived “Three days in Lisbon”.Undo')
+  })
+})
+
+describe('the filters', () => {
+  test('by agent app, where more than one app made the cards, and by state, each showing its cards, and All every card', async () => {
+    await draw()
+    expect(chips()).toEqual(['All', 'Claude Code', 'Codex', 'Working', 'Needs you', 'Finished', 'Pinned'])
+    expect(filter('All').getAttribute('aria-pressed')).toBe('true')
+    await click(filter('Codex'))
+    expect(names()).toEqual(['This morning’s brief', 'Outage note to customers'])
+    expect(filter('All').getAttribute('aria-pressed')).toBe('false')
+    // The two are taken together
+    await click(filter('Finished'))
+    expect(names()).toEqual(['This morning’s brief', 'Outage note to customers'])
+    await click(filter('Pinned'))
+    expect(names()).toEqual(['This morning’s brief'])
+    await click(filter('All'))
+    expect(names()).toHaveLength(6)
+    await click(filter('Working'))
+    expect(names()).toEqual(['Test run time', 'Release notes for version 50'])
+    await click(filter('Needs you'))
+    expect(names()).toEqual(['Pull request 557'])
+    // Pressed again, a state lets go
+    await click(filter('Needs you'))
+    expect(names()).toHaveLength(6)
+    expect(filter('All').getAttribute('aria-pressed')).toBe('true')
+  })
+
+  test('with one agent app there is no filter by app, and the states are still there', async () => {
+    data['artifacts:list'] = PAGES.map((p) => ({ ...p, agent: 'claude-code', session: { harness: 'claude-code', id: `s-${p.slug}` } }))
+    await draw()
+    expect(chips()).toEqual(['All', 'Working', 'Needs you', 'Finished', 'Pinned'])
+  })
+
+  test('the three that say a state carry a dot, lit while something is in them and dim while nothing is, and a filter with nothing in it says so', async () => {
+    await draw()
+    const dot = (name: string) => filter(name).querySelector('.grid-dot')
+    expect([dot('All'), dot('Pinned')]).toEqual([null, null])
+    expect(['Working', 'Needs you', 'Finished'].map((n) => dot(n)!.hasAttribute('data-lit'))).toEqual([true, true, true])
+    // Nothing needs the person any more: the dot stays where it is, dim, and the row is as it was
+    data['workspaces:list'] = [LISBON, NOTES, { ...PR, call: null }, RUNS]
+    await draw()
+    expect(['Working', 'Needs you', 'Finished'].map((n) => dot(n)!.hasAttribute('data-lit'))).toEqual([true, false, true])
+    await click(filter('Needs you'))
+    expect(host.querySelector('.grid-empty-line')!.textContent).toBe('Nothing in this filter')
+  })
+})
+
+describe('the order', () => {
+  const sort = () => host.querySelector('select.grid-sort') as HTMLSelectElement
+  const choose = (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sort(), value)
+      sort().dispatchEvent(new Event('change', { bubbles: true }))
+    })
+
+  test('offers Newest, Oldest, A–Z and Z–A, opens on Newest every time, and the pinned lead in each, then what needs the person and what is at work', async () => {
+    await draw()
+    expect([...sort().options].map((o) => o.textContent)).toEqual(['Newest', 'Oldest', 'A–Z', 'Z–A'])
+    expect([sort().value, sort().getAttribute('aria-label')]).toEqual(['newest', 'Sort pages'])
+    await choose('az')
+    expect(names()).toEqual([
+      'This morning’s brief',
+      'Pull request 557',
+      'Release notes for version 50',
+      'Test run time',
+      'Outage note to customers',
+      'Three days in Lisbon',
+    ])
+    await choose('za')
+    expect(names()).toEqual([
+      'This morning’s brief',
+      'Pull request 557',
+      'Test run time',
+      'Release notes for version 50',
+      'Three days in Lisbon',
+      'Outage note to customers',
+    ])
+    await choose('oldest')
+    expect(names().at(-1)).toBe('Outage note to customers')
+    act(() => root.unmount())
+    host.remove()
+    await draw()
+    expect(sort().value).toBe('newest')
+  })
+
+  test('no card moves because an agent finished, a new card goes first after the pinned, and the grid is put in order again for another filter', async () => {
+    await draw()
+    const before = names()
+    // The call is answered and both agents finish
+    data['workspaces:list'] = [LISBON, { ...NOTES, facts, updatedAt: NOW }, { ...PR, call: null }, { ...RUNS, facts }]
+    await draw()
+    expect(names()).toEqual(before)
+    expect(host.querySelectorAll('.page-card[data-state="needs"], .page-card[data-state="working"]')).toHaveLength(0)
+    // A page that was not there goes first after the pinned, and every other card keeps its place
+    data['artifacts:list'] = [...PAGES, page('new', 'A chessboard', { updatedAt: NOW })]
+    await draw()
+    expect(names()).toEqual([before[0], 'A chessboard', ...before.slice(1)])
+    // Drawn for another filter and back, the grid is in order as things stand now: the pinned first, then the newest
+    await click(filter('Pinned'))
+    await click(filter('All'))
+    expect(names()).toEqual([
+      'This morning’s brief',
+      'A chessboard',
+      'Release notes for version 50',
+      'Test run time',
+      'Pull request 557',
+      'Outage note to customers',
+      'Three days in Lisbon',
+    ])
+  })
+
+  test('with Working and Needs you first switched off in this browser, the pinned lead and every other card is in the chosen order alone', async () => {
+    localStorage.setItem('it.grid.liveFirst', 'off')
+    await draw()
+    expect(names()).toEqual([
+      'This morning’s brief',
+      'Test run time',
+      'Release notes for version 50',
+      'Pull request 557',
+      'Outage note to customers',
+      'Three days in Lisbon',
+    ])
+  })
+})
+
+describe('the search', () => {
+  test('narrows the grid to the cards it finds, as it is typed, by a name, an id, an agent app or a machine', async () => {
+    query = 'lisbon'
+    await draw()
+    expect(names()).toEqual(['Three days in Lisbon'])
+    query = 'studio'
+    await draw()
+    expect(names()).toEqual(['Pull request 557', 'Test run time', 'Release notes for version 50'])
+    query = 'outage'
+    await draw()
+    expect(names()).toEqual(['Outage note to customers'])
+    query = 'wruns'
+    await draw()
+    expect(names()).toEqual(['Test run time'])
+  })
+
+  test('where nothing is found it says so, with Clear search, and Make it opens the composer with the words, added to any draft', async () => {
+    query = 'a chessboard'
+    await draw()
+    expect(cards()).toHaveLength(0)
+    expect(host.querySelector('.grid-empty-line')!.textContent).toBe('No pages match “a chessboard”')
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('.grid-empty button')]
+    expect(buttons.map((b) => b.textContent)).toEqual(['Clear search', 'Make it'])
+    await click(buttons[0]!)
+    expect(queries).toEqual([''])
+    expect(box()).toBeNull()
+    await click(buttons[1]!)
+    // The search is emptied, the composer is open with the words, and nothing was started
+    expect(queries).toEqual(['', ''])
+    expect(box()!.value).toBe('a chessboard')
+    expect(calls('workspaces:start')).toEqual([])
+    // Words that were already there are kept, and the new ones follow them
+    await key(box()!, 'Escape')
+    query = 'with a clock'
+    await draw()
+    await click([...host.querySelectorAll<HTMLButtonElement>('.grid-empty button')].find((b) => b.textContent === 'Make it')!)
+    expect(box()!.value).toBe('a chessboard\nwith a clock')
+  })
+})
+
+describe('the keys', () => {
+  /** Lays the cards out four to a row, as a desk draws them, for the arrows to go by. */
+  const laidOut = () => {
+    const all = cards()
+    for (const [i, el] of all.entries())
+      el.getBoundingClientRect = () => ({ left: 40 + (i % 4) * 340, top: 120 + Math.floor(i / 4) * 280, width: 320, height: 250 }) as DOMRect
+    return all
+  }
+
+  test('the arrows move among the cards as they lie, and stop at the edges', async () => {
+    await draw()
+    const all = laidOut()
+    all[0]!.focus()
+    await key(all[0]!, 'ArrowRight')
+    expect(document.activeElement).toBe(all[1])
+    await key(all[1]!, 'ArrowDown')
+    expect(document.activeElement).toBe(all[5])
+    await key(all[5]!, 'ArrowLeft')
+    expect(document.activeElement).toBe(all[4])
+    await key(all[4]!, 'ArrowUp')
+    expect(document.activeElement).toBe(all[0])
+    // Nowhere further that way: the keys stay, and the window does not scroll for the arrow
+    const up = await key(all[0]!, 'ArrowUp')
+    expect(document.activeElement).toBe(all[0])
+    expect(up.defaultPrevented).toBe(true)
+  })
+
+  test('typing a letter anywhere on the grid opens the composer with the letter typed, and the slash opens it', async () => {
+    await draw()
+    const first = cards()[0]!
+    first.focus()
+    const letter = await key(first, 'm')
+    expect(document.activeElement).toBe(box())
+    // The letter is put into the words, and is not typed a second time
+    expect(box()!.value).toBe('m')
+    expect(letter.defaultPrevented).toBe(true)
+    // While it is open, what is typed is the composer's own
+    await key(box()!, 'x')
+    expect(box()!.value).toBe('m')
+    await key(box()!, 'Escape')
+    expect(box()).toBeNull()
+    cards()[0]!.focus()
+    const slash = await key(cards()[0]!, '/')
+    expect(document.activeElement).toBe(box())
+    expect(box()!.value).toBe('m')
+    expect(slash.defaultPrevented).toBe(true)
+    await key(box()!, 'Escape')
+    // Not with a modifier held, which is the browser's or the finder's
+    cards()[0]!.focus()
+    await key(cards()[0]!, 'r', { ctrlKey: true })
+    await key(cards()[0]!, 'k', { metaKey: true })
+    expect(box()).toBeNull()
+    // And not from a button, whose keys are its own
+    const pinned = filter('Pinned')
+    pinned.focus()
+    await key(pinned, 'm')
+    expect(box()).toBeNull()
+  })
+
+  test('back from an opened page the keys are on its card', async () => {
+    const { noteOpen } = await import('./grid')
+    noteOpen({ slug: 'outage' })
+    await draw()
+    expect(document.activeElement).toBe(card('Outage note to customers'))
+    act(() => root.unmount())
+    host.remove()
+    // A page that is a workspace's face is that workspace's card
+    noteOpen({ slug: 'pr' })
+    await draw()
+    expect(document.activeElement).toBe(card('Pull request 557'))
+    act(() => root.unmount())
+    host.remove()
+    noteOpen({ workspace: LISBON.key })
+    await draw()
+    expect(document.activeElement).toBe(card('Three days in Lisbon'))
+  })
+
+  test('back from an opened page with the keys in a field, they stay there', async () => {
+    const { noteOpen } = await import('./grid')
+    const search = document.body.appendChild(document.createElement('input'))
+    try {
+      search.focus()
+      noteOpen({ slug: 'outage' })
+      await draw()
+      expect(document.activeElement).toBe(search)
+    } finally {
+      search.remove()
+    }
+  })
+})
+
+describe('a card’s menu', () => {
+  const ask = (el: Element) =>
+    act(async () => {
+      el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 300 }))
+    })
+
+  test('for a workspace it renames, copies the link, pins and archives, and archiving can be undone for a moment', async () => {
+    await draw()
+    await ask(card('Three days in Lisbon'))
+    expect(rows()).toEqual(['Rename', 'Copy link', 'Pin', 'Archive'])
+    await click(row('Rename'))
+    // The field keeps the keys: the menu that closed does not take them back to the card
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(r))
+      await new Promise((r) => requestAnimationFrame(r))
+    })
+    const input = host.querySelector('input.card-title') as HTMLInputElement
+    expect(document.activeElement).toBe(input)
+    expect(input.value).toBe('Three days in Lisbon')
+    await typeIn(input, 'Lisbon, in May')
+    await key(input, 'Enter')
+    expect(calls('workspaces:rename')).toEqual([{ key: LISBON.key, title: 'Lisbon, in May' }])
+    expect(host.querySelector('input.card-title')).toBeNull()
+    await ask(cards().at(-1)!)
+    await click(row('Archive'))
+    expect(calls('workspaces:archive')).toEqual([{ key: LISBON.key }])
+    expect(toasts().at(-1)).toBe('Archived “Three days in Lisbon”.Undo')
+    await click(host.querySelector('.toast button') as HTMLButtonElement)
+    expect(calls('workspaces:unarchive')).toEqual([{ key: LISBON.key }])
+  })
+
+  test('Escape in the field leaves a workspace’s name as it was', async () => {
+    await draw()
+    await ask(card('Three days in Lisbon'))
+    await click(row('Rename'))
+    const input = host.querySelector('input.card-title') as HTMLInputElement
+    await typeIn(input, 'Something else')
+    await key(input, 'Escape')
+    expect(calls('workspaces:rename')).toEqual([])
+    expect(card('Three days in Lisbon')).toBeDefined()
+  })
+
+  test('for a page it copies the link, pins and deletes, and deleting asks first', async () => {
+    await draw()
+    await ask(card('Outage note to customers'))
+    expect(rows()).toEqual(['Copy link', 'Pin', 'Delete'])
+    const asks: string[] = []
+    vi.stubGlobal('confirm', (words: string) => {
+      asks.push(words)
+      return asks.length > 1
+    })
+    await click(row('Delete'))
+    // Declined, nothing is deleted
+    expect(calls('artifacts:remove')).toEqual([])
+    await ask(card('Outage note to customers'))
+    await click(row('Delete'))
+    expect(asks).toEqual(['Delete “Outage note to customers”? It will leave every display.', 'Delete “Outage note to customers”? It will leave every display.'])
+    expect(calls('artifacts:remove')).toEqual([{ artifactId: 'id-outage' }])
+    vi.unstubAllGlobals()
+    // Once the keys are back on the card the first menu was closed over
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(r))
+    })
+    await ask(card('This morning’s brief'))
+    expect(rows()).toEqual(['Copy link', 'Unpin', 'Delete'])
+    // Closed with nothing chosen, the menu gives the keys back to its card
+    await key(document.activeElement!, 'Escape')
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(r))
+    })
+    expect(menu()).toBeNull()
+    expect(document.activeElement).toBe(card('This morning’s brief'))
+  })
+})
+
+describe('the archived pages', () => {
+  test('are led to from the grid’s foot once there are any, shown as cards, and each can be brought back', async () => {
+    await draw()
+    expect(host.querySelector('.grid-archived')).toBeNull()
+    const OLD = ws('woldaaaaaaaaaaaaaaaa', 'A scoreboard for the quiz', { archivedAt: NOW - 3 * 24 * 60 * MIN })
+    data['workspaces:archived'] = { count: 1, workspaces: [OLD], next: null }
+    await draw()
+    const archived = host.querySelector('.grid-archived') as HTMLButtonElement
+    expect(archived.textContent).toBe('Archived')
+    await click(archived)
+    expect(names()).toEqual(['A scoreboard for the quiz'])
+    expect(sub('A scoreboard for the quiz')).toBe('Claude Code · studio · 3 d ago')
+    expect(item('A scoreboard for the quiz').querySelector('.card-actions')).toBeNull()
+    await click(item('A scoreboard for the quiz').querySelector('.card-back') as HTMLButtonElement)
+    expect(calls('workspaces:unarchive')).toEqual([{ key: OLD.key }])
+    // All leads back to the grid
+    await click(filter('All'))
+    expect(names()).toHaveLength(6)
+  })
+
+  test('are still led to where nothing else is left: with every page archived, the way to them is under what is said to someone with no pages', async () => {
+    const OLD = ws('woldaaaaaaaaaaaaaaaa', 'A scoreboard for the quiz', { archivedAt: NOW - 3 * 24 * 60 * MIN })
+    data['workspaces:list'] = []
+    data['artifacts:list'] = []
+    data['workspaces:archived'] = { count: 1, workspaces: [OLD], next: null }
+    await draw()
+    expect(host.querySelector('.grid-toolbar')).toBeNull()
+    const archived = host.querySelector('.grid-archived') as HTMLButtonElement
+    expect(archived.textContent).toBe('Archived')
+    await click(archived)
+    expect(names()).toEqual(['A scoreboard for the quiz'])
+    // And back, to what someone with no pages is shown, with the way to them still there
+    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    expect(cards()).toHaveLength(0)
+    expect(host.querySelector('.grid-archived')).not.toBeNull()
+  })
+})
+
+describe('what starts an agent', () => {
+  const NEW = ws('wnewaaaaaaaaaaaaaaaa', 'A scoreboard for Friday', { facts: working, updatedAt: NOW })
+  /** Writes in the composer and sends it. */
+  const send = async (words: string, more: KeyboardEventInit = {}) => {
+    await click(host.querySelector('.pl-words') as HTMLElement)
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    await act(async () => {
+      set.call(box(), words)
+      box()!.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await key(box()!, 'Enter', more)
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+  }
+
+  test('is the pill, which floats over the grid’s foot, outside the grid', async () => {
+    await draw()
+    const dock = host.querySelector('.pl-dock') as HTMLElement
+    expect(dock.closest('main')).toBeNull()
+    expect(dock.previousElementSibling?.matches('main.grid-view')).toBe(true)
+    expect(dock.querySelector('.pl-say')!.textContent).toBe('Make something new')
+  })
+
+  test('counts at the pill’s end the cards at work, and that count shows them', async () => {
+    await draw()
+    const working = host.querySelector('.pl-working') as HTMLElement
+    expect(working.textContent).toBe('2 working')
+    await click(working)
+    expect(filter('Working').getAttribute('aria-pressed')).toBe('true')
+    expect(names()).toEqual(['Test run time', 'Release notes for version 50'])
+  })
+
+  test('with no pages and no workspaces there are no filters, and the pill is still there', async () => {
+    data['workspaces:list'] = []
+    data['artifacts:list'] = []
+    await draw()
+    expect(host.querySelector('.grid-toolbar')).toBeNull()
+    expect(cards()).toHaveLength(0)
+    expect(host.querySelector('.pl')).not.toBeNull()
+  })
+
+  test('after a start the person stays on Pages, and the new card comes up first after the pinned with the keys on it, and no other card moves', async () => {
+    await draw()
+    const before = names()
+    await send('A scoreboard for Friday')
+    expect(calls('workspaces:start')).toHaveLength(1)
+    expect(went).toEqual([])
+    expect(box()).toBeNull()
+    // The backend lists it a moment later
+    data['workspaces:list'] = [NEW, LISBON, NOTES, PR, RUNS]
+    await draw()
+    expect(names()).toEqual([before[0], 'A scoreboard for Friday', ...before.slice(1)])
+    expect(document.activeElement).toBe(card('A scoreboard for Friday'))
+  })
+
+  test('a start made while a filter or a search hides it shows everything, so that the new card is there', async () => {
+    query = 'lisbon'
+    await draw()
+    await click(filter('Pinned'))
+    await send('A scoreboard for Friday')
+    expect(queries).toEqual([''])
+    query = ''
+    await draw()
+    expect(filter('All').getAttribute('aria-pressed')).toBe('true')
+    // The backend lists it a moment later, and it goes first among everything but the pinned
+    data['workspaces:list'] = [NEW, LISBON, NOTES, PR, RUNS]
+    await draw()
+    expect(names().slice(0, 2)).toEqual(['This morning’s brief', 'A scoreboard for Friday'])
+    expect(document.activeElement).toBe(card('A scoreboard for Friday'))
+  })
+
+  test('Ctrl and Enter opens the new page, and so does every start once staying on Pages is switched off', async () => {
+    await draw()
+    await send('A scoreboard for Friday', { ctrlKey: true })
+    expect(went).toEqual(['/w/wnewaaaaaaaaaaaaaaaa'])
+    localStorage.setItem('it.start.stay', 'off')
+    await send('Another')
+    expect(went).toEqual(['/w/wnewaaaaaaaaaaaaaaaa', '/w/wnewaaaaaaaaaaaaaaaa'])
+  })
+})

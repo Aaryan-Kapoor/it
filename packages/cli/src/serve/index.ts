@@ -7,7 +7,7 @@ import path from 'node:path'
 import { contentPort } from '@it/protocol'
 import { connectorHeld, runConnector } from '../connector'
 import { eraseDeliveryRecovery } from '../delivery-recovery'
-import { elsewhere, inHome, type Machine, machine, machineFile, notSetUp, Problem, readJson, why, writePrivate } from '../lib'
+import { direct, elsewhere, inHome, type Machine, machine, machineFile, notSetUp, Problem, readJson, stallsSaid, tookSaid, why, writePrivate } from '../lib'
 import { conversationsFile } from '../publish'
 import { launcherLooked, RESTART_CODE, startsByItself, stopFile, supervised } from '../service'
 import { standalone, sweepOldPrograms } from '../upgrade'
@@ -28,6 +28,9 @@ import { watchTask } from './task'
  * and the service ends, and ends well, once that machine is not one of It's machines any more.
  */
 export async function serve(say: (line: string) => void = (line) => void process.stderr.write(`${line}\n`)): Promise<void> {
+  serviceBegan = performance.now()
+  // Where this program is held up, doing nothing else, for seconds at a time, that is written down
+  const unstall = stallsSaid(say, 'service')
   const asked = new AbortController()
   /** The signal that asked, which the connector is told in its turn. */
   let heard: NodeJS.Signals | undefined
@@ -100,6 +103,7 @@ export async function serve(say: (line: string) => void = (line) => void process
     }
   } finally {
     clearInterval(asking)
+    unstall()
     clearInterval(keeping)
     unwatch()
     process.off('SIGINT', hear)
@@ -159,6 +163,8 @@ async function portsFree(config: ServiceConfig): Promise<void> {
   }
 }
 
+/** When this program began to serve, by the clock that only goes forward. */
+let serviceBegan = performance.now()
 /** The backend, then the door, then the connector, and when the connector has stopped, the door and then the backend. Whether it ended as a failure. */
 async function here(
   config: ServiceConfig,
@@ -168,8 +174,22 @@ async function here(
   ready: () => void,
 ): Promise<boolean> {
   let failed = false
+  // How long the service took to come this far, from its own start: what it reads and checks before the backend
+  tookSaid(say, 'service_before_backend', serviceBegan)
+  let since = performance.now()
   await portsFree(config)
+  tookSaid(say, 'ports_free', since)
+  since = performance.now()
   const backend = await startBackend(config, say, asked.signal)
+  tookSaid(say, 'backend_start', since)
+  // How long the backend takes to answer its first question once it has started, which it is
+  // asked through the door by everything that asks whether It is running: written down only
+  // where that is long
+  const asking = performance.now()
+  void direct(`${backend.site}/health`, { signal: AbortSignal.any([asked.signal, AbortSignal.timeout(300_000)]) }).then(
+    () => tookSaid(say, 'backend_first_answer', asking),
+    () => tookSaid(say, 'backend_first_answer_failed', asking),
+  )
   /** Set once the service itself is stopping the backend, which is then not a backend that ended by itself. */
   let stopping = false
   try {
@@ -180,6 +200,7 @@ async function here(
       failed = true
       asked.abort()
     })
+    since = performance.now()
     const door = asked.signal.aborted
       ? null
       : await keptDoor(config, backend, say, asked.signal, () => {
@@ -187,6 +208,7 @@ async function here(
           failed = true
           asked.abort()
         })
+    tookSaid(say, 'door_open', since)
     try {
       if (door) {
         ready()
@@ -361,6 +383,7 @@ const NOTES = [
     'aliases.json',
     't3-threads.json',
     't3-asked.json',
+    't3-launched.json',
     'opencode-unclaimed.json',
     'tour-pictures.json',
     'cut-off.json',
@@ -698,7 +721,11 @@ async function keptDoor(
     }
   }
   // The service may be asked to stop before startup has returned this door's stop method.
+  // How the door stands is told before the service says it has started, so that the site and
+  // `it network` say how it really stands from then on: how long that took is written down where it is long
+  const telling0 = performance.now()
   if (!stopped) await unless(telling(), halted)
+  tookSaid(say, 'door_first_told', telling0)
   if (stopped) {
     signal.removeEventListener('abort', askedToStop)
     await now.door.stop().catch(() => {})

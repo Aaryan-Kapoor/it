@@ -11,6 +11,7 @@
 import type * as account from "../account.js";
 import type * as actions from "../actions.js";
 import type * as artifacts from "../artifacts.js";
+import type * as attention from "../attention.js";
 import type * as bridge from "../bridge.js";
 import type * as config from "../config.js";
 import type * as content from "../content.js";
@@ -23,6 +24,7 @@ import type * as files from "../files.js";
 import type * as http from "../http.js";
 import type * as keys from "../keys.js";
 import type * as lib_authz from "../lib/authz.js";
+import type * as lib_calls from "../lib/calls.js";
 import type * as lib_clash from "../lib/clash.js";
 import type * as lib_cookie from "../lib/cookie.js";
 import type * as lib_counted from "../lib/counted.js";
@@ -33,6 +35,7 @@ import type * as lib_listening from "../lib/listening.js";
 import type * as lib_log from "../lib/log.js";
 import type * as lib_signing from "../lib/signing.js";
 import type * as lib_tally from "../lib/tally.js";
+import type * as lib_workspace from "../lib/workspace.js";
 import type * as logs from "../logs.js";
 import type * as machines from "../machines.js";
 import type * as mounts from "../mounts.js";
@@ -45,6 +48,7 @@ import type * as sessions from "../sessions.js";
 import type * as state from "../state.js";
 import type * as tour from "../tour.js";
 import type * as turns from "../turns.js";
+import type * as workspaces from "../workspaces.js";
 
 import type {
   ApiFromModules,
@@ -56,6 +60,7 @@ declare const fullApi: ApiFromModules<{
   account: typeof account;
   actions: typeof actions;
   artifacts: typeof artifacts;
+  attention: typeof attention;
   bridge: typeof bridge;
   config: typeof config;
   content: typeof content;
@@ -68,6 +73,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   keys: typeof keys;
   "lib/authz": typeof lib_authz;
+  "lib/calls": typeof lib_calls;
   "lib/clash": typeof lib_clash;
   "lib/cookie": typeof lib_cookie;
   "lib/counted": typeof lib_counted;
@@ -78,6 +84,7 @@ declare const fullApi: ApiFromModules<{
   "lib/log": typeof lib_log;
   "lib/signing": typeof lib_signing;
   "lib/tally": typeof lib_tally;
+  "lib/workspace": typeof lib_workspace;
   logs: typeof logs;
   machines: typeof machines;
   mounts: typeof mounts;
@@ -90,6 +97,7 @@ declare const fullApi: ApiFromModules<{
   state: typeof state;
   tour: typeof tour;
   turns: typeof turns;
+  workspaces: typeof workspaces;
 }>;
 
 /**

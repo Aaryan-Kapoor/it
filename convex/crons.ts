@@ -13,4 +13,8 @@ crons.interval('retry content jobs', { minutes: 5 }, internal.content.kick, {})
 // The removing of what a change to thousands of a page's values left behind is carried on where a batch of it never came
 crons.interval('carry on removing what a change left behind', { minutes: 5 }, internal.state.carryOnForgetting, {})
 crons.interval('sweep old records', { hours: 1 }, internal.retention.sweep, {})
+// What an It from before calls left of a workspace's questions is settled
+crons.interval('settle old questions', { minutes: 1 }, internal.workspaces.settleOld, {})
+// A call whose small page never arrived is let go of
+crons.interval('sweep unsent calls', { hours: 1 }, internal.attention.sweep, {})
 export default crons

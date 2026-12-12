@@ -1,0 +1,435 @@
+// The composer: what the person writes for an agent to do, what goes with it, and every choice a
+// start is made with. The words have the room. At their corner are two marks, more room and
+// close. Under the words, in the box, is one row: the plus, the model with its effort, how it
+// asks, and send. Under the box is a thin row: the machine and the folder it runs in, and the
+// screen it is shown on. What is attached sits as chips over the words. Enter starts, Shift and
+// Enter is a new line, and Ctrl or ⌘ and Enter starts and opens the new page; Enter with nothing
+// written shakes the pill. Tab goes round what is in the composer while it is open. A start that
+// is refused says why here, and the composer stays open with the words. The start that is on its
+// way is kept apart from the composer that sent it, which is drawn afresh each time it opens:
+// closed and opened again before the answer, it is the same start still on its way, and never a
+// second one.
+import { TAKES } from '@it/protocol'
+import { useConvex } from 'convex/react'
+import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type Picked, Thumb, type useAttach } from './attach'
+import type { Choices } from './composer-choices'
+import { folderShort, PASTE_AS_FILE, screenChoices } from './composer-data'
+import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, PlusMenu, ShowMenu } from './composer-menus'
+import { Glyph } from './glyphs'
+import { displayKey, type Id, refusal, useBackendTakes, whenLetGo } from './lib'
+import { usePhone } from './pop'
+import { newClientId, type ScreenRow, startRefusal } from './start-data'
+import { type StartGoing, startWith } from './startfiles'
+
+/** Text that was pasted and became a file of its own, which can be put back into the words. */
+const pasted = new WeakSet<File>()
+let pastes = 0
+/** A file of pasted text, named so that several can be told apart. */
+export function pastedFile(text: string): File {
+  const file = new File([text], `Pasted text${++pastes > 1 ? ` ${pastes}` : ''}.txt`, { type: 'text/plain' })
+  pasted.add(file)
+  return file
+}
+
+/**
+ * The start that is on its way, and what became of the last one, kept in this tab apart from any
+ * composer: one may be closed, and another opened, before a start is answered. `id` is one id for
+ * one start, kept until it is answered, so that a start sent twice after a lost answer is the same
+ * start. It is kept to what was asked with it: changed afterwards, what is sent is another start,
+ * which the backend must not take for the first. `said` is why a start was refused, and the words
+ * it was refused for, which it is said beside and beside no others.
+ */
+interface Sending {
+  id: { asked: string; clientId: string } | null
+  busy: boolean
+  going: StartGoing | null
+  said: { of: string; text: string } | null
+}
+let sending: Sending = { id: null, busy: false, going: null, said: null }
+const sendingHearers = new Set<() => void>()
+const hearSending = (fn: () => void) => {
+  sendingHearers.add(fn)
+  return () => void sendingHearers.delete(fn)
+}
+const send = (change: Partial<Sending>) => {
+  sending = { ...sending, ...change }
+  for (const fn of sendingHearers) fn()
+}
+// What a start was asked with and refused for is the person's own: it goes when this browser lets go of what it keeps for them
+whenLetGo(() => send({ id: null, going: null, said: null }))
+
+/** What a start that was made had sent, and whether the composer that sent it is still the one open. */
+export interface Sent {
+  text: string
+  files: string[]
+  here: boolean
+}
+
+/** How tall the words grow before they scroll: about eight lines. */
+const LINES_MOST = 8
+
+export interface ComposerProps {
+  c: Choices
+  screens: readonly ScreenRow[]
+  now: number
+  text: string
+  onText: (text: string) => void
+  att: ReturnType<typeof useAttach>
+  /** A file that could not be added, said until it is put away. */
+  refusedFiles: string | null
+  onRefusedFiles: (why: string | null) => void
+  /** The screen it is to be shown on, or nothing for this one. */
+  show: string | null
+  onShow: (id: string | null) => void
+  /** Whether it has more room, as a large sheet. */
+  big: boolean
+  onBig: (big: boolean) => void
+  /** A menu to open as it is drawn, and why it was opened filled in, said until it starts. */
+  opened: { pick?: MenuName; note?: string } | null
+  onClose: () => void
+  /** Told when Enter or send is pressed with nothing written, which starts nothing. */
+  onNope: () => void
+  /** Told once a start is made: the page it made, whether the person asked for it to be opened, and what it had sent, which is then let go of. */
+  onStarted: (key: string, open: boolean, sent: Sent) => void
+}
+
+export function Composer({
+  c,
+  screens,
+  now,
+  text,
+  onText,
+  att,
+  refusedFiles,
+  onRefusedFiles,
+  show,
+  onShow,
+  big,
+  onBig,
+  opened,
+  onClose,
+  onNope,
+  onStarted,
+}: ComposerProps) {
+  const convex = useConvex()
+  const phone = usePhone()
+  const takesFiles = useBackendTakes(TAKES.workspaceFiles)
+  const takesShow = useBackendTakes(TAKES.startShowOn)
+  const [menu, setMenu] = useState<MenuName | null>(null)
+  const { busy, going, said: refused } = useSyncExternalStore(hearSending, () => sending)
+  const [filled, setFilled] = useState<string | null>(opened?.note ?? null)
+  const field = useRef<HTMLTextAreaElement>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const anchors = useRef<Partial<Record<MenuName, HTMLElement | null>>>({})
+  /** Whether this composer is the one that is open, which one that sent a start may no longer be when the start is answered. */
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+  /** Why the words as they stand were refused, where they were. */
+  const said = refused?.of === text ? refused.text : null
+
+  /** The words as they stand now, for a start that is answered after more was typed. */
+  const textNow = useRef(text)
+  textNow.current = text
+  const typed = text.trim()
+  const shown = screenChoices(screens).find((s) => s.id === show && s.usable) ?? null
+  const showId = shown?.id ?? null
+
+  // The keyboard is in the words as the composer opens, at their end, unless it opens on a choice
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, as it opens
+  useLayoutEffect(() => {
+    if (opened?.pick) return setMenu(opened.pick)
+    const f = field.current
+    f?.focus({ preventScroll: true })
+    f?.setSelectionRange(f.value.length, f.value.length)
+  }, [])
+
+  // The words grow with what is in them, to about eight lines, and then scroll
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again whenever the text or the room changes
+  useLayoutEffect(() => {
+    const f = field.current
+    if (!f || big) return
+    f.style.height = 'auto'
+    const style = getComputedStyle(f)
+    const line = Number.parseFloat(style.lineHeight) || 25.5
+    const pad = (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.paddingBottom) || 0)
+    f.style.height = `${Math.min(f.scrollHeight, Math.ceil(line * LINES_MOST + pad))}px`
+  }, [text, big, phone])
+
+  const closeMenu = (refocus: boolean) => {
+    setMenu(null)
+    if (refocus) field.current?.focus({ preventScroll: true })
+  }
+  const toggle = (name: MenuName) => setMenu((was) => (was === name ? null : name))
+
+  // ---------- starting ----------
+  const go = async (open: boolean) => {
+    // One start at a time, whichever composer sent the one that is on its way
+    if (sending.busy) return
+    if (!typed) return onNope()
+    // What is in the way is shown where it is chosen
+    if (!c.machine || !c.online) return setMenu('machine')
+    if (!c.app) return setMenu('model')
+    if (!c.folder) return setMenu('folder')
+    send({ busy: true, said: null })
+    setMenu(null)
+    c.quiet()
+    const files = takesFiles ? att.files.map((p) => p.file) : []
+    // What this start sends: once it is made, only that is cleared, and what was typed or added meanwhile stays
+    const sentText = text
+    const sentFiles = takesFiles ? att.files.map((p) => p.id) : []
+    const ask = {
+      machineId: c.machine.id as Id<'machines'>,
+      harness: c.app.harness,
+      ...(c.app.via === 't3' ? { via: 't3' as const } : {}),
+      folder: c.folder,
+      ...(c.asking ? { mode: c.asking.id } : {}),
+      ...(c.model ? { model: c.model.id } : {}),
+      ...(c.effort ? { effort: c.effort } : {}),
+      prompt: typed,
+      displayKey: displayKey(),
+      ...(takesShow && showId ? { showOn: showId as Id<'displays'> } : {}),
+    }
+    const asked = JSON.stringify([ask, att.files.map((p) => p.id)])
+    const id = sending.id?.asked === asked ? sending.id : { asked, clientId: newClientId() }
+    send({ id, going: files.length ? { sent: 0, waiting: false } : null })
+    const app = c.app.name
+    const machine = c.machine.name
+    try {
+      // It goes on its way whether or not this composer stays open, and is answered to whichever is
+      const { key } = await startWith(convex, { ...ask, clientId: id.clientId }, files, (gone) => send({ going: gone }))
+      send({ id: null, going: null })
+      setFilled(null)
+      onStarted(key, open, { text: sentText, files: sentFiles, here: alive.current })
+    } catch (err) {
+      const r = refusal(err) as ReturnType<typeof refusal> & Record<string, unknown>
+      // Refused for good: what is sent next is another start. Left unanswered, the same start is sent again
+      const forGood = (r.code !== 'error' && r.code !== 'unavailable') || (r.code === 'unavailable' && Boolean(r.off || r.paused))
+      send({
+        going: null,
+        ...(forGood ? { id: null } : {}),
+        said: {
+          of: sentText,
+          text: r.code === 'unavailable' && r.notPaired ? r.message : r.code === 'conflict' && r.locked ? r.message : startRefusal(r, app, machine),
+        },
+      })
+    } finally {
+      send({ busy: false })
+    }
+  }
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+    e.preventDefault()
+    void go(e.ctrlKey || e.metaKey)
+  }
+  /** Pasting a picture or a file adds it. Long text becomes a file of its own, which Edit puts back into the words. */
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!takesFiles) return
+    if (e.clipboardData?.files?.length) return att.onPaste(e)
+    const words = e.clipboardData?.getData('text/plain') ?? ''
+    if (words.length < PASTE_AS_FILE) return
+    e.preventDefault()
+    att.add([pastedFile(words)])
+  }
+  const edit = async (p: Picked) => {
+    const words = await p.file.text()
+    att.remove(p.id)
+    onText(textNow.current ? `${textNow.current.replace(/\s*$/, '\n')}${words}` : words)
+    field.current?.focus()
+  }
+
+  // What the composer says in a row of its own, where something is in the way
+  let note: { tone: 'bad' | 'wait'; text: ReactNode; act?: { label: string; run: () => void } } | null = null
+  if (said) note = { tone: 'bad', text: said }
+  else if (refusedFiles) note = { tone: 'wait', text: refusedFiles, act: { label: 'Got it', run: () => onRefusedFiles(null) } }
+  else if (going?.waiting) note = { tone: 'wait', text: 'It cannot be reached just now. The files go as soon as it can be, and the start with them.' }
+  else if (filled) note = { tone: 'wait', text: filled }
+
+  const sent = going && !going.waiting ? going.sent : undefined
+  const control = (name: MenuName, className: string, label: string, inner: ReactNode, more: { lit?: boolean; danger?: boolean; other?: boolean } = {}) => (
+    <button
+      type="button"
+      className={className}
+      ref={(el) => {
+        anchors.current[name] = el
+      }}
+      data-menu={name}
+      aria-haspopup="menu"
+      aria-expanded={menu === name}
+      aria-label={label}
+      data-lit={more.lit ? '' : undefined}
+      data-danger={more.danger ? '' : undefined}
+      data-other={more.other ? '' : undefined}
+      onClick={() => toggle(name)}
+    >
+      {inner}
+      {name !== 'plus' && <Glyph name="down" size={13} className="cp-down" />}
+    </button>
+  )
+  const notice = c.notice && (
+    <span className="cp-note" role="status">
+      <span>{c.notice.text}</span>
+      <button type="button" onClick={c.notice.undo}>
+        Undo
+      </button>
+    </span>
+  )
+  const menuProps = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, onClose: closeMenu }
+
+  return (
+    <div
+      ref={box}
+      className="cp"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Make something new"
+      data-big={big ? '' : undefined}
+      data-files={takesFiles && att.files.length ? '' : undefined}
+      data-busy={busy ? '' : undefined}
+      onKeyDown={(e) => {
+        if (e.defaultPrevented) return
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          onClose()
+        } else if (e.key === 'Tab') {
+          // The keys go round what is in the composer, and never to the page behind it
+          const all = [...(box.current?.querySelectorAll<HTMLElement>('button:not([disabled]), textarea, input:not([type="file"])') ?? [])]
+          const at = all.indexOf(document.activeElement as HTMLElement)
+          const to = all[(at + (e.shiftKey ? all.length - 1 : 1) + all.length) % all.length]
+          if (!to) return
+          e.preventDefault()
+          to.focus()
+        }
+      }}
+    >
+      <div className="cp-marks">
+        {!phone && (
+          <button type="button" className="cp-mark" aria-label={big ? 'Less room' : 'More room'} aria-pressed={big} onClick={() => onBig(!big)}>
+            <Glyph name={big ? 'shrink' : 'expand'} size={15} />
+          </button>
+        )}
+        <button type="button" className="cp-mark" aria-label="Close" onClick={onClose}>
+          <Glyph name="x" size={15} />
+        </button>
+      </div>
+      <div className="cp-atts">
+        {takesFiles &&
+          att.files.map((p) => (
+            <span key={p.id} className="cp-att" data-sending={sent !== undefined ? '' : undefined}>
+              <span className="cp-att-pic" data-file={p.file.type.startsWith('image/') ? undefined : ''}>
+                {p.file.type.startsWith('image/') ? <Thumb file={p.file} label={p.file.name} /> : <Glyph name="file" size={14} />}
+              </span>
+              <b title={p.file.name}>{p.file.name}</b>
+              {pasted.has(p.file) && !busy && (
+                <button type="button" className="cp-att-edit" onClick={() => void edit(p)}>
+                  Edit
+                </button>
+              )}
+              {!busy && (
+                <button
+                  type="button"
+                  className="cp-att-x"
+                  aria-label={`Take off ${p.file.name}`}
+                  onClick={() => {
+                    att.remove(p.id)
+                    // The keys go back to the words, where they were before the file was taken off
+                    field.current?.focus({ preventScroll: true })
+                  }}
+                >
+                  <Glyph name="x" size={12} />
+                </button>
+              )}
+              {sent !== undefined && <i className="cp-att-bar" style={{ width: `${Math.round(Math.min(1, sent) * 100)}%` }} />}
+            </span>
+          ))}
+      </div>
+      <textarea
+        ref={field}
+        className="cp-words"
+        rows={3}
+        aria-label="Make something new"
+        placeholder="Make something new"
+        value={text}
+        spellCheck
+        enterKeyHint="send"
+        onChange={(e) => {
+          onText(e.target.value)
+          send({ said: null })
+        }}
+        onKeyDown={onKey}
+        onPaste={onPaste}
+      />
+      <div className="cp-row">
+        {takesFiles && control('plus', 'cp-plus', 'Add', <Glyph name="plus" size={18} />)}
+        {control('model', 'cp-b', 'Model', <ModelSaid c={c} />, { lit: c.lit === 'model' })}
+        {c.asking && <span className="cp-sep" />}
+        {c.asking &&
+          control(
+            'asks',
+            'cp-b cp-asks',
+            'How it asks',
+            <>
+              <Glyph name={askGlyph(c.asking)} size={15} />
+              {!phone && <span>{c.asking.name}</span>}
+            </>,
+            { danger: c.asking.never },
+          )}
+        <span className="cp-grow" />
+        <button
+          type="button"
+          className="cp-send"
+          aria-label="Start"
+          aria-disabled={!typed || busy}
+          data-ready={typed ? '' : undefined}
+          onClick={() => void go(false)}
+        >
+          <Glyph name="up" size={18} />
+        </button>
+      </div>
+      {note && (
+        <p className="cp-said" data-tone={note.tone} role={note.tone === 'bad' ? 'alert' : 'status'}>
+          <i />
+          <span>{note.text}</span>
+          {note.act && (
+            <button type="button" onClick={note.act.run}>
+              {note.act.label}
+            </button>
+          )}
+        </p>
+      )}
+      {phone && notice && <div className="cp-note-row">{notice}</div>}
+      <div className="cp-where">
+        {!phone && <Glyph name="server" size={14} className="cp-wg" />}
+        {control('machine', 'cp-w', 'Machine', machineSaid(c, now), { lit: c.lit === 'machine' })}
+        {control(
+          'folder',
+          'cp-w cp-w--path',
+          'Folder',
+          <span className="cp-path" title={c.folder || undefined}>
+            <bdi>{c.folder ? (phone ? folderShort(c.folder) : c.folder) : 'no folder'}</bdi>
+          </span>,
+        )}
+        {!phone && notice}
+        <span className="cp-grow" />
+        {takesShow && (
+          <span className="cp-show">
+            {!phone && <Glyph name="display" size={14} className="cp-wg" />}
+            <span className="cp-label">Show on</span>
+            {control('show', 'cp-w', 'Show on', shown?.name ?? 'this screen', { other: showId !== null })}
+          </span>
+        )}
+      </div>
+      {menu === 'model' && <ModelMenu {...menuProps} />}
+      {menu === 'asks' && <AsksMenu {...menuProps} />}
+      {menu === 'machine' && <MachineMenu {...menuProps} />}
+      {menu === 'folder' && <FolderMenu {...menuProps} />}
+      {menu === 'show' && <ShowMenu screens={screens} show={showId} onShow={onShow} anchor={menuProps.anchor} onClose={closeMenu} />}
+      {menu === 'plus' && <PlusMenu onFiles={att.choose} anchor={menuProps.anchor} onClose={closeMenu} />}
+    </div>
+  )
+}

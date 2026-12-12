@@ -314,7 +314,8 @@ async function eraseEverything(config: ServiceConfig): Promise<string> {
 /** Every backend a test started in this program, stopped before the test's folder is removed. */
 let running: Running[]
 let said: string[]
-const say = (line: string) => void said.push(line)
+// How long a slow step took is written down where the machine was slow, and is no part of what these tests hold It to
+const say = (line: string) => void (line.startsWith('timing: ') || said.push(line))
 const start = async (config: ServiceConfig) => {
   const backend = await startBackend(config, say)
   running.push(backend)

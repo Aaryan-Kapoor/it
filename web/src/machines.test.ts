@@ -294,3 +294,15 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     expect(pick('Claude Code')).toBeNull()
   })
 })
+
+describe('the Machines page', () => {
+  test('is headed Machines, with Add a machine at the heading’s right, and says how long ago a machine was last seen', async () => {
+    machines = [machine(), machine({ id: 'm2', name: 'tower', runsIt: false, lastSeenAt: NOW - 4 * 60_000 })]
+    await shown()
+    const head = host.querySelector('.list-view > .list-head') as HTMLElement
+    expect(head.querySelector('h2')!.textContent).toBe('Machines')
+    expect(head.querySelector('button.primary')!.textContent).toBe('Add a machine')
+    expect(host.querySelector('.list-view')!.firstElementChild).toBe(head)
+    expect(host.textContent).toContain('Last seen 4 min ago')
+  })
+})

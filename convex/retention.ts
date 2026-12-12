@@ -13,6 +13,7 @@ import { removeLater } from './content'
 import { confirmed } from './deletions'
 import { REPORT_MS } from './displays'
 import { letGoOfFiles } from './files'
+import { forgetCalls } from './lib/calls'
 import { forgetCounts } from './lib/limits'
 import { log } from './lib/log'
 import { dropStaging, STAGING_MS } from './publish'
@@ -70,6 +71,8 @@ async function removeHangers(ctx: MutationCtx, artifactId: Id<'artifacts'>): Pro
     .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
     .take(HEAVY)
   for (const a of attachments) await letGoOfFiles(ctx, a._id, { bytesToo: false })
+  // The calls made for it, whose small pages' bytes go with the page's own folder as well
+  await forgetCalls(ctx, artifactId)
   const notifications = await ctx.db
     .query('notifications')
     .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
@@ -177,6 +180,19 @@ async function purge(ctx: MutationCtx, userId: Id<'users'>): Promise<boolean> {
     .withIndex('by_user', (q) => q.eq('userId', userId))
     .take(5)
   for (const t of tours) await ctx.db.delete(t._id)
+  // And their workspaces, with what their agents said and the messages of each. Each workspace's
+  // own record of what it was sent is among the pages above, and went with them
+  for (const table of ['workspaceMessages', 'workspaceNow', 'workspaces'] as const) {
+    const rows = await ctx.db
+      .query(table)
+      .withIndex((table === 'workspaces' ? 'by_user_archived' : 'by_user') as any, (q: any) => q.eq('userId', userId))
+      .take(LIGHT)
+    for (const r of rows) {
+      if (table === 'workspaces') await forgetCounts(ctx, r._id)
+      await ctx.db.delete(r._id)
+    }
+    if (rows.length === LIGHT) return true
+  }
   // And what their machines said of their conversations' turns
   const turns = await ctx.db
     .query('turns')

@@ -4,7 +4,7 @@ It runs on your own computer and answers that computer alone until you turn the 
 
 ## What leaves the machine
 
-Your pages and what you do on them are kept on the machine It runs on, in `~/.it`. It sends them only to the screens you paired and to your agents on the machines you enrolled, and nothing of them is sent to It's maker.
+Your pages, what you do on them and your workspaces are kept on the machine It runs on, in `~/.it`. It sends them only to the screens you paired and to your agents on the machines you enrolled, and nothing of them is sent to It's maker. An agent app that It starts for a workspace talks to the model it uses, wherever that model runs, as it does when you start it in its own window, and what you asked it and what it reads in your folder go there as they would.
 
 Four things do go out to the internet, and a fifth once you run `it https on`. The next section describes each: the download of the backend program, a look every half hour for a newer It unless you turn that off, counts of how It is used unless you turn them off, which hold nothing of what is on a page, a notification on its way to a browser that asked for them, whose text is sealed so that only that browser can read it, and, with `it https on`, the certificate Tailscale has made for the machine's name, which puts that name and your tailnet's name in public logs. A page an agent wrote is a web page besides, and may load whatever its author put in it. A player or a map that a page embeds from one of the providers on It's list is framed by the site and loaded by the browser from that provider, which is told the address the site was reached at: [What It protects](what-it-protects.md#a-player-or-a-map-in-a-page-is-the-providers) says more.
 

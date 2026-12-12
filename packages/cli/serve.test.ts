@@ -808,7 +808,8 @@ describe.skipIf(!program)('the backend program, started by the service', () => {
   const HOOK = 120_000
   let running: Running[]
   let said: string[]
-  const say = (line: string) => void said.push(line)
+  // How long a slow step took is written down where the machine was slow, and is no part of what these tests hold It to
+  const say = (line: string) => void (line.startsWith('timing: ') || said.push(line))
   const start = async (config: ServiceConfig) => {
     const backend = await startBackend(config, say)
     running.push(backend)
@@ -2140,7 +2141,7 @@ esac
     await first.ended
     expect(alive(left)).toBe(true)
     const said: string[] = []
-    const backend = await startBackend(config, (line) => void said.push(line))
+    const backend = await startBackend(config, (line) => void (line.startsWith('timing: ') || said.push(line)))
     try {
       expect(said[0]).toBe(`backend: one left running by a service that is gone is asked to stop (pid ${left})`)
       expect(alive(left)).toBe(false)

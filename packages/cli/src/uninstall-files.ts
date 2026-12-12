@@ -34,6 +34,7 @@ export const ROOT_FILES = [
   'aliases.json',
   't3-threads.json',
   't3-asked.json',
+  't3-launched.json',
   'opencode-unclaimed.json',
   'tour-pictures.json',
   'runs.json',

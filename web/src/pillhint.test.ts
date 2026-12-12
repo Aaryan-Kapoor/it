@@ -1,0 +1,214 @@
+// The pill's first word and What's new, in a stand-in browser with a stand-in backend. The word is
+// over the pill at rest for someone who has not used it, never takes the keyboard, and goes for
+// good once it is closed, once Try it or What's new is pressed, or once the pill is used by any
+// way; it is not drawn while a call waits. What's new shows one thing at a time, goes on and back
+// by its buttons, its dots and the arrows, says a figure large where an entry has one, and closes.
+import { getFunctionName } from 'convex/server'
+import { act, createElement, Fragment } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+
+/** The calls that are open, as the stand-in backend lists them. */
+let open: unknown[] = []
+vi.mock('convex/react', () => ({
+  useConvex: () => ({ mutation: async () => null, action: async () => null, query: async () => null }),
+  useMutation: () => async () => null,
+  useQuery: (fn: unknown) => (getFunctionName(fn as never) === 'attention:open' ? open : undefined),
+}))
+vi.mock('./lib', async (original) => ({
+  ...(await original<typeof import('./lib')>()),
+  displayKey: () => 'display-key-0000000000',
+  useBackendTakes: () => true,
+  backendTakes: () => true,
+}))
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let root: Root
+let host: HTMLElement
+const settle = (ms = 20) => act(async () => new Promise((r) => setTimeout(r, ms)))
+const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click())
+const hint = () => host.querySelector('.pl-hint')
+const composer = () => host.querySelector('.cp')
+const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === text)
+
+/** The pill as Pages draws it, with What's new beside it as the app draws it. */
+async function shown() {
+  const { Pill } = await import('./pill')
+  const { useWhatsNew, WhatsNew } = await import('./whatsnew')
+  function Pages() {
+    const [news, closeNews] = useWhatsNew()
+    return createElement(
+      Fragment,
+      null,
+      createElement(Pill, { machines: [], screens: [], now: Date.now(), onStarted: () => {} }),
+      news ? createElement(WhatsNew, { onClose: closeNews }) : null,
+    )
+  }
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+  await act(async () => root.render(createElement(Pages)))
+  await settle()
+}
+const gone = async () => {
+  await act(async () => root.unmount())
+  host.remove()
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  open = []
+  vi.resetModules()
+})
+afterEach(async () => {
+  await act(async () => root?.unmount())
+  host?.remove()
+})
+
+describe('the pill’s first word', () => {
+  test('is over the pill at rest for someone who has not used it, takes no keys, and goes for good once dismissed', async () => {
+    await shown()
+    expect(hint()?.textContent).toContain('Start an agent from here')
+    expect(hint()?.contains(document.activeElement)).toBe(false)
+    await click(host.querySelector('[aria-label="Dismiss"]'))
+    expect(hint()).toBeNull()
+    expect(localStorage.getItem('it.pillHint')).toBe('seen')
+    // Not again, in a tab opened afterwards
+    await gone()
+    await shown()
+    expect(hint()).toBeNull()
+  })
+
+  test('opens the composer with Try it, and is not drawn again once it is closed', async () => {
+    await shown()
+    await click(button('Try it'))
+    expect(composer()).not.toBeNull()
+    await act(async () => composer()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    await settle()
+    expect(composer()).toBeNull()
+    expect(hint()).toBeNull()
+  })
+
+  test('goes for good once the pill is opened by any other way', async () => {
+    await shown()
+    await click(host.querySelector('.pl-words'))
+    expect(composer()).not.toBeNull()
+    expect(localStorage.getItem('it.pillHint')).toBe('seen')
+    await gone()
+    await shown()
+    expect(hint()).toBeNull()
+  })
+
+  test('closes with Escape from where the keys are in it', async () => {
+    await shown()
+    await act(async () => button('Try it')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(hint()).toBeNull()
+    expect(composer()).toBeNull()
+    expect(localStorage.getItem('it.pillHint')).toBe('seen')
+  })
+
+  test('is not drawn while a call waits for the person', async () => {
+    open = [
+      { id: 'call1', sentence: 'May I go on?', at: Date.now() - 1000, framed: false, name: 'Plan', page: { slug: 'plan', title: 'Plan' }, workspace: null },
+    ]
+    await shown()
+    expect(host.querySelector('.pl-need')).not.toBeNull()
+    expect(hint()).toBeNull()
+    // Nor is it taken for seen: it comes once nothing waits
+    expect(localStorage.getItem('it.pillHint')).toBeNull()
+  })
+
+  test('opens What’s new, which is then always at hand from the bar’s menu and not from the word', async () => {
+    await shown()
+    await click(button('What’s new'))
+    expect(host.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Start an agent from Pages')
+    expect(hint()).toBeNull()
+    expect(localStorage.getItem('it.pillHint')).toBe('seen')
+  })
+})
+
+describe('What’s new', () => {
+  async function opened(news?: unknown) {
+    const { WhatsNew } = await import('./whatsnew')
+    let closed = 0
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(WhatsNew, { onClose: () => void closed++, ...(news ? { news: news as never } : {}) })))
+    return { closed: () => closed }
+  }
+  const title = () => host.querySelector('[role="dialog"]')?.getAttribute('aria-label')
+  const line = () => host.querySelector('.wn-line')?.textContent
+  const current = () => host.querySelector('.wn-dot[aria-current]')?.getAttribute('aria-label')
+
+  test('shows one thing at a time, with its picture, and goes on and back by its buttons, its dots and the arrows', async () => {
+    const { NEWS } = await import('./whatsnew')
+    const { closed } = await opened()
+    expect(NEWS.map((n) => n.id)).toEqual(['pill', 'calls', 'clicks'])
+    expect(title()).toBe('Start an agent from Pages')
+    expect(line()).toBe('Tap the pill, pick an agent and say what you need.')
+    expect(host.querySelector('.wn-stage .cp')).not.toBeNull()
+    // The picture is no part of what is pressed or read aloud
+    expect(host.querySelector('.wn-stage')?.getAttribute('aria-hidden')).toBe('true')
+    expect(button('Back')).toBeUndefined()
+    await click(button('Next'))
+    expect(title()).toBe('Your agent can ask you')
+    expect(host.querySelector('.wn-stage .cw-head')).not.toBeNull()
+    expect(current()).toBe('2 of 3: Your agent can ask you')
+    await act(async () => button('Next')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
+    expect(title()).toBe('More reliable clicks')
+    expect(button('Done')).not.toBeUndefined()
+    await act(async () => button('Done')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })))
+    expect(title()).toBe('Your agent can ask you')
+    await click(host.querySelector('.wn-dot'))
+    expect(title()).toBe('Start an agent from Pages')
+    await click(host.querySelectorAll('.wn-dot')[2])
+    await click(button('Done'))
+    expect(closed()).toBe(1)
+  })
+
+  test('holds in the call’s panel a question that can be answered: its scrubber moves the scene and lights its frame, its arrows scrub and do not turn the panel, and the frame used goes on the page as its cover', async () => {
+    await opened()
+    // The other panels' pictures are no part of what is pressed or read aloud; this one is
+    await click(button('Next'))
+    const stage = host.querySelector('.wn-stage')!
+    expect(stage.hasAttribute('inert')).toBe(false)
+    expect(stage.getAttribute('aria-hidden')).toBeNull()
+    expect(stage.querySelector('.cw-head')?.textContent).toContain('Afterglow premiere')
+    expect(stage.querySelector('.wn-cut-ask')?.textContent).toContain('Which frame should be the cover?')
+    const scrub = host.querySelector('input.wn-cut-scrub') as HTMLInputElement
+    expect(scrub.getAttribute('aria-label')).toBe('Scrub the trailer')
+    expect(scrub.getAttribute('aria-valuetext')).toBe('00:02:10')
+    const sun = () => Number(host.querySelector('.wn-cut-view svg circle:nth-of-type(2)')?.getAttribute('cy'))
+    const lit = () => [...host.querySelectorAll('.wn-cut-frame')].findIndex((f) => f.hasAttribute('data-on'))
+    const before = sun()
+    expect(lit()).toBe(2)
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      set.call(scrub, '192')
+      scrub.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(scrub.getAttribute('aria-valuetext')).toBe('00:08:00')
+    expect(host.querySelector('.wn-cut-time')?.textContent).toBe('00:08:00')
+    // The sun has set lower, behind the mountains, and the last frame is the one lit
+    expect(sun()).toBeGreaterThan(before)
+    expect(lit()).toBe(7)
+    await act(async () => scrub.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })))
+    expect(title()).toBe('Your agent can ask you')
+    // Used, the frame is the premiere page's cover, drawn small, and that is said, with a way to choose again
+    const chosen = sun()
+    await click(button('Use this frame'))
+    expect(host.querySelector('.wn-cut-done')?.textContent).toContain('Cover applied')
+    expect(host.querySelector('.wn-cut-done')?.textContent).toContain('00:08:00')
+    expect(Number(host.querySelector('.wn-premiere-cover svg circle:nth-of-type(2)')?.getAttribute('cy'))).toBe(chosen)
+    expect(host.querySelector('input.wn-cut-scrub')).toBeNull()
+    await click(button('Choose again'))
+    expect(host.querySelector('input.wn-cut-scrub')).not.toBeNull()
+    expect(host.querySelector('.wn-cut-done')).toBeNull()
+  })
+
+  test('says a figure large where an entry has one in place of a picture', async () => {
+    await opened([{ id: 'speed', headline: 'Pages open faster', sentence: 'The grid of pages draws at once.', figure: '12×' }])
+    expect(host.querySelector('.wn-figure')?.textContent).toBe('12×')
+    expect(button('Done')).not.toBeUndefined()
+    expect(host.querySelector('.wn-dots')?.children).toHaveLength(1)
+  })
+})
