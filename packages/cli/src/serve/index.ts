@@ -904,8 +904,10 @@ export async function connector(
   relaunchWhenFree = false,
   alone = false,
 ): Promise<boolean> {
+  // A stop asked for before the pause began, while a failure was being reported say, ends it at once
   const pause = (ms: number) =>
     new Promise<void>((resolve) => {
+      if (asked.aborted) return resolve()
       const done = () => {
         clearTimeout(timer)
         asked.removeEventListener('abort', done)
