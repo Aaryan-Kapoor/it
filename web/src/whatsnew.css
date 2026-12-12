@@ -76,7 +76,7 @@
 }
 .wn-cut-view {
   position: relative;
-  height: 220px;
+  height: 168px;
   border-radius: 10px;
   overflow: hidden;
   cursor: ew-resize;
@@ -132,7 +132,7 @@
 }
 .wn-cut-scrub {
   flex: 1;
-  height: 28px;
+  height: 40px;
   margin: 0;
   background: none;
   accent-color: #fff1c9;
@@ -156,17 +156,17 @@
 .wn-cut-scrub::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 22px;
-  height: 22px;
-  margin-top: -9px;
+  width: 28px;
+  height: 28px;
+  margin-top: -12px;
   border: 0;
   border-radius: 50%;
   background: #fff1c9;
   box-shadow: 0 0 0 5px rgba(255, 241, 201, 0.18);
 }
 .wn-cut-scrub::-moz-range-thumb {
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   border: 0;
   border-radius: 50%;
   background: #fff1c9;
@@ -186,6 +186,123 @@
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   color: rgba(246, 236, 210, 0.78);
+}
+/* The one question the call asks, over the trailer */
+.wn-cut-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+.wn-cut-ask b {
+  font-size: 18px;
+  font-weight: 650;
+}
+.wn-cut-ask span {
+  color: rgba(246, 236, 210, 0.66);
+  font-size: 13px;
+}
+.wn-cut-use,
+.wn-cut-again {
+  flex: none;
+  height: 42px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 21px;
+  font-size: 14.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.wn-cut-use {
+  background: #fff1c9;
+  color: #2a0f24;
+}
+.wn-cut-again {
+  margin-left: auto;
+  background: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 241, 201, 0.4);
+  color: #f4e9cf;
+}
+.wn-cut-use:focus-visible,
+.wn-cut-again:focus-visible {
+  outline: 2px solid #fff1c9;
+  outline-offset: 3px;
+}
+/* The premiere page the agent is building, drawn small, with the frame that was used as its cover */
+.wn-premiere {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr;
+  gap: 14px;
+  padding: 12px;
+  border-radius: 12px;
+  background: #f6efe0;
+  color: #2a0f24;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wn-premiere {
+    animation: wn-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+.wn-premiere-cover {
+  position: relative;
+  height: 196px;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.wn-premiere-cover svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.wn-premiere-cover .wn-cut-title {
+  top: 18px;
+  font-size: 40px;
+}
+.wn-premiere-info {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+.wn-premiere-info b {
+  font:
+    800 30px / 1 "Arial Narrow",
+    "Roboto Condensed",
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.wn-premiere-info span {
+  color: #6b4a5c;
+  font-size: 14px;
+}
+.wn-premiere-info i {
+  align-self: flex-start;
+  margin-top: 10px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: #2a0f24;
+  color: #f6efe0;
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 650;
+}
+.wn-cut-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+}
+.wn-cut-done svg {
+  color: #b5f0a0;
+}
+.wn-cut-done span {
+  color: rgba(246, 236, 210, 0.66);
+  font-family: var(--mono);
+  font-size: 12.5px;
 }
 /* A press on a page going to its agent */
 .wn-click {
@@ -349,7 +466,8 @@
     zoom: 0.5;
   }
   .wn-call {
-    zoom: 0.54;
+    width: 520px;
+    zoom: 0.66;
   }
   .wn-click {
     zoom: 0.8;
@@ -360,7 +478,8 @@
     zoom: 0.42;
   }
   .wn-call {
-    zoom: 0.46;
+    width: 400px;
+    zoom: 0.7;
   }
   .wn-click {
     zoom: 0.7;
@@ -374,7 +493,8 @@
     zoom: 0.38;
   }
   .wn-call {
-    zoom: 0.42;
+    width: 400px;
+    zoom: 0.62;
   }
   .wn-click {
     zoom: 0.62;
@@ -385,7 +505,8 @@
     zoom: 0.34;
   }
   .wn-call {
-    zoom: 0.38;
+    width: 400px;
+    zoom: 0.55;
   }
   .wn-click {
     zoom: 0.56;
@@ -396,6 +517,6 @@
     height: 184px;
   }
   .wn-stage[data-live] {
-    height: 200px;
+    height: 276px;
   }
 }

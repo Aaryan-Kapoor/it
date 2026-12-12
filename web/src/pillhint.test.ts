@@ -150,14 +150,14 @@ describe('What’s new', () => {
     expect(host.querySelector('.wn-stage')?.getAttribute('aria-hidden')).toBe('true')
     expect(button('Back')).toBeUndefined()
     await click(button('Next'))
-    expect(title()).toBe('Your agent can call you')
+    expect(title()).toBe('Your agent can ask you')
     expect(host.querySelector('.wn-stage .cw-head')).not.toBeNull()
-    expect(current()).toBe('2 of 3: Your agent can call you')
+    expect(current()).toBe('2 of 3: Your agent can ask you')
     await act(async () => button('Next')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })))
     expect(title()).toBe('More reliable clicks')
     expect(button('Done')).not.toBeUndefined()
     await act(async () => button('Done')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })))
-    expect(title()).toBe('Your agent can call you')
+    expect(title()).toBe('Your agent can ask you')
     await click(host.querySelector('.wn-dot'))
     expect(title()).toBe('Start an agent from Pages')
     await click(host.querySelectorAll('.wn-dot')[2])
@@ -165,16 +165,17 @@ describe('What’s new', () => {
     expect(closed()).toBe(1)
   })
 
-  test('holds in the call’s panel a small page that can be used: its scrubber moves the scene and lights its frame, and its arrows scrub and do not turn the panel', async () => {
+  test('holds in the call’s panel a question that can be answered: its scrubber moves the scene and lights its frame, its arrows scrub and do not turn the panel, and the frame used goes on the page as its cover', async () => {
     await opened()
     // The other panels' pictures are no part of what is pressed or read aloud; this one is
     await click(button('Next'))
     const stage = host.querySelector('.wn-stage')!
     expect(stage.hasAttribute('inert')).toBe(false)
     expect(stage.getAttribute('aria-hidden')).toBeNull()
-    expect(stage.querySelector('.cw-head')?.textContent).toContain('Trailer, first cut')
+    expect(stage.querySelector('.cw-head')?.textContent).toContain('Afterglow premiere')
+    expect(stage.querySelector('.wn-cut-ask')?.textContent).toContain('Which frame should be the cover?')
     const scrub = host.querySelector('input.wn-cut-scrub') as HTMLInputElement
-    expect(scrub.getAttribute('aria-label')).toBe('Scrub the cut')
+    expect(scrub.getAttribute('aria-label')).toBe('Scrub the trailer')
     expect(scrub.getAttribute('aria-valuetext')).toBe('00:02:10')
     const sun = () => Number(host.querySelector('.wn-cut-view svg circle:nth-of-type(2)')?.getAttribute('cy'))
     const lit = () => [...host.querySelectorAll('.wn-cut-frame')].findIndex((f) => f.hasAttribute('data-on'))
@@ -191,7 +192,17 @@ describe('What’s new', () => {
     expect(sun()).toBeGreaterThan(before)
     expect(lit()).toBe(7)
     await act(async () => scrub.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })))
-    expect(title()).toBe('Your agent can call you')
+    expect(title()).toBe('Your agent can ask you')
+    // Used, the frame is the premiere page's cover, drawn small, and that is said, with a way to choose again
+    const chosen = sun()
+    await click(button('Use this frame'))
+    expect(host.querySelector('.wn-cut-done')?.textContent).toContain('Cover applied')
+    expect(host.querySelector('.wn-cut-done')?.textContent).toContain('00:08:00')
+    expect(Number(host.querySelector('.wn-premiere-cover svg circle:nth-of-type(2)')?.getAttribute('cy'))).toBe(chosen)
+    expect(host.querySelector('input.wn-cut-scrub')).toBeNull()
+    await click(button('Choose again'))
+    expect(host.querySelector('input.wn-cut-scrub')).not.toBeNull()
+    expect(host.querySelector('.wn-cut-done')).toBeNull()
   })
 
   test('says a figure large where an entry has one in place of a picture', async () => {

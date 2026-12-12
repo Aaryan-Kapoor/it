@@ -127,12 +127,15 @@ function Scene({ t, id }: { t: number; id: string }) {
 }
 
 /**
- * A small page an agent might send in a call: a cut of a film, with its scene, its frames and a
- * scrubber, drawn here inside the window of calls, which can be dragged or moved with the arrow
- * keys and sends nothing.
+ * The call of an agent that is building a premiere page while the person is away: one question,
+ * which frame of the trailer is to be the page's cover, asked with the trailer to scrub, by
+ * dragging its scene or its scrubber or with the arrow keys. Used, the frame goes on the page,
+ * drawn small, and that is said. All of it is drawn here and sends nothing.
  */
-function CutPicture() {
+function CoverPicture() {
   const [t, setT] = useState(0.3)
+  /** The moment of the frame that was used as the cover, while it is shown on the page. */
+  const [cover, setCover] = useState<number | null>(null)
   const view = useRef<HTMLDivElement>(null)
   const at = (x: number) => {
     const r = view.current?.getBoundingClientRect()
@@ -145,7 +148,7 @@ function CutPicture() {
       <section className="cw">
         <header className="cw-head">
           <span className="cw-name">
-            <span>Trailer, first cut</span>
+            <span>Afterglow premiere</span>
           </span>
           <span className="cw-gap" />
           <span className="cw-pager">
@@ -153,42 +156,73 @@ function CutPicture() {
           </span>
           <span className="cw-later">Later</span>
         </header>
-        <div className="wn-cut" style={{ '--t': t } as CSSProperties}>
-          <div
-            ref={view}
-            className="wn-cut-view"
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId)
-              at(e.clientX)
-            }}
-            onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && at(e.clientX)}
-          >
-            <Scene t={t} id="wn-cut" />
-            <b className="wn-cut-title">Afterglow</b>
+        {cover === null ? (
+          <div className="wn-cut" style={{ '--t': t } as CSSProperties}>
+            <p className="wn-cut-ask">
+              <b>Which frame should be the cover?</b>
+              <span>For the premiere page I’m building</span>
+            </p>
+            <div
+              ref={view}
+              className="wn-cut-view"
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture(e.pointerId)
+                at(e.clientX)
+              }}
+              onPointerMove={(e) => e.currentTarget.hasPointerCapture(e.pointerId) && at(e.clientX)}
+            >
+              <Scene t={t} id="wn-cut" />
+              <b className="wn-cut-title">Afterglow</b>
+            </div>
+            <div className="wn-cut-strip" aria-hidden="true">
+              {Array.from({ length: frames }, (_, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: the frames are a fixed row, one for each moment
+                <span key={i} className="wn-cut-frame" data-on={i === picked ? '' : undefined}>
+                  <Scene t={i / (frames - 1)} id={`wn-frame-${i}`} />
+                </span>
+              ))}
+            </div>
+            <div className="wn-cut-bar">
+              <input
+                type="range"
+                className="wn-cut-scrub"
+                min={0}
+                max={CUT_S * CUT_FPS}
+                step={1}
+                value={Math.round(t * CUT_S * CUT_FPS)}
+                aria-label="Scrub the trailer"
+                aria-valuetext={cutTime(t)}
+                onChange={(e) => setT(Number(e.target.value) / (CUT_S * CUT_FPS))}
+              />
+              <span className="wn-cut-time">{cutTime(t)}</span>
+              <button type="button" className="wn-cut-use" onClick={() => setCover(t)}>
+                Use this frame
+              </button>
+            </div>
           </div>
-          <div className="wn-cut-strip" aria-hidden="true">
-            {Array.from({ length: frames }, (_, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: the frames are a fixed row, one for each moment
-              <span key={i} className="wn-cut-frame" data-on={i === picked ? '' : undefined}>
-                <Scene t={i / (frames - 1)} id={`wn-frame-${i}`} />
+        ) : (
+          <div className="wn-cut" data-done="">
+            <div className="wn-premiere">
+              <span className="wn-premiere-cover">
+                <Scene t={cover} id="wn-cover" />
+                <b className="wn-cut-title">Afterglow</b>
               </span>
-            ))}
+              <span className="wn-premiere-info">
+                <b>Premiere</b>
+                <span>Friday, 8 pm</span>
+                <i>Get tickets</i>
+              </span>
+            </div>
+            <p className="wn-cut-done" role="status">
+              <Glyph name="check" size={16} />
+              <b>Cover applied</b>
+              <span>at {cutTime(cover)}</span>
+              <button type="button" className="wn-cut-again" onClick={() => setCover(null)}>
+                Choose again
+              </button>
+            </p>
           </div>
-          <div className="wn-cut-bar">
-            <input
-              type="range"
-              className="wn-cut-scrub"
-              min={0}
-              max={CUT_S * CUT_FPS}
-              step={1}
-              value={Math.round(t * CUT_S * CUT_FPS)}
-              aria-label="Scrub the cut"
-              aria-valuetext={cutTime(t)}
-              onChange={(e) => setT(Number(e.target.value) / (CUT_S * CUT_FPS))}
-            />
-            <span className="wn-cut-time">{cutTime(t)}</span>
-          </div>
-        </div>
+        )}
       </section>
     </div>
   )
@@ -227,9 +261,9 @@ export const NEWS: News[] = [
   },
   {
     id: 'calls',
-    headline: 'Your agent can call you',
-    sentence: 'Your agent can build a tool right inside a call. Drag the timeline to pick a frame.',
-    picture: CutPicture,
+    headline: 'Your agent can ask you',
+    sentence: 'When your agent needs a decision, answer from the pill without going back to the page.',
+    picture: CoverPicture,
     live: true,
   },
   {
