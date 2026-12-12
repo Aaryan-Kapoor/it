@@ -300,8 +300,8 @@
   .menu-pop {
     border-color: rgba(0, 0, 0, 0.3);
     box-shadow:
-      0 2px 6px rgba(16, 18, 22, 0.08),
-      0 18px 40px -16px rgba(16, 18, 22, 0.28);
+      0 2px 6px rgba(0, 0, 0, 0.08),
+      0 18px 40px -16px rgba(0, 0, 0, 0.28);
   }
 }
 
