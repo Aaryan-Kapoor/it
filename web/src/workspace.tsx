@@ -373,6 +373,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
           harness={page.session?.harness ?? page.agent}
           agent={app}
           stoppedAt={page.stoppedAt}
+          stoppedSequence={(page as { stoppedSequence?: number | null }).stoppedSequence ?? null}
           wakeFailed={page.wakeFailed}
           answeredAt={page.answeredAt ?? null}
           turn={(page as { turn?: Turn | null }).turn ?? null}

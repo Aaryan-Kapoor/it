@@ -75,6 +75,8 @@ const stand = vi.hoisted(() => ({
   doorHeld: null as null | Promise<void>,
   /** How the live connection tells the connector that It refused this machine as nobody, with the refusal: a test tells it so as the connection would. */
   notKnown: null as null | ((why: unknown) => void),
+  /** How many times It's door has answered. */
+  doorAnswered: 0,
   /** How far this machine's clock is ahead of It's, which says its time at its door. */
   fast: 0,
   /**
@@ -127,6 +129,14 @@ const stand = vi.hoisted(() => ({
     claimsUnread: false,
     /** Where it is set, the thread a command named is answered for only once it has settled. */
     claimAfter: null as Promise<void> | null,
+    /** The threads that are running a turn, as T3 Code's snapshot of each says (`t3TurnRunning`). */
+    busy: new Set<string>(),
+    /** Whether T3 Code could not say whether a thread is running a turn, as where the thread could not be read. */
+    turnUnknown: false,
+    /** Every time it was asked whether a thread is running a turn, by the thread. */
+    turnsAsked: [] as string[],
+    /** Where it is set, whether a thread is running a turn, as it was when asked, is answered only once it has settled. */
+    turnAfter: null as Promise<void> | null,
   },
 }))
 // T3 Code is asked over its own server and its own command (t3.test.ts tries what is read from
@@ -137,6 +147,7 @@ vi.mock('./src/t3', async (original) => ({
   t3Refusal: () => stand.t3.refusal ?? undefined,
   // T3 Code offers no model of its own here, so a thread offers what its app does
   t3Offers: async () => undefined,
+  t3Tells: () => {},
   t3Search: () => ({}),
   t3Held: (search: { held?: number }) => search.held ?? 0,
   t3Counted: (search: { held?: number }) => ({ read: search.held ?? 0, listed: 2 * (search.held ?? 0) }),
@@ -204,6 +215,13 @@ vi.mock('./src/t3', async (original) => ({
   t3Stop: async (_t3: unknown, thread: string, what: string) => {
     stand.t3.stops.push({ thread, what })
     return null
+  },
+  // Whether a thread is running a turn: where the test says it is, and not known where the test says T3 Code could not say
+  t3TurnRunning: async (_t3: unknown, thread: string) => {
+    stand.t3.turnsAsked.push(thread)
+    const running = stand.t3.turnUnknown ? undefined : stand.t3.busy.has(thread)
+    await stand.t3.turnAfter
+    return running
   },
 }))
 // Who has a Codex conversation open is read from Codex's own folder and from the system
@@ -343,6 +361,7 @@ vi.mock('./src/lib', async (original) => {
     },
     backendDoor: async () => {
       await stand.doorHeld
+      stand.doorAnswered++
       return stand.takes === undefined ? undefined : { takes: stand.takes ? Object.values(TAKES) : [], now: Date.now() - stand.fast }
     },
     live: (onNotKnown?: (why: unknown) => void) => ({
@@ -562,6 +581,7 @@ afterEach(async () => {
   stand.takes = true
   stand.doorHeld = null
   stand.notKnown = null
+  stand.doorAnswered = 0
   stand.fast = 0
   stand.answer = null
   stand.detecting = 0
@@ -579,7 +599,11 @@ afterEach(async () => {
     runsAfter: null,
     claimsUnread: false,
     claimAfter: null,
+    turnUnknown: false,
+    turnAfter: null,
   })
+  stand.t3.busy.clear()
+  stand.t3.turnsAsked.length = 0
   stand.t3.claimsAsked.length = 0
   stand.t3.threads.clear()
   stand.t3.asked.length = 0
@@ -955,6 +979,20 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     expect((await waitingFor(1))?.ok).toBe(true)
   })
 
+  test('A closed conversation never heard from, whose `it wait` has just ended, is not reopened for what is done before its agent waits again, while one with no wait is.', async () => {
+    await start()
+    stand.closed.add('thread-7')
+    stand.closed.add('thread-8')
+    stand.watching.get('machines:me')!({ wanted: ['codex'], wakes: [{ harness: 'codex', since: Date.now() - 60_000 }] })
+    expect((await waitingFor(7))?.ok).toBe(true)
+    await local('/waiting', { method: 'POST', body: { id: 'waiter-7', done: true } })
+    offered(click(7), click(8))
+    // Reopened, its agent would answer in a second copy of the turn that is about to wait for it
+    await until(() => called('delivery:claim').includes('click-8'))
+    await pause(1500)
+    expect(called('delivery:claim')).not.toContain('click-7')
+  })
+
   test('A legacy conversation with no profile receives its click through Codex’s queue in the service’s environment.', async () => {
     stand.profiles = false
     await start('socket', {}, (home) => {
@@ -1110,7 +1148,8 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
   const waitingFor = async (n: number, lost = false) => {
     const answer = await local<{ ok: boolean; clicks?: { id: string }[] }>('/waiting', {
       method: 'POST',
-      body: { id: `waiter-${n}`, session: { harness: 'codex', id: `thread-${n}` }, ...(printed.has(n) ? { got: printed.get(n) } : {}) },
+      // As `it wait` asks: saying that it tells It of a hand-over by the receipt a click is given with
+      body: { id: `waiter-${n}`, session: { harness: 'codex', id: `thread-${n}` }, receipts: true, ...(printed.has(n) ? { got: printed.get(n) } : {}) },
     })
     if (!lost && answer?.clicks?.length) printed.set(n, [...(printed.get(n) ?? []), ...answer.clicks.map((c) => c.id)])
     return answer
@@ -5026,6 +5065,397 @@ describe.skipIf(process.platform === 'win32')('a click claimed for an add-on tha
   })
 })
 
+describe.skipIf(process.platform === 'win32')('receipts, by which what this machine says of one taking of a click is told from what it says of another', () => {
+  const RECEIPT = /^[A-Za-z0-9_-]{16,64}$/
+  const pi = { harness: 'pi', id: 'conversation-1' }
+  /** A click for the Pi conversation, which its add-on asks for, or with a thread named, for a Codex conversation that some Codex has open. */
+  const click = (n: number, thread?: number) => ({
+    id: `click-${n}`,
+    artifact: `page-${n}`,
+    title: 'A page',
+    name: 'approve',
+    payload: '{"plan":"B"}',
+    at: Date.now() - 10_000 + n,
+    attended: true,
+    session: thread === undefined ? pi : { harness: 'codex', id: `thread-${thread}` },
+  })
+  const offered = (...clicks: ReturnType<typeof click>[]) => stand.watching.get('delivery:inboxPage')!(clicks)
+  /** What It was told with each call of a function, in order. */
+  const told = (name: string) => stand.calls.filter((c) => c.name === name).map((c) => c.args)
+  const listening = () => local('/session', { method: 'POST', body: { harness: 'pi', session: pi.id } })
+  /** The add-on asks for its clicks, as one of this build does, or as one loaded from a build before receipts. */
+  const asks = (receipts = true) => local<{ clicks: { id: string; receipt?: string }[] }>(`/clicks?harness=pi&session=${pi.id}${receipts ? '&receipts=1' : ''}`)
+  const ack = (ids: string[], receipts?: (string | null)[]) =>
+    local<{ acked: number }>('/ack', { method: 'POST', body: { ids, ...(receipts ? { receipts } : {}) } }).then((r) => r?.acked)
+  const held = async () => (await local<{ held: number }>('/health'))?.held
+  /** It has said at its door whether it takes receipts, and the connector has heard it. */
+  const doorAnswered = async () => {
+    await until(() => stand.doorAnswered > 0)
+    await settled()
+  }
+  const kept = () => readJson<{ returning: string[]; accepted: string[]; receipts?: [string, string][] }>(path.join(home, 'delivery-recovery.json'))!
+  /** Everything the connector wrote where a receipt is never to be: its log and its journal. */
+  const written = () => `${said.join('\n')}\n${existsSync(path.join(home, 'journal.jsonl')) ? readFileSync(path.join(home, 'journal.jsonl'), 'utf8') : ''}`
+
+  test('a click is taken under a receipt, given to its add-on with it, and received and told to It by it alone', async () => {
+    await start()
+    await doorAnswered()
+    await listening()
+    offered(click(1))
+    await until(async () => (await held()) === 1)
+    const [taken] = told('delivery:claim')
+    expect(taken).toMatchObject({ ids: ['click-1'], for: pi })
+    expect(taken.receipt).toMatch(RECEIPT)
+    // Kept before It was asked, so that the taking is known whatever becomes of the answer
+    expect(kept().receipts).toEqual([['click-1', taken.receipt]])
+    // The add-on is given the click with the receipt of the taking it is held by
+    expect((await asks())?.clicks.map((c) => [c.id, c.receipt])).toEqual([['click-1', taken.receipt]])
+    // Named with no receipt, or with another, it is not received: that is a word of some other taking
+    expect(await ack(['click-1'])).toBe(0)
+    expect(await ack(['click-1'], ['a-receipt-of-another-taking'])).toBe(0)
+    expect(await ack(['click-1'], [null])).toBe(0)
+    expect(await held()).toBe(1)
+    expect(told('delivery:handedOff')).toEqual([])
+    expect(await ack(['click-1'], [taken.receipt])).toBe(1)
+    await until(() => told('delivery:handedOff').length === 1)
+    expect(told('delivery:handedOff')).toEqual([{ id: 'click-1', route: 'addon', receipt: taken.receipt }])
+    // Once It has been told, the receipt is kept no longer, and it was never written to the log or the journal
+    await until(() => kept().receipts?.length === 0)
+    expect(written()).not.toContain(taken.receipt)
+  })
+
+  test('a click given back and taken again is not received by the receipt of the taking before, and is by the one it is held by now', async () => {
+    await start()
+    await doorAnswered()
+    await listening()
+    offered(click(1))
+    await until(async () => (await held()) === 1)
+    const first = (await asks())!.clicks[0]!.receipt!
+    // The person disconnects Pi: what was held for it goes back, by the receipt it was taken under
+    wants(['codex'])
+    await until(() => told('delivery:release').length === 1)
+    expect(told('delivery:release')).toEqual([{ id: 'click-1', receipt: first }])
+    // And connects it again: the click is taken afresh, under another receipt, and given out under that
+    wants(['codex', 'pi'])
+    await listening()
+    offered(click(1))
+    await until(async () => (await held()) === 1)
+    const second = (await asks())!.clicks[0]!.receipt!
+    expect(second).toMatch(RECEIPT)
+    expect(second).not.toBe(first)
+    expect(told('delivery:claim').map((c) => c.receipt)).toEqual([first, second])
+    // The word of the first taking arrives now, late: it is not this taking's, and the click stays held
+    expect(await ack(['click-1'], [first])).toBe(0)
+    expect(await held()).toBe(1)
+    expect(told('delivery:handedOff')).toEqual([])
+    expect(await ack(['click-1'], [second])).toBe(1)
+    await until(() => told('delivery:handedOff').length === 1)
+    expect(told('delivery:handedOff')[0]).toEqual({ id: 'click-1', route: 'addon', receipt: second })
+    expect(written()).not.toContain(first)
+    expect(written()).not.toContain(second)
+  })
+
+  test('an add-on loaded from a build before receipts is given none and is believed by a click’s id, for a click given to it in this taking and no other', async () => {
+    await start()
+    await doorAnswered()
+    await listening()
+    offered(click(1), click(2))
+    await until(async () => (await held()) === 2)
+    // It asks as it always did, and is given the clicks as it always was. Only the first two fit one answer
+    const got = (await asks(false))!.clicks
+    expect(got.map((c) => c.id)).toEqual(['click-1', 'click-2'])
+    expect(got.every((c) => !('receipt' in c))).toBe(true)
+    expect(await ack(['click-1'])).toBe(1)
+    await until(() => told('delivery:handedOff').length === 1)
+    // It is told by the receipt this machine holds the click by, whatever the add-on said it by
+    expect(told('delivery:handedOff')[0]).toMatchObject({ id: 'click-1', route: 'addon', receipt: told('delivery:claim')[0]!.receipt })
+    // A click that was given out under its receipt, to an add-on that asks for them, is not received on its id alone
+    offered(click(2), click(3))
+    await until(async () => (await held()) === 2)
+    const third = (await asks())!.clicks.find((c) => c.id === 'click-3')!
+    expect(third.receipt).toMatch(RECEIPT)
+    expect(await ack(['click-3'])).toBe(0)
+    expect(await ack(['click-3'], [third.receipt!])).toBe(1)
+  })
+
+  test('an It from before receipts is told of every taking by the click’s id alone, as it always was, and the add-on is still believed by the receipt it was given', async () => {
+    stand.takes = false
+    standIn()
+    await start()
+    await doorAnswered()
+    await listening()
+    offered(click(1), click(2, 2))
+    await until(async () => (await held()) === 1)
+    const given = (await asks())!.clicks[0]!
+    expect(given.receipt).toMatch(RECEIPT)
+    expect(await ack(['click-1'], ['a-receipt-of-another-taking'])).toBe(0)
+    expect(await ack(['click-1'], [given.receipt!])).toBe(1)
+    await until(() => told('delivery:handedOff').length === 1)
+    // Codex's queue refuses the other click until it is set aside
+    let now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      for (let n = 1; n <= 4; n++) {
+        if (n > 1) {
+          now += 601_000
+          await pass()
+        }
+        await until(() => stand.codex.length === n)
+        stand.codex[n - 1]!.end(new Error('declined'))
+        await settled()
+      }
+      await until(() => told('delivery:park').length === 1)
+    } finally {
+      clock.mockRestore()
+    }
+    // Nothing It was told carries a receipt: an It that does not take one would refuse the whole call
+    for (const name of ['delivery:claim', 'delivery:release', 'delivery:renew', 'delivery:handedOff', 'delivery:park', 'delivery:lost'])
+      for (const args of told(name)) expect([name, Object.keys(args).filter((k) => k.startsWith('receipt'))]).toEqual([name, []])
+    expect(told('delivery:claim').length).toBeGreaterThanOrEqual(5)
+    expect(kept().receipts).toEqual([])
+  })
+
+  test('a waiter that tells It by receipt is given a click its add-on was given with the receipt it is held by, and one from before receipts is given it as it always was and has It told for it', async () => {
+    await start()
+    await doorAnswered()
+    await listening()
+    offered(click(1), click(2))
+    await until(async () => (await held()) === 2)
+    const given = (await asks())!.clicks
+    expect(given.map((c) => c.id)).toEqual(['click-1', 'click-2'])
+    // One of this version, waiting on the first click's page, says that it tells It by receipt, and is given the click with its receipt
+    const answer = await local<{ clicks?: { id: string; receipt?: string }[] }>('/waiting', {
+      method: 'POST',
+      body: { id: 'waiter', slug: 'page-1', receipts: true },
+    })
+    expect(answer?.clicks?.map((c) => [c.id, c.receipt])).toEqual([['click-1', given[0]!.receipt]])
+    expect(await held()).toBe(1)
+    // An `it wait` still running from before an update, on the second click's page, says no such
+    // thing. It is given the click all the same, with no receipt: withheld, the click would wait
+    // behind the very turn that is waiting for it, which its add-on cannot hand it to
+    const old = await local<{ clicks?: { id: string; receipt?: string }[] }>('/waiting', { method: 'POST', body: { id: 'old-waiter', slug: 'page-2' } })
+    expect(old?.clicks?.map((c) => [c.id, 'receipt' in c])).toEqual([['click-2', false]])
+    expect(await held()).toBe(0)
+    // What it tells It of the click itself, with no receipt, It refuses. So once it says it has
+    // printed it, this machine tells It for it, by the receipt it holds the click by, and not before
+    expect(told('delivery:handedOff')).toEqual([])
+    await local('/waiting', { method: 'POST', body: { id: 'old-waiter', slug: 'page-2', got: ['click-2'] } })
+    await until(() => told('delivery:handedOff').length === 1)
+    expect(told('delivery:handedOff')).toEqual([{ id: 'click-2', route: 'waiter', receipt: given[1]!.receipt }])
+    // And only for the waiter that was given it, once
+    await local('/waiting', { method: 'POST', body: { id: 'old-waiter', slug: 'page-2', got: ['click-2', 'click-1'], done: true } })
+    await local('/waiting', { method: 'POST', body: { id: 'another-old-waiter', slug: 'page-1', got: ['click-1'] } })
+    await settled()
+    expect(told('delivery:handedOff')).toHaveLength(1)
+    for (const c of given) expect(written()).not.toContain(c.receipt)
+  })
+
+  test('a waiter from before receipts that says late that it printed a click has nothing told for it once the click was taken again for another conversation', async () => {
+    await start()
+    await doorAnswered()
+    await listening()
+    offered(click(1))
+    await until(async () => (await held()) === 1)
+    const first = (await asks())!.clicks[0]!.receipt!
+    // An `it wait` still running from before an update, waiting for its conversation's clicks, is given the click its add-on was given
+    const old = await local<{ clicks?: { id: string }[] }>('/waiting', { method: 'POST', body: { id: 'old-waiter', slug: null, session: pi } })
+    expect(old?.clicks?.map((c) => c.id)).toEqual(['click-1'])
+    expect(await held()).toBe(0)
+    // Before it says that it printed the click, the page is taken over by another conversation
+    // on this machine, and the click is taken anew for that one, under another receipt
+    const other = { harness: 'pi', id: 'conversation-2' }
+    await local('/session', { method: 'POST', body: { harness: 'pi', session: other.id } })
+    offered({ ...click(1), session: other })
+    await until(async () => (await held()) === 1)
+    const takings = told('delivery:claim')
+    expect(takings.map((c) => [c.ids, c.for])).toEqual([
+      [['click-1'], pi],
+      [['click-1'], other],
+    ])
+    expect(takings[1]!.receipt).toMatch(RECEIPT)
+    expect(takings[1]!.receipt).not.toBe(first)
+    // Now the waiter says so. It was given the click under the first taking, and the later one
+    // has handed nothing over: It is told nothing for the waiter, and the click stays held
+    await local('/waiting', { method: 'POST', body: { id: 'old-waiter', slug: null, session: pi, got: ['click-1'] } })
+    await settled()
+    expect(told('delivery:handedOff')).toEqual([])
+    expect(await held()).toBe(1)
+    // The conversation the click is held for is given it under the later receipt, and its word is what It is told
+    const given = (await local<{ clicks: { id: string; receipt?: string }[] }>(`/clicks?harness=pi&session=${other.id}&receipts=1`))!.clicks
+    expect(given.map((c) => [c.id, c.receipt])).toEqual([['click-1', takings[1]!.receipt]])
+    expect(await ack(['click-1'], [given[0]!.receipt!])).toBe(1)
+    await until(() => told('delivery:handedOff').length === 1)
+    expect(told('delivery:handedOff')).toEqual([{ id: 'click-1', route: 'addon', receipt: takings[1]!.receipt }])
+    expect(written()).not.toContain(first)
+    expect(written()).not.toContain(takings[1]!.receipt)
+  })
+
+  test('a connector that starts again tells It by the kept receipt what the one before handed over, and by none where the record is from before receipts', async () => {
+    standIn()
+    await start()
+    await doorAnswered()
+    // Codex's queue takes the click, and It cannot be told so before the connector ends
+    stand.answer = (name) => (name === 'delivery:handedOff' ? Promise.reject(new Error('offline')) : undefined)
+    offered(click(1, 1))
+    await until(() => stand.codex.length === 1)
+    stand.codex[0]!.end()
+    await until(() => told('delivery:handedOff').length >= 1)
+    const receipt = told('delivery:claim')[0]!.receipt as string
+    expect(receipt).toMatch(RECEIPT)
+    await settled()
+    expect(kept()).toMatchObject({ accepted: ['click-1'], receipts: [['click-1', receipt]] })
+    const folder = home
+    await stop!()
+    stop = null
+    stand.calls.length = 0
+    stand.answer = null
+    // The one that starts gives back what this machine held, and tells It of the hand-over by the receipt that was kept
+    await start('socket', {}, () => {}, folder)
+    await until(() => told('delivery:handedOff').length === 1)
+    expect(told('delivery:handedOff')).toEqual([{ id: 'click-1', route: 'queue', receipt }])
+    await until(() => kept().accepted.length === 0)
+    expect(kept().receipts).toEqual([])
+    expect(written()).not.toContain(receipt)
+    // A record that 0.1.45 left, of a click handed over and not confirmed, names no receipt: It is told with none, as that connector took it
+    await stop!()
+    stop = null
+    stand.calls.length = 0
+    await start('socket', {}, (folder) => {
+      writeFileSync(
+        path.join(folder, 'delivery-recovery.json'),
+        JSON.stringify({ version: 1, waiters: [], marks: [], accepted: ['click-9'], returning: ['click-9'], targets: [['click-9', 'codex:thread-9']] }),
+      )
+      writeFileSync(path.join(folder, 'journal.jsonl'), `${JSON.stringify({ event: 'queued', id: 'click-9' })}\n`)
+    })
+    await until(() => told('delivery:handedOff').length === 1)
+    expect(told('delivery:handedOff')).toEqual([{ id: 'click-9', route: 'queue' }])
+  })
+
+  describe('setting aside, and a conversation that is heard from again', () => {
+    let now = 0
+    let clock: { mockRestore: () => void } | undefined
+    beforeEach(() => {
+      now = Date.now()
+      clock = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    })
+    afterEach(() => clock?.mockRestore())
+    /** Codex's queue refuses the click each time it is tried, as often as it is tried before it is given up on. */
+    const refusedFourTimes = async () => {
+      const from = stand.codex.length
+      for (let n = 1; n <= 4; n++) {
+        if (n > 1) {
+          now += 601_000
+          await pass()
+        }
+        await until(() => stand.codex.length === from + n)
+        stand.codex[from + n - 1]!.end(new Error('declined'))
+        await settled()
+      }
+    }
+    /** Whether the click is tried again within the longest pause between its tries. */
+    const triedAgain = async () => {
+      const from = stand.codex.length
+      for (let i = 0; i < 3 && stand.codex.length === from; i++) {
+        now += 601_000
+        await pass()
+        await settled()
+      }
+      return stand.codex.length > from
+    }
+
+    test('a click is set aside by the receipt of the taking that gave up on it, and one It answers `again` for is not set aside here and is tried afresh at once', async () => {
+      standIn()
+      await start()
+      await doorAnswered()
+      // It says `again`: the click's conversation was heard from again since the taking was made, and nothing is set aside
+      let answer: boolean | 'again' = 'again'
+      stand.answer = (name) => (name === 'delivery:park' ? answer : undefined)
+      offered(click(1, 1))
+      await refusedFourTimes()
+      await until(() => told('delivery:park').length === 1)
+      const takings = told('delivery:claim').map((c) => c.receipt)
+      expect(takings).toHaveLength(4)
+      expect(new Set(takings).size).toBe(4)
+      expect(told('delivery:park')[0]).toEqual({ id: 'click-1', receipt: takings[3], for: click(1, 1).session, all: true })
+      await settled()
+      // Offered again, it is tried at once, with none of its tries counted against it: four more before it is given up on again
+      const tried = stand.codex.length
+      offered(click(1, 1))
+      await until(() => stand.codex.length === tried + 1)
+      stand.codex[tried]!.end(new Error('declined'))
+      await settled()
+      expect(told('delivery:park')).toHaveLength(1)
+      answer = true
+      for (let n = 2; n <= 4; n++) {
+        now += 601_000
+        await pass()
+        await until(() => stand.codex.length === tried + n)
+        stand.codex[tried + n - 1]!.end(new Error('declined'))
+        await settled()
+      }
+      await until(() => told('delivery:park').length === 2)
+      await settled()
+      // Set aside now, by the receipt of the last taking: on offer again as it was, it is not tried
+      expect(told('delivery:park')[1]).toMatchObject({ id: 'click-1', receipt: told('delivery:claim').at(-1)!.receipt })
+      offered(click(1, 1))
+      expect(await triedAgain()).toBe(false)
+      for (const taken of told('delivery:claim')) expect(written()).not.toContain(taken.receipt)
+    })
+
+    test('a setting aside that It is still being told of when the conversation is heard from again leaves nothing set aside on this machine, and It is told the conversation is back', async () => {
+      standIn()
+      await start()
+      await doorAnswered()
+      // It takes its time to answer the setting aside
+      let answerPark!: (set: boolean) => void
+      stand.answer = (name) => (name === 'delivery:park' ? new Promise<boolean>((r) => (answerPark = r)) : undefined)
+      offered(click(1, 1))
+      await refusedFourTimes()
+      await until(() => told('delivery:park').length === 1)
+      // Meanwhile the person opens the conversation: its hooks are heard from, and It is asked to give back what was set aside
+      expect(await local('/session', { method: 'POST', body: { harness: 'codex', session: 'thread-1', busy: false } })).toEqual({ ok: true })
+      await until(() => told('delivery:unpark').length === 1)
+      expect(told('delivery:unpark')[0]).toEqual({ for: { harness: 'codex', id: 'thread-1' } })
+      // The answer to the setting aside arrives after that, and says it was set aside
+      answerPark(true)
+      await settled()
+      // It is not taken for set aside here: offered again, it is tried at once
+      const tried = stand.codex.length
+      offered(click(1, 1))
+      await until(() => stand.codex.length === tried + 1)
+    })
+
+    test('It is told that a conversation is back until it has answered, and no more once it has', async () => {
+      standIn()
+      await start()
+      await doorAnswered()
+      let refusals = 2
+      stand.answer = (name) => (name === 'delivery:unpark' && refusals-- > 0 ? Promise.reject(new Error('offline')) : undefined)
+      await listening()
+      await until(() => told('delivery:unpark').length === 1)
+      // It could not be reached. It is asked again with a pass a second later, and again two seconds after that, and not with the passes between
+      await pass()
+      expect(told('delivery:unpark')).toHaveLength(1)
+      now += 1100
+      await pass()
+      await until(() => told('delivery:unpark').length === 2)
+      now += 1100
+      await pass()
+      expect(told('delivery:unpark')).toHaveLength(2)
+      now += 1100
+      await pass()
+      await until(() => told('delivery:unpark').length === 3)
+      expect(told('delivery:unpark')).toEqual([{ for: pi }, { for: pi }, { for: pi }])
+      // It answered: it is asked no more
+      for (let i = 0; i < 5; i++) {
+        now += 70_000
+        await pass()
+      }
+      expect(told('delivery:unpark')).toHaveLength(3)
+    })
+  })
+})
+
 describe.skipIf(process.platform === 'win32')('a click for a Codex conversation, where T3 Code is running', () => {
   const click = (n: number, thread = n) => ({
     id: `click-${n}`,
@@ -6821,6 +7251,145 @@ describe.skipIf(process.platform === 'win32')('a conversation held in a thread o
     expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
     noOtherWay()
   }, 30_000)
+
+  /** An agent in the conversation waits with `it wait`, as each of its askings says, every two seconds. */
+  const waits = (n: number) =>
+    local<{ ok: boolean; clicks?: { id: string }[] }>('/waiting', {
+      method: 'POST',
+      body: { id: `waiter-${n}`, session: { harness: 'claude-code', id: CLAUDE } },
+    })
+  /** And its wait ends, and says so, as one does that printed what it was given, ran out of time or was stopped. */
+  const waitEnds = (n: number) => local('/waiting', { method: 'POST', body: { id: `waiter-${n}`, done: true } })
+
+  test('a click for a conversation held in a thread goes to the thread within seconds, and not two minutes later, where T3 Code says the thread runs no turn, though an `it wait` of the conversation has just ended', async () => {
+    withT3Code()
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    await waitEnds(1)
+    backend(click(1))
+    // Not two minutes later, when the wait would be taken to be over, but within a few seconds: T3 Code is taken at its word a few seconds after the wait ended
+    await until(() => stand.t3.sent.length === 1, 20_000)
+    expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
+    expect(stand.t3.turnsAsked).toContain('t3-thread-c')
+    await until(() => called('delivery:handedOff').includes('click-1'))
+    noOtherWay()
+  })
+
+  test('a click for a conversation held in a thread goes to the thread within seconds, and not two minutes later, where T3 Code says the thread runs no turn, though an `it wait` of the conversation was killed and never said that it ended', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    // It asks no more, and says nothing: it is no longer waiting, but it was seen a moment ago
+    await pass(6)
+    backend(click(1))
+    for (let i = 0; i < 10 && !stand.t3.sent.length; i++) await pass()
+    expect(stand.t3.sent.map((s) => s.thread)).toEqual(['t3-thread-c'])
+    noOtherWay()
+  }, 30_000)
+
+  test('a second click is left for the agent’s next wait, and not put to the thread, where the first click started a turn there a moment after T3 Code said the thread runs none', async () => {
+    withT3Code()
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    await waitEnds(1)
+    backend(click(1))
+    await until(() => stand.t3.sent.length === 1, 20_000)
+    // T3 Code starts a turn for the first click, and the second comes while what it said before is a moment old
+    stand.t3.busy.add('t3-thread-c')
+    backend(click(2))
+    await pause(2500)
+    // It stays where the turn's agent takes it with its next `it wait`
+    expect(stand.t3.sent).toHaveLength(1)
+    expect(called('delivery:claim')).not.toContain('click-2')
+    expect(stand.t3.turnsAsked.length).toBeGreaterThan(1)
+  })
+
+  test('a click is not put to the thread on what T3 Code said of it where the answer came seconds after it was asked', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    await waitEnds(1)
+    await pass(4)
+    let answer = () => {}
+    stand.t3.turnAfter = new Promise((resolve) => (answer = resolve))
+    backend(click(1))
+    for (let i = 0; i < 5 && !stand.t3.turnsAsked.length; i++) await pass()
+    // The thread ran no turn when T3 Code was asked, and runs one by the time its answer is here, three seconds later
+    await pass(3)
+    stand.t3.busy.add('t3-thread-c')
+    stand.t3.turnAfter = null
+    answer()
+    await pass(3)
+    expect(stand.t3.sent).toEqual([])
+    expect(stand.t3.turnsAsked.length).toBeGreaterThan(1)
+  }, 30_000)
+
+  test('a click for a conversation held in a thread is left for two minutes for an `it wait` of its page that has ended, though T3 Code says the thread runs no turn', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    // Another conversation may be the one waiting for the page, and may wait for it again
+    expect(await local('/waiting', { method: 'POST', body: { id: 'waiter-1', slug: 'page-1' } })).toMatchObject({ ok: true })
+    await waitEnds(1)
+    backend(click(1))
+    await pass(10)
+    expect(stand.t3.sent).toEqual([])
+    expect(called('delivery:claim')).toEqual([])
+  }, 30_000)
+
+  test('a click for a conversation held in a thread is left for an `it wait` that is still asking, and T3 Code is not asked about the thread', async () => {
+    withT3Code()
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    backend(click(1))
+    await pause(1500)
+    expect(await waits(1)).toMatchObject({ ok: true })
+    await pause(1500)
+    expect(stand.t3.sent).toEqual([])
+    expect(called('delivery:claim')).toEqual([])
+    expect(stand.t3.turnsAsked).toEqual([])
+    noOtherWay()
+  })
+
+  test('a click for a conversation held in a thread that is running a turn is left for the agent’s next wait after one has ended, and goes to the thread once T3 Code says that the turn is over', async () => {
+    withT3Code()
+    stand.t3.busy.add('t3-thread-c')
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    await waitEnds(1)
+    backend(click(1))
+    // Put to the thread now, it would stand behind the very turn that is about to wait for it
+    await until(() => stand.t3.turnsAsked.includes('t3-thread-c'))
+    await pause(2500)
+    expect(stand.t3.sent).toEqual([])
+    expect(called('delivery:claim')).toEqual([])
+    // The agent waits again, and the click is still there for it to take
+    expect(await waits(2)).toMatchObject({ ok: true })
+    await pause(1000)
+    expect(called('delivery:claim')).toEqual([])
+    await waitEnds(2)
+    // Its turn is over, and nothing is coming back to wait: the click goes to the thread, which starts a turn for it
+    stand.t3.busy.delete('t3-thread-c')
+    await until(() => stand.t3.sent.length === 1, 20_000)
+    expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
+    noOtherWay()
+  })
+
+  test('a click for a conversation held in a thread is left for the agent’s next wait after one has ended, where T3 Code cannot say whether the thread is running a turn', async () => {
+    withT3Code()
+    stand.t3.turnUnknown = true
+    await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
+    expect(await waits(1)).toMatchObject({ ok: true })
+    await waitEnds(1)
+    backend(click(1))
+    await until(() => stand.t3.turnsAsked.includes('t3-thread-c'))
+    await pause(2500)
+    expect(stand.t3.sent).toEqual([])
+    expect(called('delivery:claim')).toEqual([])
+    noOtherWay()
+  })
 
   /** The person has chosen Claude Code and Codex, and each app has It's add-on turned off. */
   const OFF = {

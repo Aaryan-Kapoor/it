@@ -128,8 +128,10 @@ import {
   t3Send,
   t3Server,
   t3Stop,
+  t3Tells,
   t3ThreadConversation,
   t3ThreadOf,
+  t3TurnRunning,
   wentUnanswered,
 } from './t3'
 import { keepPictureFor } from './tour-answer'
@@ -185,9 +187,30 @@ export interface Delivered extends Click {
   text: string
   brief: string
 }
+/**
+ * One taking of a click by this connector, and the receipt it is known by. Everything this
+ * machine says of the taking it says by that receipt: to It, where It takes receipts (`told`),
+ * and to the add-on or the waiter it gives the click to, which says by it that it has the
+ * click. A word about an earlier taking of the same click, come late, is then told from a word
+ * about this one, also where both are this machine's. A receipt is written nowhere but in the
+ * recovery record: never in the log or the journal, which carry ids.
+ */
+interface Taking {
+  receipt: string
+  /** Whether It was asked for the taking under the receipt, and is told everything of it by it. An It from before receipts is told by the click's id alone, as before. */
+  told: boolean
+}
 interface Held {
   click: Offered
   key: string
+  /** The taking it is held by. */
+  taking?: Taking
+  /**
+   * Given, in this taking, to an add-on that asked for no receipts: one loaded from a build
+   * before add-ons said by a receipt that they have a click. Only such a click is taken as
+   * received on its id alone.
+   */
+  plain?: boolean
   claimedAt: number
   /** Until when the backend has confirmed this machine holds the click. Nothing is served past it. */
   leaseUntil: number
@@ -222,6 +245,9 @@ const TURN_RECORDS_MOST = 200 // how many ids It is told turns under at once, in
 const TURN_NAMES_MOST = 3 // how many of a conversation's ids It is told its turn under, where nothing was handed to it: its own and its latest earlier ones (TURNS_MOST in the backend leaves room for this many of each conversation listened for)
 const WAIT_MS = 5_000 // an `it wait` that said so this recently is still waiting
 const WAIT_AGAIN_MS = 120_000 // how long after an `it wait` ended its conversation, where it is one never heard from, is taken to be coming to wait again
+const T3_TURN_SETTLE_MS = 3_000 // how long after such a wait ended T3 Code is first taken at its word that the conversation's thread runs no turn
+const T3_TURN_AGAIN_MS = 1_500 // how often T3 Code is asked that, for as long as a click waits for the answer
+const T3_TURN_FRESH_MS = 2_000 // and for how long what it said holds, from when it was asked, and only until something is next put to the thread
 const QUEUE_WAITS = [0, 10_000, 60_000, 600_000] // how long before each try at a harness's own queue; after the last, the click is left waiting
 const QUEUE_AT_ONCE = 3 // how many of a harness's queue commands run at the same time
 const RUNS_AT_ONCE = 3 // and how many conversations are reopened and running at the same time
@@ -866,6 +892,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     saidAt.set(about, Date.now())
     say(line)
   }
+  // A note of T3 Code's server that is left over from a T3 Code that has ended is said here, now and then
+  t3Tells((line) => seldom('t3-note', line))
   /** A conversation's id as it is written down: a short hash of it, enough to tell two apart in this log and to say nothing else, since some harnesses put a chat's own name in the id. */
   const short = (id: string) => createHash('sha256').update(id).digest('hex').slice(0, 8)
 
@@ -996,17 +1024,49 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // for a conversation with nothing to do, it went into Codex's own queue, which hands it
   // over only when the turn is done, behind the very turn that then waited for it for ever.
   // A conversation that is heard from needs none of this: what it is told by its add-on is
-  // not held up for a waiter that has gone.
+  // not held up for a waiter that has gone. Nor is one held in a thread of T3 Code that T3 Code
+  // says runs no turn (`t3Waited`).
   const waiters = new Map<string, { slug: string | null; sessions: Set<string>; seen: number; endedAt?: number }>()
   const waitedFor = (w: { slug: string | null; sessions: Set<string> }, click: Offered) =>
     w.slug === null ? click.session !== null && w.sessions.has(keyOf(click.session.harness, click.session.id)) : w.slug === click.artifact
   /** Whether this connector has heard, from its add-on, of the conversation a click is for. */
   const heardFrom = (click: Offered) => click.session !== null && sessions.has(follow(keyOf(click.session.harness, click.session.id)))
-  const awaited = (click: Offered, now: number) =>
-    [...waiters.values()].some(
-      // Waiting now; or, where the conversation is one never heard from, ended or gone quiet a little while ago
-      (w) => waitedFor(w, click) && (now - w.seen < WAIT_MS || (now - (w.endedAt ?? w.seen) < WAIT_AGAIN_MS && !heardFrom(click))),
-    )
+  /**
+   * What T3 Code said last of whether a thread is running a turn, by the thread, with when it was
+   * asked (`t3Waited`), and the threads it is being asked of this moment.
+   */
+  const t3Turns = new Map<string, { asked: number; running: boolean | undefined }>()
+  const t3TurnsAsking = new Set<string>()
+  /**
+   * Whether T3 Code said a moment ago that a thread runs no turn, having been asked a few seconds
+   * at least after `since`. A turn that T3 Code begins by itself as a wait ends, as it does to
+   * tell its agent that a command it left running has ended, has begun by then. What it said is
+   * forgotten once something is put to the thread (`put`), which may start a turn there.
+   */
+  const t3Idle = (thread: string, since: number, now: number) => {
+    const said = t3Turns.get(thread)
+    return said?.running === false && said.asked >= since + T3_TURN_SETTLE_MS && now - said.asked < T3_TURN_FRESH_MS
+  }
+  /** Whether an `it wait` of the click's conversation, or of its page, is waiting this moment. */
+  const waitingNow = (click: Offered, now: number) => [...waiters.values()].some((w) => waitedFor(w, click) && now - w.seen < WAIT_MS)
+  /**
+   * Whether a click is left for an `it wait`: one that is waiting now, or, where the conversation
+   * is one never heard from, one that ended or went quiet a little while ago, whose agent may be
+   * about to wait again. That last is not so where the click is about to go to a thread of T3
+   * Code (`thread`) that T3 Code said, since the wait ended, runs no turn (`t3Idle`), and the wait
+   * was the conversation's own: no agent is then about to wait again there, and T3 Code starts a
+   * turn for the click. A wait for one page (`it wait --id`) does not say which conversation is
+   * waiting, so it keeps its two minutes, whatever that thread is doing. A wait that goes on
+   * after its turn, as one left running in the background does, is still asking, and is given the
+   * click first.
+   */
+  const awaited = (click: Offered, now: number, thread?: string) =>
+    [...waiters.values()].some((w) => {
+      if (!waitedFor(w, click)) return false
+      if (now - w.seen < WAIT_MS) return true
+      const last = w.endedAt ?? w.seen
+      return now - last < WAIT_AGAIN_MS && !heardFrom(click) && !(thread !== undefined && w.slug === null && t3Idle(thread, last, now))
+    })
   const held = new Map<string, Held>()
   /** Handed to an agent, and not yet confirmed to It: confirmed again and again until it is. */
   const toConfirm = new Map<string, string>()
@@ -1021,7 +1081,17 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * it has. Each is kept with the last time the person asked for it to be tried again, as It
    * said when it was given up on: see `retried`.
    */
-  const toPark = new Map<string, { for: { harness: string; id: string } | null; tag: string; retry: number }>()
+  /**
+   * The clicks this machine holds under a receipt and gave to a waiter from before receipts,
+   * each with that waiter and the taking it was given the click under: once the waiter says it
+   * has printed one, this machine tells It of the hand-over by that taking's receipt, since It
+   * refuses what such a waiter tells it with none. Only while that taking is still the one this
+   * machine holds the click by: a waiter that says so after the click was taken again says
+   * nothing of the later taking, which may be for another conversation and has handed nothing over.
+   */
+  const toldFor = new Map<string, { who: string; taking: Taking }>()
+  /** Given up on, and It still to be told: each with the taking that gave up on it, where it is held by one of this connector's. */
+  const toPark = new Map<string, { for: { harness: string; id: string } | null; tag: string; retry: number; attempt?: Taking }>()
   /** Set aside, and It has confirmed it. Should one come back on offer, it is left alone, unless the person has asked since for it to be tried again. */
   const parked = new Map<string, number>()
   /** Being put in a harness's queue right now; how often that has been tried, and when last. */
@@ -1824,6 +1894,43 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     return stillAsking()
   }
   /**
+   * The thread of T3 Code that a click left for an `it wait` that has ended goes to after all: the
+   * thread its conversation is held in, once T3 Code has said, since that wait ended, that the
+   * thread runs no turn (`awaited`). Until then T3 Code is asked, every second and a half for as
+   * long as the click is left for the wait, and the click stays where it is. Nothing either where
+   * a wait is waiting this moment, where the conversation is held in no thread It knows of, or
+   * where its clicks do not go through T3 Code.
+   */
+  const t3Waited = (click: Offered, now: number): string | undefined => {
+    if (!click.session || waitingNow(click, now) || !throughT3(click.session.harness) || t3ThreadsHeld()) return undefined
+    const key = follow(keyOf(click.session.harness, click.session.id))
+    const known = t3Known.get(key)
+    const thread = known !== undefined && known !== 'asking' && known.thread ? known.thread : notedThread(key)
+    if (thread === undefined) return undefined
+    if (!awaited(click, now, thread)) return thread
+    askTurn(thread)
+    return undefined
+  }
+  /** Asks T3 Code whether a thread runs a turn, unless it is being asked or was asked a moment ago, and looks at the clicks again once it has said. */
+  const askTurn = (thread: string) => {
+    const asked = Date.now()
+    const said = t3Turns.get(thread)
+    if (t3TurnsAsking.has(thread) || (said && asked - said.asked < T3_TURN_AGAIN_MS)) return
+    if (!t3Seen || asked - t3Seen.at > 5000) t3Seen = { at: asked, server: t3Server() }
+    const server = t3Seen.server
+    if (!server) return
+    t3TurnsAsking.add(thread)
+    if (t3Turns.size > 1000) t3Turns.clear()
+    void t3TurnRunning(server, thread)
+      .catch(() => undefined)
+      .then((running) => {
+        t3TurnsAsking.delete(thread)
+        // Not over what was noted since it was asked, as that something was put to the thread
+        if ((t3Turns.get(thread)?.asked ?? 0) <= asked) t3Turns.set(thread, { asked, running })
+        soon(10)
+      })
+  }
+  /**
    * How long a question about a conversation's way waits for T3 Code to say whether one of its
    * threads runs it. The first asking since this connector started includes T3 Code's own command
    * issuing It a session, which takes a couple of seconds on its own; later ones are quicker.
@@ -2362,15 +2469,28 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     for (const id of back) legacyLeft.delete(id)
     return { back, done: legacyLeft.size === 0 }
   }
+  /** Whether It takes receipts (`TAKES.receipts`), as it says at its door. Until it has said so, and where it does not, it is told as before. */
+  let receiptsTaken: boolean | undefined
   // A late answer about a previous hold must not erase the receipt for a newer claim of the same click.
-  const claimAttempts = new Map<string, object>()
-  const retireClaim = async (id: string, attempt: object | undefined) => {
+  // What the connector before this one took, and kept the receipt of, is said by that receipt until the click is taken again
+  const claimAttempts = new Map<string, Taking>([...recovery.receipts].map(([id, receipt]) => [id, { receipt, told: true }]))
+  /** The receipt It is told of a taking by, where it is told by one. */
+  const byReceipt = (attempt: Taking | undefined) => (attempt?.told ? { receipt: attempt.receipt } : {})
+  /** The same for several clicks at once, each named beside its receipt. */
+  const byReceipts = (ids: readonly string[]) => {
+    const named = ids.flatMap((id) => {
+      const attempt = claimAttempts.get(id)
+      return attempt?.told ? [{ id, receipt: attempt.receipt }] : []
+    })
+    return named.length ? { receipts: named } : {}
+  }
+  const retireClaim = async (id: string, attempt: Taking | undefined) => {
     if (recovery.stopped || claimAttempts.get(id) !== attempt) return
     await recovery.retire([id], () => claimAttempts.get(id) === attempt)
     if (claimAttempts.get(id) === attempt) claimAttempts.delete(id)
   }
   /** Confirmed lease losses whose durable cleanup may still need a successful write. */
-  const lostClaims = new Map<string, object | undefined>()
+  const lostClaims = new Map<string, Taking | undefined>()
   const retireLostClaims = async () => {
     for (const [id, attempt] of lostClaims) {
       try {
@@ -2384,17 +2504,24 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const release = async (id: string) => {
     const attempt = claimAttempts.get(id)
     try {
-      await call('mutation', api.delivery.release, { id })
+      await call('mutation', api.delivery.release, { id, ...byReceipt(attempt) })
     } catch (err) {
       if ((err as { code?: string }).code !== 'not_found') throw err
     }
     await retireClaim(id, attempt)
   }
   const claim = async (ids: string[], session: { harness: string; id: string }) => {
-    const attempt = {}
-    await recovery.claim(ids, keyOf(session.harness, session.id))
+    const attempt: Taking = { receipt: randomBytes(18).toString('base64url'), told: receiptsTaken === true }
+    await recovery.claim(ids, keyOf(session.harness, session.id), attempt.told ? attempt.receipt : undefined)
     for (const id of ids) claimAttempts.set(id, attempt)
-    const got = await call<string[]>('mutation', api.delivery.claim, { ids, for: session })
+    const ask = () => call<string[]>('mutation', api.delivery.claim, { ids, for: session, ...byReceipt(attempt) })
+    // An asking that It did not answer in time may have gone through. Asked once more under the
+    // same receipt, it is the same taking: held still where it was made, and made now where it
+    // was not. Asked without one, it would be told that the click is held, by nobody it knows.
+    const got = await ask().catch((err) => {
+      if (!attempt.told || (err as { code?: string }).code !== 'timeout') throw err
+      return ask()
+    })
     const refused = ids.filter((id) => !got.includes(id))
     for (const id of refused) {
       // A recovered row is only a snapshot. A waiter or another machine may have taken
@@ -2437,8 +2564,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     for (const [id, route] of toConfirm) {
       const attempt = claimAttempts.get(id)
       try {
-        const done = await call<{ already: boolean } | null>('mutation', api.delivery.handedOff, { id, route })
-        if (recovery.accepted.has(id) || recovery.returning.has(id)) await recovery.confirm(id, () => claimAttempts.get(id) === attempt)
+        const done = await call<{ already: boolean } | null>('mutation', api.delivery.handedOff, { id, route, ...byReceipt(attempt) })
+        if (recovery.accepted.has(id) || recovery.returning.has(id) || recovery.receipts.has(id))
+          await recovery.confirm(id, () => claimAttempts.get(id) === attempt)
         if (claimAttempts.get(id) === attempt) claimAttempts.delete(id)
         if (done) {
           confirmed.add(id)
@@ -2483,12 +2611,35 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     try {
       for (const [id, pending] of toPark) {
         const { for: tried, tag: which } = pending
-        const attempt = claimAttempts.get(id)
+        // A click that is on offer again with its tries used up is held by no taking of this
+        // connector's. Where It goes by receipts it is taken first, so that it is set aside by
+        // a taking It knows: what is said with no receipt of a click taken with one sets nothing
+        // aside. One that cannot be taken is another's by now, or gone, and is not set aside from here.
+        if (!pending.attempt && tried && receiptsTaken === true) {
+          const got = await claim([id], tried).catch(() => null)
+          if (toPark.get(id) !== pending) {
+            if (got?.length) await release(id).catch(() => {})
+            continue
+          }
+          if (got === null) continue
+          if (!got.length) {
+            toPark.delete(id)
+            continue
+          }
+          pending.attempt = claimAttempts.get(id)
+        }
+        const attempt = pending.attempt ?? claimAttempts.get(id)
         // The backend says whether it is set aside. While another machine holds the click it is
         // not, and it is asked about again. A conversation that took nothing in all its tries
-        // has everything else that is waiting for it set aside with this click.
-        const done = await call<boolean>('mutation', api.delivery.park, { id, ...(tried ? { for: tried, all: true } : {}) }).then(
-          (set) => set !== false,
+        // has everything else that is waiting for it set aside with this click. Where its
+        // conversation was heard from again since the taking that gave up was made, or the
+        // click was taken again since, It sets nothing aside and says `again`.
+        const done = await call<boolean | 'again'>('mutation', api.delivery.park, {
+          id,
+          ...byReceipt(attempt),
+          ...(tried ? { for: tried, all: true } : {}),
+        }).then(
+          (set) => (set === 'again' ? ('again' as const) : set !== false),
           (err) => {
             if (/not_found/.test(String((err as { code?: string }).code))) return true
             seldom('park', `could not tell It that click ${id} was set aside (${why(err)}); trying again`)
@@ -2502,8 +2653,19 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           seldom('recovery', `could not keep the parked delivery receipt (${why(err)}); trying again`)
           continue
         }
+        // The conversation was heard from again while It was being told, and what was to be set
+        // aside for it is let go of here (`revive`): whatever It answered, the click is not
+        // marked as set aside on this machine, and is tried as it is offered
         if (toPark.get(id) !== pending) continue
         toPark.delete(id)
+        if (done === 'again') {
+          // Not set aside: it waits to be tried afresh, with none of its tries counted against it
+          queueTries.delete(which)
+          for (const [line, clickId] of [...stalled]) if (clickId === id) stalled.delete(line)
+          stalledAt.delete(id)
+          journal('released', id)
+          continue
+        }
         parked.set(which, pending.retry)
         journal('parked', id)
         if (parked.size > 2000) parked.delete(parked.keys().next().value!)
@@ -2532,17 +2694,56 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       stalled.delete(line)
       stalledAt.delete(clickId)
     }
+    // And what this machine had given up on and has not yet told It, or is telling It this
+    // moment: the giving up was before the conversation came back. Told to It all the same, it
+    // would have the click set aside just as its conversation is there to take it. An asking
+    // that is on its way is answered `again` by an It that goes by receipts, and whatever it
+    // answers, the click is not marked as set aside here (`parkAll`).
+    for (const [clickId, { for: tried }] of [...toPark]) if (tried && follow(keyOf(tried.harness, tried.id)) === here) toPark.delete(clickId)
     // Under its own id, and under each earlier id its pages were made under
     const ids = [id, ...[...aliases].filter(([, to]) => follow(to) === here).map(([from]) => from.slice(from.indexOf(':') + 1))]
-    for (const one of new Set(ids))
-      void call<number>('mutation', api.delivery.unpark, { for: { harness, id: one } })
-        .then((given) => {
-          if (given > 0)
-            say(
-              `${a(agentOf(harness))} conversation (${short(id)}) is back: ${given} thing${given === 1 ? '' : 's'} set aside for it ${given === 1 ? 'is' : 'are'} tried again`,
-            )
-        })
-        .catch(() => {})
+    for (const one of new Set(ids)) {
+      // Asked anew, in the place of an asking for the same conversation that is still to be made or answered
+      toUnpark.delete(keyOf(harness, one))
+      toUnpark.set(keyOf(harness, one), { harness, id: one, shown: id, tries: 0, nextAt: 0 })
+    }
+    while (toUnpark.size > 500) toUnpark.delete(toUnpark.keys().next().value!)
+    void unparkAll()
+  }
+  /**
+   * The conversations that are back and that It has yet to be told of, each under one of the ids
+   * it is known by. It is told until it has answered: an asking that failed, as one made while
+   * It could not be reached, is made again, a second later at first and at most a minute
+   * apart, so that what was set aside for the conversation is given back once It is there.
+   */
+  const toUnpark = new Map<string, { harness: string; id: string; shown: string; tries: number; nextAt: number }>()
+  let unparking = false
+  async function unparkAll(): Promise<void> {
+    if (unparking) return
+    unparking = true
+    try {
+      for (const [key, asked] of toUnpark) {
+        if (steady() < asked.nextAt) continue
+        const answer = await call<number>('mutation', api.delivery.unpark, { for: { harness: asked.harness, id: asked.id } }).then(
+          (given) => ({ given }),
+          () => null,
+        )
+        if (answer === null) {
+          asked.tries++
+          asked.nextAt = steady() + Math.min(60_000, 1000 * 2 ** Math.min(asked.tries - 1, 6))
+          continue
+        }
+        // Heard from yet again while this was being asked: that later time is told too
+        if (toUnpark.get(key) === asked) toUnpark.delete(key)
+        const given = typeof answer.given === 'number' ? answer.given : 0
+        if (given > 0)
+          say(
+            `${a(agentOf(asked.harness))} conversation (${short(asked.shown)}) is back: ${given} thing${given === 1 ? '' : 's'} set aside for it ${given === 1 ? 'is' : 'are'} tried again`,
+          )
+      }
+    } finally {
+      unparking = false
+    }
   }
   /**
    * The person asked, from the click's page, for what was set aside there to be tried again,
@@ -3845,7 +4046,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // command may run in), its agent may have begun to wait for it with `it wait`. The agent
       // is then blocked on the click, and Codex's queue would only hand it over once that turn
       // is done: so it is left where the waiter takes it.
-      if (awaited(click, Date.now())) return
+      if (awaited(click, Date.now(), t3?.thread)) return
       // Nor is the app's command run once the app is not connected any more: the person may have
       // disconnected it while the click stood in line. T3 Code's server, which runs no command of
       // the app's, is asked only that the app is still chosen.
@@ -3881,7 +4082,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (
         closing ||
         unfitting ||
-        awaited(click, Date.now()) ||
+        awaited(click, Date.now(), t3?.thread) ||
         !stillFor() ||
         (reopening && !reopenable(click)) ||
         (reopening && t3Unsure(click, key)) ||
@@ -3908,7 +4109,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
               !rode.has(c.id) &&
               (t3 !== undefined || reopenable(c)) &&
               (t3 === undefined || (t3Unanswered.get(click.id)?.ids.includes(c.id) ?? !t3Unanswered.has(c.id))) &&
-              !awaited(c, Date.now()),
+              !awaited(c, Date.now(), t3?.thread),
           )
           .sort((a, b) => a.at - b.at)
         const most = Math.min(
@@ -3962,7 +4163,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (steady() - claimedAt > LEASE_MS / 3) {
         const again = steady()
         const ids = [click.id, ...withIt.map((c) => c.id)]
-        const kept = await call<string[]>('mutation', api.delivery.renew, { ids }).catch(() => [] as string[])
+        const kept = await call<string[]>('mutation', api.delivery.renew, { ids, ...byReceipts(ids) }).catch(() => [] as string[])
         if (!ids.every((id) => kept.includes(id))) {
           say(`click ${click.id} was not this machine’s any more by the time it could be handed over; it is left where it is`)
           await giveBack()
@@ -3974,7 +4175,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         // A waiter may have begun while the hold was being made good, as one may while it is
         // first asked for: what goes into Codex's queue now would stand behind the very turn
         // that is waiting for it, so it is given back for the waiter to take
-        if (!reopening && awaited(click, Date.now())) {
+        if (!reopening && awaited(click, Date.now(), t3?.thread)) {
           await giveBack()
           journal('released', click.id)
           await release(click.id).catch(() => {})
@@ -4021,12 +4222,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         if (asked > heldUntil) return lose()
         if (asked - renewedAt < RENEW_MS) return
         renewedAt = asked
-        void call<string[]>('mutation', api.delivery.renew, { ids })
+        void call<string[]>('mutation', api.delivery.renew, { ids, ...byReceipts(ids) })
           .then(async (kept) => {
             const not = ids.filter((id) => !kept.includes(id))
             // An It from before this could be asked says nothing: what is not held is then taken for lost, as it was
             const lost = not.length
-              ? await call<string[]>('query', api.delivery.lost, { ids: not }).then(
+              ? await call<string[]>('query', api.delivery.lost, { ids: not, ...byReceipts(not) }).then(
                   (theirs) => (Array.isArray(theirs) ? theirs : not),
                   () => not,
                 )
@@ -4069,7 +4270,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // The same message to the same thread, sent again where T3 Code was not heard to answer, is the same command to it, and lands once
       const carried = () => [click, ...withIt].map((c) => c.id)
       const named = (asMark: boolean) => (t3 && t3Unanswered.get(click.id)?.name) || `${asMark ? 'mark' : 'line'} ${carried().join(' ')}`
-      const put = (text: string) => (t3 ? t3Send(t3.server, t3.thread, text, named(text === MARK)) : codexPut(threadOf(follow(key)), text))
+      const put = (text: string) => {
+        if (!t3) return codexPut(threadOf(follow(key)), text)
+        // What T3 Code said of the thread's turn is not gone by again: this may start one (`t3Idle`)
+        t3Turns.set(t3.thread, { asked: Date.now(), running: undefined })
+        return t3Send(t3.server, t3.thread, text, named(text === MARK))
+      }
       if (!reopening && turnRunning(follow(key), Date.now())) {
         await recovery.keepWaiters([click, ...withIt], follow(key))
       }
@@ -4238,7 +4444,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           // Given up on from here. It is set aside so that it does not hide clicks that can be
           // delivered; it is still waiting, and the person and `it wait` still see it.
           say(`click ${click.id} was not taken by ${route} after ${n} tries (${refused}); it stays waiting`)
-          toPark.set(click.id, { for: click.session, tag: tag(click), retry: click.retriedAt ?? 0 })
+          toPark.set(click.id, { for: click.session, tag: tag(click), retry: click.retriedAt ?? 0, attempt: claimAttempts.get(click.id) })
           await parkAll()
         } else {
           say(`click ${click.id} was not taken by ${route} (${refused}); try ${n} of ${QUEUE_WAITS.length}`)
@@ -5357,6 +5563,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // there must not hold up renewing leases or taking new clicks
       void confirmAll()
       void parkAll()
+      void unparkAll()
       // A held click stays held while something will come for it: an add-on that is asking, or
       // a Codex turn that is still running and will reach a hook. Otherwise it goes back, so
       // another route can have it.
@@ -5383,7 +5590,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           // Counted from before the request went out: the backend's clock started no later than that
           const asked = steady()
           const attempt = claimAttempts.get(id)
-          const kept = await call<string[]>('mutation', api.delivery.renew, { ids: [id] }).catch(() => null)
+          const kept = await call<string[]>('mutation', api.delivery.renew, { ids: [id], ...byReceipts([id]) }).catch(() => null)
           // While that was being asked, the click may have been handed over or given to a waiting
           // agent: it is not held here then, and nothing about it is lost
           if (held.get(id) !== h) continue
@@ -5479,7 +5686,13 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           if (click.workspace) startOffered(click)
           continue
         }
-        if (!click.session || awaited(click, now)) continue
+        if (!click.session) continue
+        // Left for an `it wait`, unless it goes to a thread of T3 Code that runs no turn: then it goes there, or nowhere
+        let toThread: string | undefined
+        if (awaited(click, now)) {
+          toThread = t3Waited(click, now)
+          if (toThread === undefined) continue
+        }
         // A click for an app that is not connected is left where it is, for the person and `it wait`
         if (!chosen(click.session.harness)) continue
         const key = follow(keyOf(click.session.harness, click.session.id))
@@ -5541,6 +5754,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
                 return !heldForT3
               },
             })
+        // Left for an `it wait` that has ended, but for its thread of T3 Code: it goes nowhere else.
+        // Codex's queue would keep it behind the turn that is about to wait for it, and a
+        // conversation reopened for it would run beside that turn
+        if (toThread !== undefined && !(way === 't3' && typeof thread === 'object' && thread.thread === toThread)) continue
         // A Codex that has the conversation open, and whose last turn the person interrupted,
         // keeps what its queue is given until their next message there, and no hook of that
         // turn is still to come. Put in the queue, the click would be said to be with the
@@ -5568,7 +5785,15 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             await release(click.id).catch(() => {})
           } else if (got) {
             // Under the id the conversation has by now: it may have carried on under another while the claim was being asked for
-            held.set(click.id, { click, key: follow(key), claimedAt: at, leaseUntil: asked + LEASE_MS, forHook: inTurn, served: false })
+            held.set(click.id, {
+              click,
+              key: follow(key),
+              taking: claimAttempts.get(click.id),
+              claimedAt: at,
+              leaseUntil: asked + LEASE_MS,
+              forHook: inTurn,
+              served: false,
+            })
             // Taken by this machine: whatever was told of why it was held back is done with
             telling.delete(click.id)
             journal('claimed', click.id)
@@ -5851,10 +6076,18 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // A few at a time, oldest first, and never more than an add-on will read: the rest are
       // given on its next asking, a second later
       const mine: Held[] = []
+      // An add-on that says by a receipt that it has a click asks for them: each click is then
+      // given with the receipt of the taking it is held by, and is taken as received by that
+      // receipt alone. One loaded from a build before that asks for none, and is given none.
+      const withReceipts = url.searchParams.get('receipts') === '1'
+      const given = (h: Held): Delivered & { receipt?: string } => ({
+        ...asDelivered(h.click),
+        ...(withReceipts && h.taking ? { receipt: h.taking.receipt } : {}),
+      })
       // Measured as it will be sent, in bytes: a click in another alphabet takes three bytes a letter
       let size = 20
       for (const h of [...held.values()].filter((h) => h.key === key && at < h.leaseUntil - 1000).sort((a, b) => a.click.at - b.click.at)) {
-        size += Buffer.byteLength(JSON.stringify(asDelivered(h.click))) + 1
+        size += Buffer.byteLength(JSON.stringify(given(h))) + 1
         if (mine.length >= SERVE_MOST || (mine.length > 0 && size > SERVE_BYTES)) break
         mine.push(h)
       }
@@ -5863,8 +6096,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       for (const h of mine) {
         if (!h.served) journal('served', h.click.id)
         h.served = true
+        if (!withReceipts) h.plain = true
       }
-      return [200, { clicks: mine.map((h) => asDelivered(h.click)) }]
+      return [200, { clicks: mine.map(given) }]
     }
     // The runs from before that are held, for `it runs`, and letting go of them at the person's word, for `it runs clear`
     if (url.pathname === '/runs') {
@@ -5963,8 +6197,24 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       for (const id of got) {
         const sent = submitting.get(id)
         if (sent?.given?.who === who) sent.printed = true
+        // A waiter from before receipts has printed a click this machine holds under one: what
+        // it tells It of that itself, with no receipt, It refuses, so this machine tells It for
+        // it, by the receipt it holds the click by. Not where the click was taken again since the
+        // waiter was given it, as it is once its hold has run out: the waiter's word is of the
+        // earlier taking, and the click is handed over again under the later one, with the same id
+        const told = toldFor.get(id)
+        if (told?.who === who) {
+          toldFor.delete(id)
+          if (claimAttempts.get(id) === told.taking && !toConfirm.has(id) && !confirmed.has(id)) {
+            toConfirm.set(id, 'waiter')
+            journal('acked', id)
+            void confirmAll()
+          }
+        }
       }
       if (body.done) {
+        // What it was given and never said it printed is told to nobody: its hold runs out, and it is offered again
+        for (const [id, told] of [...toldFor]) if (told.who === who) toldFor.delete(id)
         // Kept, as one that has ended: see `waiters`
         const ended = waiters.get(who)
         if (ended) ended.endedAt = Date.now()
@@ -5980,6 +6230,25 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         const watched = session ? knownAs(aliases, session) : []
         const waiter = { slug, sessions: new Set(watched), seen: Date.now() }
         waiters.set(who, waiter)
+        /**
+         * Whether the waiter says by a receipt that it has printed a click this machine holds:
+         * an `it wait` of this version says that it does. It is then given, with such a click,
+         * the receipt this machine holds it by, and tells It of the hand-over by it. One still
+         * running from before an update does not, and what it tells It of the click, with no
+         * receipt, It refuses. It is given the click all the same, as it always was: withheld,
+         * the click would wait behind the very turn that is waiting for it. This machine then
+         * tells It of the hand-over itself, once that waiter says it has printed the click.
+         */
+        const waiterReceipts = body.receipts === true
+        const handed = (click: Offered): Offered & { receipt?: string } => {
+          const taking = claimAttempts.get(click.id)
+          if (taking?.told && !waiterReceipts) {
+            toldFor.delete(click.id)
+            toldFor.set(click.id, { who, taking })
+            if (toldFor.size > 500) toldFor.delete(toldFor.keys().next().value!)
+          }
+          return waiterReceipts && taking?.told ? { ...click, receipt: taking.receipt } : click
+        }
         // A machine that does not fit the It it joined hands nothing over, to a waiter either, and nor does a connector that is stopping
         if (unfitting || closing) return [200, { ok: true, clicks: [] }]
         const handedBack: Offered[] = []
@@ -6003,7 +6272,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           const given = h.served && steady() < h.leaseUntil - 1000
           if (given && !fits(h.click)) continue
           held.delete(clickId)
-          if (given) handedBack.push(h.click)
+          if (given) handedBack.push(handed(h.click))
           // Anything set aside for an add-on and not yet given to it goes back, so the waiter
           // can have it. Not waited for: the waiter must have its answer at once.
           else void release(clickId).catch(() => {})
@@ -6019,7 +6288,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           if (sent.printed || (sent.toWaiter && sent.given?.who !== who) || !waitedFor(waiter, sent.click) || !fits(sent.click)) continue
           sent.toWaiter = true
           if (sent.given?.who !== who) sent.given = { who, at: Date.now() }
-          handedBack.push(sent.click)
+          handedBack.push(handed(sent.click))
         }
         // And a click that Codex's queue has taken, and holds until the turn now running is
         // done: the waiter is that turn, so it is given the click too. Given once to a waiter
@@ -6033,7 +6302,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           if (handedBack.some((c) => c.id === clickId)) return true
           const seen = b.given ? (waiters.get(b.given.who)?.seen ?? b.given.at) : 0
           if (!waitedFor(waiter, b.click) || (b.given && b.given.who !== who && now - seen <= GIVEN_MS) || !fits(b.click)) return false
-          handedBack.push(b.click)
+          // What Codex's queue took is told to It by this machine itself, whatever the waiter then says of it
+          handedBack.push(handed(b.click))
           return true
         })
         const sessions = watched.map((k) => ({ harness: k.slice(0, k.indexOf(':')), id: k.slice(k.indexOf(':') + 1) }))
@@ -6047,7 +6317,17 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // not yet given to anyone was claimed afresh, for a conversation that has not asked for it
       // yet: a receipt for it is an old one, from whoever had it before, and taking it would
       // mark the click as handed to an agent that never saw it.
-      const ids: string[] = Array.isArray(body.ids) ? body.ids.filter((x: unknown): x is string => typeof x === 'string' && held.get(x)?.served === true) : []
+      // And only by the receipt it was given out with, which each id is said beside: a click
+      // that was taken again since, and given out under another receipt, perhaps to another
+      // conversation, is not received by a word about the taking before. On its id alone a
+      // click is taken as received only where it was given, in this taking, to an add-on that
+      // asked for no receipts, as one loaded from an earlier build does.
+      const said: unknown[] = Array.isArray(body.receipts) ? body.receipts : []
+      const ids: string[] = (Array.isArray(body.ids) ? (body.ids as unknown[]) : []).filter((x, i): x is string => {
+        const h = typeof x === 'string' ? held.get(x) : undefined
+        if (h?.served !== true) return false
+        return typeof said[i] === 'string' ? said[i] === h.taking?.receipt : h.plain === true
+      })
       // An add-on that knows says whether the click started a turn or joined one that was
       // running. One that does not say is taken to have been heard at once.
       const woke = body.woke === true
@@ -6269,6 +6549,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     // a pass of its own: one that came as a hand-over was handing nothing over would try that
     // click again at once, where it is to wait for the next second like any other
     holdBackTaken = door.takes.includes(TAKES.heldBack)
+    receiptsTaken = door.takes.includes(TAKES.receipts)
     const takes = door.takes.includes(TAKES.inboxHeld)
     if (takes === heldTaken) return
     heldTaken = takes

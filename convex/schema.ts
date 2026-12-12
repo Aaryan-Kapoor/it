@@ -80,6 +80,8 @@ export default defineSchema({
     stagingBytes: v.number(),
     /** The bytes of the files sent with actions that It holds for the person, kept or still arriving. */
     fileBytes: v.optional(v.number()),
+    /** The last number given out in the one order the person's clicks and stops are written in (see lib/tally.ts). None until the first is. */
+    sequence: v.optional(v.number()),
   }).index('by_user', ['userId']),
 
   // How things stand with the tour an agent gives of It, kept apart from the person's own
@@ -120,6 +122,25 @@ export default defineSchema({
     .index('by_conversation', ['machineId', 'harness', 'sessionId'])
     .index('by_user', ['userId'])
     .index('by_ended', ['endedAt']),
+
+  // When a conversation was last heard from again on a machine, as that machine numbers such
+  // times (`returns` on the machine). What the machine set aside for the conversation before then
+  // is given back, and a setting aside that was decided before then sets nothing aside: a
+  // delivery that gives up just as its conversation comes back is told apart from one that
+  // gives up after, by the number each taking of a click is made under. One record for each
+  // conversation a machine has heard from again, kept for a month after the last time. Kept
+  // apart from the machine's record for what `turns` is kept apart for.
+  deliveryReturns: defineTable({
+    userId: v.id('users'),
+    machineId: v.id('machines'),
+    harness: v.string(),
+    sessionId: v.string(),
+    generation: v.number(),
+    at: v.number(),
+  })
+    .index('by_user', ['userId'])
+    .index('by_machine_session', ['machineId', 'harness', 'sessionId'])
+    .index('by_at', ['at']),
 
   // A browser that was paired, for as long as it stays paired. What its cookie holds is a
   // secret that is never kept here: only the hash of it, which is what it is found by.
@@ -334,8 +355,21 @@ export default defineSchema({
         }),
       ),
     ),
-    /** The last few conversations a person stopped, and when: what was waiting for one by then is not reopened for. */
-    stops: v.optional(v.array(v.object({ harness: v.string(), sessionId: v.string(), at: v.number(), run: v.optional(v.string()) }))),
+    /**
+     * The last few conversations a person stopped, when, and where the stop stands in the order
+     * the person's clicks and stops are written in (`sequence`): what was waiting for one by then
+     * is not reopened for. A stop with no place in that order was made before stops had one, and
+     * is before every click that has one.
+     */
+    stops: v.optional(
+      v.array(v.object({ harness: v.string(), sessionId: v.string(), at: v.number(), run: v.optional(v.string()), sequence: v.optional(v.number()) })),
+    ),
+    /**
+     * That the stops kept here from before stops had a place in that order have been seen to:
+     * what each took and its own steps left waiting is dropped in steps of its own
+     * (`artifacts.clearOldStops`). A machine that has not been looked at yet says nothing.
+     */
+    stopsCleared: v.optional(v.boolean()),
     /**
      * The Claude Code conversations open at a person's keyboard on this machine whose add-on its
      * connector does not hear, as one that was already open when the add-on was installed or
@@ -352,12 +386,20 @@ export default defineSchema({
     replaces: v.optional(v.id('machines')),
     /** And the later identity that took this one's place, so that what was on its way here finds where to go. */
     replacedBy: v.optional(v.id('machines')),
+    /**
+     * How many times a conversation has been heard from again on this machine. Each such time
+     * takes the next number as its own (`deliveryReturns`), so that one is always told from the
+     * one before it, also once the record of the one before has been let go of.
+     */
+    returns: v.optional(v.number()),
     ...invitedBy,
   })
     .index('by_user', ['userId', 'revoked'])
     .index('by_revoked', ['revoked', 'revokedAt'])
     .index('by_machine', ['byMachine', 'revoked'])
-    .index('by_session', ['bySession', 'revoked']),
+    .index('by_session', ['bySession', 'revoked'])
+    // The machines whose stops from before stops had a place have not been seen to yet
+    .index('by_stops_cleared', ['stopsCleared']),
 
   projects: defineTable({
     userId: v.id('users'),
@@ -396,6 +438,8 @@ export default defineSchema({
     actionSeq: v.optional(v.number()),
     /** When a person last stopped the agent from this page: what was done on the page up to then is delivered to nobody, whoever the page belongs to by now. */
     stoppedThrough: v.optional(v.number()),
+    /** Where that stop stands in the order the person's clicks and stops are written in, which is what tells what was done up to it. A page stopped before stops had a place has none. */
+    stoppedSequence: v.optional(v.number()),
     /** What the page's agent last said above the page, in its own words, and when. */
     said: v.optional(v.object({ text: v.string(), at: v.number() })),
     /**
@@ -488,6 +532,10 @@ export default defineSchema({
   // many names it took a value away from are still kept (`gone`), and the revision before which
   // a display is sent the whole state again rather than what changed (`floor`). A record that
   // does not say how many values the page keeps has none of these, and they are counted afresh.
+  //
+  // `keptFrom` is the revision at which everything the page keeps was last written afresh, as
+  // a change to thousands of its values at once is made. A record of a value from before that
+  // revision is no part of the state, and waits to be removed.
   revisions: defineTable({
     artifactId: v.id('artifacts'),
     revision: v.number(),
@@ -498,6 +546,7 @@ export default defineSchema({
     keptBytes: v.optional(v.number()),
     gone: v.optional(v.number()),
     floor: v.optional(v.number()),
+    keptFrom: v.optional(v.number()),
   }).index('by_artifact', ['artifactId']),
 
   // What a page keeps for itself with It.store, one record for each name it keeps something
@@ -505,7 +554,8 @@ export default defineSchema({
   // page is sent that value alone. A name the page took its value away from is kept a while
   // with no value (`gone`), so that a display which had the value is told that it went.
   // `revision` is the page's revision when the value was last set or taken away, and `bytes`
-  // is what the value comes to in the page's state as JSON, under its name.
+  // is what the value comes to in the page's state as JSON, under its name. Each index ends in
+  // the revision, so that the records from before the page's `keptFrom` are never read as its state.
   stored: defineTable({
     artifactId: v.id('artifacts'),
     key: v.string(),
@@ -515,9 +565,27 @@ export default defineSchema({
     revision: v.number(),
     bytes: v.number(),
   })
-    .index('by_artifact_key', ['artifactId', 'key'])
+    .index('by_artifact_key', ['artifactId', 'key', 'revision'])
     .index('by_artifact_gone', ['artifactId', 'gone', 'revision'])
     .index('by_artifact_revision', ['artifactId', 'revision']),
+
+  // What a change that wrote all a page keeps afresh left behind and is still to be removed: the
+  // records of the page's values from before the revision `before`, which is never later than
+  // the page's `keptFrom`. It is written in the same function as the change, so no record is
+  // left behind that is not noted here, and it goes with the last of them, or with the page.
+  // They are removed a batch at a time, each batch asking for the next. `atOnce` is how many
+  // records a batch removes, `nextAt` is when the next batch is due, by which one that never
+  // came is found, and `turn` counts the times the removing was started, so that a batch from
+  // before the last start does nothing.
+  leftBehind: defineTable({
+    artifactId: v.id('artifacts'),
+    before: v.number(),
+    atOnce: v.number(),
+    nextAt: v.number(),
+    turn: v.number(),
+  })
+    .index('by_artifact', ['artifactId'])
+    .index('by_next', ['nextAt']),
 
   // Something a person did on a page. Stored before anything tries to deliver it.
   actions: defineTable({
@@ -562,6 +630,12 @@ export default defineSchema({
     leaseMachineId: v.optional(v.id('machines')),
     /** The machine that gave up delivering it by itself. Until its page changes hands it is left out of what connectors are offered, and still waits for `it wait` and the site. */
     parkedBy: v.optional(v.id('machines')),
+    /**
+     * Which time of its conversation being heard from again on that machine was the last when it
+     * was set aside, as `deliveryReturns` numbers them: the next time gives it back. None where
+     * it was set aside before these were numbered, which is before the first.
+     */
+    parkedGeneration: v.optional(v.number()),
     /** When the person last asked, from the page, for it to be tried again after it was set aside. A machine that gave up on it before then forgets that it did. */
     retriedAt: v.optional(v.number()),
     /**
@@ -574,6 +648,32 @@ export default defineSchema({
      */
     heldBack: v.optional(v.object({ by: v.id('machines'), why: v.string() })),
     leaseExpiresAt: v.optional(v.number()),
+    /**
+     * The last taking of it to be handed over: the receipt that taking is known by, which the
+     * machine that took it made, the conversation it was taken for, where it was taken for one,
+     * the machine, and which time of that conversation being heard from again on that machine
+     * was the last by then. Kept when the hold ends, so that a hand-over that was made can still
+     * be confirmed by its receipt until the click is taken again. A taking with no receipt was
+     * made by an It from before receipts, and a click with none of this was last taken by
+     * functions from before it was kept.
+     *
+     * `earlier` holds the receipts of the takings before the last, the newest of them last and
+     * at most thirty-two: a click is not taken again under a receipt that an earlier taking of
+     * it was made under, however late the asking arrives. None where the click was taken once,
+     * or was last taken by functions from before these were kept. `gaveUp` says that the taking
+     * has given up on the click, which was set aside or sent on to its page's new owner for it:
+     * said again once the click is back, that sets nothing aside.
+     */
+    claim: v.optional(
+      v.object({
+        receipt: v.optional(v.string()),
+        session: v.union(session, v.null()),
+        machineId: v.id('machines'),
+        generation: v.optional(v.number()),
+        earlier: v.optional(v.array(v.string())),
+        gaveUp: v.optional(v.boolean()),
+      }),
+    ),
     route: v.optional(v.string()),
     /** The machine that said it was handed over, where a machine did: a machine that was at work on it and did not hand it over itself has lost it to that one. */
     handedBy: v.optional(v.id('machines')),
@@ -601,11 +701,29 @@ export default defineSchema({
     workspaceId: v.optional(v.id('workspaces')),
     /** The call it answered, where the small page of a call sent it (attention.ts): the call's id, and its agent's sentence, kept with the action since the call is closed by it. */
     call: v.optional(v.object({ id: v.string(), sentence: v.string() })),
+    /**
+     * Its place in the one order all of the person's clicks and stops are written in, on whatever
+     * page (`seq` is its number on its own page): taken in the step that records it, so that a
+     * stop written before it has a lower number and one written after it a higher, whatever the
+     * backend's clock said at either. A click recorded before clicks had a place has none, and is
+     * before every stop that has one.
+     */
+    sequence: v.optional(v.number()),
+    /** The stop that dropped it, by that stop's place in the same order, where a stop that has one did. */
+    stoppedSequence: v.optional(v.number()),
   })
     .index('by_artifact_client', ['artifactId', 'clientActionId'])
     // A page's waiting clicks in the order `delivery.waitingPage` reads them: those recorded
     // before they were numbered first, then by number
     .index('by_artifact_seq', ['artifactId', 'delivery', 'seq'])
+    // A page's clicks in the order they were written, those from before they had a place first:
+    // what was done last on a page is told by this, and what a stop is to drop of it. Those
+    // that wait are kept by when they were made as well, after their place, and by when they
+    // arrived after that: of the ones with no place, a step of a stop that has none reads those
+    // made up to its moment, and of those kept before It kept when a click was made, those that
+    // arrived up to it, and no others
+    .index('by_artifact_sequence', ['artifactId', 'sequence'])
+    .index('by_artifact_delivery_sequence', ['artifactId', 'delivery', 'sequence', 'madeAt', 'createdAt'])
     .index('by_route', ['machineId', 'delivery', 'harness', 'sessionId', 'createdAt'])
     // By when each click was made: a harness's queue and a closed conversation are offered
     // clicks by these, so that what was made before Auto-wake's cutoff, or before a stop, is
@@ -622,9 +740,15 @@ export default defineSchema({
     // One person's clicks for one conversation by whose they are to deliver, oldest first: with
     // no machine and not set aside, they are the ones any of the person's machines may take
     .index('by_user_route', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'createdAt'])
+    // The same in the order they were written, which is the order a stop drops them by, and
+    // those with no place in it by when they were made, which is what a stop that has none drops by
+    .index('by_user_route_sequence', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'sequence', 'madeAt', 'createdAt'])
     // The same by when each was made: a conversation held in a thread of T3 Code is asked for
     // only what was made after a moment, and what was made before it is outside what is read
     .index('by_user_route_made', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'madeAt'])
+    // What a machine set aside for a conversation, by which time of its being heard from again
+    // was the last by then: a later time gives back what was set aside before it, and no more
+    .index('by_user_parked', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'parkedGeneration'])
     .index('by_delivery_created', ['delivery', 'createdAt'])
     .index('by_delivery_handed', ['delivery', 'handedAt'])
     .index('by_delivery_lease', ['delivery', 'leaseExpiresAt'])
