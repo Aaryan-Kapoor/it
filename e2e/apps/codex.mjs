@@ -649,8 +649,15 @@ trust_level = "trusted"
   // ---------------------------------------------------------------------------------------
   // 2. A click comes back into the conversation as a new turn
   check('Codex’s terminal is ready for a prompt', ready, tui.plain().slice(-1500))
+  // Windows's pseudo console can draw the prompt back only after about 700 ms, and an Enter that
+  // comes before it may be taken as part of a paste. There, Enter waits until the run's slug is
+  // shown, for up to ten seconds, and a moment after it.
+  const typedAt = tui.mark()
   tui.type(PROMPT)
-  await sleep(700)
+  if (windows) {
+    await tui.until(new RegExp(slug), 10_000, typedAt)
+    await sleep(300)
+  } else await sleep(700)
   tui.type('\r')
   const first = await model.until((r) => r.newest.trim() === PROMPT, 60_000)
   const thread = first?.thread
