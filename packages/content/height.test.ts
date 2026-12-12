@@ -16,6 +16,7 @@ import { RUNTIME } from './src/runtime.generated'
 declare global {
   interface Window {
     heights: { height: number; at: number }[]
+    sent: { height: number; at: number }[]
     channels: number
     gone(): void
   }
@@ -39,8 +40,18 @@ for (const [name, type] of BROWSERS) {
   if (!here(type)) console.log(`  skip  where ${name} says how tall the small page of a call is: ${why}`)
 }
 
-/** What stands in for the site, in the page itself: it answers each document's hello once with a channel, and says it frames a call where the address has `?call`. */
+/** What stands in for the site, in the page itself: it answers each document's hello once with a channel, says it frames a call where the address has `?call`, and writes down each height the page sends as it sends it and as it arrives. */
 const SITE = `<script>window.__IT__ = { app: location.origin, id: 'call', version: 1, keep: '/keep' }</script>
+<script>
+  // Each height the page sends, written down as it sends it, and then sent on unchanged: how often
+  // it sends is the page's own doing, and when each arrives below is the browser's as well
+  window.sent = []
+  const post = MessagePort.prototype.postMessage
+  MessagePort.prototype.postMessage = function (message, ...rest) {
+    if (message?.type === 'it:height') window.sent.push({ height: message.height, at: performance.now() })
+    return post.call(this, message, ...rest)
+  }
+</script>
 <script src="/runtime.js"></script>
 <script>
   window.heights = []
@@ -161,8 +172,13 @@ describe.each(BROWSERS)('how tall the small page of a call is, in %s', (_name, t
         }
       })
       await told(tab, 239)
-      const times = await tab.evaluate(() => window.heights.map((h) => h.at))
-      for (let i = 1; i < times.length; i++) expect(times[i]! - times[i - 1]!).toBeGreaterThanOrEqual(CALL_FRAME.everyMs - 20)
+      // Every height that arrived is one the page sent, in the order it sent them
+      const sent = await tab.evaluate(() => window.sent)
+      expect(await tab.evaluate(() => window.heights.map((h) => h.height))).toEqual(sent.map((h) => h.height))
+      // How often it sends is read where it sends, and over several sends: a browser that is busy
+      // as one arrives hands it on late, and the next one then arrives sooner after it than it was sent
+      expect(sent.length).toBeGreaterThanOrEqual(3)
+      for (let i = 1; i < sent.length; i++) expect(sent[i]!.at - sent[i - 1]!.at).toBeGreaterThanOrEqual(CALL_FRAME.everyMs - 20)
       const before = await tab.evaluate(() => window.heights.length)
       await tab.evaluate(() => window.gone())
       await tab.waitForFunction(() => window.channels > 1)
