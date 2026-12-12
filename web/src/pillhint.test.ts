@@ -28,6 +28,11 @@ let host: HTMLElement
 const settle = (ms = 20) => act(async () => new Promise((r) => setTimeout(r, ms)))
 const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click())
 const hint = () => host.querySelector('.pl-hint')
+/** The name the open dialog is known by: its title, which names it */
+const dialogName = () => {
+  const d = host.querySelector('[role="dialog"]')
+  return d?.getAttribute('aria-label') ?? (d && document.getElementById(d.getAttribute('aria-labelledby') ?? '')?.textContent) ?? null
+}
 const composer = () => host.querySelector('.cp')
 const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === text)
 
@@ -120,7 +125,7 @@ describe('the pill’s first word', () => {
   test('opens What’s new, which is then always at hand from the bar’s menu and not from the word', async () => {
     await shown()
     await click(button('What’s new'))
-    expect(host.querySelector('[role="dialog"]')?.getAttribute('aria-label')).toBe('Start an agent from Pages')
+    expect(dialogName()).toBe('Start an agent from Pages')
     expect(hint()).toBeNull()
     expect(localStorage.getItem('it.pillHint')).toBe('seen')
   })
@@ -135,7 +140,7 @@ describe('What’s new', () => {
     await act(async () => root.render(createElement(WhatsNew, { onClose: () => void closed++, ...(news ? { news: news as never } : {}) })))
     return { closed: () => closed }
   }
-  const title = () => host.querySelector('[role="dialog"]')?.getAttribute('aria-label')
+  const title = dialogName
   const line = () => host.querySelector('.wn-line')?.textContent
   const current = () => host.querySelector('.wn-dot[aria-current]')?.getAttribute('aria-label')
 

@@ -938,12 +938,12 @@ describe('the owner, where It has workspaces', () => {
     expect(bar).not.toBeNull()
     expect(sections()).toEqual(['Pages', 'Machines', 'Displays'])
     expect(lit()).toEqual(['Pages'])
-    // The bar has everything it has anywhere: the search, the count, the dot, the version, the bell, the tour and the menu
+    // The bar has everything it has anywhere: the search, the count, the dot, the bell, the tour and the menu. The version is at the foot of Settings
     expect(field().getAttribute('placeholder')).toBe('Search pages')
     expect(bar.querySelector('.grid-kbd')).not.toBeNull()
     expect(bar.querySelector('.grid-meta-count')!.textContent).toBe('2 pages')
     expect(bar.querySelector('.grid-meta-live .live-dot')).not.toBeNull()
-    expect(bar.querySelector('.grid-version')!.textContent).toBe(`v${version}`)
+    expect(bar.querySelector('.grid-version')).toBeNull()
     expect(bar.querySelector('.bell')).not.toBeNull()
     expect(bar.querySelector('button[aria-label="Take the tour"]')).not.toBeNull()
     expect(bar.querySelector('button[aria-label="More"]')).not.toBeNull()
