@@ -22,11 +22,8 @@
     "format": "biome check --write ."
   },
   "dependencies": {
-    "convex": "^1.46.0",
+    "convex": "^1.51.2",
     "jose": "^6.1.0"
-  },
-  "overrides": {
-    "ws": "8.23.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.2.0",
