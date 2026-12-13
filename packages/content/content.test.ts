@@ -29,7 +29,7 @@ import { LIMITS, UPLOAD } from '@it/protocol'
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose'
 import { type Browser, type BrowserType, chromium, firefox } from 'playwright'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
-import { type Asked, apartFromStyles, type ContentSettings, createContent as openContent, pagePolicy } from './src/index'
+import { type Asked, apartFromStyles, type ContentSettings, createContent as openContent, pagePolicy, STILL_MARK, stillPolicy } from './src/index'
 import { limit } from './src/limits'
 import { createLog } from './src/log'
 
@@ -82,6 +82,22 @@ const SITE = `http://localhost:${BASE}`
 const SANDBOX = 'sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock'
 /** The policy on an answer to a request sent to `localhost`. */
 const POLICY = `${SANDBOX}; frame-ancestors ${SITE}`
+/** What a still copy may load besides It's own script, word for word. */
+const STILL_POLICY = [
+  "default-src 'none'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data: blob:",
+  "connect-src 'self' data: blob:",
+  "media-src 'none'",
+  "frame-src 'none'",
+  "child-src 'none'",
+  "worker-src 'none'",
+  "manifest-src 'none'",
+  "object-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+].join('; ')
 /** What a browser says it will take when it opens a document. */
 const DOCUMENT = { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' }
 const now = () => Math.floor(Date.now() / 1000)
@@ -1021,6 +1037,79 @@ describe('bytes', () => {
       expect([r.status, r.buf.length, r.headers.get('content-length')]).toEqual([401, 0, '0'])
     }
     expect((await get(`/s/${'A'.repeat(43)}/v/1/media.bin`, { range: 'bytes=0-9' })).status).toBe(401)
+  })
+
+  test('a still copy opens It’s own document and not the page, which runs only its own script, named for that one answer', async () => {
+    const still = await open({ k: 'still' })
+    const r = await get(`${still.at}/v/1/index.html`, DOCUMENT)
+    expect(r.status).toBe(200)
+    // Nothing of the page, and nothing of It's script for pages
+    expect([r.text.includes('Private page'), r.text.includes('asset.js'), r.text.includes('__IT__'), r.text.includes('runtime.')]).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ])
+    const nonce = r.headers.get(STILL_MARK)!
+    expect(nonce).toMatch(/^[A-Za-z0-9_-]{32}$/)
+    const policy = `sandbox allow-scripts; script-src 'nonce-${nonce}'; ${STILL_POLICY}; frame-ancestors ${SITE}`
+    expect(r.headers.get('content-security-policy')).toBe(policy)
+    expect(stillPolicy(BASE, `localhost:${PAGES}`, false, nonce)).toBe(policy)
+    expect(r.headers.get('x-dns-prefetch-control')).toBe('off')
+    const src = /<script nonce="([^"]+)" src="(\/__it\/still\.[0-9a-f]+\.js)"><\/script>/.exec(r.text)
+    expect(src?.[1]).toBe(nonce)
+    expect(r.text).toContain(`data-it='{"app":"${SITE}","width":800,"height":500,"across":1280}'`)
+    // Made afresh for each answer
+    expect((await get(`${still.at}/v/1/index.html`, DOCUMENT)).headers.get(STILL_MARK)).not.toBe(nonce)
+    const script = await get(src![2]!)
+    expect([script.status, script.headers.get('content-type'), script.buf.length > 1000]).toEqual([200, 'text/javascript; charset=utf-8', true])
+    // The page itself is read as text, as any of its files, under a policy that runs no script at all
+    const text = await get(`${still.at}/v/1/index.html`, { accept: 'text/plain' })
+    expect(text.text).toBe(INDEX)
+    expect([text.headers.get(STILL_MARK), text.headers.get('content-security-policy')]).toEqual([
+      '1',
+      `sandbox allow-scripts; script-src 'none'; ${STILL_POLICY}; frame-ancestors ${SITE}`,
+    ])
+    expect(stillPolicy(BASE, `localhost:${PAGES}`, false, 'no good')).toContain("script-src 'none'")
+    // A page opened as a page is no still copy
+    const page = await get(`${at}/v/1/index.html`, DOCUMENT)
+    expect([page.headers.get('content-security-policy'), page.headers.get(STILL_MARK)]).toEqual([POLICY, null])
+    expect(page.text).toContain('Private page')
+  })
+
+  test('only a still copy is given what of the page it draws, read here', async () => {
+    const still = await open({ k: 'still' })
+    const given = await get(`${still.at}/__it/still`)
+    expect([given.status, given.headers.get('content-type'), given.headers.get(STILL_MARK)]).toEqual([200, 'application/json', '1'])
+    // The page here has a script and no place for its state: its look is its script's, and nothing of it is given
+    expect(given.json()).toEqual({ why: 'scripted' })
+    const prefix = `u/${USER}/page3/1/`
+    await seedFiles(prefix, { 'index.html': '<h1 data-it-bind="t" onclick="go()">Plan</h1><script>go()</script>' })
+    const plain = await open({ k: 'still', p: prefix, a: 'page3', s: 'plain' })
+    expect((await get(`${plain.at}/__it/still`)).json()).toEqual({
+      tree: {
+        t: 'html',
+        a: [],
+        c: [
+          { t: 'head', a: [], c: [] },
+          { t: 'body', a: [], c: [{ t: 'h1', a: [['data-it-bind', 't']], c: ['Plan'] }] },
+        ],
+      },
+    })
+    // A page opened as a page is given nothing of the kind
+    expect((await get(`${at}/__it/still`)).status).toBe(404)
+  })
+
+  test('a still copy is only ever of a version of a page, and lasts no longer than it takes to draw', async () => {
+    // A ticket that says some other kind, or a still copy of the small page of a call, opens nothing
+    expect((await redeem(ticket(newMount(), { k: 'live' }))).status).toBe(401)
+    expect((await redeem(ticket(newMount(), { k: 'still', p: `u/${USER}/page1/cabc/` }))).status).toBe(401)
+    clock.start()
+    const still = await open({ k: 'still' })
+    clock.pass(119)
+    expect((await show(`${still.at}/__it/keep`)).status).toBe(204)
+    clock.pass(2)
+    expect((await show(`${still.at}/v/1/asset.js`)).status).toBe(401)
   })
 
   test('a page opened as a document has It placed first in it, and is told where to keep its showing going', async () => {

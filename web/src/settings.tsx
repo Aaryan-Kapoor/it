@@ -39,7 +39,6 @@ import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
 import { current, signOut as endSession, recheck, spaced } from './session'
-import { choosePreviews, PREVIEW_CHOICES, type PreviewChoice, usePreviewChoice } from './slots'
 
 interface DisplayRow {
   id: string
@@ -486,41 +485,6 @@ function Qr({ text }: { text: string }) {
   )
 }
 
-/**
- * How many cards on the grid show their page running, on this screen. It is the screen's own
- * setting, kept in this browser: a television and a laptop of the same person differ in what
- * they can bear.
- */
-function LivePreviews() {
-  const choice = usePreviewChoice()
-  const named = useBackendTakes(TAKES.pictures)
-  return (
-    <li className="row">
-      <span className="row-main row-main--why">
-        <Why about="Live previews" tail={<span className="row-name">Live previews</span>}>
-          {named
-            ? 'How many cards on this screen show their page running. The rest show a picture. Each live preview takes some of this device’s memory.'
-            : 'How many cards on this screen show their page running. It’s backend functions are older, so at most nine do.'}
-        </Why>
-      </span>
-      <span className="row-actions">
-        <select
-          className="grid-sort"
-          aria-label="Live previews on this screen"
-          value={choice}
-          onChange={(e) => choosePreviews(e.target.value as PreviewChoice)}
-        >
-          {PREVIEW_CHOICES.map((c) => (
-            <option key={c.value} value={c.value}>
-              {c.label}
-            </option>
-          ))}
-        </select>
-      </span>
-    </li>
-  )
-}
-
 /** One switch on a line of its own, by its name. */
 function SwitchRow({ name, on, onChange, title }: { name: string; on: boolean; onChange: () => void; title?: string }) {
   return (
@@ -774,7 +738,6 @@ export function Settings({
         <h3>This browser</h3>
         <ul className="rows panel">
           {display && <DisplayItem d={display} here owner={false} now={now} act={act} />}
-          <LivePreviews />
           <li className="row">
             {/* What a screen may do is said where it can be read: what a browser paired as one can do is not to be looked for */}
             {owner ? (

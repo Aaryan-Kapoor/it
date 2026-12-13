@@ -1730,16 +1730,6 @@
   position: relative;
   overflow: hidden;
 }
-.ws-scr-pic {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-}
-.ws-scr-pic .card-shot {
-  display: grid;
-  place-items: center;
-}
 
 /* What could not be sent while something else was typed: kept beside the box, to send again */
 .ws-box-failed {

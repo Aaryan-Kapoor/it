@@ -1260,7 +1260,15 @@ describe.skipIf(!program || process.platform === 'win32')('the service, run as t
         // compilation cache elsewhere so the first setup still receives an empty folder.
         BUN_RUNTIME_TRANSPILER_CACHE_PATH: path.join(scratch, 'bun-cache'),
         ...(elsewhere
-          ? { PATH: commands, HOME: elsewhere, IT_HOME: elsewhere, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', IT_SHELL_ENV: 'off', ...env }
+          ? {
+              PATH: commands,
+              HOME: elsewhere,
+              IT_HOME: elsewhere,
+              IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage',
+              IT_SHELL_ENV: 'off',
+              IT_OFFLINE_PICTURES: '0',
+              ...env,
+            }
           : {
               PATH: commands,
               HOME: folder,
@@ -1271,6 +1279,8 @@ describe.skipIf(!program || process.platform === 'win32')('the service, run as t
               IT_HARNESSES: 'none',
               // The shell of whoever runs these tests is not asked what it would give a program
               IT_SHELL_ENV: 'off',
+              // Nor is a browser of the machine's started to draw pictures of pages
+              IT_OFFLINE_PICTURES: '0',
               ...env,
             }),
       },
@@ -2265,6 +2275,7 @@ describe.skipIf(process.platform === 'win32')('a service that is the connector a
         IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage',
         IT_HARNESSES: 'none',
         IT_SHELL_ENV: 'off',
+        IT_OFFLINE_PICTURES: '0',
       },
       stdio: 'ignore',
     })

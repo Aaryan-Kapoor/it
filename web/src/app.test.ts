@@ -1129,6 +1129,63 @@ describe('the owner, where It has workspaces', () => {
   })
 })
 
+test.each([
+  ['one request', true],
+  ['two requests', false],
+] as const)('a cover opens only on click with %s, and Back closes the page', async (_, combined) => {
+  const takes = combined ? ['mounts.openPage'] : []
+  answers['displays:register'] = () => ({ ...DISPLAY, takes })
+  answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+  answers['mounts:openPage'] = () => ({ mountId: 'mount-1', version: 1, ticket: 'ticket-1' })
+  const first = combined ? 'mounts:openPage' : 'mounts:create'
+  cookie = CODES.ownercode00000000001!
+  localStorage.setItem('it.previews', 'all')
+  const page = { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
+  watched['artifacts:list'] = [page]
+  answers['mounts:create'] = () => ({ mountId: 'mount-1', version: 1 })
+  answers['mounts:ticket'] = () => ({ ticket: 'ticket-1' })
+  await start()
+  const cover = host.querySelector<HTMLAnchorElement>('.card-preview')!
+  expect([
+    cover.querySelector('.card-fallback-page') !== null,
+    cover.querySelector('.card-fallback')?.textContent?.includes(page.title),
+    cover.getAttribute('aria-label')?.includes(page.title),
+  ]).toEqual([true, false, true])
+  await act(async () => {
+    cover.focus()
+    cover.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
+    cover.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    cover.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true }))
+    await tick()
+  })
+  expect(names().filter((n) => n.startsWith('mounts:'))).toEqual([])
+  expect(host.querySelector('iframe')).toBeNull()
+  await act(async () => cover.click())
+  await settle()
+  expect(names().filter((n) => n.startsWith('mounts:'))).toEqual(combined ? [first] : [first, 'mounts:ticket'])
+  expect(host.querySelector('iframe')).toBeNull()
+  watched['artifacts:get'] = page
+  const react = await import('react')
+  const { App } = await import('./app')
+  await act(async () => root.render(react.createElement(App)))
+  expect(host.querySelector('.mount iframe')).not.toBeNull()
+  expect(names().filter((n) => n === first)).toHaveLength(1)
+  expect(cover.closest<HTMLElement>('.site')?.style.display).toBe('none')
+  await act(async () => host.querySelector<HTMLButtonElement>('.back-btn')!.click())
+  expect(host.querySelector('iframe')).toBeNull()
+  expect(host.querySelector('.card-preview')).toBe(cover)
+  expect(cover.closest<HTMLElement>('.site')?.style.display).not.toBe('none')
+  // A link can name another page by the time the full record arrives.
+  watched['artifacts:get'] = { ...page, id: 'replacement' }
+  await act(async () => cover.click())
+  await settle()
+  expect(asked.filter((a) => a.what === 'mounts:create' || a.what === 'mounts:openPage').map((a) => a.args.artifactId)).toEqual([
+    'page-1',
+    'page-1',
+    'replacement',
+  ])
+})
+
 describe('a display locked to a page', () => {
   const PAGE = { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
   const locked = { ...DISPLAY, lockedTo: { id: 'page-1', slug: 'plan', title: 'Plan' }, lockEnded: false }

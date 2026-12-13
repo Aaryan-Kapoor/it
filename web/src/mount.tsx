@@ -68,6 +68,7 @@ import {
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
+import { useStillMaker } from './stills'
 
 type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string }
 /** What the site asks of the document in a frame and is answered, before the request is named. */
@@ -159,8 +160,45 @@ export interface MadeBy {
   owner: string
 }
 
+/** Each showing needs its own ticket, including a retry after a document failed to load. */
+export function askForPage(convex: ReturnType<typeof useConvex>, artifactId: Id<'artifacts'>, wanted: () => boolean) {
+  let made = false
+  return askTwice(
+    convex,
+    async (calls) => {
+      made = false
+      const m = await calls.mutation(api.mounts.create, { artifactId, displayKey: displayKey() })
+      made = true
+      if (!wanted()) return null
+      const { ticket } = await calls.action(api.mounts.ticket, { mountId: m.mountId })
+      // The ticket is the last part of the frame's address, and is spent the moment the frame asks for it
+      return { address: `${pages()}/open/${ticket}`, mountId: m.mountId, version: m.version }
+    },
+    wanted,
+  ).catch((err) => {
+    if (made) note('no ticket was given for a page', refusal(err).code)
+    throw err
+  })
+}
+
+/** A click on a card asks once where the backend can make the showing and give its ticket together. */
+export function openFromCard(convex: ReturnType<typeof useConvex>, artifactId: Id<'artifacts'>, wanted: () => boolean) {
+  if (!backendTakes(TAKES.openPage)) return askForPage(convex, artifactId, wanted)
+  return askTwice(
+    convex,
+    async (calls) => {
+      const { mountId, version, ticket } = await calls.action(api.mounts.openPage, { artifactId, displayKey: displayKey() })
+      return wanted() ? { address: `${pages()}/open/${ticket}`, mountId, version } : null
+    },
+    wanted,
+  )
+}
+
+export type Opening = (id: Id<'artifacts'>) => ReturnType<typeof askForPage> | undefined
+
 export function Mount({
   artifactId,
+  opening,
   title,
   user,
   madeBy,
@@ -178,6 +216,7 @@ export function Mount({
   keyboard,
 }: {
   artifactId: Id<'artifacts'>
+  opening?: Opening
   title: string
   user: string
   madeBy?: MadeBy
@@ -298,6 +337,15 @@ export function Mount({
   const seatNow = useRef(seat)
   seatNow.current = seat
   const liveState = useLiveState(artifactId)
+  // The picture of the page that its card shows, drawn from a still copy of its own once it is open in front here
+  useStillMaker({
+    artifactId,
+    version: version ?? mount?.version,
+    mountId: mount?.mountId,
+    pagesAt: pages(),
+    live: liveState,
+    active: !behind && phase.is === 'shown',
+  })
   const again = useCallback(() => setAttempt((n) => n + 1), [])
   // What this tab shows, for what the display says of itself: this page's showing and how far it
   // has got, and nothing once the page is left
@@ -325,30 +373,15 @@ export function Mount({
     void attempt
     // A showing that met trouble on the way is begun afresh, once, before the person is told of
     // any: a mount that got no ticket is of no use to anyone, and is left behind
-    let made = false
-    askTwice(
-      convex,
-      async (calls) => {
-        made = false
-        const m = await calls.mutation(api.mounts.create, { artifactId, displayKey: displayKey() })
-        made = true
-        if (!live) return null
-        const { ticket } = await calls.action(api.mounts.ticket, { mountId: m.mountId })
-        // The ticket is the last part of the frame's address, and is spent the moment the frame asks for it
-        return { address: `${pages()}/open/${ticket}`, mountId: m.mountId, version: m.version }
-      },
-      () => live,
-    ).then(
+    const request = opening?.(artifactId) ?? askForPage(convex, artifactId, () => live)
+    request.then(
       (shown) => live && shown && setMount(shown),
-      (err) => {
-        if (made) note('no ticket was given for a page', refusal(err).code)
-        if (live) setPhase({ is: 'failed', why: refusal(err).message })
-      },
+      (err) => live && setPhase({ is: 'failed', why: refusal(err).message }),
     )
     return () => {
       live = false
     }
-  }, [convex, artifactId, attempt])
+  }, [convex, artifactId, attempt, opening])
 
   // 3 and 4
   useEffect(() => {

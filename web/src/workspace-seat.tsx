@@ -15,9 +15,7 @@ import { FIND_KEY } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { ageSaid, api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
 import { Bell, say } from './notifications'
-import { Preview } from './preview'
 import { MediaAllowed, MediaBar } from './recording'
-import { planFor, previewChoice, type Slots, slots } from './slots'
 import {
   type Allowed,
   clockOf,
@@ -831,11 +829,6 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const takesScreens = takesScreenList && takesShowOn
   const screens = useQuery(api.displays.screens, m.open && m.allowed.send && takesScreens ? { key: displayKey() } : 'skip') as Screen[] | undefined
   const showOn = useMutation(api.displays.showOn)
-  // The pages the screens show, by their address, for the live picture of each in the list
-  const pages = useQuery(api.artifacts.list, m.open && sub === 'show' ? {} : 'skip') as
-    | { id: string; slug: string; title: string; version: number | null }[]
-    | undefined
-  const pageOf = (slug: string | undefined) => (slug ? pages?.find((p) => p.slug === slug) : undefined)
   const lock = useAction(api.displays.lock)
   const unlock = useMutation(api.displays.unlock)
   const { onOpen, open } = m
@@ -1043,7 +1036,8 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
           {screens !== undefined && others.length === 0 && <p className="ws-term-note">You have no other screen. Pair one under Screens.</p>}
           {others.map((d) => {
             const awake = d.awakeUntil !== null && d.awakeUntil > Date.now()
-            const here = (d.shows ?? d.asked)?.slug === m.w.face?.slug
+            const shows = d.shows ?? d.asked
+            const here = shows?.slug === m.w.face?.slug
             return (
               <button
                 key={d.id}
@@ -1061,7 +1055,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                 }}
               >
                 <span className="ws-scr-mini" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
-                  <ScreenPic shows={d.shows ?? d.asked} page={pageOf((d.shows ?? d.asked)?.slug)} />
+                  {shows && <span className="ws-scr-shows">{shows.title}</span>}
                 </span>
                 <span>
                   <b>{d.name}</b>
@@ -1092,34 +1086,6 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
         </div>
       ))}
     </div>
-  )
-}
-
-let screenPool: Slots | undefined
-/** The live pictures of what the person's screens show, in the menu: a few at once, as many as the person's own setting for live pictures allows. */
-const screenSlots = (): Slots => {
-  screenPool ??= slots((onScreen) => {
-    const p = planFor(previewChoice(), true, onScreen)
-    return { most: Math.min(6, p.most), loading: Math.min(3, p.loading), keptAway: 1 }
-  })
-  return screenPool
-}
-
-/** What a screen shows, drawn small in its outline: the page itself while it has its turn, over its name. */
-function ScreenPic({
-  shows,
-  page,
-}: {
-  shows: { slug: string; title: string } | null
-  page: { id: string; title: string; version: number | null } | undefined
-}) {
-  if (!shows) return null
-  const name = <span className="ws-scr-shows">{shows.title}</span>
-  if (!page) return name
-  return (
-    <span className="ws-scr-pic">
-      <Preview key={`${page.id}:${page.version}`} artifactId={page.id as Id<'artifacts'>} title={page.title} cover={name} pool={screenSlots} />
-    </span>
   )
 }
 

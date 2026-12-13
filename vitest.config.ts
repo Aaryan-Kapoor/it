@@ -33,8 +33,9 @@ export default defineConfig({
           // share is slower than the machine a test was written on. A test that says nothing
           // of its own is given this long, and one that needs longer says so itself.
           testTimeout: 30_000,
-          // No test reports usage to the real address, whatever it runs
-          env: { IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage' },
+          // No test reports usage to the real address, whatever it runs, and none draws pictures of
+          // pages in a browser of the machine's but a test that is about that
+          env: { IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', IT_OFFLINE_PICTURES: '0' },
         },
       },
     ],

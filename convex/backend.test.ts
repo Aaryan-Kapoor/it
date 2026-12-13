@@ -4157,6 +4157,27 @@ describe('showing a page', () => {
     expect(await code(open('f'.repeat(32)))).toBe('conflict')
   })
 
+  test('opening from a card gives one signed ticket for the right page and display', async () => {
+    const { t, alice, p, open } = await showing()
+    const args = { artifactId: p.artifactId, displayKey: displayKey('alice') }
+    const made = await alice.browser.action(api.mounts.openPage, args)
+    expect(Object.keys(made).sort()).toEqual(['mountId', 'ticket', 'version'])
+    const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
+    const { payload } = await jwtVerify(made.ticket, jwks, { issuer: SITE, audience: 'it-content' })
+    expect(payload).toMatchObject({ sub: made.mountId, m: made.mountId, a: p.artifactId, v: '1', d: alice.display.id, e: 0 })
+    expect(payload.exp! - payload.iat!).toBe(60)
+    expect(await code(open(made.mountId))).toBe('conflict')
+    const bob = await person(t, 'bob')
+    expect(await code(bob.browser.action(api.mounts.openPage, { ...args, displayKey: displayKey('bob') }))).toBe('not_found')
+    expect(await code(t.action(api.mounts.openPage, args))).toBe('unauthenticated')
+  })
+
+  test('the combined request uses the ordinary limit for opening a page', async () => {
+    const { alice, p, show } = await showing()
+    for (let i = 0; i < 60; i++) await show()
+    expect(await code(alice.browser.action(api.mounts.openPage, { artifactId: p.artifactId, displayKey: displayKey('alice') }))).toBe('rate_limited')
+  })
+
   test('showings asked for at the same moment are each given a mount of their own', async () => {
     const { show } = await showing()
     const made = await Promise.all(Array.from({ length: 6 }, () => show()))
@@ -4468,7 +4489,7 @@ describe('showing a page', () => {
         Object.keys(mounts)
           .filter((name) => mounts[name]?.isPublic === true)
           .sort(),
-      ).toEqual(['advance', 'create', 'handsOn', 'ticket'])
+      ).toEqual(['advance', 'create', 'handsOn', 'openPage', 'ticket'])
       expect(await advance()).toMatchObject({ version: 2 })
       // Signed out since: nothing is moved on for what was shown before
       await again({ 'style.css': 4 })
@@ -4591,6 +4612,188 @@ describe('showing a page', () => {
     expect((await m.as.mutation(api.displays.show, { slug: 'plan', display: 'kitchen' })).displays).toEqual(['Kitchen'])
     expect((await alice.browser.query(api.displays.mine, { key: displayKey('alice') }))?.showing?.slug).toBe('plan')
     expect(await code(m.as.mutation(api.displays.show, { slug: 'plan', display: 'Garage' }))).toBe('not_found')
+  })
+})
+
+describe('still pictures of pages', () => {
+  // The first bytes of a PNG, which is all the backend reads of a picture
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]).buffer
+  async function opened() {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    const p = await publish(m, 'plan')
+    const key = displayKey('alice')
+    const { mountId } = await alice.browser.action(api.mounts.openPage, { artifactId: p.artifactId, displayKey: key })
+    const index = () => alice.browser.query(api.pictures.index, { displayKey: key })
+    const keep = (extra: Record<string, unknown> = {}) =>
+      alice.browser.mutation(api.pictures.keep, { mountId, version: 1, revision: 0, scheme: 'dark' as const, bytes: PNG, ...extra })
+    const revision = async () => (await m.as.query(api.state.get, { slug: 'plan' })).revision
+    return { t, alice, m, p, key, mountId, index, keep, revision }
+  }
+
+  test('a still copy is given only under a page opened on this display, as a still copy of the newest version', async () => {
+    const { t, alice, m, p, key, mountId } = await opened()
+    const { ticket, version } = await alice.browser.action(api.pictures.still, { mountId })
+    expect(version).toBe(1)
+    const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
+    const { payload } = await jwtVerify(ticket, jwks, { issuer: SITE, audience: 'it-content' })
+    expect(payload).toMatchObject({ k: 'still', a: p.artifactId, v: '1', d: alice.display.id, e: 0 })
+    // A showing of its own, which is not the page that is open
+    expect(payload.m).toMatch(/^[0-9a-f]{32}$/)
+    expect([payload.sub === payload.m, payload.m === mountId]).toEqual([true, false])
+    expect(payload.exp! - payload.iat!).toBe(60)
+    // Of the newest version, whatever the open showing is of
+    await publish(m, 'plan')
+    expect((await alice.browser.action(api.pictures.still, { mountId })).version).toBe(2)
+    // Nothing that is not a page opened here: a showing with no ticket given, a card's preview, someone else's, no one's
+    const made = await alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: key })
+    expect(await code(alice.browser.action(api.pictures.still, { mountId: made.mountId }))).toBe('conflict')
+    const preview = await alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: key, picture: true })
+    await alice.browser.action(api.mounts.ticket, { mountId: preview.mountId })
+    expect(await code(alice.browser.action(api.pictures.still, { mountId: preview.mountId }))).toBe('conflict')
+    expect(await code(alice.browser.action(api.pictures.still, { mountId: 'f'.repeat(32) }))).toBe('conflict')
+    const bob = await person(t, 'bob')
+    expect(await code(bob.browser.action(api.pictures.still, { mountId }))).toBe('conflict')
+    expect(await code(t.action(api.pictures.still, { mountId }))).toBe('unauthenticated')
+    expect(await code(m.as.action(api.pictures.still, { mountId }))).toBe('forbidden')
+  })
+
+  test('a picture is kept only of the page as it is now, and a screen is told of it only while the page is so', async () => {
+    const { alice, m, key, index, keep, revision } = await opened()
+    expect(await index()).toEqual([])
+    expect(await keep()).toEqual({ kept: true })
+    const [one] = (await index())!
+    expect(one).toMatchObject({ scheme: 'dark', type: 'image/png' })
+    // The same page and state drawn again, as by another display, is passed over
+    expect(await keep()).toEqual({ kept: false })
+    // A change of the page's state: the picture is of the page no more, and one drawn before the change comes too late
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":2}' })
+    expect(await index()).toEqual([])
+    expect(await keep()).toEqual({ kept: false })
+    expect(await keep({ revision: await revision() })).toEqual({ kept: true })
+    expect(await index()).toHaveLength(1)
+    // Another version
+    await publish(m, 'plan')
+    expect(await index()).toEqual([])
+    expect(await keep({ revision: await revision() })).toEqual({ kept: false })
+    expect(await keep({ version: 2, revision: await revision() })).toEqual({ kept: true })
+    // One of each scheme, the newest taking the place of the one before, file and all
+    expect(await keep({ version: 2, revision: await revision(), scheme: 'light' })).toEqual({ kept: true })
+    const kept = (await index())!
+    expect(kept.map((k) => k.scheme).sort()).toEqual(['dark', 'light'])
+    const files = await alice.browser.query(api.pictures.files, { displayKey: key, files: kept.map((k) => k.file) })
+    expect(files.map((f) => new Uint8Array(f.bytes)[0])).toEqual([0x89, 0x89])
+    expect(await alice.browser.query(api.pictures.files, { displayKey: key, files: [one!.file] })).toEqual([])
+  })
+
+  test('what is no picture, or too large a one, is refused', async () => {
+    const { keep } = await opened()
+    expect(await code(keep({ bytes: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]).buffer }))).toBe('invalid')
+    const large = new Uint8Array(300 * 1024 + 1)
+    large.set(new Uint8Array(PNG))
+    expect(await code(keep({ bytes: large.buffer }))).toBe('invalid')
+  })
+
+  test('a display locked or signed out since draws no picture, and a locked one is shown none', async () => {
+    const { t, alice, p, index, keep } = await opened()
+    expect(await keep()).toEqual({ kept: true })
+    await alice.browser.action(api.displays.lock, { displayId: alice.display.id, artifactId: p.artifactId })
+    expect(await index()).toBeNull()
+    expect(await code(keep({ scheme: 'light' }))).toBe('conflict')
+    await alice.browser.mutation(api.displays.unlock, { displayId: alice.display.id })
+    // A lock raises the display's sign-out number: what was opened before it draws nothing after
+    expect(await code(keep({ scheme: 'light' }))).toBe('conflict')
+    await t.run(async (ctx) => {
+      const d = (await ctx.db.query('displays').collect()).find((x) => x._id === alice.display.id)!
+      expect(d.lockedTo).toBeUndefined()
+    })
+    expect(await index()).toHaveLength(1)
+  })
+
+  test('the pictures of a page go with it', async () => {
+    const { t, m, index, keep } = await opened()
+    expect(await keep()).toEqual({ kept: true })
+    await m.as.mutation(api.artifacts.remove, { slug: 'plan' })
+    expect(await index()).toEqual([])
+    await settle(t)
+    expect(await t.run(async (ctx) => [(await ctx.db.query('pictures').collect()).length, (await ctx.db.query('pictureFiles').collect()).length])).toEqual([
+      0, 0,
+    ])
+  })
+
+  test('the service is told of the pages with no picture of them as they are now, with their state, and keeps what it draws only of the page as it is', async () => {
+    const { t, m, p, keep, revision } = await opened()
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":5}' })
+    const { wanted } = await t.query(internal.pictures._offlineWanted, { most: 3 })
+    expect(wanted).toEqual([
+      { artifactId: p.artifactId, version: 1, revision: await revision(), prefix: expect.stringMatching(/\/1\/$/), state: '{"total":5}' },
+    ])
+    // What it has tried it says, and is not given again
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3, skip: [`${p.artifactId}:1:${await revision()}`] })).wanted).toEqual([])
+    // Drawn before the page changed: not kept. Drawn of it as it is: kept, and the page is wanted no more
+    const offline = (extra: Record<string, unknown> = {}) =>
+      t.mutation(internal.pictures._keepOffline, { artifactId: p.artifactId, version: 1, revision: 0, scheme: 'dark' as const, bytes: PNG, ...extra })
+    expect(await offline()).toEqual({ kept: false })
+    expect(await offline({ version: 2, revision: await revision() })).toEqual({ kept: false })
+    expect(await offline({ revision: await revision() })).toEqual({ kept: true })
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
+    // One a browser drew in the other scheme is kept beside it, as any is
+    expect(await keep({ revision: await revision(), scheme: 'light' })).toEqual({ kept: true })
+    // A page deleted since: nothing is kept, and nothing is wanted
+    await m.as.mutation(api.artifacts.remove, { slug: 'plan' })
+    expect(await offline({ revision: await revision().catch(() => 0) })).toEqual({ kept: false })
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
+  })
+
+  test('every page comes to the service in turn, the oldest too, a few at each asking, and again from the newest once all have', async () => {
+    const t = backend()
+    await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    // Forty pages, each published: one as a person's agent publishes it, and the rest as copies of its record, oldest first
+    const first = await publish(m, 'page-0')
+    const made: string[] = [first.artifactId]
+    await t.run(async (ctx) => {
+      const { _id, _creationTime, ...page } = (await ctx.db.get(first.artifactId as Id<'artifacts'>))!
+      for (let i = 1; i < 40; i++) made.push(await ctx.db.insert('artifacts', { ...page, slug: `page-${i}`, updatedAt: page.updatedAt + i }))
+    })
+    // The service goes on from where each answer says, as it does while there are more
+    const given: string[] = []
+    let cursor: string | null = null
+    let askings = 0
+    do {
+      const said: { wanted: { artifactId: string }[]; cursor: string | null } = await t.query(internal.pictures._offlineWanted, {
+        most: 4,
+        skip: given.map((id) => `${id}:1:0`),
+        cursor,
+      })
+      expect(said.wanted.length).toBeLessThanOrEqual(4 + 12)
+      given.push(...said.wanted.map((w) => w.artifactId))
+      cursor = said.cursor
+      askings += 1
+    } while (cursor !== null && askings < 20)
+    // Every page, each once, the first made among them, in a few askings
+    expect([...given].sort()).toEqual([...made].sort())
+    expect(askings).toBeLessThanOrEqual(5)
+    // Once every page has been come to, the next asking begins with the newest again
+    const again = await t.query(internal.pictures._offlineWanted, { most: 4, cursor: null })
+    expect(again.wanted[0]?.artifactId).toBe(made.at(-1))
+  })
+
+  test('only the service reaches what is drawn on its machine: a browser and a machine have the rest', async () => {
+    const pictures = (await import('./pictures')) as unknown as Record<string, { isPublic?: boolean }>
+    expect(
+      Object.keys(pictures)
+        .filter((name) => pictures[name]?.isPublic === true)
+        .sort(),
+    ).toEqual(['files', 'index', 'keep', 'still'])
+    expect([pictures._offlineWanted?.isPublic, pictures._keepOffline?.isPublic]).toEqual([undefined, undefined])
+  })
+
+  test('a display draws only so many copies a minute', async () => {
+    const { alice, mountId } = await opened()
+    for (let i = 0; i < 12; i++) await alice.browser.action(api.pictures.still, { mountId })
+    expect(await code(alice.browser.action(api.pictures.still, { mountId }))).toBe('rate_limited')
   })
 })
 
@@ -4755,6 +4958,8 @@ describe('displays and machines', () => {
         'actions.madeAt',
         'delivery.inboxPage.held',
         'mounts.picture',
+        'mounts.openPage',
+        'pictures.still',
         'displays.show.displayId',
         'notifications.send.displayId',
         'displays.report',

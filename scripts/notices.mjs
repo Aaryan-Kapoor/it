@@ -138,6 +138,11 @@ function functions() {
   return [...files]
 }
 
+/** The script of a page's still copy, which draws the page's picture, as `packages/runtime/build.mjs` builds it. */
+async function shooter() {
+  const r = await esbuild({ ...quiet, entryPoints: ['packages/runtime/src/still.ts'], format: 'iife', minify: true, target: 'es2020' })
+  return used(r.metafile)
+}
 /** The site, built by Vite as `npm run build -w web` builds it. */
 async function site() {
   const r = await vite({
@@ -305,6 +310,7 @@ const PARTS = [
   ["The backend's functions", functions],
   ['The site', site],
   ['The script in every page', runtime],
+  ['The script that draws a still picture of a page', shooter],
 ]
 
 const packages = new Map()

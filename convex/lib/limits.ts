@@ -45,6 +45,12 @@ const RULES = {
    * nor what opening a page needs, which counts under `mount`.
    */
   picture: { perMinute: 240, burst: 120 },
+  /**
+   * Still copies of pages drawn for their cards (pictures.ts), by display: its asking for a copy
+   * and its keeping of the picture each count. A display draws a page no oftener than
+   * `PICTURE.everyMs`, so this is reached only by one that asks for more than the site does.
+   */
+  still: { perMinute: 20, burst: 12 },
   publish: { perMinute: 60, burst: 30 },
   finish: { perMinute: 60, burst: 30 },
   patchState: { perMinute: 600, burst: 200 },

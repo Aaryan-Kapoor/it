@@ -8,6 +8,7 @@
     "build": "node build.mjs"
   },
   "devDependencies": {
+    "@zumer/snapdom": "^3.10.0",
     "esbuild": "^0.25.0"
   }
 }

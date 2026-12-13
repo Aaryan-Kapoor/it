@@ -21,12 +21,28 @@ const out = await build({
   write: false,
   banner: { js: NOTICE },
 })
+// The still copy of a page: It's own document, which draws a page's picture from what of it runs
+// nothing (still.ts). It is the one script a still copy's document runs, and no page loads it
+const shot = await build({
+  entryPoints: [path.join(here, 'src/still.ts')],
+  bundle: true,
+  format: 'iife',
+  minify: true,
+  target: 'es2020',
+  write: false,
+  legalComments: 'inline',
+  banner: { js: NOTICE },
+})
+const still = shot.outputFiles[0].text
+const stillVersion = createHash('sha256').update(still).digest('hex').slice(0, 12)
 const code = out.outputFiles[0].text
 const version = createHash('sha256').update(code).digest('hex').slice(0, 12)
 mkdirSync(path.join(here, 'dist'), { recursive: true })
 writeFileSync(path.join(here, 'dist/it.js'), code)
 writeFileSync(
   path.join(here, '../content/src/runtime.generated.ts'),
-  `// Written by packages/runtime/build.mjs. Do not edit.\nexport const RUNTIME_VERSION = ${JSON.stringify(version)}\nexport const RUNTIME = ${JSON.stringify(code)}\n`,
+  `// Written by packages/runtime/build.mjs. Do not edit.\nexport const RUNTIME_VERSION = ${JSON.stringify(version)}\nexport const RUNTIME = ${JSON.stringify(code)}\nexport const STILL_VERSION = ${JSON.stringify(stillVersion)}\nexport const STILL = ${JSON.stringify(still)}\n`,
 )
+writeFileSync(path.join(here, 'dist/still.js'), still)
+console.log(`still copy ${stillVersion}, ${still.length} bytes`)
 console.log(`runtime ${version}, ${code.length} bytes`)

@@ -726,3 +726,105 @@
     height: 276px;
   }
 }
+
+.wn-speed {
+  position: absolute;
+  display: grid;
+  width: 88%;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  rotate: -8deg;
+}
+.wn-speed-card {
+  display: grid;
+  gap: 5px;
+}
+/* A small page, in its own colour: a heading, and a chart, lines, panels or a picture */
+.wn-speed-page {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 6%;
+  height: clamp(56px, 13cqw, 74px);
+  padding: 22% 9% 9%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: linear-gradient(
+    155deg,
+    color-mix(in oklab, hsl(var(--seed-h) 60% 42%) 55%, var(--surface)),
+    color-mix(in oklab, hsl(var(--seed-h) 50% 22%) 70%, var(--surface))
+  );
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.wn-speed-head,
+.wn-speed-bar,
+.wn-speed-text,
+.wn-speed-panel,
+.wn-speed-sun {
+  display: block;
+  background: hsl(var(--seed-h) 85% 78% / 0.85);
+  border-radius: 3px;
+}
+.wn-speed-head {
+  position: absolute;
+  top: 12%;
+  left: 9%;
+  width: 46%;
+  height: 9%;
+}
+.wn-speed-bar {
+  flex: 1;
+}
+.wn-speed-page[data-kind="words"],
+.wn-speed-page[data-kind="panels"] {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-end;
+}
+.wn-speed-text {
+  height: 8%;
+  opacity: 0.6;
+}
+.wn-speed-text:last-child {
+  width: 60%;
+}
+.wn-speed-page[data-kind="panels"] {
+  flex-direction: row;
+  align-items: stretch;
+}
+.wn-speed-panel {
+  flex: 1;
+  height: 60%;
+  align-self: flex-end;
+  opacity: 0.45;
+}
+.wn-speed-sun {
+  position: absolute;
+  right: 14%;
+  bottom: 18%;
+  width: 26%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+.wn-speed-card b {
+  font: 600 clamp(9px, 2.4cqw, 13px) var(--font-display);
+  letter-spacing: -0.02em;
+  color: var(--fg-muted, var(--fg));
+}
+.wn-speed > span:nth-child(3n + 2) {
+  translate: 0 22%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wn-speed > span {
+    animation: wn-scroll 0.85s var(--ease-out) both;
+  }
+  .wn-speed > span:nth-child(3n + 2) {
+    animation-duration: 1.05s;
+  }
+  @keyframes wn-scroll {
+    from {
+      transform: translateY(85%);
+    }
+  }
+}
