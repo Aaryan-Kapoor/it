@@ -774,7 +774,14 @@ async function pageIn(p, { id, version, site = APP, ms = 20_000 } = {}) {
     const is = await f.evaluate(() => (typeof window.It?.action === 'function' ? { id: window.It.id, version: window.It.version } : null))
     if (!is) return undefined
     got = `the frame held version ${is.version} of the page ${is.id}`
-    return (id === undefined || is.id === id) && (version === undefined || is.version === version) ? f : undefined
+    if ((id !== undefined && is.id !== id) || (version !== undefined && is.version !== version)) return undefined
+    // During an update the old frame can be the one marked shown while the new one already
+    // knows its version. Wait for the handover before checking the replacement's controls.
+    if (version !== undefined && !(await p.locator('.mount iframe').evaluateAll((frames) => frames.length === 1 && frames[0].dataset.shown === 'true'))) {
+      got += ', but the site had not finished replacing the previous frame'
+      return undefined
+    }
+    return f
   }, ms)
   if (!frame)
     throw new Error(
