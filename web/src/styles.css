@@ -1344,19 +1344,6 @@ li.card {
   content-visibility: auto;
   contain-intrinsic-size: auto 260px;
   -webkit-tap-highlight-color: transparent;
-  animation: card-enter 0.42s var(--ease-out) both;
-  animation-delay: var(--card-delay, 0s);
-}
-
-@keyframes card-enter {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
 }
 
 .page-card.removing {
@@ -1379,7 +1366,7 @@ li.card {
   position: relative;
 }
 
-/* The picture: the page itself, in a frame with a hairline edge that holds whatever colours it has */
+/* The cover has a hairline edge. */
 .card-preview {
   position: relative;
   width: 100%;
@@ -1393,7 +1380,6 @@ li.card {
   transition:
     transform 0.24s var(--ease-out),
     box-shadow 0.24s var(--ease-out);
-  transform: translateZ(0);
 }
 a.card-preview {
   display: block;
@@ -1442,158 +1428,26 @@ a.card-preview {
   transform: translateY(-1px) scale(0.997);
 }
 
-.card-thumb {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top center;
-  display: block;
-  border: 0;
-  z-index: 1;
-  animation: thumb-in 0.32s var(--ease-swift) both;
-}
-
-@keyframes thumb-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.card-shot {
-  position: absolute;
-  inset: 0;
-  display: block;
-}
-
-/* The page itself, shown as wide as three cards and drawn at a third of that, so that the
-   card shows the whole of it as a picture would. Nothing in it can be pressed from here. */
-.card-frame {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 2;
-  width: 300%;
-  height: 300%;
-  transform: scale(0.33334);
-  transform-origin: top left;
-  border: 0;
-  background: #fff;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.3s var(--ease-swift);
-}
-.card-frame[data-shown="true"] {
-  opacity: 1;
-}
-
-/* What a card shows before its picture, or in place of one */
 .card-fallback {
   position: absolute;
   inset: 0;
   z-index: 1;
   overflow: hidden;
-  padding: clamp(11px, 5cqw, 22px) clamp(12px, 5.4cqw, 24px) 0;
   background: radial-gradient(150% 110% at -5% -25%, color-mix(in oklab, hsl(var(--seed-h, 220) 62% 52%) 10%, transparent), transparent 72%), var(--surface);
   color: var(--fg);
-}
-span.card-fallback {
-  display: flex;
-}
-
-.card-fallback-doc {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-}
-
-.card-fallback--sparse {
-  display: flex;
-  align-items: center;
-  padding-bottom: clamp(11px, 5cqw, 22px);
-}
-
-.card-fallback--sparse .card-fallback-doc {
-  width: 100%;
-}
-.card-fallback--sparse::after {
-  display: none;
-}
-
-.card-fallback::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 30%;
-  background: linear-gradient(to bottom, transparent, var(--surface) 88%);
-  pointer-events: none;
-  z-index: 2;
-}
-
-.card-fallback-line {
-  min-height: 1em;
-  overflow: hidden;
-}
-
-.card-fallback--prose .card-fallback-line {
-  font-size: clamp(9.5px, 4cqw, 13px);
-  line-height: 1.5;
-  color: var(--fg-muted);
-
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-
-.card-fallback--prose .card-fallback-line--head {
-  color: var(--fg-muted);
-  font-weight: 600;
-  margin-top: clamp(3px, 1.4cqw, 7px);
-  -webkit-line-clamp: 1;
-}
-
-.card-fallback--prose .card-fallback-line--lead {
-  font-size: clamp(12.5px, 5cqw, 17px);
-  font-weight: 600;
-  line-height: 1.26;
-  letter-spacing: -0.018em;
-  color: var(--fg);
-  margin-bottom: clamp(5px, 2.2cqw, 10px);
-  -webkit-line-clamp: 2;
-}
-
-.card-fallback--code .card-fallback-line {
-  font-family: var(--mono);
-  font-size: clamp(8px, 3.4cqw, 11.5px);
-  line-height: 1.62;
-  color: var(--fg-muted);
-  white-space: pre;
-}
-
-.card-fallback--code .card-fallback-line:first-child {
-  color: var(--fg);
-}
-
-.card-fallback--bare {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
-}
-
-.card-fallback--bare {
   flex-direction: column;
   gap: 8px;
   padding: 0 12%;
   text-align: center;
 }
 .card-fallback-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
   font-family: var(--font-display);
   font-size: clamp(14px, 6cqw, 22px);
   font-weight: 600;
@@ -1602,11 +1456,36 @@ span.card-fallback {
   color: var(--fg);
   overflow-wrap: anywhere;
 }
+/* The shape of a page, in the page's own colour: a heading, a line, three panels and a block */
+.card-fallback-page {
+  position: absolute;
+  inset: 0;
+  --ink: color-mix(in oklab, hsl(var(--seed-h, 220) 55% 60%) 26%, transparent);
+  --ink-soft: color-mix(in oklab, hsl(var(--seed-h, 220) 55% 60%) 14%, transparent);
+  background:
+    linear-gradient(var(--ink) 0 0) 8% 12% / 38% 8% no-repeat,
+    linear-gradient(var(--ink-soft) 0 0) 8% 26% / 24% 4% no-repeat,
+    linear-gradient(var(--ink-soft) 0 0) 8% 46% / 26% 24% no-repeat,
+    linear-gradient(var(--ink-soft) 0 0) 50% 46% / 26% 24% no-repeat,
+    linear-gradient(var(--ink-soft) 0 0) 92% 46% / 26% 24% no-repeat,
+    linear-gradient(var(--ink-soft) 0 0) 8% 80% / 84% 10% no-repeat;
+}
 .card-fallback-kind {
-  position: relative;
+  position: absolute;
+  left: 8%;
+  bottom: 5%;
   font-size: clamp(10px, 3.6cqw, 12px);
   font-weight: 500;
   color: var(--fg-faint);
+}
+
+@container (width < 220px) {
+  .card-fallback-title {
+    -webkit-line-clamp: 2;
+  }
+  .card-preview:has(.card-state) .card-fallback-kind {
+    display: none;
+  }
 }
 
 /* What is said over a card's picture: that it changed a moment ago, and what waits on it */
@@ -6749,5 +6628,51 @@ fieldset.media-bar {
 @media (max-width: 560px) {
   .hello-loop-part {
     font-size: var(--t-xs);
+  }
+}
+
+/* A page's still picture, drawn from a fresh copy of it as it is now, over its cover */
+.card-still {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+  /* Seen once it is drawn, and the cover until then */
+  opacity: 0;
+}
+.card-still[data-drawn] {
+  opacity: 1;
+}
+/* A page's picture on its way: the shape of a page, over its cover, until the picture is drawn */
+.card-still-wait {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    linear-gradient(color-mix(in oklab, var(--fg) 10%, transparent) 0 0) 8% 12% / 34% 7% no-repeat,
+    linear-gradient(color-mix(in oklab, var(--fg) 6%, transparent) 0 0) 8% 26% / 22% 4% no-repeat,
+    linear-gradient(color-mix(in oklab, var(--fg) 7%, transparent) 0 0) 8% 44% / 26% 22% no-repeat,
+    linear-gradient(color-mix(in oklab, var(--fg) 7%, transparent) 0 0) 50% 44% / 26% 22% no-repeat,
+    linear-gradient(color-mix(in oklab, var(--fg) 7%, transparent) 0 0) 92% 44% / 26% 22% no-repeat,
+    linear-gradient(color-mix(in oklab, var(--fg) 5%, transparent) 0 0) 8% 84% / 84% 14% no-repeat,
+    var(--surface);
+  /* A few times and then still: a picture slow to come is not shown as coming for ever */
+  animation: card-still-wait 1.6s ease-in-out 8 alternate;
+}
+@keyframes card-still-wait {
+  from {
+    opacity: 0.7;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-still-wait {
+    animation: none;
   }
 }

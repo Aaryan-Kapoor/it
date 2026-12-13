@@ -326,6 +326,10 @@ function nowPairedOrClosed(b) {
 /** What a browser may say while the door, or the whole service, is closed and opened again under a site that is open in it: that its live connection could not be made, and that a request to the site or to the pages could not. */
 const closedUnder = (site, itsPages, because) => [
   { says: noConnectionTo(site), may: true, times: 20, because },
+  // A page open there asks for a still copy of itself a few seconds after it is shown, and the
+  // connection can be lost while that asking is on its way: the client says so, and the copy is
+  // asked for again once the connection is back
+  { says: /^\[CONVEX A\(pictures:still\)\] Connection lost while action was in flight$/, may: true, times: 4, because },
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${site}/`), may: true, times: 20, because },
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${itsPages}/`), may: true, times: 20, because },
 ]
@@ -731,6 +735,8 @@ const reachable = (i) => Boolean(i.socket) || i.port > 0
 const shownFrame = (p, site = APP) =>
   p
     .frames()
+    // The still copy the site draws a page's picture from, for a moment after the page opens, is not the page shown
+    .filter((f) => f.name() !== 'it-still')
     .filter((f) => /^https?:\/\//.test(f.url()) && new URL(f.url()).origin !== site && /\/v\/\d+\/index\.html$/.test(new URL(f.url()).pathname))
     .at(-1)
 /** The same, for where a page has already been seen to be shown: a tab that has none stops the run with a sentence. */
@@ -2716,7 +2722,6 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
   } finally {
     await watching.close()
-    // The page goes before the stand-in does, so that no card's picture of it later asks the real host for the stand-in's address
     await it(A, ['delete', pslug]).catch(() => {})
     await one.context.unroute(PLAYED, standIn)
   }
@@ -6444,18 +6449,17 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // ------------------------------------------------------------------
   section('Deleting')
   await page.goto(`${APP}/`)
-  // The front page draws each page it lists as a small live picture of it, which asks for that
-  // page's files as any showing of it does. The pictures are let finish first: a page deleted
-  // while its picture is loading is refused a file, and the browser says so by itself
-  await until(async () => {
-    const listed = await page.locator('a.cover').count()
-    return listed > 0 && (await page.locator('a.cover iframe').count()) >= listed
-  }, 15_000)
-  await Promise.all(
-    page
-      .frames()
-      .filter((f) => f !== page.mainFrame())
-      .map((f) => f.waitForLoadState('load', { timeout: 15_000 }).catch(() => {})),
+  const cover = page.locator(`a.cover[href="/p/${slug}"]`)
+  await cover.focus()
+  await cover.hover()
+  // The page's name, as its link says it
+  const coverName = (await cover.getAttribute('aria-label'))?.split(', ')[0] ?? ''
+  check(
+    'a cover names its page without running it, and shows the shape of a page or its picture and never its name alone',
+    Boolean(coverName) &&
+      !(await cover.locator('.card-fallback').innerText()).includes(coverName) &&
+      (await cover.locator('.card-fallback-page, canvas.card-still').count()) > 0 &&
+      (await page.locator('a.cover iframe').count()) === 0,
   )
   await it(A, ['delete', slug])
   check('a deleted page is gone for its agent', (await refused(it(A, ['read', slug]))) === 'not_found')

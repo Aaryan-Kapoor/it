@@ -2,7 +2,7 @@
 
 import { isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
 import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
-import { Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Activity, Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
 import { askTwice } from './backend'
 import { IconGuide, IconMore, Mark } from './brand'
@@ -19,6 +19,7 @@ import {
   doneLeaving,
   forgetDisplayKey,
   hasSignOutToken,
+  type Id,
   isLeaving,
   keepSignOutToken,
   keepTo,
@@ -45,6 +46,7 @@ import {
 } from './lib'
 import { Machines } from './machines'
 import { forgetGrants } from './media'
+import { type Opening, openFromCard } from './mount'
 import { Bell, Toasts } from './notifications'
 import {
   abandonOutbox,
@@ -60,7 +62,7 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { Grid, PageView, wasShown } from './pages'
+import { type Card, Grid, PageView, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
@@ -69,6 +71,7 @@ import { ServiceNotice } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession } from './session'
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
+import { StillsProvider } from './stills'
 import { TourDialog, useTourOpens } from './welcome'
 import { openWhatsNew, useWhatsNew, WhatsNew } from './whatsnew'
 import { WorkspaceView } from './workspace'
@@ -439,7 +442,10 @@ function Paired() {
   if (!state.ready || state.session !== session || !user) return <Splash note="Connecting…" waits />
   return (
     <Root onRefused={recheck}>
-      <Shell user={user} owner={role === 'owner'} />
+      {/* The still pictures of pages, which every grid and every open page here go by (stills.tsx): held for this pairing alone */}
+      <StillsProvider key={`${session}:${user}`}>
+        <Shell user={user} owner={role === 'owner'} />
+      </StillsProvider>
     </Root>
   )
 }
@@ -506,6 +512,38 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const key = displayKey()
   const display = useQuery(api.displays.mine, { key })
   const pages = useQuery(api.artifacts.list, {})
+  // Keep a grid the person has visited for Back. A direct link to a page needs no grid.
+  const fromGrid = useRef(false)
+  useEffect(() => {
+    if (!path.startsWith('/p/') && !path.startsWith('/w/')) fromGrid.current = path === '/' || path === '/pages'
+  }, [path])
+  // A click starts the ordinary request for a showing while the page's details load.
+  // Only the matching page on this display can take that request, and only once.
+  const clicked = useRef<{ path: string; scope: string; id: string; request: ReturnType<typeof openFromCard> } | null>(null)
+  const scope = JSON.stringify([session, key, display?.epoch])
+  const openCard = useCallback(
+    (card: Card) => {
+      if (card.version === null) return
+      const path = `/p/${card.slug}`
+      const request = openFromCard(convex, card.id as Id<'artifacts'>, () => location.pathname === path)
+      // The person may leave before the view takes the request and handles its failure.
+      void request.catch(() => {})
+      clicked.current = { path, scope, id: card.id, request }
+    },
+    [convex, scope],
+  )
+  const takeOpening = useCallback<Opening>(
+    (id) => {
+      const pending = clicked.current
+      clicked.current = null
+      if (pending?.id === id && pending.path === location.pathname && pending.scope === scope) return pending.request
+      return undefined
+    },
+    [scope],
+  )
+  useEffect(() => {
+    if (clicked.current?.path !== path || clicked.current.scope !== scope) clicked.current = null
+  }, [path, scope])
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
   useTourOpens(pages, path, display)
   // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages
@@ -953,7 +991,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     )
 
   // Nothing that leads anywhere is drawn before this display is known, since it may be locked to
-  // a page: the grid and its pictures would otherwise come up on a locked screen for a moment.
+  // a page: the grid would otherwise come up on a locked screen for a moment.
   // Nor is it drawn at an address a locked display is about to be taken from to its page
   if (display === undefined) return <Splash />
   if (lockedTo !== undefined && path !== `/p/${encodeURIComponent(lockedTo)}` && path !== '/settings') return <Splash />
@@ -961,14 +999,12 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // A workspace has the window to itself, as a page does
   const workspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
   const onPages = path === '/' || path === '/pages'
+  const showing = Boolean(slug || (workspace && isWorkspaceId(workspace)))
+  const keepGrid = fromGrid.current && lockedTo === undefined
   const view = (
-    <Guard key={path} shown={slug}>
-      {workspace && isWorkspaceId(workspace) ? (
-        <WorkspaceView workspaceKey={workspace} />
-      ) : slug ? (
-        <PageView slug={slug} user={user} owner={owner} display={display ?? null} />
-      ) : owners && onPages ? (
-        <PagesGrid pages={pages} query={query} onQuery={setQuery} />
+    <Guard key={showing || onPages ? '/' : path}>
+      {owners && (onPages || showing) ? (
+        <PagesGrid pages={pages} query={query} onQuery={setQuery} onOpen={openCard} active={!showing} />
       ) : owner && path === '/machines' ? (
         <Machines />
       ) : owner && path === '/displays' ? (
@@ -986,7 +1022,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               </span>
             </p>
           )}
-          <Grid pages={pages} owner={owner} query={query} onQuery={setQuery} />
+          <Grid onOpen={openCard} pages={pages} owner={owner} query={query} onQuery={setQuery} />
         </>
       )}
     </Guard>
@@ -1002,28 +1038,41 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     </>
   )
   return (
-    <div className="shell" data-view={slug || workspace ? 'page' : 'site'}>
-      {slug || workspace ? (
+    <div className="shell" data-view={showing ? 'page' : 'site'}>
+      {showing && (
         <>
           {notices}
-          <div className="page-container">{view}</div>
+          <div className="page-container">
+            <Guard key={path} shown={slug}>
+              {workspace && isWorkspaceId(workspace) ? (
+                <WorkspaceView workspaceKey={workspace} />
+              ) : slug ? (
+                <PageView opening={takeOpening} slug={slug} user={user} owner={owner} display={display ?? null} />
+              ) : null}
+            </Guard>
+          </div>
         </>
-      ) : (
-        <Site>
-          <TopBar
-            display={display ?? null}
-            owner={owner}
-            locked={lockedTo !== undefined}
-            count={listed?.length}
-            onSignOut={signOut}
-            search={
-              (path === '/' || (owners && path === '/pages')) && (listed?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null
-            }
-            onTour={() => setTour(true)}
-          />
-          {notices}
-          {view}
-        </Site>
+      )}
+      {(!showing || keepGrid) && (
+        <Activity mode={showing ? 'hidden' : 'visible'}>
+          <Site>
+            <TopBar
+              display={display ?? null}
+              owner={owner}
+              locked={lockedTo !== undefined}
+              count={listed?.length}
+              onSignOut={signOut}
+              search={
+                (path === '/' || (owners && path === '/pages')) && (listed?.length ?? 0) > 0
+                  ? { query, onQuery: setQuery, onFind: () => setFinding(true) }
+                  : null
+              }
+              onTour={() => setTour(true)}
+            />
+            {!showing && notices}
+            {view}
+          </Site>
+        </Activity>
       )}
       {/* A display locked to a page is offered no other page to find */}
       {finding && listed && lockedTo === undefined && <Finder pages={listed} onClose={closeFinder} />}

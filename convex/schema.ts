@@ -952,6 +952,29 @@ export default defineSchema({
     // Whose they are, for erasing everything
     .index('by_user', ['userId']),
 
+  // The still picture of a page that its card on the grid shows (pictures.ts): drawn from a fresh,
+  // read-only copy of the page's newest version and its kept state, in a browser where the person
+  // had the page open, and shown only while the page is still at that version and that state. A
+  // page has one of each scheme at most. The picture itself is kept apart, so that a screen can
+  // be told which pictures there are without being sent any of them.
+  pictures: defineTable({
+    userId: v.id('users'),
+    artifactId: v.id('artifacts'),
+    /** Whether the copy was drawn as a screen set to light or to dark shows it. */
+    scheme: v.union(v.literal('light'), v.literal('dark')),
+    version: v.number(),
+    /** The revision of the page's state the copy was given. */
+    revision: v.number(),
+    at: v.number(),
+    type: v.union(v.literal('image/webp'), v.literal('image/jpeg'), v.literal('image/png')),
+    size: v.number(),
+    file: v.id('pictureFiles'),
+  })
+    .index('by_artifact', ['artifactId'])
+    // Whose they are, for a screen's grid
+    .index('by_user', ['userId']),
+  pictureFiles: defineTable({ userId: v.id('users'), bytes: v.bytes() }).index('by_user', ['userId']),
+
   notifications: defineTable({
     userId: v.id('users'),
     text: v.string(),

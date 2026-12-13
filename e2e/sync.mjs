@@ -61,6 +61,8 @@ async function frameIn(tab, slug, ms = 30_000) {
   const end = Date.now() + ms
   while (Date.now() < end) {
     for (const f of tab.frames()) {
+      // The still copy the site draws a page's picture from is not the page shown
+      if (f.name() === 'it-still') continue
       if (!/\/v\/\d+\/index\.html$/.test(new URL(f.url() || 'about:blank', 'http://x').pathname)) continue
       const ready = await f.evaluate((id) => window.It?.id === id && window.sync?.states > 0, slug).catch(() => false)
       if (ready) return f

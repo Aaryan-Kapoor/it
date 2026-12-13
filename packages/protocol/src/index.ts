@@ -28,6 +28,10 @@ export const TAKES = {
    * only then, since an older backend refuses the whole call.
    */
   pictures: 'mounts.picture',
+  /** A site that opens a page from its card can ask for the showing and its ticket together. */
+  openPage: 'mounts.openPage',
+  /** A still picture of a page drawn from a fresh, read-only copy of it (`pictures.still`): the site makes one only where the backend names this. */
+  stills: 'pictures.still',
   /**
    * A page shown on one display named by its id (`--on-id`). An older It refuses the whole call
    * with nothing said of why, so the command asks whether It names this before it sends anything,
@@ -276,6 +280,60 @@ export function policyHost(name: string): string {
  * port says on everything it sends.
  */
 export const SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock'
+
+/**
+ * The still copy of a page, drawn for its card on the grid (`PICTURE`). It is no showing of the
+ * page: it is It's own document, which reads the page's first document as text, takes out of it
+ * everything that could run, load from elsewhere or lead anywhere, puts the page's kept state in
+ * where the page says, and draws what is left. Its sandbox lets It's script run and nothing more:
+ * no forms, dialogs, windows, downloads or pointer lock.
+ */
+export const STILL_SANDBOX = 'allow-scripts'
+/**
+ * What a still copy may load besides one script, It's own, which its document names with a
+ * value made for that one answer (`script-src 'nonce-…'`): the page's own files from the content
+ * service, and what It's script makes in the document, and nothing from anywhere else. No other
+ * script, frame, worker, media, form or `<base>`. Every request a policy covers is kept on the
+ * content service, where the copy's address serves its own version's files and nothing that
+ * changes anything.
+ */
+export const STILL_POLICY = [
+  "default-src 'none'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data: blob:",
+  "connect-src 'self' data: blob:",
+  "media-src 'none'",
+  "frame-src 'none'",
+  "child-src 'none'",
+  "worker-src 'none'",
+  "manifest-src 'none'",
+  "object-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+].join('; ')
+
+/**
+ * The still picture of a page that its card on the grid shows. It is drawn at `width` by
+ * `height` from a copy laid out `across` wide and as tall as the picture's shape makes it, which is
+ * sharp on a card as large as a screen twice as dense as a plain one draws it, and kept as a file
+ * of at most `bytes`: where that size does not fit, it is drawn at `smaller` instead. The copy is given `loadMs` to load and `drawMs` to draw
+ * itself, and a page is drawn again no sooner than `quietMs` after its state last changed and
+ * no more often than every `everyMs` from one display. A screen asks for at most
+ * `filesAtOnce` pictures' files in one asking.
+ */
+export const PICTURE = {
+  width: 800,
+  height: 500,
+  smaller: { width: 640, height: 400 },
+  across: 1280,
+  bytes: 300 * 1024,
+  loadMs: 8000,
+  drawMs: 8000,
+  quietMs: 2500,
+  everyMs: 15_000,
+  filesAtOnce: 8,
+} as const
 
 /** What the site opens for a page that asks it to: an address on the web, or one that a person's system hands to its mail, phone or messages app. */
 export const OPENED_FOR_A_PAGE: readonly string[] = ['http:', 'https:', 'mailto:', 'tel:', 'sms:']
@@ -1927,6 +1985,13 @@ export type PageToSite =
    */
   | { type: 'it:hello'; v: typeof PROTOCOL_VERSION; doc: string; live?: true }
   /**
+   * The still copy's picture of the page (`it:shoot`), as its pixels alone, or `ok: false` where
+   * it drew none, with why: `scripted`, `active`, `custom` and `empty` for a page whose look is
+   * made by what the copy does not run, and anything else for a fault.
+   */
+  | { type: 'it:shot'; requestId: string; ok: true; picture: CameraPicture }
+  | { type: 'it:shot'; requestId: string; ok: false; why?: string }
+  /**
    * `again` where the page sends an action again as it was, under the same id, over a new channel,
    * after it lost the one it was sent over before it was answered: the site then takes it as that
    * action, and never as new work it knows nothing of. The small page of a call sends it on its
@@ -2100,6 +2165,8 @@ export interface Sound {
 export type SiteToPage =
   /** The page's whole state. */
   | { type: 'it:state'; state: unknown; revision: number }
+  /** Asks a still copy of the page for its picture of itself, `width` by `height`, which it answers with `it:shot`. */
+  | { type: 'it:shoot'; requestId: string; width: number; height: number }
   /**
    * Whether a turn of the page's conversation is running, as its machine says, and where the last
    * few things done on the page have got to, newest first. Sent to every page, each time it changes.

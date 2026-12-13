@@ -1,6 +1,6 @@
 // The owner's grid of pages in a stand-in browser with a stand-in backend. What it must get right:
 // one card for every workspace and every page that is no workspace's face, each with what every
-// page's card has (its picture or coloured stand-in, "live", the count of what waits for its agent,
+// page's card has (its cover, "live", the count of what waits for its agent,
 // the line of who made it, where and when, and the tray with the button that opens it on a screen
 // that cannot hover) and each state drawn one way; the filters by agent app and by state; the order,
 // with the pinned first, and that no card moves because an agent finished; the search, what it says
@@ -42,10 +42,6 @@ vi.mock('./lib', async (original) => ({
 }))
 vi.mock('./session', () => ({ useSession: () => ({ service: undefined }) }))
 vi.mock('./mount', () => ({ Mount: () => null }))
-// The picture on a card has tests of its own: here it only says which page it is of
-vi.mock('./preview', () => ({
-  Preview: ({ artifactId, cover }: { artifactId: string; cover: unknown }) => createElement('span', { 'data-picture': artifactId }, cover as never),
-}))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const facts = {
@@ -124,7 +120,7 @@ const NOTES = ws('wnotesaaaaaaaaaaaaaa', 'Release notes for version 50', {
 })
 const LISBON = ws('wlisbonaaaaaaaaaaaaa', 'Three days in Lisbon', { machine: { id: 'm2', name: 'laptop' }, updatedAt: NOW - 50 * MIN })
 const PAGES = [
-  page('pr', 'Pull request 557', { agent: 'claude-code', machine: 'studio', updatedAt: NOW - 6 * MIN }),
+  page('pr', 'Review changes', { agent: 'claude-code', machine: 'studio', updatedAt: NOW - 6 * MIN }),
   page('runs', 'Test run time', { agent: 'claude-code', machine: 'studio', updatedAt: NOW - 5 * MIN }),
   page('brief', 'This morning’s brief', { pinned: true, updatedAt: NOW - 42 * MIN }),
   page('outage', 'Outage note to customers', { updatedAt: NOW - 14 * MIN }),
@@ -160,7 +156,7 @@ let host: HTMLElement
 let query = ''
 const queries: string[] = []
 /** Draws the grid, or draws it again with what the backend says now and what is typed into the search. */
-async function draw() {
+async function draw(onOpen?: (p: { slug: string }) => void) {
   const { learnTakes } = await import('./lib')
   learnTakes([TAKES.workspaces, TAKES.pins, TAKES.screens, TAKES.showOn, TAKES.archived, TAKES.attention])
   const { PagesGrid } = await import('./grid')
@@ -174,7 +170,9 @@ async function draw() {
     query = q
   }
   await act(async () =>
-    root.render(createElement('div', null, createElement(PagesGrid, { pages: data['artifacts:list'] as never, query, onQuery }), createElement(Toasts))),
+    root.render(
+      createElement('div', null, createElement(PagesGrid, { pages: data['artifacts:list'] as never, query, onQuery, onOpen }), createElement(Toasts)),
+    ),
   )
 }
 /** Each card's picture, which is its link and where the keys go. */
@@ -248,6 +246,35 @@ afterEach(() => {
 })
 
 describe('the cards', () => {
+  test('the card keeps the keyboard when the names of the screens load again', async () => {
+    await draw()
+    const link = card('Test run time')
+    link.focus()
+    const screens = data['displays:screens']
+    data['displays:screens'] = undefined
+    await draw()
+    data['displays:screens'] = screens
+    await draw()
+    expect(document.activeElement).toBe(link)
+  })
+
+  test('only opening a page starts its showing, and opening a workspace leaves its face to the workspace', async () => {
+    const opened: string[] = []
+    await draw((p) => opened.push(p.slug))
+    const link = card('Outage note to customers')
+    await act(async () => {
+      link.focus()
+      link.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+      link.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }))
+      link.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true }))
+    })
+    await click(card('Pull request 557'))
+    expect(opened).toEqual([])
+    await click(link)
+    await click(titleOf(card('This morning’s brief'))!)
+    expect(opened).toEqual(['outage', 'brief'])
+  })
+
   test('every workspace and every page that is no workspace’s face is one card, which opens it, the pinned first', async () => {
     await draw()
     expect(names()).toEqual([
@@ -258,9 +285,14 @@ describe('the cards', () => {
       'Outage note to customers',
       'Three days in Lisbon',
     ])
-    // A workspace's picture is the page its conversation opened last, and a page's is the page
-    expect(card('Pull request 557').querySelector('[data-picture]')!.getAttribute('data-picture')).toBe('id-pr')
-    expect(card('Outage note to customers').querySelector('[data-picture]')!.getAttribute('data-picture')).toBe('id-outage')
+    // A card with no picture yet shows the shape of a page, and never its name alone, which its link and the line under it say
+    for (const name of ['Pull request 557', 'Outage note to customers']) {
+      const body = card(name).querySelector('.card-fallback')
+      expect([name, body?.querySelector('.card-fallback-page') !== null, body?.textContent?.includes(name)]).toEqual([name, true, false])
+      expect(card(name).getAttribute('aria-label')).toContain(name)
+    }
+    expect(card('Pull request 557').querySelector('.card-fallback')?.textContent).not.toContain('Review changes')
+    expect(host.querySelector('iframe')).toBeNull()
     expect(card('Pull request 557').getAttribute('href')).toBe(`/w/${PR.key}`)
     expect(card('Outage note to customers').getAttribute('href')).toBe('/p/outage')
     // The picture is the stop for the keys, and the name under it opens the same and is no second stop

@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@it/protocol": "*",
-    "jose": "^6.1.0"
+    "jose": "^6.1.0",
+    "parse5": "^8.0.1"
   }
 }

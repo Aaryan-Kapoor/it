@@ -16,6 +16,7 @@ import { letGoOfFiles } from './files'
 import { forgetCalls } from './lib/calls'
 import { forgetCounts } from './lib/limits'
 import { log } from './lib/log'
+import { forgetPictures } from './pictures'
 import { dropStaging, STAGING_MS } from './publish'
 import { endSession, pairedOf, UNUSED_MS } from './sessions'
 import { forgetKept } from './state'
@@ -42,6 +43,8 @@ async function removeHangers(ctx: MutationCtx, artifactId: Id<'artifacts'>): Pro
     .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
     .take(2)
   for (const r of revisions) await ctx.db.delete(r._id)
+  // The pictures its cards showed
+  await forgetPictures(ctx, artifactId)
   // What the page kept for itself, value by value
   const kept = await forgetKept(ctx, artifactId, LIGHT)
   const starts = await ctx.db

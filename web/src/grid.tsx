@@ -1,6 +1,6 @@
 // The owner's front screen: the grid of their pages, with a workspace as a card like any page. A
-// workspace's picture is the page its conversation opened last, or, before it has one, its agent's
-// own latest words. Each card has its picture or its coloured stand-in, "live" while it has just
+// workspace's cover names the page its conversation opened last, or, before it has one, its agent's
+// own latest words. Each card says "live" while it has just
 // changed, the count of what waits for its agent, the tray of Copy link, Pin and Delete (Archive
 // for a workspace), and under it its name and who made it, where and when. Over that, a card says in one chip that its agent is at work or needs the person, in
 // the agent's own sentence, and has a white dot before its name where something came of it since
@@ -11,17 +11,7 @@
 // pill, which starts an agent.
 import { NOUN, TAKES } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
-import {
-  type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { copy, IconLink, IconMore, IconPin, IconX } from './brand'
 import { noteStayed, stayKept } from './composer-data'
 import { Glyph } from './glyphs'
@@ -48,9 +38,8 @@ import { ago, api, displayKey, type Id, navigate, refusal, serverNow, useBackend
 import { Menu, type MenuAt, type MenuRow } from './menu'
 import { flightFor } from './morph'
 import { say } from './notifications'
-import { agentName, DeletionStatus, hueOf } from './pages'
+import { agentName, DeletionStatus, PageCover } from './pages'
 import { openPill, Pill } from './pill'
-import { Preview } from './preview'
 import type { MachineRow, ScreenRow } from './start-data'
 import { sayArchived } from './workspace-data'
 import './grid.css'
@@ -75,17 +64,31 @@ const LIVE_MS = 60_000
 /** A filter of the grid by state, or the pages that were archived, which the grid's foot leads to. */
 type Showing = Filter | 'archived'
 
-export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | undefined; query: string; onQuery: (q: string) => void }) {
+export function PagesGrid({
+  pages,
+  query,
+  onQuery,
+  onOpen,
+  active = true,
+}: {
+  active?: boolean
+  onOpen?: (page: PageCardRow) => void
+  pages: PageCardRow[] | undefined
+  query: string
+  onQuery: (q: string) => void
+}) {
   const list = useQuery(api.workspaces.list, {}) as WorkspaceCardRow[] | undefined
   const machines = useQuery(api.machines.list, {}) as MachineRow[] | undefined
   const takesScreens = useBackendTakes(TAKES.screens)
   const screensSaid = useQuery(api.displays.screens, takesScreens ? { key: displayKey() } : 'skip') as ScreenRow[] | undefined
-  const screens = takesScreens ? screensSaid : NO_SCREENS
+  // On Back the screen names may still be loading. Keep the cards in place so the
+  // browser keeps the scroll position and the card that has the keyboard.
+  const screens = screensSaid ?? NO_SCREENS
   const takesArchived = useBackendTakes(TAKES.archived)
   const archivedCount = (useQuery(api.workspaces.archived, takesArchived ? { numItems: 0 } : 'skip') as { count: number } | undefined)?.count ?? 0
   const pins = useBackendTakes(TAKES.pins)
   const now = useNow(5_000)
-  const [seen] = useState(() => seenKept(serverNow()))
+  const [seen, setSeen] = useState(() => seenKept(serverNow()))
   const [showing, setShowing] = useState<Showing>('all')
   const [by, setBy] = useState<string | null>(null)
   const [sort, setSort] = useState<Sort>('newest')
@@ -106,7 +109,7 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
   const unarchive = useMutation(api.workspaces.unarchive)
   const failed = (err: unknown) => say(refusal(err).message, 'error')
 
-  const ready = pages !== undefined && list !== undefined && screens !== undefined
+  const ready = pages !== undefined && list !== undefined
   const all = useMemo(() => (ready ? cardsOf(pages, list, screens, now, seen) : []), [ready, pages, list, screens, now, seen])
   const machineCount = useMemo(() => new Set(all.map((c) => c.machine).filter(Boolean)).size, [all])
   const filter: Filter = showing === 'archived' ? 'all' : showing
@@ -145,12 +148,13 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
     if (!hasCards || !wasOpen) return
+    setSeen(seenKept(serverNow()))
     const open = wasOpen
     wasOpen = null
     const card = shown.find((c) => isOpen(c, open))
     // Not from a field that has them, as the search does
     if (document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')) return
-    if (card) cardEl(grid.current, card.key)?.focus()
+    if (card) cardEl(grid.current, card.key)?.focus({ preventScroll: true })
   }, [hasCards])
 
   // Typing anywhere on Pages begins a page: the slash opens the composer in the pill's place, and a letter opens it with the letter typed
@@ -392,12 +396,12 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
                   )}
                 </li>
               )}
-              {shown.map((c, i) => (
+              {shown.map((c) => (
                 <Card
                   key={c.key}
                   c={c}
                   now={now}
-                  delay={i}
+                  onOpen={onOpen}
                   machines={machineCount}
                   renaming={renaming === c.key}
                   onRenamed={() => {
@@ -479,7 +483,7 @@ export function PagesGrid({ pages, query, onQuery }: { pages: PageCardRow[] | un
       {/* It is there with nothing else left to show too, under what is said to someone with no pages */}
       {all.length === 0 && showing !== 'archived' && !typed && archivedCount > 0 && <ArchivedWay showing={showing} onShow={setShowing} />}
       {/* The pill floats over the grid's foot. What it says to someone who has started nothing is the grid's own to say */}
-      {machines && (
+      {active && machines && (
         <Pill
           machines={machines}
           screens={screens}
@@ -550,18 +554,11 @@ interface Tray {
   actions: ReactNode
 }
 
-/** The coloured stand-in a card shows until its picture is there, which says whose it is. */
-const standIn = (id: string, agent: string | null) => (
-  <span className="card-fallback card-fallback--bare" style={{ '--seed-h': hueOf(id) } as CSSProperties}>
-    <span className="card-fallback-kind">{agentName(agent) ?? NOUN.One}</span>
-  </span>
-)
-
 /** One card: the picture, its marks and its tray, and under it the name and the line of who made it, where and when. */
 function Card({
   c,
   now,
-  delay = 0,
+  onOpen,
   renaming = false,
   onRenamed,
   onMenu,
@@ -571,8 +568,7 @@ function Card({
 }: {
   c: GridCard
   now: number
-  /** Where it is in the grid, which staggers the cards as they come in. */
-  delay?: number
+  onOpen?: (page: PageCardRow) => void
   renaming?: boolean
   onRenamed?: () => void
   /** Opens its menu at a point. */
@@ -597,15 +593,12 @@ function Card({
       return
     }
     if (renaming) return
+    if (c.page) onOpen?.(c.page)
     navigate(c.href)
   }
   const trayId = `card-actions-${c.key}`
   return (
-    <li
-      className={`card page-card${tray?.open ? ' is-menu-open' : ''}`}
-      data-state={c.state}
-      style={delay < 12 ? ({ '--card-delay': `${delay * 0.035}s` } as CSSProperties) : undefined}
-    >
+    <li className={`card page-card${tray?.open ? ' is-menu-open' : ''}`} data-state={c.state}>
       <div className="card-frame-box">
         <a
           // `cover` is the name every card's link has had, which scripts find a page's card by
@@ -653,13 +646,7 @@ function Card({
           onPointerCancel={() => clearTimeout(hold.current)}
         >
           {c.picture ? (
-            <Preview
-              // A new version is a new showing, and so a new picture
-              key={`${c.picture.id}:${c.picture.version}`}
-              artifactId={c.picture.id as Id<'artifacts'>}
-              title={c.picture.title}
-              cover={standIn(c.picture.id, c.agent)}
-            />
+            <PageCover page={c.picture} agent={c.agent} />
           ) : (
             <span className="card-words" data-live={c.state === 'working' ? '' : undefined}>
               {c.words.map((line, i) => (
@@ -852,13 +839,11 @@ function ArchivedPage({
     )
   return (
     <>
-      {got.workspaces.map((w, i) => {
+      {got.workspaces.map((w) => {
         const face = w.face ? (pages.find((p) => p.slug === w.face?.slug) ?? null) : null
         // An archived page says nothing of its state: it is drawn at rest, by when it was archived
         const c = { ...cardOfWorkspace(w, face, screens, now, seen), unseen: false, at: w.archivedAt ?? w.updatedAt }
-        return (
-          <Card key={c.key} c={c} now={now} delay={i} bringBack={() => void unarchive({ key: w.key }).catch((err) => say(refusal(err).message, 'error'))} />
-        )
+        return <Card key={c.key} c={c} now={now} bringBack={() => void unarchive({ key: w.key }).catch((err) => say(refusal(err).message, 'error'))} />
       })}
       {last && got.next && (
         <li className="grid-more">

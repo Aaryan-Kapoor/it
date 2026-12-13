@@ -33,6 +33,7 @@ import { backendFolder, noteNetwork, readConfig, type ServiceConfig } from './co
 import { makeContent, startDoor } from './door'
 import { KEEP_MS, keepItsFolder } from './kept'
 import { onTheInternet, reachable } from './network'
+import { startOffline } from './offline'
 import { recoverStartup } from './startup'
 import { funnelNow, tailnetAddresses, tailnetName } from './tailnet'
 import { watchTask } from './task'
@@ -855,8 +856,15 @@ async function keptDoor(
   const collector = setInterval(() => void collect(), COLLECT_MS)
   collector.unref()
   void collect()
+  // The pictures of pages a still copy cannot draw, drawn on this machine with no network (offline.ts)
+  const offline = startOffline({
+    read: (prefix, file, most) => content.read(prefix, file, most),
+    ask: (name, args) => asAdmin(backend, name, args, ASKED_MS),
+    say,
+  })
   return {
     async stop() {
+      await offline.stop().catch(() => {})
       signal.removeEventListener('abort', askedToStop)
       askedToStop()
       clearInterval(timer)

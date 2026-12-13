@@ -4,7 +4,8 @@
 // of its own; what is being typed to the workspace is one draft, which outlives
 // every way the seat is drawn; and words that could not be sent never take the place of what was
 // typed since.
-import { SANDBOX, type WorkspaceFacts } from '@it/protocol'
+import { SANDBOX, TAKES, type WorkspaceFacts } from '@it/protocol'
+import { getFunctionName } from 'convex/server'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -23,7 +24,11 @@ vi.mock('convex/react', () => ({
   useConvex: () => client,
   useMutation: () => async () => ({}),
   useAction: () => async () => ({}),
-  useQuery: () => undefined,
+  useQuery: (fn: unknown, args: unknown) => {
+    if (args === 'skip') return undefined
+    if (getFunctionName(fn as never) === 'displays:screens') return [{ id: 'desk', name: 'Desk', paired: true, shows: { slug: 'map', title: 'Street map' } }]
+    return undefined
+  },
 }))
 vi.mock('./recording', () => ({ MediaBar: () => null, MediaAllowed: () => null }))
 vi.mock('./notifications', () => ({ Bell: () => null, say: () => {} }))
@@ -105,7 +110,7 @@ async function seat(over: Record<string, unknown> = {}) {
     menu: {
       w: W,
       allowed: allowedFor('owner'),
-      open: false,
+      open: over.menuOpen === true,
       onOpen: () => {},
       onRename: () => {},
       onRenameAsked: () => {},
@@ -153,6 +158,20 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+})
+
+test('the screen picker names the page on another display without running it', async () => {
+  const { learnTakes } = await import('./lib')
+  learnTakes([TAKES.screens, TAKES.showOn])
+  try {
+    await seat({ open: true, menuOpen: true, w: { ...W, call: null, waitsOn: null } })
+    const show = [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Show on a screen'))!
+    await act(async () => show.click())
+    expect(host.querySelector('.ws-scr-shows')?.textContent).toBe('Street map')
+    expect(host.querySelector('iframe')).toBeNull()
+  } finally {
+    learnTakes([])
+  }
 })
 
 describe('a seat that is settling', () => {

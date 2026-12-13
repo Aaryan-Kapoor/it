@@ -298,6 +298,32 @@ function LookPicture() {
   )
 }
 
+/** What each small page on the grid shows, in turn: a chart, lines of words, panels and a picture. */
+const KINDS = ['chart', 'words', 'panels', 'picture'] as const
+
+/** Pages slide past in three columns, each card a picture of its page with its name under it. */
+function GridPicture() {
+  return (
+    <div className="wn-speed">
+      {['Field notes', 'Release plan', 'Roadmap', 'Lisbon', 'Test runs', 'Reading list', 'Moodboard', 'Daily brief', 'Forecast'].map((title, i) => {
+        const kind = KINDS[i % KINDS.length]!
+        return (
+          <span key={title} className="wn-speed-card" style={{ '--seed-h': (i * 137) % 360 } as CSSProperties}>
+            <span className="wn-speed-page" data-kind={kind}>
+              <i className="wn-speed-head" />
+              {kind === 'chart' && [4, 7, 5, 9, 11].map((h) => <i key={h} className="wn-speed-bar" style={{ height: `${h * 4}%` }} />)}
+              {kind === 'words' && [0, 1, 2].map((n) => <i key={n} className="wn-speed-text" />)}
+              {kind === 'panels' && [0, 1, 2].map((n) => <i key={n} className="wn-speed-panel" />)}
+              {kind === 'picture' && <i className="wn-speed-sun" />}
+            </span>
+            <b>{title}</b>
+          </span>
+        )
+      })}
+    </div>
+  )
+}
+
 /**
  * Everything that is new, in the order it is read. A change that adds something to tell adds an
  * entry here: a picture drawn with the site's own styles, or a figure said large.
@@ -321,6 +347,12 @@ export const NEWS: News[] = [
     headline: 'A new look',
     sentence: 'Pure black or quiet grey, fewer words and more pictures, on every screen.',
     picture: LookPicture,
+  },
+  {
+    id: 'speed',
+    headline: 'Smoother scrolling',
+    sentence: 'Every page shows as a picture, ready before you reach it.',
+    picture: GridPicture,
   },
   {
     id: 'clicks',

@@ -25,7 +25,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
-import { Mounts } from './mount'
+import { Mounts, type Opening } from './mount'
 import { Bell, say } from './notifications'
 import {
   dismissMessage,
@@ -43,11 +43,11 @@ import {
   watchOutbox,
 } from './outbox'
 import { holdPending } from './pending'
-import { Preview } from './preview'
 import { progressFor } from './progress'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
 import { useSession } from './session'
+import { StillPicture } from './stills'
 import { Starters, useTour, Welcome } from './welcome'
 
 export interface Card {
@@ -63,6 +63,21 @@ export interface Card {
 }
 
 export { agentName }
+
+/** Both grids can draw a page from its listing without asking for its files: its picture where there is one, and the shape of a page in its own colour until there is. */
+export function PageCover({ page, agent }: { page: Pick<Card, 'id' | 'title'>; agent: string | null }) {
+  return (
+    <>
+      {/* Until there is a picture, the shape of a page in its own colour: never its name alone, which is under the card and in its link */}
+      <span className="card-fallback" style={{ '--seed-h': hueOf(page.id) } as CSSProperties}>
+        <span className="card-fallback-page" aria-hidden="true" />
+        <span className="card-fallback-kind">{agentName(agent) ?? NOUN.One}</span>
+      </span>
+      {/* The page's still picture, where there is one of it as it is now (stills.tsx), over its cover */}
+      <StillPicture artifactId={page.id} />
+    </>
+  )
+}
 
 /** A hue for a page, from its id: the same page has the same one on every display, and two neighbours seldom share one. */
 export function hueOf(id: string): number {
@@ -83,7 +98,19 @@ const SORTS: Record<Sort, (a: Card, b: Card) => number> = {
 const LIVE_MS = 60_000
 
 /** Every page there is. Pinning one and deleting one are the owner's to do, and a screen is not offered them. */
-export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefined; owner: boolean; query: string; onQuery: (q: string) => void }) {
+export function Grid({
+  pages,
+  owner,
+  query,
+  onQuery,
+  onOpen,
+}: {
+  onOpen?: (card: Card) => void
+  pages: Card[] | undefined
+  owner: boolean
+  query: string
+  onQuery: (q: string) => void
+}) {
   const now = useNow()
   const [sort, setSort] = useState<Sort>('newest')
   const [by, setBy] = useState<string | null>(null)
@@ -172,12 +199,8 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
             )}
           </li>
         )}
-        {shown.map((p, i) => (
-          <li
-            key={p.id}
-            className={`card page-card${menu === p.id ? ' is-menu-open' : ''}`}
-            style={i < 12 ? ({ '--card-delay': `${i * 0.035}s` } as CSSProperties) : undefined}
-          >
+        {shown.map((p) => (
+          <li key={p.id} className={`card page-card${menu === p.id ? ' is-menu-open' : ''}`}>
             <div className="card-frame-box">
               <a
                 href={`/p/${p.slug}`}
@@ -186,21 +209,11 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                 aria-label={[p.title, now - p.updatedAt < LIVE_MS && 'live', p.pending > 0 && `${p.pending} waiting`].filter(Boolean).join(', ')}
                 onClick={(e) => {
                   e.preventDefault()
+                  onOpen?.(p)
                   navigate(`/p/${p.slug}`)
                 }}
               >
-                <Preview
-                  // A new version is a new showing, and so a new picture
-                  key={`${p.id}:${p.version}`}
-                  artifactId={p.id as Id<'artifacts'>}
-                  title={p.title}
-                  cover={
-                    <span className="card-fallback card-fallback--bare" style={{ '--seed-h': hueOf(p.id) } as CSSProperties}>
-                      <span className="card-fallback-title">{p.title}</span>
-                      <span className="card-fallback-kind">{agentName(p.agent) ?? NOUN.One}</span>
-                    </span>
-                  }
-                />
+                <PageCover page={p} agent={p.agent} />
                 {now - p.updatedAt < LIVE_MS && <span className="card-live">live</span>}
                 {p.pending > 0 && (
                   <span className="badge card-badge" title="Waiting for your agent">
@@ -259,6 +272,7 @@ export function Grid({ pages, owner, query, onQuery }: { pages: Card[] | undefin
                   tabIndex={-1}
                   onClick={(e) => {
                     e.preventDefault()
+                    onOpen?.(p)
                     navigate(`/p/${p.slug}`)
                   }}
                 >
@@ -439,7 +453,19 @@ function Lock({ display, page, here }: { display: LockableDisplay; page: { id: s
   )
 }
 
-export function PageView({ slug, user, owner, display = null }: { slug: string; user: string; owner: boolean; display?: LockableDisplay | null }) {
+export function PageView({
+  slug,
+  user,
+  owner,
+  display = null,
+  opening,
+}: {
+  opening?: Opening
+  slug: string
+  user: string
+  owner: boolean
+  display?: LockableDisplay | null
+}) {
   const { service } = useSession()
   const page = useQuery(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
   const now = useNow()
@@ -658,6 +684,7 @@ export function PageView({ slug, user, owner, display = null }: { slug: string; 
         // A new version is not a new showing: the document on the screen becomes it where it
         // stands, or one made ready behind it takes its place (Mounts)
         <Mounts
+          opening={opening}
           // A lock to another page ends what this display showed, as a sign-out does, and raises its
           // sign-out number: the page it is locked to is then shown afresh
           key={`${page.id}:${display?.epoch ?? 0}`}
