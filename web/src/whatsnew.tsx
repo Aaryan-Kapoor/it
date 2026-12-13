@@ -6,6 +6,7 @@ import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 
 import { AppMark } from './appmark'
 import { Dialog } from './dialog'
 import { Glyph } from './glyphs'
+import { used } from './used'
 import './pill.css'
 import './whatsnew.css'
 
@@ -363,8 +364,9 @@ export const NEWS: News[] = [
 ]
 
 const hearers = new Set<(open: boolean) => void>()
-/** Opens What's new, wherever it is drawn. */
+/** Opens What's new, wherever it is drawn. Counted here, where the person opens it, and never by what it shows (used.ts). */
 export function openWhatsNew(): void {
+  used('news_open')
   for (const fn of hearers) fn(true)
 }
 /** Whether What's new is open, and how to close it. */
@@ -385,6 +387,12 @@ export function WhatsNew({ onClose, news = NEWS }: { onClose: () => void; news?:
   if (!item) return null
   const to = (n: number) => setAt(Math.max(0, Math.min(news.length - 1, n)))
   const Picture = item.picture
+  /** The next thing, or on the last, Done: What's new read to its end, which is counted (used.ts). */
+  const next = () => {
+    if (!last) return to(at + 1)
+    used('news_done')
+    onClose()
+  }
   return (
     <Dialog eyebrow="What’s new" title={item.headline} onClose={onClose} className="wn">
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the arrows go from one to the next wherever the keyboard is in it */}
@@ -425,7 +433,7 @@ export function WhatsNew({ onClose, news = NEWS }: { onClose: () => void; news?:
             </button>
           )}
           {/* biome-ignore lint/a11y/noAutofocus: the dialog's first step is its own button, which the keys then go from */}
-          <button type="button" className="wn-next" autoFocus onClick={() => (last ? onClose() : to(at + 1))}>
+          <button type="button" className="wn-next" autoFocus onClick={next}>
             {last ? 'Done' : 'Next'}
           </button>
         </div>

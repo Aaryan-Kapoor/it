@@ -40,6 +40,7 @@ import {
   startModes,
   startPayloadOf,
   startRoute,
+  timeBand,
   type WorkspaceFacts,
   type WorkspaceWaitsOn,
   wakeModeOf,
@@ -56,6 +57,7 @@ import { asked, takeFiles } from './files'
 import { stillPaired } from './lib/aim'
 import { findDisplay, ownDisplay, ownMachine, requireBrowser, requireMachine, requireOwner } from './lib/authz'
 import { callSaid, endCallOn, openCall } from './lib/calls'
+import { agentWord, counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
@@ -507,6 +509,8 @@ async function begin(ctx: MutationCtx, ws: Doc<'workspaces'>, page: Doc<'artifac
     effort: ws.effort !== undefined,
     files: files?.files.length ?? 0,
   })
+  // Counted: that a start was accepted, and in which agent app. Never what was asked, the folder, the mode or the model
+  await counted(ctx, 'workspace.started', { agent: agentWord(ws.harness) })
 }
 
 /**
@@ -870,6 +874,8 @@ export const message = mutation({
       const files = args.attachment ? (await ctx.db.get(args.attachment))?.files : undefined
       await addMessage(ctx, ws, 'person', typed, actionId, undefined, files)
       await ctx.db.patch(ws._id, { updatedAt: Date.now() })
+      // Counted: that something was sent to a workspace, and in which agent app. Never the words or the files
+      await counted(ctx, 'workspace.message', { agent: agentWord(ws.harness) })
     }
     return { actionId }
   },
@@ -902,8 +908,13 @@ export const stop = mutation({
     const inThread = ws.via === 't3' && begun && ws.ended !== undefined && ws.ended.outcome !== 'failed'
     if (begun && !run && !inThread && !(turn && turn.endedAt === null) && !page.waiting && !(await pagesWait(ctx, ws))) return { stopping: false }
     const now = Date.now()
+    // A stop asked again before anything was typed to it or ran since the last one is the same stop: it is counted once
+    const lastHeard = ws.stoppedAt !== undefined ? ((await nowOf(ctx, ws._id))?.heardAt ?? 0) : 0
+    const stoppedBefore = ws.stoppedAt !== undefined && Math.max(turn?.since ?? 0, run?.since ?? 0, lastHeard) <= ws.stoppedAt
     if (start && !begun) await dropStopped(ctx, start)
     await ctx.db.patch(ws._id, { stoppedAt: now, updatedAt: now })
+    // Counted: that the person asked a workspace that had something to stop to stop, and in which agent app
+    if (!stoppedBefore) await counted(ctx, 'workspace.stop_requested', { agent: agentWord(ws.harness) })
     await ctx.db.patch(page._id, { stoppedThrough: now })
     // A call its agent had open is about what the stop ends, and ends unanswered: the workspace's
     // own here, and those of its conversation's pages with the conversation (`stopConversation`)
@@ -1205,6 +1216,8 @@ export const began = mutation({
     })
     await ctx.db.patch(ws._id, { run: { name, since: now }, ended: undefined, updatedAt: now, ...(ws.beganAt === undefined ? { beganAt: now } : {}) })
     log('workspace.began', { workspaceId: ws._id, machineId: machine._id })
+    // Counted once for a workspace, as its machine first takes its start up: in which agent app, and how long after the start was accepted, as a band
+    if (ws.beganAt === undefined) await counted(ctx, 'workspace.began', { agent: agentWord(ws.harness), after: timeBand(Math.max(0, now - start.createdAt)) })
     return { stopped: false, mode: startModeOf(ws.harness, ws.mode), conversation: ws.conversation ?? null }
   },
 })
@@ -1260,6 +1273,13 @@ export const ended = mutation({
     }
     if (start && start.route !== 'stopped') await ctx.db.patch(start._id, { outcome: as === 'failed' ? 'failed' : 'succeeded', settledAt: now })
     log('workspace.ended', { workspaceId: ws._id, machineId: machine._id, outcome: as, failure: code ?? null })
+    // Counted once for each run, as this report is of the latest: how it ended, as one of four words, and why it failed, as one of
+    // the fixed codes. A thread T3 Code launched has only been launched, which says nothing of how its agent's run went
+    await counted(ctx, 'workspace.ended', {
+      agent: agentWord(ws.harness),
+      result: as === 'ok' && ws.via === 't3' ? 'launched' : as,
+      why: (code as StartFailure | undefined) ?? 'none',
+    })
     return { stopped }
   },
 })

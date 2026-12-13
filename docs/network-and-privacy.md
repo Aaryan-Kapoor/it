@@ -24,7 +24,9 @@ Nothing It asks of its own backend or its own door goes through a proxy, whateve
 
 ## Usage counts
 
-It reports counts of how it is used, and it does so unless you turn it off. The counts go to `https://itcan.do/api/usage` under a random id for the installation: that the service started and on what kind of machine, which commands were run and how they ended, that a page was published or shown, that an answer reached an agent and by which path, and the like. Each is a name and a few properties, every one of them one of a fixed list of words. It never reports what is on a page, what anyone clicked, or who you are. Counting begins with the installation, and nothing is printed about it in a terminal: the first screen of It's site says it in one line, and the privacy policy at `https://itcan.do/privacy` says what is kept.
+Unless you turn it off, It sends usage counts to `https://itcan.do/api/usage` under a hash of a random installation id. Counting begins at installation. The first screen of It's site links to the [privacy policy](https://itcan.do/privacy), which explains what is kept.
+
+It counts starts and failures, commands and their outcomes, page publications and views, and how answers reach agents. It also counts the use of specific controls on It's own site, workspace starts, messages, Stop requests, calls for attention and updates. It can report that you answered an agent's question and roughly how long that took. It never sends the question, your answer, prompts, attachments, page contents or the names and data of actions on a page.
 
 `it telemetry off` turns it off, and so does `IT_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` wherever an `it` command runs. It is off wherever `CI` is set, as it is on a machine that builds and tests software. `it telemetry` says whether it is on. [Usage reporting](usage-reporting.md) lists every event and every property, what is never sent, and what a request reveals by being sent at all.
 

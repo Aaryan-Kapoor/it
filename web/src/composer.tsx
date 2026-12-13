@@ -21,6 +21,7 @@ import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } fr
 import { usePhone } from './pop'
 import { appChoices, newClientId, type ScreenRow, startRefusal } from './start-data'
 import { type StartGoing, startWith } from './startfiles'
+import { used } from './used'
 
 /** Text that was pasted and became a file of its own, which can be put back into the words. */
 const pasted = new WeakSet<File>()
@@ -175,11 +176,16 @@ export function Composer({
     if (sending.busy) return
     if (!typed) return onNope()
     // With no agent app on any machine there is nothing to choose: the composer says how to connect one, and keeps the words and files
-    if (!c.app && !c.machines.some((m) => appChoices(m).some((a) => a.startable))) return setNoApp(true)
+    if (!c.app && !c.machines.some((m) => appChoices(m).some((a) => a.startable))) {
+      used('start_no_app')
+      return setNoApp(true)
+    }
     // What is in the way is shown where it is chosen
     if (!c.machine || !c.online) return setMenu('machine')
     if (!c.app) return setMenu('model')
     if (!c.folder) return setMenu('folder')
+    // Counted as it is sent, and as refused below where it is: what became of a start that was made is the backend's to count
+    used('start_pressed')
     send({ busy: true, said: null })
     setMenu(null)
     c.quiet()
@@ -211,6 +217,7 @@ export function Composer({
       setFilled(null)
       onStarted(key, open, { text: sentText, files: sentFiles, here: alive.current })
     } catch (err) {
+      used('start_failed')
       const r = refusal(err) as ReturnType<typeof refusal> & Record<string, unknown>
       // Refused for good: what is sent next is another start. Left unanswered, the same start is sent again
       const forGood = (r.code !== 'error' && r.code !== 'unavailable') || (r.code === 'unavailable' && Boolean(r.off || r.paused))

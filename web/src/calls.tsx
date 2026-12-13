@@ -38,6 +38,7 @@ import { Glyph } from './glyphs'
 import { api, navigate, useBackendTakes, whenLetGo } from './lib'
 import { type Look, lookOf, morph } from './morph'
 import { useSession } from './session'
+import { used } from './used'
 
 /** How long the head says Sent before the next call takes the place of the one that was answered. */
 export const SENT_MS = 800
@@ -220,6 +221,7 @@ export function CallWindow({
   )
   const putOffNow = () => {
     if (!inQueue || sent) return
+    used('call_later')
     const next = nextUp(queue, putOff(later, at, queue))
     onLater(at)
     if (next) setAt(next.id)

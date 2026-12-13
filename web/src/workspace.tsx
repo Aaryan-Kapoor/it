@@ -27,6 +27,7 @@ import type { PageConnection } from './readiness'
 import { useSeat } from './seat'
 import { useSession } from './session'
 import type { MachineRow } from './start-data'
+import { used } from './used'
 import {
   type Again,
   backSaid,
@@ -244,6 +245,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const statusNow = status
   const stop = useCallback(() => {
     if (!w || !allowed.stop) return
+    used('stop_pressed')
     void controls.stop({ key: w.key }).then(
       (r) => r.stopping || say(NOTHING_TO_STOP),
       (err) => say(refusal(err).message, 'error'),

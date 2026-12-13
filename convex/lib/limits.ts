@@ -70,6 +70,8 @@ const RULES = {
   registerDisplay: { perMinute: 10, burst: 10 },
   // What each tab of a display says of itself, counted by display
   reportDisplay: { perMinute: 120, burst: 60 },
+  /** A display saying one of the site's own controls was used, for the counts of how It is used, by display: the site says each word once in ten minutes at most. */
+  siteUsed: { perMinute: 6, burst: 20 },
   // Asking for the network to be turned on or off, from the site
   network: { perMinute: 10, burst: 10 },
   enroll: { perMinute: 5, burst: 5 },

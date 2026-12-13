@@ -4078,7 +4078,14 @@ async function attention(a: Args): Promise<Record<string, unknown>> {
   let { replaced } = begun
   if (small && begun.upload) {
     await sendSmallPage(begun.upload.url, begun.upload.grant, { ...small, entry: { ...small.entry, path: ATTENTION.file } })
-    replaced = (await call<{ replaced: boolean }>('action', api.attention.finish, { call: begun.call })).replaced
+    // The call may have opened even if the door lost the reply. Finishing the same call again
+    // leaves it open without notifying twice. Never repeat the start or the upload.
+    const finish = () => call<{ replaced: boolean }>('action', api.attention.finish, { call: begun.call })
+    const confirmed = await finish().catch((err) => {
+      if (err instanceof Problem && err.code === 'unavailable') return finish()
+      throw err
+    })
+    replaced = confirmed.replaced
   }
   return {
     call: begun.call,
@@ -4217,8 +4224,23 @@ async function main(given: string[]): Promise<void> {
               : `This is the newest It there is (${VERSION}).`,
         ])
       }
-      const done = await fetchNewer({ say })
-      if (!done) return forPerson(a) ? tell([`This is the newest It there is (${VERSION}).`]) : out({ version: VERSION, upgraded: false })
+      // Counted as asked for, and then by how it went, each under the reporting id there was
+      // when it was asked for: what happened under one id is never counted under one made since
+      const counting = usage.generation()
+      const from = usage.three(VERSION)
+      usage.recordUnder(counting, 'upgrade.requested', { by: 'command', from })
+      let done: Awaited<ReturnType<typeof fetchNewer>>
+      try {
+        done = await fetchNewer({ say })
+      } catch (err) {
+        // Nothing was put in place: why, in a few words and never the error's own
+        usage.recordUnder(counting, 'upgrade.failed', { by: 'command', from, reason: usage.upgradeFailureOf(err) })
+        throw err
+      }
+      if (!done) {
+        usage.recordUnder(counting, 'upgrade.current', { by: 'command', version: from })
+        return forPerson(a) ? tell([`This is the newest It there is (${VERSION}).`]) : out({ version: VERSION, upgraded: false })
+      }
       // The program is in place. What runs is still the one that was started: the service is
       // started again by the new program, which also writes the service's definition as its
       // version has it and brings the add-ons in the agent apps up to it. It is given what the
@@ -4240,8 +4262,14 @@ async function main(given: string[]): Promise<void> {
       // or that an add-on could not be brought up to date, is said too, and by how this ends:
       // whoever asked for the upgrade from a script goes by that
       if (started === 'failed' || failedAddons.length) process.exitCode = 1
-      // Counted: from which version to which, and whether It runs as the new one
-      usage.record('upgrade.done', { from: usage.three(done.from), to: usage.three(done.to), by: 'command', result: started === 'failed' ? 'failed' : 'ok' })
+      // Counted: from which version to which, now installed, and whether starting It again as it
+      // failed. That It then runs as the new version is said by its next `service.started`
+      usage.recordUnder(counting, 'upgrade.done', {
+        from: usage.three(done.from),
+        to: usage.three(done.to),
+        by: 'command',
+        result: started === 'failed' ? 'failed' : 'ok',
+      })
       // Where Claude Code has It's add-on here, what becomes of its conversations that were open is said
       const claude = claudeFolders().length > 0
       // And what whoever reads this is to do: start It again where it was started by hand and runs the old version still

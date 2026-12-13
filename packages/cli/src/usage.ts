@@ -27,7 +27,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, writeSync } from 'node:fs'
 import { release as osRelease, userInfo } from 'node:os'
 import path from 'node:path'
-import { HARNESSES } from '@it/protocol'
+import { HARNESSES, SITE_FEATURES, START_FAILURES, TIME_BANDS, timeBand } from '@it/protocol'
 import { claimLock } from './legacy-lock'
 import { inHome, Problem, VERSION } from './lib'
 import { WAKE_WHY } from './wake-why'
@@ -47,21 +47,9 @@ const SIZES = ['under 10 KB', '10 to 100 KB', '100 KB to 1 MB', '1 to 10 MB', 'o
 export const sizeBand = (bytes: number): (typeof SIZES)[number] =>
   bytes < 10_000 ? SIZES[0] : bytes < 100_000 ? SIZES[1] : bytes < 1_000_000 ? SIZES[2] : bytes < 10_000_000 ? SIZES[3] : SIZES[4]
 
-const TIMES = ['under 1 second', '1 to 10 seconds', '10 to 60 seconds', '1 to 10 minutes', '10 to 60 minutes', '1 to 24 hours', 'over 24 hours'] as const
-export const timeBand = (ms: number): (typeof TIMES)[number] =>
-  ms < 1000
-    ? TIMES[0]
-    : ms < 10_000
-      ? TIMES[1]
-      : ms < 60_000
-        ? TIMES[2]
-        : ms < 600_000
-          ? TIMES[3]
-          : ms < 3_600_000
-            ? TIMES[4]
-            : ms < 86_400_000
-              ? TIMES[5]
-              : TIMES[6]
+const TIMES = TIME_BANDS
+
+export { timeBand }
 
 const COUNTS = ['0', '1', '2 to 5', '6 to 20', '21 to 100', 'over 100'] as const
 /** How many of something there are, as a band: never the number itself. */
@@ -120,6 +108,11 @@ const COMMANDS = [
   'updates',
   'version',
   'help',
+  'attention',
+  'doing',
+  'title',
+  'save',
+  'https',
   'other',
 ] as const
 export const commandOf = (typed: string | undefined): (typeof COMMANDS)[number] =>
@@ -208,6 +201,22 @@ const FAILURES = [
   'cannot_listen',
   'other',
 ] as const
+/** Who asked for an update: a person or an agent with `it upgrade`, or a person with the button on the site. */
+const UPGRADE_BY = ['command', 'site'] as const
+/**
+ * Why an update that was asked for changed nothing, in a few words: the release could not be
+ * reached or learned (`offline`), what was fetched was not what its release says (`checksum`),
+ * the program that was fetched or the one here would not do (`program`), this It is not one an
+ * update can replace (`unsupported`), and `other` for anything else. Never the error's words.
+ */
+const UPGRADE_FAILURES = ['offline', 'checksum', 'program', 'unsupported', 'other'] as const
+export const upgradeFailureOf = (err: unknown): (typeof UPGRADE_FAILURES)[number] => {
+  const code = err instanceof Problem ? err.code : undefined
+  if (code === 'offline' || code === 'checksum') return code
+  if (code === 'upgrade_program') return 'program'
+  if (code === 'invalid') return 'unsupported'
+  return 'other'
+}
 export const failureOf = (code: string | undefined): (typeof FAILURES)[number] =>
   (FAILURES as readonly string[]).includes(code ?? '') ? (code as (typeof FAILURES)[number]) : 'other'
 
@@ -283,9 +292,10 @@ const TOUR_PAGES = ['start', 'menu', 'whiteboard', 'chess', 'checklist', 'drums'
 export type TourPage = (typeof TOUR_PAGES)[number]
 
 /**
- * Every event that exists, and for each property the values it may have. Six of them happen
- * between a screen and the backend, where this program is not: the backend notes each as it
- * happens, in these same words, and the service takes the notes from it and records them here.
+ * Every event that exists, and for each property the values it may have. Some of them happen
+ * in the backend, where this program is not: between a screen and the backend, or as a
+ * workspace or a call changes there. The backend notes each as it happens, in these same words,
+ * and the service takes the notes from it and records them here.
  */
 export const ALLOWED = {
   'service.started': { version: VERSION_SHAPE, os: SYSTEMS, arch: CHIPS, installed: ['script', 'source', 'other'] },
@@ -337,13 +347,18 @@ export const ALLOWED = {
   'screen.connected': { screen: SCREENS, sameMachine: EITHER },
   'display.paired': { screen: SCREENS, sameMachine: EITHER, first: EITHER },
   'answer.sent': { screen: SCREENS, from: ['page', 'notification', 'message'] },
+  'site.used': { screen: SCREENS, feature: SITE_FEATURES },
   'answer.delivered': { path: ['heard', 'woke', 'waited'], after: TIMES, agent: AGENTS },
   'agent.woken': { result: ['resumed', 'declined', 'failed'], agent: AGENTS, why: WAKE_WHY },
   'notification.sent': { agent: AGENTS, buttons: EITHER, sticky: EITHER, page: EITHER, to: ['one', 'all'] },
   'notification.ended': { how: ['answered', 'dismissed'], pushed: EITHER },
   'tour.shown': { page: TOUR_PAGES, agent: AGENTS },
   'tour.ended': { seen: ['0', '1', '2', '3', '4', '5'] },
-  'upgrade.done': { from: VERSION_SHAPE, to: VERSION_SHAPE, by: ['command', 'site'], result: ['ok', 'failed'] },
+  'upgrade.available': { from: VERSION_SHAPE, to: VERSION_SHAPE },
+  'upgrade.requested': { by: UPGRADE_BY, from: VERSION_SHAPE },
+  'upgrade.current': { by: UPGRADE_BY, version: VERSION_SHAPE },
+  'upgrade.failed': { by: UPGRADE_BY, from: VERSION_SHAPE, reason: UPGRADE_FAILURES },
+  'upgrade.done': { from: VERSION_SHAPE, to: VERSION_SHAPE, by: UPGRADE_BY, result: ['ok', 'failed'] },
   'service.failed': {
     what: FAILURES,
     phase: PHASES,
@@ -378,6 +393,13 @@ export const ALLOWED = {
     arch: CHIPS,
   },
   'installation.removed': { age: AGES },
+  'workspace.started': { agent: AGENTS },
+  'workspace.began': { agent: AGENTS, after: TIMES },
+  'workspace.ended': { agent: AGENTS, result: ['ok', 'failed', 'stopped', 'launched'], why: [...START_FAILURES, 'none'] },
+  'workspace.message': { agent: AGENTS },
+  'workspace.stop_requested': { agent: AGENTS },
+  'attention.requested': { source: ['workspace', 'page'], visual: EITHER },
+  'attention.answered': { source: ['workspace', 'page'], after: TIMES },
 } as const
 export type EventName = keyof typeof ALLOWED
 type Value = string | boolean
@@ -880,6 +902,19 @@ export function record<N extends EventName>(name: N, properties: Properties<N>):
     // One line, for the connector to pick up. A file that has grown large means nothing has
     // been picking it up, and it is left as it is.
     addLines(spoolFile(), [JSON.stringify(event)], SPOOL_MOST_BYTES)
+  } catch {}
+}
+
+/**
+ * Notes that something happened, only while counting goes on under the reporting id given, which
+ * whoever records took before it waited on something that can take long, such as fetching an
+ * update. Where reporting has been turned off since, or off and on again, nothing is recorded:
+ * what happened under one id is never counted under one made after it.
+ */
+export function recordUnder<N extends EventName>(under: string | null, name: N, properties: Properties<N>): void {
+  try {
+    if (!under || generation() !== under) return
+    record(name, properties)
   } catch {}
 }
 

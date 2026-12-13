@@ -7,7 +7,7 @@ import { accessSync, appendFileSync, constants, copyFileSync, createReadStream, 
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PORTS } from '../packages/protocol/src/index.ts'
+import { PORTS, SITE_FEATURES } from '../packages/protocol/src/index.ts'
 import { foundNote } from './logs.mjs'
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -403,7 +403,7 @@ export const USAGE_MAY_BE = {
         'runs',
         'updates',
       ],
-      ...['version', 'help', 'other'],
+      ...['version', 'help', 'attention', 'doing', 'title', 'save', 'https', 'other'],
     ],
     by: ['person', 'script', 'claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'pi', 'other'],
     result: [
@@ -424,6 +424,7 @@ export const USAGE_MAY_BE = {
     pictures: SO_OR_NOT,
     shown: SO_OR_NOT,
   },
+  'site.used': { screen: SCREEN_KINDS, feature: SITE_FEATURES },
   'page.shown': { screen: SCREEN_KINDS, by: ['agent', 'person'] },
   'screen.connected': { screen: SCREEN_KINDS, sameMachine: SO_OR_NOT },
   'display.paired': { screen: SCREEN_KINDS, sameMachine: SO_OR_NOT, first: SO_OR_NOT },
@@ -457,6 +458,10 @@ export const USAGE_MAY_BE = {
   'notification.ended': { how: ['answered', 'dismissed'], pushed: SO_OR_NOT },
   'tour.shown': { page: ['start', 'menu', 'whiteboard', 'chess', 'checklist', 'drums', 'button', 'done'], agent: AGENT_APPS },
   'tour.ended': { seen: ['0', '1', '2', '3', '4', '5'] },
+  'upgrade.available': { from: THREE_NUMBERS, to: THREE_NUMBERS },
+  'upgrade.requested': { by: ['command', 'site'], from: THREE_NUMBERS },
+  'upgrade.current': { by: ['command', 'site'], version: THREE_NUMBERS },
+  'upgrade.failed': { by: ['command', 'site'], from: THREE_NUMBERS, reason: ['offline', 'checksum', 'program', 'unsupported', 'other'] },
   'upgrade.done': { from: THREE_NUMBERS, to: THREE_NUMBERS, by: ['command', 'site'], result: ['ok', 'failed'] },
   'service.failed': {
     what: [
@@ -534,6 +539,20 @@ export const USAGE_MAY_BE = {
     arch: ['x64', 'arm64', 'other'],
   },
   'installation.removed': { age: HOW_OLD },
+  'workspace.started': { agent: AGENT_APPS },
+  'workspace.began': { agent: AGENT_APPS, after: HOW_LONG },
+  'workspace.ended': {
+    agent: AGENT_APPS,
+    result: ['ok', 'failed', 'stopped', 'launched'],
+    why: [
+      ...['unsupported', 'invalid', 'too_long', 'folder_gone', 'not_found', 'too_old', 't3_unreachable', 't3_no_project', 't3_no_model'],
+      ...['t3_mode', 't3_refused', 'exited', 'timed_out', 'never_joined', 'machine_gone', 'cut_off', 'unknown', 'none'],
+    ],
+  },
+  'workspace.message': { agent: AGENT_APPS },
+  'workspace.stop_requested': { agent: AGENT_APPS },
+  'attention.requested': { source: ['workspace', 'page'], visual: SO_OR_NOT },
+  'attention.answered': { source: ['workspace', 'page'], after: HOW_LONG },
 }
 USAGE_MAY_BE['command.crashed'].command = USAGE_MAY_BE['command.run'].command
 /** Whether this is an object with fields of its own and nothing behind them: not a list, not nothing, and made by no class. */

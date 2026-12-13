@@ -285,6 +285,7 @@ async function backend(
         const one = { path: call.path, args: call.args?.[0] ?? {} }
         asked.push(one)
         const said = await answer(one)
+        if (said === Symbol.for('backend-unreachable')) return json({ error: 'backend_unreachable' }, 502)
         if (said === Symbol.for('drop-answer')) {
           req.socket.destroy()
           return
@@ -1134,6 +1135,23 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     } finally {
       await new Promise((resolve) => connector.close(resolve))
     }
+  })
+
+  test('an update asked for at a terminal is counted as asked for and by why it changed nothing, and asking only whether one is out is not counted as asked for', async () => {
+    const m = machine()
+    // Run as the Node bundle, which an update does not replace: nothing is put in place
+    await run(m, ['upgrade', '--check'], { IT_INSTALL_BASE: 'http://127.0.0.1:9' })
+    const ran = await run(m, ['upgrade'], { IT_INSTALL_BASE: 'http://127.0.0.1:9' })
+    expect(ran.code).not.toBe(0)
+    const counted = readFileSync(path.join(m.it, 'usage.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { name: string; properties: Record<string, string> })
+      .filter((c) => c.name.startsWith('upgrade.'))
+    expect(counted.map((c) => [c.name, c.properties])).toEqual([
+      ['upgrade.requested', { by: 'command', from: VERSION.split('-')[0] }],
+      ['upgrade.failed', { by: 'command', from: VERSION.split('-')[0], reason: 'unsupported' }],
+    ])
   })
 
   test('each command is counted by its own name, who ran it and how it ended, and never by what was typed after it', async () => {
@@ -9973,6 +9991,34 @@ describe('a conversation It started from a workspace', () => {
       expect(b.asked.filter((x) => x.path.startsWith('attention:'))).toEqual([])
       // And the commands it had for a question are no commands
       for (const gone of ['ask', 'unask']) expect(error(await run(m, [gone, 'Which?'], { ...b.env, ...started })).message).toBe(`No such command: ${gone}`)
+    } finally {
+      await b.close()
+    }
+  })
+
+  test.each(['lost reply', 'still unavailable', 'refused', 'lost start'])('finishing an attention call with a small page: %s', async (problem) => {
+    const m = machine()
+    let finishes = 0
+    const b = await backend(m, ({ path: fn }) => {
+      if (fn === 'attention:call') {
+        if (problem === 'lost start') return Symbol.for('backend-unreachable')
+        return { call: 'call-1', open: false, replaced: false, id: 'plan', upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+      }
+      if (fn !== 'attention:finish') return null
+      finishes++
+      if (problem === 'refused') return new Refusal({ code: 'conflict', message: 'The small page did not arrive whole.' })
+      if (finishes === 1 || problem === 'still unavailable') return Symbol.for('backend-unreachable')
+      return { call: 'call-1', open: true, replaced: false }
+    })
+    b.config.answer = () => ({ protocol: 1, issuer: 'http://127.0.0.1:23001', takes: Object.values(TAKES) })
+    try {
+      const ran = await run(m, ['attention', 'Which week?', '--id', 'plan', '--html', '<button>May</button>'], b.env)
+      expect(b.asked.filter((x) => x.path === 'attention:call')).toHaveLength(1)
+      expect(b.uploads).toHaveLength(problem === 'lost start' ? 0 : 1)
+      const expected = problem === 'lost start' ? 0 : problem === 'refused' ? 1 : 2
+      expect(b.asked.filter((x) => x.path === 'attention:finish').map((x) => x.args)).toEqual(Array(expected).fill({ call: 'call-1' }))
+      if (problem === 'lost reply') expect([ran.code, printed(ran).call]).toEqual([0, 'call-1'])
+      else expect([ran.code, error(ran).code]).toEqual([1, problem === 'refused' ? 'conflict' : 'unavailable'])
     } finally {
       await b.close()
     }

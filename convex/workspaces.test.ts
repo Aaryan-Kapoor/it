@@ -2142,3 +2142,130 @@ describe('files sent with a start and with what is typed to a workspace', () => 
     expect(third.key).toMatch(/^w/)
   })
 })
+
+describe('what a workspace counts for the counts of how It is used', () => {
+  /** The service says that counts are being sent. */
+  const counting = (f: F, usage = true) => f.t.mutation(internal.network.report, { on: false, wanted: false, addresses: [], usage })
+  const notes = async (f: F) => (await f.t.run((ctx) => ctx.db.query('counted').collect())).map((n) => ({ name: n.name, ...JSON.parse(n.properties) }))
+  const named = async (f: F, name: string) => (await notes(f)).filter((n) => n.name === name)
+
+  test('nothing is noted while counts are not being sent, whatever is started, typed, stopped or ended', async () => {
+    const f = await fixture()
+    await counting(f, false)
+    const { key } = await f.start()
+    await begin(f, key, 'run-1', UUID)
+    await f.message(key, 'And the herbs', 'typed-quiet-1')
+    await f.owner.mutation(api.workspaces.stop, { key })
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    expect(await notes(f)).toEqual([])
+  })
+
+  test('a start is counted once it is accepted, once however often it is sent, and begins once however often it is taken up', async () => {
+    const f = await fixture()
+    await counting(f)
+    const { key } = await f.start({ clientId: 'start-again-0000' })
+    expect((await f.start({ clientId: 'start-again-0000' })).key).toBe(key)
+    expect(await named(f, 'workspace.started')).toEqual([{ name: 'workspace.started', agent: 'claude-code' }])
+    // Nothing begins until its machine takes it up, a while later
+    expect(await named(f, 'workspace.began')).toEqual([])
+    vi.advanceTimersByTime(12_000)
+    await begin(f, key, 'run-1', UUID)
+    // Taken up again under another run, as after the connector started again: not counted twice
+    await f.laptop.mutation(api.workspaces.began, { key, run: 'run-2' })
+    expect(await named(f, 'workspace.began')).toEqual([{ name: 'workspace.began', agent: 'claude-code', after: '10 to 60 seconds' }])
+  })
+
+  test('a start that was stopped before its machine took it up never begins, and its stop is counted', async () => {
+    const f = await fixture()
+    await counting(f)
+    const { key } = await f.start({ harness: 'codex' })
+    await f.owner.mutation(api.workspaces.stop, { key })
+    expect(await f.laptop.mutation(api.workspaces.began, { key, run: 'late' })).toMatchObject({ stopped: true })
+    expect(await named(f, 'workspace.began')).toEqual([])
+    expect(await named(f, 'workspace.stop_requested')).toEqual([{ name: 'workspace.stop_requested', agent: 'codex' }])
+  })
+
+  test('a run ends once, counted by the latest run’s report alone, and a stopped run ends as stopped whatever its app said', async () => {
+    const f = await fixture()
+    await counting(f)
+    const { key } = await f.start()
+    await begin(f, key, 'run-1', UUID)
+    await f.laptop.mutation(api.workspaces.began, { key, run: 'run-2' })
+    // A report of the run before it is not the start's, and is not counted
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    expect(await named(f, 'workspace.ended')).toEqual([])
+    await f.owner.mutation(api.workspaces.stop, { key })
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-2', outcome: 'failed', failure: 'exited' })
+    // Told again, as by a connector that did not hear It answer
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-2', outcome: 'failed', failure: 'exited' })
+    expect(await named(f, 'workspace.ended')).toEqual([{ name: 'workspace.ended', agent: 'claude-code', result: 'stopped', why: 'none' }])
+  })
+
+  test('a failure is counted by its code, one It does not know as unknown, and never as it was given', async () => {
+    const f = await fixture()
+    await counting(f)
+    const { key: one } = await f.start({ harness: 'pi' })
+    await begin(f, one, 'run-p')
+    await f.laptop.mutation(api.workspaces.ended, { key: one, run: 'run-p', outcome: 'failed', failure: 'folder_gone' })
+    const { key: two } = await f.start({ harness: 'pi' })
+    await begin(f, two, 'run-q')
+    await f.laptop.mutation(api.workspaces.ended, { key: two, run: 'run-q', outcome: 'failed', failure: '/home/ana/secret-project is gone' })
+    const { key: three } = await f.start({ harness: 'pi' })
+    await begin(f, three, 'run-r')
+    await f.laptop.mutation(api.workspaces.ended, { key: three, run: 'run-r', outcome: 'ok' })
+    expect((await named(f, 'workspace.ended')).map((n) => `${n.result} ${n.why}`)).toEqual(['failed folder_gone', 'failed unknown', 'ok none'])
+    expect(JSON.stringify(await notes(f))).not.toContain('secret-project')
+  })
+
+  test('a thread T3 Code launched is counted as launched, and never as a run that ended well', async () => {
+    const f = await fixture()
+    await counting(f)
+    const { key } = await f.start({ harness: 'codex', via: 't3' })
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    const { key: refused } = await f.start({ harness: 'codex', via: 't3' })
+    await begin(f, refused, 'run-t3b')
+    await f.laptop.mutation(api.workspaces.ended, { key: refused, run: 'run-t3b', outcome: 'failed', failure: 't3_refused' })
+    expect((await named(f, 'workspace.ended')).map((n) => `${n.agent} ${n.result} ${n.why}`)).toEqual(['codex launched none', 'codex failed t3_refused'])
+  })
+
+  test('what is typed to a workspace is counted once for each message, and a stop once until something is typed or runs again', async () => {
+    const f = await fixture()
+    await counting(f)
+    const { key } = await f.start()
+    await begin(f, key, 'run-1', UUID)
+    await f.message(key, 'And the herbs', 'typed-once-0001')
+    // The same message sent again, as after a lost answer
+    await f.message(key, 'And the herbs', 'typed-once-0001')
+    expect(await named(f, 'workspace.message')).toEqual([{ name: 'workspace.message', agent: 'claude-code' }])
+    vi.advanceTimersByTime(1000)
+    expect(await f.owner.mutation(api.workspaces.stop, { key })).toEqual({ stopping: true })
+    // Pressed again while the run is ending: the same stop
+    vi.advanceTimersByTime(1000)
+    expect(await f.owner.mutation(api.workspaces.stop, { key })).toEqual({ stopping: true })
+    expect(await named(f, 'workspace.stop_requested')).toHaveLength(1)
+    // Typed to again, and stopped again: a stop of its own
+    vi.advanceTimersByTime(1000)
+    await f.message(key, 'Carry on after all', 'typed-once-0002')
+    vi.advanceTimersByTime(1000)
+    expect(await f.owner.mutation(api.workspaces.stop, { key })).toEqual({ stopping: true })
+    expect(await named(f, 'workspace.stop_requested')).toHaveLength(2)
+    expect(await named(f, 'workspace.message')).toHaveLength(2)
+  })
+
+  test('nothing of what was asked, typed, chosen or named is in any note, and every note is of the fixed words', async () => {
+    const f = await fixture()
+    await counting(f)
+    const { key } = await f.start({ prompt: 'PRIVATE-PROMPT-MARK', folder: '/home/ana/PRIVATE-FOLDER' })
+    await begin(f, key, 'run-1', UUID)
+    await f.message(key, 'PRIVATE-MESSAGE-MARK', 'typed-private-01')
+    await f.owner.mutation(api.workspaces.stop, { key })
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'stopped' })
+    const all = await notes(f)
+    expect(all.map((n) => n.name).sort()).toEqual(['workspace.began', 'workspace.ended', 'workspace.message', 'workspace.started', 'workspace.stop_requested'])
+    const text = JSON.stringify(all)
+    for (const mark of ['PRIVATE', key, UUID, 'run-1', '/home', String(f.ids.laptop)]) expect(text).not.toContain(mark)
+    for (const n of all)
+      for (const [k, v] of Object.entries(n)) if (k !== 'name') expect(typeof v === 'boolean' || /^[a-z0-9_ -]+$/i.test(String(v)), `${k}=${v}`).toBe(true)
+  })
+})

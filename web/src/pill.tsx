@@ -31,6 +31,7 @@ import { notePillHinted, PillHint, pillHinted } from './pillhint'
 import { pressClosedMenu, usePhone } from './pop'
 import type { MachineRow, ScreenRow } from './start-data'
 import { onStartFill, type StartFill, takeStartFiles, takeStartFill } from './startfill'
+import { used } from './used'
 import './pill.css'
 
 /** The name the draft of something new is kept under, among the drafts of this tab. */
@@ -43,6 +44,8 @@ export type PillHolds = 'rest' | 'composer' | 'calls'
 interface Asked {
   typed?: string
   words?: string
+  /** Asked for by a key typed on Pages, which the counts of how It is used tell from other ways (used.ts). */
+  by?: 'keyboard'
 }
 let asked: Asked | null = null
 const hearers = new Set<() => void>()
@@ -125,6 +128,11 @@ export function Pill({
   holdsNow.current = holds
   /** Set where the next change of shape is made at once: a start, whose glass flies instead. */
   const quick = useRef(false)
+  /** The person opens the composer, counted by how where it was not open already (used.ts). */
+  const openComposer = (how: 'composer_keyboard' | 'composer_click' | 'composer_other') => {
+    if (holdsNow.current !== 'composer') used(how)
+    setHolds('composer')
+  }
 
   const setText = useCallback((text: string) => change((d) => ({ ...d, text })), [change])
   const setShow = (id: string | null) => {
@@ -188,8 +196,9 @@ export function Pill({
   useEffect(() => {
     const take = () => {
       if (!asked) return
-      const { typed, words: more } = asked
+      const { typed, words: more, by } = asked
       asked = null
+      if (holdsNow.current !== 'composer') used(by === 'keyboard' ? 'composer_keyboard' : 'composer_other')
       if (typed) change((d) => ({ ...d, text: d.text + typed }))
       if (more) change((d) => ({ ...d, text: d.text.trim() ? `${d.text.replace(/\s*$/, '\n')}${more}` : more }))
       setHolds('composer')
@@ -257,6 +266,7 @@ export function Pill({
           return folder
         }),
       )
+      if (holdsNow.current !== 'composer') used('composer_other')
       setHolds('composer')
     }
     document.addEventListener('dragenter', enter)
@@ -372,7 +382,7 @@ export function Pill({
   }
   /** The plus at rest: the composer opens, and the browser's chooser of files with it. */
   const attachNow = () => {
-    setHolds('composer')
+    openComposer('composer_other')
     att.choose()
   }
 
@@ -409,13 +419,13 @@ export function Pill({
                 className="pl-words"
                 aria-label={typed ? `Draft: ${flat}` : 'Make something new'}
                 aria-describedby={who ? whoId : undefined}
-                onClick={() => setHolds('composer')}
+                onClick={() => openComposer('composer_click')}
                 onKeyDown={(e) => {
                   // A letter typed while the keys are on the pill, as they are once the composer closes, opens it with the letter after the draft, as a letter typed elsewhere on Pages does
                   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return
                   if (e.key.length !== 1 || !/\S/.test(e.key) || e.key === '/' || document.querySelector('[role="dialog"], [role="menu"]')) return
                   e.preventDefault()
-                  openPill({ typed: e.key })
+                  openPill({ typed: e.key, by: 'keyboard' })
                 }}
               />
               <span className="pl-say" aria-hidden="true">
@@ -432,7 +442,16 @@ export function Pill({
               </span>
               {(needs > 0 || working > 0) && (
                 <span className="pl-live">
-                  {needs > 0 && <CallCount ref={count} n={needs} onOpen={() => setHolds('calls')} />}
+                  {needs > 0 && (
+                    <CallCount
+                      ref={count}
+                      n={needs}
+                      onOpen={() => {
+                        used('calls_open')
+                        setHolds('calls')
+                      }}
+                    />
+                  )}
                   {working > 0 && (
                     <button type="button" className="pl-n pl-working" aria-label={`${working} working. Show them`} onClick={onWorking}>
                       <i aria-hidden="true" />

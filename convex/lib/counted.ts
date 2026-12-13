@@ -6,6 +6,7 @@
 //
 // Nothing is noted while counts are not being sent, which the service says in the one row it
 // keeps of how it stands, and nothing of a page, a display's name or a person is ever in a note.
+import { HARNESSES, type Harness } from '@it/protocol'
 import type { MutationCtx } from '../_generated/server'
 
 export type Screen = 'phone' | 'tablet' | 'computer' | 'tv'
@@ -18,6 +19,10 @@ export function screenOf(userAgent: string): Screen {
   if (/mobi|iphone|ipod|android/i.test(ua)) return 'phone'
   return 'computer'
 }
+
+/** Which agent app, as one of the names It knows, and "other" for any it does not: a name is never noted as it was given. */
+export const agentWord = (harness: string | undefined): Harness | 'other' =>
+  harness !== undefined && (HARNESSES as readonly string[]).includes(harness) ? (harness as Harness) : 'other'
 
 /** Notes one thing that happened, where counts are being sent. Whatever goes wrong here, what was being done is done all the same. */
 export async function counted(ctx: MutationCtx, name: string, properties: Record<string, string | boolean>): Promise<void> {

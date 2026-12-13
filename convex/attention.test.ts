@@ -761,3 +761,69 @@ describe('what an It from before calls left of a workspace’s questions', () =>
     expect(JSON.stringify(await f.t.run((ctx) => ctx.db.query('workspaceMessages').collect()))).toBe(before)
   })
 })
+
+describe('what a call counts for the counts of how It is used', () => {
+  const counting = (f: Awaited<ReturnType<typeof fixture>>, usage = true) =>
+    f.t.mutation(internal.network.report, { on: false, wanted: false, addresses: [], usage })
+  const notes = async (f: Awaited<ReturnType<typeof fixture>>) =>
+    (await f.t.run((ctx) => ctx.db.query('counted').collect())).map((n) => ({ name: n.name, ...JSON.parse(n.properties) }))
+  const ofCalls = async (f: Awaited<ReturnType<typeof fixture>>) => (await notes(f)).filter((n) => n.name.startsWith('attention.'))
+
+  test('nothing is noted while counts are not being sent', async () => {
+    const f = await fixture()
+    await counting(f, false)
+    const made = await f.framed({ key: f.key })
+    await f.answer(made.call)
+    await f.laptop.action(api.attention.call, { slug: 'plan', sentence: SENTENCE })
+    expect(await notes(f)).toEqual([])
+  })
+
+  test('a call is counted as it opens, with whether it can be answered; a small page that has not arrived opens nothing', async () => {
+    const f = await fixture()
+    await counting(f)
+    const begun = await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE, html: HTML })
+    expect(await ofCalls(f)).toEqual([])
+    await f.laptop.action(api.attention.finish, { call: begun.call })
+    // Said again, it opens nothing more
+    await f.laptop.action(api.attention.finish, { call: begun.call })
+    await f.laptop.action(api.attention.call, { slug: 'plan', sentence: SENTENCE })
+    expect(await ofCalls(f)).toEqual([
+      { name: 'attention.requested', source: 'workspace', visual: true },
+      { name: 'attention.requested', source: 'page', visual: false },
+    ])
+  })
+
+  test('only the first answer is counted, with how long after the call opened, and answer.sent is counted beside it', async () => {
+    const f = await fixture()
+    await counting(f)
+    const made = await f.framed({ key: f.key })
+    vi.advanceTimersByTime(90_000)
+    await f.answer(made.call, 'move', 'answer-first-01')
+    // Sent again, or a second answer, is refused: the call has ended
+    expect(await code(f.answer(made.call, 'move', 'answer-first-01'))).toBe('conflict')
+    expect(await code(f.answer(made.call, 'move', 'answer-later-02'))).toBe('conflict')
+    const page = await f.framed({ slug: 'plan' })
+    await f.answer(page.call, 'move', 'answer-page-0001', f.screen)
+    const all = await notes(f)
+    expect(all.filter((n) => n.name === 'attention.answered')).toEqual([
+      { name: 'attention.answered', source: 'workspace', after: '1 to 10 minutes' },
+      { name: 'attention.answered', source: 'page', after: 'under 1 second' },
+    ])
+    expect(all.filter((n) => n.name === 'answer.sent')).toHaveLength(2)
+    // Nothing of the call is in any note: its sentence, its id, what was sent or the page it is for
+    const text = JSON.stringify(all)
+    for (const mark of [SENTENCE, made.call, page.call, 'move', 'plan', f.key]) expect(text).not.toContain(mark)
+  })
+
+  test('a call taken back, ended by Stop, or seen is not counted as answered', async () => {
+    const f = await fixture()
+    await counting(f)
+    await f.framed({ key: f.key })
+    await f.laptop.mutation(api.attention.off, { key: f.key })
+    const seen = await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE })
+    await f.owner.mutation(api.attention.seen, { call: seen.call })
+    await f.framed({ slug: 'plan' })
+    await f.owner.mutation(api.workspaces.stop, { key: f.key })
+    expect((await ofCalls(f)).map((n) => n.name)).toEqual(['attention.requested', 'attention.requested', 'attention.requested'])
+  })
+})
