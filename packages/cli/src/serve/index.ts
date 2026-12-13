@@ -114,8 +114,10 @@ export async function serve(say: (line: string) => void = (line) => void process
     if (counted) return
     counted = true
     if (!firstOfBand(tries)) return
-    // Both events of this failure go under the reporting id there was as it happened, or neither
-    const under = generation()
+    // Both events of this failure go under the reporting id there was as it happened, or
+    // neither: for a part that failed while the service ran, as that part said so, before the
+    // service stopped what else ran
+    const under = cause ? cause.under : generation()
     await sendOrLeave(
       'service.failed',
       {
@@ -184,6 +186,8 @@ export async function serve(say: (line: string) => void = (line) => void process
 interface Cause {
   what: 'backend_exited' | 'door'
   exit: ReturnType<typeof exitOf>
+  /** The reporting id there was as it happened, or null where reporting was off: what is sent of it goes under that one alone. */
+  under: string | null
 }
 
 /** The ports the door listens on: the site's, and the pages'. */
@@ -265,7 +269,7 @@ async function here(
     void backend.ended.then((end) => {
       if (asked.signal.aborted || stopping) return
       say(`backend: ended by itself (${endOf(end)}); stopping`)
-      failing({ what: 'backend_exited', exit: exitOf(end) })
+      failing({ what: 'backend_exited', exit: exitOf(end), under: generation() })
       failed = true
       asked.abort()
     })
@@ -274,7 +278,7 @@ async function here(
     const door = asked.signal.aborted
       ? null
       : await keptDoor(config, backend, say, asked.signal, () => {
-          failing({ what: 'door', exit: 'none' })
+          failing({ what: 'door', exit: 'none', under: generation() })
           failed = true
           asked.abort()
         })

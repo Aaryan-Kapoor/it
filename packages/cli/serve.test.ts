@@ -2123,6 +2123,37 @@ esac
     expect(existsSync(path.join(folder, 'connector.json'))).toBe(false)
   }, 120_000)
 
+  test('a backend program that ends by itself is counted under the reporting id there was as it ended, and not under one made while the service stops', async () => {
+    const failed: string[] = []
+    const receiver = http.createServer((req, res) => {
+      let body = ''
+      req.on('data', (d) => (body += d))
+      req.on('end', () => {
+        for (const e of JSON.parse(body).events as { name: string }[]) if (e.name === 'service.failed') failed.push(e.name)
+        res.writeHead(204).end()
+      })
+    })
+    await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve))
+    const { port } = receiver.address() as { port: number }
+    const reporting = { IT_TELEMETRY_URL: `http://127.0.0.1:${port}/usage` }
+    try {
+      expect(await well(run(['setup', '--yes', '--no-service'], reporting))).toBe(0)
+      expect(usage.counting()).toBe(true)
+      const ran = run(['serve', '--log', path.join(folder, 'service.log')], reporting)
+      expect(await until(() => lines().some((line) => /^connector \S+ started/.test(line)))).toBe(true)
+      process.kill((kept('backend/lock') as { program: number }).program, 'SIGKILL')
+      expect(await until(() => lines().some((line) => line.startsWith('backend: ended by itself')), 20_000)).toBe(true)
+      // While the service stops what else it runs, reporting is turned off and on again, which makes a new id
+      usage.set(false)
+      usage.set(true)
+      expect(await ran.ended).toBe(1)
+      expect(failed).toEqual([])
+    } finally {
+      receiver.closeAllConnections()
+      await new Promise<void>((resolve) => receiver.close(() => resolve()))
+    }
+  }, 120_000)
+
   test('a backend program left running by a service that was killed is asked to stop before another is started on its data', async () => {
     const config = makeConfig()
     const at = backendAt(config.port)
