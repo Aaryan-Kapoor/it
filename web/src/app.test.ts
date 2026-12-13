@@ -1186,6 +1186,41 @@ test.each([
   ])
 })
 
+test.each(['visible', 'off', 'changed', 'hidden'])('a card starts the page clock at the click, before its details arrive (%s)', async (scenario) => {
+  const takes = ['mounts.openPage', 'displays.used']
+  const page = { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
+  cookie = CODES.ownercode00000000001!
+  watched['artifacts:list'] = [page]
+  watched['displays:mine'] = { ...DISPLAY, counting: scenario === 'off' ? null : 1 }
+  answers['displays:register'] = () => ({ ...DISPLAY, takes })
+  answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+  answers['mounts:openPage'] = () => ({ mountId: 'mount-1', version: 1, ticket: 'ticket-1' })
+  await start()
+  let now = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+  await act(async () => host.querySelector<HTMLAnchorElement>('.card-preview')!.click())
+  await settle()
+  expect(names()).toContain('mounts:openPage')
+  expect(host.querySelector('iframe')).toBeNull()
+  if (scenario === 'hidden') {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    visibility.mockRestore()
+  }
+  now = 1600
+  watched['displays:mine'] = { ...DISPLAY, counting: scenario === 'changed' ? 2 : 1 }
+  watched['artifacts:get'] = page
+  const { createElement } = await import('react')
+  const { App } = await import('./app')
+  await act(async () => root.render(createElement(App)))
+  const source = host.querySelector<HTMLIFrameElement>('.mount iframe')!.contentWindow
+  await act(async () => {
+    window.dispatchEvent(new MessageEvent('message', { source, origin: 'null', data: { type: 'it:hello', doc: 'doc-1' } }))
+  })
+  const bands = asked.filter((a) => a.what === 'displays:used' && a.args.feature.startsWith('page_')).map((a) => a.args.feature)
+  expect(bands).toEqual(scenario === 'visible' ? ['page_1s_to_3s'] : [])
+})
+
 describe('a display locked to a page', () => {
   const PAGE = { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
   const locked = { ...DISPLAY, lockedTo: { id: 'page-1', slug: 'plan', title: 'Plan' }, lockEnded: false }

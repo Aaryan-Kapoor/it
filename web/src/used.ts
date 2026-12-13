@@ -89,9 +89,10 @@ export function used(feature: SiteFeature): void {
   say(feature, true)
 }
 
-/** The generation a use begun now would be said under, or null where none could be said now. */
-export function countingNow(): number | null {
-  return client && backendTakes(TAKES.siteUsed) ? generation : null
+/** Capture eligibility when the site first requests the page, even if its details are still loading. */
+export function pageTiming() {
+  if (!client || generation === null || !backendTakes(TAKES.siteUsed) || document.visibilityState !== 'visible') return null
+  return { from: performance.now(), since: generation }
 }
 
 /** Where this tab keeps that it said how long its first page took, which a reload of the tab keeps too. */
@@ -112,7 +113,7 @@ export const pageBand = (ms: number): SiteFeature =>
 /**
  * Says how long the first page opened in this tab took, from the site asking for it until its
  * script said hello and was given its channel, as a band, once for the tab. `since` is the
- * generation the opening was begun under (`countingNow`): one begun before counts were turned off
+ * generation the opening was begun under (`pageTiming`): one begun before counts were turned off
  * or off and on is not said. A page that could not be said for leaves the next one to be.
  */
 export function pageOpened(ms: number, since: number): void {

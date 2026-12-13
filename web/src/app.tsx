@@ -72,7 +72,7 @@ import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { StillsProvider } from './stills'
-import { useUsedSender } from './used'
+import { pageTiming, useUsedSender } from './used'
 import { TourDialog, useTourOpens } from './welcome'
 import { openWhatsNew, useWhatsNew, WhatsNew } from './whatsnew'
 import { WorkspaceView } from './workspace'
@@ -522,16 +522,19 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   }, [path])
   // A click starts the ordinary request for a showing while the page's details load.
   // Only the matching page on this display can take that request, and only once.
-  const clicked = useRef<{ path: string; scope: string; id: string; request: ReturnType<typeof openFromCard> } | null>(null)
+  const clicked = useRef<{ path: string; scope: string; id: string; request: ReturnType<typeof openFromCard>; timing: ReturnType<typeof pageTiming> } | null>(
+    null,
+  )
   const scope = JSON.stringify([session, key, display?.epoch])
   const openCard = useCallback(
     (card: Card) => {
       if (card.version === null) return
       const path = `/p/${card.slug}`
+      const timing = pageTiming()
       const request = openFromCard(convex, card.id as Id<'artifacts'>, () => location.pathname === path)
       // The person may leave before the view takes the request and handles its failure.
       void request.catch(() => {})
-      clicked.current = { path, scope, id: card.id, request }
+      clicked.current = { path, scope, id: card.id, request, timing }
     },
     [convex, scope],
   )
@@ -539,7 +542,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     (id) => {
       const pending = clicked.current
       clicked.current = null
-      if (pending?.id === id && pending.path === location.pathname && pending.scope === scope) return pending.request
+      if (pending?.id === id && pending.path === location.pathname && pending.scope === scope) return pending
       return undefined
     },
     [scope],
@@ -547,6 +550,14 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     if (clicked.current?.path !== path || clicked.current.scope !== scope) clicked.current = null
   }, [path, scope])
+  useEffect(() => {
+    // Until the showing takes the request, the shell owns its clock.
+    const away = () => {
+      if (clicked.current && document.visibilityState !== 'visible') clicked.current.timing = null
+    }
+    document.addEventListener('visibilitychange', away)
+    return () => document.removeEventListener('visibilitychange', away)
+  }, [])
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
   useTourOpens(pages, path, display)
   // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages

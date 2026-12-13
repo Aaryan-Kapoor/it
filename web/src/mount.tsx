@@ -69,7 +69,7 @@ import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, su
 import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
 import { useStillMaker } from './stills'
-import { countingNow, pageOpened } from './used'
+import { pageOpened, pageTiming } from './used'
 
 type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string }
 /** What the site asks of the document in a frame and is answered, before the request is named. */
@@ -195,7 +195,7 @@ export function openFromCard(convex: ReturnType<typeof useConvex>, artifactId: I
   )
 }
 
-export type Opening = (id: Id<'artifacts'>) => ReturnType<typeof askForPage> | undefined
+export type Opening = (id: Id<'artifacts'>) => { request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | undefined
 
 export function Mount({
   artifactId,
@@ -353,7 +353,7 @@ export function Mount({
    * showing in front and in view from its asking to its first hello, on its first try: anything
    * else forgets it, and so does the hello that ends it.
    */
-  const timing = useRef<{ from: number; since: number } | null>(null)
+  const timing = useRef<ReturnType<typeof pageTiming>>(null)
   const again = useCallback(() => setAttempt((n) => n + 1), [])
   // What this tab shows, for what the display says of itself: this page's showing and how far it
   // has got, and nothing once the page is left
@@ -378,8 +378,9 @@ export function Mount({
     setMount(null)
     setSlow(false)
     setPhase({ is: 'loading' })
-    const since = countingNow()
-    timing.current = attempt === 0 && inFront.current && since !== null && document.visibilityState === 'visible' ? { from: performance.now(), since } : null
+    const pending = opening?.(artifactId)
+    // A null clock on a card request means it was ineligible. Never restart it here.
+    timing.current = attempt === 0 && inFront.current ? (pending ? pending.timing : pageTiming()) : null
     // A tab put away while the page opens is not timed: the browser holds back what it does there
     const away = () => {
       if (document.visibilityState !== 'visible') timing.current = null
@@ -387,7 +388,7 @@ export function Mount({
     document.addEventListener('visibilitychange', away)
     // A showing that met trouble on the way is begun afresh, once, before the person is told of
     // any: a mount that got no ticket is of no use to anyone, and is left behind
-    const request = opening?.(artifactId) ?? askForPage(convex, artifactId, () => live)
+    const request = pending?.request ?? askForPage(convex, artifactId, () => live)
     request.then(
       (shown) => live && shown && setMount(shown),
       (err) => live && setPhase({ is: 'failed', why: refusal(err).message }),
