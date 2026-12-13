@@ -317,6 +317,15 @@ const HOW_MANY = ['0', '1', '2 to 5', '6 to 20', '21 to 100', 'over 100']
 const HOW_OLD = ['under 1 day', '1 to 7 days', '8 to 30 days', '31 to 90 days', 'over 90 days']
 const SO_OR_NOT = [true, false]
 const THREE_NUMBERS = /^\d+\.\d+\.\d+$/
+const SERVICE_STEPS = ['settings', 'ports', 'lock', 'program', 'database', 'backend', 'functions', 'door', 'connector', 'running', 'none']
+/** The name of an error's class, which is one word, and never what the error said. */
+const ERROR_KIND = /^[A-Za-z][A-Za-z0-9]{2,39}$/
+/** The system's own code for what went wrong, or that there was none. */
+const SYSTEM_CODE = /^(E[A-Z0-9_]{2,40}|none)$/
+/** A place in It's own source, a position in the program where it runs as one file, or that the place is not It's own code. */
+const A_PLACE =
+  '(?:(?:packages/[a-z]{1,12}/src|convex)/(?:[A-Za-z0-9_-]{1,30}/){0,6}[A-Za-z0-9_-]{1,40}(?:\\.[A-Za-z0-9_-]{1,12}){0,2}\\.tsx?:\\d{1,6}(?::\\d{1,6})?|own:\\d{1,8}:\\d{1,8}|ext)'
+const PLACES_IN_THE_SOURCE = new RegExp(`^(?:none|${A_PLACE}(?:,${A_PLACE}){0,5})$`)
 export const USAGE_MAY_BE = {
   'service.started': {
     version: THREE_NUMBERS,
@@ -483,9 +492,50 @@ export const USAGE_MAY_BE = {
       'cannot_listen',
       'other',
     ],
+    phase: SERVICE_STEPS,
+    code: SYSTEM_CODE,
+    exit: [
+      ...['none', 'code 0', 'code 1', 'code 2', 'code 101', 'code 134', 'code 137', 'code 139', 'code 143', 'code other'],
+      ...['SIGKILL', 'SIGSEGV', 'SIGABRT', 'SIGBUS', 'SIGILL', 'SIGFPE', 'SIGTERM', 'SIGINT', 'SIGHUP', 'SIGPIPE', 'signal other'],
+    ],
+    uptime: HOW_LONG,
+    tries: ['1', '2 to 5', '6 to 20', '21 to 100', 'over 100'],
+    version: THREE_NUMBERS,
+    os: ['linux', 'macos', 'windows', 'other'],
+    arch: ['x64', 'arm64', 'other'],
+  },
+  'service.crashed': {
+    kind: ERROR_KIND,
+    code: SYSTEM_CODE,
+    frames: PLACES_IN_THE_SOURCE,
+    phase: SERVICE_STEPS,
+    uptime: HOW_LONG,
+    version: THREE_NUMBERS,
+    build: ['script', 'source', 'other'],
+    os: ['linux', 'macos', 'windows', 'other'],
+    arch: ['x64', 'arm64', 'other'],
+  },
+  'service.lost': {
+    phase: SERVICE_STEPS,
+    uptime: HOW_LONG,
+    version: THREE_NUMBERS,
+    os: ['linux', 'macos', 'windows', 'other'],
+    arch: ['x64', 'arm64', 'other'],
+  },
+  'command.crashed': {
+    // Which command, in the words `command.run` has for it: given below, once the list is made
+    command: [],
+    kind: ERROR_KIND,
+    code: SYSTEM_CODE,
+    frames: PLACES_IN_THE_SOURCE,
+    version: THREE_NUMBERS,
+    build: ['script', 'source', 'other'],
+    os: ['linux', 'macos', 'windows', 'other'],
+    arch: ['x64', 'arm64', 'other'],
   },
   'installation.removed': { age: HOW_OLD },
 }
+USAGE_MAY_BE['command.crashed'].command = USAGE_MAY_BE['command.run'].command
 /** Whether this is an object with fields of its own and nothing behind them: not a list, not nothing, and made by no class. */
 const plain = (v) => typeof v === 'object' && v !== null && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v))
 const fields = (v) => Object.keys(v).sort().join()

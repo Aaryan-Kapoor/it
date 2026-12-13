@@ -48,6 +48,7 @@ export const ROOT_FILES = [
   'usage.jsonl',
   'usage.jsonl.taken',
   'telemetry-sending',
+  'running.json',
   'LICENSE.md',
   'THIRD_PARTY_NOTICES.md',
 ]
