@@ -4078,7 +4078,14 @@ async function attention(a: Args): Promise<Record<string, unknown>> {
   let { replaced } = begun
   if (small && begun.upload) {
     await sendSmallPage(begun.upload.url, begun.upload.grant, { ...small, entry: { ...small.entry, path: ATTENTION.file } })
-    replaced = (await call<{ replaced: boolean }>('action', api.attention.finish, { call: begun.call })).replaced
+    // The call may have opened even if the door lost the reply. Finishing the same call again
+    // leaves it open without notifying twice. Never repeat the start or the upload.
+    const finish = () => call<{ replaced: boolean }>('action', api.attention.finish, { call: begun.call })
+    const confirmed = await finish().catch((err) => {
+      if (err instanceof Problem && err.code === 'unavailable') return finish()
+      throw err
+    })
+    replaced = confirmed.replaced
   }
   return {
     call: begun.call,
