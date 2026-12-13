@@ -216,19 +216,22 @@ export function machineState(m: MachineRow, now: number): string | null {
 }
 
 /**
- * The machines, each with what is true of it: one that is not there to take a start, one with no
- * agent app to start, and one that lacks the chosen app, which can be chosen all the same and
- * starts another app.
+ * The machines, each with what is true of it: one that is not there to take a start, one whose It
+ * is too old to start the apps connected there, one with no agent app to start, and one that
+ * lacks the chosen app, which can be chosen all the same and starts another app.
  */
 export function machineChoices(machines: readonly MachineRow[], harness: string | null, now: number): MachineChoice[] {
   return machines.map((m) => {
     const down = machineState(m, now)
-    const any = appChoices(m).some((a) => a.startable)
+    const apps = appChoices(m)
+    const any = apps.some((a) => a.startable)
+    // An app connected there that only an older It keeps from starting is not a missing app
+    const none = apps.some((a) => a.word === 'Update It there') ? 'update It there' : 'no agent app'
     return {
       id: m.id,
       name: m.name,
       usable: !down && any,
-      state: down ?? (!any ? 'no agent app' : harness && !startableOn(m, harness) ? `no ${appName(harness)}` : null),
+      state: down ?? (!any ? none : harness && !startableOn(m, harness) ? `no ${appName(harness)}` : null),
     }
   })
 }
