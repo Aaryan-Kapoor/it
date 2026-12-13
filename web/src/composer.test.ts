@@ -324,6 +324,24 @@ describe('the pill at rest', () => {
     expect(area().value).toBe('m\na chessboard')
     expect(starts()).toHaveLength(0)
   })
+  test('closed with Escape, it keeps the keys, and a letter typed on it opens the composer with the draft and that letter', async () => {
+    await shown()
+    await open()
+    await type('Make me a dashboard')
+    await key(area(), 'Escape')
+    expect(composer()).toBeNull()
+    expect(document.activeElement).toBe(rest())
+    // Neither a key held with Ctrl nor one an input method is still composing opens it
+    expect((await key(rest()!, 'x', { ctrlKey: true })).defaultPrevented).toBe(false)
+    expect((await key(rest()!, 'x', { isComposing: true })).defaultPrevented).toBe(false)
+    expect(composer()).toBeNull()
+    const typed = await key(rest()!, 'x')
+    expect(typed.defaultPrevented).toBe(true)
+    await settle(0)
+    expect(area().value).toBe('Make me a dashboardx')
+    expect(document.activeElement).toBe(area())
+    expect(starts()).toHaveLength(0)
+  })
 })
 
 describe('how it moves', () => {
