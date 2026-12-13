@@ -1,3 +1,4 @@
+import { once } from 'node:events'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -5,11 +6,9 @@ import path from 'node:path'
 import { PROTOCOL_VERSION } from '@it/protocol'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { joinedBefore, login } from './src/login'
-import { type Held, holdBase } from './test-ports'
 
 describe('joining when a previous identity has already been replaced', () => {
   let folder: string
-  let held: Held
   let server: http.Server
   let at: string
   let answer: { machine: string; waitsFor?: unknown }
@@ -17,8 +16,6 @@ describe('joining when a previous identity has already been replaced', () => {
   beforeEach(async () => {
     folder = mkdtempSync(path.join(os.tmpdir(), 'it-login-'))
     vi.stubEnv('IT_HOME', folder)
-    held = await holdBase(57_000, 10)
-    at = `http://127.0.0.1:${held.base}`
     answer = { machine: 'new-machine' }
     server = http.createServer((req, res) => {
       req.resume()
@@ -27,12 +24,15 @@ describe('joining when a previous identity has already been replaced', () => {
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body))
       })
     })
-    await new Promise<void>((resolve) => server.listen(held.base, '127.0.0.1', resolve))
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('The test server has no port.')
+    at = `http://127.0.0.1:${address.port}`
   })
 
   afterEach(async () => {
-    await new Promise<void>((resolve) => server?.close(() => resolve()))
-    await held?.release()
+    if (server?.listening) await new Promise<void>((resolve) => server.close(() => resolve()))
     vi.unstubAllEnvs()
     rmSync(folder, { recursive: true, force: true })
   })
