@@ -3,6 +3,7 @@
 // or once the pill is used. It never takes the keyboard, and is not drawn while the pill holds
 // anything or a call waits, so it comes between the person and nothing they are doing.
 import { useState } from 'react'
+import { used, useShown } from './used'
 import { openWhatsNew } from './whatsnew'
 
 /** Where this browser keeps that the note was seen to its end. */
@@ -29,6 +30,8 @@ export const notePillHinted = (): void => {
 /** The note itself, over the pill. `onTry` opens the composer. */
 export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => void }) {
   const [going, setGoing] = useState(false)
+  // Counted once a day at most, however often it is drawn (used.ts)
+  useShown('pill_hint', !going)
   const done = (then?: () => void) => {
     notePillHinted()
     setGoing(true)
@@ -43,6 +46,7 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => v
       onKeyDown={(e) => {
         if (e.key !== 'Escape') return
         e.preventDefault()
+        used('hint_dismiss')
         done()
       }}
     >
@@ -50,13 +54,28 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => v
         <b className="pl-hint-new">New</b> Start an agent from here. When one needs you, it shows up here too.
       </p>
       <span className="pl-hint-row">
-        <button type="button" className="pl-hint-try" onClick={() => done(onTry)}>
+        <button
+          type="button"
+          className="pl-hint-try"
+          onClick={() => {
+            used('hint_try')
+            done(onTry)
+          }}
+        >
           Try it
         </button>
         <button type="button" className="pl-hint-more" onClick={() => done(openWhatsNew)}>
           What’s new
         </button>
-        <button type="button" className="pl-hint-x" aria-label="Dismiss" onClick={() => done()}>
+        <button
+          type="button"
+          className="pl-hint-x"
+          aria-label="Dismiss"
+          onClick={() => {
+            used('hint_dismiss')
+            done()
+          }}
+        >
           ×
         </button>
       </span>

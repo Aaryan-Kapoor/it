@@ -7,7 +7,7 @@ import { accessSync, appendFileSync, constants, copyFileSync, createReadStream, 
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PORTS } from '../packages/protocol/src/index.ts'
+import { PORTS, SITE_FEATURES } from '../packages/protocol/src/index.ts'
 import { foundNote } from './logs.mjs'
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -424,6 +424,7 @@ export const USAGE_MAY_BE = {
     pictures: SO_OR_NOT,
     shown: SO_OR_NOT,
   },
+  'site.used': { screen: SCREEN_KINDS, feature: SITE_FEATURES },
   'page.shown': { screen: SCREEN_KINDS, by: ['agent', 'person'] },
   'screen.connected': { screen: SCREEN_KINDS, sameMachine: SO_OR_NOT },
   'display.paired': { screen: SCREEN_KINDS, sameMachine: SO_OR_NOT, first: SO_OR_NOT },

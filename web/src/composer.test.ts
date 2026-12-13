@@ -1441,3 +1441,62 @@ describe('on a phone', () => {
     expect(host.querySelector('.cp-where .cp-note')).toBeNull()
   })
 })
+
+describe('what the composer says it used, for the counts of how It is used', () => {
+  let sender: Root
+  let senderHost: HTMLElement
+  const used = () => asked.filter((a) => a.name === 'displays:used').map((a) => a.args.feature)
+  beforeEach(async () => {
+    // The pill's first word has been seen to its end, and is not drawn
+    localStorage.setItem('it.pillHint', 'seen')
+    const m = await import('./used')
+    m.resetUsed()
+    const client = { connectionState: () => ({ isWebSocketConnected: true }), mutation: call }
+    function Sender() {
+      m.useUsedSender(client as never, 0)
+      return null
+    }
+    senderHost = document.body.appendChild(document.createElement('div'))
+    sender = createRoot(senderHost)
+    await act(async () => sender.render(createElement(Sender)))
+  })
+  afterEach(() => {
+    act(() => sender.unmount())
+    senderHost.remove()
+  })
+
+  test('a start that was made is counted as sent, and nothing of what it asked goes with it', async () => {
+    await shown()
+    await open()
+    await type('Make me a private dashboard')
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()).toHaveLength(1)
+    expect(used()).toEqual(['composer_click', 'start_pressed'])
+    expect(JSON.stringify(asked.filter((a) => a.name === 'displays:used'))).not.toContain('dashboard')
+  })
+
+  test('a start that is refused is counted as sent and as failed', async () => {
+    const { ConvexError } = await import('convex/values')
+    answer = async () => {
+      throw new ConvexError({ code: 'unavailable', message: 'That machine is off.', off: true })
+    }
+    await shown()
+    await open()
+    await type('Make me a dashboard')
+    await key(area(), 'Enter')
+    await settle()
+    expect(used()).toEqual(['composer_click', 'start_pressed', 'start_failed'])
+  })
+
+  test('with no agent app on any machine, the start asked for is counted as that, and once in a while however often it is asked', async () => {
+    await shown([{ ...machine, harnesses: [], wanted: [], starts: [] }])
+    await open()
+    await type('Make me a dashboard')
+    await key(area(), 'Enter')
+    await key(area(), 'Enter')
+    await click(host.querySelector('.cp-send'))
+    expect(starts()).toHaveLength(0)
+    expect(used()).toEqual(['composer_click', 'start_no_app'])
+  })
+})

@@ -1,4 +1,4 @@
-import { AUDIENCE, LIMITS, parseJson, QUOTA, screenShape, TAKES } from '@it/protocol'
+import { AUDIENCE, LIMITS, parseJson, QUOTA, SITE_FEATURES, screenShape, TAKES } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
@@ -202,6 +202,44 @@ export const reached = mutation({
   },
 })
 
+const feature = v.union(...SITE_FEATURES.map((f) => v.literal(f)))
+
+/**
+ * The reporting generation the site's own controls are counted under, while counts are being
+ * sent, and null while they are not. A display is told this with itself (`mine`), and says it
+ * back with each use, so that a use said under an earlier generation, as one held while the
+ * browser was offline and sent once it was back, after counts were turned off and on, is dropped.
+ */
+async function countingNow(ctx: QueryCtx): Promise<number | null> {
+  const network = await ctx.db.query('network').first()
+  return network?.usage === true ? (network.usageGeneration ?? 0) : null
+}
+
+/**
+ * A paired browser says that one of the site's own controls was used: one word of a fixed few,
+ * counted as `site.used` with the kind of screen it was on. This is for the counts of how It is
+ * used and for nothing else, and nothing waits for it. It is noted only for the display the
+ * calling browser is, while counts are being sent, under the generation the display was told, and as
+ * often as a display may say it; anything else is answered and nothing is noted.
+ */
+export const used = mutation({
+  args: { key: v.string(), feature, generation: v.number() },
+  handler: async (ctx, { key, feature, generation }) => {
+    const c = await requireBrowser(ctx)
+    const found = KEY.test(key) ? await findDisplay(ctx, c, key) : null
+    // The display this browser is, and no other: the owner's browser may act for every display, and says only what it used itself
+    const display = found?.sessionId === c.session._id ? found : null
+    if (!display || (await countingNow(ctx)) !== generation) return null
+    try {
+      await rateLimit(ctx, 'siteUsed', display._id)
+    } catch {
+      return null
+    }
+    await counted(ctx, 'site.used', { screen: display.screen ?? 'computer', feature })
+    return null
+  },
+})
+
 /**
  * Whether the person told It to forget this display. A display whose record is gone asks this
  * to tell that apart from having been let go to make room, which it recovers from by itself.
@@ -248,6 +286,8 @@ export const mine = query({
       showing: d.showing && shown ? { slug: shown.slug, at: d.showing.at, workspace: await workspaceOfPage(ctx, shown) } : null,
       lockedTo: await lockOf(ctx, d),
       lockEnded: d.lockEnded !== undefined,
+      // Where counts are being sent, the generation the site's own controls are counted under (`used`)
+      counting: await countingNow(ctx),
     }
   },
 })

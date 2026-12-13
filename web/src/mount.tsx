@@ -69,6 +69,7 @@ import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, su
 import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
 import { useStillMaker } from './stills'
+import { countingNow, pageOpened } from './used'
 
 type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string }
 /** What the site asks of the document in a frame and is answered, before the request is named. */
@@ -346,6 +347,13 @@ export function Mount({
     live: liveState,
     active: !behind && phase.is === 'shown',
   })
+  /**
+   * How long this showing takes to be given to the page's script, for the counts of how It is
+   * used (used.ts `pageOpened`): when it was asked for, and under which generation. Only for a
+   * showing in front and in view from its asking to its first hello, on its first try: anything
+   * else forgets it, and so does the hello that ends it.
+   */
+  const timing = useRef<{ from: number; since: number } | null>(null)
   const again = useCallback(() => setAttempt((n) => n + 1), [])
   // What this tab shows, for what the display says of itself: this page's showing and how far it
   // has got, and nothing once the page is left
@@ -370,7 +378,13 @@ export function Mount({
     setMount(null)
     setSlow(false)
     setPhase({ is: 'loading' })
-    void attempt
+    const since = countingNow()
+    timing.current = attempt === 0 && inFront.current && since !== null && document.visibilityState === 'visible' ? { from: performance.now(), since } : null
+    // A tab put away while the page opens is not timed: the browser holds back what it does there
+    const away = () => {
+      if (document.visibilityState !== 'visible') timing.current = null
+    }
+    document.addEventListener('visibilitychange', away)
     // A showing that met trouble on the way is begun afresh, once, before the person is told of
     // any: a mount that got no ticket is of no use to anyone, and is left behind
     const request = opening?.(artifactId) ?? askForPage(convex, artifactId, () => live)
@@ -380,6 +394,8 @@ export function Mount({
     )
     return () => {
       live = false
+      timing.current = null
+      document.removeEventListener('visibilitychange', away)
     }
   }, [convex, artifactId, attempt, opening])
 
@@ -1336,6 +1352,10 @@ export function Mount({
         }
         answered = doc
         documentGone()
+        // The first document of this showing given its channel: how long that took is counted, once a tab, as a band
+        const timed = timing.current
+        timing.current = null
+        if (timed && document.visibilityState === 'visible') pageOpened(performance.now() - timed.from, timed.since)
         const channel = new MessageChannel()
         port.current = channel.port1
         // Its load may have reached the site before its hello did

@@ -8,6 +8,7 @@ import http from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { SITE_FEATURES } from '@it/protocol'
 import { build } from 'esbuild'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { inHome } from './src/lib'
@@ -1271,6 +1272,23 @@ describe('what an event may hold', () => {
     usage.recordNoted('workspace.started', JSON.stringify({ agent: 'codex' }))
     usage.recordNoted('attention.answered', JSON.stringify({ source: 'page', after: 'under 1 second' }))
     expect(waiting()).toEqual([])
+  })
+  test('what the site says it used is recorded as one of its fixed words with the kind of screen, and nothing else is', () => {
+    told()
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'phone', feature: 'hint_try' }))
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'computer', feature: 'page_over_3s' }))
+    // A word that is not one of them, a raw time, words typed, a property too many, and a screen by name
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'phone', feature: 'Plan the launch' }))
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'phone', feature: 'page_1234ms' }))
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'phone', feature: 'start_pressed', prompt: 'Plan the launch' }))
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'phone', feature: 'start_pressed', slug: 'a-page' }))
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'Kitchen tablet', feature: 'start_pressed' }))
+    usage.recordNoted('site.used', JSON.stringify({ feature: 'start_pressed' }))
+    expect(lines().map((l) => [l.name, l.properties])).toEqual([
+      ['site.used', { screen: 'phone', feature: 'hint_try' }],
+      ['site.used', { screen: 'computer', feature: 'page_over_3s' }],
+    ])
+    expect(usage.ALLOWED['site.used'].feature).toEqual(SITE_FEATURES)
   })
   test('one event can be sent at once by the command that records it, as a batch like any other, and is not where reporting is off or has not begun', async () => {
     ownClock()

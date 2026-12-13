@@ -72,6 +72,7 @@ import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { StillsProvider } from './stills'
+import { useUsedSender } from './used'
 import { TourDialog, useTourOpens } from './welcome'
 import { openWhatsNew, useWhatsNew, WhatsNew } from './whatsnew'
 import { WorkspaceView } from './workspace'
@@ -511,6 +512,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const path = usePath()
   const key = displayKey()
   const display = useQuery(api.displays.mine, { key })
+  // The site's own controls say they were used under what this display was told of the counts (used.ts)
+  useUsedSender(convex, display?.counting)
   const pages = useQuery(api.artifacts.list, {})
   // Keep a grid the person has visited for Back. A direct link to a page needs no grid.
   const fromGrid = useRef(false)

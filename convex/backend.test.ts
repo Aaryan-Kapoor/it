@@ -4985,6 +4985,7 @@ describe('displays and machines', () => {
         'workspaces.files',
         'mounts.advance',
         'delivery.receipts',
+        'displays.used',
       ],
       now: expect.any(Number),
     })

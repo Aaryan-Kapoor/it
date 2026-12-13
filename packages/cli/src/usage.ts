@@ -27,7 +27,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, writeSync } from 'node:fs'
 import { release as osRelease, userInfo } from 'node:os'
 import path from 'node:path'
-import { HARNESSES, START_FAILURES, TIME_BANDS, timeBand } from '@it/protocol'
+import { HARNESSES, SITE_FEATURES, START_FAILURES, TIME_BANDS, timeBand } from '@it/protocol'
 import { claimLock } from './legacy-lock'
 import { inHome, Problem, VERSION } from './lib'
 import { WAKE_WHY } from './wake-why'
@@ -347,6 +347,7 @@ export const ALLOWED = {
   'screen.connected': { screen: SCREENS, sameMachine: EITHER },
   'display.paired': { screen: SCREENS, sameMachine: EITHER, first: EITHER },
   'answer.sent': { screen: SCREENS, from: ['page', 'notification', 'message'] },
+  'site.used': { screen: SCREENS, feature: SITE_FEATURES },
   'answer.delivered': { path: ['heard', 'woke', 'waited'], after: TIMES, agent: AGENTS },
   'agent.woken': { result: ['resumed', 'declined', 'failed'], agent: AGENTS, why: WAKE_WHY },
   'notification.sent': { agent: AGENTS, buttons: EITHER, sticky: EITHER, page: EITHER, to: ['one', 'all'] },

@@ -165,10 +165,10 @@ export function PagesGrid({
       if (at?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('[role="dialog"], [role="menu"]')) return
       if (e.key === '/') {
         e.preventDefault()
-        openPill()
+        openPill({ by: 'keyboard' })
       } else if (e.key.length === 1 && /\S/.test(e.key) && at?.tagName !== 'BUTTON') {
         e.preventDefault()
-        openPill({ typed: e.key })
+        openPill({ typed: e.key, by: 'keyboard' })
       }
     }
     document.addEventListener('keydown', key)

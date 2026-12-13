@@ -4,7 +4,7 @@
 // channel and no more, and what the site says about whether the person was at the page is the
 // site's own judgement, never the page's.
 
-import { CHANNEL_VERSION, LIMITS, WHO_MS } from '@it/protocol'
+import { CHANNEL_VERSION, LIMITS, TAKES, WHO_MS } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { act, createElement } from 'react'
@@ -3764,5 +3764,124 @@ describe('the seat of a workspace’s agent, over a page shown in its workspace'
     const heard = await page.send(page.ports()[0]!, { type: 'it:seat', rect: { x: 10, y: 20, width: 300, height: 140 } })
     expect(seatSaid(heard)).toEqual([])
     expect(heard.filter((m) => m.type === 'it:result')).toEqual([])
+  })
+})
+
+describe('how long the first page in a tab took, for the counts of how It is used', () => {
+  /** The machine's clock that only goes forward, as the test sets it. */
+  let clock = 0
+  let seen: DocumentVisibilityState = 'visible'
+  const bands = () => calls.filter((c) => c.fn === 'displays:used').map((c) => c.args)
+  beforeEach(async () => {
+    const used = await import('./used')
+    used.resetUsed()
+    sessionStorage.clear()
+    ;(await import('./lib')).learnTakes([TAKES.siteUsed])
+    clock = 0
+    seen = 'visible'
+    vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => seen })
+  })
+  afterEach(async () => {
+    ;(await import('./lib')).learnTakes([])
+    Reflect.deleteProperty(document, 'visibilityState')
+  })
+  /** A page shown on a display that was told counts are sent under `generation`, as the shell tells it. */
+  async function counted(generation: number | null = 0, artifactId = 'page1') {
+    const { Mount } = await import('./mount')
+    const { useUsedSender } = await import('./used')
+    const { outboxBelongsTo } = await import('./outbox')
+    outboxBelongsTo('alice')
+    function Counted({ at, page }: { at: number | null; page: string }) {
+      useUsedSender(client as never, at)
+      return createElement(Mount, { artifactId: page as never, title: 'Plan', user: 'alice' })
+    }
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const draw = (at: number | null, page = artifactId) =>
+      act(async () => {
+        root.render(createElement(Counted, { at, page }))
+        await tick()
+      })
+    await draw(generation)
+    // A showing that got no ticket has no frame
+    const page = host.querySelector('iframe') ? framed() : null
+    return { page: page!, draw }
+  }
+  const away = async () => {
+    await act(async () => root.unmount())
+    host.remove()
+  }
+
+  test('is said as a band, from the asking to the first hello given a channel, once for the tab', async () => {
+    const { page } = await counted(0)
+    clock = 1500
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(bands()).toEqual([{ key: 'a-display-key-000001', feature: 'page_1s_to_3s', generation: 0 }])
+    clock = 9000
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-2' })
+    await away()
+    // Another page in the same tab
+    const next = await counted(0, 'page2')
+    clock = 9100
+    await next.page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(bands()).toHaveLength(1)
+  })
+
+  test('a hello that is not the page’s script, or from another window, does not end it, and nothing the page says is sent', async () => {
+    const { page } = await counted(0)
+    clock = 100
+    await page.fromFrame({ type: 'it:hello' })
+    const other = document.body.appendChild(document.createElement('iframe'))
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' }, 'null', other.contentWindow as Window)
+    other.remove()
+    expect(bands()).toEqual([])
+    clock = 4000
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1', live: true, ms: 1 })
+    expect(bands()).toEqual([{ key: 'a-display-key-000001', feature: 'page_over_3s', generation: 0 }])
+  })
+
+  test('not for a tab out of view as the page was asked for, or put away before its hello; the next page in view is then counted', async () => {
+    seen = 'hidden'
+    let shown = await counted(0)
+    seen = 'visible'
+    await shown.page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    await away()
+    shown = await counted(0)
+    seen = 'hidden'
+    document.dispatchEvent(new Event('visibilitychange'))
+    seen = 'visible'
+    document.dispatchEvent(new Event('visibilitychange'))
+    await shown.page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    await away()
+    expect(bands()).toEqual([])
+    shown = await counted(0)
+    clock = 200
+    await shown.page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(bands().map((b) => b.feature)).toEqual(['page_under_250ms'])
+  })
+
+  test('not while counts are off, nor where they were turned off and on before the hello', async () => {
+    let shown = await counted(null)
+    await shown.page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    await away()
+    shown = await counted(0)
+    await shown.draw(1)
+    await shown.page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(bands()).toEqual([])
+  })
+
+  test('not for a showing that had to be begun afresh', async () => {
+    refuseTicket = true
+    await counted(0)
+    expect(host.querySelector('.mount-why')).not.toBeNull()
+    refuseTicket = false
+    await act(async () => {
+      ;[...host.querySelectorAll('button')].find((b) => b.textContent === 'Try again now')!.click()
+      await tick()
+    })
+    await framed().fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(asked('mounts:create').length).toBeGreaterThan(1)
+    expect(bands()).toEqual([])
   })
 })

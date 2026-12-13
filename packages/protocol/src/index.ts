@@ -146,7 +146,56 @@ export const TAKES = {
    * answer `again` from `delivery.park` only where it sent one.
    */
   receipts: 'delivery.receipts',
+  /**
+   * A paired browser saying that one of the site's own controls was used (`displays.used`), for
+   * the counts of how It is used, as one word of `SITE_FEATURES`. The site says it only where the
+   * backend names this and has told it, in `displays.mine`, that counts are being sent.
+   */
+  siteUsed: 'displays.used',
 } as const
+
+/**
+ * The site's own controls whose use is counted, as `site.used`, each said in one word and nothing
+ * else: never what was typed, what a page holds, or which page, workspace or call it was.
+ *
+ * - `pill_hint`: the pill's first word was shown. `hint_try`, `hint_dismiss`: its Try it, or its
+ *   × or Escape, was pressed. Its What's new is counted as `news_open`.
+ * - `news_open`: What's new was opened. `news_done`: it was read to its end and Done pressed.
+ * - `composer_keyboard`, `composer_click`, `composer_other`: the composer was opened by a key typed
+ *   on Pages, by pressing the pill, or another way (files dropped or attached, a search's Make it).
+ * - `start_pressed`: a start was sent. `start_no_app`: a start was asked for with no agent app on
+ *   any machine. `start_failed`: a start that was sent was refused or not answered.
+ * - `calls_open`: the window of the calls was opened. `call_later`: a call was put off with Later.
+ * - `stop_pressed`: a workspace's agent was asked to stop, by its button or its key.
+ * - `upgrade_banner`: a machine's offer to update to a newer It was shown. `upgrade_pressed`: it was taken.
+ * - `page_under_250ms`, `page_250ms_to_1s`, `page_1s_to_3s`, `page_over_3s`: how long the first page
+ *   opened in a tab, in front and in view, took from the site asking for it until the page's own
+ *   script first said hello and was given its channel. Once a tab, as one of these bands and never
+ *   as a time. It is not how long the page took to draw itself.
+ */
+export const SITE_FEATURES = [
+  'pill_hint',
+  'hint_try',
+  'hint_dismiss',
+  'news_open',
+  'news_done',
+  'composer_keyboard',
+  'composer_click',
+  'composer_other',
+  'start_pressed',
+  'start_no_app',
+  'start_failed',
+  'calls_open',
+  'call_later',
+  'stop_pressed',
+  'upgrade_banner',
+  'upgrade_pressed',
+  'page_under_250ms',
+  'page_250ms_to_1s',
+  'page_1s_to_3s',
+  'page_over_3s',
+] as const
+export type SiteFeature = (typeof SITE_FEATURES)[number]
 
 /**
  * Where an action stands among those waiting on its page, in the one order `delivery.waitingPage`

@@ -22,6 +22,7 @@ import { Copyable, Dialog, Why } from './dialog'
 import { ago, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
 import { NoAddress, OtherAddresses, useWhere } from './network'
 import { RevokeMachine } from './paired'
+import { used, useShown } from './used'
 
 const LABEL: Record<string, string> = {
   'claude-code': 'Claude Code',
@@ -376,19 +377,30 @@ function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; o
           {first ? (
             'Update the machine It runs on first.'
           ) : (
-            <button
-              type="button"
-              className="link"
-              disabled={!online}
-              title={online ? undefined : 'This machine is off'}
-              onClick={() => void act(upgrade({ machineId: m.id as Id<'machines'> }))}
-            >
-              {state === 'failed' || cutShort ? 'Try again' : 'Update'}
-            </button>
+            <UpdateButton online={online} again={state === 'failed' || cutShort} onUpdate={() => void act(upgrade({ machineId: m.id as Id<'machines'> }))} />
           )}
         </>
       )}
     </p>
+  )
+}
+
+/** The button that has a machine update to a newer It. That it was offered, and taken, is counted (used.ts). */
+function UpdateButton({ online, again, onUpdate }: { online: boolean; again: boolean; onUpdate: () => void }) {
+  useShown('upgrade_banner')
+  return (
+    <button
+      type="button"
+      className="link"
+      disabled={!online}
+      title={online ? undefined : 'This machine is off'}
+      onClick={() => {
+        used('upgrade_pressed')
+        onUpdate()
+      }}
+    >
+      {again ? 'Try again' : 'Update'}
+    </button>
   )
 }
 
