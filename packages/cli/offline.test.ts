@@ -36,10 +36,17 @@ const refused = can
 const drawsHere = can && refused === null
 if (refused) console.log(`  skip  pages drawn for real: ${refused.message}`)
 
-/** A sandbox, as a program in its place, that says what it is given to say as it ends, as bubblewrap or a browser in it does. */
+/**
+ * A sandbox, as a program in its place, that writes what it is given, byte for byte, as it ends,
+ * as bubblewrap or a browser in it does. A script of the shell's, so only where one can be run as
+ * a program: not on Windows, where nothing is drawn on the machine anyway.
+ */
+const scripts = process.platform !== 'win32'
+if (!scripts) console.log('  skip  a stand-in for bubblewrap that ends at once: a script is no program on Windows')
 const saying = (told: string, code: number) => {
   const at = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'bwrap')
-  writeFileSync(at, `#!/bin/sh\nprintf '%s\\n' ${JSON.stringify(told)} >&2\nexit ${code}\n`)
+  writeFileSync(`${at}.told`, told)
+  writeFileSync(at, `#!/bin/sh\ncat "$0.told" >&2\nexit ${code}\n`)
   chmodSync(at, 0o700)
   return at
 }
@@ -341,31 +348,50 @@ describe('a browser that refuses to run without its own sandbox', () => {
     return { lines, asked, thrown }
   }
 
-  test('is told apart from any other way of not starting, and each says why', async () => {
-    const refusing = launch({
-      bwrap: saying(`Failed to connect to the bus\n${CHROME_NO_SANDBOX}\nopen /sys/devices/system/cpu/online: No such file`, 134),
-      browser: '/opt/google/chrome/chrome',
-    })
-    await expect(refusing).rejects.toBeInstanceOf(NoSandboxInside)
-    await expect(refusing).rejects.toThrow(/^browser did not start: .*FATAL:sandbox\/linux\/suid\/client\/setuid_sandbox_host\.cc/)
-    const broken = launch({ bwrap: saying('bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted', 1), browser: '/opt/google/chrome/chrome' })
-    await expect(broken).rejects.not.toBeInstanceOf(NoSandboxInside)
-    await expect(broken).rejects.toThrow('browser did not start: bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted')
-    expect(whyNotStarted('[0:0:FATAL:zygote_host_impl_linux.cc:128] No usable sandbox! Update your kernel')).toEqual({
-      line: '[0:0:FATAL:zygote_host_impl_linux.cc:128] No usable sandbox! Update your kernel',
-      sandbox: true,
-    })
+  test('is told apart from any other way of not starting, by the line that says why, whatever the browser said around it', () => {
+    const around = (line: string, end: string) => ['Failed to connect to the bus', line, 'open /sys/devices/system/cpu/online: No such file', ''].join(end)
+    for (const end of ['\n', '\r\n']) {
+      expect(whyNotStarted(around(CHROME_NO_SANDBOX, end))).toEqual({ line: CHROME_NO_SANDBOX, sandbox: true })
+      expect(whyNotStarted(around('[0:0:FATAL:zygote_host_impl_linux.cc:128] No usable sandbox! Update your kernel', end))).toEqual({
+        line: '[0:0:FATAL:zygote_host_impl_linux.cc:128] No usable sandbox! Update your kernel',
+        sandbox: true,
+      })
+      expect(whyNotStarted(`bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted${end}`)).toEqual({
+        line: 'bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted',
+        sandbox: false,
+      })
+    }
     expect(whyNotStarted('')).toEqual({ line: '', sandbox: false })
-  }, 30_000)
+  })
 
-  test('is said once by the service, which then draws nothing, asks for nothing more, and goes on', async () => {
-    const { lines, asked, thrown } = await serve({ bwrap: saying(CHROME_NO_SANDBOX, 134), browser: '/opt/google/chrome/chrome' })
-    expect(lines.filter((l) => l.includes('no_sandbox_inside'))).toEqual([
-      `pictures: not drawn on this machine (no_sandbox_inside: browser did not start: ${CHROME_NO_SANDBOX})`,
-    ])
-    expect(asked).toEqual(['pictures:_offlineWanted'])
-    expect(thrown).toEqual([])
-  }, 30_000)
+  test.runIf(scripts)(
+    'is told apart where the browser is started, from what the process wrote as it ended, and any other way of not starting says why',
+    async () => {
+      const refusing = launch({
+        bwrap: saying(`Failed to connect to the bus\n${CHROME_NO_SANDBOX}\nopen /sys/devices/system/cpu/online: No such file\n`, 134),
+        browser: '/opt/google/chrome/chrome',
+      })
+      await expect(refusing).rejects.toBeInstanceOf(NoSandboxInside)
+      await expect(refusing).rejects.toThrow(new Error(`browser did not start: ${CHROME_NO_SANDBOX}`))
+      const broken = launch({ bwrap: saying('bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted\n', 1), browser: '/opt/google/chrome/chrome' })
+      await expect(broken).rejects.not.toBeInstanceOf(NoSandboxInside)
+      await expect(broken).rejects.toThrow(new Error('browser did not start: bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted'))
+    },
+    30_000,
+  )
+
+  test.runIf(scripts)(
+    'is said once by the service, which then draws nothing, asks for nothing more, and goes on',
+    async () => {
+      const { lines, asked, thrown } = await serve({ bwrap: saying(`${CHROME_NO_SANDBOX}\n`, 134), browser: '/opt/google/chrome/chrome' })
+      expect(lines.filter((l) => l.includes('no_sandbox_inside'))).toEqual([
+        `pictures: not drawn on this machine (no_sandbox_inside: browser did not start: ${CHROME_NO_SANDBOX})`,
+      ])
+      expect(asked).toEqual(['pictures:_offlineWanted'])
+      expect(thrown).toEqual([])
+    },
+    30_000,
+  )
 
   test.runIf(drawsHere)('is not so here: what runs in the sandbox may make a sandbox of its own, as the browser does', () => {
     const ran = spawnSync(
