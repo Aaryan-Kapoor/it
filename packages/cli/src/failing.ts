@@ -142,9 +142,39 @@ interface Run {
   /** The tag of the id reporting was on under when the run began: a run is reported lost under that id alone. */
   under: string
 }
+/** Whether the note on the disk is this program's own, and not one a later run wrote. */
+function ours(): boolean {
+  try {
+    return (JSON.parse(readFileSync(noteFile(), 'utf8')) as Partial<Run> | null)?.pid === process.pid
+  } catch {
+    return false
+  }
+}
+/**
+ * Stops noting this run: its note is taken away where it is still this program's own, and is
+ * not written or kept fresh again.
+ */
+function stopNoting(): void {
+  noting = false
+  if (beat) clearInterval(beat)
+  beat = undefined
+  try {
+    if (ours()) rmSync(noteFile(), { force: true })
+  } catch {}
+}
+/**
+ * Whether this run is still reported under the id it began under, as It's folder says this
+ * moment, whichever program changed it. Where reporting has been turned off since, or off and
+ * on again, the run stops noting itself.
+ */
+function stillReported(): boolean {
+  if (generation() === under) return true
+  stopNoting()
+  return false
+}
 /** Writes the note of this run as it stands. Nothing goes by it but a count, so a note that cannot be written is done without. */
 function note(): void {
-  if (!noting) return
+  if (!noting || !stillReported()) return
   try {
     writePrivate(noteFile(), { pid: process.pid, version: three(VERSION), phase, started: startedAt, under } satisfies Run)
   } catch {}
@@ -205,6 +235,7 @@ export function beginRun(): { phase: Phase; uptime: ReturnType<typeof timeBand>;
   note()
   beat = setInterval(() => {
     try {
+      if (!stillReported() || !ours()) return
       const now = new Date()
       utimesSync(noteFile(), now, now)
     } catch {}
@@ -215,9 +246,5 @@ export function beginRun(): { phase: Phase; uptime: ReturnType<typeof timeBand>;
 /** Takes the note of this run away: the run is ending, and has said how. */
 export function endRun(): void {
   if (!noting) return
-  noting = false
-  if (beat) clearInterval(beat)
-  try {
-    rmSync(noteFile(), { force: true })
-  } catch {}
+  stopNoting()
 }

@@ -699,6 +699,8 @@ function discard(): void {
   forget()
   remove(spoolFile())
   remove(takenFile())
+  // The background service's note of its run, which is kept only while reporting is on
+  remove(inHome('running.json'))
 }
 
 // The sender decides whether to send in one step: it looks for the off file, reads the id, and

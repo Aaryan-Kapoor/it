@@ -1,11 +1,13 @@
 // What It says of a failure of its own: the kind of error, the system's code, the step the
 // service was at and where in It's own source the error was thrown, and never anything of the
 // person's. Every test has a folder of its own and a fresh copy of the modules.
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { build } from 'esbuild'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 
 type Usage = typeof import('./src/usage')
 type Failing = typeof import('./src/failing')
@@ -451,6 +453,24 @@ describe('the note of a run', () => {
     usage.set(true)
     expect(failing.beginRun()).toBeNull()
   })
+  test('turning reporting off and on takes the note of a running service away, and neither a step nor the beat writes it again', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    expect(failing.beginRun()).toBeNull()
+    expect(existsSync(note())).toBe(true)
+    usage.set(false)
+    expect(existsSync(note())).toBe(false)
+    usage.set(true)
+    failing.step('running')
+    vi.advanceTimersByTime(60_000)
+    expect(existsSync(note())).toBe(false)
+  })
+  test('a run takes away only a note of its own, and leaves one a later run wrote', () => {
+    expect(failing.beginRun()).toBeNull()
+    const later = JSON.stringify(run({ pid: process.ppid, under: usage.generation() }))
+    writeFileSync(note(), later)
+    failing.endRun()
+    expect(readFileSync(note(), 'utf8')).toBe(later)
+  })
   test('a note that is not as It wrote it says nothing, and the run is noted anew', () => {
     for (const text of [
       'not json',
@@ -464,5 +484,40 @@ describe('the note of a run', () => {
       expect(JSON.parse(readFileSync(note(), 'utf8')).pid).toBe(process.pid)
       failing.endRun()
     }
+  })
+})
+
+describe('reporting turned off by another program while the service runs', () => {
+  let scratch: string
+  let off: string
+  beforeAll(async () => {
+    scratch = mkdtempSync(path.join(os.tmpdir(), 'it-failing-off-'))
+    off = path.join(scratch, 'off.mjs')
+    writeFileSync(path.join(scratch, 'entry.ts'), `import { set } from ${JSON.stringify(path.join(__dirname, 'src/usage'))}\nset(false)\n`)
+    await build({
+      entryPoints: [path.join(scratch, 'entry.ts')],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      target: 'node22',
+      outfile: off,
+      banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
+      loader: { '.md': 'text', '.txt': 'text' },
+      logLevel: 'silent',
+    })
+  })
+  afterAll(() => rmSync(scratch, { recursive: true, force: true }))
+  test('the note goes, and the service that runs on writes it no more and keeps it fresh no more', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    usage.begin()
+    expect(failing.beginRun()).toBeNull()
+    expect(existsSync(note())).toBe(true)
+    // As \`it telemetry off\` does it, in a program of its own
+    execFileSync(process.execPath, [off], { env: { ...process.env, IT_HOME: home }, stdio: 'ignore' })
+    expect(existsSync(path.join(home, 'telemetry-off'))).toBe(true)
+    expect(existsSync(note())).toBe(false)
+    failing.step('door')
+    vi.advanceTimersByTime(60_000)
+    expect(existsSync(note())).toBe(false)
   })
 })
