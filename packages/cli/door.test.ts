@@ -2563,10 +2563,11 @@ describe('What the door will wait for', () => {
   }, 60_000)
 
   test('the upload deadline allows a slow maximum-size file and ends a stalled one', async () => {
+    let received = 0
     const reader = {
       ...contentStandIn,
       upload: async (request: Request) => {
-        await request.arrayBuffer()
+        received = (await request.arrayBuffer()).byteLength
         return new Response('{}')
       },
     }
@@ -2584,9 +2585,12 @@ describe('What the door will wait for', () => {
         )
         req.on('error', reject)
         req.flushHeaders()
-        setTimeout(() => req.end(Buffer.alloc(UPLOAD.requestBytes)), 750)
+        // Let the bytes travel during the simulated upload. Hold back the last byte until the old deadline has passed.
+        req.write(Buffer.alloc(UPLOAD.requestBytes - 1))
+        setTimeout(() => req.end('!'), 750)
       })
       expect(status).toBe(200)
+      expect(received).toBe(UPLOAD.requestBytes)
       const began = Date.now()
       const stalled = await ask(opened.base, { method: 'PUT', path: '/upload/index.html', length: UPLOAD.requestBytes, body: 'five!' })
       expect(stalled.status).toBe(500)

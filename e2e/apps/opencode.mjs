@@ -511,7 +511,8 @@ try {
   start('it', IT_COMMAND[0], [...IT_COMMAND.slice(1), 'serve'])
   // How long each asking takes, and what the last one said, are kept for where It does not come up in time
   const coming = timedUp(async () => (await statusOfOpenCode()).status)
-  const up = await until(() => coming.up(), 180_000, 1000)
+  // On Windows a status check can take a minute and report what it saw before the connector started.
+  const up = await until(() => coming.up(), windows ? 300_000 : 180_000, 1000)
   check('It is running with its connector', up, coming.said(running.get('it')?.said()))
   if (slowSteps(running.get('it')?.said())) console.log(slowSteps(running.get('it')?.said()))
   if (!up) throw new Error('It did not start')
