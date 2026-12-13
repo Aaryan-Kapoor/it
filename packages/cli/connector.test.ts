@@ -45,11 +45,18 @@ const stand = vi.hoisted(() => ({
   calls: [] as { name: string; args: any }[],
   /** Every event the connector recorded for usage reporting, with its properties. */
   recorded: [] as { name: string; properties: Record<string, unknown> }[],
+  /** The reporting id counting goes on under, as the folder says it this moment, or null where reporting is off. */
+  reporting: 'reporting-1' as string | null,
   saving: new Set<Promise<void>>(),
   /** What a call answers, when the test wants something other than the usual. Undefined leaves it to the usual. */
   answer: null as null | ((name: string, args: any) => unknown),
   /** What an update asked for on the site puts in place, where a test has one put in place, and how It is then started again as it. */
   fetched: null as null | { from: string; to: string; program: string },
+  /** What fetching an update does instead, where a test says: finds this the newest (`none`), or fails with this error, once `fetchHeld` lets it. */
+  fetchInstead: null as null | 'none' | Error,
+  fetchHeld: null as null | Promise<void>,
+  /** The newest version the releases name, where a test says. Undefined leaves it to the real look. */
+  latest: undefined as undefined | string | null,
   restartWay: undefined as undefined | 'setup' | 'launcher' | 'by hand',
   /** Every time Codex's own command was started, and how the test ends it. */
   codex: [] as { args: string[]; env?: NodeJS.ProcessEnv; end: (err?: unknown) => void }[],
@@ -282,7 +289,16 @@ vi.mock('node:child_process', async (original) => {
 // test says so, what is put in place and the way It comes back are the test's to say
 vi.mock('./src/upgrade', async (original) => {
   const real = await original<typeof import('./src/upgrade')>()
-  return { ...real, fetchNewer: async (...args: Parameters<typeof real.fetchNewer>) => stand.fetched ?? real.fetchNewer(...args) }
+  return {
+    ...real,
+    fetchNewer: async (...args: Parameters<typeof real.fetchNewer>) => {
+      await stand.fetchHeld
+      if (stand.fetchInstead === 'none') return null
+      if (stand.fetchInstead) throw stand.fetchInstead
+      return stand.fetched ?? real.fetchNewer(...args)
+    },
+    latest: async (...args: Parameters<typeof real.latest>) => (stand.latest !== undefined ? stand.latest : real.latest(...args)),
+  }
 })
 vi.mock('./src/service', async (original) => {
   const real = await original<typeof import('./src/service')>()
@@ -334,10 +350,14 @@ vi.mock('./src/claude-open', async (original) => {
     },
   }
 })
-vi.mock('./src/usage', () => ({
+vi.mock('./src/usage', async (original) => ({
   agentOf: (harness: unknown) => String(harness ?? 'unknown'),
   begin: () => {},
   record: (name: string, properties: Record<string, unknown>) => void stand.recorded.push({ name, properties }),
+  generation: () => stand.reporting,
+  recordUnder: (under: string | null, name: string, properties: Record<string, unknown>) =>
+    void (under !== null && under === stand.reporting && stand.recorded.push({ name, properties })),
+  upgradeFailureOf: (await original<typeof import('./src/usage')>()).upgradeFailureOf,
   startSender: () => ({ stop: () => {} }),
   thisMachine: () => ({}),
   thisProgram: () => ({}),
@@ -417,7 +437,7 @@ import {
 import { DeliveryRecovery, eraseDeliveryRecovery } from './src/delivery-recovery'
 import { claimLock } from './src/legacy-lock'
 import * as files from './src/lib'
-import { readJson } from './src/lib'
+import { Problem, readJson, VERSION } from './src/lib'
 import { alone, startOf } from './src/serve/backend'
 import { identity, LEFT_ENDED, LEFT_MAY_RUN, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED } from './src/wake'
 
@@ -559,6 +579,7 @@ afterEach(async () => {
   stand.asking.clear()
   stand.calls.length = 0
   stand.recorded.length = 0
+  stand.reporting = 'reporting-1'
   stand.reconciled.length = 0
   stand.turnedOn.length = 0
   stand.turnOnAnswer = null
@@ -587,6 +608,9 @@ afterEach(async () => {
   stand.detecting = 0
   stand.detectHeld = null
   stand.fetched = null
+  stand.fetchInstead = null
+  stand.fetchHeld = null
+  stand.latest = undefined
   stand.restartWay = undefined
   // A lookup a test left unanswered is answered, so that nothing of it outlasts the test
   for (const asked of stand.t3.asked) asked.answer(null)
@@ -689,6 +713,67 @@ test('an update asked for on the site that is in place before the connector has 
   } finally {
     process.exitCode = undefined
   }
+})
+
+describe('an update, as it is counted', () => {
+  const counted = () => stand.recorded.filter((r) => r.name.startsWith('upgrade.'))
+  const ask = (version: string) => stand.watching.get('machines:me')!({ wanted: [], upgrade: { state: 'asked', version } })
+  test('asked for on the site and found the newest already is counted as asked for and as current, by this version alone', async () => {
+    stand.fetchInstead = 'none'
+    await start()
+    await until(() => stand.watching.has('machines:me'))
+    ask('7.7.7')
+    await until(() => counted().length === 2)
+    expect(counted()).toEqual([
+      { name: 'upgrade.requested', properties: { by: 'site', from: VERSION } },
+      { name: 'upgrade.current', properties: { by: 'site', version: VERSION } },
+    ])
+  })
+  test('asked for on the site and failing before anything was put in place is counted with why in a few words', async () => {
+    stand.fetchInstead = new Problem('The newest version of It could not be learned, from /home/ana.', 'offline')
+    await start()
+    await until(() => stand.watching.has('machines:me'))
+    ask('7.7.7')
+    await until(() => counted().length === 2)
+    expect(counted()).toEqual([
+      { name: 'upgrade.requested', properties: { by: 'site', from: VERSION } },
+      { name: 'upgrade.failed', properties: { by: 'site', from: VERSION, reason: 'offline' } },
+    ])
+    expect(JSON.stringify(stand.recorded)).not.toContain('ana')
+  })
+  test('where reporting is turned off and on again while the update is fetched, how it went is not counted under the new id', async () => {
+    let fetching!: () => void
+    stand.fetchHeld = new Promise<void>((resolve) => {
+      fetching = resolve
+    })
+    stand.fetchInstead = new Problem('The newest version of It could not be learned.', 'offline')
+    await start()
+    await until(() => stand.watching.has('machines:me'))
+    ask('7.7.7')
+    await until(() => counted().length === 1)
+    // Off, and on again under another id, while the fetch is under way
+    stand.reporting = 'reporting-2'
+    fetching()
+    await until(() => stand.calls.some((c) => c.name === 'machines:upgrading' && c.args.state === 'failed'))
+    expect(counted().map((r) => r.name)).toEqual(['upgrade.requested'])
+  })
+  test('a newer version out is counted once for each such version while the connector runs, and not under an id made during the look', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], shouldAdvanceTime: true })
+    stand.latest = '9.9.9'
+    await start()
+    // The first look is a little after the start, and the next every half hour
+    await vi.advanceTimersByTimeAsync(20_000)
+    await until(() => counted().length === 1)
+    await vi.advanceTimersByTimeAsync(30 * 60_000)
+    stand.latest = '9.9.10'
+    await vi.advanceTimersByTimeAsync(30 * 60_000)
+    await until(() => counted().length === 2)
+    await vi.advanceTimersByTimeAsync(30 * 60_000)
+    expect(counted()).toEqual([
+      { name: 'upgrade.available', properties: { from: VERSION, to: '9.9.9' } },
+      { name: 'upgrade.available', properties: { from: VERSION, to: '9.9.10' } },
+    ])
+  })
 })
 
 describe('the lock one connector holds for a folder', () => {

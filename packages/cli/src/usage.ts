@@ -201,6 +201,22 @@ const FAILURES = [
   'cannot_listen',
   'other',
 ] as const
+/** Who asked for an update: a person or an agent with `it upgrade`, or a person with the button on the site. */
+const UPGRADE_BY = ['command', 'site'] as const
+/**
+ * Why an update that was asked for changed nothing, in a few words: the release could not be
+ * reached or learned (`offline`), what was fetched was not what its release says (`checksum`),
+ * the program that was fetched or the one here would not do (`program`), this It is not one an
+ * update can replace (`unsupported`), and `other` for anything else. Never the error's words.
+ */
+const UPGRADE_FAILURES = ['offline', 'checksum', 'program', 'unsupported', 'other'] as const
+export const upgradeFailureOf = (err: unknown): (typeof UPGRADE_FAILURES)[number] => {
+  const code = err instanceof Problem ? err.code : undefined
+  if (code === 'offline' || code === 'checksum') return code
+  if (code === 'upgrade_program') return 'program'
+  if (code === 'invalid') return 'unsupported'
+  return 'other'
+}
 export const failureOf = (code: string | undefined): (typeof FAILURES)[number] =>
   (FAILURES as readonly string[]).includes(code ?? '') ? (code as (typeof FAILURES)[number]) : 'other'
 
@@ -337,7 +353,11 @@ export const ALLOWED = {
   'notification.ended': { how: ['answered', 'dismissed'], pushed: EITHER },
   'tour.shown': { page: TOUR_PAGES, agent: AGENTS },
   'tour.ended': { seen: ['0', '1', '2', '3', '4', '5'] },
-  'upgrade.done': { from: VERSION_SHAPE, to: VERSION_SHAPE, by: ['command', 'site'], result: ['ok', 'failed'] },
+  'upgrade.available': { from: VERSION_SHAPE, to: VERSION_SHAPE },
+  'upgrade.requested': { by: UPGRADE_BY, from: VERSION_SHAPE },
+  'upgrade.current': { by: UPGRADE_BY, version: VERSION_SHAPE },
+  'upgrade.failed': { by: UPGRADE_BY, from: VERSION_SHAPE, reason: UPGRADE_FAILURES },
+  'upgrade.done': { from: VERSION_SHAPE, to: VERSION_SHAPE, by: UPGRADE_BY, result: ['ok', 'failed'] },
   'service.failed': {
     what: FAILURES,
     phase: PHASES,
@@ -881,6 +901,19 @@ export function record<N extends EventName>(name: N, properties: Properties<N>):
     // One line, for the connector to pick up. A file that has grown large means nothing has
     // been picking it up, and it is left as it is.
     addLines(spoolFile(), [JSON.stringify(event)], SPOOL_MOST_BYTES)
+  } catch {}
+}
+
+/**
+ * Notes that something happened, only while counting goes on under the reporting id given, which
+ * whoever records took before it waited on something that can take long, such as fetching an
+ * update. Where reporting has been turned off since, or off and on again, nothing is recorded:
+ * what happened under one id is never counted under one made after it.
+ */
+export function recordUnder<N extends EventName>(under: string | null, name: N, properties: Properties<N>): void {
+  try {
+    if (!under || generation() !== under) return
+    record(name, properties)
   } catch {}
 }
 

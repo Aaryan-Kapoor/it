@@ -137,7 +137,7 @@ import {
 } from './t3'
 import { keepPictureFor } from './tour-answer'
 import { fetchNewer, LOOKS_EVERY_MS, latest, watching as looksForNewer } from './upgrade'
-import { agentOf, begin, record, startSender, thisMachine, thisProgram, three, timeBand } from './usage'
+import { agentOf, begin, generation, record, recordUnder, startSender, thisMachine, thisProgram, three, timeBand, upgradeFailureOf } from './usage'
 import {
   Budget,
   bootId,
@@ -6750,12 +6750,22 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   let unsaidUntil = 0
   /** Until when the word that this It reopens in the mode chosen is left out of reports, where It refused it lately. */
   let unmodedUntil = 0
+  /** The newer versions this connector has counted as out, so that each is counted once while it runs. */
+  const announced = new Set<string>()
   const lookForNewer = async () => {
     if (!looksForNewer()) latestKnown = ''
     else {
+      // Counted under the reporting id there was before the look, which takes a moment
+      const counting = generation()
       const is = await latest().catch(() => null)
       if (is === null) return
       if (is !== latestKnown && newer(is, VERSION)) say(`It ${is} is out, and this is ${VERSION}; \`it upgrade\` puts it in place`)
+      // That a newer version is out, once for each such version while this connector runs: the
+      // version the releases name, held to the shape a version has, and this one
+      if (newer(is, VERSION) && !announced.has(is) && announced.size < 100) {
+        announced.add(is)
+        recordUnder(counting, 'upgrade.available', { from: three(VERSION), to: three(is) })
+      }
       latestKnown = is
     }
     await report().catch(() => {})
@@ -6767,6 +6777,13 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const upgradeAsked = async (version: string | undefined) => {
     if (upgradingNow) return
     upgradingNow = true
+    // Counted as asked for on the site, and then by how it went, under the reporting id there
+    // was when it was asked for. The version the request names is not counted: only this one
+    const counting = generation()
+    const from = three(VERSION)
+    recordUnder(counting, 'upgrade.requested', { by: 'site', from })
+    /** Whether the new program has been put in place, after which a failure is no failure to fetch it. */
+    let installed = false
     try {
       await call('mutation', api.machines.upgrading, { state: 'working' }).catch(() => {})
       if (!version || !/^\d{1,6}\.\d{1,6}\.\d{1,6}$/.test(version))
@@ -6777,9 +6794,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         )
       // Its sentences are a person's, and one of them names the folder the program is in: that one is said here without the folder
       const done = await fetchNewer({ expectedVersion: version, say: (line) => say(`upgrade: ${line.startsWith('Installed in ') ? 'installed' : line}`) })
-      if (!done) return void (await call('mutation', api.machines.upgrading, { state: 'none' }).catch(() => {}))
-      // Counted: from which version to which, asked for on the site
-      record('upgrade.done', { from: three(done.from), to: three(done.to), by: 'site', result: 'ok' })
+      if (!done) {
+        recordUnder(counting, 'upgrade.current', { by: 'site', version: from })
+        return void (await call('mutation', api.machines.upgrading, { state: 'none' }).catch(() => {}))
+      }
+      installed = true
+      // Counted: from which version to which, asked for on the site and now installed. That It
+      // then runs as the new version is said by its next `service.started`
+      recordUnder(counting, 'upgrade.done', { from: three(done.from), to: three(done.to), by: 'site', result: 'ok' })
       await afterUpgrade(done, service.restartWay(), {
         say,
         tell: (args) => call('mutation', api.machines.upgrading, args),
@@ -6787,6 +6809,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       })
     } catch (err) {
       say(`upgrade: ${why(err)}`)
+      // Nothing was put in place: why, in a few words and never the error's own
+      if (!installed) recordUnder(counting, 'upgrade.failed', { by: 'site', from, reason: upgradeFailureOf(err) })
       // With what to do about it, where the problem says: on the site that is all the person is told
       const said = err instanceof Problem ? `${err.message}${err.hint ? ` ${err.hint}` : ''}` : 'It could not be upgraded.'
       await call('mutation', api.machines.upgrading, { state: 'failed', why: said }).catch(() => {})

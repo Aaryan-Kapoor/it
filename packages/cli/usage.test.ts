@@ -2408,3 +2408,46 @@ describe('what cannot be trusted', () => {
     expect(statSync(spool()).size).toBeLessThanOrEqual(256 * 1024)
   })
 })
+
+describe('what an update is counted by', () => {
+  test('each event of an update holds only its fixed words and two versions of three numbers, and nothing the request or the error said', () => {
+    told()
+    usage.record('upgrade.available', { from: '0.1.45', to: '0.1.46' })
+    usage.record('upgrade.requested', { by: 'site', from: '0.1.45' })
+    usage.record('upgrade.current', { by: 'command', version: '0.1.45' })
+    usage.record('upgrade.failed', { by: 'command', from: '0.1.45', reason: 'checksum' })
+    expect(lines().map((l) => l.name)).toEqual(['upgrade.available', 'upgrade.requested', 'upgrade.current', 'upgrade.failed'])
+    for (const bad of [
+      () => usage.record('upgrade.available', { from: '0.1.45', to: '0.1.46-beta' } as never),
+      () => usage.record('upgrade.available', { from: '0.1.45', to: '../../etc' } as never),
+      () => usage.record('upgrade.requested', { by: 'site', from: '0.1.45', version: '9.9.9' } as never),
+      () => usage.record('upgrade.failed', { by: 'site', from: '0.1.45', reason: 'The disk at /home/ana is full' } as never),
+    ])
+      bad()
+    expect(lines()).toHaveLength(4)
+  })
+  test('why an update changed nothing is one of a few words, and never the words of the error', async () => {
+    const { Problem } = await import('./src/lib')
+    expect(usage.upgradeFailureOf(new Problem('x', 'offline'))).toBe('offline')
+    expect(usage.upgradeFailureOf(new Problem('x', 'checksum'))).toBe('checksum')
+    expect(usage.upgradeFailureOf(new Problem('x', 'upgrade_program'))).toBe('program')
+    expect(usage.upgradeFailureOf(new Problem('x', 'invalid'))).toBe('unsupported')
+    expect(usage.upgradeFailureOf(new Problem('x', 'error'))).toBe('other')
+    expect(usage.upgradeFailureOf(new Error('ENOSPC /home/ana'))).toBe('other')
+  })
+  test('what is recorded under the id taken before a wait is not recorded once reporting was turned off, or off and on again', () => {
+    told()
+    const before = usage.generation()
+    usage.recordUnder(before, 'upgrade.requested', { by: 'command', from: '0.1.45' })
+    expect(lines()).toHaveLength(1)
+    usage.set(false)
+    usage.recordUnder(before, 'upgrade.failed', { by: 'command', from: '0.1.45', reason: 'offline' })
+    usage.set(true)
+    usage.recordUnder(before, 'upgrade.failed', { by: 'command', from: '0.1.45', reason: 'offline' })
+    expect(lines()).toEqual([])
+    // Off, nothing is taken to record under at all
+    usage.set(false)
+    usage.recordUnder(usage.generation(), 'upgrade.requested', { by: 'command', from: '0.1.45' })
+    expect(lines()).toEqual([])
+  })
+})

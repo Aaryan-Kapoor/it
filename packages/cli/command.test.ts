@@ -1136,6 +1136,23 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     }
   })
 
+  test('an update asked for at a terminal is counted as asked for and by why it changed nothing, and asking only whether one is out is not counted as asked for', async () => {
+    const m = machine()
+    // Run as the Node bundle, which an update does not replace: nothing is put in place
+    await run(m, ['upgrade', '--check'], { IT_INSTALL_BASE: 'http://127.0.0.1:9' })
+    const ran = await run(m, ['upgrade'], { IT_INSTALL_BASE: 'http://127.0.0.1:9' })
+    expect(ran.code).not.toBe(0)
+    const counted = readFileSync(path.join(m.it, 'usage.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { name: string; properties: Record<string, string> })
+      .filter((c) => c.name.startsWith('upgrade.'))
+    expect(counted.map((c) => [c.name, c.properties])).toEqual([
+      ['upgrade.requested', { by: 'command', from: VERSION.split('-')[0] }],
+      ['upgrade.failed', { by: 'command', from: VERSION.split('-')[0], reason: 'unsupported' }],
+    ])
+  })
+
   test('each command is counted by its own name, who ran it and how it ended, and never by what was typed after it', async () => {
     const m = machine()
     const b = await backend(m, ({ path: fn, args }) =>

@@ -457,6 +457,10 @@ export const USAGE_MAY_BE = {
   'notification.ended': { how: ['answered', 'dismissed'], pushed: SO_OR_NOT },
   'tour.shown': { page: ['start', 'menu', 'whiteboard', 'chess', 'checklist', 'drums', 'button', 'done'], agent: AGENT_APPS },
   'tour.ended': { seen: ['0', '1', '2', '3', '4', '5'] },
+  'upgrade.available': { from: THREE_NUMBERS, to: THREE_NUMBERS },
+  'upgrade.requested': { by: ['command', 'site'], from: THREE_NUMBERS },
+  'upgrade.current': { by: ['command', 'site'], version: THREE_NUMBERS },
+  'upgrade.failed': { by: ['command', 'site'], from: THREE_NUMBERS, reason: ['offline', 'checksum', 'program', 'unsupported', 'other'] },
   'upgrade.done': { from: THREE_NUMBERS, to: THREE_NUMBERS, by: ['command', 'site'], result: ['ok', 'failed'] },
   'service.failed': {
     what: [
