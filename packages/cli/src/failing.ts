@@ -178,6 +178,11 @@ function note(): void {
   try {
     writePrivate(noteFile(), { pid: process.pid, version: three(VERSION), phase, started: startedAt, under } satisfies Run)
   } catch {}
+  // Another program may have turned reporting off while this was being written, and taken the
+  // note away before it was given its name, which then put it back. Turning reporting off makes
+  // its file before it takes the note away, so a second look once the note has its name finds it
+  // off, and takes the note away again.
+  stillReported()
 }
 let startedAt = Date.now()
 let under = ''

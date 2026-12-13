@@ -464,6 +464,35 @@ describe('the note of a run', () => {
     vi.advanceTimersByTime(60_000)
     expect(existsSync(note())).toBe(false)
   })
+  test('a note being written while another program turns reporting off is taken away once it is written', async () => {
+    // Reporting is turned off after the run has looked and before its note has its name, as a
+    // program of its own could do it while the note is written
+    vi.resetModules()
+    const lib = await import('./src/lib')
+    const racing = { usage: await import('./src/usage'), failing: await import('./src/failing') }
+    const write = lib.writePrivate
+    let elsewhere: (() => void) | undefined
+    const spy = vi.spyOn(lib, 'writePrivate').mockImplementation((file, data) => {
+      if (String(file).endsWith('running.json') && elsewhere) {
+        const off = elsewhere
+        elsewhere = undefined
+        off()
+      }
+      write(file, data)
+    })
+    try {
+      racing.usage.begin()
+      expect(racing.failing.beginRun()).toBeNull()
+      expect(existsSync(note())).toBe(true)
+      elsewhere = () => racing.usage.set(false)
+      racing.failing.step('door')
+      expect(elsewhere).toBeUndefined()
+      expect(existsSync(note())).toBe(false)
+    } finally {
+      racing.failing.endRun()
+      spy.mockRestore()
+    }
+  })
   test('a run takes away only a note of its own, and leaves one a later run wrote', () => {
     expect(failing.beginRun()).toBeNull()
     const later = JSON.stringify(run({ pid: process.ppid, under: usage.generation() }))
