@@ -92,6 +92,14 @@ const PAGES = (away: string): Record<string, { files: Record<string, string | Bu
     },
     state: { title: 'Deploy', ready: true },
   },
+  // No text or image elements: all the colour comes from CSS
+  painted: {
+    files: {
+      'index.html': '<!doctype html><link rel="stylesheet" href="paint.css"><body><div style="height:400px;background:red"></div><div></div></body>',
+      'paint.css': 'body { margin: 0 } div { height: 400px; background: blue }',
+    },
+    state: {},
+  },
   // A page whose look its script makes, which no copy runs
   drawn: {
     files: {
@@ -241,6 +249,20 @@ describe.each(BROWSERS)('a still copy of a page, as %s draws it', (_name, type) 
       // Nothing reached elsewhere, nothing of the page's script ran, and the browser was answered by nothing but the site and the page's own files
       expect(reached).toEqual([])
       expect(requests.filter((r) => !r.startsWith(site) && !r.startsWith(pagesAt) && !r.startsWith('data:') && !r.startsWith('blob:'))).toEqual([])
+    },
+    60_000,
+  )
+
+  test.skipIf(!here(type))(
+    'draws a page painted entirely by CSS',
+    async () => {
+      const { said } = await draw('painted', [
+        [320, 10],
+        [320, PICTURE.height - 10],
+      ])
+      expect(said.ok).toBe(true)
+      expect(near(said.colours?.[0], [255, 0, 0])).toBe(true)
+      expect(near(said.colours?.[1], [0, 0, 255])).toBe(true)
     },
     60_000,
   )

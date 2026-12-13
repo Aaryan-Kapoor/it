@@ -86,9 +86,14 @@ export function build(tree: StillNode, state: unknown, page: string, doc: Docume
   if (!(root instanceof Element) || root.localName !== 'html') return { why: 'empty' }
   bind(root, state, page)
   const body = root.querySelector('body')
+  if (!body) return { why: 'empty' }
+  // Styles can paint a page with no text or image elements. Linked sheets have not loaded yet.
   const seen =
-    (body?.textContent ?? '').trim().length > 0 || body?.querySelector('img[src], svg, picture, input, button, select, textarea, progress, meter') != null
-  if (!body || !seen) return { why: 'empty' }
+    (body.textContent ?? '').trim().length > 0 ||
+    body.querySelector('img[src], svg, picture, input, button, select, textarea, progress, meter') ||
+    root.querySelector('style, link[rel~="stylesheet" i], [style]') ||
+    root.hasAttribute('style')
+  if (!seen) return { why: 'empty' }
   return { root }
 }
 

@@ -86,6 +86,21 @@ describe('a still copy of a page', () => {
     for (const gone of ['onclick', '<script', '<iframe', 'javascript']) expect([gone, out.includes(gone)]).toEqual([gone, false])
   })
 
+  test('keeps textless elements that inline styles or a stylesheet can paint', () => {
+    const box = el('div', [])
+    expect(html(build(page(el('div', [['style', 'height:800px;background:red']])), {}, PAGE))).toContain('<div')
+    for (const sheet of [
+      el('style', [], ['div { background: red }']),
+      el('link', [
+        ['rel', 'stylesheet'],
+        ['href', 'page.css'],
+      ]),
+    ]) {
+      const tree = el('html', [], [el('head', [], [sheet]), el('body', [], [box])])
+      expect(html(build(tree, {}, PAGE))).toContain('<div')
+    }
+  })
+
   test('draws nothing of a page with nothing left in it to see', () => {
     expect(html(build(page('   '), {}, PAGE))).toBe('refused: empty')
     expect(html(build(page(el('p', [['data-it-bind', 't']])), {}, PAGE))).toBe('refused: empty')
