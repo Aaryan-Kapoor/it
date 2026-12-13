@@ -71,6 +71,23 @@ describe('the check of a batch of usage counts', () => {
     expect(wrongWithBatch(batch({ name: 'service.started', properties: { version: '0.1.0', os: 'linux', arch: 'x64', installed: 'script' } }))).toBeNull()
   })
 
+  test('takes what the backend notes of workspaces and calls in their fixed words, and nothing that was asked or failed', () => {
+    for (const [name, properties] of [
+      ['workspace.started', { agent: 'codex' }],
+      ['workspace.began', { agent: 'codex', after: '1 to 10 seconds' }],
+      ['workspace.ended', { agent: 'codex', result: 'launched', why: 'none' }],
+      ['workspace.message', { agent: 'pi' }],
+      ['workspace.stop_requested', { agent: 'claude-code' }],
+      ['attention.requested', { source: 'page', visual: false }],
+      ['attention.answered', { source: 'workspace', after: 'over 24 hours' }],
+    ])
+      expect(wrongWithBatch(batch({ name, properties })), name).toBeNull()
+    expect(wrongWithBatch(batch({ name: 'workspace.ended', properties: { agent: 'codex', result: 'failed', why: 'the folder /home/ana is gone' } }))).toEqual(
+      expect.any(String),
+    )
+    expect(wrongWithBatch(batch({ name: 'workspace.started', properties: { agent: 'codex', prompt: 'Plan it' } }))).toEqual(expect.any(String))
+  })
+
   test('an event named after something every object has is not an event', () => {
     for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty', 'valueOf'])
       expect(wrongWithBatch(batch({ name, properties: {} })), name).toMatch(/there is no event called/)

@@ -330,6 +330,20 @@ const closedUnder = (site, itsPages, because) => [
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${itsPages}/`), may: true, times: 20, because },
 ]
 
+const stackSent = path.join(STACK_LOGS, 'usage.received.jsonl')
+/** Every batch the stack's It has sent so far: each request is three lines, of which the third is what it carried. */
+const fromTheStack = () =>
+  readFileSync(stackSent, 'utf8')
+    .split('\n')
+    .filter((_, n) => n % 3 === 2)
+    .flatMap((text) => {
+      try {
+        return [JSON.parse(text)]
+      } catch {
+        return []
+      }
+    })
+
 // How much the stack's log held when this run began. The stack may have served runs before
 // this one, and what one of those left in it is not to stand in for what this one must have caused.
 const serviceLog = path.join(STACK_LOGS, 'service.log')
@@ -7153,20 +7167,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // What happened between a browser and the backend is noted by the backend and sent by the
   // service of the It the run is held against, which the stack started and which sends to a
   // stand-in of the stack's own. A run against an It that something else started has no such file
-  const stackSent = path.join(STACK_LOGS, 'usage.received.jsonl')
   if (existsSync(stackSent)) {
-    /** Every batch the stack's It has sent so far: each request is three lines, of which the third is what it carried. */
-    const fromTheStack = () =>
-      readFileSync(stackSent, 'utf8')
-        .split('\n')
-        .filter((_, n) => n % 3 === 2)
-        .flatMap((text) => {
-          try {
-            return [JSON.parse(text)]
-          } catch {
-            return []
-          }
-        })
     const said = () =>
       new Set(
         fromTheStack()
@@ -7333,6 +7334,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // Auto-wake, which is off for it on this machine: what is typed to the workspace reopens its
   // conversation all the same.
   {
+    const priorBatches = existsSync(stackSent) ? fromTheStack().length : 0
     const W = home('w')
     const joined = await join(W, marked('e2e composer'))
     noteHome(W, noteWhenSeen)
@@ -7546,6 +7548,44 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       Boolean(working) && stopping.ok && stopping.value?.stopping === true && Boolean(stoppedNow),
       `${JSON.stringify({ working: Boolean(working), stopping, now: (await workspaceOf(longKey))?.status })} connector said: ${connectorW.log.slice(-600)}`,
     )
+    // Only the test stack keeps a copy of what the service sent. Ignore earlier runs on that stack.
+    if (existsSync(stackSent)) {
+      const WORKSPACE_COUNTS = [
+        'workspace.started',
+        'workspace.began',
+        'workspace.ended',
+        'workspace.message',
+        'workspace.stop_requested',
+        'attention.requested',
+        'attention.answered',
+      ]
+      const sentOfThem = () =>
+        fromTheStack()
+          .slice(priorBatches)
+          .flatMap((batch) => batch.events ?? [])
+          .filter((e) => WORKSPACE_COUNTS.includes(e.name))
+      // The request to stop and the machine's confirmation can arrive in separate batches.
+      const allSent = await until(
+        () => {
+          const sent = sentOfThem()
+          return (
+            WORKSPACE_COUNTS.every((n) => sent.some((e) => e.name === n)) &&
+            sent.some((e) => e.name === 'workspace.ended' && e.properties?.result === 'stopped')
+          )
+        },
+        60_000,
+        1000,
+      )
+      const sent = sentOfThem()
+      const ofLong = sent.filter((e) => e.name === 'workspace.ended').map((e) => e.properties?.result)
+      check(
+        'the workspaces started, typed to and stopped, and the call made and answered, are counted by the service of the It, in their fixed words and nothing that was asked, typed or named',
+        Boolean(allSent) &&
+          sent.every((e) => wrongWithBatch({ v: 1, installation: '0'.repeat(64), events: [e] }) === null) &&
+          ![PRIVATE_MARK, longKey ?? 'no-key'].some((mine_) => JSON.stringify(sent).includes(mine_)),
+        JSON.stringify({ missing: WORKSPACE_COUNTS.filter((n) => !sent.some((e) => e.name === n)), ended: ofLong }),
+      )
+    } else console.log('  skip  what the It’s own service counts of workspaces: this run is held against an It the stack did not start')
     // The same, from a person's hands: the pill at the foot of the pages, the composer it opens, the
     // new card that comes up first, the workspace it opens, the change into the page its agent
     // makes, the seat over that page, an answer and a message given there, and Stop

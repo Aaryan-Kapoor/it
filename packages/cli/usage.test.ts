@@ -1146,6 +1146,8 @@ describe('what an event may hold', () => {
     ])
   })
   test('a command is counted by its own name, and anything else that was typed is "other"', () => {
+    // The commands an agent runs in a workspace and on a page are their own words, and not "other"
+    expect(['attention', 'doing', 'title', 'save', 'https'].map(usage.commandOf)).toEqual(['attention', 'doing', 'title', 'save', 'https'])
     expect(['create', 'tour', 'upgrade', '--version', '-v', undefined, '--help', 'my-secret-plan', 'constructor'].map(usage.commandOf)).toEqual([
       'create',
       'tour',
@@ -1239,6 +1241,36 @@ describe('what an event may hold', () => {
       ['display.paired', { screen: 'phone', sameMachine: false, first: true }],
       ['page.shown', { screen: 'tv', by: 'agent' }],
     ])
+  })
+  test('what the backend notes of workspaces and calls is recorded in its fixed words alone, and nothing of what was asked, typed or failed rides along', () => {
+    told()
+    const good: [string, Record<string, unknown>][] = [
+      ['workspace.started', { agent: 'codex' }],
+      ['workspace.began', { agent: 'claude-code', after: '10 to 60 seconds' }],
+      ['workspace.ended', { agent: 'codex', result: 'launched', why: 'none' }],
+      ['workspace.ended', { agent: 'pi', result: 'failed', why: 'folder_gone' }],
+      ['workspace.message', { agent: 'other' }],
+      ['workspace.stop_requested', { agent: 'claude-code' }],
+      ['attention.requested', { source: 'workspace', visual: true }],
+      ['attention.answered', { source: 'page', after: 'under 1 second' }],
+    ]
+    for (const [name, properties] of good) usage.recordNoted(name, JSON.stringify(properties))
+    // A failure's own words, a prompt beside the agent, a raw time, an id, a model, a result It has no word for
+    usage.recordNoted('workspace.ended', JSON.stringify({ agent: 'pi', result: 'failed', why: '/home/ana/garden is gone' }))
+    usage.recordNoted('workspace.started', JSON.stringify({ agent: 'codex', prompt: 'Plan the garden' }))
+    usage.recordNoted('workspace.began', JSON.stringify({ agent: 'codex', after: 12_345 }))
+    usage.recordNoted('attention.answered', JSON.stringify({ source: 'page', after: 'under 1 second', call: 'abcdefghijklmnopqrst' }))
+    usage.recordNoted('workspace.started', JSON.stringify({ agent: 'claude-opus-5-5' }))
+    usage.recordNoted('workspace.ended', JSON.stringify({ agent: 'codex', result: 'bound', why: 'none' }))
+    usage.recordNoted('attention.requested', JSON.stringify({ source: 'workspace' }))
+    expect(lines().map((l) => [l.name, l.properties])).toEqual(good)
+  })
+  test('what the backend notes of workspaces and calls is recorded nowhere where reporting is off', () => {
+    told()
+    writeFileSync(offFile(), 'command')
+    usage.recordNoted('workspace.started', JSON.stringify({ agent: 'codex' }))
+    usage.recordNoted('attention.answered', JSON.stringify({ source: 'page', after: 'under 1 second' }))
+    expect(waiting()).toEqual([])
   })
   test('one event can be sent at once by the command that records it, as a batch like any other, and is not where reporting is off or has not begun', async () => {
     ownClock()
@@ -1556,7 +1588,7 @@ await sendNow('installation.removed', { age: 'under 1 day' })
         .filter((word) => word !== 'what'),
     ).toEqual([...usage.ALLOWED['service.failed'].what])
     // And no event that does not exist
-    const named = [...page.matchAll(/^\| `([a-z]+\.[a-z]+)` \|/gm)].map((m) => m[1])
+    const named = [...page.matchAll(/^\| `([a-z]+\.[a-z_]+)` \|/gm)].map((m) => m[1])
     expect(named.sort()).toEqual(Object.keys(usage.ALLOWED).sort())
     expect(page).toContain(usage.DEFAULT_URL)
     // Both variables that turn it off, the file that off is, and the header the request carries, are on the page

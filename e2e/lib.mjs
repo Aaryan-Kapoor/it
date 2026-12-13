@@ -403,7 +403,7 @@ export const USAGE_MAY_BE = {
         'runs',
         'updates',
       ],
-      ...['version', 'help', 'other'],
+      ...['version', 'help', 'attention', 'doing', 'title', 'save', 'https', 'other'],
     ],
     by: ['person', 'script', 'claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'pi', 'other'],
     result: [
@@ -534,6 +534,20 @@ export const USAGE_MAY_BE = {
     arch: ['x64', 'arm64', 'other'],
   },
   'installation.removed': { age: HOW_OLD },
+  'workspace.started': { agent: AGENT_APPS },
+  'workspace.began': { agent: AGENT_APPS, after: HOW_LONG },
+  'workspace.ended': {
+    agent: AGENT_APPS,
+    result: ['ok', 'failed', 'stopped', 'launched'],
+    why: [
+      ...['unsupported', 'invalid', 'too_long', 'folder_gone', 'not_found', 'too_old', 't3_unreachable', 't3_no_project', 't3_no_model'],
+      ...['t3_mode', 't3_refused', 'exited', 'timed_out', 'never_joined', 'machine_gone', 'cut_off', 'unknown', 'none'],
+    ],
+  },
+  'workspace.message': { agent: AGENT_APPS },
+  'workspace.stop_requested': { agent: AGENT_APPS },
+  'attention.requested': { source: ['workspace', 'page'], visual: SO_OR_NOT },
+  'attention.answered': { source: ['workspace', 'page'], after: HOW_LONG },
 }
 USAGE_MAY_BE['command.crashed'].command = USAGE_MAY_BE['command.run'].command
 /** Whether this is an object with fields of its own and nothing behind them: not a list, not nothing, and made by no class. */

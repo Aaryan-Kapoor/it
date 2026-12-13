@@ -27,7 +27,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, writeSync } from 'node:fs'
 import { release as osRelease, userInfo } from 'node:os'
 import path from 'node:path'
-import { HARNESSES } from '@it/protocol'
+import { HARNESSES, START_FAILURES, TIME_BANDS, timeBand } from '@it/protocol'
 import { claimLock } from './legacy-lock'
 import { inHome, Problem, VERSION } from './lib'
 import { WAKE_WHY } from './wake-why'
@@ -47,21 +47,9 @@ const SIZES = ['under 10 KB', '10 to 100 KB', '100 KB to 1 MB', '1 to 10 MB', 'o
 export const sizeBand = (bytes: number): (typeof SIZES)[number] =>
   bytes < 10_000 ? SIZES[0] : bytes < 100_000 ? SIZES[1] : bytes < 1_000_000 ? SIZES[2] : bytes < 10_000_000 ? SIZES[3] : SIZES[4]
 
-const TIMES = ['under 1 second', '1 to 10 seconds', '10 to 60 seconds', '1 to 10 minutes', '10 to 60 minutes', '1 to 24 hours', 'over 24 hours'] as const
-export const timeBand = (ms: number): (typeof TIMES)[number] =>
-  ms < 1000
-    ? TIMES[0]
-    : ms < 10_000
-      ? TIMES[1]
-      : ms < 60_000
-        ? TIMES[2]
-        : ms < 600_000
-          ? TIMES[3]
-          : ms < 3_600_000
-            ? TIMES[4]
-            : ms < 86_400_000
-              ? TIMES[5]
-              : TIMES[6]
+const TIMES = TIME_BANDS
+
+export { timeBand }
 
 const COUNTS = ['0', '1', '2 to 5', '6 to 20', '21 to 100', 'over 100'] as const
 /** How many of something there are, as a band: never the number itself. */
@@ -120,6 +108,11 @@ const COMMANDS = [
   'updates',
   'version',
   'help',
+  'attention',
+  'doing',
+  'title',
+  'save',
+  'https',
   'other',
 ] as const
 export const commandOf = (typed: string | undefined): (typeof COMMANDS)[number] =>
@@ -283,9 +276,10 @@ const TOUR_PAGES = ['start', 'menu', 'whiteboard', 'chess', 'checklist', 'drums'
 export type TourPage = (typeof TOUR_PAGES)[number]
 
 /**
- * Every event that exists, and for each property the values it may have. Six of them happen
- * between a screen and the backend, where this program is not: the backend notes each as it
- * happens, in these same words, and the service takes the notes from it and records them here.
+ * Every event that exists, and for each property the values it may have. Some of them happen
+ * in the backend, where this program is not: between a screen and the backend, or as a
+ * workspace or a call changes there. The backend notes each as it happens, in these same words,
+ * and the service takes the notes from it and records them here.
  */
 export const ALLOWED = {
   'service.started': { version: VERSION_SHAPE, os: SYSTEMS, arch: CHIPS, installed: ['script', 'source', 'other'] },
@@ -378,6 +372,13 @@ export const ALLOWED = {
     arch: CHIPS,
   },
   'installation.removed': { age: AGES },
+  'workspace.started': { agent: AGENTS },
+  'workspace.began': { agent: AGENTS, after: TIMES },
+  'workspace.ended': { agent: AGENTS, result: ['ok', 'failed', 'stopped', 'launched'], why: [...START_FAILURES, 'none'] },
+  'workspace.message': { agent: AGENTS },
+  'workspace.stop_requested': { agent: AGENTS },
+  'attention.requested': { source: ['workspace', 'page'], visual: EITHER },
+  'attention.answered': { source: ['workspace', 'page'], after: TIMES },
 } as const
 export type EventName = keyof typeof ALLOWED
 type Value = string | boolean

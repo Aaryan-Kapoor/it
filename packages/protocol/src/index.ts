@@ -1060,6 +1060,35 @@ export const START_FAILURES = [
 export type StartFailure = (typeof START_FAILURES)[number]
 
 /**
+ * How long something took, as the counts of how It is used say it: one of these bands, and never
+ * the number. The service and the backend both band with this, so that each says it alike.
+ */
+export const TIME_BANDS = [
+  'under 1 second',
+  '1 to 10 seconds',
+  '10 to 60 seconds',
+  '1 to 10 minutes',
+  '10 to 60 minutes',
+  '1 to 24 hours',
+  'over 24 hours',
+] as const
+export type TimeBand = (typeof TIME_BANDS)[number]
+export const timeBand = (ms: number): TimeBand =>
+  ms < 1000
+    ? TIME_BANDS[0]
+    : ms < 10_000
+      ? TIME_BANDS[1]
+      : ms < 60_000
+        ? TIME_BANDS[2]
+        : ms < 600_000
+          ? TIME_BANDS[3]
+          : ms < 3_600_000
+            ? TIME_BANDS[4]
+            : ms < 86_400_000
+              ? TIME_BANDS[5]
+              : TIME_BANDS[6]
+
+/**
  * How a workspace stands, as the site says it: `waiting` for its machine to take the start,
  * `starting` while the app is being started and its agent has not yet joined, `working` while a
  * turn of its conversation runs, `idle` between turns, `failed` with a code from

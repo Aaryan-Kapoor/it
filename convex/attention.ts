@@ -26,7 +26,7 @@
 // answer it, as it may open that page and act on it; only the owner's own browsers are shown a
 // workspace's own call and answer it, as only they type to a workspace. Only the owner's own
 // browsers list every open call, and end one by opening its page.
-import { ATTENTION, AUDIENCE, attentionFault, LIMITS, MESSAGE, PROTOCOL_VERSION, START } from '@it/protocol'
+import { ATTENTION, AUDIENCE, attentionFault, LIMITS, MESSAGE, PROTOCOL_VERSION, START, timeBand } from '@it/protocol'
 import { ConvexError, v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
@@ -147,6 +147,8 @@ async function makeOpen(ctx: MutationCtx, c: Doc<'calls'>, page: Doc<'artifacts'
     replaced: before !== null,
     told: told !== undefined,
   })
+  // Counted: that a call opened, whether for a workspace or a page, and whether it carries a small page to answer. Never its words
+  await counted(ctx, 'attention.requested', { source: page.workspace !== undefined ? 'workspace' : 'page', visual: c.html !== undefined })
   return before !== null
 }
 
@@ -455,6 +457,11 @@ export const answer = mutation({
     // An id the page gave to something it sent before is that thing, and answers no call
     if (duplicate) fail('conflict', 'That id was given to something else sent from this page.')
     await endCall(ctx, kept, 'answered')
+    // Counted: that a call was answered, which only its first answer does, and how long after it opened, as a band
+    await counted(ctx, 'attention.answered', {
+      source: page.workspace !== undefined ? 'workspace' : 'page',
+      after: timeBand(Math.max(0, Date.now() - (kept.at ?? kept.createdAt))),
+    })
     if (ws) {
       await addMessage(ctx, ws, 'person', envelope.name, actionId, { call: kept.key, sentence: kept.sentence })
       await ctx.db.patch(ws._id, { updatedAt: Date.now() })
