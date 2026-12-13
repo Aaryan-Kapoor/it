@@ -326,10 +326,6 @@ function nowPairedOrClosed(b) {
 /** What a browser may say while the door, or the whole service, is closed and opened again under a site that is open in it: that its live connection could not be made, and that a request to the site or to the pages could not. */
 const closedUnder = (site, itsPages, because) => [
   { says: noConnectionTo(site), may: true, times: 20, because },
-  // A page open there asks for a still copy of itself a few seconds after it is shown, and the
-  // connection can be lost while that asking is on its way: the client says so, and the copy is
-  // asked for again once the connection is back
-  { says: /^\[CONVEX A\(pictures:still\)\] Connection lost while action was in flight$/, may: true, times: 4, because },
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${site}/`), may: true, times: 20, because },
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${itsPages}/`), may: true, times: 20, because },
 ]
@@ -6164,6 +6160,13 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // whether the backend has answered it
   const connections = []
   const clicksSent = []
+  // And each asking for a still copy of a page, with whether its answer came back on the
+  // connection it went out on. One that went out on a connection made silent and was not
+  // answered there is lost when that connection is closed: the client says so as it reconnects,
+  // and asks for the copy again a while later
+  const stillsAsked = []
+  const STILL_LOST = /^\[CONVEX A\(pictures:still\)\] Connection lost while action was in flight$/
+  const stillsLost = () => stillsAsked.filter((asked) => !asked.answered && silenced.has(asked.ws)).length
   const onTheWay = (m) => {
     try {
       return JSON.parse(String(m))
@@ -6183,8 +6186,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         return !silenced.has(ws)
       }
       ws.onMessage((m) => {
-        if (!carries()) return
         const said = onTheWay(m)
+        // Noted whether or not it is carried: one that is not is lost all the same
+        if (said?.type === 'Action' && said.udfPath === 'pictures:still') stillsAsked.push({ ws, request: said.requestId, answered: false })
+        if (!carries()) return
         if (said?.type === 'Mutation' && said.udfPath === 'actions:submit') clicksSent.push({ ws, request: said.requestId, answered: false })
         server.send(m)
       })
@@ -6194,10 +6199,16 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         if (said?.type === 'TransitionChunk' || (said?.type === 'Transition' && said.modifications?.some((change) => change.type === 'QueryUpdated')))
           connection.answeredOn = true
         if (said?.type === 'MutationResponse') for (const sent of clicksSent) if (sent.ws === ws && sent.request === said.requestId) sent.answered = true
+        if (said?.type === 'ActionResponse') for (const asked of stillsAsked) if (asked.ws === ws && asked.request === said.requestId) asked.answered = true
         ws.send(m)
       })
     },
   )
+  // What a page's still copy loses on a connection made silent is said by the client's script,
+  // and excused only as often as the route saw an asking for one go unanswered there
+  const stillsLostHere = during(one, [
+    { says: STILL_LOST, written: true, may: true, times: stillsLost, because: 'the connection was made silent while a still copy of a page was asked for' },
+  ])
   const goSilent = () => {
     silent = true
     for (const ws of open_) silenced.add(ws)
@@ -6312,7 +6323,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     afterSilent.told && afterSilent.gives === '401,401',
     JSON.stringify(afterSilent),
   )
+  const mendedAt = Date.now()
   mend()
+  // The client says what was lost as it makes its next connection
+  await until(() => connections.some((c) => c.made >= mendedAt), 20_000, 50)
+  stillsLostHere()
   await leavingTab.close()
   await it(B, ['delete', sslug])
 

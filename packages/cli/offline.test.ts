@@ -1,8 +1,10 @@
 // Pictures of pages drawn on this machine, in a browser with no network (src/serve/offline.ts).
 // Where the machine has what that takes (Linux, bubblewrap, Chrome or Chromium where a system puts
 // it), a page whose look its script makes is drawn for real, from its own files and its kept
-// state, while a server on this machine notes every request that reaches it. Elsewhere only what
-// needs no browser is run.
+// state, while a server on this machine notes every request that reaches it. Where bubblewrap runs
+// but takes from what it runs the means to make a sandbox of its own, as Ubuntu's AppArmor does
+// from 25.04, the browser refuses to run without its own: that it is so is shown, and that the
+// service then draws nothing and goes on. Elsewhere only what needs no browser is run.
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
@@ -12,11 +14,38 @@ import path from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
-import { differing, draw, findRenderer, launch, sandboxArgs, startOffline } from './src/serve/offline'
+import { differing, draw, findRenderer, launch, NoSandboxInside, sandboxArgs, startOffline, whyNotStarted } from './src/serve/offline'
 
 const renderer = findRenderer({})
 const can = !('why' in renderer)
 if (!can) console.log(`  skip  pages drawn in a browser with no network: ${renderer.why}`)
+/**
+ * Where the browser was found, whether it starts in its sandbox. Only a browser refusing to run
+ * because its own sandbox cannot be set up there passes over the pages drawn for real, and that
+ * refusal is itself tested below; any other way of not starting fails them, with its reason.
+ */
+const refused = can
+  ? await launch(renderer).then(
+      async (b) => {
+        await b.end()
+        return null
+      },
+      (err: unknown) => (err instanceof NoSandboxInside ? err : null),
+    )
+  : null
+const drawsHere = can && refused === null
+if (refused) console.log(`  skip  pages drawn for real: ${refused.message}`)
+
+/** A sandbox, as a program in its place, that says what it is given to say as it ends, as bubblewrap or a browser in it does. */
+const saying = (told: string, code: number) => {
+  const at = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'bwrap')
+  writeFileSync(at, `#!/bin/sh\nprintf '%s\\n' ${JSON.stringify(told)} >&2\nexit ${code}\n`)
+  chmodSync(at, 0o700)
+  return at
+}
+/** What Chrome says as it ends where it cannot set up its own sandbox, as it does inside bubblewrap confined by AppArmor. */
+const CHROME_NO_SANDBOX =
+  "[2:2:1213/073057.507636:FATAL:sandbox/linux/suid/client/setuid_sandbox_host.cc:172] The SUID sandbox helper binary was found, but is not configured correctly. Rather than run without sandboxing I'm aborting now."
 
 /** A server on this machine that notes every request that reaches it. */
 let reached: string[] = []
@@ -135,12 +164,12 @@ describe('what is not there to draw with', () => {
   )
 
   test('goes through every page there is in turn, at once while there are more, and waits only once it has come to them all', async () => {
-    // Three pages of the backend's every page, then nothing: pages drawn fail at once here, which is all this needs
+    // Three pages of the backend's every page, then nothing: pages are not read here, so each fails at once, which is all this needs
     const pages = [['a', 'b'], ['c'], []]
     const asked: { at: number; cursor: unknown; skip: string[] }[] = []
     const began = Date.now()
     const offline = startOffline({
-      read: async () => new TextEncoder().encode('<h1>Words</h1>'),
+      read: async () => null,
       ask: async (name, args) => {
         if (name !== 'pictures:_offlineWanted') return { kept: false }
         asked.push({ at: Date.now() - began, cursor: args.cursor, skip: args.skip as string[] })
@@ -201,69 +230,176 @@ describe('what is not there to draw with', () => {
   test('a page not drawn for a reason of the moment is passed over for a while, and then tried again, while the others go on', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
     const skips: string[][] = []
-    const lines: string[] = []
+    const reads: string[] = []
     const offline = startOffline({
-      read: async () => new TextEncoder().encode('<h1>Words</h1>'),
+      // Not read now, as a page too slow to read is not: a reason of the page's own, of the moment
+      read: async (prefix) => {
+        reads.push(prefix)
+        return null
+      },
       ask: async (name, args) => {
         if (name !== 'pictures:_offlineWanted') return { kept: false }
         const skip = args.skip as string[]
         skips.push(skip)
         // `x` always wants a picture, and `y` once
         const wanted = ['x', ...(skips.length === 2 ? ['y'] : [])].filter((id) => !skip.includes(`${id}:1:0`))
-        return { wanted: wanted.map((id) => ({ artifactId: id, version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' })), cursor: null }
+        return { wanted: wanted.map((id) => ({ artifactId: id, version: 1, revision: 0, prefix: `u/a/${id}/1/`, state: '{}' })), cursor: null }
       },
-      say: (line) => lines.push(line),
-      renderer: { bwrap: notAProgram(), browser: '/opt/google/chrome/chrome' },
+      say: () => {},
+      renderer: { bwrap: 'unused', browser: 'unused' },
       every: 100,
     })
     try {
       for (let waited = 0; waited < 15_000 && skips.length < 4; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50))
-      // Tried once and failed: passed over meanwhile, and `y` is drawn all the same
+      // Tried once and failed: passed over meanwhile, and `y` is tried all the same
       expect(skips[1]).toEqual(['x:1:0'])
-      expect(lines.filter((l) => l.endsWith('(browser)'))).toHaveLength(2)
+      expect(reads).toEqual(['u/a/x/1/', 'u/a/y/1/'])
       // A minute on, it is tried again
       vi.setSystemTime(Date.now() + 61_000)
       const before = skips.length
-      for (let waited = 0; waited < 5000 && lines.filter((l) => l.endsWith('(browser)')).length < 3; waited += 50)
-        await new Promise((resolve) => setTimeout(resolve, 50))
+      for (let waited = 0; waited < 5000 && reads.length < 3; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50))
       expect(skips.slice(before).some((skip) => !skip.includes('x:1:0'))).toBe(true)
-      expect(lines.filter((l) => l.endsWith('(browser)')).length).toBeGreaterThanOrEqual(3)
+      expect(reads.slice(2)).toContain('u/a/x/1/')
     } finally {
       await offline.stop()
       vi.useRealTimers()
     }
   }, 30_000)
 
-  test('the service goes on, says why it drew nothing, and stops when asked', async () => {
+  test('a browser that does not start is started again only after a while, longer each time, and no page is held to blame', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
     const lines: string[] = []
     const thrown: unknown[] = []
     const hear = (err: unknown) => thrown.push(err)
     process.on('uncaughtException', hear)
-    let asked = 0
+    const skips: string[][] = []
     const offline = startOffline({
       read: async () => new TextEncoder().encode('<h1>Words</h1>'),
-      ask: async (name) => {
+      ask: async (name, args) => {
         if (name !== 'pictures:_offlineWanted') return { kept: false }
-        asked += 1
-        return { wanted: [{ artifactId: `a${asked}`, version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null }
+        skips.push(args.skip as string[])
+        return { wanted: ['a', 'b', 'c'].map((id) => ({ artifactId: id, version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' })), cursor: null }
       },
       say: (line) => lines.push(line),
       renderer: { bwrap: notAProgram(), browser: '/opt/google/chrome/chrome' },
       every: 100,
     })
+    const startsSaid = () => lines.filter((l) => l.startsWith('pictures: browser did not start'))
+    const wait = async (until: () => boolean) => {
+      for (let waited = 0; waited < 10_000 && !until(); waited += 50) await new Promise((resolve) => setTimeout(resolve, 50))
+    }
     try {
-      for (let waited = 0; waited < 10_000 && asked < 3; waited += 50) await new Promise((resolve) => setTimeout(resolve, 50))
-      expect(asked).toBeGreaterThanOrEqual(3)
-      expect(lines.filter((l) => l.endsWith('(browser)')).length).toBeGreaterThanOrEqual(2)
+      await wait(() => startsSaid().length >= 1)
+      // Many looks' worth of waiting: nothing is asked for, and no browser started, meanwhile
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      expect(startsSaid()).toEqual(['pictures: browser did not start (tried again in 1 min)'])
+      expect(skips).toEqual([[]])
+      // A minute on, one is started again, for the same page, which was not passed over, and the next wait is longer
+      vi.setSystemTime(Date.now() + 61_000)
+      await wait(() => startsSaid().length >= 2)
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      expect(startsSaid()).toEqual(['pictures: browser did not start (tried again in 1 min)', 'pictures: browser did not start (tried again in 5 min)'])
+      expect(skips).toEqual([[], []])
+      expect(lines.filter((l) => l.startsWith('pictures: drew a page'))).toEqual([])
     } finally {
       await offline.stop()
+      vi.useRealTimers()
       process.off('uncaughtException', hear)
     }
     expect(thrown).toEqual([])
   }, 30_000)
 })
 
-describe.skipIf(!can)('a page drawn on this machine', () => {
+describe('a browser that refuses to run without its own sandbox', () => {
+  /** Runs the service with this sandbox, a page always wanted, until it has said why or a while has passed, and then a while more. */
+  const serve = async (made: { bwrap: string; browser: string }) => {
+    const lines: string[] = []
+    const asked: string[] = []
+    const thrown: unknown[] = []
+    const hear = (err: unknown) => thrown.push(err)
+    process.on('uncaughtException', hear)
+    const offline = startOffline({
+      read: async () => new TextEncoder().encode('<h1>Words</h1>'),
+      ask: async (name) => {
+        asked.push(name)
+        if (name !== 'pictures:_offlineWanted') return { kept: true }
+        return { wanted: [{ artifactId: `a${asked.length}`, version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null }
+      },
+      say: (line) => lines.push(line),
+      renderer: made,
+      every: 100,
+    })
+    try {
+      for (let waited = 0; waited < 25_000 && !lines.some((l) => l.includes('no_sandbox_inside')); waited += 50)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      // Long enough for several more looks, had it gone on looking
+      await new Promise((resolve) => setTimeout(resolve, 1000))
+    } finally {
+      await offline.stop()
+      process.off('uncaughtException', hear)
+    }
+    return { lines, asked, thrown }
+  }
+
+  test('is told apart from any other way of not starting, and each says why', async () => {
+    const refusing = launch({
+      bwrap: saying(`Failed to connect to the bus\n${CHROME_NO_SANDBOX}\nopen /sys/devices/system/cpu/online: No such file`, 134),
+      browser: '/opt/google/chrome/chrome',
+    })
+    await expect(refusing).rejects.toBeInstanceOf(NoSandboxInside)
+    await expect(refusing).rejects.toThrow(/^browser did not start: .*FATAL:sandbox\/linux\/suid\/client\/setuid_sandbox_host\.cc/)
+    const broken = launch({ bwrap: saying('bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted', 1), browser: '/opt/google/chrome/chrome' })
+    await expect(broken).rejects.not.toBeInstanceOf(NoSandboxInside)
+    await expect(broken).rejects.toThrow('browser did not start: bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted')
+    expect(whyNotStarted('[0:0:FATAL:zygote_host_impl_linux.cc:128] No usable sandbox! Update your kernel')).toEqual({
+      line: '[0:0:FATAL:zygote_host_impl_linux.cc:128] No usable sandbox! Update your kernel',
+      sandbox: true,
+    })
+    expect(whyNotStarted('')).toEqual({ line: '', sandbox: false })
+  }, 30_000)
+
+  test('is said once by the service, which then draws nothing, asks for nothing more, and goes on', async () => {
+    const { lines, asked, thrown } = await serve({ bwrap: saying(CHROME_NO_SANDBOX, 134), browser: '/opt/google/chrome/chrome' })
+    expect(lines.filter((l) => l.includes('no_sandbox_inside'))).toEqual([
+      `pictures: not drawn on this machine (no_sandbox_inside: browser did not start: ${CHROME_NO_SANDBOX})`,
+    ])
+    expect(asked).toEqual(['pictures:_offlineWanted'])
+    expect(thrown).toEqual([])
+  }, 30_000)
+
+  test.runIf(drawsHere)('is not so here: what runs in the sandbox may make a sandbox of its own, as the browser does', () => {
+    const ran = spawnSync(
+      (renderer as { bwrap: string }).bwrap,
+      [...sandboxArgs('/usr/bin/unshare'), '--', '/usr/bin/unshare', '--user', '--map-root-user', '--mount', '--pid', '--fork', '/usr/bin/true'],
+      { encoding: 'utf8', timeout: 20_000 },
+    )
+    expect([ran.status, ran.stderr.trim()]).toEqual([0, ''])
+  })
+
+  test.runIf(refused !== null)(
+    'is so here: the sandbox runs, but what runs in it may not make one of its own, and the service draws nothing here and goes on',
+    async () => {
+      const { bwrap } = renderer as { bwrap: string; browser: string }
+      // The sandbox itself runs what it is given
+      expect(spawnSync(bwrap, [...sandboxArgs('/usr/bin/true'), '--', '/usr/bin/true']).status).toBe(0)
+      // And what runs in it is refused a sandbox of its own, with no browser in it at all
+      const nested = spawnSync(
+        bwrap,
+        [...sandboxArgs('/usr/bin/unshare'), '--', '/usr/bin/unshare', '--user', '--map-root-user', '--mount', '--pid', '--fork', '/usr/bin/true'],
+        { encoding: 'utf8', timeout: 20_000 },
+      )
+      expect(nested.status).not.toBe(0)
+      expect(nested.stderr).toMatch(/Operation not permitted|Permission denied/)
+      const { lines, asked, thrown } = await serve(renderer as { bwrap: string; browser: string })
+      expect(lines.filter((l) => l.includes('no_sandbox_inside'))).toHaveLength(1)
+      expect(asked).toEqual(['pictures:_offlineWanted'])
+      expect(thrown).toEqual([])
+    },
+    60_000,
+  )
+})
+
+describe.skipIf(!drawsHere)('a page drawn on this machine', () => {
   let browser: Awaited<ReturnType<typeof launch>>
   beforeAll(async () => {
     browser = await launch(renderer as { bwrap: string; browser: string })
@@ -379,7 +515,7 @@ describe.skipIf(!can)('a page drawn on this machine', () => {
   }, 60_000)
 })
 
-describe.skipIf(!can)('the service drawing pictures on this machine', () => {
+describe.skipIf(!drawsHere)('the service drawing pictures on this machine', () => {
   test('draws every page with no picture of it, its look its script’s or its markup’s, once for each version and state, and keeps them as the backend says', async () => {
     const pages: Record<string, Record<string, string>> = {
       // Its look is its script's

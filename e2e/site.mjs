@@ -409,17 +409,19 @@ export function expectations({ linger = 3000 } = {}) {
    * requests were seen to be made. A browser is taken to be sure to say it at least once, so
    * that one that was never said is found out at the end as an excuse nothing needed; `may`
    * marks what a browser says only when the moment falls so. `because` says what provoked it,
-   * for whoever reads that it was never said.
+   * for whoever reads that it was never said. `written` marks what a script of the site writes
+   * and not the browser: only that, and only as often as `times` says, which for it is to be
+   * what the run saw provoke it, so that nothing a script writes is excused that was not provoked.
    */
-  function foresee(who, { says, of, showing, times = 1, may = false, because }) {
+  function foresee(who, { says, of, showing, times = 1, may = false, written = false, because }) {
     if (!who?.problems) throw new Error('what is foreseen is foreseen of one browser, and none was named')
-    const one = { who, says, of, showing, times, may, because, from: Date.now(), until: Number.POSITIVE_INFINITY, said: 0 }
+    const one = { who, says, of, showing, times, may, written, because, from: Date.now(), until: Number.POSITIVE_INFINITY, said: 0 }
     foreseen.push(one)
     const over = () => {
       one.until = Math.min(one.until, Date.now() + linger)
     }
     // Whether the browser has said it yet, since it was foreseen, for whoever waits for that
-    over.said = () => who.problems.some((problem) => problem.own && problem.at >= one.from && fits(one, problem))
+    over.said = () => who.problems.some((problem) => problem.own !== one.written && problem.at >= one.from && fits(one, problem))
     over.sure = !may
     return over
   }
@@ -460,8 +462,8 @@ export function expectations({ linger = 3000 } = {}) {
    * that time, in those words, about that address and that showing, and no oftener than was
    * foreseen. Gives every error that is a browser's own (`own`), each as a sentence, once,
    * with how often it was said: what a browser said by itself that nothing foresaw or that was
-   * said more often than foreseen, and everything a script wrote or threw, which nothing can
-   * foresee. And gives what was foreseen for sure and never said (`neverSaid`), each by what
+   * said more often than foreseen, and everything a script wrote or threw but what was foreseen
+   * as `written`, as often as it was provoked. And gives what was foreseen for sure and never said (`neverSaid`), each by what
    * was to provoke it.
    */
   function heldToAccount(browsers) {
@@ -473,9 +475,9 @@ export function expectations({ linger = 3000 } = {}) {
         // Where more than one thing foreseen fits, the browser is taken to speak of the one
         // that was foreseen last and has not been said yet: what was provoked latest is what
         // it is speaking of, and nothing goes unsaid because another took its words
-        const meant = problem.own
-          ? foreseen.filter((f) => f.who === b && problem.at >= f.from && problem.at <= f.until && fits(f, problem) && f.said < most(f))
-          : []
+        const meant = foreseen.filter(
+          (f) => f.who === b && problem.own !== f.written && problem.at >= f.from && problem.at <= f.until && fits(f, problem) && f.said < most(f),
+        )
         const expected = meant.findLast((f) => f.said === 0) ?? meant.at(-1)
         if (expected) expected.said += 1
         else

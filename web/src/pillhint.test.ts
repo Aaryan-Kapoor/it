@@ -164,7 +164,7 @@ describe('What’s new', () => {
     expect(host.querySelectorAll('.wn-stage .wn-look-screen')).toHaveLength(3)
     await click(button('Next'))
     expect(title()).toBe('Smoother scrolling')
-    expect(line()).toBe('Every page shows as a picture, ready before you reach it.')
+    expect(line()).toBe('Glide through your pages with lightweight previews.')
     // Each card a picture of its page, with its name under it and not in its place
     expect(host.querySelectorAll('.wn-speed .wn-speed-page')).toHaveLength(9)
     expect([...host.querySelectorAll('.wn-speed-page')].every((p) => p.textContent === '')).toBe(true)

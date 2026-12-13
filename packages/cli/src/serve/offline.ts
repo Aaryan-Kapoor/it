@@ -271,11 +271,39 @@ class Browser {
   }
 }
 
-/** Starts the browser in its sandbox, or throws where it does not come up. */
+/** How much of what the sandbox and the browser write of themselves is kept, the latest, to say why one did not start. */
+const TOLD_BYTES = 16 * 1024
+
+/**
+ * The browser refused to run because its own sandbox cannot be set up inside bubblewrap: so it
+ * is wherever a system lets bubblewrap make its namespaces but takes from what it runs the means
+ * to make more, as Ubuntu's AppArmor does from 25.04, and nothing on this machine is drawn here.
+ * The browser is never run without its own sandbox instead.
+ */
+export class NoSandboxInside extends Error {}
+
+/** Of what the browser wrote as it ended, the line that says why: where its own sandbox could not be set up, that one. */
+export function whyNotStarted(told: string): { line: string; sandbox: boolean } {
+  const lines = told
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+  const sandbox = lines.find((l) => /FATAL:(sandbox\/|[^\]]*zygote_host)/.test(l) || l.includes('No usable sandbox'))
+  const line = sandbox ?? lines.findLast((l) => l.includes('FATAL') || l.startsWith('bwrap:')) ?? lines.at(-1) ?? ''
+  return { line: line.slice(0, 300), sandbox: sandbox !== undefined }
+}
+
+/** Starts the browser in its sandbox, or throws where it does not come up, with the line that says why. */
 export async function launch(renderer: { bwrap: string; browser: string }): Promise<Browser> {
   const child = spawn(renderer.bwrap, [...sandboxArgs(renderer.browser), '--', renderer.browser, ...BROWSER_ARGS], {
-    stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
   })
+  // Read all along, so that it never fills; only the latest is kept
+  let told = ''
+  child.stderr?.on('data', (chunk: Buffer) => {
+    told = (told + chunk.toString('utf8')).slice(-TOLD_BYTES)
+  })
+  child.stderr?.on('error', () => {})
   const browser = new Browser(child, (child.stdio[3] as Writable | undefined) ?? null, (child.stdio[4] as Readable | undefined) ?? null)
   let waited: NodeJS.Timeout | undefined
   const up = await Promise.race([
@@ -290,7 +318,14 @@ export async function launch(renderer: { bwrap: string; browser: string }): Prom
   clearTimeout(waited)
   if (!up) {
     await browser.end()
-    throw new Error('browser did not start')
+    // What it wrote as it ended may come after it has ended: waited for a moment at most
+    await Promise.race([
+      new Promise((resolve) => (child.stderr && !child.stderr.closed ? child.stderr.once('close', resolve) : resolve(null))),
+      new Promise((resolve) => setTimeout(resolve, 1000).unref?.()),
+    ])
+    const why = whyNotStarted(told)
+    const said = `browser did not start${why.line ? `: ${why.line}` : ''}`
+    throw why.sandbox ? new NoSandboxInside(said) : new Error(said)
   }
   return browser
 }
@@ -519,6 +554,9 @@ export function startOffline({
   let stopped = false
   let running: Promise<void> = Promise.resolve()
   let timer: NodeJS.Timeout | null = null
+  /** How often in a row the browser has not started, and until when none is started again: a browser that does not start is no page's fault. */
+  let notStarted = 0
+  let startAt = 0
   const remember = (key: string) => {
     failed.delete(key)
     tried.delete(key)
@@ -546,6 +584,8 @@ export function startOffline({
   }
   /** Draws what one asking gives. Whether there may be more to draw at once. */
   const once = async (): Promise<boolean> => {
+    // While the browser is waited on to be started again, nothing is asked for: there is nothing to draw with
+    if (!browser && Date.now() < startAt) return false
     const said = (await ask('pictures:_offlineWanted', { most: AT_ONCE, skip: passedOver(), cursor }).catch(() => null)) as {
       wanted: Wanted[]
       cursor: string | null
@@ -566,10 +606,28 @@ export function startOffline({
         continue
       }
       const began = Date.now()
+      if (browser && drawnBy >= PER_BROWSER) await endBrowser()
+      if (!browser) {
+        try {
+          browser = await launch(renderer)
+          notStarted = 0
+        } catch (err) {
+          // A machine that does not let the browser's own sandbox run inside bubblewrap draws nothing here, now or later
+          if (err instanceof NoSandboxInside) {
+            say(`pictures: not drawn on this machine (no_sandbox_inside: ${err.message})`)
+            stopped = true
+            return false
+          }
+          // Any other way of not starting: the page is left as it is, and no browser is started for a while, longer each time
+          notStarted += 1
+          const wait = RETRY_MS[Math.min(notStarted, RETRY_MS.length) - 1]!
+          startAt = Date.now() + wait
+          say(`pictures: ${err instanceof Error ? err.message : String(err)} (tried again in ${Math.round(wait / 60_000)} min)`)
+          return false
+        }
+      }
       let came: { picture: Buffer } | { why: string }
       try {
-        if (browser && drawnBy >= PER_BROWSER) await endBrowser()
-        browser ??= await launch(renderer)
         drawnBy += 1
         came = await Promise.race([
           draw(browser, { read: (file, most) => read(w.prefix, file, most), version: w.version, revision: w.revision, state: JSON.parse(w.state) }),
