@@ -324,6 +324,24 @@ describe('the pill at rest', () => {
     expect(area().value).toBe('m\na chessboard')
     expect(starts()).toHaveLength(0)
   })
+  test('closed with Escape, it keeps the keys, and a letter typed on it opens the composer with the draft and that letter', async () => {
+    await shown()
+    await open()
+    await type('Make me a dashboard')
+    await key(area(), 'Escape')
+    expect(composer()).toBeNull()
+    expect(document.activeElement).toBe(rest())
+    // Neither a key held with Ctrl nor one an input method is still composing opens it
+    expect((await key(rest()!, 'x', { ctrlKey: true })).defaultPrevented).toBe(false)
+    expect((await key(rest()!, 'x', { isComposing: true })).defaultPrevented).toBe(false)
+    expect(composer()).toBeNull()
+    const typed = await key(rest()!, 'x')
+    expect(typed.defaultPrevented).toBe(true)
+    await settle(0)
+    expect(area().value).toBe('Make me a dashboardx')
+    expect(document.activeElement).toBe(area())
+    expect(starts()).toHaveLength(0)
+  })
 })
 
 describe('how it moves', () => {
@@ -911,6 +929,45 @@ describe('the machine', () => {
     ])
     await click(row('studio'))
     expect(control('machine')!.textContent).toBe('studio')
+  })
+})
+
+describe('with no agent app', () => {
+  const bare = { ...machine, harnesses: [], wanted: [], starts: [] }
+  const note = () => host.querySelector('.cp-said') as HTMLElement | null
+
+  test('on any machine, Enter and Start say how to connect one, keep the words and files, and start nothing', async () => {
+    await shown([bare])
+    await open()
+    await drop([new File(['a,b'], 'sales.csv', { type: 'text/csv' })])
+    await type('Make me a dashboard')
+    await key(area(), 'Enter')
+    expect(pop()).toBeNull()
+    expect(note()!.getAttribute('role')).toBe('status')
+    expect(note()!.dataset.tone).toBe('wait')
+    expect(note()!.querySelector('span')!.textContent).toBe(
+      'No agent app is connected yet. Install one and run it setup, or add a machine that has one. What you wrote stays here.',
+    )
+    await click(host.querySelector('.cp-send'))
+    expect(pop()).toBeNull()
+    expect(starts()).toHaveLength(0)
+    expect(composer()).not.toBeNull()
+    expect(area().value).toBe('Make me a dashboard')
+    expect(chips()).toEqual(['sales.csv'])
+    await click(note()!.querySelector('button'))
+    expect(location.pathname).toBe('/machines')
+  })
+
+  test('where another machine can start one, Enter opens the models as before, and says nothing of connecting one', async () => {
+    localStorage.setItem('it.start.choices', JSON.stringify({ machine: 'm4' }))
+    await shown([{ ...bare, id: 'm4', name: 'attic' }, laptop])
+    await open()
+    expect(control('model')!.textContent).toBe('no agent app')
+    await type('Make me a dashboard')
+    await key(area(), 'Enter')
+    expect(starts()).toHaveLength(0)
+    expect(note()).toBeNull()
+    expect(side('OpenCode')).not.toBeNull()
   })
 })
 

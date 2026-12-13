@@ -13,7 +13,8 @@
 // as long as it is open, so that closing the composer, or leaving Pages and coming back, loses
 // nothing. A start that is answered after its composer was closed lets go of what it sent, and of
 // nothing written since. A start made from the composer leaves its glass to fly to the card it
-// made. Files dropped anywhere on Pages are attached, and open the composer.
+// made. Files dropped anywhere on Pages are attached, and open the composer. A letter typed while the
+// keys are on the pill at rest, where Escape leaves them, opens the composer with the letter after the draft.
 import { TAKES } from '@it/protocol'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { appName } from './appmark'
@@ -409,6 +410,13 @@ export function Pill({
                 aria-label={typed ? `Draft: ${flat}` : 'Make something new'}
                 aria-describedby={who ? whoId : undefined}
                 onClick={() => setHolds('composer')}
+                onKeyDown={(e) => {
+                  // A letter typed while the keys are on the pill, as they are once the composer closes, opens it with the letter after the draft, as a letter typed elsewhere on Pages does
+                  if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return
+                  if (e.key.length !== 1 || !/\S/.test(e.key) || e.key === '/' || document.querySelector('[role="dialog"], [role="menu"]')) return
+                  e.preventDefault()
+                  openPill({ typed: e.key })
+                }}
               />
               <span className="pl-say" aria-hidden="true">
                 <span data-draft={typed ? '' : undefined} data-turning={turning ?? undefined}>

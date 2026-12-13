@@ -4,7 +4,7 @@
 // asks, and send. Under the box is a thin row: the machine and the folder it runs in, and the
 // screen it is shown on. What is attached sits as chips over the words. Enter starts, Shift and
 // Enter is a new line, and Ctrl or ⌘ and Enter starts and opens the new page; Enter with nothing
-// written shakes the pill. Tab goes round what is in the composer while it is open. A start that
+// written shakes the pill, and with no agent app on any machine it says how to connect one. Tab goes round what is in the composer while it is open. A start that
 // is refused says why here, and the composer stays open with the words. The start that is on its
 // way is kept apart from the composer that sent it, which is drawn afresh each time it opens:
 // closed and opened again before the answer, it is the same start still on its way, and never a
@@ -17,9 +17,9 @@ import type { Choices } from './composer-choices'
 import { folderShort, PASTE_AS_FILE, screenChoices } from './composer-data'
 import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, PlusMenu, ShowMenu } from './composer-menus'
 import { Glyph } from './glyphs'
-import { displayKey, type Id, refusal, useBackendTakes, whenLetGo } from './lib'
+import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
 import { usePhone } from './pop'
-import { newClientId, type ScreenRow, startRefusal } from './start-data'
+import { appChoices, newClientId, type ScreenRow, startRefusal } from './start-data'
 import { type StartGoing, startWith } from './startfiles'
 
 /** Text that was pasted and became a file of its own, which can be put back into the words. */
@@ -119,6 +119,8 @@ export function Composer({
   const [menu, setMenu] = useState<MenuName | null>(null)
   const { busy, going, said: refused } = useSyncExternalStore(hearSending, () => sending)
   const [filled, setFilled] = useState<string | null>(opened?.note ?? null)
+  /** Whether a start was asked for where no machine has an agent app to start, which the composer then says how to mend. */
+  const [noApp, setNoApp] = useState(false)
   const field = useRef<HTMLTextAreaElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const anchors = useRef<Partial<Record<MenuName, HTMLElement | null>>>({})
@@ -172,6 +174,8 @@ export function Composer({
     // One start at a time, whichever composer sent the one that is on its way
     if (sending.busy) return
     if (!typed) return onNope()
+    // With no agent app on any machine there is nothing to choose: the composer says how to connect one, and keeps the words and files
+    if (!c.app && !c.machines.some((m) => appChoices(m).some((a) => a.startable))) return setNoApp(true)
     // What is in the way is shown where it is chosen
     if (!c.machine || !c.online) return setMenu('machine')
     if (!c.app) return setMenu('model')
@@ -246,6 +250,16 @@ export function Composer({
   // What the composer says in a row of its own, where something is in the way
   let note: { tone: 'bad' | 'wait'; text: ReactNode; act?: { label: string; run: () => void } } | null = null
   if (said) note = { tone: 'bad', text: said }
+  else if (noApp && !c.app)
+    note = {
+      tone: 'wait',
+      text: (
+        <>
+          No agent app is connected yet. Install one and run <code>it setup</code>, or add a machine that has one. What you wrote stays here.
+        </>
+      ),
+      act: { label: 'Open Machines', run: () => navigate('/machines') },
+    }
   else if (refusedFiles) note = { tone: 'wait', text: refusedFiles, act: { label: 'Got it', run: () => onRefusedFiles(null) } }
   else if (going?.waiting) note = { tone: 'wait', text: 'It cannot be reached just now. The files go as soon as it can be, and the start with them.' }
   else if (filled) note = { tone: 'wait', text: filled }
