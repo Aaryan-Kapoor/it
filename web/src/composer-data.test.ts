@@ -193,6 +193,18 @@ describe('the machines', () => {
     ])
     expect(machineChoices([laptop], 'opencode', NOW)[0]!.state).toBeNull()
   })
+
+  test('one whose It is too old to start its connected apps says to update It there, not that it has no agent app', () => {
+    // As an It from before starts tells it: its apps connected, and no start it can make
+    const older = { ...studio, id: 'm7', name: 'den', connectorVersion: '0.1.45', starts: [] }
+    const unsaid = { ...older, id: 'm8', name: 'loft', starts: undefined }
+    expect(machineChoices([older, unsaid], 'codex', NOW).map((m) => [m.name, m.usable, m.state])).toEqual([
+      ['den', false, 'update It there'],
+      ['loft', false, 'update It there'],
+    ])
+    // Where it is not there at all, that is said first
+    expect(machineChoices([{ ...older, lastSeenAt: NOW - 3_600_000 }], 'codex', NOW)[0]!.state).toBe('offline')
+  })
 })
 
 describe('the folder and the screens', () => {
