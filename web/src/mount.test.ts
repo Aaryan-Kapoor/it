@@ -366,7 +366,7 @@ describe('where a page is shown', () => {
       /** The browser saying that the site's policy refused something, as it says it to the site's document. */
       const refuses = (directive: string) =>
         act(async () => {
-          document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), { effectiveDirective: directive }))
+          document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), { effectiveDirective: directive, disposition: 'enforce' }))
           await tick()
         })
       const loads = () =>
@@ -397,6 +397,31 @@ describe('where a page is shown', () => {
       expect(asked('mounts:create').length).toBe(2)
       expect(host.querySelector('iframe')?.getAttribute('src')).toBe(`${PAGES}/open/ticket-for-mount-2`)
     })
+
+  test('a page whose frame the browser reports against a policy that only reports, as an extension such as NoScript sets on every document, is not shown again', async () => {
+    const page = await show()
+    /** The browser reporting the page's own frame against a report-only policy, as it does with every load. */
+    const reported = () =>
+      act(async () => {
+        document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), { effectiveDirective: 'frame-src', disposition: 'report' }))
+        await tick()
+      })
+    const loads = () =>
+      act(async () => {
+        page.frame.dispatchEvent(new Event('load'))
+        await tick()
+      })
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    // In either order: the frame was never refused
+    await reported()
+    await loads()
+    await act(() => tick(2100))
+    await loads()
+    await reported()
+    await act(() => tick(50))
+    expect(asked('mounts:create').length).toBe(1)
+    expect(host.querySelector('iframe')?.getAttribute('src')).toBe(`${PAGES}/open/ticket-for-mount-1`)
+  })
 
   test('a frame whose page never says hello is given up on, and the site tries again by itself with a new mount', async () => {
     vi.useFakeTimers()
