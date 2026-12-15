@@ -216,7 +216,8 @@ export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: n
 /**
  * Every card, in no order: one for each workspace, with the page its conversation opened last as
  * its picture, and one for each page that is no workspace's face, but a workspace's page that has
- * nothing published yet.
+ * nothing published yet. An archived workspace is put away with the page it shows, which is no
+ * card of its own either.
  */
 export function cardsOf(
   pages: readonly PageCardRow[],
@@ -229,14 +230,21 @@ export function cardsOf(
   const faces = new Set<string>()
   const cards: GridCard[] = []
   for (const w of workspaces) {
-    if (w.archivedAt) continue
     const face = w.face ? (bySlug.get(w.face.slug) ?? null) : null
     if (face) faces.add(face.slug)
-    cards.push(cardOfWorkspace(w, face, screens, now, seen))
+    if (!w.archivedAt) cards.push(cardOfWorkspace(w, face, screens, now, seen))
   }
-  for (const p of pages) if (!faces.has(p.slug) && !staged(p)) cards.push(cardOfPage(p, screens, now, seen))
+  const listed = new Set(workspaces.filter((w) => !w.archivedAt).map((w) => w.key))
+  for (const p of pages) if (!faces.has(p.slug) && !staged(p) && !putAway(p, listed)) cards.push(cardOfPage(p, screens, now, seen))
   return cards
 }
+
+/**
+ * Whether a page is the one an archived workspace shows, as the backend says of each page: the
+ * workspace's list leaves archived ones out, and its page goes with it. Backends from before that
+ * say no `face`, and their pages are cards as they were.
+ */
+const putAway = (p: PageCardRow, listed: ReadonlySet<string>): boolean => p.face === true && Boolean(p.workspace) && !listed.has(p.workspace!)
 
 /**
  * Whether a page is a workspace's and has nothing published yet: its agent is still putting it up,
@@ -262,6 +270,7 @@ export interface Findable {
 export function findable(pages: readonly PageCardRow[], workspaces: readonly WorkspaceCardRow[] | undefined): Findable[] {
   const listed = (workspaces ?? []).filter((w) => !w.archivedAt)
   const faces = new Set(listed.map((w) => w.face?.slug).filter((s): s is string => Boolean(s)))
+  const keys = new Set(listed.map((w) => w.key))
   const bySlug = new Map(pages.map((p) => [p.slug, p]))
   return [
     ...listed.map((w) => ({
@@ -273,7 +282,7 @@ export function findable(pages: readonly PageCardRow[], workspaces: readonly Wor
       href: `/w/${w.key}`,
     })),
     ...pages
-      .filter((p) => !faces.has(p.slug) && !staged(p))
+      .filter((p) => !faces.has(p.slug) && !staged(p) && !(workspaces && putAway(p, keys)))
       .map((p) => ({ id: p.id, slug: p.slug, title: p.title, agent: p.agent, updatedAt: p.updatedAt, href: `/p/${encodeURIComponent(p.slug)}` })),
   ]
 }

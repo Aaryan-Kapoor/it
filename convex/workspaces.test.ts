@@ -727,6 +727,40 @@ describe('the pages of a workspace', () => {
     await f.owner.mutation(api.artifacts.remove, { artifactId: page })
     expect((await f.owner.query(api.workspaces.get, { key })).face).toBeNull()
   })
+
+  test('when the page it shows is deleted, it shows the one its conversation opened before, and goes back to its words only with none left', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    await begin(f, key, 'run-1', 'thread-6')
+    const page = (slug: string) =>
+      f.t.run((ctx) =>
+        ctx.db.insert('artifacts', {
+          userId: f.ids.user,
+          slug,
+          title: slug,
+          currentVersion: 1,
+          lastVersion: 1,
+          bytes: 1,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          machineId: f.ids.laptop,
+          session: { harness: 'codex', id: 'thread-6' },
+        }),
+      )
+    const plan = await page('the-plan')
+    const preview = await page('preview')
+    for (const slug of ['the-plan', 'preview']) {
+      vi.advanceTimersByTime(1000)
+      await f.laptop.mutation(api.displays.show, { slug, session: { harness: 'codex', id: 'thread-6' } })
+    }
+    expect((await f.owner.query(api.workspaces.get, { key })).face?.slug).toBe('preview')
+    await f.laptop.mutation(api.artifacts.remove, { artifactId: preview })
+    expect((await f.owner.query(api.workspaces.get, { key })).face?.slug).toBe('the-plan')
+    // And it is the workspace's page on Pages, and no card of its own
+    expect((await f.owner.query(api.artifacts.list, {})).map((a) => [a.slug, a.face ?? false])).toEqual([['the-plan', true]])
+    await f.laptop.mutation(api.artifacts.remove, { artifactId: plan })
+    expect((await f.owner.query(api.workspaces.get, { key })).face).toBeNull()
+  })
 })
 
 describe('what the person does on a workspace’s pages', () => {

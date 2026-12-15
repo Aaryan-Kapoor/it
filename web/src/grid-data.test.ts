@@ -202,6 +202,16 @@ describe('the cards', () => {
     expect(c['w:wstop']).toMatchObject({ state: 'rest', mark: 'Stopped' })
   })
 
+  test('the page an archived workspace shows is put away with it, and is no card or finding of its own', () => {
+    // The backend lists no archived workspace, and says of its page that it is that workspace's face
+    const pages = [page('plan', { workspace: 'wold', face: true }), page('notes', { workspace: 'wold' }), page('mine', { workspace: 'wa', face: true })]
+    const listed = [ws('wa', { face: { slug: 'mine', title: 'Page mine', version: 1 } })]
+    expect(cards(pages, listed).map((c) => c.key)).toEqual(['w:wa', 'p:notes'])
+    expect(findable(pages, listed).map((x) => x.href)).toEqual(['/w/wa', '/p/notes'])
+    // Without the workspaces, as a screen that lists none has it, the pages are what there is
+    expect(findable(pages, undefined).map((x) => x.href)).toEqual(['/p/plan', '/p/notes', '/p/mine'])
+  })
+
   test('the line under a card names the other screen that shows it, or that it is to be shown on', () => {
     const tv = screen({ id: 'd-tv', name: 'TV' })
     const here = screen({ id: 'd-here', name: 'Desk', here: true, shows: { slug: 'plan', title: 'Plan', workspace: null } })
