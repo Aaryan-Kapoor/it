@@ -143,8 +143,13 @@ describe('the box a person types to a page’s agent in', () => {
       // A few seconds on with no answer, as when It cannot be reached, it is not said to be on its way
       await act(async () => void (await vi.advanceTimersByTimeAsync(4100)))
       expect(status()).toBe('Saved on this browser, not sent yet')
-      expect(box()!.value).toBe('are you there')
+      // Said above the box, which is empty for the next message: what is typed now is not written onto this one
+      expect(box()!.value).toBe('')
+      expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('are you thereSaved here, not sent yet')
+      await type('and the next')
       await act(async () => answer!.accept({ actionId: 'a1' }))
+      expect(box()!.value).toBe('and the next')
+      expect(messageMutation.mock.calls.map((c) => c[1].text)).toEqual(['are you there'])
       expect(outbox.anyUnsaved()).toBe(false)
       expect(status()).toBeNull()
     } finally {

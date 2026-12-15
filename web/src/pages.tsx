@@ -947,8 +947,9 @@ function Talk({
   const id = useRef(fresh())
   const pendingDraft = useRef<{ id: string; edits: number } | null>(null)
   useEffect(() => {
-    // Words kept in this browser are put back in the box only where it is empty: what was typed since is never written over
-    if (restored && pendingDraft.current?.id !== restored.id && edits.current === 0 && !sending && !text) {
+    // Words It refused are put back in the box to be mended, and only where it is empty: what was
+    // typed since is never written over. Words still on their way are said above the box instead
+    if (restored?.refused && pendingDraft.current?.id !== restored.id && edits.current === 0 && !sending && !text) {
       setText(restored.text)
       id.current = restored.id
       pendingDraft.current = { id: restored.id, edits: edits.current }
@@ -1053,8 +1054,6 @@ function Talk({
   const send = async () => {
     const typed = text.trim()
     if (!typed || sending) return
-    // The box can be typed in while this is on its way. An edit back to the same words is still
-    // a draft of its own, so it is cleared only where nothing has been typed since.
     const sent = edits.current
     if (restored?.refused) {
       dismissMessage(user, artifactId, restored.id)
@@ -1064,13 +1063,18 @@ function Talk({
     pendingDraft.current = { id: id.current, edits: sent }
     setSending(true)
     setError('')
+    // The box is emptied as the message goes: it is kept in this browser until It has it, and
+    // said above the box meanwhile, so that what is typed next is a message of its own and not
+    // one written onto it, while It cannot be reached as much as while it can
+    setText('')
     try {
       await message(convex, user, artifactId, id.current, typed)
       id.current = fresh()
       setLastSent(typed)
-      if (edits.current === sent) setText('')
     } catch (err) {
       if (!pendingMessage(user, artifactId)) pendingDraft.current = null
+      // Not sent: the words are put back to be mended, where nothing has been typed since
+      change((d) => (d.text ? d : { ...d, text: typed }))
       setError(refusal(err).message)
     } finally {
       setSending(false)
