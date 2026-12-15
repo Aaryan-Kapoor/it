@@ -77,6 +77,14 @@
   box-shadow: inset 0 0 0 1.5px var(--wait);
 }
 
+/* The card that has the keys is ringed, over the edge that the pointer, the keys in its tray or a
+   call give a card, so that it is told from the one under the pointer */
+.page-card[data-state] .card-preview:focus-visible::after {
+  box-shadow:
+    inset 0 0 0 2px var(--ring),
+    inset 0 0 0 4px color-mix(in oklab, var(--bg) 70%, transparent);
+}
+
 /* A workspace's agent's latest words, where it has no picture yet: the oldest go out of sight at the top first */
 .card-words {
   position: absolute;
