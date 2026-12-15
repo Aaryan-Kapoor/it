@@ -133,8 +133,8 @@
   height: 56px;
   padding: 0 16px;
   pointer-events: none;
-  /* What scrolls up under it fades out before it reaches the title */
-  background: linear-gradient(to bottom, var(--bg) 55%, transparent);
+  /* What scrolls up under it fades out before it reaches the title, and is gone under the line beneath it */
+  background: linear-gradient(to bottom, var(--bg) 84%, transparent);
 }
 .ws-corner > * {
   pointer-events: auto;
