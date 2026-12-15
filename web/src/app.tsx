@@ -19,6 +19,7 @@ import {
   doneLeaving,
   forgetDisplayKey,
   hasSignOutToken,
+import { barEdge, noticesEdge } from './edges'
   type Id,
   isLeaving,
   keepSignOutToken,
@@ -1083,7 +1084,12 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               }
               onTour={() => setTour(true)}
             />
-            {!showing && notices}
+            {/* Over the first screen, which is drawn over the site, and measured, so that it begins under them */}
+            {!showing && (
+              <div ref={noticesEdge} className="site-notices">
+                {notices}
+              </div>
+            )}
             {view}
           </Site>
         </Activity>
@@ -1169,7 +1175,8 @@ function TopBar({
     </a>
   )
   return (
-    <header className="bar grid-header">
+    // Measured, for what is placed under it: it takes more than one row on a narrower window
+    <header ref={barEdge} className="bar grid-header">
       <div className="grid-brand">
         <a
           className="mark grid-title"

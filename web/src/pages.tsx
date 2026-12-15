@@ -21,6 +21,7 @@ import {
 } from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
+import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
@@ -528,7 +529,7 @@ export function PageView({
   if (!page) return <main className="page-view" role="status" />
   return (
     <main className="page-view">
-      <header className="page-bar page-nav">
+      <header ref={barEdge} className="page-bar page-nav">
         {underWay && <span className="page-progress" aria-hidden="true" />}
         {!lockedHere && (
           <button type="button" className="back-btn" aria-label={`Back to your ${NOUN.many}`} title="Back (esc)" onClick={() => navigate('/')}>

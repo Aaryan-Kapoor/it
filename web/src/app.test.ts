@@ -978,6 +978,15 @@ describe('the owner, where It has workspaces', () => {
     expect(host.querySelector('.list-head h2')!.textContent).toBe('Machines')
   })
 
+  test('where the site’s bar ends is kept for what is placed under it, and is let go with the bar', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    // Its height, which a stand-in browser does not lay out, and the top of what holds it
+    expect(document.documentElement.style.getPropertyValue('--bar-h')).toBe('0px')
+    await act(async () => root.render(null))
+    expect(document.documentElement.style.getPropertyValue('--bar-h')).toBe('')
+  })
+
   test('the address the grid of pages had still shows it, and becomes the one it has now', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/pages')

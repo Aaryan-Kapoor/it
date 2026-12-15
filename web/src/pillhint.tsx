@@ -3,6 +3,7 @@
 // or once the pill is used. It never takes the keyboard, and is not drawn while the pill holds
 // anything or a call waits, so it comes between the person and nothing they are doing.
 import { useState } from 'react'
+import { measuring } from './edges'
 import { used, useShown } from './used'
 import { openWhatsNew } from './whatsnew'
 
@@ -26,6 +27,13 @@ export const notePillHinted = (): void => {
     // Where nothing can be kept, the note goes for as long as the tab is open, which is all there is
   }
 }
+
+/**
+ * How much of the foot of the screen the note takes over the pill: its own height and the gap
+ * under it. What scrolls under the pill keeps that much more room at its foot while the note is
+ * there, so that nothing is left under it (grid.css).
+ */
+const noteRoom = measuring('--pl-note-h', (el) => el.offsetHeight + 12)
 
 /** The note itself, over the pill. `onTry` opens the composer. */
 export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => void }) {
@@ -53,6 +61,7 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => v
       <p>
         <b className="pl-hint-new">New</b> Start an agent from here. When one needs you, it shows up here too.
       </p>
+      ref={noteRoom}
       <span className="pl-hint-row">
         <button
           type="button"
