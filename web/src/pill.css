@@ -763,7 +763,9 @@
 }
 /* Under the head, the small page of the call in view, on its agent's own ground, which comes in
    as the page draws it: nothing of the site's is painted under it first. The others that are
-   framed lie under it, out of sight and out of reach, so that the window knows the tallest */
+   framed lie under it, out of sight and out of reach, so that the window knows the tallest. They
+   are clear rather than hidden: a browser draws no frame of a page it holds hidden, and one never
+   drawn never says how tall it is */
 .cw-body {
   position: relative;
   flex: none;
@@ -772,11 +774,11 @@
 .cw-page {
   position: absolute;
   inset: 0;
-  visibility: hidden;
+  opacity: 0;
   pointer-events: none;
 }
 .cw-page[data-in] {
-  visibility: visible;
+  opacity: 1;
   pointer-events: auto;
 }
 .cw-page .call-frame {
