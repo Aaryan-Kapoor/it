@@ -1714,6 +1714,8 @@ describe('erasing everything', () => {
     })
     await settle()
     expect(host.textContent).toContain('Connect this browser')
+    // Whoever is at this tab is told why it is no longer paired
+    expect(host.textContent).toContain('This browser was signed out from another tab or another of your browsers')
     expect(kept()).toEqual([])
     expect(errors).toEqual([])
   })
@@ -1736,8 +1738,9 @@ describe('signing out', () => {
     expect(order).toEqual(['displays:signOut', 'displays:signOutConfirmed', '/session/end', '/session/end'])
     expect(asked.find((a) => a.what === 'displays:signOut')!.args).toEqual({ key: localStorage.getItem('it.display') })
     expect(host.textContent).toContain('Connect this browser')
-    // It was confirmed that the pages had stopped, so nothing is said about their going on a while
+    // It was confirmed that the pages had stopped, so nothing is said about their going on a while, nor of being signed out from elsewhere
     expect(host.textContent).not.toContain('may go on working')
+    expect(host.textContent).not.toContain('another of your browsers')
     // The display's key is kept: paired again, this browser is the display it was
     expect(localStorage.getItem('it.display')).not.toBeNull()
   })

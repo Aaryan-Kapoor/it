@@ -83,6 +83,14 @@ export function App() {
   // Whose clicks may be sent from this browser right now: the person it is paired for, and
   // nobody else's. Which session of theirs it is goes with it, for whatever is begun under one
   outboxBelongsTo(paired ? user : null, paired ? session : null, loaded)
+  // A tab that was paired and did not sign itself out was signed out from elsewhere: said on the
+  // pairing screen it comes to, so that whoever is at it knows why the page went. Judged before
+  // anything below lets go of this tab's own leaving
+  if (paired) endedHere = 'paired'
+  else if (loaded && endedHere === 'paired') {
+    endedHere = (isLeaving() && !forgottenHere) || wasErasedHere() ? null : 'elsewhere'
+    forgottenHere = false
+  }
   // Leaving is one session's doing. When the browser turns out to be under another (it was
   // paired again in another tab meanwhile), whoever is here now did not ask to leave
   const under = useRef(session)
@@ -246,12 +254,17 @@ function ScreenOffered({ onDecline }: { onDecline?: () => void }) {
 }
 
 /** What a browser that is not paired shows: the command that gets a code, and where to put the code. */
+/** Whether this tab was paired, and then whether its pairing ended by something done elsewhere: in another tab, or another of the person's browsers. */
+let endedHere: 'paired' | 'elsewhere' | null = null
+/** This display was found forgotten from another browser, and this tab is signing itself out for it. */
+let forgottenHere = false
+
 function NotPaired() {
   const { code, wait } = useSession()
   // Signing out went ahead before it was confirmed that pages open on this display had stopped
   // working. They will, as soon as that is confirmed; until then the person is told the truth.
   const [note] = useState(() => {
-    const had = sessionStorage.getItem('it.signout.note') === '1'
+    const had = sessionStorage.getItem('it.signout.note')
     sessionStorage.removeItem('it.signout.note')
     return had
   })
@@ -268,9 +281,14 @@ function NotPaired() {
           <Mark />
         </h1>
         <p className="door-line">Connect this browser</p>
-        {note && (
+        {note === '1' && (
           <p className="door-note" role="status">
             This browser is signed out. A page that was open on this display may go on working for a moment yet; close its tab to be sure.
+          </p>
+        )}
+        {note !== '1' && endedHere === 'elsewhere' && (
+          <p className="door-note" role="status">
+            This browser was signed out from another tab or another of your browsers, as when this display is forgotten there. Pair it again to use it.
           </p>
         )}
         {erased && (
@@ -806,6 +824,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               })
             return again(0)
           }
+          forgottenHere = true
           startLeaving()
           abandonOutbox(user)
           // If signing out does not work, the site starts again: registering is then refused, and
