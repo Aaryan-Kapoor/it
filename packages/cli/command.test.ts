@@ -4776,7 +4776,7 @@ describe.skipIf(process.platform === 'win32')('a page another conversation made'
       const updated = await run(m, ['update', 'board', '--html', '<p>hi</p>'], mine)
       expect(begun().take).toBeUndefined()
       expect(printed(updated).note).toBe(
-        'What is done on this page goes to another conversation, the one that made it, and not to this one. If the person is to be answered here, publish it again with --take.',
+        'What is done on this page goes to another conversation, the one that has it now, and not to this one. If the person is to be answered here, publish it again with --take.',
       )
       expect(printed(await run(m, ['update', 'board', '--html', '<p>hi</p>', '--take'], mine)).note).toMatch(/is this one’s now/)
       // Asked for in the shape of `it create`, with the id in --id and a title in front of it, it is taken as that
