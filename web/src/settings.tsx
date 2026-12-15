@@ -15,6 +15,7 @@ import { breakable, Dialog, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { keepLiveFirst, liveFirstNow } from './grid-data'
 import {
+  agentName,
   ago,
   api,
   doneLeaving,
@@ -54,6 +55,32 @@ interface DisplayRow {
   lockedTo?: { id: string; slug: string; title: string } | null
 }
 
+/** A page a display can be locked to, as the list of pages gives it. */
+interface Lockable {
+  id: string
+  title: string
+  version?: number | null
+  agent?: string | null
+  machine?: string | null
+  updatedAt?: number
+}
+
+/**
+ * The pages a display can be locked to, each by its title, and where two share a title, with its
+ * agent app, its machine and when it last changed beside it, so that the two can be told apart.
+ */
+export function lockChoices(pages: Lockable[], now: number): { id: string; said: string }[] {
+  const titles = new Map<string, number>()
+  for (const p of pages) titles.set(p.title, (titles.get(p.title) ?? 0) + 1)
+  return pages.map((p) => ({
+    id: p.id,
+    said:
+      (titles.get(p.title) ?? 0) > 1
+        ? [p.title, agentName(p.agent ?? null), p.machine, p.updatedAt === undefined ? null : ago(p.updatedAt, now)].filter(Boolean).join(' · ')
+        : p.title,
+  }))
+}
+
 /** Turning notifications on here, refused in a sentence that says what stands in the way, and what to do, where they could not be turned on. */
 function pushOn(convex: ReturnType<typeof useConvex>): Promise<void> {
   return turnOnPush(convex).then((r) => {
@@ -90,7 +117,7 @@ function DisplayItem({
   now: number
   along?: string
   /** The pages a display can be locked to, where the owner is offered that. */
-  pages?: { id: string; title: string; version?: number | null }[]
+  pages?: Lockable[]
 }) {
   const [error, act] = useAct()
   const refused = useRef<HTMLParagraphElement>(null)
@@ -247,13 +274,14 @@ function DisplayItem({
               }
             >
               <option value="">No page</option>
-              {pages
-                .filter((p) => p.version !== null || p.id === d.lockedTo?.id)
-                .map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                  </option>
-                ))}
+              {lockChoices(
+                pages.filter((p) => p.version !== null || p.id === d.lockedTo?.id),
+                now,
+              ).map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.said}
+                </option>
+              ))}
             </select>
           </label>
         )}
@@ -306,7 +334,7 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
   // And so does forgetting one whose browser signed itself out: what that browser let in stayed then, and goes now
   const left = useQuery(api.sessions.leftBehind, {}) as { display: string; along: Paired['along'] }[] | undefined
   // The pages a display can be locked to
-  const pages = useQuery(api.artifacts.list, {}) as { id: string; title: string; version?: number | null }[] | undefined
+  const pages = useQuery(api.artifacts.list, {}) as Lockable[] | undefined
   const alongWith = (display: string) =>
     goesAlong(paired?.find((s) => s.displays.some((d) => d.id === display))?.along ?? left?.find((l) => l.display === display)?.along, me)
   const now = useNow()

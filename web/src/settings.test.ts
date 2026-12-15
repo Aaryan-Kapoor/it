@@ -676,6 +676,24 @@ describe('Settings where agents are not started from Pages', () => {
   })
 })
 
+describe('the pages a display can be locked to', () => {
+  test('are each told apart where two share a title, by their app, machine and age, and by title alone otherwise', async () => {
+    const { lockChoices } = await import('./settings')
+    const now = Date.UTC(2026, 11, 1, 12)
+    const page = (id: string, title: string, agent: string, machine: string, ago: number) => ({ id, title, version: 1, agent, machine, updatedAt: now - ago })
+    expect(
+      lockChoices(
+        [
+          page('p1', 'Pricing', 'codex', 'the laptop', 5 * 60_000),
+          page('p2', 'Pricing', 'claude-code', 'the studio', 2 * 86_400_000),
+          page('p3', 'Bills', 'codex', 'the laptop', 60_000),
+        ],
+        now,
+      ).map((c) => c.said),
+    ).toEqual(['Pricing · Codex · the laptop · 5 min ago', 'Pricing · Claude Code · the studio · 2 d ago', 'Bills'])
+  })
+})
+
 describe('the Displays page', () => {
   test('lists the display it is read on first, wherever it stands among the rest', async () => {
     watched['displays:list'] = [DISPLAYS[1], DISPLAYS[0]]
