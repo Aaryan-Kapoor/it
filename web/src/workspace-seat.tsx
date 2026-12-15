@@ -374,7 +374,7 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
           <MoreButton menu={p.menu} small apart />
         </div>
         {last && <p className="ws-dockbox-said">{last.text}</p>}
-        {p.allowed.type && <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} compact />}
+        {p.allowed.type && <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} compact startsAgain={p.line.kind === 'failed'} />}
       </div>
       {/* Its menu hangs from the seat, outside the room the page gave it, which would cut it off */}
       <SeatMenu {...p.menu} />
@@ -434,7 +434,7 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
         </div>
         {p.allowed.type ? (
           <div className="ws-p-foot">
-            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} autoFocus={typeFirst} />
+            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} autoFocus={typeFirst} startsAgain={line.kind === 'failed'} />
             <div className="ws-p-hint">
               <span>
                 <span className="kbd">⏎</span> send
@@ -656,6 +656,7 @@ export function TypeBox({
   className,
   children,
   focusKey,
+  startsAgain = false,
 }: {
   app: string
   /** The workspace whose draft this box shows. */
@@ -669,12 +670,20 @@ export function TypeBox({
   children?: ReactNode
   /** Changes when something outside asks for the box to have the keyboard. */
   focusKey?: number
+  /** Whether what is sent starts the agent again, as after a start that never began its conversation. */
+  startsAgain?: boolean
 }) {
   const takesFiles = useBackendTakes(TAKES.workspaceFiles)
   const [draft, change] = useDraft(draftKey)
   const text = draft.text
   const setText = (t: string) => change((d) => ({ ...d, text: t }))
-  const [sending, setSending] = useState(false)
+  // What was sent from here and is still on its way, and how much of it the next waits for. Words
+  // alone are kept in this browser and shown as the person's the moment they are sent, and go to
+  // It in the order they were sent, however long It takes to answer: the box is free for the next
+  // at once. Files take a moment to be kept, and the next waits for that, so as not to go first;
+  // and what starts the agent again is one start, which the next waits for too
+  const [going, setGoing] = useState(0)
+  const [ahead, setAhead] = useState(0)
   const [refused, setRefused] = useState<string | null>(null)
   const att = useAttach(setRefused, [draft.files, (fn) => change((d) => ({ ...d, files: fn(d.files) }))])
   const box = useRef<HTMLTextAreaElement>(null)
@@ -692,7 +701,9 @@ export function TypeBox({
   const something = text.trim() !== '' || att.files.length > 0
   /** Sends these words and files. Where they cannot be sent, they are put back only into an empty box, and kept beside it otherwise. */
   const sendThese = async (words: string, files: Picked[]) => {
-    setSending(true)
+    const step = files.length || startsAgain ? 1 : 0
+    setGoing((n) => n + 1)
+    setAhead((n) => n + step)
     setRefused(null)
     const giveBack = () =>
       changeDraft(draftKey, (d) => (!d.text.trim() && !d.files.length ? { ...d, text: words, files, failed: null } : { ...d, failed: { text: words, files } }))
@@ -708,11 +719,12 @@ export function TypeBox({
       giveBack()
       say(refusal(err).message, 'error')
     } finally {
-      setSending(false)
+      setGoing((n) => n - 1)
+      setAhead((n) => n - step)
     }
   }
   const send = async () => {
-    if (!something || sending) return
+    if (!something || ahead) return
     const words = text
     const files = att.files
     change((d) => ({ ...d, text: '', files: [], failed: null }))
@@ -735,7 +747,7 @@ export function TypeBox({
           <button
             type="button"
             className="ws-box-again"
-            disabled={sending}
+            disabled={going > 0}
             onClick={() => {
               changeDraft(draftKey, (d) => ({ ...d, failed: null }))
               void sendThese(failed.text, failed.files)
@@ -791,7 +803,7 @@ export function TypeBox({
         </span>
       )}
       {children}
-      <button type="submit" className="ws-send" disabled={sending || !something} aria-label="Send" title="Send (enter)">
+      <button type="submit" className="ws-send" disabled={ahead > 0 || !something} aria-label="Send" title="Send (enter)">
         {I.send(compact ? 13 : 15)}
       </button>
     </form>

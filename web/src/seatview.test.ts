@@ -270,6 +270,39 @@ describe('what is being typed to a workspace', () => {
   })
 })
 
+describe('a message sent while another is on its way', () => {
+  const sent: string[] = []
+  beforeEach(() => {
+    sent.length = 0
+    // It cannot be reached: what is sent waits, kept in this browser, until It can be
+    send = (t) => {
+      sent.push(t)
+      return new Promise(() => {})
+    }
+  })
+  const enter = () => act(async () => void box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+
+  test('goes at once after it, and the box is free for the next', async () => {
+    await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
+    await type('Use the staging database')
+    await enter()
+    await type('and do not touch production')
+    await enter()
+    expect(sent).toEqual(['Use the staging database', 'and do not touch production'])
+    expect(box().value).toBe('')
+  })
+
+  test('waits where what is sent starts the agent again, which is one start', async () => {
+    await seat({ open: true, line: { kind: 'failed', text: 'Did not start', after: 'Try again' }, w: { ...W, call: null, waitsOn: null } })
+    await type('Use the staging database')
+    await enter()
+    await type('and do not touch production')
+    await enter()
+    expect(sent).toEqual(['Use the staging database'])
+    expect(box().value).toBe('and do not touch production')
+  })
+})
+
 describe('an agent that called for the person and works on', () => {
   const stops = () => [...host.querySelectorAll('button')].filter((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''))
   test('is offered one Stop in each look of the seat, whatever its line says, and none once nothing runs', async () => {

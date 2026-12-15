@@ -660,7 +660,15 @@ function Forming(p: FormingProps) {
       </div>
       {p.allowed.type ? (
         <div className="ws-dock">
-          <TypeBox app={app} draftKey={w.key} onSend={p.onSend} placeholder={placeholder} className="ws-dock-in" focusKey={p.focusDock}>
+          <TypeBox
+            app={app}
+            draftKey={w.key}
+            onSend={p.onSend}
+            placeholder={placeholder}
+            className="ws-dock-in"
+            focusKey={p.focusDock}
+            startsAgain={startsAgain}
+          >
             {working && p.allowed.stop && (
               <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title="Stop (⌘.)">
                 {I.stop()} <span>{p.stopAsked || w.stopping ? 'Stopping…' : 'Stop'}</span>
