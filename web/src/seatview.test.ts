@@ -492,3 +492,59 @@ describe('the conversation in the open seat', () => {
     expect(body().scrollTop).toBe(2600)
   })
 })
+
+describe('the agent’s lines of what it was doing', () => {
+  const m = (id: string, who: 'person' | 'agent', at: number, delivery?: { is: 'saved' }) => ({ id, who, text: id, at, ...(delivery ? { delivery } : {}) })
+  const d = (text: string, at: number) => ({ text, at })
+  const order = (told: ({ said: { id: string } } | { doing: { text: string }[] })[]) =>
+    told.map((t) => ('said' in t ? t.said.id : `[${t.doing.map((l) => l.text).join(', ')}]`))
+
+  test('stand among the messages where each came, a run of them with no message between kept together', async () => {
+    const { toldInOrder } = await import('./workspace-seat')
+    const said = [
+      m('Plan the party', 'person', 0),
+      m('Leeds is 95 a head.', 'agent', 30),
+      m('Move the drinks', 'person', 40),
+      m('Drinks are at the bar.', 'agent', 70),
+    ]
+    const lines = [d('Pricing Leeds', 10), d('Reading the menu', 20), d('Moving the drinks', 50), d('Checking the bar', 70)]
+    expect(order(toldInOrder(said, lines))).toEqual([
+      'Plan the party',
+      '[Pricing Leeds, Reading the menu]',
+      'Leeds is 95 a head.',
+      'Move the drinks',
+      '[Moving the drinks]',
+      'Drinks are at the bar.',
+      // Heard in the same moment as a message, after it
+      '[Checking the bar]',
+    ])
+  })
+
+  test('are never put after what this browser still holds, which is the person’s newest whatever its own clock says', async () => {
+    const { toldInOrder } = await import('./workspace-seat')
+    // This browser's clock is a minute behind It's
+    const said = [m('Plan the party', 'person', 60_000), m('Leeds is 95 a head.', 'agent', 90_000), m('And Bolton?', 'person', 45_000, { is: 'saved' })]
+    expect(order(toldInOrder(said, [d('Pricing Leeds', 70_000), d('Pricing Bolton', 100_000)]))).toEqual([
+      'Plan the party',
+      '[Pricing Leeds]',
+      'Leeds is 95 a head.',
+      '[Pricing Bolton]',
+      'And Bolton?',
+    ])
+  })
+
+  test('are folded in the open seat where each run came, after the agent’s words as after the person’s', async () => {
+    const said = [m('Plan the party', 'person', NOW), m('Leeds is 95 a head.', 'agent', NOW + 30), m('Bolton is 104 a head.', 'agent', NOW + 60)]
+    await seat({
+      open: true,
+      line: { kind: 'idle', text: 'Done' },
+      w: { ...W, call: null, waitsOn: null },
+      conversation: said,
+      doings: [d('Pricing Leeds', NOW + 10), d('Pricing Bolton', NOW + 40), d('Checking the coach', NOW + 50)],
+    })
+    const rows = [...host.querySelectorAll('.ws-p-body > *')].map((r) =>
+      r.matches('.ws-m-trace') ? `[${[...r.querySelectorAll('div span')].map((s) => s.textContent).join(', ')}]` : r.firstChild?.textContent,
+    )
+    expect(rows).toEqual(['Plan the party', '[Pricing Leeds]', 'Leeds is 95 a head.', '[Pricing Bolton, Checking the coach]', 'Bolton is 104 a head.'])
+  })
+})

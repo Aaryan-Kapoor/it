@@ -41,7 +41,7 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { I, type MenuProps, openSearch, Seat, SeatMenu, seatClock, Title, TypeBox, useNewest, Who } from './workspace-seat'
+import { I, type MenuProps, openSearch, Seat, SeatMenu, seatClock, Title, TypeBox, toldInOrder, useNewest, Who } from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -559,10 +559,14 @@ function Forming(p: FormingProps) {
   useNewest(scroller, p.conversation, true)
 
   const firstSaid = p.conversation.find((m) => m.first)
-  const rest = p.conversation.filter((m) => !m.first)
   // The lines before the one it is on now: the one it is on is said large, and once only
   const before = w.doing ? p.doings.filter((d) => d.at < (w.doing?.at ?? 0)) : p.doings
   const past = (w.doing && before[before.length - 1]?.text === w.doing.text ? before.slice(0, -1) : before).slice(-4)
+  // Its lines among its words and the person's, each where it came, the one it is on now with them
+  const told = toldInOrder(
+    p.conversation.filter((m) => !m.first),
+    w.doing ? [...past, w.doing] : past,
+  )
   const clockMs =
     status === 'failed' && w.facts.ended
       ? w.facts.ended.at - w.createdAt
@@ -615,34 +619,34 @@ function Forming(p: FormingProps) {
                   </div>
                 ))}
               </div>
-              {(past.length > 0 || w.doing) && (
-                <div className="ws-doing">
-                  {past.map((d) => (
-                    <div key={`${d.at}:${d.text}`} className="ws-doing-past">
-                      {I.check()}
-                      <span>{d.text}</span>
-                    </div>
-                  ))}
-                  {w.doing && (
-                    <div key={w.doing.at} className={`ws-doing-now${working ? '' : ' is-still'}`} role="status" aria-live="polite">
-                      <i />
-                      <span className={working ? 'ws-shimmer' : undefined}>{w.doing.text}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-              {rest.map((m) =>
-                m.who === 'agent' ? (
-                  <p key={m.id} className="ws-words">
-                    {m.text}
+              {told.map((t) =>
+                'doing' in t ? (
+                  <div key={`doing-${t.doing[0]!.at}`} className="ws-doing">
+                    {t.doing.map((d) =>
+                      d === w.doing ? (
+                        <div key={d.at} className={`ws-doing-now${working ? '' : ' is-still'}`} role="status" aria-live="polite">
+                          <i />
+                          <span className={working ? 'ws-shimmer' : undefined}>{d.text}</span>
+                        </div>
+                      ) : (
+                        <div key={`${d.at}:${d.text}`} className="ws-doing-past">
+                          {I.check()}
+                          <span>{d.text}</span>
+                        </div>
+                      ),
+                    )}
+                  </div>
+                ) : t.said.who === 'agent' ? (
+                  <p key={t.said.id} className="ws-words">
+                    {t.said.text}
                   </p>
                 ) : (
-                  <div key={m.id} className="ws-you-said ws-you-said--later">
-                    {m.text && <p>{m.text}</p>}
-                    <FilesSent files={m.files} />
+                  <div key={t.said.id} className="ws-you-said ws-you-said--later">
+                    {t.said.text && <p>{t.said.text}</p>}
+                    <FilesSent files={t.said.files} />
                     <small>
-                      You, {timeOf(m.at)}
-                      {m.delivery && <span className={`ws-delivery is-${m.delivery.is}`}> · {deliverySaid(m.delivery, app)}</span>}
+                      You, {timeOf(t.said.at)}
+                      {t.said.delivery && <span className={`ws-delivery is-${t.said.delivery.is}`}> · {deliverySaid(t.said.delivery, app)}</span>}
                     </small>
                   </div>
                 ),

@@ -552,12 +552,46 @@ export function useNewest(scroller: RefObject<HTMLElement | null>, conversation:
   })
 }
 
-/** The conversation in the open seat: the person's words with where each has got to, the agent's words, and its lines of what it was doing folded between them. */
-function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings: { text: string; at: number }[]; app: string; now: number }) {
+/** A line the agent gave of what it was doing, and when It heard it. */
+export type Doing = { text: string; at: number }
+/** A message of the conversation, or a run of the agent's lines of what it was doing with no message between them. */
+export type Told = { said: Said } | { doing: Doing[] }
+/** What this browser still holds of the person's, and It has not yet: the newest of the conversation, timed by this browser's clock. */
+const HELD_HERE: ReadonlySet<string> = new Set(['sending', 'uploading', 'saved', 'refused'])
+
+/**
+ * The conversation with the agent's lines of what it was doing put among its messages, each
+ * where It heard it, so that a step stands by what it led to; lines with no message between them
+ * are a run. It timed both the messages and the lines by its own clock, and they are ordered by
+ * that alone: what this browser still holds was timed by the browser's own, which may be some way
+ * off It's, and is the person's newest, so it stays last.
+ */
+export function toldInOrder(conversation: Said[], doings: Doing[]): Told[] {
+  const lines = [...doings].sort((a, b) => a.at - b.at)
+  const out: Told[] = []
+  let next = 0
+  const before = (until: number) => {
+    const run: Doing[] = []
+    while (next < lines.length && lines[next]!.at < until) run.push(lines[next++]!)
+    if (run.length) out.push({ doing: run })
+  }
+  for (const m of conversation) {
+    before(m.delivery && HELD_HERE.has(m.delivery.is) ? Number.POSITIVE_INFINITY : m.at)
+    out.push({ said: m })
+  }
+  before(Number.POSITIVE_INFINITY)
+  return out
+}
+
+/** The conversation in the open seat: the person's words with where each has got to, the agent's words, and its lines of what it was doing folded among them, each run where it came. */
+function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings: Doing[]; app: string; now: number }) {
   const rows: ReactNode[] = []
-  for (let i = 0; i < conversation.length; i++) {
-    const m = conversation[i]!
-    const next = conversation[i + 1]
+  for (const told of toldInOrder(conversation, doings)) {
+    if ('doing' in told) {
+      rows.push(<Steps key={`steps-${told.doing[0]!.at}`} lines={told.doing} />)
+      continue
+    }
+    const m = told.said
     rows.push(
       m.who === 'person' ? (
         <div key={m.id} className="ws-m-you">
@@ -580,15 +614,13 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
         </div>
       ),
     )
-    // The lines it said it was doing after this message and before the next, folded into one row that opens to list them
-    const between = doings.filter((d) => d.at >= m.at && (!next || d.at < next.at))
-    if (m.who === 'person' && between.length) rows.push(<Steps key={`steps-${m.id}`} lines={between} />)
   }
   void now
   return <>{rows}</>
 }
 
-function Steps({ lines }: { lines: { text: string; at: number }[] }) {
+/** A run of the agent's lines of what it was doing, folded into one row that opens to list them. */
+function Steps({ lines }: { lines: Doing[] }) {
   return (
     <details className="ws-m-trace">
       <summary>
