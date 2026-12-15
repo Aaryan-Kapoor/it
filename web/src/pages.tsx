@@ -27,7 +27,7 @@ import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { Mounts, type Opening } from './mount'
-import { Bell, say } from './notifications'
+import { Bell, putAwayToasts, say } from './notifications'
 import {
   dismissMessage,
   message,
@@ -514,14 +514,16 @@ export function PageView({
   const takesLock = useBackendTakes(TAKES.displayLock)
   // Escape goes back, from wherever on the site's own part of the screen the keyboard is. With
   // something open over the page, the notifications among them, it closes that and no more, and
-  // in fullscreen it leaves fullscreen and no more
+  // in fullscreen it leaves fullscreen and no more. A line of its agent's out over the page goes
+  // back into the bubble (Talk), and notifications shown over it are put away, and no more
   useEffect(() => {
     if (lockedHere) return
     const key = (e: KeyboardEvent) =>
       e.key === 'Escape' &&
       !e.defaultPrevented &&
       !escapeLeavesFullscreen() &&
-      !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open') &&
+      !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open, .page-talk--peek') &&
+      !putAwayToasts() &&
       navigate('/')
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
@@ -1014,6 +1016,17 @@ function Talk({
   }, [open, lineAt])
   const waiting = !open && tucked && lineAt !== null
   useEffect(() => onWaiting(waiting), [waiting, onWaiting])
+  // Escape from anywhere on the site's part puts a line that is out back into the bubble, as it does from within it, and the page stays
+  const out = !open && !tucked && lineAt !== null
+  useEffect(() => {
+    if (!out) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !escapeLeavesFullscreen() && !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel'))
+        setTucked(true)
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [out])
   // How tall the agent's new line stands, for a notice to come up above it on a phone rather than over it
   const peeking = !open && !tucked && lineAt !== null
   useLayoutEffect(() => {

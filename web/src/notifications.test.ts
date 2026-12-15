@@ -194,3 +194,21 @@ test('one about a page that a workspace shows is opened in the workspace, from t
   expect(location.pathname).toBe('/w/wkey0000aaaaaaaaaaaa')
   history.replaceState(null, '', '/')
 })
+
+test('what is shown over the screen is put away at once, as Escape over a page does, which then has nothing more to put away', async () => {
+  const { Toasts, putAwayToasts, say } = await import('./notifications')
+  notes = []
+  await act(async () => root.render(createElement(Toasts)))
+  notes = [{ id: 'note-9', text: 'Your agent finished', slug: 'plan', sticky: true, buttons: [], at: Date.now() + 1000, seen: false, answer: null }]
+  await act(async () => {
+    say('Link copied')
+    root.render(createElement(Toasts))
+  })
+  expect(host.querySelectorAll('.toast').length).toBe(2)
+  let put = false
+  await act(async () => {
+    put = putAwayToasts()
+  })
+  expect([put, host.querySelectorAll('.toast').length]).toEqual([true, 0])
+  expect(putAwayToasts()).toBe(false)
+})

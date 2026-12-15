@@ -316,6 +316,21 @@ describe('what a page’s agent said above the page', () => {
     expect(line()).toBe('Bigger now.')
   })
 
+  test('goes back into the bubble on Escape with the keyboard on the bar, as from within it, and the page stays; the next Escape goes back', async () => {
+    page = { ...page, said: { text: 'Bigger now.', at: NOW - 60_000 } }
+    history.replaceState(null, '', '/p/plan')
+    await shown()
+    const link = host.querySelector<HTMLButtonElement>('.page-nav button[aria-label="Copy link"]')!
+    link.focus()
+    const pressEscape = () => act(async () => void link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    await pressEscape()
+    expect(host.querySelector('.page-talk--peek')).toBeNull()
+    expect(host.querySelector<HTMLButtonElement>('.talk-btn')!.getAttribute('data-waiting')).toBe('true')
+    expect(location.pathname).toBe('/p/plan')
+    await pressEscape()
+    expect(location.pathname).toBe('/')
+  })
+
   test('waits in the bubble while the agent has a call open for the page, which comes first', async () => {
     page = {
       ...page,

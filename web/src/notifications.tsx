@@ -135,6 +135,11 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
 /** A notification's words cut to a few, to name a button that belongs to it */
 const short = (text: string) => (text.length > 60 ? `${text.slice(0, 57).trimEnd()}…` : text)
 
+/** Puts away what is shown over the screen, by Toasts while it is there. */
+let toPutAway: (() => boolean) | null = null
+/** Puts away the notifications and words shown over the screen, as Escape over a page does. Says whether there were any. */
+export const putAwayToasts = (): boolean => toPutAway?.() ?? false
+
 /** New notifications, shown over whatever is on screen. */
 export function Toasts() {
   const notes = useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined
@@ -158,6 +163,20 @@ export function Toasts() {
     const timers = passing.split(',').map((id) => setTimeout(() => setGone((g) => new Set(g).add(id)), TOAST_MS))
     return () => timers.forEach(clearTimeout)
   }, [passing])
+
+  const shownIds = fresh.map((n) => n.id).join(',')
+  useEffect(() => {
+    const away = () => {
+      if (!shownIds && !own.length) return false
+      if (shownIds) setGone((g) => new Set([...g, ...shownIds.split(',')]))
+      for (const s of own) unsay(s.id)
+      return true
+    }
+    toPutAway = away
+    return () => {
+      if (toPutAway === away) toPutAway = null
+    }
+  }, [shownIds, own])
 
   // The region is there while nothing is in it, so that what comes into it is said: one made with its words already in it is often not
   return (
