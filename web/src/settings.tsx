@@ -705,6 +705,8 @@ export function Settings({
   const [typed, setTyped] = useState('')
 
   const [downloadNote, setDownloadNote] = useState('')
+  // Why the download did not start, said under its button, where it was pressed
+  const [downloadError, setDownloadError] = useState('')
   const preparing = useRef<AbortController | null>(null)
   useEffect(() => () => preparing.current?.abort(), [])
   const download = async () => {
@@ -713,7 +715,7 @@ export function Settings({
     const began = current().session
     setBusy(true)
     setDownloadNote('')
-    setError('')
+    setDownloadError('')
     try {
       const response = await fetch('/session/export/start', {
         method: 'POST',
@@ -734,7 +736,15 @@ export function Settings({
       link.remove()
       setDownloadNote('Check Downloads in your browser for progress or to cancel. If the download fails, discard any partial file and try again.')
     } catch (err) {
-      if (!stop.signal.aborted) setError(err instanceof Error ? err.message : 'The download could not start. Try again shortly.')
+      // A request that never reached It is the browser's own words, as "Failed to fetch": said as what it means
+      if (!stop.signal.aborted)
+        setDownloadError(
+          err instanceof TypeError
+            ? 'It could not be reached, so the download did not start. Try again when it is back.'
+            : err instanceof Error
+              ? err.message
+              : 'The download could not start. Try again shortly.',
+        )
     } finally {
       if (!stop.signal.aborted) setBusy(false)
       if (preparing.current === stop) preparing.current = null
@@ -849,6 +859,11 @@ export function Settings({
               </li>
             </ul>
             {downloadNote && <p role="status">{downloadNote}</p>}
+            {downloadError && (
+              <p className="error" role="alert">
+                {downloadError}
+              </p>
+            )}
           </section>
           <About />
         </>

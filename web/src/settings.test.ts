@@ -532,6 +532,19 @@ describe('downloading the records', () => {
     expect(button('Download my data')!.disabled).toBe(false)
   })
 
+  test('a download that cannot reach It says so in words, under its button, and not as the browser’s Failed to fetch', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    const { Settings } = await import('./settings')
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: null, onSignOut: () => {} }))
+    await press('Download my data')
+    const said = host.querySelector('[role="alert"]')!
+    expect(said.textContent).toBe('It could not be reached, so the download did not start. Try again when it is back.')
+    // In the same group as the button, and not under the rest of the page
+    expect(said.closest('section')).toBe(button('Download my data')!.closest('section'))
+  })
+
   test('leaving settings cancels a preparation that has not answered', async () => {
     let signal: AbortSignal | undefined
     vi.stubGlobal('fetch', (_path: string, init: RequestInit) => {
