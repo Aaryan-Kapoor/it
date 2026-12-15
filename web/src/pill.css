@@ -1164,8 +1164,6 @@
 }
 .starts-name {
   margin: 0 0 8px;
-  color: var(--fg-muted);
-  font-size: 13px;
 }
 .starts-row {
   display: flex;

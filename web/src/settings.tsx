@@ -569,37 +569,41 @@ function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: P
   const [stay, setStay] = useState(() => stayKept())
   const support = pushSupport()
   return (
-    <ul className="rows panel">
-      <SwitchRow
-        name="Working and Needs you first"
-        on={first}
-        onChange={() => {
-          keepLiveFirst(!first)
-          setFirst(!first)
-        }}
-      />
-      <SwitchRow
-        name="Stay on Pages when something starts"
-        on={stay}
-        onChange={() => {
-          keepStay(!stay)
-          setStay(!stay)
-        }}
-      />
-      {display && support !== 'unsupported' && (
+    // Named as every other group of Settings is, over the panel it names
+    <section>
+      <h3>Pages</h3>
+      <ul className="rows panel">
         <SwitchRow
-          name="Notify when a page needs you"
-          on={display.push}
-          title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : undefined}
-          sub={support === 'denied' && !display.push ? PUSH_BLOCKED : undefined}
+          name="Working and Needs you first"
+          on={first}
           onChange={() => {
-            // Turned off for the session that asked, and for no later one
-            const began = thisPairing()
-            void act(display.push ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex))
+            keepLiveFirst(!first)
+            setFirst(!first)
           }}
         />
-      )}
-    </ul>
+        <SwitchRow
+          name="Stay on Pages when something starts"
+          on={stay}
+          onChange={() => {
+            keepStay(!stay)
+            setStay(!stay)
+          }}
+        />
+        {display && support !== 'unsupported' && (
+          <SwitchRow
+            name="Notify when a page needs you"
+            on={display.push}
+            title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : undefined}
+            sub={support === 'denied' && !display.push ? PUSH_BLOCKED : undefined}
+            onChange={() => {
+              // Turned off for the session that asked, and for no later one
+              const began = thisPairing()
+              void act(display.push ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex))
+            }}
+          />
+        )}
+      </ul>
+    </section>
   )
 }
 
@@ -645,7 +649,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
   const props = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, below: true, onClose: close }
   return (
     <section className="starts">
-      <p className="starts-name">New pages start with</p>
+      <h3 className="starts-name">New pages start with</h3>
       <div className="starts-row">
         {control('model', 'cp-b', 'Model', <ModelSaid c={c} />, { lit: c.lit === 'model' })}
         {c.asking && control('asks', 'cp-b cp-asks', 'How it asks', <span>{c.asking.name}</span>, { danger: c.asking.never })}

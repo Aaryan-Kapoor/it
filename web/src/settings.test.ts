@@ -622,7 +622,10 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
   test('then three switches, each one line by its name, of which two are kept in this browser', async () => {
     pushes = 'ready'
     await settings()
-    expect([...host.querySelectorAll('.starts + .rows .row-name')].map((n) => n.textContent)).toEqual([
+    // Under a name of their own, set as the name of every other group of Settings is, as the name of what new pages start with is too
+    expect(host.querySelector('.starts + section > h3')!.textContent).toBe('Pages')
+    expect(host.querySelector('.starts > h3.starts-name')).not.toBeNull()
+    expect([...host.querySelectorAll('.starts + section .rows .row-name')].map((n) => n.textContent)).toEqual([
       'Working and Needs you first',
       'Stay on Pages when something starts',
       'Notify when a page needs you',
