@@ -6496,8 +6496,11 @@ fieldset.media-bar {
     position: absolute;
     inset: -5px -1px;
   }
-  /* A field takes the size a phone does not zoom into as it is typed in */
-  :where(input:not([type="checkbox"], [type="radio"]), select, textarea),
+  /* A field takes the size a phone does not zoom into as it is typed in. Named as elements and not
+     under :where(), whose selectors count for nothing: there the size every field inherits beat it */
+  input:not([type="checkbox"], [type="radio"]),
+  select,
+  textarea,
   .page-talk-box,
   .grid-search,
   .grid-sort,

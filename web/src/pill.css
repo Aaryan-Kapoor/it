@@ -1528,6 +1528,7 @@
 /* Where a finger types, a field's words are the size a phone does not zoom into */
 @media (pointer: coarse) {
   .pop-field,
+  .pop-field.pop-mono,
   .pop-search input {
     font-size: 16px;
   }
