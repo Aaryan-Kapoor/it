@@ -9,6 +9,7 @@ import { appChoiceName } from './appmark'
 import { agentName } from './lib'
 import { atWorkNow, type Work } from './pages'
 import { atWork, type PageRow, type ScreenRow, standing, type WorkspaceRow } from './start-data'
+import { failureOf, queued } from './workspace-words'
 
 /** One page as `artifacts.list` gives it, with what a card reads of its call and of its agent's work. */
 export interface PageCardRow extends PageRow {
@@ -48,8 +49,12 @@ export interface GridCard {
   state: CardState
   /** The agent's own sentence at the picture's foot: its call's words, or what it is doing. */
   sentence: string | null
-  /** The mark in the picture's corner, where the card has a state and no sentence to say it with. */
-  mark: 'Working' | 'Stopped' | 'Could not start' | null
+  /**
+   * The mark in the picture's corner, where the card has a state and no sentence to say it with:
+   * "Working", "Stopped", what It cannot know of the agent, or its failure in the words the
+   * workspace's own failure has ("Could not start", "Stopped with an error", "Machine removed").
+   */
+  mark: string | null
   /** Whether it finished, said something or opened a page since the person last opened it here. */
   unseen: boolean
   /** The page its picture is of, or nothing before it has one. A page with nothing published yet is drawn as its stand-in. */
@@ -145,11 +150,17 @@ function shownOn(screens: readonly ScreenRow[], slug: string | null, workspace: 
   return on?.name ?? null
 }
 
-/** The card of a workspace: its picture is the page its conversation opened last, where it still has it. */
+/**
+ * The card of a workspace: its picture is the page its conversation opened last, where it still
+ * has it. A call its agent made needs the person whatever became of its run, since it can still be
+ * answered. One whose machine is not answering is neither at work nor finished: that is not known.
+ */
 export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, screens: readonly ScreenRow[], now: number, seen: SeenKept): GridCard {
-  const { status } = standing(w, now)
+  const { status, failure } = standing(w, now)
   const call = w.call ?? null
-  const state: CardState = call && status !== 'failed' ? 'needs' : atWork(status) ? 'working' : 'rest'
+  // A start that waits for others on its machine to end is not at work yet
+  const waits = status === 'waiting' && queued(w.facts)
+  const state: CardState = call ? 'needs' : atWork(status) && !waits ? 'working' : 'rest'
   const doing = w.doing?.text.trim() || null
   const sentence = state === 'needs' ? (call?.sentence ?? null) : state === 'working' && face ? doing : null
   const key = workspaceCard(w.key)
@@ -170,8 +181,17 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
     pinned: w.pinned === true,
     state,
     sentence,
-    mark: status === 'failed' ? 'Could not start' : sentence ? null : state === 'working' ? 'Working' : status === 'stopped' ? 'Stopped' : null,
-    unseen: state === 'rest' && came > seenAt(seen, key),
+    mark:
+      status === 'failed'
+        ? failureOf({ ...w, folderPath: w.folderPath ?? '', mode: w.mode ?? null }, failure).mark
+        : sentence
+          ? null
+          : state === 'working'
+            ? 'Working'
+            : waits
+              ? 'Waiting to start'
+              : (STILL[status] ?? null),
+    unseen: state === 'rest' && status !== 'unreachable' && came > seenAt(seen, key),
     picture: face && face.version !== null ? { id: face.id, title: face.title, version: face.version } : null,
     pending: face?.pending ?? 0,
     words: face ? [] : wordsOf(w),
@@ -181,6 +201,9 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
     page: null,
   }
 }
+
+/** The corner's words for a workspace at rest that It has something to say of. */
+const STILL: Partial<Record<ReturnType<typeof standing>['status'], string>> = { stopped: 'Stopped', unreachable: 'Not answering', cut: 'Cut off' }
 
 /** The card of a page that is no workspace's face. Its agent says nothing to It of what it is doing, so its card says only that it is at work. */
 export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: number, seen: SeenKept): GridCard {

@@ -16,6 +16,7 @@ import {
   RETENTION,
   START,
   START_PROMPT_EDGE,
+  STARTS_AT_ONCE,
   screenShape,
   startChoiceOffered,
   startModelsOf,
@@ -165,9 +166,6 @@ describe('what the protocol says of a workspace', () => {
     expect(status({ run: { since: 10, stopping: false } }).status).toBe('working')
     expect(status({ turn: { since: 10, endedAt: null } }).status).toBe('working')
     expect(status({ turn: { since: 10, endedAt: 20 } }).status).toBe('idle')
-    // A machine that has gone quiet says nothing of a turn it said was running
-    expect(workspaceStatus(facts({ turn: { since: 10, endedAt: null } }), 1_000_000 + ALIVE.onlineMs + 1).status).toBe('idle')
-    expect(status({ machine: { seenAt: 1_000_000, off: true, revoked: false }, run: { since: 10, stopping: false } }).status).toBe('idle')
     expect(status({ machine: { seenAt: null, off: false, revoked: true } })).toEqual({ status: 'failed', failure: 'machine_gone', stopping: false })
     expect(status({ ended: { at: 50, outcome: 'failed', failure: 'folder_gone' } })).toEqual({
       status: 'failed',
@@ -179,6 +177,65 @@ describe('what the protocol says of a workspace', () => {
     expect(status({ bound: false, via: 't3', ended: { at: 50, outcome: 'ok', failure: null } }).status).toBe('starting')
     // A turn begun after a failure is the agent at work again
     expect(status({ ended: { at: 50, outcome: 'failed', failure: 'exited' }, turn: { since: 60, endedAt: 70 } }).status).toBe('idle')
+  })
+
+  test('a machine that has gone quiet in the middle of a turn or a run leaves it not known, and never finished', () => {
+    const quiet = 1_000_000 + ALIVE.onlineMs + 1
+    expect(workspaceStatus(facts({ turn: { since: 10, endedAt: null } }), quiet).status).toBe('unreachable')
+    expect(workspaceStatus(facts({ run: { since: 10, stopping: false } }), quiet).status).toBe('unreachable')
+    // One that said it was stopping is not heard from either
+    expect(workspaceStatus(facts({ machine: { seenAt: 1_000_000, off: true, revoked: false }, run: { since: 10, stopping: false } }), now).status).toBe(
+      'unreachable',
+    )
+    // A stop asked meanwhile is kept for it, and it is still not known until the machine is back to be told
+    expect(workspaceStatus(facts({ stoppedAt: 50, run: { since: 10, stopping: true } }), quiet)).toEqual({
+      status: 'unreachable',
+      failure: null,
+      stopping: true,
+    })
+    // A turn that had ended before it went quiet had ended
+    expect(workspaceStatus(facts({ turn: { since: 10, endedAt: 20 } }), quiet).status).toBe('idle')
+  })
+
+  test('a conversation its machine could not reopen has failed so, until something of it runs again', () => {
+    const status = (over: Partial<WorkspaceFacts>) => workspaceStatus(facts(over), now)
+    const woke = { at: 100, why: 'Codex exited with 1' }
+    expect(status({ turn: { since: 10, endedAt: 20 }, woke })).toEqual({ status: 'failed', failure: 'not_woken', stopping: false })
+    expect(status({ turn: { since: 150, endedAt: null }, woke }).status).toBe('working')
+    expect(status({ turn: { since: 150, endedAt: 160 }, woke }).status).toBe('idle')
+    // A stop before it is no answer to it, and one after it is
+    expect(status({ stoppedAt: 50, turn: { since: 10, endedAt: 20 }, woke }).failure).toBe('not_woken')
+    expect(status({ stoppedAt: 120, turn: { since: 10, endedAt: 20 }, woke }).status).toBe('stopped')
+    // Backends from before say nothing of it
+    expect(status({ turn: { since: 10, endedAt: 20 } }).status).toBe('idle')
+  })
+
+  test('a turn cut off when It stopped on its machine says so until something of it runs again, except in a thread of T3 Code', () => {
+    const status = (over: Partial<WorkspaceFacts>) => workspaceStatus(facts(over), now)
+    const cut = { since: 10, endedAt: 50, cut: true }
+    expect(status({ turn: cut }).status).toBe('cut')
+    // Its start's run, ended with It, is no failure, and an agent cut off before it spoke never had the chance to
+    expect(status({ turn: cut, ended: { at: 55, outcome: 'ok', failure: null }, heard: false }).status).toBe('cut')
+    expect(status({ turn: { since: 60, endedAt: null } }).status).toBe('working')
+    expect(status({ turn: cut, via: 't3' }).status).toBe('idle')
+  })
+
+  test('an agent that ended without ever using It never joined, in an app whose conversation It names before it begins too', () => {
+    const status = (over: Partial<WorkspaceFacts>) => workspaceStatus(facts(over), now)
+    const ended = { at: 50, outcome: 'ok' as const, failure: null }
+    expect(status({ ended, heard: false }).failure).toBe('never_joined')
+    expect(status({ ended, heard: true }).status).toBe('idle')
+    // Backends from before do not say, and one bound is taken to have been heard from
+    expect(status({ ended }).status).toBe('idle')
+    // What the person sent it later, and its turn at it, is past the start
+    expect(status({ ended, heard: false, turn: { since: 60, endedAt: 70 } }).status).toBe('idle')
+  })
+
+  test('a removed machine keeps the reason a start had failed for, and says it was removed of the rest', () => {
+    const status = (over: Partial<WorkspaceFacts>) => workspaceStatus(facts(over), now)
+    const gone = { seenAt: null, off: false, revoked: true }
+    expect(status({ machine: gone, ended: { at: 50, outcome: 'failed', failure: 'exited' } }).failure).toBe('exited')
+    expect(status({ machine: gone, ended: { at: 50, outcome: 'ok', failure: null } }).failure).toBe('machine_gone')
   })
 
   test('a stop holds until something is set going after it', () => {
@@ -1340,6 +1397,87 @@ describe('what is kept, and what goes', () => {
     expect(await f.t.run(async (ctx) => (await ctx.db.query('actions').collect()).length)).toBe(0)
     await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { lastSeenAt: Date.now() }))
     expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'idle', facts: { start: null } })
+  })
+
+  test('a workspace whose machine goes quiet in the middle of its run is not known to be at work, nor finished, nor waiting for the person', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    await begin(f, key, 'run-1', 'thread-q')
+    await f.laptop.mutation(api.workspaces.say, { key, text: 'Reading the logs' })
+    vi.advanceTimersByTime(ALIVE.onlineMs + 1000)
+    expect((await f.owner.query(api.workspaces.list, {}))[0]).toMatchObject({ status: 'unreachable', waitsOn: null })
+    // It can be asked to stop all the same, for when its machine is back
+    expect(await f.owner.mutation(api.workspaces.stop, { key })).toEqual({ stopping: true })
+    expect((await f.owner.query(api.workspaces.list, {}))[0]).toMatchObject({ status: 'unreachable', stopping: true })
+  })
+
+  test('a workspace whose turn was going when It stopped on its machine says it was cut off, until it runs again', async () => {
+    const f = await fixture()
+    const key = await idle(f, 'thread-c')
+    await f.laptop.mutation(api.workspaces.say, { key, text: 'Migrating table 1 of 40' })
+    const session = { harness: 'codex', id: 'thread-c' }
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.turns.say, { for: session, running: true })
+    expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('working')
+    // It's connector starts again, and knows of none of its turns
+    vi.advanceTimersByTime(60_000)
+    await f.laptop.mutation(api.turns.say, {})
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'cut', waitsOn: null, turn: null })
+    // A later start of it keeps the word, and a turn that ended before it was no turn cut off
+    await f.laptop.mutation(api.turns.say, {})
+    expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('cut')
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.turns.say, { for: session, running: true })
+    expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('working')
+    await f.laptop.mutation(api.turns.say, { for: session, running: false })
+    expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('idle')
+    await f.laptop.mutation(api.turns.say, {})
+    expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('idle')
+  })
+
+  test('a workspace whose machine could not reopen its conversation has failed so, with the machine’s words, until it runs again', async () => {
+    const f = await fixture()
+    const key = await idle(f, 'thread-w')
+    const session = { harness: 'codex', id: 'thread-w' }
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.machines.wakeFailed, { for: session, why: 'Codex exited with 1' })
+    expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({
+      status: 'failed',
+      failure: 'not_woken',
+      facts: { woke: { why: 'Codex exited with 1' } },
+    })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.turns.say, { for: session, running: true })
+    expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('working')
+  })
+
+  test('a Claude Code start whose agent ended without using It never joined, as one in Codex does', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'claude-code' })
+    const click = (await f.inbox()).clicks.find((c) => c.name === START && c.workspace === key)!
+    await f.laptop.mutation(api.delivery.claim, { ids: [click.id as Id<'actions'>] })
+    // It names the conversation before the app begins, which says nothing of the agent
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'claude-code', conversation: UUID })
+    vi.advanceTimersByTime(500)
+    await f.laptop.mutation(api.workspaces.began, { key, run: 'run-1' })
+    await f.laptop.mutation(api.delivery.handedOff, { id: click.id as Id<'actions'>, route: 'start' })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok', code: 0 })
+    expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'failed', failure: 'never_joined', facts: { heard: false } })
+    // One whose agent said anything through It joined
+    await f.laptop.mutation(api.workspaces.say, { key, text: 'Done' })
+    expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('idle')
+  })
+
+  test('a start that waits while its machine runs as many starts as it runs at once says how many', async () => {
+    const f = await fixture()
+    for (let i = 0; i < STARTS_AT_ONCE; i++) {
+      const { key } = await f.start({ harness: 'codex' })
+      await begin(f, key, `run-${i}`)
+    }
+    const { key } = await f.start({ harness: 'codex' })
+    expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'waiting', facts: { ahead: STARTS_AT_ONCE } })
   })
 
   test('a workspace whose machine is removed says so', async () => {

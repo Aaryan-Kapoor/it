@@ -31,6 +31,7 @@ import {
   RETENTION,
   START,
   START_VIAS,
+  STARTS_AT_ONCE,
   type StartFailure,
   type StartModelOffer,
   type StartModels,
@@ -4535,8 +4536,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const startHeldBack = new Map<string, number>()
   /** Each start that is being taken or run, so that a connector that stops waits a moment for each to say how it ended. */
   const startsGoing = new Set<Promise<void>>()
-  /** How many workspaces' apps are started at the same time: a start runs for as long as its agent's first turn does. */
-  const withStartSlot = places(3)
+  /** How many workspaces' apps are started at the same time: a start runs for as long as its agent's first turn does, and It's site says why one waits. */
+  const withStartSlot = places(STARTS_AT_ONCE)
   /** The folders the workspaces started here run in, the latest last, for the report of this machine's folders. */
   const startedFolders: { path: string; at: number }[] = []
   /** Whether a conversation that this connector is running for a workspace is this one: nothing reopens it beside that run. */

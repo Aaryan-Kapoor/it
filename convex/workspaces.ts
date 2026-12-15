@@ -25,6 +25,7 @@ import {
   fileName,
   fileType,
   HARNESSES,
+  isWorkspaceId,
   LIMITS,
   MESSAGE,
   type MessageFate,
@@ -137,12 +138,16 @@ const isOn = (m: Doc<'machines'>) => !m.revoked && m.connectorVersion !== undefi
 const noted = (ws: Doc<'workspaces'>) => ({ harness: ws.harness, sessionId: ws.conversation ?? ws.key })
 
 /** What a workspace's status is worked out from (`workspaceStatus`). */
-async function factsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null): Promise<WorkspaceFacts> {
+async function factsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null, now: Doc<'workspaceNow'> | null): Promise<WorkspaceFacts> {
   const start = ws.start ? await ctx.db.get(ws.start) : null
   const at = noted(ws)
-  const run = machine && !machine.revoked ? (machine.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
-  const turn = ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }) : null
+  const live = machine && !machine.revoked ? machine : null
+  const run = live ? (live.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
+  const turn = ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }, true) : null
+  // What its machine last said of not being able to reopen it: the page's bar says the same (`artifacts.list`)
+  const woke = live ? (live.fails ?? []).find((f) => f.harness === at.harness && f.sessionId === at.sessionId) : undefined
   return {
+    ...(start?.delivery === 'pending' && live ? { ahead: await startsRunning(ctx, live) } : {}),
     start: start ? start.delivery : null,
     startStopped: start?.route === 'stopped',
     bound: ws.conversation !== undefined,
@@ -166,7 +171,30 @@ async function factsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
       off: machine?.offAt !== undefined,
       revoked: !machine || machine.revoked,
     },
+    // Its agent ran `it`: said something or what it was doing, opened a page, or bound its
+    // conversation itself, once its run had begun. A conversation It chose the id of, as Claude
+    // Code's, is bound before its app begins, which says nothing of its agent
+    heard:
+      now?.firstHeardAt !== undefined ||
+      ws.face !== undefined ||
+      (ws.boundAt !== undefined && (ws.beganAt === undefined || ws.boundAt >= ws.beganAt) && ws.via !== 't3'),
+    woke: woke ? { at: woke.at, why: woke.why } : null,
   }
+}
+
+/**
+ * How many workspaces' starts a machine is running now: the runs it noted that are a workspace's
+ * start run (`began`), and not a conversation it reopened. A start that comes while
+ * `STARTS_AT_ONCE` of them run waits to be taken until one ends.
+ */
+async function startsRunning(ctx: QueryCtx, machine: Doc<'machines'>): Promise<number> {
+  let n = 0
+  for (const r of machine.runs ?? []) {
+    if (!r.run) continue
+    const ws = isWorkspaceId(r.sessionId) ? await workspaceByKey(ctx, machine.userId, r.sessionId) : await workspaceOf(ctx, machine._id, r.harness, r.sessionId)
+    if (ws && ws.machineId === machine._id && ws.run?.name === r.run) n++
+  }
+  return n
 }
 
 /** The page a workspace shows, where its conversation has opened one and still has it. */
@@ -207,9 +235,9 @@ async function waitsOnOf(
 
 /** A workspace as Pages lists it, and as the top of its own view says it, with the newest `doings` of the lines its agent gave of what it was doing. */
 async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null, doings = 2) {
-  const facts = await factsOf(ctx, ws, machine)
-  const { status, failure, stopping } = workspaceStatus(facts, Date.now())
   const now = await nowOf(ctx, ws._id)
+  const facts = await factsOf(ctx, ws, machine, now)
+  const { status, failure, stopping } = workspaceStatus(facts, Date.now())
   const face = await faceOf(ctx, ws)
   const call = await callOf(ctx, ws, face, machine)
   const waitsOn = await waitsOnOf(ctx, ws, now, face, status, call)

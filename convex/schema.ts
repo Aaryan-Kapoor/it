@@ -118,6 +118,9 @@ export default defineSchema({
     sessionId: v.string(),
     since: v.number(),
     endedAt: v.optional(v.number()),
+    // Where the turn was running when the machine's connector started again knowing nothing of
+    // it: It had stopped there, and the turn is taken to have ended then (`forgetTurns`)
+    cut: v.optional(v.boolean()),
   })
     .index('by_conversation', ['machineId', 'harness', 'sessionId'])
     .index('by_user', ['userId'])

@@ -292,6 +292,31 @@ describe('an agent that called for the person and works on', () => {
   })
 })
 
+describe('an agent whose machine is not answering', () => {
+  const stops = () => [...host.querySelectorAll('button')].filter((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''))
+  test('is said so in each look of the seat, as the page’s bar says it, quietly, and is offered Stop for when the machine is back', async () => {
+    const { seatLine } = await import('./workspace-words')
+    const w = { ...W, call: null, waitsOn: null }
+    const line = seatLine(w as never, 'unreachable', NOW)
+    await seat({ w, tone: 'idle', line, working: true })
+    expect(host.querySelector('.ws-cap-line')!.textContent).toBe('studio is not answering · whether Claude Code is still at work is not known')
+    expect(host.querySelector('.ws-seat--cap.is-unreachable')).not.toBeNull()
+    expect(stops()).toHaveLength(1)
+    await seat({ w, tone: 'idle', line, working: true, open: true })
+    expect(host.querySelector('.ws-p-state')!.textContent).toContain('studio is not answering · whether Claude Code is still at work is not known')
+    expect(host.querySelector('.ws-p-state .ws-sdot')!.getAttribute('data-s')).toBe('idle')
+    expect(stops()).toHaveLength(1)
+  })
+
+  test('that finished its turn without a call is not said to be waiting for the person, open or closed', async () => {
+    const { seatLine } = await import('./workspace-words')
+    const w = { ...W, call: null, waitsOn: 'page' as const, said: { text: 'The plan is up', at: NOW } }
+    await seat({ w, tone: 'idle', line: seatLine(w as never, 'idle', NOW), open: true })
+    expect(host.querySelector('.ws-p-state')!.textContent).toContain('Claude Code has finished its turn')
+    expect(host.textContent).not.toContain('Waiting for you')
+  })
+})
+
 describe('a call its agent made, in the seat', () => {
   const frame = () => host.querySelector('.call iframe') as HTMLIFrameElement | null
   const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 20))))
