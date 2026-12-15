@@ -360,7 +360,7 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
       <Network />
       <Links />
       <PairedBrowsers />
-      {adding && <AddDisplay onClose={done} />}
+      {adding && <AddDisplay onClose={done} displays={displays} />}
     </main>
   )
 }
@@ -427,10 +427,16 @@ const CODE_MS = 10 * 60_000
  * site is told once the network is on; until then the panel says how to turn it on, and the
  * address appears by itself when that is done.
  */
-function AddDisplay({ onClose }: { onClose: () => void }) {
+function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?: DisplayRow[] }) {
   const convex = useConvex()
   const where = useWhere()
   const [made, setMade] = useState<{ code: string; expiresAt: number } | null>(null)
+  // The displays there were when the code was made: one more since is the screen it paired, and
+  // the code, which works once, is shown no longer. (Or another screen paired by another code
+  // meanwhile, which the person would be as glad to hear of.)
+  const before = useRef<Set<string> | null>(null)
+  if (made && before.current === null) before.current = new Set(displays.map((d) => d.id))
+  const paired = before.current ? displays.find((d) => !before.current!.has(d.id)) : undefined
   const [error, setError] = useState('')
   const now = useNow(5_000)
   const add = useCallback(async () => {
@@ -453,7 +459,11 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
   const address = made && where.address ? `${where.address}/pair#${encodeURIComponent(made.code)}` : null
   return (
     <Dialog title="Add a display" onClose={onClose} className="pairing">
-      {ranOut ? (
+      {paired ? (
+        <p className="modal-lede" role="status">
+          {`${paired.name} is paired as a screen. Give it a name of its own with Rename, under Displays.`}
+        </p>
+      ) : ranOut ? (
         <>
           <p className="modal-lede">That code has run out.</p>
           <button type="button" className="primary" onClick={() => void add()}>
@@ -499,7 +509,7 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
         <button type="button" onClick={onClose}>
           {made ? 'Done' : 'Close'}
         </button>
-        {made && !ranOut && (
+        {made && !ranOut && !paired && (
           <span className="modal-sub">
             This code pairs one screen, once, within ten minutes. That screen can open and answer every page, so pair only your own.
           </span>

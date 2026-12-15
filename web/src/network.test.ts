@@ -98,6 +98,25 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
   }
 
+  test('says once the other screen has used the code that it is paired, and shows the spent code no more', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    await displays()
+    await press('Add a display')
+    expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
+    // The other screen pairs, and is a display of the person's from then on
+    watched['displays:list'] = [
+      ...(watched['displays:list'] as unknown[]),
+      { id: 'display-9', name: 'Chrome on Android', named: false, lastSeenAt: Date.now(), push: false },
+    ]
+    await act(async () => root.render(createElement(shown.type, shown.props as object)))
+    expect(host.querySelector('.pair-code')).toBeNull()
+    expect(host.querySelector('.qr')).toBeNull()
+    expect(host.querySelector('.pairing [role="status"]')!.textContent).toBe(
+      'Chrome on Android is paired as a screen. Give it a name of its own with Rename, under Displays.',
+    )
+    expect(host.textContent).not.toContain('This code pairs one screen')
+  })
+
   test('default ports share one destination and a chosen origin survives a spelling change', async () => {
     browser.reconfigure({ url: 'http://workstation/' })
     watched['network:get'] = { on: true, addresses: ['http://workstation:80', 'http://other:80', 'http://workstation:4700'] }
