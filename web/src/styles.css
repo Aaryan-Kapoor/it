@@ -2165,7 +2165,8 @@ input.card-title::selection {
 .page-nav .status {
   margin-right: 4px;
 }
-/* The controls keep their row. Status text moves below them when it does not fit. */
+/* The controls keep their row. What the bar says of an error in the page, or of clicks refused,
+   moves below them when it does not fit. */
 .page-nav .status,
 .page-nav .working {
   order: 1;
@@ -2186,6 +2187,38 @@ input.card-title::selection {
     display: none;
   }
   .page-nav .working-short {
+/* What the bar says of what was done on the page comes before the controls, on their row, and
+   never moves them: it is laid out as taking no room, so that it never puts them on a row of their
+   own, and is given a share of the room beside the title, up to the whole of its words, on one
+   line, cut short with an ellipsis where that is too little, and read whole where the pointer rests
+   on it (pages.tsx). Said after the controls, every change in its length slid them sideways, and a
+   long one gave the bar a row more and pushed the page down */
+.page-nav-said > .status,
+.page-nav-said > .working {
+  order: 0;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: max-content;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.page-nav-said > .status {
+  display: block;
+  text-overflow: ellipsis;
+}
+.page-nav-said > .status::before {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: 0.1em;
+}
+.page-nav-said > .working > :is(.working-dot, .working-stop) {
+  flex: none;
+}
+.page-nav-said > .working > :is(.working-words, .working-long, .working-short) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
     display: inline;
   }
 }
@@ -2194,6 +2227,13 @@ input.card-title::selection {
   flex: none;
 }
 
+  /* A phone's bar has no room beside the title: what is said goes under the controls, which stay where they are, on a row of its own and still one line */
+  .page-nav-said > .status,
+  .page-nav-said > .working {
+    order: 1;
+    flex-basis: 100%;
+    max-width: 100%;
+  }
 /* Something done on the page is with its agent and not yet answered: a line that moves along the bar's lower edge */
 .page-progress {
   position: absolute;
@@ -4512,6 +4552,12 @@ form.row-main {
   flex: none;
   width: 8px;
   height: 8px;
+/* The notices under the site's bar are drawn over the first screen, which begins under them (edges.ts) */
+.site-notices {
+  position: relative;
+  z-index: 4;
+  display: flow-root;
+}
   border-radius: 50%;
   background: var(--wait);
 }
@@ -4552,12 +4598,6 @@ form.row-main {
 }
 .shell[data-view="page"] > .notice {
   flex-shrink: 0;
-/* The notices under the site's bar are drawn over the first screen, which begins under them (edges.ts) */
-.site-notices {
-  position: relative;
-  z-index: 4;
-  display: flow-root;
-}
   margin-bottom: 12px;
 }
 
@@ -4642,6 +4682,7 @@ form.row-main {
   border-radius: var(--r-pill);
   padding: 0 12px 0 10px;
   animation: rise-in 0.7s var(--ease-out) both;
+  scroll-padding-top: var(--bar-h, var(--header-h));
 }
 
 .hello-eyebrow::before {
@@ -4682,7 +4723,6 @@ form.row-main {
 .hello-say {
   display: flex;
   flex-direction: column;
-  scroll-padding-top: var(--bar-h, var(--header-h));
   gap: 8px;
   width: 100%;
   max-width: 440px;
@@ -5214,6 +5254,7 @@ a.hello-go {
     inset 0 0 0 1px var(--line-strong),
     inset 0 1px 0 var(--highlight),
     var(--shadow-card);
+  scroll-padding-top: var(--bar-h, var(--header-h));
 }
 .starters-connect .hello-say {
   margin: 0;
@@ -5254,7 +5295,6 @@ a.hello-go {
 }
 .starter:hover {
   box-shadow:
-  scroll-padding-top: var(--bar-h, var(--header-h));
     inset 0 0 0 1px var(--line-strong),
     inset 0 1px 0 var(--highlight),
     var(--shadow-card);
@@ -5751,6 +5791,21 @@ a.hello-go {
 /* The room it sits in is cut to its height, so its ring is drawn inside it, where it is not cut off */
 .star-ask .chip:focus-visible {
   outline-offset: -2px;
+/* The first screen ends above the pill and its note (grid.css), and where that leaves it short it
+   draws less of itself large, so that the sentence for the tour is in sight before anything is
+   scrolled: the headline smaller, and the drawing of the loop the tour teaches left out, which is
+   said in words beside it to whoever hears the screen */
+.hello {
+  container: hello / size;
+}
+@container hello (max-height: 760px) {
+  .hello-h {
+    font-size: clamp(34px, min(4.7vw, 8cqh), 76px);
+  }
+  .hello-loop {
+    display: none;
+  }
+}
 }
 
 /* ══ The microphone and the camera ══ */
@@ -5791,21 +5846,6 @@ fieldset.media-bar {
 }
 .media-bar-what {
   flex: none;
-/* The first screen ends above the pill and its note (grid.css), and where that leaves it short it
-   draws less of itself large, so that the sentence for the tour is in sight before anything is
-   scrolled: the headline smaller, and the drawing of the loop the tour teaches left out, which is
-   said in words beside it to whoever hears the screen */
-.hello {
-  container: hello / size;
-}
-@container hello (max-height: 760px) {
-  .hello-h {
-    font-size: clamp(34px, min(4.7vw, 8cqh), 76px);
-  }
-  .hello-loop {
-    display: none;
-  }
-}
   color: var(--fg-muted);
 }
 .media-bar-btn {
@@ -6353,6 +6393,7 @@ fieldset.media-bar {
 }
 
 /* One card across only on the narrowest phones: a 375 px phone still has two, and sees four at once */
+    top: auto;
 @media (max-width: 359px) {
   .grid {
     grid-template-columns: minmax(0, 1fr);
@@ -6393,7 +6434,6 @@ fieldset.media-bar {
     --list-w: 880px;
     --t-xs: 12.5px;
     --t-sm: 13.5px;
-    top: auto;
     --t-base: 15px;
     --t-body: 15.5px;
     --t-md: 16.5px;

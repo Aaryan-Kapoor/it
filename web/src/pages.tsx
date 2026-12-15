@@ -574,7 +574,7 @@ export function PageView({
         <RefusedClick user={user} artifactId={page.id} />
         <RefusedLately user={user} artifactId={page.id} />
         {/* What became of what was done on the page is said aloud too, to whoever cannot see it change */}
-        <span className="page-nav-said" role="status">
+        <span ref={wholeSaid} className="page-nav-said" role="status">
           {page.run ? (
             <Working
               // Another run of the conversation is another thing to stop: what was asked of the one before is not said of it
@@ -725,6 +725,35 @@ function FullscreenButton() {
       {on ? <IconLeaveFullscreen /> : <IconFullscreen />}
     </button>
   )
+}
+
+/** The words of what is drawn in `el`, but for its buttons' and what is not drawn. */
+const shownWords = (el: Element): string =>
+  [...el.childNodes]
+    .map((n) =>
+      n.nodeType === Node.TEXT_NODE
+        ? (n.textContent ?? '')
+        : n instanceof HTMLElement && n.tagName !== 'BUTTON' && n.checkVisibility?.() !== false
+          ? ` ${shownWords(n)} `
+          : '',
+    )
+    .join('')
+/**
+ * What the bar says of what was done on the page is cut short where the bar has no room for it
+ * (styles.css): the whole of it is the title of where it is said, to be read where the pointer
+ * rests on it, and changes with it.
+ */
+const wholeSaid = (el: HTMLElement | null) => {
+  if (!el) return
+  const whole = () => {
+    const words = shownWords(el).replace(/\s+/g, ' ').trim()
+    if (words) el.title = words
+    else el.removeAttribute('title')
+  }
+  whole()
+  const watch = new MutationObserver(whole)
+  watch.observe(el, { subtree: true, childList: true, characterData: true })
+  return () => watch.disconnect()
 }
 
 /** A saved click from before an upgrade could not be confirmed and must not disappear silently. */
@@ -1341,8 +1370,10 @@ function Working({
     <>
       <span className="working" role="status">
         <span className="working-dot" data-ending={ending || undefined} />
-        {ending ? 'Stopping' : more ? `Working, ${more} more waiting` : 'Working'}
-        {notSent > 0 && `, and ${notSent} not sent yet`}
+        <span className="working-words">
+          {ending ? 'Stopping' : more ? `Working, ${more} more waiting` : 'Working'}
+          {notSent > 0 && `, and ${notSent} not sent yet`}
+        </span>
         {!ending && !sending && (
           <button
             type="button"
