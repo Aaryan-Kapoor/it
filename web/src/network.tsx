@@ -291,11 +291,15 @@ export function NetworkSwitch() {
       </fieldset>
       {net.turning !== null && (
         <p className="net-said" role="status">
-          {net.untaken
-            ? 'It has not taken that yet. It looks every second while it is running: if this goes on, run `it status` on the machine It runs on.'
-            : net.turning === 'off'
-              ? 'Turning the network off…'
-              : 'Turning the network on…'}
+          {net.untaken ? (
+            <>
+              It has not taken that yet. It looks every second while it is running: if this goes on, run <code>it status</code> on the machine It runs on.
+            </>
+          ) : net.turning === 'off' ? (
+            'Turning the network off…'
+          ) : (
+            'Turning the network on…'
+          )}
         </p>
       )}
       {net.turning === null && net.failed && (

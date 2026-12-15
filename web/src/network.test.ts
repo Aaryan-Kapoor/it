@@ -737,6 +737,9 @@ describe('the network as a switch', () => {
     await pick(1)
     await act(async () => void (await vi.advanceTimersByTimeAsync(UNTAKEN + 1500)))
     expect(said()).toContain('It has not taken that yet.')
+    // The command it names is shown as a command, and not between backticks
+    expect(host.querySelector('.net-said code')!.textContent).toBe('it status')
+    expect(said()).not.toContain('`')
     expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(true)
     await act(async () => void (await vi.advanceTimersByTimeAsync(GIVEN_UP)))
     expect(said()).toBe('It has not said what became of that. The choice shows how the network stands now.')

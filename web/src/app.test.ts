@@ -1151,6 +1151,14 @@ describe('the owner, where It has workspaces', () => {
     expect(localStorage.getItem('it.shownAt.user-1')).toBe('8')
   })
 
+  test('a screen sent to Machines is told where Machines is shown, with the command as a command', async () => {
+    cookie = CODES.screencode0000000002!
+    await start('/machines')
+    const notice = host.querySelector('.notice')!
+    expect(notice.textContent).toContain('Machines is shown in a browser paired as yours: run it site where It runs to pair one.')
+    expect(notice.querySelector('code')!.textContent).toBe('it site')
+  })
+
   test('a screen keeps its grid of pages and the bar over it, and is given no tabs of the owner’s and no pill', async () => {
     cookie = CODES.screencode0000000002!
     await start('/')
