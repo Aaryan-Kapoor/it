@@ -3378,7 +3378,8 @@ main:has(.modal-overlay) {
 }
 
 .toast-btn {
-  height: var(--ctl-h);
+  /* As tall as its words, where they take two lines on a narrow screen */
+  min-height: var(--ctl-h);
   font: inherit;
   font-size: var(--t-sm);
   font-weight: 500;
@@ -3386,7 +3387,7 @@ main:has(.modal-overlay) {
   background: var(--control);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
-  padding: 0 13px;
+  padding: 5px 13px;
   cursor: pointer;
   box-shadow:
     inset 0 1px 0 var(--highlight),
@@ -3395,6 +3396,7 @@ main:has(.modal-overlay) {
     background 0.15s var(--ease-swift),
     opacity 0.15s var(--ease-swift);
 }
+  line-height: 1.3;
 .toast-btn:hover:not(:disabled) {
   background: var(--control-hover);
 }
@@ -4550,14 +4552,14 @@ form.row-main {
   box-shadow: var(--shadow-raised);
 }
 /* A notice that something waits or has failed: a dot and a tint of its colour */
-.notice[data-tone] {
-  color: var(--fg);
 /* The notices under the site's bar are drawn over the first screen, which begins under them (edges.ts) */
 .site-notices {
   position: relative;
   z-index: 4;
   display: flow-root;
 }
+.notice[data-tone] {
+  color: var(--fg);
 }
 .notice[data-tone]::before {
   content: "";
@@ -4680,9 +4682,9 @@ form.row-main {
   align-items: center;
   gap: 8px;
   height: 28px;
+  scroll-padding-top: var(--bar-h, var(--header-h));
   font-size: var(--t-sm);
   font-weight: 500;
-  scroll-padding-top: var(--bar-h, var(--header-h));
   color: var(--fg-muted);
   background: var(--panel);
   border: 1px solid var(--line);
@@ -5252,9 +5254,9 @@ a.hello-go {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  scroll-padding-top: var(--bar-h, var(--header-h));
   gap: 12px;
   padding: 16px;
-  scroll-padding-top: var(--bar-h, var(--header-h));
   border-radius: var(--r-lg);
   background: var(--surface);
   box-shadow:
@@ -5789,8 +5791,6 @@ a.hello-go {
   justify-content: flex-end;
 }
 .star-ask {
-  flex: none;
-}
 /* The first screen ends above the pill and its note (grid.css), and where that leaves it short it
    draws less of itself large, so that the sentence for the tour is in sight before anything is
    scrolled: the headline smaller, and the drawing of the loop the tour teaches left out, which is
@@ -5805,6 +5805,8 @@ a.hello-go {
   .hello-loop {
     display: none;
   }
+}
+  flex: none;
 }
 .star-ask a.chip {
   text-decoration: none;
@@ -6391,9 +6393,9 @@ fieldset.media-bar {
     background: var(--scrim);
   }
   /* Nothing passes under the bar over a page, so its blur shows nothing; without it, the tray and
+    top: auto;
      what dims the screen round it are placed on the screen, and not in the bar */
   .page-nav {
-    top: auto;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
