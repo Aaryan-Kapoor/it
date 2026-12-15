@@ -930,6 +930,8 @@
     inset 0 0 0 1px var(--line-strong);
   animation: ws-pop-up 0.26s var(--ease-out) both;
   transform-origin: bottom right;
+  /* What is fixed in it, the bell's tray, is laid in it, and not in the window */
+  contain: layout;
 }
 .ws-p-head {
   display: flex;
@@ -979,9 +981,12 @@
   height: 32px;
   border-radius: 10px;
 }
+/* The bell's tray hangs under the open seat's head and is no taller than the seat, so that it never runs past the window */
 .ws-bell .notif-panel {
-  right: 0;
+  top: 56px;
+  right: 8px;
   left: auto;
+  max-height: calc(100% - 64px);
 }
 .ws-more {
   position: relative;
@@ -1599,6 +1604,12 @@
     border-radius: 3px;
     background: var(--fg-ghost);
     margin: 8px auto 0;
+  }
+  /* Under the sheet's handle and head, across the sheet */
+  .ws-bell .notif-panel {
+    top: 70px;
+    left: 8px;
+    max-height: calc(100% - 78px);
   }
   .ws-menu {
     width: min(284px, calc(100vw - 20px));
