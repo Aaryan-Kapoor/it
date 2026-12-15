@@ -117,6 +117,22 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(host.textContent).not.toContain('This code pairs one screen')
   })
 
+  test('with the most displays It keeps, the code is given with a word that the screen it pairs is refused until one is forgotten', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    watched['displays:list'] = Array.from({ length: 25 }, (_, i) => ({
+      id: `display-${i + 1}`,
+      name: `Screen ${i + 1}`,
+      named: true,
+      lastSeenAt: Date.now(),
+      push: false,
+    }))
+    await displays()
+    await press('Add a display')
+    expect(host.querySelector('.pairing .error')!.textContent).toBe(
+      'It has 25 displays, the most it keeps, so the screen this code pairs is refused until you forget one you no longer use, under Displays.',
+    )
+  })
+
   test('default ports share one destination and a chosen origin survives a spelling change', async () => {
     browser.reconfigure({ url: 'http://workstation/' })
     watched['network:get'] = { on: true, addresses: ['http://workstation:80', 'http://other:80', 'http://workstation:4700'] }

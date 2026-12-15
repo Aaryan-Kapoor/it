@@ -824,7 +824,15 @@ describe('what a paired screen may do, and what it may not', () => {
     expect(before.length).toBe(QUOTA.displays)
     // A screen with no display of its own has none to let go, and is refused as it would be were every display in use
     const another = await browserOf(t, 'alice', 'screen')
-    expect(await code(another.browser.mutation(api.displays.register, { key: 'alice-screen-key-002', userAgent: 'x' }))).toBe('limit')
+    const refused = await another.browser.mutation(api.displays.register, { key: 'alice-screen-key-002', userAgent: 'x' }).then(
+      () => null,
+      (e) => e,
+    )
+    expect(refusalCode(refused)).toBe('limit')
+    // And is told what can be done, which is the owner's to do
+    expect(String(refused)).toContain(
+      `It already has the most displays it can have (${QUOTA.displays}). Ask the person whose It this is to forget a display they no longer use, under Displays, and then try again.`,
+    )
     await settle(t)
     expect(await displays()).toEqual(before)
     expect(content.calls.filter((c) => c.op === 'revoke')).toEqual([])
@@ -1225,7 +1233,16 @@ describe('publishing', () => {
     const m = await machineOf(t, 'alice')
     await t.run(async (ctx) => {
       for (let i = 0; i < QUOTA.artifacts; i++)
-        await ctx.db.insert('artifacts', { userId: user as never, slug: `kept-${i}`, title: 'x', currentVersion: 1, lastVersion: 1, bytes: 1, createdAt: 1, updatedAt: 1 })
+        await ctx.db.insert('artifacts', {
+          userId: user as never,
+          slug: `kept-${i}`,
+          title: 'x',
+          currentVersion: 1,
+          lastVersion: 1,
+          bytes: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        })
     })
     const refused = await m.as.action(api.publish.begin, { slug: 'one-more', title: 'x', files: page }).then(
       () => null,

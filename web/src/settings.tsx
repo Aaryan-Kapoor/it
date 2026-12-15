@@ -1,7 +1,7 @@
 // The person's displays, and what It holds for them: adding a display, taking the records out,
 // and erasing everything.
 
-import { TAKES } from '@it/protocol'
+import { QUOTA, TAKES } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import qrcode from 'qrcode-generator'
@@ -481,6 +481,7 @@ function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?
         )
       ) : address ? (
         <>
+          {displays.length >= QUOTA.displays && <FullOfDisplays />}
           <p className="modal-lede">Scan this on the other screen, or open the address there.</p>
           <Qr text={address} />
           <p className="mono pair-address">{breakable(address)}</p>
@@ -493,6 +494,7 @@ function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?
         </>
       ) : (
         <>
+          {displays.length >= QUOTA.displays && <FullOfDisplays />}
           <NoAddress where={where} />
           <p className="pair-or">
             A browser on this machine can use <span className="mono">{location.origin}</span> with
@@ -516,6 +518,15 @@ function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?
         )}
       </div>
     </Dialog>
+  )
+}
+
+/** Said where a code is given while It has the most displays it keeps: the screen paired with it is refused until one is forgotten. */
+function FullOfDisplays() {
+  return (
+    <p className="modal-lede error" role="status">
+      {`It has ${QUOTA.displays} displays, the most it keeps, so the screen this code pairs is refused until you forget one you no longer use, under Displays.`}
+    </p>
   )
 }
 
