@@ -4608,7 +4608,12 @@ form.row-main {
   color: var(--fg);
 }
 .door-card .offer button {
-  height: 44px;
+  /* Its words take two lines where the card is too narrow for one, as on a folding phone's cover screen */
+  height: auto;
+  min-height: 44px;
+  padding-block: 6px;
+  white-space: normal;
+  text-wrap: balance;
 }
 .door-instead {
   align-self: center;
@@ -4677,12 +4682,12 @@ form.row-main {
   /* In a window too short for the words, they are scrolled to: cut off, the way to skip the
      tour and what is said of usage data could not be reached with a mouse */
   overflow: hidden auto;
+  scroll-padding-top: var(--bar-h, var(--header-h));
 }
 
 .hello-text {
   display: flex;
   flex-direction: column;
-  scroll-padding-top: var(--bar-h, var(--header-h));
   align-items: flex-start;
   gap: 18px;
   min-width: 0;
@@ -4794,16 +4799,16 @@ form.row-main {
   height: 34px;
   padding: 0 14px;
   border-radius: 9px;
-  color: var(--fg);
-  background: var(--bg);
-}
-
-/* Its ring goes round it, on the light of the slab, where one drawn inside would be the colour of the button */
 /* Selected, its words stay to be read on the dark slab: light, on a tint of the light */
 .hello-say:not(.hello-say--quiet) .copyable-text::selection {
   background: color-mix(in oklab, var(--bg) 30%, transparent);
   color: var(--bg);
 }
+  color: var(--fg);
+  background: var(--bg);
+}
+
+/* Its ring goes round it, on the light of the slab, where one drawn inside would be the colour of the button */
 .hello-say:not(.hello-say--quiet) .copyable-btn:focus-visible {
   outline: 2px solid var(--bg);
   outline-offset: 2px;
@@ -5249,12 +5254,12 @@ a.hello-go {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  scroll-padding-top: var(--bar-h, var(--header-h));
   max-width: 880px;
   margin: 0 auto;
 }
 .starters-h {
   text-wrap: balance;
-  scroll-padding-top: var(--bar-h, var(--header-h));
   font-family: var(--font-display);
   font-size: clamp(30px, 3.4vw, 46px);
   font-weight: 600;
@@ -5786,11 +5791,6 @@ a.hello-go {
   .hello-eyebrow,
   .hello-h,
   .hello-lede,
-  .hello-say {
-    animation: none;
-  }
-}
-
 /* The first screen ends above the pill and its note (grid.css), and where that leaves it short it
    draws less of itself large, so that the sentence for the tour is in sight before anything is
    scrolled: the headline smaller, and the drawing of the loop the tour teaches left out, which is
@@ -5806,6 +5806,11 @@ a.hello-go {
     display: none;
   }
 }
+  .hello-say {
+    animation: none;
+  }
+}
+
 /* ══ The ask for a star ══ */
 
 /* The ask for a star on GitHub: one quiet chip inside the bar's spacer, so that it adds nothing to
@@ -6388,12 +6393,12 @@ fieldset.media-bar {
   .notif-panel,
   .notif-panel--low {
     top: auto;
+    top: auto;
     bottom: 0;
     left: 0;
     right: 0;
     width: auto;
     max-height: 78dvh;
-    top: auto;
     padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
     border-bottom: 0;
     border-radius: var(--r-xl) var(--r-xl) 0 0;
