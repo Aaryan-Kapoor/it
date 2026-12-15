@@ -1,6 +1,6 @@
 // Small things the whole site shares: the backend's functions, this browser's display key,
 // where a page is shown, the address bar, and how a refusal from the backend reads.
-import { BackendClock, type ClockReading } from '@it/protocol'
+import { BackendClock, CLOCK_TRIP_MS, type ClockReading } from '@it/protocol'
 import { ConvexError } from 'convex/values'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { hasPending, watchPending } from './pending'
@@ -364,7 +364,11 @@ export const learnClock = (serverNow: number, trip?: { sent: ClockReading; back:
     skew = Date.now() - serverNow
     return
   }
-  skew = trip.back.wall - (serverNow + (trip.back.mono - trip.sent.mono) / 2)
+  // Not from an answer that took longer than a clock can be told by, as one asked as the line went
+  // and answered once it was back: its middle is no time the backend said it at, and the time
+  // judged by it ran ahead by half the outage
+  const took = trip.back.mono - trip.sent.mono
+  if (took >= 0 && took <= CLOCK_TRIP_MS) skew = trip.back.wall - (serverNow + took / 2)
   if (clock.learn(serverNow, trip.sent, trip.back)) for (const learned of [...clockLearned]) learned()
 }
 /** What is told each time the backend's clock is learned from a heartbeat. */
