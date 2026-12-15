@@ -878,6 +878,26 @@ describe('a card’s menu', () => {
     expect(menu()).toBeNull()
     expect(document.activeElement).toBe(card('This morning’s brief'))
   })
+
+  test('a card deleted or archived with the keys hands them to the card that comes into its place, or else the one before it', async () => {
+    await draw()
+    vi.stubGlobal('confirm', () => true)
+    const order = names()
+    const after = (title: string) => order[order.indexOf(title) + 1]
+    // From its menu, asked for with the keys
+    const outage = after('Outage note to customers')!
+    card('Outage note to customers').focus()
+    await act(async () => void card('Outage note to customers').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    await click(row('Delete'))
+    expect(calls('artifacts:remove')).toEqual([{ artifactId: 'id-outage' }])
+    expect(titleOf(document.activeElement!)?.textContent).toBe(outage)
+    // From its tray, with the keys
+    const last = order.at(-1)!
+    action(last, 'Archive').focus()
+    await click(action(last, 'Archive'))
+    expect(titleOf(document.activeElement!)?.textContent).toBe(order.at(-2))
+    vi.unstubAllGlobals()
+  })
 })
 
 describe('the archived pages', () => {

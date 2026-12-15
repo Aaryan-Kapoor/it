@@ -95,7 +95,8 @@ export function PagesGrid({
   const [liveFirst] = useState(() => liveFirstKept(kept(LIVE_FIRST_KEPT)))
   // The card whose tray is open, on a screen that cannot hover to show it
   const [tray, setTray] = useState<string | null>(null)
-  const [cardMenu, setCardMenu] = useState<{ key: string; at: MenuAt } | null>(null)
+  /** A card's menu, where it opened, and whether it was asked for with the keys. */
+  const [cardMenu, setCardMenu] = useState<{ key: string; at: MenuAt; keys: boolean } | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const grid = useRef<HTMLUListElement>(null)
   /** The card of what was just started, which gets the keys once the grid has it. */
@@ -264,13 +265,19 @@ export function PagesGrid({
     void remove({ artifactId: c.page!.id as Id<'artifacts'> }).catch(failed)
     return true
   }
+  /** A card leaves the grid with the keys on it: they go to the card that comes into its place, or else the one before it. */
+  const handOn = (c: GridCard) => {
+    const at = shown.findIndex((s) => s.key === c.key)
+    const next = shown[at + 1] ?? shown[at - 1]
+    if (at >= 0 && next) cardEl(grid.current, next.key)?.focus()
+  }
   /** A card leaves the grid by a press of a pointer that can rest over the next: its place is kept until the pointer moves. */
   const keepPlace = (c: GridCard, e: { detail: number; clientX: number; clientY: number; nativeEvent: Event }) => {
     if (e.detail === 0 || (e.nativeEvent as PointerEvent).pointerType === 'touch') return
     setGap({ key: c.key, at: shown.findIndex((s) => s.key === c.key), x: e.clientX, y: e.clientY, for: drawnFor })
   }
   const canPin = (c: GridCard) => !c.workspace || pins
-  const rowsFor = (c: GridCard): MenuRow[] => [
+  const rowsFor = (c: GridCard, keys: boolean): MenuRow[] => [
     ...(c.workspace ? [{ label: 'Rename', run: () => setRenaming(c.key) }] : []),
     {
       label: 'Copy link',
@@ -291,11 +298,18 @@ export function PagesGrid({
         ]
       : []),
     c.workspace
-      ? { label: 'Archive', run: () => archiveIt(c) }
+      ? {
+          label: 'Archive',
+          run: () => {
+            if (keys) handOn(c)
+            archiveIt(c)
+          },
+        }
       : {
           label: 'Delete',
           run: () => {
             if (!deleteIt(c)) backTo(c.key)
+            else if (keys) handOn(c)
           },
         },
   ]
@@ -433,7 +447,7 @@ export function PagesGrid({
                       setRenaming(null)
                       requestAnimationFrame(() => cardEl(grid.current, c.key)?.focus())
                     }}
-                    onMenu={(at) => setCardMenu({ key: c.key, at })}
+                    onMenu={(at, keys) => setCardMenu({ key: c.key, at, keys })}
                     tray={{
                       open: tray === c.key,
                       onToggle: (opening) => setTray(opening ? c.key : null),
@@ -475,6 +489,7 @@ export function PagesGrid({
                               onClick={(e) => {
                                 closeTray(e.currentTarget)
                                 keepPlace(c, e)
+                                if (e.detail === 0) handOn(c)
                                 archiveIt(c)
                               }}
                             >
@@ -488,7 +503,10 @@ export function PagesGrid({
                               aria-label="Delete"
                               onClick={(e) => {
                                 const from = e.currentTarget
-                                if (deleteIt(c)) keepPlace(c, e)
+                                if (deleteIt(c)) {
+                                  keepPlace(c, e)
+                                  if (e.detail === 0) handOn(c)
+                                }
                                 closeTray(from)
                               }}
                             >
@@ -525,7 +543,7 @@ export function PagesGrid({
           onStarted={started}
         />
       )}
-      {cardMenu && menuCard && <Menu label={menuCard.title} at={cardMenu.at} onClose={closeCardMenu} rows={rowsFor(menuCard)} />}
+      {cardMenu && menuCard && <Menu label={menuCard.title} at={cardMenu.at} onClose={closeCardMenu} rows={rowsFor(menuCard, cardMenu.keys)} />}
     </>
   )
 }
@@ -600,8 +618,8 @@ function Card({
   onOpen?: (page: PageCardRow) => void
   renaming?: boolean
   onRenamed?: () => void
-  /** Opens its menu at a point. */
-  onMenu?: (at: MenuAt) => void
+  /** Opens its menu at a point, and says whether it was asked for with the keys. */
+  onMenu?: (at: MenuAt, keys: boolean) => void
   /** Its tray of actions, where it has one. */
   tray?: Tray
   /** Brings it back, where it is archived: offered in the tray's place. */
@@ -654,7 +672,8 @@ function Card({
               e.preventDefault()
               // Asked for with the keys, it opens at the card
               const r = e.currentTarget.getBoundingClientRect()
-              onMenu(e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : { x: r.left + 12, y: r.top + 12 })
+              const keys = !e.clientX && !e.clientY
+              onMenu(keys ? { x: r.left + 12, y: r.top + 12 } : { x: e.clientX, y: e.clientY }, keys)
             })
           }
           onPointerDown={
@@ -667,7 +686,7 @@ function Card({
               clearTimeout(hold.current)
               hold.current = setTimeout(() => {
                 held.current = true
-                onMenu(at)
+                onMenu(at, false)
               }, HOLD_MS)
             })
           }
