@@ -1,6 +1,6 @@
 // The site: pairing, this display's registration, and the frame around everything else.
 
-import { isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
+import { isFindKey, isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
 import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
 import { Activity, Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
@@ -579,10 +579,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const closeTour = useCallback(() => setTour(false), [])
   // What's new, opened from the bar's More menu or from the pill's first word, and by nothing else
   const [news, closeNews] = useWhatsNew()
-  // The finder opens on its key from anywhere on the site but a dialog
+  // The finder opens on its key from anywhere on the site but a dialog, a page included, whose script tells the site of the key (mount.tsx)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+      if (!isFindKey(e)) return
       // Not over a dialog, which keeps the keyboard to itself: Tab in the finder would go to the dialog under it
       if (document.querySelector('[role="dialog"]')) {
         e.preventDefault()

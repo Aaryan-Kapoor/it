@@ -1052,6 +1052,25 @@ describe('the owner, where It has workspaces', () => {
     expect(location.pathname).toBe('/p/plan')
   })
 
+  test('Ctrl K opens the finder on a keyboard laid out for other letters than Latin ones, by the key where K is, and the browser does not take it', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    const press = async (key: string, code: string) => {
+      const e = new KeyboardEvent('keydown', { key, code, ctrlKey: true, bubbles: true, cancelable: true })
+      await act(async () => {
+        document.dispatchEvent(e)
+        await tick()
+      })
+      return e.defaultPrevented
+    }
+    // The key where T is, on a layout where it says T: not the finder's
+    expect(await press('t', 'KeyK')).toBe(false)
+    expect(host.querySelector('.finder-overlay')).toBeNull()
+    // Russian: the key where K is says л
+    expect(await press('л', 'KeyK')).toBe(true)
+    expect(host.querySelector('.finder-overlay')).not.toBeNull()
+  })
+
   test('the ⌘K button in the search opens the finder', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')

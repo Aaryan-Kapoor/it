@@ -953,7 +953,7 @@ export function Mount({
       // Only the channel of the document the frame shows now is heard: one whose document is gone was closed, and nothing on it is taken
       if (!message || typeof message !== 'object' || from !== port.current) return
       if (message.type === 'it:advanced' || message.type === 'it:carry' || message.type === 'it:settled') {
-        if (typeof message.requestId === 'string') asked.get(message.requestId)?.(message)
+        if ('requestId' in message && typeof message.requestId === 'string') asked.get(message.requestId)?.(message)
         // Said unasked by the document in front: kept for when the page is shown again in this tab
         else if (message.type === 'it:carry' && !isBehind.current) {
           const carry = jsonText(message.carry ?? null, CARRIED_MOST)
@@ -977,6 +977,11 @@ export function Mount({
       // showing with no seat said nothing of one, and what a page says of it anyway goes nowhere
       if (message.type === 'it:seat') {
         seatNow.current?.take(message)
+        return
+      }
+      // The finder's key, pressed in the page and not used by it: the finder opens as from anywhere on the site
+      if (message.type === 'it:find') {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, metaKey: true }))
         return
       }
       if (message.type === 'it:lapsed') {
@@ -1398,6 +1403,7 @@ export function Mount({
             media: true,
             sound: true,
             opens: true,
+            finds: true,
             loaded: onItsLoad,
             ...(seatNow.current ? { seat: true } : {}),
           },

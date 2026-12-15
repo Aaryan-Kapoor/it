@@ -9,6 +9,7 @@ import {
   type ActionEnvelope,
   type ActionProgress,
   CHANNEL_VERSION,
+  isFindKey,
   isStoreKey,
   jsonText,
   LIMITS,
@@ -87,7 +88,7 @@ let channel = 0
  * answer would wait for ever. A site open on a screen since before It was updated is one, since
  * nothing reloads it.
  */
-let siteDoes: { media: boolean; sound: boolean; opens: boolean; loaded: boolean } | null = null
+let siteDoes: { media: boolean; sound: boolean; opens: boolean; loaded: boolean; finds: boolean } | null = null
 /** What a page is told where the site that framed it does not do what it asked of the microphone or the camera. */
 const RELOAD_FOR_MEDIA = 'Reload It in this browser to use the microphone and camera: It was updated while it was open here.'
 /** What opens the microphone or the camera, which such a site would never answer: each is refused there instead. */
@@ -454,6 +455,15 @@ async function advance(to: Extract<SiteToPage, { type: 'it:version' }>): Promise
   if (why === null) versionNow = to.version
   return why
 }
+
+// The key that opens It's finder from anywhere on the site is pressed here, where the site cannot
+// hear it. It is told to a site that says it takes it, heard last, once the page's own listeners
+// have had it and not used it, and the browser is kept from taking it for its own search
+addEventListener('keydown', (e) => {
+  if (!siteDoes?.finds || framesCall || !port || !e.isTrusted || e.defaultPrevented || e.isComposing || !isFindKey(e)) return
+  e.preventDefault()
+  post(port, { type: 'it:find' })
+})
 
 // What the person types and chooses is told to the site a moment after, unasked, as what this
 // document carries. The site keeps the last of it in its tab and puts it back when the page is
@@ -823,6 +833,7 @@ window.addEventListener('message', (e) => {
     sound: e.data.sound === true,
     opens: e.data.opens === true,
     loaded: typeof e.data.loaded === 'boolean',
+    finds: e.data.finds === true,
   }
   // Where the frame's load reached the site before this document's hello, the site has counted it already
   loadedHere = e.data.loaded === true && document.readyState === 'complete'
