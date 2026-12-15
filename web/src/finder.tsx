@@ -48,6 +48,16 @@ export function Finder({ pages, onClose }: { pages: Card[]; onClose: () => void 
     onClose()
     navigate(p.href ?? `/p/${p.slug}`)
   }
+  // Where the pointer was last seen over the list. A browser says that a pointer moved over a result
+  // when the list scrolled under one at rest, as the arrows scroll it: only a pointer that moved
+  // somewhere chooses what it is over
+  const pointer = useRef<string | null>(null)
+  const pointed = (e: { clientX: number; clientY: number }, i: number) => {
+    const now = `${e.clientX},${e.clientY}`
+    const moved = pointer.current !== null && pointer.current !== now
+    pointer.current = now
+    if (moved && i !== active) setAt(i)
+  }
   const move = (to: number) => {
     if (!found.length) return
     const next = (to + found.length) % found.length
@@ -103,7 +113,7 @@ export function Finder({ pages, onClose }: { pages: Card[]; onClose: () => void 
               role="option"
               tabIndex={-1}
               aria-selected={i === active}
-              onMouseEnter={() => setAt(i)}
+              onMouseMove={(e) => pointed(e, i)}
               onClick={() => open(p)}
             >
               <div className="finder-result-title">{p.title}</div>
