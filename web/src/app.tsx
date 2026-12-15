@@ -215,32 +215,38 @@ const waitFirst = (seconds: number): string =>
  * leave nothing for the screen it was made for. It is used when the person says this browser is
  * that screen. A browser that is paired already is shown it under the bar, and may decline.
  */
-function ScreenOffered({ onDecline }: { onDecline?: () => void }) {
+function ScreenOffered({ onDecline, already }: { onDecline?: () => void; already?: string | null }) {
   const { wait } = useSession()
   const [busy, setBusy] = useState(false)
   return (
     <div className={onDecline ? 'notice' : 'offer'} role="status">
-      <span>This address pairs one screen, once. Use it here only if this browser is that screen.</span>
+      {/* A browser that is a screen already is most likely not the screen the address was sent to: it is told so, and leaving the code for that one comes first */}
+      <span>
+        {onDecline
+          ? `This browser is already ${already ? `the screen “${already}”` : 'a screen of It'}. This address pairs one other screen, once: leave it for that screen, unless this browser is to be paired again.`
+          : 'This address pairs one screen, once. Use it here only if this browser is that screen.'}
+      </span>
       {wait !== null && !busy && (
         <span className="error" role="alert">
           {waitFirst(wait)}
         </span>
       )}
+      {onDecline && (
+        <button type="button" disabled={busy} onClick={onDecline}>
+          Leave it for the other screen
+        </button>
+      )}
       <button
         type="button"
+        className={onDecline ? 'link' : undefined}
         disabled={busy}
         onClick={() => {
           setBusy(true)
           void pairAsScreen().finally(() => setBusy(false))
         }}
       >
-        {busy ? 'Pairing…' : 'Make this browser a screen of It'}
+        {busy ? 'Pairing…' : onDecline ? 'Pair this browser again' : 'Make this browser a screen of It'}
       </button>
-      {onDecline && (
-        <button type="button" className="link" disabled={busy} onClick={onDecline}>
-          Not now
-        </button>
-      )}
     </div>
   )
 }
@@ -1057,7 +1063,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       <ReloadNotice slug={slug ?? undefined} />
       <GivenUp user={user} />
       {code === 'owner' && <CodeForAnotherScreen />}
-      {code === 'screen' && <ScreenOffered onDecline={codeSeen} />}
+      {code === 'screen' && <ScreenOffered onDecline={codeSeen} already={display?.name ?? null} />}
       {owner && <PagesKept count={pages?.length} onPages={!showing && (path === '/' || path === '/pages')} />}
     </>
   )
