@@ -167,6 +167,27 @@ test('closing and reopening the tray restores the pending choice without allowin
   expect(host.querySelector('.notif-item [role="status"]')?.textContent).toBe('Sent to your agent: Fine')
 })
 
+test('Clear all puts away all there was when it was pressed, the older ones too as they come up into the tray, and nothing that came after', async () => {
+  const note = (n: number, at: number) => ({ ...notes[0], id: `note-${n}`, text: `Night note ${n}`, sticky: false, buttons: [], at })
+  // The tray holds the newest of them; two older ones wait behind
+  notes = [note(4, 400), note(3, 300)]
+  await drawn()
+  await act(async () => bell().click())
+  await act(async () => button('Clear all').click())
+  const dismissed = () => given.filter((g) => g.name === 'notifications:dismiss').map((g) => (g.args as { ids: string[] }).ids)
+  expect(dismissed()).toEqual([['note-4', 'note-3']])
+  // Those go, and the older come up, with one that has just arrived
+  notes = [note(5, 500), note(2, 200), note(1, 100)]
+  await drawn()
+  expect(dismissed()).toEqual([
+    ['note-4', 'note-3'],
+    ['note-2', 'note-1'],
+  ])
+  // Asked for once each, however often the tray is drawn before they go
+  await drawn()
+  expect(dismissed()).toHaveLength(2)
+})
+
 describe('a notice over the screen', () => {
   /** A notification that has just arrived, which goes by itself unless it asks something or is marked to stay. */
   const arriving = (id: string, at: number, more: Record<string, unknown> = {}) => ({

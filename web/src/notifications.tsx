@@ -387,6 +387,19 @@ export function Bell({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     if (open && unseenIds) void seen({ key: displayKey(), ids: unseenIds.split(',') as Id<'notifications'>[] }).catch(() => {})
   }, [open, unseenIds, seen])
+  // Clear all is all there was when it was pressed: the tray holds the newest few dozen, and what
+  // was older comes up into it as those go, to be put away in its turn. Each is asked for once
+  const cleared = useRef<{ upTo: number; asked: Set<string> } | null>(null)
+  const older = (notes ?? [])
+    .filter((n) => cleared.current !== null && n.at <= cleared.current.upTo && !cleared.current.asked.has(n.id))
+    .map((n) => n.id)
+    .join(',')
+  useEffect(() => {
+    if (!older || !cleared.current) return
+    const ids = older.split(',')
+    for (const id of ids) cleared.current.asked.add(id)
+    void dismiss({ key: displayKey(), ids: ids as Id<'notifications'>[] }).catch(() => {})
+  }, [older, dismiss])
   // A click anywhere else closes it, and so does Escape. Closed with the keyboard in it, the
   // keyboard goes to the bell: what it was on is gone, and it would otherwise be left nowhere
   const box = useRef<HTMLDivElement>(null)
@@ -436,7 +449,9 @@ export function Bell({ compact = false }: { compact?: boolean }) {
                 onClick={() => {
                   // What the keyboard was on goes, and the tray it was in stays
                   panel.current?.focus()
-                  void dismiss({ key: displayKey(), ids: (notes ?? []).map((n) => n.id as Id<'notifications'>) })
+                  const all = notes ?? []
+                  cleared.current = { upTo: Math.max(...all.map((n) => n.at)), asked: new Set(all.map((n) => n.id)) }
+                  void dismiss({ key: displayKey(), ids: all.map((n) => n.id as Id<'notifications'>) })
                 }}
               >
                 Clear all
