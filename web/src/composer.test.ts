@@ -22,8 +22,10 @@ const call = async (fn: unknown, args: Record<string, unknown>) => {
   asked.push({ name, args })
   return answer(name, args)
 }
+/** Whether the stand-in backend can be reached. */
+let online = true
 vi.mock('convex/react', () => ({
-  useConvex: () => ({ mutation: call, action: call, query: call }),
+  useConvex: () => ({ mutation: call, action: call, query: call, connectionState: () => ({ isWebSocketConnected: online }) }),
   useMutation: (fn: unknown) => (args: Record<string, unknown>) => call(fn, args),
   useQuery: () => undefined,
 }))
@@ -193,6 +195,7 @@ beforeEach(async () => {
   started.length = 0
   localStorage.clear()
   takes = true
+  online = true
   history.replaceState(null, '', '/')
   answer = async () => ({ key: 'wabcdefghijklmnop' })
   // The draft is kept for as long as the tab is open, so each test lets go of the one before
@@ -1404,7 +1407,9 @@ describe('a start', () => {
     await type('Show the Q4 numbers')
     await key(area(), 'Enter')
     await key(area(), 'Escape')
-    expect(restName()).toBe('Draft: Show the Q4 numbers')
+    // Kept, and said to be starting: they are no draft
+    expect(restName()).toBe('Starting: Show the Q4 numbers')
+    expect(restSays()).toBe('StartingShow the Q4 numbers')
     // The composer drawn afresh knows the start is on its way, and sends the kept words no second time
     await open()
     expect(composer()!.hasAttribute('data-busy')).toBe(true)
@@ -1417,6 +1422,23 @@ describe('a start', () => {
     expect(started).toEqual([['wabcdefghijklmnop', false]])
     expect(composer()).toBeNull()
     expect(restSays()).toBe('Make something new')
+  })
+
+  test('pressed while It cannot be reached, it says so, and goes when It can be', async () => {
+    const held = slow()
+    online = false
+    await shown()
+    await open()
+    await type('Sort the photos')
+    await key(area(), 'Enter')
+    const note = host.querySelector('.cp-said') as HTMLElement
+    expect(note.getAttribute('role')).toBe('status')
+    expect(note.textContent).toBe('It cannot be reached just now. The start goes as soon as it can be.')
+    expect(starts()).toHaveLength(1)
+    online = true
+    await act(async () => held.make())
+    await settle()
+    expect(started).toEqual([['wabcdefghijklmnop', false]])
   })
 
   test('answered after the composer was closed and something else written, it leaves those words and the composer as they are, and what is sent next is another start', async () => {

@@ -21,7 +21,7 @@ import { type KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, use
 import { appName } from './appmark'
 import { changeDraft, draftOf, useAttach, useDraft } from './attach'
 import { CallCount, CallWindow, useQueue } from './calls'
-import { Composer, type Sent } from './composer'
+import { Composer, type Sent, useStarting } from './composer'
 import { useChoices } from './composer-choices'
 import { stayKept } from './composer-data'
 import { AppBox, type MenuName } from './composer-menus'
@@ -298,6 +298,9 @@ export function Pill({
   }, [])
 
   const typed = draft.text.trim()
+  // The words of a start on its way are no draft: they are kept until it is made, and said to be starting
+  const starting = useStarting()
+  const draftSaid = typed && starting === draft.text ? 'Starting' : 'Draft'
   const needs = calls.queue.length
   // The pill used, by whatever way it was opened, is the first word seen to its end
   useEffect(() => {
@@ -430,7 +433,7 @@ export function Pill({
                 ref={words}
                 type="button"
                 className="pl-words"
-                aria-label={typed ? `Draft: ${flat}` : 'Make something new'}
+                aria-label={typed ? `${draftSaid}: ${flat}` : 'Make something new'}
                 aria-describedby={who ? whoId : undefined}
                 onClick={() => openComposer('composer_click')}
                 onKeyDown={typeIn}
@@ -439,7 +442,7 @@ export function Pill({
                 <span data-draft={typed ? '' : undefined} data-turning={turning ?? undefined}>
                   {typed ? (
                     <>
-                      <small>Draft</small>
+                      <small>{draftSaid}</small>
                       {flat}
                     </>
                   ) : (

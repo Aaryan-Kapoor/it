@@ -39,16 +39,19 @@ export function pastedFile(text: string): File {
  * composer: one may be closed, and another opened, before a start is answered. `id` is one id for
  * one start, kept until it is answered, so that a start sent twice after a lost answer is the same
  * start. It is kept to what was asked with it: changed afterwards, what is sent is another start,
- * which the backend must not take for the first. `said` is why a start was refused, and the words
- * it was refused for, which it is said beside and beside no others.
+ * which the backend must not take for the first. `text` is the words of the start on its way, and
+ * `files` how many files go with it. `said` is why a start was refused, and the words it was
+ * refused for, which it is said beside and beside no others.
  */
 interface Sending {
   id: { asked: string; clientId: string } | null
   busy: boolean
+  text: string | null
+  files: number
   going: StartGoing | null
   said: { of: string; text: string } | null
 }
-let sending: Sending = { id: null, busy: false, going: null, said: null }
+let sending: Sending = { id: null, busy: false, text: null, files: 0, going: null, said: null }
 const sendingHearers = new Set<() => void>()
 const hearSending = (fn: () => void) => {
   sendingHearers.add(fn)
@@ -60,6 +63,11 @@ const send = (change: Partial<Sending>) => {
 }
 // What a start was asked with and refused for is the person's own: it goes when this browser lets go of what it keeps for them
 whenLetGo(() => send({ id: null, going: null, said: null }))
+
+/** The words of the start that is on its way from this tab, which the pill at rest says are starting, or nothing. */
+export function useStarting(): string | null {
+  return useSyncExternalStore(hearSending, () => (sending.busy ? sending.text : null))
+}
 
 /** What a start that was made had sent, and whether the composer that sent it is still the one open. */
 export interface Sent {
@@ -121,7 +129,7 @@ export function Composer({
   const [menu, setMenu] = useState<MenuName | null>(null)
   /** Why Start opened the menu that is open rather than starting, which that menu says until it closes. */
   const [blocked, setBlocked] = useState<string | null>(null)
-  const { busy, going, said: refused } = useSyncExternalStore(hearSending, () => sending)
+  const { busy, going, files: goingFiles, said: refused } = useSyncExternalStore(hearSending, () => sending)
   const [filled, setFilled] = useState<string | null>(opened?.note ?? null)
   /** Whether a start was asked for where no machine has an agent app to start, which the composer then says how to mend. */
   const [noApp, setNoApp] = useState(false)
@@ -202,12 +210,12 @@ export function Composer({
     if (!c.folder) return setMenu('folder')
     // Counted as it is sent, and as refused below where it is: what became of a start that was made is the backend's to count
     used('start_pressed')
-    send({ busy: true, said: null })
-    setMenu(null)
-    c.quiet()
     const files = takesFiles ? att.files.map((p) => p.file) : []
     // What this start sends: once it is made, only that is cleared, and what was typed or added meanwhile stays
     const sentText = text
+    send({ busy: true, text: sentText, files: files.length, said: null })
+    setMenu(null)
+    c.quiet()
     const sentFiles = takesFiles ? att.files.map((p) => p.id) : []
     const ask = {
       machineId: c.machine.id as Id<'machines'>,
@@ -246,7 +254,7 @@ export function Composer({
         },
       })
     } finally {
-      send({ busy: false })
+      send({ busy: false, text: null })
     }
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -284,7 +292,13 @@ export function Composer({
       act: { label: 'Open Machines', run: () => navigate('/machines') },
     }
   else if (refusedFiles) note = { tone: 'wait', text: refusedFiles, act: { label: 'Got it', run: () => onRefusedFiles(null) } }
-  else if (going?.waiting) note = { tone: 'wait', text: 'It cannot be reached just now. The files go as soon as it can be, and the start with them.' }
+  else if (going?.waiting)
+    note = {
+      tone: 'wait',
+      text: goingFiles
+        ? 'It cannot be reached just now. The files go as soon as it can be, and the start with them.'
+        : 'It cannot be reached just now. The start goes as soon as it can be.',
+    }
   else if (filled) note = { tone: 'wait', text: filled }
 
   const sent = going && !going.waiting ? going.sent : undefined
