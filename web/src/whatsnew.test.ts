@@ -1,5 +1,6 @@
 // What's new (whatsnew.tsx), opened from the bar's More menu as the site opens it: closed, the keys
-// go back to the button that opened the menu, which has closed meanwhile.
+// go back to the button that opened the menu, which has closed meanwhile; and a screen, which has
+// no pill and answers no agent, is told only what is new for it.
 import { act, createElement, Fragment } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, test } from 'vitest'
@@ -12,10 +13,11 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
 })
+const titles = () => [...host.querySelectorAll('.wn-dot')].map((d) => d.getAttribute('aria-label'))
 const frame = () => act(() => new Promise((r) => requestAnimationFrame(() => r(undefined))))
 
 /** The bar's More menu and What's new beside it, as the site draws them. */
-async function bar() {
+async function bar(owner = true) {
   const { useState } = await import('react')
   const { openWhatsNew, useWhatsNew, WhatsNew } = await import('./whatsnew')
   function Bar() {
@@ -35,7 +37,7 @@ async function bar() {
             createElement('button', { type: 'button', role: 'menuitem', onClick: openWhatsNew }, 'What’s new'),
           ),
       ),
-      news ? createElement(WhatsNew, { onClose: closeNews }) : null,
+      news ? createElement(WhatsNew, { onClose: closeNews, owner }) : null,
     )
   }
   host = document.body.appendChild(document.createElement('div'))
@@ -65,4 +67,9 @@ test('closed with Escape or its own button, it gives the keys back to the More b
   await act(async () => (host.querySelector('.modal-close') as HTMLButtonElement).click())
   await frame()
   expect(document.activeElement).toBe(more)
+})
+
+test('a screen is told only what is new for it, and not of the pill or of answering an agent', async () => {
+  await bar(false)
+  expect(titles()).toEqual(['1 of 3: A new look', '2 of 3: Smoother scrolling', '3 of 3: More reliable clicks'])
 })

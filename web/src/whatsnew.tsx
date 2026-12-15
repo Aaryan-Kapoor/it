@@ -22,6 +22,8 @@ export interface News {
   live?: boolean
   /** A figure said large instead of a picture, such as how much faster something is. */
   figure?: string
+  /** Whether it is of what only the owner's browser has, as the pill: a screen is not told of it. */
+  owners?: boolean
 }
 
 /** The composer the pill grows into, with something written and every choice beside it. */
@@ -335,6 +337,7 @@ export const NEWS: News[] = [
     headline: 'Start an agent from Pages',
     sentence: 'Tap the pill, pick an agent and say what you need.',
     picture: ComposerPicture,
+    owners: true,
   },
   {
     id: 'calls',
@@ -342,6 +345,7 @@ export const NEWS: News[] = [
     sentence: 'When your agent needs a decision, answer from the pill without going back to the page.',
     picture: CoverPicture,
     live: true,
+    owners: true,
   },
   {
     id: 'look',
@@ -386,8 +390,9 @@ export function useWhatsNew(): [boolean, () => void] {
   return [open, () => setOpen(false)]
 }
 
-/** What's new, one thing at a time: the arrows and its own buttons go from one to the next. */
-export function WhatsNew({ onClose: close, news = NEWS }: { onClose: () => void; news?: readonly News[] }) {
+/** What's new, one thing at a time: the arrows and its own buttons go from one to the next. A screen, which is not the owner's browser, is told only what is new for it. */
+export function WhatsNew({ onClose: close, news: all = NEWS, owner = true }: { onClose: () => void; news?: readonly News[]; owner?: boolean }) {
+  const news = owner ? all : all.filter((n) => !n.owners)
   // Closed, the keys go back to what opened it where nothing else has them, once it has gone
   const onClose = () => {
     const back = openedFrom
