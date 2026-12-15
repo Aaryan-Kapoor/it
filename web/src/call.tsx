@@ -447,6 +447,9 @@ export function CallFrame({
   )
 }
 
+/** What a screen that is not the person's own browser is told of a call it shows and cannot answer. */
+export const ANSWERED_ELSEWHERE = 'This screen shows the question. A browser paired as yours answers it.'
+
 /**
  * A call as it is shown where its page or its workspace is open: a thin head of the site's own,
  * with the call's sentence and since when, and under it the small page in its frame, as its
@@ -483,7 +486,8 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
         (shows ? (
           <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} />
         ) : (
-          <p className="call-elsewhere">Answer on your phone or at your desk.</p>
+          // Said to a screen, which may itself be a phone: where it is answered, and not that it is answered on a phone
+          <p className="call-elsewhere">{ANSWERED_ELSEWHERE}</p>
         ))}
     </section>
   )

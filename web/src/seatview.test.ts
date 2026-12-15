@@ -340,7 +340,7 @@ describe('a call its agent made, in the seat', () => {
     await settle()
     expect(frame()).toBeNull()
     expect(shown).toEqual([])
-    expect(host.querySelector('.call-elsewhere')!.textContent).toBe('Answer on your phone or at your desk.')
+    expect(host.querySelector('.call-elsewhere')!.textContent).toBe('This screen shows the question. A browser paired as yours answers it.')
   })
 
   test('one that ended when the view was opened is kept in sight until it is put away', async () => {
