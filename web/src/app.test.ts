@@ -1118,6 +1118,15 @@ describe('the owner, where It has workspaces', () => {
     // Another of a workspace's pages, which it does not show, is shown as itself
     await shows('notes-draft', 7)
     expect(location.pathname).toBe('/p/notes-draft')
+    // The page a workspace shows, already in front at its own address, stays where it is: what is typed in it is not lost to a workspace opened afresh
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/p/notes')
+      await tick()
+    })
+    const steps = history.length
+    await shows('notes', 8)
+    expect([location.pathname, history.length]).toEqual(['/p/notes', steps])
   })
 
   test('a screen keeps its grid of pages and the bar over it, and is given no tabs of the owner’s and no pill', async () => {

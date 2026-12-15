@@ -840,6 +840,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // The tour's dialog is the way to ask an agent for the tour, and what an agent brings up
     // after it is most often that tour: left open, it would lie over the page it asked for
     setTour(false)
+    // The page asked for is already in front at its own address: nothing moves, and the version
+    // that comes is taken where it stands, with what the person has typed in it
+    if (location.pathname === `/p/${encodeURIComponent(showing.slug)}`) return
     // The page a workspace shows is shown as that workspace, with its agent's seat, and the workspace
     // already open stays as it is. Another of the workspace's pages is shown as itself
     const asked = pages?.find((p) => p.slug === showing.slug) as { workspace?: string | null; face?: boolean } | undefined
