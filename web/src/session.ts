@@ -458,6 +458,22 @@ async function toldToWait(r: Response): Promise<Wait | null> {
 }
 
 /**
+ * A wait the door asked for is over once its seconds are: from then on it is said no more, and
+ * a code that came in the address, which was not tried for it, is tried then, since it is
+ * nowhere else: it was taken out of the address as it came. A later wait takes this one's place.
+ */
+let waitOver: ReturnType<typeof setTimeout> | undefined
+function waitThen(seconds: number, then?: () => void): void {
+  clearTimeout(waitOver)
+  waitOver = setTimeout(() => {
+    // Let go of meanwhile, as when the person has read it or something else was tried: nothing more to do
+    if (state.wait === null) return
+    set({ ...state, wait: null })
+    then?.()
+  }, seconds * 1000)
+}
+
+/**
  * Asks the backend what a code is for, which uses nothing of it: `owner` for a code that pairs
  * this browser as the person's own, `screen` for any other code that would pair it.
  */
@@ -487,7 +503,10 @@ async function arrived(code: string): Promise<void> {
     role = await roleOf(code)
   }
   if (role === 'owner') return pair(code, 4)
-  if (typeof role === 'object') return set({ ...state, code: null, wait: role.wait })
+  if (typeof role === 'object') {
+    set({ ...state, code: null, wait: role.wait })
+    return waitThen(role.wait, () => void arrived(code))
+  }
   if (role !== 'screen') return set({ ...state, code: role, wait: null })
   held = code
   set({ ...state, code: 'screen', wait: null })
@@ -533,7 +552,10 @@ export async function pair(typed: string, tries = 1): Promise<void> {
     if (i > 0) await sleep(1000 * 2 ** (i - 1))
     outcome = await redeem(code)
   }
-  if (typeof outcome === 'object') return set({ ...state, code: held !== null && state.code === 'screen' ? 'screen' : null, wait: outcome.wait })
+  if (typeof outcome === 'object') {
+    set({ ...state, code: held !== null && state.code === 'screen' ? 'screen' : null, wait: outcome.wait })
+    return waitThen(outcome.wait)
+  }
   // Whatever else came of it, a code that was held is held no more: it is spent, or was refused
   held = null
   if (outcome !== 'paired') return set({ ...state, code: outcome, wait: null })
