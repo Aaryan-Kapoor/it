@@ -12,7 +12,9 @@
   position: relative;
   display: grid;
   place-items: center;
-  height: 232px;
+  /* As tall for every picture as for the tallest, the window of a call below, so that Next stays
+     where it is from one to the next and a second press in the same place goes on */
+  height: 292px;
   container-type: inline-size;
   margin: 4px 0 18px;
   border: 1px solid var(--line);
@@ -56,9 +58,6 @@
 }
 /* The window of a call with the small page an agent built in it: a cut of a film, which can be
    scrubbed by dragging its scene or its scrubber, or with the arrow keys */
-.wn-stage[data-live] {
-  height: 292px;
-}
 .wn-call {
   width: 620px;
   zoom: 0.74;
@@ -582,6 +581,8 @@
   font-variant-numeric: tabular-nums;
 }
 .wn-line {
+  /* Two lines, whether the sentence takes one or two, for the same reason */
+  min-height: 3.1em;
   margin: 0 0 22px;
   color: var(--fg-muted);
   font-size: 15px;
