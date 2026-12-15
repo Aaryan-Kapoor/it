@@ -580,6 +580,19 @@ describe('the composer’s keys', () => {
     expect(composer()).toBeNull()
   })
 
+  test('with more room the words fill the sheet, and are given their height again in the small size', async () => {
+    await shown()
+    await open()
+    const tall = vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockReturnValue(120)
+    await type('one\ntwo\nthree\nfour')
+    expect(area().style.height).toBe('120px')
+    await click(host.querySelector('[aria-label="More room"]'))
+    expect(area().style.height).toBe('')
+    await click(host.querySelector('[aria-label="Less room"]'))
+    expect(area().style.height).toBe('120px')
+    tall.mockRestore()
+  })
+
   test('a press on what is behind it closes it, and a press that closed a menu closes nothing else', async () => {
     await shown()
     await open()

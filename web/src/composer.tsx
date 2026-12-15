@@ -155,11 +155,16 @@ export function Composer({
     f?.setSelectionRange(f.value.length, f.value.length)
   }, [])
 
-  // The words grow with what is in them, to about eight lines, and then scroll
+  // The words grow with what is in them, to about eight lines, and then scroll. With more room they
+  // fill the sheet, and the height they were given in the small size goes
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured again whenever the text or the room changes
   useLayoutEffect(() => {
     const f = field.current
-    if (!f || big) return
+    if (!f) return
+    if (big) {
+      f.style.height = ''
+      return
+    }
     f.style.height = 'auto'
     const style = getComputedStyle(f)
     const line = Number.parseFloat(style.lineHeight) || 25.5
