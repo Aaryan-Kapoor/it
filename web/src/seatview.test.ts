@@ -694,3 +694,12 @@ test('the seat’s menu is moved through with the arrows, Home and End', async (
   await key('Home')
   expect(document.activeElement).toBe(rows[0])
 })
+
+test('the open seat’s box takes the keyboard at the end of what was typed already, so that typing goes on from there', async () => {
+  const w = { ...W, call: null, waitsOn: null }
+  const { changeDraft } = await import('./attach')
+  changeDraft(W.key, () => ({ text: 'Keep the budget under 500', files: [], failed: null }))
+  await seat({ open: true, w, line: { kind: 'idle', text: 'Done' } })
+  expect(document.activeElement).toBe(box())
+  expect([box().selectionStart, box().selectionEnd]).toEqual([25, 25])
+})

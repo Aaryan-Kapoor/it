@@ -128,8 +128,12 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     if (!w) return
     // A workspace that has its page when it is opened shows it at once, with no change
     if (phase === null) setPhase(hasFace ? 'page' : 'forming')
-    else if (phase === 'forming' && hasFace) setPhase('changing')
-    else if (phase !== 'forming' && !hasFace) setPhase('forming')
+    else if (phase === 'forming' && hasFace) {
+      setPhase('changing')
+      // The box the person is typing in goes with the conversation: the seat opens with what they
+      // typed, and its box takes the keyboard as it appears, so that what they type goes on there
+      if (document.activeElement?.closest('.ws-dock')) setSeatOpen(true)
+    } else if (phase !== 'forming' && !hasFace) setPhase('forming')
   }, [w, hasFace, phase])
 
   const [seatOpen, setSeatOpen] = useState(false)

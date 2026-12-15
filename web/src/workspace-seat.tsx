@@ -720,7 +720,11 @@ export function TypeBox({
   const att = useAttach(setRefused, [draft.files, (fn) => change((d) => ({ ...d, files: fn(d.files) }))])
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
-    if (autoFocus || focusKey) box.current?.focus()
+    const b = box.current
+    if (!(autoFocus || focusKey) || !b) return
+    b.focus()
+    // At the end of what is there already, as typing goes on from it
+    b.setSelectionRange(b.value.length, b.value.length)
   }, [autoFocus, focusKey])
   // It grows with what is typed, to a few lines, and to two in the placed seat's room
   useEffect(() => {
