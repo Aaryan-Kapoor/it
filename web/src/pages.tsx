@@ -623,8 +623,9 @@ export function PageView({
         </span>
         {/* The microphone and the camera, all of it in It's own bar, where nothing on the page can cover it */}
         <MediaBar page={page.id} />
-        {/* The other pages that need the person, and the way to the first of them. A display locked to this page leads nowhere else */}
-        {owner && !lockedHere && <OthersNeed mine={(c) => c.page?.slug === slug} />}
+        {/* The other pages that need the person, and the way to the first of them. A display locked to this page leads nowhere else.
+            The call of the workspace this page is shown by is not this page's, which shows it nowhere: it is counted, and leads to the workspace */}
+        {owner && !lockedHere && <OthersNeed mine={(c) => c.page?.slug === slug && (c.workspace === null || c.id === call?.id)} />}
         <div className="page-nav-actions">
           <MediaAllowed user={user} page={page.id} title={page.title} />
           {page.version !== null && (

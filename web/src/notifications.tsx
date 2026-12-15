@@ -14,6 +14,8 @@ interface Note {
   id: string
   text: string
   slug: string | null
+  /** The workspace it is opened in, which shows what it speaks of. An older backend says nothing of one. */
+  workspace?: string | null
   sticky: boolean
   buttons: { label: string; action: string }[]
   at: number
@@ -21,6 +23,8 @@ interface Note {
   answer: string | null
 }
 const TOAST_MS = 8_000
+/** Where a notification is opened: in the workspace that shows what it speaks of, and else at its page. */
+const openNote = (n: Note) => navigate(n.workspace ? `/w/${n.workspace}` : `/p/${n.slug}`)
 
 // ---------- the site's own words ----------
 
@@ -227,7 +231,7 @@ function Toast({ n, place, onHide }: { n: Note; place: string; onHide: () => voi
       className="toast"
       data-link={Boolean(n.slug)}
       onClick={() => {
-        if (n.slug) navigate(`/p/${n.slug}`)
+        if (n.slug) openNote(n)
         onHide()
       }}
     >
@@ -372,7 +376,7 @@ export function Bell({ compact = false }: { compact?: boolean }) {
                 now={now}
                 onOpen={() => {
                   setOpen(false)
-                  navigate(`/p/${n.slug}`)
+                  openNote(n)
                 }}
                 onDismiss={() => void dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })}
               />

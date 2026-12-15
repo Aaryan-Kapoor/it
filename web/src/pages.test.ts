@@ -1744,6 +1744,13 @@ describe('the other pages that need the person, in a page’s bar', () => {
     expect(location.pathname).toBe('/p/other')
   })
 
+  test('count the call of the workspace that shows this page, which the page does not show, and lead to the workspace', async () => {
+    await withCalls([call('plan', NOW - 9000, 'wkey0000')])
+    expect(others()!.getAttribute('aria-label')).toBe('1 needs you')
+    await act(async () => others()!.click())
+    expect(location.pathname).toBe('/w/wkey0000')
+  })
+
   test('are not said where this page alone needs the person, or to a screen', async () => {
     await withCalls([call('plan', NOW)])
     expect(others()).toBeNull()

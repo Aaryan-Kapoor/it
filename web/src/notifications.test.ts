@@ -162,3 +162,35 @@ test('closing and reopening the tray restores the pending choice without allowin
   await drawn()
   expect(host.querySelector('.notif-item [role="status"]')?.textContent).toBe('Sent to your agent: Fine')
 })
+
+test('one about a page that a workspace shows is opened in the workspace, from the tray and from its toast, and one about any other page at the page, as from an older backend', async () => {
+  const note = (id: string, slug: string, workspace?: string | null) => ({
+    id,
+    text: `About ${slug}`,
+    slug,
+    ...(workspace === undefined ? {} : { workspace }),
+    sticky: false,
+    buttons: [],
+    at: Date.now(),
+    seen: true,
+    answer: null,
+  })
+  notes = [note('note-1', 'plan', 'wkey0000aaaaaaaaaaaa'), note('note-2', 'bills', null), note('note-3', 'old')]
+  await drawn()
+  const opened: string[] = []
+  for (const i of [0, 1, 2]) {
+    await act(async () => bell().click())
+    await act(async () => host.querySelectorAll<HTMLButtonElement>('.notif-open')[i]!.click())
+    opened.push(location.pathname)
+  }
+  expect(opened).toEqual(['/w/wkey0000aaaaaaaaaaaa', '/p/bills', '/p/old'])
+  // A toast, for one that comes while the site is open
+  const { Toasts } = await import('./notifications')
+  notes = []
+  await act(async () => root.render(createElement(Toasts)))
+  notes = [{ ...note('note-4', 'plan', 'wkey0000aaaaaaaaaaaa'), at: Date.now() + 1000 }]
+  await act(async () => root.render(createElement(Toasts)))
+  await act(async () => host.querySelector<HTMLElement>('.toast')!.click())
+  expect(location.pathname).toBe('/w/wkey0000aaaaaaaaaaaa')
+  history.replaceState(null, '', '/')
+})
