@@ -135,7 +135,9 @@ const ownerOf = (a: Doc<'artifacts'>): string => JSON.stringify([a.machineId ?? 
 /**
  * Keeps a picture of a page in place of the one kept before in the same scheme, where the page is
  * still at the version and the revision of its state the picture is of, and no picture of the page
- * as it is now is kept in that scheme already. Whether it was kept.
+ * as it is now is kept in that scheme already. The machine's picture of a page runs its scripts,
+ * and takes the place of a still copy's of the page as it is now, which runs none. Whether it was
+ * kept.
  */
 async function keepPicture(
   ctx: MutationCtx,
@@ -151,7 +153,7 @@ async function keepPicture(
     .withIndex('by_artifact', (q) => q.eq('artifactId', artifact._id))
     .take(4)
   const before = all.find((p) => p.scheme === drawnIn)
-  if (before && before.version === version && before.revision === revision) return false
+  if (before && before.version === version && before.revision === revision && (by === 'copy' || before.by === 'machine')) return false
   const file = await ctx.db.insert('pictureFiles', { userId: artifact.userId, bytes })
   const now = {
     userId: artifact.userId,
@@ -170,6 +172,14 @@ async function keepPicture(
     await ctx.db.delete(before.file)
     await ctx.db.replace(before._id, now)
   } else await ctx.db.insert('pictures', now)
+  // An earlier It's still copy may have drawn the markup of a page that its scripts change: once
+  // the machine has drawn the page, such a picture in the other scheme goes too
+  if (by === 'machine')
+    for (const p of all)
+      if (p !== before && p.by === undefined) {
+        await ctx.db.delete(p.file)
+        await ctx.db.delete(p._id)
+      }
   return true
 }
 
@@ -186,14 +196,14 @@ const OFFLINE_RECENT = 12
 const OFFLINE_SWEPT = 12
 
 /**
- * Pages with no picture of them as they are now: each with where its version's files are, its
- * newest version, and its kept state and revision. Two kinds are looked through at each asking,
- * each a few at a time: the pages each person changed last, so that a page published or changed a
- * moment ago is drawn soon; and every page there is, in turn, from where the asking before left
- * off (`cursor`), so that every page is come to however many there are, the oldest too. The
- * answer says where to go on from (`cursor`), or that every page has been come to (null), when
- * the next asking begins again with the newest. What the service has tried it says (`skip`), and
- * is not given again.
+ * Pages with no picture of them as they are now that this It drew: each with where its version's
+ * files are, its newest version, and its kept state and revision. Two kinds are looked through at
+ * each asking, each a few at a time: the pages each person changed last, so that a page published
+ * or changed a moment ago is drawn soon; and every page there is, in turn, from where the asking
+ * before left off (`cursor`), so that every page is come to however many there are, the oldest
+ * too. The answer says where to go on from (`cursor`), or that every page has been come to (null),
+ * when the next asking begins again with the newest. What the service has tried it says (`skip`),
+ * and is not given again.
  */
 export const _offlineWanted = internalQuery({
   args: { most: v.number(), skip: v.optional(v.array(v.string())), cursor: v.optional(v.union(v.string(), v.null())) },
@@ -211,7 +221,8 @@ export const _offlineWanted = internalQuery({
         .query('pictures')
         .withIndex('by_artifact', (q) => q.eq('artifactId', a._id))
         .take(4)
-      if (kept.some((p) => p.version === a.currentVersion && p.revision === revision)) return
+      // One an earlier It's still copy drew may be of the markup of a page that its scripts change, which is drawn here again
+      if (kept.some((p) => p.version === a.currentVersion && p.revision === revision && p.by !== undefined)) return
       const { state } = await wholeState(ctx, a._id)
       out.push({ artifactId: a._id, version: a.currentVersion, revision, prefix: prefixOf(a.userId, a._id, a.currentVersion), state: JSON.stringify(state) })
     }

@@ -4749,6 +4749,33 @@ describe('still pictures of pages', () => {
     expect(await older()).toEqual([])
   })
 
+  test('the machine’s picture of a page takes the place of a still copy’s of the page as it is now, and not the other way', async () => {
+    const { t, p, index, keep, revision } = await opened()
+    const offline = () => t.mutation(internal.pictures._keepOffline, { artifactId: p.artifactId, version: 1, revision: 0, scheme: 'dark' as const, bytes: PNG })
+    expect(await revision()).toBe(0)
+    expect(await keep()).toEqual({ kept: true })
+    const [copy] = (await index())!
+    // A still copy's picture of the page as it is now is what the machine would draw: it is not asked for
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
+    expect(await offline()).toEqual({ kept: true })
+    const [machine] = (await index())!
+    expect(machine!.file).not.toBe(copy!.file)
+    // Neither a copy nor the machine draws over the machine's own
+    expect(await keep()).toEqual({ kept: false })
+    expect(await offline()).toEqual({ kept: false })
+    // One an earlier It's still copy kept may be of the markup of a page its scripts change: the machine is asked to draw it, and its own takes its place
+    expect(await keep({ scheme: 'light' })).toEqual({ kept: true })
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query('pictures').collect()) await ctx.db.patch(row._id, { by: undefined, owner: undefined })
+    })
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted.map((w) => w.artifactId)).toEqual([p.artifactId])
+    expect(await offline()).toEqual({ kept: true })
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
+    // And the one it kept in the other scheme goes with it, file and all
+    expect((await index())!.map((k) => k.scheme)).toEqual(['dark'])
+    expect(await t.run(async (ctx) => (await ctx.db.query('pictureFiles').collect()).length)).toBe(1)
+  })
+
   test('what is no picture, or too large a one, is refused', async () => {
     const { keep } = await opened()
     expect(await code(keep({ bytes: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]).buffer }))).toBe('invalid')
