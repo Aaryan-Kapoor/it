@@ -731,6 +731,34 @@ describe('the script inside a page', () => {
       expect(openedFor(p)).toEqual([])
     })
 
+    test('a link to one of the page’s own files that asks to be downloaded is downloaded from the page, which stays as it was; one to another site is left to the browser', async () => {
+      const given: { href: string; download: string }[] = []
+      const p = load(
+        '<a id="notes" href="notes.txt" download>notes</a><a id="named" href="data/sales.json" download="June sales.json">sales</a><a id="away" href="https://elsewhere.invalid/x.pdf" download>away</a>',
+        (w) => {
+          w.fetch = async (url: string) => ({ ok: true, status: 200, blob: async () => new w.Blob([`the file at ${url}`]) })
+          w.URL.createObjectURL = () => 'blob:http://content.test/kept'
+          w.URL.revokeObjectURL = () => {}
+          w.HTMLAnchorElement.prototype.click = function (this: { href: string; download: string }) {
+            given.push({ href: this.href, download: this.download })
+          }
+        },
+      )
+      const followed: boolean[] = []
+      p.w.addEventListener('click', (e: Event) => {
+        followed.push(!e.defaultPrevented)
+        e.preventDefault()
+      })
+      for (const id of ['notes', 'named', 'away'])
+        p.w.document.getElementById(id).dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true }))
+      await new Promise((r) => setTimeout(r, 20))
+      expect(followed).toEqual([false, false, true])
+      expect(given).toEqual([
+        { href: 'blob:http://content.test/kept', download: 'notes.txt' },
+        { href: 'blob:http://content.test/kept', download: 'June sales.json' },
+      ])
+    })
+
     test('a window the page opens is given no opener and no referrer, one to another site opens in a tab of its own, and one of what the page made is not opened', async () => {
       const asked: unknown[][] = []
       const p = load('<iframe name="inside"></iframe>', (w) => {

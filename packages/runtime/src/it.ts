@@ -1274,6 +1274,29 @@ function onTheWay(e: Event, capture: boolean, sends = true): void {
     e.preventDefault()
     openedBySite(to.href)
   }
+  // A link to one of the page's own files that asks for it to be downloaded: a browser takes
+  // `download` only from a link of the document's own origin, which a page's own files are not
+  // (SANDBOX), and would show the file in the page's place. So the file is fetched from here and
+  // handed to the browser to download, and the page stays as it was
+  if (to && link.hasAttribute('download') && (to.protocol === 'http:' || to.protocol === 'https:') && to.origin === home) {
+    e.preventDefault()
+    void downloaded(to, link.getAttribute('download') ?? '')
+  }
+}
+/** Downloads one of the page's own files under the name its link gives, or else the file's own. */
+async function downloaded(to: URL, named: string): Promise<void> {
+  try {
+    const answer = await fetch(to.href)
+    if (!answer.ok) throw new Error(`the file answered ${answer.status}`)
+    const kept = URL.createObjectURL(await answer.blob())
+    const a = document.createElement('a')
+    a.href = kept
+    a.download = named.trim() || decodeURIComponent(to.pathname.split('/').pop() ?? '') || 'download'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(kept), 60_000)
+  } catch (err) {
+    console.warn(`[It] ${to.pathname.split('/').pop()} could not be downloaded: ${err instanceof Error ? err.message : 'it did not arrive'}`)
+  }
 }
 /** What hears links followed: in the window, before the page's handlers and after them, and in a root, after the handlers there. Each is one function, so that putting it back where it is already does nothing. */
 const followedBefore = (e: Event) => onTheWay(e, true)
