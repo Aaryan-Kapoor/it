@@ -123,6 +123,14 @@ export function Thumb({ file, label }: { file: Blob; label: string }) {
   return <canvas ref={canvas} className="att-canvas" role="img" aria-label={label} />
 }
 
+/**
+ * Said under a box to an agent that holds more than a message takes. Nothing typed or pasted is
+ * cut to fit, which would send the start of a pasted log without its end, the error usually
+ * among it: the person sees how much is there and shortens it, and it is not sent until then.
+ */
+export const tooLongSaid = (length: number): string =>
+  `This is ${length.toLocaleString('en')} characters, and a message is at most ${LIMITS.messageText.toLocaleString('en')}. Shorten it to send it.`
+
 /** Files held somewhere other than the box's own state, with how they are changed. */
 export type FilesHeld = readonly [Picked[], (change: (was: Picked[]) => Picked[]) => void]
 

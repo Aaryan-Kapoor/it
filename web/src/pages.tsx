@@ -3,7 +3,7 @@
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { draftOf, useDraft } from './attach'
+import { draftOf, tooLongSaid, useDraft } from './attach'
 import {
   copy,
   IconBack,
@@ -1082,9 +1082,10 @@ function Talk({
         {null}
       </>
     )
+  const tooLong = text.length > LIMITS.messageText
   const send = async () => {
     const typed = text.trim()
-    if (!typed || sending) return
+    if (!typed || sending || tooLong) return
     const sent = edits.current
     if (restored?.refused) {
       dismissMessage(user, artifactId, restored.id)
@@ -1230,7 +1231,6 @@ function Talk({
             placeholder={`Message ${name === 'Your agent' ? 'your agent' : name}…`}
             autoComplete="off"
             enterKeyHint="send"
-            maxLength={LIMITS.messageText}
             value={text}
             onChange={(e) => {
               edits.current++
@@ -1253,7 +1253,7 @@ function Talk({
           <button
             type="submit"
             className="page-talk-send"
-            disabled={sending || (restored !== null && !restored.refused) || !text.trim()}
+            disabled={sending || (restored !== null && !restored.refused) || !text.trim() || tooLong}
             aria-label="Send"
             title="Send (enter)"
           >
@@ -1264,6 +1264,11 @@ function Talk({
           <span className="sr-only" role="status">
             {lastSent !== null && !restored ? `Sent: ${lastSent}` : ''}
           </span>
+          {tooLong && (
+            <span className="error" role="alert">
+              {tooLongSaid(text.length)}
+            </span>
+          )}
           {(error || restored?.refused) && (
             <span className="error" role="alert">
               {error || restored?.refused}

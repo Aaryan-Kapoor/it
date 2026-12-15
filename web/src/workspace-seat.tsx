@@ -3,11 +3,11 @@
 // and a box to type in; placed, drawn where the page asked for it. Its menu holds what the bar
 // above a page held. What is typed in it is sent by the site, never by the page.
 
-import { TAKES } from '@it/protocol'
+import { LIMITS, TAKES } from '@it/protocol'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
-import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, useAttach, useDraft } from './attach'
+import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, tooLongSaid, useAttach, useDraft } from './attach'
 import { copy, Mark } from './brand'
 import { type Call, CallCard, SeenCall } from './call'
 import { OthersNeed } from './calls'
@@ -638,6 +638,8 @@ export function TypeBox({
     b.style.height = `${Math.min(b.scrollHeight, compact ? 54 : 140)}px`
   }, [text, compact])
   const something = text.trim() !== '' || att.files.length > 0
+  // More than a message takes is not cut to fit, and not sent until it is shortened (attach.tsx)
+  const tooLong = text.length > LIMITS.messageText
   /** Sends these words and files. Where they cannot be sent, they are put back only into an empty box, and kept beside it otherwise. */
   const sendThese = async (words: string, files: Picked[]) => {
     setSending(true)
@@ -660,7 +662,7 @@ export function TypeBox({
     }
   }
   const send = async () => {
-    if (!something || sending) return
+    if (!something || sending || tooLong) return
     const words = text
     const files = att.files
     change((d) => ({ ...d, text: '', files: [], failed: null }))
@@ -702,12 +704,17 @@ export function TypeBox({
           </button>
         </div>
       )}
-      {takesFiles && !compact && (att.files.length > 0 || refused) && (
+      {!compact && ((takesFiles && (att.files.length > 0 || refused)) || tooLong) && (
         <div className="ws-box-files">
-          <FileChips files={att.files} onRemove={att.remove} compact />
-          {refused && (
+          {takesFiles && <FileChips files={att.files} onRemove={att.remove} compact />}
+          {takesFiles && refused && (
             <p className="ws-box-refused" role="alert">
               {refused}
+            </p>
+          )}
+          {tooLong && (
+            <p className="ws-box-refused" role="alert">
+              {tooLongSaid(text.length)}
             </p>
           )}
         </div>
@@ -720,7 +727,6 @@ export function TypeBox({
         aria-label={`Tell ${app} something`}
         placeholder={placeholder ?? `Tell ${app} something…`}
         value={text}
-        maxLength={4000}
         onChange={(e) => setText(e.target.value)}
         onPaste={takesFiles ? att.onPaste : undefined}
         onKeyDown={(e) => {
@@ -730,16 +736,16 @@ export function TypeBox({
           }
         }}
       />
-      {compact && (att.files.length > 0 || failed) && (
+      {compact && (att.files.length > 0 || failed || tooLong) && (
         <span
-          className={`ws-box-count${failed ? ' is-failed' : ''}`}
-          title={failed ? 'Something was not sent. Open the conversation to send it again.' : undefined}
+          className={`ws-box-count${failed || tooLong ? ' is-failed' : ''}`}
+          title={tooLong ? tooLongSaid(text.length) : failed ? 'Something was not sent. Open the conversation to send it again.' : undefined}
         >
-          {failed ? 'Not sent' : `${att.files.length} ${att.files.length === 1 ? 'file' : 'files'}`}
+          {tooLong ? 'Too long' : failed ? 'Not sent' : `${att.files.length} ${att.files.length === 1 ? 'file' : 'files'}`}
         </span>
       )}
       {children}
-      <button type="submit" className="ws-send" disabled={sending || !something} aria-label="Send" title="Send (enter)">
+      <button type="submit" className="ws-send" disabled={sending || !something || tooLong} aria-label="Send" title="Send (enter)">
         {I.send(compact ? 13 : 15)}
       </button>
     </form>

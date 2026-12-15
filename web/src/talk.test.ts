@@ -291,6 +291,25 @@ describe('the box a person types to a page’s agent in', () => {
     said.remove()
   })
 
+  test('more than a message takes is kept whole, said to be too long, and not sent until it is shortened', async () => {
+    await shown()
+    await act(async () => opener().click())
+    const log = `${'worker 62 processed batch 43\n'.repeat(220)}ERROR: the disk is full`
+    await type(log)
+    expect(box()!.value).toBe(log)
+    expect(box()!.maxLength).toBe(-1)
+    expect(send().disabled).toBe(true)
+    expect(host.querySelector('.page-talk-form [role="alert"]')?.textContent).toBe(
+      `This is ${log.length.toLocaleString('en')} characters, and a message is at most 4,000. Shorten it to send it.`,
+    )
+    await act(async () => void box()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    expect(messageMutation).not.toHaveBeenCalled()
+    await type(log.slice(-3000))
+    expect(host.querySelector('.page-talk-form [role="alert"]')).toBeNull()
+    await act(async () => send().click())
+    expect(messageMutation.mock.calls.map((c) => c[1].text)).toEqual([log.slice(-3000)])
+  })
+
   test('is not offered on a page that has nothing published', async () => {
     page = { ...page, version: null }
     await shown()
