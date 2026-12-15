@@ -1571,8 +1571,8 @@ describe('erasing everything', () => {
     await settle()
     expect(asked.find((a) => a.what === 'account:requestDeletion')!.args).toEqual({ confirm: 'erase everything', user: 'user-1' })
     expect(host.querySelector('[role="status"]')!.textContent).toBe('Everything It held is being erased. This browser is not paired with It.')
-    // `it site` alone would be refused: the machine has to be set up again first
-    expect(host.querySelector('.copyable-text')!.textContent).toBe('it setup && it site')
+    // `it site` alone would be refused: the machine has to be set up again first. Two lines, each a command that every shell runs
+    expect([...host.querySelectorAll('.copyable-text')].map((c) => c.textContent)).toEqual(['it setup', 'it site'])
     // All that is left of the site's is the name of the session's cookie, kept a day to have the cookie cleared again if need be
     expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((name) => name.startsWith('it.'))).toEqual(['it.cookies'])
     expect(JSON.parse(localStorage.getItem('it.cookies')!).map((o: { id: string }) => o.id)).toEqual(['session-1'])

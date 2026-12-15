@@ -290,7 +290,9 @@ function NotPaired() {
               <span className="door-n">1</span>
               <div className="door-step">
                 <h2>Run this on the computer where It is installed</h2>
-                <Copyable prompt text={erased ? 'it setup && it site' : 'it site'} />
+                {/* After an erasing, two commands, one after the other: joined with &&, they were one line that Windows PowerShell refuses whole */}
+                {erased && <Copyable prompt text="it setup" />}
+                <Copyable prompt text="it site" />
               </div>
             </li>
             <li>
