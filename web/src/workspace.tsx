@@ -610,6 +610,7 @@ function Forming(p: FormingProps) {
   useNewest(scroller, p.conversation, true)
 
   const firstSaid = p.conversation.find((m) => m.first)
+  const lastWords = p.conversation.findLast((m) => m.who === 'agent')
   // The lines before the one it is on now: the one it is on is said large, and once only
   const before = w.doing ? p.doings.filter((d) => d.at < (w.doing?.at ?? 0)) : p.doings
   const past = (w.doing && before[before.length - 1]?.text === w.doing.text ? before.slice(0, -1) : before).slice(-4)
@@ -658,7 +659,8 @@ function Forming(p: FormingProps) {
             <div className="ws-agent-col">
               <div className="ws-agent-head">
                 <b>{app}</b>
-                <span>{stateWord(status, waits, hasSpoken(w))}</span>
+                {/* How it stands is said aloud as it changes, as the seat over a page says it */}
+                <span role="status">{stateWord(status, waits, hasSpoken(w))}</span>
                 {clockMs !== null && <span className="ws-agent-clock">{clockOf(clockMs)}</span>}
               </div>
               <div className="ws-steps">
@@ -702,6 +704,10 @@ function Forming(p: FormingProps) {
                   </div>
                 ),
               )}
+              {/* What it says is said aloud as it comes, with its name, as a page says it */}
+              <span className="sr-only" role="status">
+                {lastWords ? `${app}: ${lastWords.text}` : ''}
+              </span>
               {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-q" />}
               {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
               {status === 'failed' && <FailCard {...p} />}
