@@ -90,7 +90,7 @@ class NoSuchBoundary extends Component<{ children: ReactNode }, { gone: boolean 
     if (!this.state.gone) return this.props.children
     return (
       <main className="ws ws-gone" role="alert">
-        <p>There is no such workspace. It may have been made room for, or this link is for another It.</p>
+        <p>There is no such workspace. It may have been removed to make room for a new one, since It keeps five hundred, or this link is for another It.</p>
         <button type="button" onClick={() => navigate('/')}>
           Back to Pages
         </button>
