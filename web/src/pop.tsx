@@ -3,10 +3,10 @@
 // phone a sheet from the foot of the screen, with a handle. Its rows are large enough to choose
 // comfortably, and it has no heading: it says in words only what is in the way. The arrows move
 // among its rows, Enter chooses, and Escape closes it and gives the keyboard back to whoever
-// opened it. Tab goes round what is in it. A press anywhere else closes it, and on a desk it goes
-// with its control as the page under it scrolls. On a phone a sheet takes the keyboard's place:
-// nothing in it asks for the keyboard as it opens, a field in it that is being typed in gives it
-// the whole height, and the window's change of size when a keyboard comes or goes closes nothing.
+// opened it. Tab goes round what is in it. A press anywhere else closes it, and on a desk so does a
+// scroll that takes its control away. On a phone a sheet takes the keyboard's place: nothing in it
+// asks for the keyboard as it opens, a field in it that is being typed in gives it the whole
+// height, and the window's change of size when a keyboard comes or goes closes nothing.
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Glyph, type GlyphName } from './glyphs'
@@ -67,7 +67,7 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
   const close = useRef(onClose)
   close.current = onClose
 
-  // On a desk, placed before it is drawn, and again whenever what is in it changes its size or its control moves
+  // On a desk, placed before it is drawn, and again whenever what is in it changes its size
   useLayoutEffect(() => {
     const m = box.current
     if (!m || phone || !anchor) return
@@ -82,8 +82,14 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
       m.style.top = `${Math.max(EDGE, top)}px`
     }
     place()
-    // And as what holds its control scrolls, so that it goes with its control. A scroll in it moves nothing
-    const scrolled = (e: Event) => !m.contains(e.target as Node) && place()
+    // What holds its control scrolled it away: it closes, as a menu left behind would hang over
+    // something else. A scroll in it, or one that leaves its control where it is, closes nothing
+    const at = anchor.getBoundingClientRect()
+    const scrolled = (e: Event) => {
+      if (m.contains(e.target as Node)) return
+      const r = anchor.getBoundingClientRect()
+      if (r.top !== at.top || r.left !== at.left) close.current(false)
+    }
     document.addEventListener('scroll', scrolled, true)
     window.addEventListener('resize', place)
     const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)

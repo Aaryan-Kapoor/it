@@ -450,7 +450,7 @@ describe('how it moves', () => {
     expect(starts()).toHaveLength(0)
   })
 
-  test('each menu opens 8 pixels above the control that opened it, or under it where there is no room above, and goes with it as the page scrolls', async () => {
+  test('each menu opens 8 pixels above the control that opened it, or under it where there is no room above, and closes as the page scrolls its control away', async () => {
     drawn()
     const tall = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!
     const wide = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!
@@ -473,13 +473,14 @@ describe('how it moves', () => {
       at(control('machine'), 40, 100, 80)
       await click(control('machine'))
       expect([pop()!.style.left, pop()!.style.top]).toEqual(['40px', `${100 + 36 + 6}px`])
-      // What holds its control scrolls, and it goes with its control. A scroll in it moves nothing
+      // A scroll in it, or one that leaves its control where it is, closes nothing
+      await act(async () => void pop()!.dispatchEvent(new Event('scroll')))
+      await act(async () => void document.body.dispatchEvent(new Event('scroll')))
+      expect(pop()).not.toBeNull()
+      // One that takes its control away closes it, which would hang over something else
       at(control('machine'), 40, 300, 80)
       await act(async () => void document.body.dispatchEvent(new Event('scroll')))
-      expect(pop()!.style.top).toBe(`${300 - 200 - 8}px`)
-      at(control('machine'), 40, 500, 80)
-      await act(async () => void pop()!.dispatchEvent(new Event('scroll')))
-      expect(pop()!.style.top).toBe(`${300 - 200 - 8}px`)
+      expect(pop()).toBeNull()
     } finally {
       Object.defineProperty(HTMLElement.prototype, 'offsetHeight', tall)
       Object.defineProperty(HTMLElement.prototype, 'offsetWidth', wide)
