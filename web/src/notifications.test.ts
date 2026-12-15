@@ -32,8 +32,10 @@ vi.mock('convex/react', () => ({
         })
       : Promise.resolve(null)
   },
-  useQuery: () => notes,
+  useQuery: (fn: unknown) => (getFunctionName(fn as never) === 'displays:mine' ? mine : notes),
 }))
+/** This display, as the backend says it is. */
+let mine: { lockedTo: { slug: string } | null } | undefined
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root
@@ -161,4 +163,77 @@ test('closing and reopening the tray restores the pending choice without allowin
   notes = [{ ...notes[0], answer: 'ok' }]
   await drawn()
   expect(host.querySelector('.notif-item [role="status"]')?.textContent).toBe('Sent to your agent: Fine')
+})
+
+test('one about a page that a workspace shows is opened in the workspace, from the tray and from its toast, and one about any other page at the page, as from an older backend', async () => {
+  const note = (id: string, slug: string, workspace?: string | null) => ({
+    id,
+    text: `About ${slug}`,
+    slug,
+    ...(workspace === undefined ? {} : { workspace }),
+    sticky: false,
+    buttons: [],
+    at: Date.now(),
+    seen: true,
+    answer: null,
+  })
+  notes = [note('note-1', 'plan', 'wkey0000aaaaaaaaaaaa'), note('note-2', 'bills', null), note('note-3', 'old')]
+  await drawn()
+  const opened: string[] = []
+  for (const i of [0, 1, 2]) {
+    await act(async () => bell().click())
+    await act(async () => host.querySelectorAll<HTMLButtonElement>('.notif-open')[i]!.click())
+    opened.push(location.pathname)
+  }
+  expect(opened).toEqual(['/w/wkey0000aaaaaaaaaaaa', '/p/bills', '/p/old'])
+  // A toast, for one that comes while the site is open
+  const { Toasts } = await import('./notifications')
+  notes = []
+  await act(async () => root.render(createElement(Toasts)))
+  notes = [{ ...note('note-4', 'plan', 'wkey0000aaaaaaaaaaaa'), at: Date.now() + 1000 }]
+  await act(async () => root.render(createElement(Toasts)))
+  await act(async () => host.querySelector<HTMLElement>('.toast')!.click())
+  expect(location.pathname).toBe('/w/wkey0000aaaaaaaaaaaa')
+  history.replaceState(null, '', '/')
+})
+
+test('what is shown over the screen is put away at once, as Escape over a page does, which then has nothing more to put away', async () => {
+  const { Toasts, putAwayToasts, say } = await import('./notifications')
+  notes = []
+  await act(async () => root.render(createElement(Toasts)))
+  notes = [{ id: 'note-9', text: 'Your agent finished', slug: 'plan', sticky: true, buttons: [], at: Date.now() + 1000, seen: false, answer: null }]
+  await act(async () => {
+    say('Link copied')
+    root.render(createElement(Toasts))
+  })
+  expect(host.querySelectorAll('.toast').length).toBe(2)
+  let put = false
+  await act(async () => {
+    put = putAwayToasts()
+  })
+  expect([put, host.querySelectorAll('.toast').length]).toEqual([true, 0])
+  expect(putAwayToasts()).toBe(false)
+})
+
+test('on a display locked to a page, a notification about another page offers no way to it, and one about that page does', async () => {
+  const note = (id: string, slug: string) => ({
+    id,
+    text: `About ${slug}`,
+    slug,
+    workspace: null,
+    sticky: false,
+    buttons: [],
+    at: Date.now(),
+    seen: true,
+    answer: null,
+  })
+  mine = { lockedTo: { slug: 'gym' } }
+  try {
+    notes = [note('note-1', 'review'), note('note-2', 'gym')]
+    await drawn()
+    await act(async () => bell().click())
+    expect([...host.querySelectorAll('.notif-item')].map((i) => i.querySelector('.notif-open') !== null)).toEqual([false, true])
+  } finally {
+    mine = undefined
+  }
 })

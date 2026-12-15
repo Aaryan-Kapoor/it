@@ -14,6 +14,8 @@ interface Note {
   id: string
   text: string
   slug: string | null
+  /** The workspace it is opened in, which shows what it speaks of. An older backend says nothing of one. */
+  workspace?: string | null
   sticky: boolean
   buttons: { label: string; action: string }[]
   at: number
@@ -21,6 +23,16 @@ interface Note {
   answer: string | null
 }
 const TOAST_MS = 8_000
+/** Where a notification is opened: in the workspace that shows what it speaks of, and else at its page. */
+const openNote = (n: Note) => navigate(n.workspace ? `/w/${n.workspace}` : `/p/${n.slug}`)
+/**
+ * Whether a notification leads anywhere on this display: to its page, and nowhere else on a display
+ * locked to another page, which keeps to that page and is offered no way to one it cannot open.
+ */
+function useLeads(): (n: Note) => boolean {
+  const lockedTo = (useQuery(api.displays.mine, { key: displayKey() }) as { lockedTo?: { slug: string } | null } | null | undefined)?.lockedTo?.slug
+  return (n) => n.slug !== null && (lockedTo === undefined || (n.slug === lockedTo && !n.workspace))
+}
 
 // ---------- the site's own words ----------
 
@@ -131,6 +143,11 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
 /** A notification's words cut to a few, to name a button that belongs to it */
 const short = (text: string) => (text.length > 60 ? `${text.slice(0, 57).trimEnd()}…` : text)
 
+/** Puts away what is shown over the screen, by Toasts while it is there. */
+let toPutAway: (() => boolean) | null = null
+/** Puts away the notifications and words shown over the screen, as Escape over a page does. Says whether there were any. */
+export const putAwayToasts = (): boolean => toPutAway?.() ?? false
+
 /** New notifications, shown over whatever is on screen. */
 export function Toasts() {
   const notes = useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined
@@ -154,6 +171,20 @@ export function Toasts() {
     const timers = passing.split(',').map((id) => setTimeout(() => setGone((g) => new Set(g).add(id)), TOAST_MS))
     return () => timers.forEach(clearTimeout)
   }, [passing])
+
+  const shownIds = fresh.map((n) => n.id).join(',')
+  useEffect(() => {
+    const away = () => {
+      if (!shownIds && !own.length) return false
+      if (shownIds) setGone((g) => new Set([...g, ...shownIds.split(',')]))
+      for (const s of own) unsay(s.id)
+      return true
+    }
+    toPutAway = away
+    return () => {
+      if (toPutAway === away) toPutAway = null
+    }
+  }, [shownIds, own])
 
   // The region is there while nothing is in it, so that what comes into it is said: one made with its words already in it is often not
   return (
@@ -219,15 +250,16 @@ function Settling({ on }: { on: boolean }) {
 function Toast({ n, place, onHide }: { n: Note; place: string; onHide: () => void }) {
   const box = useRef<HTMLDivElement>(null)
   const settling = !useStill(box, `${n.id} ${place}`)
+  const leads = useLeads()(n)
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the same notification is reachable from the tray
     // biome-ignore lint/a11y/noStaticElementInteractions: see above
     <div
       ref={box}
       className="toast"
-      data-link={Boolean(n.slug)}
+      data-link={leads}
       onClick={() => {
-        if (n.slug) navigate(`/p/${n.slug}`)
+        if (leads) openNote(n)
         onHide()
       }}
     >
@@ -252,13 +284,14 @@ function Toast({ n, place, onHide }: { n: Note; place: string; onHide: () => voi
 function TrayItem({ n, place, now, onOpen, onDismiss }: { n: Note; place: string; now: number; onOpen: () => void; onDismiss: () => void }) {
   const box = useRef<HTMLLIElement>(null)
   const settling = !useStill(box, `${n.id} ${place}`)
+  const leads = useLeads()(n)
   return (
     <li ref={box} className={`note notif-item${n.answer !== null ? ' notif-item--done' : ''}`}>
       <Settling on={settling} />
       <Body n={n} kind="notif-item" />
       <div className="note-foot">
         <span className="notif-item-meta">{ago(n.at, now)}</span>
-        {n.slug && (
+        {leads && (
           <button type="button" className="link notif-open" onClick={onOpen}>
             Open page<span className="sr-only">{`: ${short(n.text)}`}</span>
           </button>
@@ -372,7 +405,7 @@ export function Bell({ compact = false }: { compact?: boolean }) {
                 now={now}
                 onOpen={() => {
                   setOpen(false)
-                  navigate(`/p/${n.slug}`)
+                  openNote(n)
                 }}
                 onDismiss={() => void dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })}
               />

@@ -3,6 +3,7 @@
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { draftOf, tooLongSaid, useDraft } from './attach'
 import {
   copy,
   IconBack,
@@ -25,8 +26,8 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
-import { Mounts, type Opening } from './mount'
-import { Bell, say } from './notifications'
+import { Mounts, type Opening, typedIn } from './mount'
+import { Bell, putAwayToasts, say } from './notifications'
 import {
   dismissMessage,
   message,
@@ -399,7 +400,25 @@ function Empty({ owner, notice }: { owner: boolean; notice?: ReactNode }) {
  * over: the screen then goes back to the person's pages, and is not left saying that there is
  * no such page, which is for an address that never led anywhere.
  */
-export const wasShown = new Set<string>()
+export const wasShown = new Map<string, { id: string; title: string; user: string }>()
+/**
+ * A page that was on this screen was deleted while it was: said in a word as the screen goes
+ * back to the pages, with what the person had typed in it and to its agent, to copy, where they
+ * had typed anything.
+ */
+export function sayDeleted(slug: string): void {
+  const was = wasShown.get(slug)
+  wasShown.delete(slug)
+  if (!was) return
+  const typed = [typedIn(was.user, was.id), draftOf(`page ${was.user} ${was.id}`).text.trim()].filter(Boolean).join('\n\n')
+  say(
+    `“${was.title}” was deleted.`,
+    'info',
+    typed
+      ? { label: 'Copy what you typed', run: () => void copy(typed).then((done) => say(done ? 'Copied' : 'Copy failed', done ? 'info' : 'error')) }
+      : undefined,
+  )
+}
 
 /** The display a page is shown on, as far as locking it goes: which it is, its sign-out number, and the page it is locked to. */
 export interface LockableDisplay {
@@ -468,10 +487,12 @@ export function PageView({
 }) {
   const { service } = useSession()
   const page = useQuery(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
+  // The pages as the grid has them, for the name of this one while it is asked for
+  const listed = useQuery(api.artifacts.list, page === undefined ? {} : 'skip') as { slug: string; title: string }[] | undefined
   const now = useNow()
   useEffect(() => {
-    if (page) wasShown.add(slug)
-  }, [page, slug])
+    if (page) wasShown.set(slug, { id: page.id, title: page.title, user })
+  }, [page, slug, user])
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
   /** Whether the box to type to the page's agent in is open, and the button that opens it. */
@@ -479,6 +500,15 @@ export function PageView({
   // A line of the agent's tucked into the bubble, waiting to be read: said in the bubble's name and drawn as a dot on it
   const [talkWaiting, setTalkWaiting] = useState(false)
   const talkButton = useRef<HTMLButtonElement>(null)
+  // Who hears that the person has just typed in the page: the agent's line, which then goes back into the bubble
+  const typers = useRef(new Set<() => void>())
+  const typed = useCallback(() => {
+    for (const fn of typers.current) fn()
+  }, [])
+  const hearTyping = useCallback((fn: () => void) => {
+    typers.current.add(fn)
+    return () => void typers.current.delete(fn)
+  }, [])
   // A call its agent made for this page: one that is its sentence alone ends as the owner opens the page, and is kept in sight here
   const call = (page as { call?: Call | null } | null | undefined)?.call ?? null
   const seen = useSeen(call, owner)
@@ -513,44 +543,63 @@ export function PageView({
   const takesLock = useBackendTakes(TAKES.displayLock)
   // Escape goes back, from wherever on the site's own part of the screen the keyboard is. With
   // something open over the page, the notifications among them, it closes that and no more, and
-  // in fullscreen it leaves fullscreen and no more
+  // in fullscreen it leaves fullscreen and no more. A line of its agent's out over the page goes
+  // back into the bubble (Talk), and notifications shown over it are put away, and no more
   useEffect(() => {
     if (lockedHere) return
     const key = (e: KeyboardEvent) =>
       e.key === 'Escape' &&
       !e.defaultPrevented &&
       !escapeLeavesFullscreen() &&
-      !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open') &&
+      !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open, .page-talk--peek') &&
+      !putAwayToasts() &&
       navigate('/')
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [lockedHere])
-  if (!page) return <main className="page-view" role="status" />
+  const way = (
+    <>
+      {!lockedHere && (
+        <button type="button" className="back-btn" aria-label={`Back to your ${NOUN.many}`} title="Back (esc)" onClick={() => navigate('/')}>
+          <IconBack />
+        </button>
+      )}
+      {lockedHere ? (
+        <span className="page-nav-mark">
+          <Mark />
+        </span>
+      ) : (
+        <a
+          className="page-nav-mark"
+          href="/"
+          onClick={(e) => {
+            e.preventDefault()
+            navigate('/')
+          }}
+        >
+          <Mark />
+        </a>
+      )}
+    </>
+  )
+  // Until It has said what the page is, which takes a round trip to it, the bar is there with the
+  // way back and the page's name as the grid has it: the window is never left empty meanwhile
+  if (!page)
+    return (
+      <main className="page-view" role="status" aria-busy="true">
+        <header className="page-bar page-nav">
+          {way}
+          <div className="page-nav-titlewrap">
+            <h1 className="page-title page-nav-title">{listed?.find((p) => p.slug === slug)?.title}</h1>
+          </div>
+        </header>
+      </main>
+    )
   return (
     <main className="page-view">
       <header className="page-bar page-nav">
         {underWay && <span className="page-progress" aria-hidden="true" />}
-        {!lockedHere && (
-          <button type="button" className="back-btn" aria-label={`Back to your ${NOUN.many}`} title="Back (esc)" onClick={() => navigate('/')}>
-            <IconBack />
-          </button>
-        )}
-        {lockedHere ? (
-          <span className="page-nav-mark">
-            <Mark />
-          </span>
-        ) : (
-          <a
-            className="page-nav-mark"
-            href="/"
-            onClick={(e) => {
-              e.preventDefault()
-              navigate('/')
-            }}
-          >
-            <Mark />
-          </a>
-        )}
+        {way}
         <div className="page-nav-titlewrap">
           <h1 className="page-title page-nav-title">{page.title}</h1>
           <div className="page-meta page-nav-meta">
@@ -623,8 +672,9 @@ export function PageView({
         </span>
         {/* The microphone and the camera, all of it in It's own bar, where nothing on the page can cover it */}
         <MediaBar page={page.id} />
-        {/* The other pages that need the person, and the way to the first of them. A display locked to this page leads nowhere else */}
-        {owner && !lockedHere && <OthersNeed mine={(c) => c.page?.slug === slug} />}
+        {/* The other pages that need the person, and the way to the first of them. A display locked to this page leads nowhere else.
+            The call of the workspace this page is shown by is not this page's, which shows it nowhere: it is counted, and leads to the workspace */}
+        {owner && !lockedHere && <OthersNeed mine={(c) => c.page?.slug === slug && (c.workspace === null || c.id === call?.id)} />}
         <div className="page-nav-actions">
           <MediaAllowed user={user} page={page.id} title={page.title} />
           {page.version !== null && (
@@ -667,6 +717,7 @@ export function PageView({
             onOpen={() => setTalking(true)}
             onAway={() => talkButton.current?.focus()}
             onWaiting={setTalkWaiting}
+            hearTyping={hearTyping}
             calling={call !== null}
             // Closed from the box, with Escape: the keyboard goes back to the button that opened it
             onClose={() => {
@@ -696,6 +747,7 @@ export function PageView({
           progress={progressSaid}
           // Said of the version that failed, and of no other: a new version is a new page
           onFault={(message, agentTold) => setFault({ of: `${page.id}:${page.version}`, message, agentTold })}
+          onTyped={typed}
         />
       )}
     </main>
@@ -908,6 +960,7 @@ function Talk({
   onClose,
   onAway,
   onWaiting,
+  hearTyping,
   calling = false,
 }: {
   user: string
@@ -923,12 +976,19 @@ function Talk({
   calling?: boolean
   /** Told whether a line is tucked into the bubble, waiting to be read, so that the bubble can say so */
   onWaiting: (waiting: boolean) => void
+  /** Hears each time the person has just typed or chosen something in the page itself. */
+  hearTyping?: (fn: () => void) => () => void
 }) {
   const convex = useConvex()
   const now = useNow()
   useSyncExternalStore(watchOutbox, outboxChanges)
   const restored = pendingMessage(user, artifactId)
-  const [text, setText] = useState(() => restored?.text ?? '')
+  // What is typed here is kept in this tab for the page, as the composer's and a workspace's are:
+  // it is there again when the page is, after Back, Escape, another page brought up over it or a
+  // page opened from the finder, and goes when the browser lets go of what it keeps for the person
+  const [draft, change] = useDraft(`page ${user} ${artifactId}`)
+  const text = draft.text
+  const setText = useCallback((typed: string) => change((d) => ({ ...d, text: typed })), [change])
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
@@ -937,10 +997,12 @@ function Talk({
   // One id for what is in the box until it has been taken, so that sending it twice over a
   // connection that dropped is one message. Not `randomUUID`, which a browser offers only to a
   // site it reached securely
-  const id = useRef(restored?.id ?? fresh())
-  const pendingDraft = useRef(restored ? { id: restored.id, edits: 0 } : null)
+  const id = useRef(fresh())
+  const pendingDraft = useRef<{ id: string; edits: number } | null>(null)
   useEffect(() => {
-    if (restored && pendingDraft.current?.id !== restored.id && edits.current === 0 && !sending) {
+    // Words It refused are put back in the box to be mended, and only where it is empty: what was
+    // typed since is never written over. Words still on their way are said above the box instead
+    if (restored?.refused && pendingDraft.current?.id !== restored.id && edits.current === 0 && !sending && !text) {
       setText(restored.text)
       id.current = restored.id
       pendingDraft.current = { id: restored.id, edits: edits.current }
@@ -951,7 +1013,7 @@ function Talk({
       setError('')
       id.current = fresh()
     }
-  }, [restored, sending])
+  }, [restored, sending, text, setText])
   // The line a person closed stays closed, in this tab: the next thing the agent says is another line
   const closedKey = `it.said.${artifactId}`
   const [closed, setClosed] = useState(() => Number(sessionStorage.getItem(closedKey) ?? 0))
@@ -962,8 +1024,9 @@ function Talk({
   // A new line comes out of the bubble over the page, and goes back into it, with a dot on the
   // bubble, once the person turns to the page: it is not left over the page they are using
   const [tucked, setTucked] = useState(false)
-  // What the person sent last, said under the agent's line until the agent says something newer
-  const [lastSent, setLastSent] = useState<string | null>(null)
+  // What the person sent last, said under the agent's line, and above the line the agent says
+  // next, which answers it: the answer does not stand alone
+  const [lastSent, setLastSent] = useState<{ text: string; answered: boolean } | null>(null)
   const lineAt = line?.at ?? null
   // Whether a call is open now, as a new line comes: it is read there and not passed in, since a new line is what this answers to
   const callingNow = useRef(calling)
@@ -971,7 +1034,7 @@ function Talk({
   useEffect(() => {
     void lineAt
     setTucked(callingNow.current)
-    setLastSent(null)
+    setLastSent((sent) => sent && { ...sent, answered: true })
   }, [lineAt])
   // A call that opens puts a line that is out back into the bubble
   useEffect(() => {
@@ -984,6 +1047,8 @@ function Talk({
       if (document.activeElement?.tagName === 'IFRAME') setTucked(true)
     }
     window.addEventListener('blur', turned)
+    // The page may hold the keyboard already as the line comes, when no blur is to come: what is typed or chosen in it says the same
+    const unhear = hearTyping?.(() => setTucked(true))
     // On a screen a finger is used on, a tap in the page need not move the focus, so the line
     // goes back into the bubble by itself after a while
     const touch = typeof matchMedia === 'function' && matchMedia('(hover: none)').matches
@@ -997,14 +1062,26 @@ function Talk({
     card?.addEventListener('focusin', hold)
     const later = touch ? setTimeout(() => !held.now && !card?.contains(document.activeElement) && setTucked(true), TUCK_MS) : undefined
     return () => {
+      unhear?.()
       window.removeEventListener('blur', turned)
       card?.removeEventListener('pointerdown', hold)
       card?.removeEventListener('focusin', hold)
       clearTimeout(later)
     }
-  }, [open, lineAt])
+  }, [open, lineAt, hearTyping])
   const waiting = !open && tucked && lineAt !== null
   useEffect(() => onWaiting(waiting), [waiting, onWaiting])
+  // Escape from anywhere on the site's part puts a line that is out back into the bubble, as it does from within it, and the page stays
+  const out = !open && !tucked && lineAt !== null
+  useEffect(() => {
+    if (!out) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented && !escapeLeavesFullscreen() && !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel'))
+        setTucked(true)
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [out])
   // How tall the agent's new line stands, for a notice to come up above it on a phone rather than over it
   const peeking = !open && !tucked && lineAt !== null
   useLayoutEffect(() => {
@@ -1042,11 +1119,10 @@ function Talk({
         {null}
       </>
     )
+  const tooLong = text.length > LIMITS.messageText
   const send = async () => {
     const typed = text.trim()
-    if (!typed || sending) return
-    // The box can be typed in while this is on its way. An edit back to the same words is still
-    // a draft of its own, so it is cleared only where nothing has been typed since.
+    if (!typed || sending || tooLong) return
     const sent = edits.current
     if (restored?.refused) {
       dismissMessage(user, artifactId, restored.id)
@@ -1056,18 +1132,30 @@ function Talk({
     pendingDraft.current = { id: id.current, edits: sent }
     setSending(true)
     setError('')
+    // The box is emptied as the message goes: it is kept in this browser until It has it, and
+    // said above the box meanwhile, so that what is typed next is a message of its own and not
+    // one written onto it, while It cannot be reached as much as while it can
+    setText('')
     try {
       await message(convex, user, artifactId, id.current, typed)
       id.current = fresh()
-      setLastSent(typed)
-      if (edits.current === sent) setText('')
+      setLastSent({ text: typed, answered: false })
     } catch (err) {
       if (!pendingMessage(user, artifactId)) pendingDraft.current = null
+      // Not sent: the words are put back to be mended, where nothing has been typed since
+      change((d) => (d.text ? d : { ...d, text: typed }))
       setError(refusal(err).message)
     } finally {
       setSending(false)
     }
   }
+  /** What the person sent, as their own bubble. */
+  const sentBubble = (sent: string) => (
+    <p className="page-talk-mine">
+      <span className="page-talk-text">{sent}</span>
+      <small>Sent</small>
+    </p>
+  )
   // The agent's line, as a bubble from it, with who said it and when over it, and, out of the bubble, the way to put it away
   const bubble = (dismissable: boolean) =>
     line && (
@@ -1156,13 +1244,9 @@ function Talk({
           </button>
         </header>
         <div className="page-talk-thread">
+          {lastSent?.answered && sentBubble(lastSent.text)}
           {bubble(false)}
-          {lastSent !== null && (
-            <p className="page-talk-mine">
-              <span className="page-talk-text">{lastSent}</span>
-              <small>Sent</small>
-            </p>
-          )}
+          {lastSent && !lastSent.answered && sentBubble(lastSent.text)}
           {/* A message kept in this browser until It has it, as the person's own bubble with how it stands */}
           {restored && restored.text !== text && (
             <p className="page-talk-mine page-talk-mine--held">
@@ -1187,7 +1271,6 @@ function Talk({
             placeholder={`Message ${name === 'Your agent' ? 'your agent' : name}…`}
             autoComplete="off"
             enterKeyHint="send"
-            maxLength={LIMITS.messageText}
             value={text}
             onChange={(e) => {
               edits.current++
@@ -1210,7 +1293,7 @@ function Talk({
           <button
             type="submit"
             className="page-talk-send"
-            disabled={sending || (restored !== null && !restored.refused) || !text.trim()}
+            disabled={sending || (restored !== null && !restored.refused) || !text.trim() || tooLong}
             aria-label="Send"
             title="Send (enter)"
           >
@@ -1219,8 +1302,13 @@ function Talk({
           {restored && restored.text !== text && <span className="sr-only" role="status">{`Saved message: ${restored.text}`}</span>}
           {/* That it went is said aloud as well as shown, from a region that is there before it */}
           <span className="sr-only" role="status">
-            {lastSent !== null && !restored ? `Sent: ${lastSent}` : ''}
+            {lastSent !== null && !lastSent.answered && !restored ? `Sent: ${lastSent.text}` : ''}
           </span>
+          {tooLong && (
+            <span className="error" role="alert">
+              {tooLongSaid(text.length)}
+            </span>
+          )}
           {(error || restored?.refused) && (
             <span className="error" role="alert">
               {error || restored?.refused}
@@ -1583,6 +1671,21 @@ export function ActionStatus({
     // there is later than the failure, which the bar no longer says. Left up, the red read as out
     // of date beside the answer the agent had gone on to give (seen with Codex, retrying a photo)
     const failed = last.outcome === 'failed' && !(last.settledAt != null && answeredAt !== null && answeredAt > last.settledAt)
+    // And what else done here it said it could not do only once the last was done, so that the bar
+    // never said so before the person went on: said beside what became of the last, which alone
+    // would read as all of it having gone well. On the same terms as the last: not stopped, and
+    // not where the agent has changed the page since
+    const failedToo = (recent ?? []).filter(
+      (x) =>
+        x !== last &&
+        x.delivery === 'handed_off' &&
+        x.route !== 'stopped' &&
+        x.outcome === 'failed' &&
+        x.settledAt != null &&
+        x.settledAt > last.at &&
+        !(x.settledAt != null && answeredAt !== null && answeredAt > x.settledAt) &&
+        !(stoppedAt !== null && beforeStop(x, { stoppedAt, stoppedSequence })),
+    ).length
     // Unless it is still at work, as its machine says: then that is said, since the page looks done and its agent is not
     // A turn of its conversation is running: that is said, whatever became of what was done, but
     // where the agent said it could not do it, which the person may want to do again
@@ -1591,11 +1694,11 @@ export function ActionStatus({
     const handed = last.handedAt ?? last.at
     const begunByIt = turn !== null && turn.since >= last.at && turn.since <= handed + 10_000
     const mayWait = atWork === 'running' && begunByIt && !changed && (last.outcome === null || last.outcome === 'running') && now - handed > MAY_WAIT_MS
-    if (working && !failed) return <WorkingNow agent={agent} mayWait={mayWait} />
-    if ((last.outcome === null || last.outcome === 'running' || (last.outcome === 'failed' && !failed)) && changed) return null
+    if (working && !failed && !failedToo) return <WorkingNow agent={agent} mayWait={mayWait} />
+    if ((last.outcome === null || last.outcome === 'running' || (last.outcome === 'failed' && !failed)) && changed && !failedToo) return null
     // Its turn ended after it was handed over, and the page is as it was: said as that. Left as
     // "Your agent has it", it read as an agent still at work on something it had finished with
-    if (atWork === 'ended') return <span className="status">{`${agent ?? 'Your agent'} finished without changing this ${NOUN.one}`}</span>
+    if (atWork === 'ended' && !failedToo) return <span className="status">{`${agent ?? 'Your agent'} finished without changing this ${NOUN.one}`}</span>
     // When what became of it cannot be told, the person is told exactly that, so they can decide whether to do it again
     const said =
       last.outcome === 'failed'
@@ -1605,9 +1708,14 @@ export function ActionStatus({
           : last.outcome === 'unknown'
             ? 'Your agent got it; whether it finished is not known'
             : 'Your agent has it'
+    const alsoSaid =
+      failedToo === 0 || last.outcome === 'failed'
+        ? ''
+        : `. ${agent ?? 'Your agent'} could not do ${failedToo === 1 ? 'something else done here just before' : `${failedToo} other things done here just before`}`
     return (
-      <span className="status" data-tone={last.outcome === 'failed' ? 'bad' : last.outcome === 'unknown' ? 'wait' : 'ok'}>
+      <span className="status" data-tone={last.outcome === 'failed' || failedToo > 0 ? 'bad' : last.outcome === 'unknown' ? 'wait' : 'ok'}>
         {said}
+        {alsoSaid}
       </span>
     )
   }

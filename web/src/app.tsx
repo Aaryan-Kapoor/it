@@ -1,6 +1,6 @@
 // The site: pairing, this display's registration, and the frame around everything else.
 
-import { isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
+import { isFindKey, isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
 import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
 import { Activity, Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
@@ -62,7 +62,7 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, Grid, PageView, wasShown } from './pages'
+import { type Card, Grid, PageView, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
@@ -83,6 +83,14 @@ export function App() {
   // Whose clicks may be sent from this browser right now: the person it is paired for, and
   // nobody else's. Which session of theirs it is goes with it, for whatever is begun under one
   outboxBelongsTo(paired ? user : null, paired ? session : null, loaded)
+  // A tab that was paired and did not sign itself out was signed out from elsewhere: said on the
+  // pairing screen it comes to, so that whoever is at it knows why the page went. Judged before
+  // anything below lets go of this tab's own leaving
+  if (paired) endedHere = 'paired'
+  else if (loaded && endedHere === 'paired') {
+    endedHere = (isLeaving() && !forgottenHere) || wasErasedHere() ? null : 'elsewhere'
+    forgottenHere = false
+  }
   // Leaving is one session's doing. When the browser turns out to be under another (it was
   // paired again in another tab meanwhile), whoever is here now did not ask to leave
   const under = useRef(session)
@@ -246,12 +254,17 @@ function ScreenOffered({ onDecline }: { onDecline?: () => void }) {
 }
 
 /** What a browser that is not paired shows: the command that gets a code, and where to put the code. */
+/** Whether this tab was paired, and then whether its pairing ended by something done elsewhere: in another tab, or another of the person's browsers. */
+let endedHere: 'paired' | 'elsewhere' | null = null
+/** This display was found forgotten from another browser, and this tab is signing itself out for it. */
+let forgottenHere = false
+
 function NotPaired() {
   const { code, wait } = useSession()
   // Signing out went ahead before it was confirmed that pages open on this display had stopped
   // working. They will, as soon as that is confirmed; until then the person is told the truth.
   const [note] = useState(() => {
-    const had = sessionStorage.getItem('it.signout.note') === '1'
+    const had = sessionStorage.getItem('it.signout.note')
     sessionStorage.removeItem('it.signout.note')
     return had
   })
@@ -268,9 +281,14 @@ function NotPaired() {
           <Mark />
         </h1>
         <p className="door-line">Connect this browser</p>
-        {note && (
+        {note === '1' && (
           <p className="door-note" role="status">
             This browser is signed out. A page that was open on this display may go on working for a moment yet; close its tab to be sure.
+          </p>
+        )}
+        {note !== '1' && endedHere === 'elsewhere' && (
+          <p className="door-note" role="status">
+            This browser was signed out from another tab or another of your browsers, as when this display is forgotten there. Pair it again to use it.
           </p>
         )}
         {erased && (
@@ -579,10 +597,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const closeTour = useCallback(() => setTour(false), [])
   // What's new, opened from the bar's More menu or from the pill's first word, and by nothing else
   const [news, closeNews] = useWhatsNew()
-  // The finder opens on its key from anywhere on the site but a dialog
+  // The finder opens on its key from anywhere on the site but a dialog, a page included, whose script tells the site of the key (mount.tsx)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+      if (!isFindKey(e)) return
       // Not over a dialog, which keeps the keyboard to itself: Tab in the finder would go to the dialog under it
       if (document.querySelector('[role="dialog"]')) {
         e.preventDefault()
@@ -806,6 +824,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               })
             return again(0)
           }
+          forgottenHere = true
           startLeaving()
           abandonOutbox(user)
           // If signing out does not work, the site starts again: registering is then refused, and
@@ -840,6 +859,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // The tour's dialog is the way to ask an agent for the tour, and what an agent brings up
     // after it is most often that tour: left open, it would lie over the page it asked for
     setTour(false)
+    // The page asked for is already in front at its own address: nothing moves, and the version
+    // that comes is taken where it stands, with what the person has typed in it
+    if (location.pathname === `/p/${encodeURIComponent(showing.slug)}`) return
     // The page a workspace shows is shown as that workspace, with its agent's seat, and the workspace
     // already open stays as it is. Another of the workspace's pages is shown as itself
     const asked = pages?.find((p) => p.slug === showing.slug) as { workspace?: string | null; face?: boolean } | undefined
@@ -977,6 +999,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     if (owners && path === '/pages') navigate('/', true)
   }, [owners, path])
+  // An address with a slash at its end, as some apps add to a link they pass on, is the address without it
+  useEffect(() => {
+    if (path.length > 1 && path.endsWith('/')) navigate(path.replace(/\/+$/, '') || '/', true)
+  }, [path])
 
   if (leaving) return <Splash note="Signing out…" />
   if (stillIn)
@@ -1025,6 +1051,15 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
         <Displays thisDisplay={display?.id} />
       ) : path === '/settings' ? (
         <Settings user={user} owner={owner} display={display ?? null} onSignOut={signOut} starting={owners} />
+      ) : !showing && !KNOWN.includes(path) && !path.endsWith('/') ? (
+        // An address that is none of the site's is said to be that, as a page that is not there is
+        <main className="empty" role="alert">
+          <h2>No such {NOUN.one}</h2>
+          <p className="muted">This address is not one of It’s.</p>
+          <button type="button" className="primary" onClick={() => navigate('/')}>
+            Back to your {NOUN.many}
+          </button>
+        </main>
       ) : (
         <>
           {/* A screen that was given an address of the owner's is shown its pages, and told why */}
@@ -1096,6 +1131,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     </div>
   )
 }
+
+/** The addresses of the site's own views, beside a page's and a workspace's. */
+const KNOWN = ['/', '/pages', '/machines', '/displays', '/settings']
 
 /** Everything of the site but a page that is shown: it scrolls under its own bar, which draws a line once something has passed under it. */
 function Site({ children }: { children: ReactNode }) {
@@ -1556,7 +1594,7 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
       this.retry()
     }, wait)
   }
-  /** A page that was on this screen and is there no more was taken away: the screen goes back to the person's pages. */
+  /** A page that was on this screen and is there no more was taken away: the screen goes back to the person's pages, and says why. */
   private gone(): boolean {
     const { shown } = this.props
     return shown !== undefined && wasShown.has(shown) && refusal(this.state.error).code === 'not_found'
@@ -1564,8 +1602,8 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
   override componentDidUpdate() {
     if (!this.state.error) this.retries = 0
     if (this.state.error && this.gone()) {
-      wasShown.delete(this.props.shown!)
       navigate('/')
+      sayDeleted(this.props.shown!)
     }
   }
   override render() {

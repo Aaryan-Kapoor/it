@@ -2216,6 +2216,12 @@ export type PageToSite =
    */
   | { type: 'it:key'; key: CallKey }
   /**
+   * The key that opens It's finder (`isFindKey`) was pressed in the page, and the page did not use
+   * it: sent only to a site that said it takes it (`finds: true` on its port). Nothing else of the
+   * key, or of what is typed, is told.
+   */
+  | { type: 'it:find' }
+  /**
    * The answer to `it:version`: whether this document now has that version's styles. Where it
    * does not, `why` says in a few words of the script's own what stood in the way, and the site
    * shows the new version in a document of its own instead. It is the page's word, as everything
@@ -2226,8 +2232,22 @@ export type PageToSite =
   | { type: 'it:advanced'; requestId: string; ok: boolean; why?: string }
   /** The answer to `it:leaving`: what the person had done to this document that is in none of its state. */
   | { type: 'it:carry'; requestId: string; carry: unknown }
+  /**
+   * The same, unasked, a moment after the person typed or chose something there, for the site to
+   * keep in its tab and put back when the page is shown there again. A site from before it was
+   * said lets it go by, as an answer to nothing it asked.
+   */
+  | { type: 'it:carry'; carry: unknown }
   /** The answer to `it:arrive`: what was carried over has been put back, and the document is as it is to be seen. */
   | { type: 'it:settled'; requestId: string }
+
+/**
+ * Whether a key is the one that opens It's finder: K with Ctrl, or with ⌘ on a Mac, and nothing
+ * else held. On a keyboard laid out for letters other than Latin ones, such as Russian or Greek,
+ * the key says the letter of that layout, and is known by where it is: the key where K is.
+ */
+export const isFindKey = (e: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): boolean =>
+  (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || (e.code === 'KeyK' && !/^[a-z]$/i.test(e.key)))
 
 /** The keys a site that shows calls one after another goes by: the arrows from one call to the next, and Escape to close. */
 export const CALL_KEYS = ['Escape', 'ArrowLeft', 'ArrowRight'] as const

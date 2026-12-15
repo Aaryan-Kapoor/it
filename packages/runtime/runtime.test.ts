@@ -731,6 +731,34 @@ describe('the script inside a page', () => {
       expect(openedFor(p)).toEqual([])
     })
 
+    test('a link to one of the page’s own files that asks to be downloaded is downloaded from the page, which stays as it was; one to another site is left to the browser', async () => {
+      const given: { href: string; download: string }[] = []
+      const p = load(
+        '<a id="notes" href="notes.txt" download>notes</a><a id="named" href="data/sales.json" download="June sales.json">sales</a><a id="away" href="https://elsewhere.invalid/x.pdf" download>away</a>',
+        (w) => {
+          w.fetch = async (url: string) => ({ ok: true, status: 200, blob: async () => new w.Blob([`the file at ${url}`]) })
+          w.URL.createObjectURL = () => 'blob:http://content.test/kept'
+          w.URL.revokeObjectURL = () => {}
+          w.HTMLAnchorElement.prototype.click = function (this: { href: string; download: string }) {
+            given.push({ href: this.href, download: this.download })
+          }
+        },
+      )
+      const followed: boolean[] = []
+      p.w.addEventListener('click', (e: Event) => {
+        followed.push(!e.defaultPrevented)
+        e.preventDefault()
+      })
+      for (const id of ['notes', 'named', 'away'])
+        p.w.document.getElementById(id).dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true }))
+      await new Promise((r) => setTimeout(r, 20))
+      expect(followed).toEqual([false, false, true])
+      expect(given).toEqual([
+        { href: 'blob:http://content.test/kept', download: 'notes.txt' },
+        { href: 'blob:http://content.test/kept', download: 'June sales.json' },
+      ])
+    })
+
     test('a window the page opens is given no opener and no referrer, one to another site opens in a tab of its own, and one of what the page made is not opened', async () => {
       const asked: unknown[][] = []
       const p = load('<iframe name="inside"></iframe>', (w) => {
@@ -3125,6 +3153,25 @@ describe('a newer version of the page', () => {
     next.p.fromSite({ type: 'it:arrive', requestId: 'a2', carry: 'nonsense' })
     await settle()
     expect(next.port.sent.filter((m) => m.type === 'it:settled').length).toBe(2)
+  })
+
+  test('what the person types and chooses is said to the site a moment after, unasked, once for each moment however many keys, and not by the small page of a call', async () => {
+    const { p, port } = shown(FIRST)
+    const field = p.w.document.querySelector('#name')
+    for (const value of ['A', 'An', 'Ana']) {
+      field.value = value
+      field.dispatchEvent(new p.w.Event('input', { bubbles: true }))
+    }
+    expect(port.sent.filter((m) => m.type === 'it:carry')).toEqual([])
+    await p.advance(200)
+    expect(port.sent.filter((m) => m.type === 'it:carry')).toMatchObject([{ carry: { v: 3, fields: [['#name', 'value', 'Ana']] } }])
+    expect(port.sent.find((m) => m.type === 'it:carry').requestId).toBeUndefined()
+    const call = load(FIRST)
+    const framed = call.answer(APP, call.w.parent, CHANNEL_VERSION, { call: true })
+    call.w.document.querySelector('#name').value = 'Bo'
+    call.w.document.querySelector('#name').dispatchEvent(new call.w.Event('change', { bubbles: true }))
+    await call.advance(200)
+    expect(framed.sent.filter((m) => m.type === 'it:carry')).toEqual([])
   })
 
   test('brought a second time once it is to be seen, what the old document carried by then is put back at once, in place of the first', async () => {

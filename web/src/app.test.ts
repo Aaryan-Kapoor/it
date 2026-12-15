@@ -599,6 +599,9 @@ describe('something that failed while the site was being shown', () => {
     await settle()
     expect(location.pathname).toBe('/')
     expect(host.textContent).not.toContain('No such page')
+    // And says why, in a word over the pages, with nothing to copy where nothing was typed
+    const said = [...host.querySelectorAll('.toast--own')].map((t) => t.textContent)
+    expect(said).toEqual(['“The It tour” was deleted.'])
   })
 
   test('the site does not load itself afresh while something done on a page is in this tab alone: the person is told it would be lost, and it is done once that has been sent', async () => {
@@ -1052,6 +1055,40 @@ describe('the owner, where It has workspaces', () => {
     expect(location.pathname).toBe('/p/plan')
   })
 
+  test('Ctrl K opens the finder on a keyboard laid out for other letters than Latin ones, by the key where K is, and the browser does not take it', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    const press = async (key: string, code: string) => {
+      const e = new KeyboardEvent('keydown', { key, code, ctrlKey: true, bubbles: true, cancelable: true })
+      await act(async () => {
+        document.dispatchEvent(e)
+        await tick()
+      })
+      return e.defaultPrevented
+    }
+    // The key where T is, on a layout where it says T: not the finder's
+    expect(await press('t', 'KeyK')).toBe(false)
+    expect(host.querySelector('.finder-overlay')).toBeNull()
+    // Russian: the key where K is says л
+    expect(await press('л', 'KeyK')).toBe(true)
+    expect(host.querySelector('.finder-overlay')).not.toBeNull()
+  })
+
+  test('an address with a slash at its end is the address without it, and one that is none of the site’s is said to be that', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/settings/')
+    await settle()
+    expect(location.pathname).toBe('/settings')
+    await act(async () => root.unmount())
+    host.remove()
+    await start('/nope')
+    await settle()
+    expect(host.querySelector('main.empty h2')?.textContent).toBe('No such page')
+    expect(host.querySelector('.page-card')).toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('main.empty button')!.click())
+    expect(location.pathname).toBe('/')
+  })
+
   test('the ⌘K button in the search opens the finder', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')
@@ -1118,6 +1155,15 @@ describe('the owner, where It has workspaces', () => {
     // Another of a workspace's pages, which it does not show, is shown as itself
     await shows('notes-draft', 7)
     expect(location.pathname).toBe('/p/notes-draft')
+    // The page a workspace shows, already in front at its own address, stays where it is: what is typed in it is not lost to a workspace opened afresh
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/p/notes')
+      await tick()
+    })
+    const steps = history.length
+    await shows('notes', 8)
+    expect([location.pathname, history.length]).toEqual(['/p/notes', steps])
   })
 
   test('a screen keeps its grid of pages and the bar over it, and is given no tabs of the owner’s and no pill', async () => {
@@ -1668,6 +1714,8 @@ describe('erasing everything', () => {
     })
     await settle()
     expect(host.textContent).toContain('Connect this browser')
+    // Whoever is at this tab is told why it is no longer paired
+    expect(host.textContent).toContain('This browser was signed out from another tab or another of your browsers')
     expect(kept()).toEqual([])
     expect(errors).toEqual([])
   })
@@ -1690,8 +1738,9 @@ describe('signing out', () => {
     expect(order).toEqual(['displays:signOut', 'displays:signOutConfirmed', '/session/end', '/session/end'])
     expect(asked.find((a) => a.what === 'displays:signOut')!.args).toEqual({ key: localStorage.getItem('it.display') })
     expect(host.textContent).toContain('Connect this browser')
-    // It was confirmed that the pages had stopped, so nothing is said about their going on a while
+    // It was confirmed that the pages had stopped, so nothing is said about their going on a while, nor of being signed out from elsewhere
     expect(host.textContent).not.toContain('may go on working')
+    expect(host.textContent).not.toContain('another of your browsers')
     // The display's key is kept: paired again, this browser is the display it was
     expect(localStorage.getItem('it.display')).not.toBeNull()
   })

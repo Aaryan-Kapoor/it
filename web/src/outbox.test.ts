@@ -312,6 +312,13 @@ describe('the outbox', () => {
     expect(refusedLately('alice', 'page-rules')).toMatchObject({ fast: 0, other: 1, why: 'That is not an action this page can send.' })
   })
 
+  test('a click refused for what it carried is said no more once a later click on the page goes, whatever becomes of that one', async () => {
+    await expect(submit(backend([]).client, 'alice', 'page-again', envelope('short'))).rejects.toThrow()
+    expect(refusedLately('alice', 'page-again')).toMatchObject({ other: 1 })
+    expect(await submit(backend([{ actionId: 'later' }]).client, 'alice', 'page-again', envelope('click-0080'))).toEqual({ actionId: 'later' })
+    expect(refusedLately('alice', 'page-again')).toBeNull()
+  })
+
   test('clicks waiting their turn stop waiting the moment the pairing ends, and are neither sent nor said to have been refused', async () => {
     // The first is told to wait a long time, and the second joins behind it
     const b = backend([refuse('rate_limited', { retryAfterMs: 50_000 })])

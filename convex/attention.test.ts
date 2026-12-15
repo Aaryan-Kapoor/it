@@ -710,6 +710,45 @@ describe('what a call tells the person', () => {
     vi.clearAllTimers()
   })
 
+  test('a notification leads to the workspace that shows what it speaks of, in the tray and in a push, and else to its page', async () => {
+    const f = await fixture()
+    const opened = async () =>
+      Object.fromEntries(
+        await Promise.all(
+          (await f.owner.query(api.notifications.list, { key: DISPLAY })).map(async (n) => [
+            n.text,
+            [n.workspace, (await f.t.query(internal.push._targets, { notificationId: n.id as Id<'notifications'>, now: Date.now() }))?.url],
+          ]),
+        ),
+      )
+    // The workspace shows the plan: its own call, a call for the plan and a word about it are opened there
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan })
+    })
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Which week suits you?' })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.notifications.send, { text: 'The plan is ready', slug: 'plan' })
+    vi.advanceTimersByTime(1000)
+    // A page that is no workspace's is opened as itself
+    await f.laptop.action(api.attention.call, { slug: 'bills', sentence: 'The bills are sorted' })
+    expect(await opened()).toEqual({
+      'Which week suits you?': [f.key, `/w/${f.key}`],
+      'The plan is ready': [f.key, `/w/${f.key}`],
+      'The bills are sorted': [null, '/p/bills'],
+    })
+    // The workspace moves on to another page: its own call, which its seat shows, is still opened there, and the word about the plan at the plan
+    await f.t.run(async (ctx) => {
+      const plan = (await ctx.db.get(f.ids.plan))!
+      const { _id, _creationTime, ...page } = plan
+      const id = await ctx.db.insert('artifacts', { ...page, slug: 'budget', title: 'The budget' })
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: id })
+    })
+    expect(await opened()).toMatchObject({ 'Which week suits you?': [f.key, `/w/${f.key}`], 'The plan is ready': [null, '/p/plan'] })
+    vi.clearAllTimers()
+  })
+
   test('calls on many pages, and `it notify`, are told the person from one allowance of notifications, and a call past it is open all the same, untold', async () => {
     const f = await fixture()
     const pages = 40

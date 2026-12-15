@@ -299,3 +299,24 @@ describe('how long ago something was, said by itself', () => {
     expect(ageSaid(justPast - 3 * HOUR, justPast)).toBe('3 h')
   })
 })
+
+test('the backend’s time is not learned from a heartbeat that was asked as the line went and answered once it was back', async () => {
+  const { learnClock, serverNow } = await import('./lib')
+  let mono = 5_000_000
+  let wall = 1_800_000_000_000
+  vi.spyOn(performance, 'now').mockImplementation(() => mono)
+  vi.spyOn(Date, 'now').mockImplementation(() => wall)
+  try {
+    // The backend's clock is a minute behind this browser's
+    learnClock(wall - 60_000, { sent: { mono: mono - 100, wall: wall - 100 }, back: { mono, wall } })
+    expect(serverNow()).toBe(wall - 60_000 + 50)
+    // Asked, then six minutes without a line, and answered as soon as it was back
+    const sent = { mono, wall }
+    mono += 360_000
+    wall += 360_000
+    learnClock(wall - 60_000, { sent, back: { mono, wall } })
+    expect(Math.abs(serverNow() - (wall - 60_000))).toBeLessThan(1000)
+  } finally {
+    vi.restoreAllMocks()
+  }
+})

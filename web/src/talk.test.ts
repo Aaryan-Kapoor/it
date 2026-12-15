@@ -29,7 +29,16 @@ vi.mock('convex/react', () => ({
   useMutation: () => async () => null,
   useQuery: (fn: unknown) => ({ 'artifacts:get': page, 'actions:forArtifact': [] })[getFunctionName(fn as never)],
 }))
-vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
+/** What the page's showing was last told to call when the person types in the page. */
+const frame = vi.hoisted(() => ({ typed: undefined as (() => void) | undefined }))
+vi.mock('./mount', () => ({
+  Mount: () => null,
+  Mounts: (props: { onTyped?: () => void }) => {
+    frame.typed = props.onTyped
+    return null
+  },
+  typedIn: () => '',
+}))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root
@@ -143,8 +152,13 @@ describe('the box a person types to a page’s agent in', () => {
       // A few seconds on with no answer, as when It cannot be reached, it is not said to be on its way
       await act(async () => void (await vi.advanceTimersByTimeAsync(4100)))
       expect(status()).toBe('Saved on this browser, not sent yet')
-      expect(box()!.value).toBe('are you there')
+      // Said above the box, which is empty for the next message: what is typed now is not written onto this one
+      expect(box()!.value).toBe('')
+      expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('are you thereSaved here, not sent yet')
+      await type('and the next')
       await act(async () => answer!.accept({ actionId: 'a1' }))
+      expect(box()!.value).toBe('and the next')
+      expect(messageMutation.mock.calls.map((c) => c[1].text)).toEqual(['are you there'])
       expect(outbox.anyUnsaved()).toBe(false)
       expect(status()).toBeNull()
     } finally {
@@ -228,6 +242,95 @@ describe('the box a person types to a page’s agent in', () => {
     expect(document.activeElement).toBe(opener())
   })
 
+  test('what was typed and not sent is in the box again when the page is shown again in the tab, and words kept in this browser never take its place', async () => {
+    await shown()
+    await act(async () => opener().click())
+    await type('Please split the rent line into two')
+    // The page goes, as when another page is brought up over it, and comes back
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await drawnAgain()
+    await act(async () => opener().click())
+    expect(box()!.value).toBe('Please split the rent line into two')
+    // A message this browser still keeps for the page is shown beside it, and is not put over it
+    const key = 'it.outbox.user-1.page-1.typed-kept'
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        user: 'user-1',
+        artifactId: 'page-1',
+        at: Date.now(),
+        format: 2,
+        session: 'session-1',
+        envelope: { clientActionId: 'typed-kept' },
+        operation: { kind: 'message', text: 'An older message' },
+      }),
+    )
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await drawnAgain()
+    await act(async () => opener().click())
+    expect(box()!.value).toBe('Please split the rent line into two')
+    expect(host.querySelector('.page-talk-mine--held')?.textContent).toContain('An older message')
+    localStorage.removeItem(key)
+    await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key })))
+    expect(box()!.value).toBe('Please split the rent line into two')
+    // And it goes when the browser lets go of what it keeps for the person
+    const { forgetAll } = await import('./lib')
+    await act(async () => forgetAll('user-1'))
+    expect(box()!.value).toBe('')
+  })
+
+  test('what was typed to the agent of a page deleted while it was shown is offered to copy, in the word that says so', async () => {
+    await shown()
+    await act(async () => opener().click())
+    await type('Please split the rent line')
+    const { sayDeleted } = await import('./pages')
+    const { Toasts } = await import('./notifications')
+    const said = document.body.appendChild(document.createElement('div'))
+    const toasts = createRoot(said)
+    await act(async () => toasts.render(createElement(Toasts)))
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void written.push(t) }, configurable: true })
+    await act(async () => sayDeleted('plan'))
+    expect(said.querySelector('.toast-text')?.textContent).toBe('“Plan” was deleted.')
+    await act(async () => said.querySelector<HTMLButtonElement>('.toast-own-act')!.click())
+    expect(written).toEqual(['Please split the rent line'])
+    await act(async () => toasts.unmount())
+    said.remove()
+  })
+
+  test('more than a message takes is kept whole, said to be too long, and not sent until it is shortened', async () => {
+    await shown()
+    await act(async () => opener().click())
+    const log = `${'worker 62 processed batch 43\n'.repeat(220)}ERROR: the disk is full`
+    await type(log)
+    expect(box()!.value).toBe(log)
+    expect(box()!.maxLength).toBe(-1)
+    expect(send().disabled).toBe(true)
+    expect(host.querySelector('.page-talk-form [role="alert"]')?.textContent).toBe(
+      `This is ${log.length.toLocaleString('en')} characters, and a message is at most 4,000. Shorten it to send it.`,
+    )
+    await act(async () => void box()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    expect(messageMutation).not.toHaveBeenCalled()
+    await type(log.slice(-3000))
+    expect(host.querySelector('.page-talk-form [role="alert"]')).toBeNull()
+    await act(async () => send().click())
+    expect(messageMutation.mock.calls.map((c) => c[1].text)).toEqual([log.slice(-3000)])
+  })
+
+  test('what was sent stays above the answer the agent says next, one under the other', async () => {
+    await shown()
+    await act(async () => opener().click())
+    await type('Which column is the total?')
+    await act(async () => send().click())
+    await act(async () => answer!.accept({ actionId: 'a1' }))
+    page = { ...page, said: { text: 'The last one, F.', at: NOW } }
+    await drawnAgain()
+    const thread = [...host.querySelectorAll('.page-talk-thread .page-talk-text')].map((t) => t.textContent)
+    expect(thread).toEqual(['Which column is the total?', 'The last one, F.'])
+  })
+
   test('is not offered on a page that has nothing published', async () => {
     page = { ...page, version: null }
     await shown()
@@ -272,6 +375,21 @@ describe('what a page’s agent said above the page', () => {
     expect(line()).toBe('Bigger now.')
   })
 
+  test('goes back into the bubble on Escape with the keyboard on the bar, as from within it, and the page stays; the next Escape goes back', async () => {
+    page = { ...page, said: { text: 'Bigger now.', at: NOW - 60_000 } }
+    history.replaceState(null, '', '/p/plan')
+    await shown()
+    const link = host.querySelector<HTMLButtonElement>('.page-nav button[aria-label="Copy link"]')!
+    link.focus()
+    const pressEscape = () => act(async () => void link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    await pressEscape()
+    expect(host.querySelector('.page-talk--peek')).toBeNull()
+    expect(host.querySelector<HTMLButtonElement>('.talk-btn')!.getAttribute('data-waiting')).toBe('true')
+    expect(location.pathname).toBe('/p/plan')
+    await pressEscape()
+    expect(location.pathname).toBe('/')
+  })
+
   test('waits in the bubble while the agent has a call open for the page, which comes first', async () => {
     page = {
       ...page,
@@ -307,6 +425,15 @@ describe('what a page’s agent said above the page', () => {
     } finally {
       frame.remove()
     }
+  })
+
+  test('goes back into the bubble once the person types in the page, where the page held the keyboard already as it came and no blur is to come', async () => {
+    page = { ...page, said: { text: 'Bigger now.', at: NOW - 60_000 } }
+    await shown()
+    expect(line()).toBe('Bigger now.')
+    await act(async () => frame.typed?.())
+    expect(line()).toBeNull()
+    expect(host.querySelector('.page-talk--tucked')).not.toBeNull()
   })
 
   test('is not brought up by itself long after, and is there for whoever opens the box', async () => {

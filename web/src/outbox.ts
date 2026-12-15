@@ -933,6 +933,15 @@ export function noteRefused(user: string, artifactId: string, why: 'fast' | stri
   })
   changed()
 }
+/** A later click on the page is going: what was refused for what it carried is said no more. */
+function passedRefusal(user: string, artifactId: string): void {
+  const id = laneOf(user, artifactId)
+  const was = refusals.get(id)
+  if (!was || was.other === 0) return
+  if (was.fast > 0) refusals.set(id, { ...was, other: 0, why: null })
+  else refusals.delete(id)
+  changed()
+}
 /** Refusals already counted for a page's bar, or found not to be a click lost, so that whatever passes one on counts it once at most. */
 const counted = new WeakSet<object>()
 /** What a page is told when it sends actions faster than the site's frame takes them. */
@@ -1326,6 +1335,10 @@ export async function submit(
     noteLost(user, artifactId, err)
     throw err
   }
+  // A click refused for what it carried is said no more once a later one goes: the bar speaks of
+  // that one now, and would say beside it that the click was not sent. Clicks that came too fast
+  // are still said, since others of the same burst go between them
+  passedRefusal(user, artifactId)
   const key = keyOf(user, artifactId, envelope.clientActionId)
   // What became of an earlier sending under this key was of that sending, and not of this one, nor is what becomes of one still going
   finals.delete(key)

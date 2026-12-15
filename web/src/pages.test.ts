@@ -67,6 +67,8 @@ const retriesAsked: { input: { artifactId: string; expectedSession?: string }; a
 const askedToRetry = (input: { artifactId: string; expectedSession?: string }) =>
   new Promise<{ retried: number }>((answer, refuse) => void retriesAsked.push({ input, answer: () => answer({ retried: 1 }), refuse }))
 const queries: { name: string; args: unknown }[] = []
+/** Whether the backend has answered what the page is yet. */
+let pageAnswered = true
 vi.mock('convex/react', () => ({
   useAction: () => async () => ({ revoked: true }),
   useConvex: () => client,
@@ -77,7 +79,15 @@ vi.mock('convex/react', () => ({
     if (name === 'artifacts:get') pageQueries.push(args)
     queries.push({ name, args })
     if (name === 'machines:list' && args !== 'skip') inventoryAsked()
-    return args === 'skip' ? undefined : { 'artifacts:get': PAGE, 'actions:forArtifact': recent, 'machines:list': machines, 'attention:open': openCalls }[name]
+    return args === 'skip'
+      ? undefined
+      : {
+          'artifacts:get': pageAnswered ? PAGE : undefined,
+          'artifacts:list': [{ slug: 'plan', title: 'Plan, as the grid has it' }],
+          'actions:forArtifact': recent,
+          'machines:list': machines,
+          'attention:open': openCalls,
+        }[name]
   },
 }))
 // The frame a page is shown in has tests of its own
@@ -993,6 +1003,25 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { answeredAt: 0 })
   })
 
+  test('what the agent said it could not do after something later was done is said beside what became of that, which alone would read as all done', async () => {
+    // Pay, then Archive; the agent answers the archive first and then says the payment failed
+    recent = [
+      { at: NOW - 20_000, delivery: 'handed_off', outcome: 'succeeded', route: 'addon', handedAt: NOW - 19_000, settledAt: NOW - 10_000 },
+      { at: NOW - 21_000, delivery: 'handed_off', outcome: 'failed', route: 'addon', handedAt: NOW - 20_500, settledAt: NOW - 5_000 },
+    ]
+    Object.assign(PAGE, { answeredAt: 0 })
+    await shown()
+    expect(said()).toBe('Done. Claude Code could not do something else done here just before')
+    expect(host.querySelector('.page-nav .status')?.getAttribute('data-tone')).toBe('bad')
+    await act(async () => root.unmount())
+    host.remove()
+    // Once the agent has changed the page since, its answer is there
+    Object.assign(PAGE, { answeredAt: NOW - 1_000 })
+    await shown()
+    expect(said()).toBe('Done')
+    Object.assign(PAGE, { answeredAt: 0 })
+  })
+
   test('what the agent had already done is not said to have been stopped by a stop that came after it', async () => {
     // Done a minute ago, and the conversation was stopped since, from another of its pages
     recent = [{ at: NOW - 60_000, delivery: 'handed_off', outcome: 'succeeded', route: 'addon', handedAt: NOW - 59_000 }]
@@ -1744,6 +1773,13 @@ describe('the other pages that need the person, in a page’s bar', () => {
     expect(location.pathname).toBe('/p/other')
   })
 
+  test('count the call of the workspace that shows this page, which the page does not show, and lead to the workspace', async () => {
+    await withCalls([call('plan', NOW - 9000, 'wkey0000')])
+    expect(others()!.getAttribute('aria-label')).toBe('1 needs you')
+    await act(async () => others()!.click())
+    expect(location.pathname).toBe('/w/wkey0000')
+  })
+
   test('are not said where this page alone needs the person, or to a screen', async () => {
     await withCalls([call('plan', NOW)])
     expect(others()).toBeNull()
@@ -1752,6 +1788,20 @@ describe('the other pages that need the person, in a page’s bar', () => {
     await withCalls([call('other', NOW)], 'screen')
     expect(others()).toBeNull()
   })
+})
+
+test('while It is asked what the page is, the bar is there with the way back and the page’s name as the grid has it', async () => {
+  pageAnswered = false
+  try {
+    history.replaceState(null, '', '/p/plan')
+    await shown()
+    expect(host.querySelector('.page-nav .page-nav-title')?.textContent).toBe('Plan, as the grid has it')
+    expect(host.querySelector('main.page-view')?.getAttribute('aria-busy')).toBe('true')
+    await act(async () => host.querySelector<HTMLButtonElement>('.page-nav .back-btn')!.click())
+    expect(location.pathname).toBe('/')
+  } finally {
+    pageAnswered = true
+  }
 })
 
 describe('Escape on a page', () => {

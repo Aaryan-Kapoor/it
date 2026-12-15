@@ -564,3 +564,39 @@ describe('a page published again in its workspace, under its agent’s seat', ()
     expect(next.heard.filter((m) => m.type === 'it:seat').at(-1)).toEqual({ type: 'it:seat', shown: true })
   })
 })
+
+describe('a page shown again in the tab after another took its place', () => {
+  test('is given what its document last said it carried, where the backend says the two showings may, and nothing once the browser lets go of it', async () => {
+    const away = () => act(async () => root.render(createElement('div')))
+    await render(1)
+    const doc = await documentIn(frames()[0]!)
+    // Said unasked as the person types: nothing is asked of the backend for it
+    await doc.send({ type: 'it:carry', carry: { v: 3, fields: [['#name', 'value', 'Ana']] } })
+    expect(asked('mounts:handsOn')).toEqual([])
+    // Another page takes its place, and it comes back
+    await away()
+    expect(frames()).toEqual([])
+    await render(1)
+    const again = await documentIn(frames()[0]!)
+    await settled()
+    expect(asked('mounts:handsOn').map((c) => c.args)).toEqual([{ from: 'mount-1', to: 'mount-2' }])
+    expect(again.asks('it:arrive')).toMatchObject([{ carry: { v: 3, fields: [['#name', 'value', 'Ana']] } }])
+    // Not where the backend says no, as for a page another conversation has taken since
+    handsOn = () => false
+    await away()
+    await render(1)
+    const taken = await documentIn(frames()[0]!)
+    await settled()
+    expect(taken.asks('it:arrive')).toEqual([])
+    // And none of it once the browser lets go of what it keeps for the person
+    handsOn = () => true
+    const { forgetAll } = await import('./lib')
+    forgetAll('alice')
+    localStorage.setItem('it.display', 'a-display-key-000001')
+    await away()
+    await render(1)
+    const after = await documentIn(frames()[0]!)
+    await settled()
+    expect([after.asks('it:arrive'), asked('mounts:handsOn').length]).toEqual([[], 2])
+  })
+})

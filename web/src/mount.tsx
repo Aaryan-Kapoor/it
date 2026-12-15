@@ -45,7 +45,7 @@ import {
   NOT_FULLSCREEN,
   onFullscreenChange,
 } from './fullscreen'
-import { api, backendTakes, displayKey, type Id, note, refusal } from './lib'
+import { api, backendTakes, displayKey, type Id, note, refusal, whenLetGo } from './lib'
 import { useLiveState } from './live'
 import {
   allow,
@@ -195,6 +195,35 @@ export function openFromCard(convex: ReturnType<typeof useConvex>, artifactId: I
   )
 }
 
+/**
+ * What the document of each page that was in front last said it carries, in this tab alone: what
+ * the person typed and chose there, as a page's own script tells it as they do (`it:carry`
+ * unasked), with the showing it came from. When the page is shown again in this tab, after another
+ * page took its place, Back or a page opened from elsewhere, it is put back in the new document,
+ * on the same terms as from one version to the next: only where the backend says the two showings
+ * are of one publisher's page on this display under its pairing as it is (`mounts.handsOn`), and
+ * nothing over what the person has done in the new document. The last few pages only, and none of
+ * it once the browser lets go of what it keeps for the person.
+ */
+const kept = new Map<string, { from: string; carry: string }>()
+const KEPT_MOST = 16
+whenLetGo(() => kept.clear())
+const keptKey = (user: string, artifactId: string) => `${user} ${artifactId}`
+/** The words the person last typed in a page's fields in this tab, one field to a paragraph, for them to take away where the page itself is gone. */
+export function typedIn(user: string, artifactId: string): string {
+  const was = kept.get(keptKey(user, artifactId))
+  if (!was) return ''
+  try {
+    const fields = (JSON.parse(was.carry) as { fields?: unknown }).fields
+    return (Array.isArray(fields) ? fields : [])
+      .map((f) => (Array.isArray(f) && f[1] === 'value' && typeof f[2] === 'string' ? f[2].trim() : ''))
+      .filter(Boolean)
+      .join('\n\n')
+  } catch {
+    return ''
+  }
+}
+
 export type Opening = (id: Id<'artifacts'>) => { request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | undefined
 
 export function Mount({
@@ -205,6 +234,7 @@ export function Mount({
   madeBy,
   progress,
   onFault,
+  onTyped,
   seat,
   version,
   behind = false,
@@ -248,6 +278,8 @@ export function Mount({
   /** Told what the page's own script failed with, each time it says so. */
   /** The page's own script failed, with what it failed with; and again once its agent has been told. */
   onFault?: (message: string, agentTold: boolean) => void
+  /** Told each time the person has just typed or chosen something in the page, as its script says (`it:carry` unasked). */
+  onTyped?: () => void
   /**
    * Where the page is shown in its workspace, which draws the seat of its agent over it: the
    * page's channel says the site draws a seat, the page is told whether it is shown, and where
@@ -279,6 +311,8 @@ export function Mount({
   /** Whoever is told of the page's faults now: kept apart from the channel, which is set up once for a showing. */
   const told = useRef(onFault)
   told.current = onFault
+  const typedHere = useRef(onTyped)
+  typedHere.current = onTyped
   /** Who made the page, as it is now: kept apart from the channel, as `told` is. */
   const maker = useRef(madeBy)
   maker.current = madeBy
@@ -938,7 +972,16 @@ export function Mount({
       // Only the channel of the document the frame shows now is heard: one whose document is gone was closed, and nothing on it is taken
       if (!message || typeof message !== 'object' || from !== port.current) return
       if (message.type === 'it:advanced' || message.type === 'it:carry' || message.type === 'it:settled') {
-        if (typeof message.requestId === 'string') asked.get(message.requestId)?.(message)
+        if ('requestId' in message && typeof message.requestId === 'string') asked.get(message.requestId)?.(message)
+        // Said unasked by the document in front: kept for when the page is shown again in this tab
+        else if (message.type === 'it:carry' && !isBehind.current) {
+          const carry = jsonText(message.carry ?? null, CARRIED_MOST)
+          const k = keptKey(user, artifactId)
+          kept.delete(k)
+          if (carry !== null) kept.set(k, { from: mount.mountId, carry })
+          for (const old of kept.keys()) if (kept.size > KEPT_MOST) kept.delete(old)
+          typedHere.current?.()
+        }
         return
       }
       // A showing behind another is not the page yet. What its document asks of the site, as it
@@ -954,6 +997,11 @@ export function Mount({
       // showing with no seat said nothing of one, and what a page says of it anyway goes nowhere
       if (message.type === 'it:seat') {
         seatNow.current?.take(message)
+        return
+      }
+      // The finder's key, pressed in the page and not used by it: the finder opens as from anywhere on the site
+      if (message.type === 'it:find') {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, metaKey: true }))
         return
       }
       if (message.type === 'it:lapsed') {
@@ -1375,6 +1423,7 @@ export function Mount({
             media: true,
             sound: true,
             opens: true,
+            finds: true,
             loaded: onItsLoad,
             ...(seatNow.current ? { seat: true } : {}),
           },
@@ -1394,6 +1443,18 @@ export function Mount({
         // A document made ready behind the one on the screen is given what that one was carrying,
         // asked for now, at the last moment, so that nothing typed while this one loaded is left
         // behind. It says when it has put it back and drawn itself, and is then put in front
+        // A document shown in front from the start is given what the page's document carried the
+        // last time it was in front in this tab, where it may be
+        if (first && !carrying.current && !isBehind.current) {
+          const was = kept.get(keptKey(user, artifactId))
+          if (was && was.from !== mount.mountId && backendTakes(TAKES.advance))
+            void Promise.race([
+              convex.query(api.mounts.handsOn, { from: was.from, to: mount.mountId }).catch(() => false),
+              new Promise<false>((done) => setTimeout(() => done(false), HANDS_ON_MS)),
+            ]).then((may) => {
+              if (may === true && live && port.current === channel.port1) void askPage.current?.({ type: 'it:arrive', carry: JSON.parse(was.carry) }, SETTLE_MS)
+            })
+        }
         if (first && carrying.current)
           void (async () => {
             // What one document hands the next is plain values, and no more of them than this

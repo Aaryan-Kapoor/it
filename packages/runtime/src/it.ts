@@ -9,6 +9,7 @@ import {
   type ActionEnvelope,
   type ActionProgress,
   CHANNEL_VERSION,
+  isFindKey,
   isStoreKey,
   jsonText,
   LIMITS,
@@ -87,7 +88,7 @@ let channel = 0
  * answer would wait for ever. A site open on a screen since before It was updated is one, since
  * nothing reloads it.
  */
-let siteDoes: { media: boolean; sound: boolean; opens: boolean; loaded: boolean } | null = null
+let siteDoes: { media: boolean; sound: boolean; opens: boolean; loaded: boolean; finds: boolean } | null = null
 /** What a page is told where the site that framed it does not do what it asked of the microphone or the camera. */
 const RELOAD_FOR_MEDIA = 'Reload It in this browser to use the microphone and camera: It was updated while it was open here.'
 /** What opens the microphone or the camera, which such a site would never answer: each is refused there instead. */
@@ -455,6 +456,41 @@ async function advance(to: Extract<SiteToPage, { type: 'it:version' }>): Promise
   return why
 }
 
+// The key that opens It's finder from anywhere on the site is pressed here, where the site cannot
+// hear it. It is told to a site that says it takes it, heard last, once the page's own listeners
+// have had it and not used it, and the browser is kept from taking it for its own search
+addEventListener('keydown', (e) => {
+  if (!siteDoes?.finds || framesCall || !port || !e.isTrusted || e.defaultPrevented || e.isComposing || !isFindKey(e)) return
+  e.preventDefault()
+  post(port, { type: 'it:find' })
+})
+
+// What the person types and chooses is told to the site a moment after, unasked, as what this
+// document carries. The site keeps the last of it in its tab and puts it back when the page is
+// shown there again, after another page took its place: by then this document is gone, and
+// cannot be asked. Not in the small page of a call, which is shown afresh for each call.
+const KEEP_MS = 150
+let keeping: ReturnType<typeof setTimeout> | null = null
+function tellCarried(): void {
+  keeping = null
+  if (!port || framesCall) return
+  let carry: unknown = null
+  try {
+    carry = carried(document)
+  } catch {
+    return
+  }
+  post(port, { type: 'it:carry', carry })
+}
+for (const event of ['input', 'change'])
+  document.addEventListener(
+    event,
+    () => {
+      if (keeping === null) keeping = setTimeout(tellCarried, KEEP_MS)
+    },
+    true,
+  )
+
 /** How long a document made ready behind another waits for its pictures and its lettering before it says it is to be seen. */
 const ARRIVE_MS = 1200
 
@@ -797,6 +833,7 @@ window.addEventListener('message', (e) => {
     sound: e.data.sound === true,
     opens: e.data.opens === true,
     loaded: typeof e.data.loaded === 'boolean',
+    finds: e.data.finds === true,
   }
   // Where the frame's load reached the site before this document's hello, the site has counted it already
   loadedHere = e.data.loaded === true && document.readyState === 'complete'
@@ -1236,6 +1273,29 @@ function onTheWay(e: Event, capture: boolean, sends = true): void {
   if (to && SYSTEM.has(to.protocol) && !link.hasAttribute('download') && siteOpens()) {
     e.preventDefault()
     openedBySite(to.href)
+  }
+  // A link to one of the page's own files that asks for it to be downloaded: a browser takes
+  // `download` only from a link of the document's own origin, which a page's own files are not
+  // (SANDBOX), and would show the file in the page's place. So the file is fetched from here and
+  // handed to the browser to download, and the page stays as it was
+  if (to && link.hasAttribute('download') && (to.protocol === 'http:' || to.protocol === 'https:') && to.origin === home) {
+    e.preventDefault()
+    void downloaded(to, link.getAttribute('download') ?? '')
+  }
+}
+/** Downloads one of the page's own files under the name its link gives, or else the file's own. */
+async function downloaded(to: URL, named: string): Promise<void> {
+  try {
+    const answer = await fetch(to.href)
+    if (!answer.ok) throw new Error(`the file answered ${answer.status}`)
+    const kept = URL.createObjectURL(await answer.blob())
+    const a = document.createElement('a')
+    a.href = kept
+    a.download = named.trim() || decodeURIComponent(to.pathname.split('/').pop() ?? '') || 'download'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(kept), 60_000)
+  } catch (err) {
+    console.warn(`[It] ${to.pathname.split('/').pop()} could not be downloaded: ${err instanceof Error ? err.message : 'it did not arrive'}`)
   }
 }
 /** What hears links followed: in the window, before the page's handlers and after them, and in a root, after the handlers there. Each is one function, so that putting it back where it is already does nothing. */

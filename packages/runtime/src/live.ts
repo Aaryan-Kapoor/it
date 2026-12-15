@@ -321,6 +321,8 @@ export interface Carry {
   open: [string, boolean][]
   focus?: [string, string, number | null, number | null]
   media?: [string, number, boolean][]
+  /** The dialogs that were open, and whether each was open over the rest of the document (`showModal`). */
+  dialogs?: [string, boolean][]
 }
 
 /** The most that is carried of any one kind, and of a single field's text. */
@@ -446,6 +448,16 @@ export function carried(doc: Document): Carry {
   for (const el of Array.from(doc.querySelectorAll<HTMLDetailsElement>('details')).slice(0, CARRIED_MOST)) {
     if (loadedOpen.get(el) !== el.open) carry.open.push([wayTo(el), el.open])
   }
+  const dialogs: [string, boolean][] = []
+  for (const el of doc.querySelectorAll<HTMLDialogElement>('dialog'))
+    if (el.open && dialogs.length < 16) {
+      let modal = false
+      try {
+        modal = el.matches(':modal')
+      } catch {}
+      dialogs.push([wayTo(el), modal])
+    }
+  if (dialogs.length) carry.dialogs = dialogs
   for (const el of doc.querySelectorAll<HTMLElement>('body *')) {
     if (carry.scrolls.length >= CARRIED_MOST) break
     if (el.scrollTop > 0 || el.scrollLeft > 0) carry.scrolls.push([wayTo(el), el.localName, el.scrollLeft, el.scrollTop])
@@ -604,6 +616,21 @@ export function putBack(doc: Document, carry: unknown): void {
   scroll()
   // Pictures that load later make the page longer, and where it was scrolled to is further down than it could go before
   if (doc.readyState !== 'complete') win.addEventListener('load', scroll, { once: true })
+  // A dialog the person had open is opened again as it was, before the keyboard is put back in it:
+  // a field in a closed dialog takes no keyboard, and what was typed next went nowhere
+  for (const [way, modal] of list(c.dialogs)) {
+    const el = find(way, 'dialog') as HTMLDialogElement | null
+    if (!el || el.open) continue
+    try {
+      if (modal === true) el.showModal()
+      else el.show()
+    } catch {
+      continue
+    }
+    undo.push(() => {
+      if (el.open) el.close()
+    })
+  }
   holding?.()
   if (Array.isArray(c.focus)) {
     const [name, kind, from, to] = c.focus

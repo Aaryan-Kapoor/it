@@ -268,6 +268,28 @@ describe('what is being typed to a workspace', () => {
   })
 })
 
+test('more than a message takes is kept whole in the box, said to be too long, and not sent until it is shortened', async () => {
+  const sent: string[] = []
+  send = async (t) => {
+    sent.push(t)
+    return true
+  }
+  await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
+  const log = `${'worker 62 processed batch 43\n'.repeat(220)}ERROR: the disk is full`
+  await type(log)
+  expect([box().value, box().maxLength]).toEqual([log, -1])
+  expect(host.querySelector('.ws-box-refused')?.textContent).toBe(
+    `This is ${log.length.toLocaleString('en')} characters, and a message is at most 4,000. Shorten it to send it.`,
+  )
+  await act(async () => box().form!.requestSubmit())
+  expect(sent).toEqual([])
+  expect(box().value).toBe(log)
+  await type(log.slice(-3000))
+  expect(host.querySelector('.ws-box-refused')).toBeNull()
+  await act(async () => box().form!.requestSubmit())
+  expect(sent).toEqual([log.slice(-3000)])
+})
+
 describe('an agent that called for the person and works on', () => {
   const stops = () => [...host.querySelectorAll('button')].filter((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''))
   test('is offered one Stop in each look of the seat, whatever its line says, and none once nothing runs', async () => {
