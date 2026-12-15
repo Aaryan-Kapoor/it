@@ -442,7 +442,8 @@
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
   gap: 10px;
-  align-items: center;
+  /* The dot stands by the first line, where the words wrap */
+  align-items: baseline;
   margin-top: 6px;
   font-size: 20px;
   font-weight: 550;
@@ -515,7 +516,7 @@
   letter-spacing: -0.012em;
   display: flex;
   gap: 10px;
-  align-items: center;
+  align-items: baseline;
 }
 .ws-fail p {
   font-size: 13.5px;
