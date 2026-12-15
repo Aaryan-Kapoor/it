@@ -536,7 +536,8 @@
   background: none;
   padding: 0;
   color: var(--fg);
-  white-space: nowrap;
+  /* A command for Windows is two lines, each kept whole */
+  white-space: pre;
   overflow: hidden;
   text-overflow: ellipsis;
   flex: 1;
@@ -1322,6 +1323,7 @@
   color: var(--fg);
   line-height: 1.6;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .ws-term span {
   color: var(--fg-faint);

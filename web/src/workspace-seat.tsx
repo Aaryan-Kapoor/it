@@ -926,7 +926,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                 {command ? (
                   <>
                     <div className="ws-term">
-                      <span>$</span> {shortened(command)}
+                      <span>{m.system === 'win32' ? '>' : '$'}</span> {shortened(command)}
                     </div>
                     <button
                       type="button"

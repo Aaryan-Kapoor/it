@@ -697,6 +697,19 @@ export function quoted(path: string, system: string | null): string {
 }
 
 /**
+ * A command that goes into a folder and then runs the app there, as the machine's shell takes it.
+ * On Windows the person may paste it into Windows PowerShell, PowerShell 7 or cmd, and no one line
+ * runs in all three: Windows PowerShell has no `&&`, and in PowerShell `cd` takes no `/d`. So it
+ * is two lines, each of which all three read alike: `pushd`, which changes the drive as well and
+ * is PowerShell's name for its own Push-Location, into the folder in double quotes, which keep
+ * spaces, `&` and the like from both; and then the app.
+ */
+function inFolder(folder: string, run: string, system: string | null): string {
+  if (system === 'win32') return `pushd "${folder.replace(/"/g, '')}"\n${run}`
+  return `cd ${quoted(folderSaid(folder), system).replace(/^'~\//, "~/'")} && ${run}`
+}
+
+/**
  * The command that continues the workspace's conversation in a terminal on its machine, as the
  * person would type it: into its folder, and the app's own way of resuming a conversation by its
  * id. Null where the conversation is not known, and for a conversation a T3 Code thread holds,
@@ -713,9 +726,7 @@ export function resumeCommand(harness: string, via: string | null, conversation:
     hermes: `hermes chat --resume ${id}`,
   }
   const run = app[harness]
-  if (!run) return null
-  const into = system === 'win32' ? `cd /d ${quoted(folder, system)}` : `cd ${quoted(folderSaid(folder), system).replace(/^'~\//, "~/'")}`
-  return `${into} && ${run}`
+  return run ? inFolder(folder, run, system) : null
 }
 
 /**
@@ -723,7 +734,6 @@ export function resumeCommand(harness: string, via: string | null, conversation:
  * start that failed before its agent said anything: Claude Code with the conversation id It chose.
  */
 export function startCommand(harness: string, folder: string, mode: string | null, system: string | null, session: string | null = null): string | null {
-  const into = system === 'win32' ? `cd /d ${quoted(folder, system)}` : `cd ${quoted(folderSaid(folder), system).replace(/^'~\//, "~/'")}`
   const chosen = startModeOf(harness, mode)
   const app: Record<string, string> = {
     'claude-code': `claude${chosen ? ` --permission-mode ${chosen}` : ''}${session ? ` --session-id ${session}` : ''}`,
@@ -732,7 +742,7 @@ export function startCommand(harness: string, folder: string, mode: string | nul
     opencode: 'opencode',
     hermes: 'hermes',
   }
-  return app[harness] ? `${into} && ${app[harness]}` : null
+  return app[harness] ? inFolder(folder, app[harness], system) : null
 }
 
 /** A command as the view shows it, with a long conversation id shortened: the whole of it is what is copied. */

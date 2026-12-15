@@ -866,7 +866,7 @@ function FailCard(p: FormingProps) {
       </p>
       {command && (
         <div className="ws-copy">
-          <span>$</span>
+          <span>{p.system === 'win32' ? '>' : '$'}</span>
           <code title={command}>{shortened(command)}</code>
           <button type="button" onClick={async () => say((await copy(command)) ? 'Command copied' : 'Copy failed')}>
             {I.link(12)} Copy

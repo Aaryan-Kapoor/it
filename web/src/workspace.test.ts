@@ -286,7 +286,14 @@ describe('continuing in a terminal', () => {
   test('a folder with spaces is quoted for the machine’s shell, and on Windows the drive goes with it', () => {
     expect(resumeCommand('codex', null, 'c1', '/home/sam/My Notes', 'linux')).toBe("cd ~/'My Notes' && codex resume c1")
     expect(resumeCommand('codex', null, 'c1', "/srv/it's", 'linux')).toBe("cd '/srv/it'\\''s' && codex resume c1")
-    expect(resumeCommand('codex', null, 'c1', 'C:\\Work\\My Notes', 'win32')).toBe('cd /d "C:\\Work\\My Notes" && codex resume c1')
+  })
+
+  test('on Windows it is two lines that Windows PowerShell, PowerShell 7 and cmd each run alike, into the folder on its drive', () => {
+    expect(resumeCommand('codex', null, 'c1', 'C:\\Work\\My Notes', 'win32')).toBe('pushd "C:\\Work\\My Notes"\ncodex resume c1')
+    expect(resumeCommand('claude-code', null, 'c1', "D:\\R&D's (old)", 'win32')).toBe('pushd "D:\\R&D\'s (old)"\nclaude --resume c1')
+    expect(startCommand('codex', 'C:\\x', null, 'win32')).toBe('pushd "C:\\x"\ncodex')
+    // No line joins two commands in a way one of the three shells refuses
+    for (const line of resumeCommand('codex', null, 'c1', 'C:\\a b', 'win32')!.split('\n')) expect(line).not.toMatch(/&&|;|\/d\b/)
   })
 
   test('there is none without a conversation, nor for one a T3 Code thread holds, nor for an app It does not know', () => {
