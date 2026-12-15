@@ -11,10 +11,9 @@
 // `data-it-show`, as It's script in a page does (inert.ts). What is left is laid out here, and its
 // top drawn, as a screen first shows it.
 //
-// A page whose look is made by its scripts cannot be drawn so: a page with scripts and no place
-// for its state, a canvas, a video, a frame, an embedded object, or an element that only a
-// script defines, and one with nothing left in it to see. Of such a page no picture is drawn,
-// and its card keeps its cover.
+// A page whose look is made by its scripts, or may be changed by them, cannot be drawn so: a page
+// with a script that runs, a canvas, a video, a frame, an embedded object, or an element that only
+// a script defines, and one with nothing left in it to see. Of such a page no picture is drawn here.
 import { snapdom } from '@zumer/snapdom'
 import { build, type StillNode } from './inert'
 

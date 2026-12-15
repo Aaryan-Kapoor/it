@@ -152,6 +152,13 @@ export const TAKES = {
    * backend names this and has told it, in `displays.mine`, that counts are being sent.
    */
   siteUsed: 'displays.used',
+  /**
+   * The pictures of pages published or changed since they were drawn, each said to be older
+   * (`older` on `pictures.index`), so that a card keeps the picture it has until a newer one is
+   * drawn. The site asks for them only where the backend names this, since an older one refuses
+   * the whole query.
+   */
+  stillsOlder: 'pictures.index.older',
 } as const
 
 /**

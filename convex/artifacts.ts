@@ -13,6 +13,7 @@ import { addonNotLoaded } from './lib/listening'
 import { log } from './lib/log'
 import { bump, nextSequence } from './lib/tally'
 import { faceGoes, followPage, workspaceOf, workspaceOfPage } from './lib/workspace'
+import { forgetPictures } from './pictures'
 import { session } from './schema'
 import { turnOf } from './turns'
 
@@ -802,6 +803,8 @@ export const rollback = mutation({
     await ctx.db.patch(target._id, { status: 'live' })
     // The page takes the title that version was published with
     await ctx.db.patch(a._id, { currentVersion: version, updatedAt: Date.now(), title: target.title ?? a.title, tour: null })
+    // What was taken back is shown no more, a card's picture of it included
+    if (a.currentVersion !== version) await forgetPictures(ctx, a._id)
     return { version }
   },
 })

@@ -6,7 +6,7 @@ import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { StillFiles } from './still-files'
-import { drawStill, StillPicture, StillsContext } from './stills'
+import { drawnNow, drawStill, pick, StillPicture, StillsContext } from './stills'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -141,9 +141,10 @@ describe('a card’s still picture', () => {
         }) as never,
     )
   }
+  const pictures = (file: string) => new Map([['p1', [{ artifactId: 'p1', scheme: 'dark', file, type: 'image/webp' }]]]) as never
   async function card(fetch: (ids: string[]) => Promise<{ file: string; bytes: ArrayBuffer }[]>) {
     const files = new StillFiles(fetch, 8)
-    const index = new Map([['p1', [{ artifactId: 'p1', scheme: 'dark', file: 'f1', type: 'image/webp' }]]]) as never
+    const index = pictures('f1')
     // A card in a grid that scrolls in a panel of its own, as the site's does
     const panel = document.body.appendChild(document.createElement('div'))
     panel.style.overflowY = 'auto'
@@ -157,6 +158,13 @@ describe('a card’s still picture', () => {
     return {
       canvas: () => host.querySelector('canvas'),
       waiting: () => host.querySelector('.card-still-wait') !== null,
+      /** The backend says of another picture of the page, as when a newer one was drawn. */
+      show: (file: string) =>
+        act(async () =>
+          root.render(
+            createElement(StillsContext.Provider, { value: { mode: 'on', index: pictures(file), files } }, createElement(StillPicture, { artifactId: 'p1' })),
+          ),
+        ),
       host,
       panel,
       done: () => {
@@ -215,6 +223,39 @@ describe('a card’s still picture', () => {
     c.done()
   })
 
+  test('keeps the picture drawn until a newer one of its page is drawn, with no shape of a page between', async () => {
+    setUp()
+    let answer: () => void = () => {}
+    const c = await card(
+      (ids) =>
+        new Promise((resolve) => {
+          answer = () => resolve(ids.map((file) => ({ file, bytes: new ArrayBuffer(4) })))
+        }),
+    )
+    const drawIt = async () => {
+      await act(async () => answer())
+      await settle()
+      await frame()
+      await settle()
+      await act(async () => decoded.shift()?.resolve())
+      await settle()
+    }
+    await inView(true)
+    await settle()
+    await drawIt()
+    expect([c.canvas()?.hasAttribute('data-drawn'), c.canvas()?.width, drawnOn, c.waiting()]).toEqual([true, 320, 1, false])
+    // A newer picture: while its file comes and is decoded, the one before stays as it was drawn
+    await c.show('f2')
+    await settle()
+    expect([c.canvas()?.hasAttribute('data-drawn'), c.canvas()?.width, drawnOn, c.waiting()]).toEqual([true, 320, 1, false])
+    await drawIt()
+    expect([c.canvas()?.hasAttribute('data-drawn'), drawnOn, c.waiting()]).toEqual([true, 2, false])
+    // Off the screen it gives back what it was drawn on all the same
+    await inView(false)
+    expect([c.canvas()?.hasAttribute('data-drawn'), c.canvas()?.width]).toEqual([false, 0])
+    c.done()
+  })
+
   test('is decoded to as many points as the card has on the screen, never more than the picture, and drawn again when that changes', async () => {
     setUp()
     const c = await card(async (ids) => ids.map((file) => ({ file, bytes: new ArrayBuffer(4) })))
@@ -239,5 +280,26 @@ describe('a card’s still picture', () => {
     await drawAgain()
     expect([asked.at(-1), c.canvas()?.width, c.canvas()?.height]).toEqual([[800, 500], 800, 500])
     c.done()
+  })
+})
+
+describe('which picture a card shows', () => {
+  const k = (scheme: 'light' | 'dark', file: string, current?: boolean) =>
+    ({ artifactId: 'p1', scheme, file, type: 'image/webp', ...(current === undefined ? {} : { current }) }) as never
+
+  test('one of the page as it is now before one in the screen’s scheme, and one of the page as it was only where there is none of it now', () => {
+    expect(pick([k('dark', 'was', false), k('light', 'now', true)], 'dark')).toMatchObject({ file: 'now' })
+    expect(pick([k('light', 'now', true), k('dark', 'now-too', true)], 'dark')).toMatchObject({ file: 'now-too' })
+    expect(pick([k('light', 'was', false), k('dark', 'was-too', false)], 'dark')).toMatchObject({ file: 'was-too' })
+    // A backend that gives only pictures of pages as they are now says nothing of it
+    expect(pick([k('light', 'now')], 'dark')).toMatchObject({ file: 'now' })
+    expect(pick(undefined, 'dark')).toBeUndefined()
+  })
+
+  test('only a picture of the page as it is now, in the screen’s scheme, keeps the screen from drawing one', () => {
+    expect(drawnNow([k('dark', 'was', false)], 'dark')).toBe(false)
+    expect(drawnNow([k('light', 'now', true)], 'dark')).toBe(false)
+    expect(drawnNow([k('dark', 'now', true)], 'dark')).toBe(true)
+    expect(drawnNow([k('dark', 'now')], 'dark')).toBe(true)
   })
 })

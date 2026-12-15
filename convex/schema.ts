@@ -957,9 +957,10 @@ export default defineSchema({
 
   // The still picture of a page that its card on the grid shows (pictures.ts): drawn from a fresh,
   // read-only copy of the page's newest version and its kept state, in a browser where the person
-  // had the page open, and shown only while the page is still at that version and that state. A
-  // page has one of each scheme at most. The picture itself is kept apart, so that a screen can
-  // be told which pictures there are without being sent any of them.
+  // had the page open, or on the machine It runs on, and shown until a newer one is drawn while the
+  // page is still the same conversation's. A page has one of each scheme at most. The picture
+  // itself is kept apart, so that a screen can be told which pictures there are without being sent
+  // any of them.
   pictures: defineTable({
     userId: v.id('users'),
     artifactId: v.id('artifacts'),
@@ -972,6 +973,10 @@ export default defineSchema({
     type: v.union(v.literal('image/webp'), v.literal('image/jpeg'), v.literal('image/png')),
     size: v.number(),
     file: v.id('pictureFiles'),
+    /** What drew it: a still copy in a browser, or the machine It runs on. An earlier It said neither, and its picture is shown only while the page is as it was drawn. */
+    by: v.optional(v.union(v.literal('copy'), v.literal('machine'))),
+    /** The conversation that had the page when it was drawn (`ownerOf`): a picture is not shown of a page that is another's since. */
+    owner: v.optional(v.string()),
   })
     .index('by_artifact', ['artifactId'])
     // Whose they are, for a screen's grid

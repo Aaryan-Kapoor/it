@@ -1143,7 +1143,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       {/* A display locked to a page is offered no other page to find */}
       {finding && listed && lockedTo === undefined && <Finder pages={listed} onClose={closeFinder} />}
       {tour && <TourDialog owner={owner} onClose={closeTour} />}
-      {news && <WhatsNew onClose={closeNews} />}
+      {news && <WhatsNew onClose={closeNews} owner={owner} />}
       <Toasts />
     </div>
   )
