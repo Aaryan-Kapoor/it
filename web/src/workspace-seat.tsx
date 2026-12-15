@@ -155,6 +155,9 @@ export const I = {
     ),
 }
 
+/** The keys that stop the agent, as this system writes them, as the finder's are. */
+export const STOP_KEY = FIND_KEY.startsWith('⌘') ? '⌘.' : 'Ctrl .'
+
 /** Goes to Pages with the keys in its search, as ⌘K does anywhere on the site. */
 export const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))
 
@@ -320,7 +323,7 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
         {p.working && p.allowed.stop && (
-          <button type="button" className="ws-b ws-stopx" title="Stop (⌘.)" aria-label={`Stop ${p.app}`} disabled={p.stopAsked} onClick={p.onStop}>
+          <button type="button" className="ws-b ws-stopx" title={`Stop (${STOP_KEY})`} aria-label={`Stop ${p.app}`} disabled={p.stopAsked} onClick={p.onStop}>
             {I.stop(10)}
           </button>
         )}
@@ -364,7 +367,14 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
           </b>
           {p.clock && <span className="ws-clock">{p.clock}</span>}
           {p.working && p.allowed.stop && (
-            <button type="button" className="ws-b ws-b--sm ws-stopx" title="Stop (⌘.)" aria-label={`Stop ${p.app}`} disabled={p.stopAsked} onClick={p.onStop}>
+            <button
+              type="button"
+              className="ws-b ws-b--sm ws-stopx"
+              title={`Stop (${STOP_KEY})`}
+              aria-label={`Stop ${p.app}`}
+              disabled={p.stopAsked}
+              onClick={p.onStop}
+            >
               {I.stop(9)}
             </button>
           )}
@@ -474,7 +484,7 @@ function StateStrip(p: SeatProps & { app: string }) {
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
         {p.allowed.stop && (
-          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title="Stop (⌘.)">
+          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title={`Stop (${STOP_KEY})`}>
             {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
@@ -490,7 +500,7 @@ function StateStrip(p: SeatProps & { app: string }) {
         <span className="ws-clock">{ageSaid(since, p.now)}</span>
         {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
         {p.working && p.allowed.stop && (
-          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title="Stop (⌘.)">
+          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title={`Stop (${STOP_KEY})`}>
             {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}

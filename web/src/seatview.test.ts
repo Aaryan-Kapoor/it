@@ -621,3 +621,11 @@ describe('a stop asked while It cannot be reached', () => {
     }
   })
 })
+
+test('Stop names its keys as this system writes them', async () => {
+  // The stand-in browser is no Mac
+  await seat({ working: true, w: { ...W, call: null, waitsOn: null }, line: { kind: 'working', text: 'Migrating' } })
+  expect(host.querySelector('.ws-stopx')!.getAttribute('title')).toBe('Stop (Ctrl .)')
+  await seat({ working: true, open: true, w: { ...W, call: null, waitsOn: null }, line: { kind: 'working', text: 'Migrating' } })
+  expect(host.querySelector('.ws-stopb')!.getAttribute('title')).toBe('Stop (Ctrl .)')
+})

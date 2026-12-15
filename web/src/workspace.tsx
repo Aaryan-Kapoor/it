@@ -41,7 +41,7 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { I, type MenuProps, openSearch, Seat, SeatMenu, seatClock, Title, TypeBox, toldInOrder, useNewest, Who } from './workspace-seat'
+import { I, type MenuProps, openSearch, Seat, SeatMenu, STOP_KEY, seatClock, Title, TypeBox, toldInOrder, useNewest, Who } from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -697,7 +697,7 @@ function Forming(p: FormingProps) {
             startsAgain={startsAgain}
           >
             {working && p.allowed.stop && (
-              <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title="Stop (⌘.)">
+              <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title={`Stop (${STOP_KEY})`}>
                 {I.stop()} <span>{w.stopping ? 'Stopping…' : 'Stop'}</span>
               </button>
             )}
