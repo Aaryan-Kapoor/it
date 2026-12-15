@@ -635,6 +635,18 @@ describe('the keys, and where they are', () => {
     expect(document.activeElement).toBe(count())
   })
 
+  test('a letter typed on the count, where Escape leaves them, opens the composer with that letter, as it does on the pill’s words', async () => {
+    await drawn()
+    await opened()
+    await press('Escape')
+    expect(document.activeElement).toBe(count())
+    const typed = await press('h')
+    expect(typed.defaultPrevented).toBe(true)
+    await after(0)
+    expect(pill().dataset.shape).toBe('composer')
+    expect(host.querySelector<HTMLTextAreaElement>('.cp-words')!.value).toBe('h')
+  })
+
   test('Escape closes it from wherever under the bar the keys are, but not from a field, which keeps the key', async () => {
     await drawn()
     await opened()

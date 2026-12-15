@@ -96,10 +96,20 @@ export function useQueue(on = true): { queue: OpenCall[]; later: string[]; putOf
 
 // ── The count ───────────────────────────────────────────────────────────────────────────────────
 
-/** The count at the pill's end: how many pages need the person, which opens the window. */
-export function CallCount({ n, onOpen, ref }: { n: number; onOpen: () => void; ref?: React.Ref<HTMLButtonElement> }) {
+/** The count at the pill's end: how many pages need the person, which opens the window. `onKeyDown` hears a key pressed on it. */
+export function CallCount({
+  n,
+  onOpen,
+  onKeyDown,
+  ref,
+}: {
+  n: number
+  onOpen: () => void
+  onKeyDown?: (e: React.KeyboardEvent<HTMLButtonElement>) => void
+  ref?: React.Ref<HTMLButtonElement>
+}) {
   return (
-    <button ref={ref} type="button" className="pl-n pl-need" aria-expanded={false} aria-label={needSaid(n)} onClick={onOpen}>
+    <button ref={ref} type="button" className="pl-n pl-need" aria-expanded={false} aria-label={needSaid(n)} onClick={onOpen} onKeyDown={onKeyDown}>
       <i aria-hidden="true" />
       <b>
         {n}
