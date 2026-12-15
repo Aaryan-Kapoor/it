@@ -2,7 +2,7 @@
 // which says what it is for, opens the composer or What's new, and goes for good once it is closed,
 // or once the pill is used. It never takes the keyboard, and is not drawn while the pill holds
 // anything or a call waits, so it comes between the person and nothing they are doing.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { measuring } from './edges'
 import { used, useShown } from './used'
 import { openWhatsNew } from './whatsnew'
@@ -40,6 +40,18 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => v
   const [going, setGoing] = useState(false)
   // Counted once a day at most, however often it is drawn (used.ts)
   useShown('pill_hint', !going)
+  // Closed in another tab of this browser, it goes from this one too, as it would on a reload
+  const gone = useRef(onGone)
+  gone.current = onGone
+  useEffect(() => {
+    const away = (e: StorageEvent) => {
+      if (e.key !== SEEN || e.newValue !== 'seen') return
+      setGoing(true)
+      gone.current()
+    }
+    addEventListener('storage', away)
+    return () => removeEventListener('storage', away)
+  }, [])
   const done = (then?: () => void) => {
     notePillHinted()
     setGoing(true)
@@ -49,6 +61,7 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => v
   if (going) return null
   return (
     <aside
+      ref={noteRoom}
       className="pl-hint"
       aria-label="New"
       onKeyDown={(e) => {
@@ -61,7 +74,6 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => v
       <p>
         <b className="pl-hint-new">New</b> Start an agent from here. When one needs you, it shows up here too.
       </p>
-      ref={noteRoom}
       <span className="pl-hint-row">
         <button
           type="button"
