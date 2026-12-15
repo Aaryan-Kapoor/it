@@ -385,11 +385,13 @@
   height: 2px;
   background: var(--fg);
 }
+/* The words give up room before anything else where the window is too short for all of the
+   composer, and scroll: what is under them stays in reach */
 .cp-words {
-  flex: none;
+  flex: 0 1 auto;
   display: block;
   width: 100%;
-  min-height: 92px;
+  min-height: 76px;
   padding: 18px 80px 6px 20px;
   border: 0;
   outline: 0;
