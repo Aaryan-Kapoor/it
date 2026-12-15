@@ -99,6 +99,12 @@
   font-size: 12px;
   line-height: 1.45;
 }
+/* The tray comes up over the words' foot, under the pointer or the keys: they make room above it */
+.page-card:hover .card-words,
+.page-card:focus-within .card-words,
+.page-card.is-menu-open .card-words {
+  padding-bottom: 50px;
+}
 /* Each of its lines is two rows at most. Cut by its height and not by a clamp, which would put the caret on a row of its own */
 .card-words > span {
   display: block;
@@ -334,6 +340,10 @@
   .page-card:hover .card-state,
   .page-card:focus-within .card-state {
     max-width: calc(100% - 18px);
+  }
+  .page-card:not(.is-menu-open):hover .card-words,
+  .page-card:not(.is-menu-open):focus-within .card-words {
+    padding-bottom: 34px;
   }
   .menu-pop button {
     height: 48px;
