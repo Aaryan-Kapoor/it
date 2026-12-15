@@ -23,6 +23,7 @@ import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
 import { useAsk } from './dialog'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
+import { stepFrom } from './grid-data'
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
@@ -120,6 +121,35 @@ export function Grid({
   const organize = useMutation(api.artifacts.organize)
   const remove = useMutation(api.artifacts.remove)
   const [ask, asking] = useAsk()
+  const grid = useRef<HTMLUListElement>(null)
+  // The arrows move among the cards as they lie on the screen, as on the owner's grid, and from
+  // nowhere in particular they go to the first card: a remote with arrows and Enter reaches a page
+  const step = (key: string, from: Element | null): boolean => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return false
+    const cards = [...(grid.current?.querySelectorAll<HTMLElement>('.card-preview') ?? [])]
+    if (!cards.length) return false
+    const at = cards.indexOf(from as HTMLElement)
+    if (at < 0) {
+      if (from !== document.body && from !== null) return false
+      cards[0]!.focus()
+      return true
+    }
+    const to = stepFrom(
+      cards.map((el) => el.getBoundingClientRect()),
+      at,
+      key as 'ArrowLeft',
+    )
+    if (to !== null) cards[to]?.focus()
+    return true
+  }
+  useEffect(() => {
+    const fromNowhere = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('.modal-overlay, .finder-overlay')) return
+      if (document.activeElement === document.body && step(e.key, document.body)) e.preventDefault()
+    }
+    document.addEventListener('keydown', fromNowhere)
+    return () => document.removeEventListener('keydown', fromNowhere)
+  })
   // The agent apps that made these pages, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set((pages ?? []).map((p) => p.agent).filter((a): a is string => a !== null))].sort(), [pages])
   // A card names the machine its page came from only where the pages come from more than one: the same name on every card says nothing
@@ -197,7 +227,13 @@ export function Grid({
           <option value="za">Z–A</option>
         </select>
       </div>
-      <ul className="grid">
+      <ul
+        className="grid"
+        ref={grid}
+        onKeyDown={(e) => {
+          if (!e.metaKey && !e.ctrlKey && !e.altKey && step(e.key, document.activeElement)) e.preventDefault()
+        }}
+      >
         {shown.length === 0 && (
           <li className="grid-empty">
             <p className="grid-empty-line">{query.trim() ? `No ${NOUN.many} match “${query.trim()}”` : 'Nothing in this filter'}</p>

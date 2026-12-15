@@ -200,6 +200,37 @@ describe('the actions it opens', () => {
   })
 })
 
+describe('the keys on a screen’s grid', () => {
+  test('an arrow pressed with nothing in hand goes to the first card, and the arrows then move from card to card', async () => {
+    await grid([card('plan', 'Plan'), card('list', 'List'), card('bills', 'Bills')], false)
+    const covers = () => [...host.querySelectorAll<HTMLElement>('.card-preview')]
+    // The stand-in browser lays nothing out: three cards in a row, as a wide screen has them
+    covers().forEach((el, i) => {
+      el.getBoundingClientRect = () => ({
+        left: i * 300,
+        top: 0,
+        width: 280,
+        height: 200,
+        right: i * 300 + 280,
+        bottom: 200,
+        x: i * 300,
+        y: 0,
+        toJSON: () => ({}),
+      })
+    })
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    const key = (k: string) =>
+      act(async () => void (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })))
+    await key('ArrowDown')
+    expect(document.activeElement).toBe(covers()[0])
+    await key('ArrowRight')
+    expect(document.activeElement).toBe(covers()[1])
+    await key('ArrowRight')
+    await key('ArrowLeft')
+    expect(document.activeElement).toBe(covers()[1])
+  })
+})
+
 describe('the search on a screen’s grid', () => {
   test('finds a page by its name, its id, its agent app or its machine, as the owner’s does', async () => {
     const pages = [card('plan', 'Plan'), { ...card('list', 'List'), agent: 'codex', machine: 'the studio' }]
