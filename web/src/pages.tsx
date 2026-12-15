@@ -101,7 +101,7 @@ const LIVE_MS = 60_000
 
 /** Every page there is. Pinning one and deleting one are the owner's to do, and a screen is not offered them. */
 export function Grid({
-  pages,
+  pages: listed,
   owner,
   query,
   onQuery,
@@ -114,6 +114,19 @@ export function Grid({
   onQuery: (q: string) => void
 }) {
   const now = useNow()
+  // A screen is shown the page a workspace shows under the workspace's own name, as the owner's
+  // grid names its card: two workspaces whose pages share a title are told apart, and a
+  // workspace the owner renamed goes by that name here too. Asked only of a backend that has workspaces
+  const takesWorkspaces = useBackendTakes(TAKES.workspaces)
+  const workspaces = useQuery(api.workspaces.list, !owner && takesWorkspaces ? {} : 'skip') as { key: string; title: string }[] | undefined
+  const pages = useMemo(() => {
+    const names = new Map((workspaces ?? []).filter((w) => w.title).map((w) => [w.key, w.title]))
+    return listed?.map((p) => {
+      const of = p as Card & { workspace?: string | null; face?: boolean }
+      const name = of.face && of.workspace ? names.get(of.workspace) : undefined
+      return name ? { ...p, title: name } : p
+    })
+  }, [listed, workspaces])
   const [sort, setSort] = useState<Sort>('newest')
   const [by, setBy] = useState<string | null>(null)
   // The card whose actions are open, on a screen that cannot hover to show them

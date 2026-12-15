@@ -26,8 +26,10 @@ vi.mock('convex/react', () => ({
   useAction: () => async () => null,
   useConvex: () => ({}),
   useMutation: (fn: unknown) => async (args: unknown) => void asked.push({ name: getFunctionName(fn as never), args }),
-  useQuery: () => undefined,
+  useQuery: (fn: unknown, args: unknown) => (args === 'skip' ? undefined : queried[getFunctionName(fn as never)]),
 }))
+/** What the queries the grid watches say, by function: nothing, unless a test says. */
+const queried: Record<string, unknown> = {}
 vi.mock('./session', () => ({ useSession: () => ({ service: undefined }) }))
 vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -228,6 +230,32 @@ describe('the keys on a screen’s grid', () => {
     await key('ArrowRight')
     await key('ArrowLeft')
     expect(document.activeElement).toBe(covers()[1])
+  })
+})
+
+describe('the names on a screen’s grid', () => {
+  test('a page a workspace shows goes by the workspace’s name, and any other page by its own', async () => {
+    const { learnTakes } = await import('./lib')
+    const { TAKES } = await import('@it/protocol')
+    learnTakes([TAKES.workspaces])
+    queried['workspaces:list'] = [
+      { key: 'wkitchen000000000000', title: 'Kitchen plan' },
+      { key: 'wgarden0000000000000', title: 'Garden plan' },
+    ]
+    try {
+      await grid(
+        [
+          { ...card('plan-1', 'The plan'), workspace: 'wkitchen000000000000', face: true },
+          { ...card('plan-2', 'The plan'), workspace: 'wgarden0000000000000', face: true },
+          { ...card('notes', 'Notes'), workspace: 'wgarden0000000000000' },
+        ] as never,
+        false,
+      )
+      expect([...host.querySelectorAll('.card-title')].map((t) => t.textContent).sort()).toEqual(['Garden plan', 'Kitchen plan', 'Notes'])
+    } finally {
+      delete queried['workspaces:list']
+      learnTakes([])
+    }
   })
 })
 
