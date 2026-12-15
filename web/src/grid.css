@@ -180,11 +180,6 @@
 }
 
 /* The white dot before a name: something came of it since the person last opened it */
-/* Pinned and finished unseen: the one dot drawn is the unseen one */
-.card-pin[data-quiet] {
-  width: 0;
-  margin-right: 0;
-}
 .card-unseen {
   display: inline-block;
   width: 7px;
@@ -204,6 +199,20 @@
 }
 .card-screen svg {
   flex: none;
+}
+/* A pin before the name of a pinned card, unlike the dot that says it finished */
+.card-title .card-pin {
+  width: auto;
+  height: auto;
+  margin-right: 5px;
+  background: none;
+  color: var(--fg-muted);
+  vertical-align: -1px;
+}
+.card-title .card-pin svg {
+  display: block;
+  width: 12px;
+  height: 12px;
 }
 
 /* The place of a card that has just left, kept until the pointer moves: a cell of the grid with nothing in it to see or press */

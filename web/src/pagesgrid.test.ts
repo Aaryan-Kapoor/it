@@ -331,6 +331,8 @@ describe('the cards', () => {
     expect(item('Pull request 557').querySelector('.card-screen')).toBeNull()
     const pin = item('This morning’s brief').querySelector('.card-title > .card-pin')
     expect(pin!.getAttribute('aria-label')).toBe('Pinned')
+    // A pin, and not a dot, which says a card finished
+    expect(pin!.querySelector('svg')).not.toBeNull()
     expect(item('This morning’s brief').querySelector('.card-title')!.firstElementChild).toBe(pin)
     expect(item('Outage note to customers').querySelector('.card-pin')).toBeNull()
   })
