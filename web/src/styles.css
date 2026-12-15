@@ -3519,7 +3519,7 @@ main:has(.modal-overlay) {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 6px 8px 10px;
+  padding: 6px 6px 8px 12px;
 }
 .notif-head-title {
   font-size: var(--t-base);
@@ -3628,15 +3628,13 @@ main:has(.modal-overlay) {
   overflow-wrap: anywhere;
 }
 .notif-item--done .note-text,
+/* Every notification is laid out the same: its words, the agent's buttons if it has any, and a
+   foot with when it came on the left and Open page and the x on the right, all from one left edge
+   with the tray's heading */
 .notif-item--done .notif-item-meta {
   color: var(--fg-muted);
 }
 
-/* Every notification is laid out the same: its words, the agent's buttons if it has any, and a
-   foot with when it came on the left and Open page and the x on the right */
-.note-foot .notif-item-meta {
-  padding-left: 2px;
-}
 /* What a notification says once one of its buttons was pressed */
 /* Only there to be read out: what is in it is laid out as if it were not */
 .note-said {
@@ -4552,14 +4550,14 @@ form.row-main {
   box-shadow: var(--shadow-raised);
 }
 /* A notice that something waits or has failed: a dot and a tint of its colour */
+.notice[data-tone] {
+  color: var(--fg);
 /* The notices under the site's bar are drawn over the first screen, which begins under them (edges.ts) */
 .site-notices {
   position: relative;
   z-index: 4;
   display: flow-root;
 }
-.notice[data-tone] {
-  color: var(--fg);
 }
 .notice[data-tone]::before {
   content: "";
@@ -4682,9 +4680,9 @@ form.row-main {
   align-items: center;
   gap: 8px;
   height: 28px;
-  scroll-padding-top: var(--bar-h, var(--header-h));
   font-size: var(--t-sm);
   font-weight: 500;
+  scroll-padding-top: var(--bar-h, var(--header-h));
   color: var(--fg-muted);
   background: var(--panel);
   border: 1px solid var(--line);
@@ -5254,9 +5252,9 @@ a.hello-go {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  scroll-padding-top: var(--bar-h, var(--header-h));
   gap: 12px;
   padding: 16px;
+  scroll-padding-top: var(--bar-h, var(--header-h));
   border-radius: var(--r-lg);
   background: var(--surface);
   box-shadow:
@@ -5791,6 +5789,8 @@ a.hello-go {
   justify-content: flex-end;
 }
 .star-ask {
+  flex: none;
+}
 /* The first screen ends above the pill and its note (grid.css), and where that leaves it short it
    draws less of itself large, so that the sentence for the tour is in sight before anything is
    scrolled: the headline smaller, and the drawing of the loop the tour teaches left out, which is
@@ -5805,8 +5805,6 @@ a.hello-go {
   .hello-loop {
     display: none;
   }
-}
-  flex: none;
 }
 .star-ask a.chip {
   text-decoration: none;
@@ -6393,9 +6391,9 @@ fieldset.media-bar {
     background: var(--scrim);
   }
   /* Nothing passes under the bar over a page, so its blur shows nothing; without it, the tray and
-    top: auto;
      what dims the screen round it are placed on the screen, and not in the bar */
   .page-nav {
+    top: auto;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
