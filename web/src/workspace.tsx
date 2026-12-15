@@ -619,7 +619,7 @@ function Forming(p: FormingProps) {
         <div className="ws-convo-in">
           {firstSaid && (
             <div className="ws-you-said">
-              <p>{firstSaid.text}</p>
+              <p dir="auto">{firstSaid.text}</p>
               <FilesSent files={firstSaid.files} />
               <small>
                 You, {timeOf(firstSaid.at)}
@@ -664,12 +664,12 @@ function Forming(p: FormingProps) {
                     )}
                   </div>
                 ) : t.said.who === 'agent' ? (
-                  <p key={t.said.id} className="ws-words">
+                  <p key={t.said.id} className="ws-words" dir="auto">
                     {t.said.text}
                   </p>
                 ) : (
                   <div key={t.said.id} className="ws-you-said ws-you-said--later">
-                    {t.said.text && <p>{t.said.text}</p>}
+                    {t.said.text && <p dir="auto">{t.said.text}</p>}
                     <FilesSent files={t.said.files} />
                     <small>
                       You, {timeOf(t.said.at)}

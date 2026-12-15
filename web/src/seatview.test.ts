@@ -644,3 +644,17 @@ test('Copy the command shows the copy icon, and not the link of Copy link', asyn
   expect(row('Copy the command').querySelector('svg')!.innerHTML).not.toBe(row('Copy link').querySelector('svg')!.innerHTML)
   expect(row('Copy the command').querySelector('svg rect')).not.toBeNull()
 })
+
+test('words in a language written from right to left are laid out from the right', async () => {
+  await seat({
+    open: true,
+    w: { ...W, call: null, waitsOn: null },
+    line: { kind: 'idle', text: 'Done' },
+    conversation: [
+      { id: 'a', who: 'person', text: 'שלום', at: NOW },
+      { id: 'b', who: 'agent', text: 'הכנתי את הדוח.', at: NOW + 1 },
+    ],
+  })
+  expect(host.querySelector('.ws-m-you')!.getAttribute('dir')).toBe('auto')
+  expect(host.querySelector('.ws-m-agent')!.getAttribute('dir')).toBe('auto')
+})

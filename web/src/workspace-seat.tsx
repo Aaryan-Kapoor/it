@@ -392,7 +392,11 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
           </button>
           <MoreButton menu={p.menu} small apart />
         </div>
-        {last && <p className="ws-dockbox-said">{last.text}</p>}
+        {last && (
+          <p className="ws-dockbox-said" dir="auto">
+            {last.text}
+          </p>
+        )}
         {p.allowed.type && <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} compact startsAgain={p.line.kind === 'failed'} />}
       </div>
       {/* Its menu hangs from the seat, outside the room the page gave it, which would cut it off */}
@@ -613,7 +617,7 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
     const m = told.said
     rows.push(
       m.who === 'person' ? (
-        <div key={m.id} className="ws-m-you">
+        <div key={m.id} className="ws-m-you" dir="auto">
           {m.text}
           <FilesSent files={m.files} className="ws-m-files" />
           <small>
@@ -627,7 +631,7 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
           </small>
         </div>
       ) : (
-        <div key={m.id} className="ws-m-agent">
+        <div key={m.id} className="ws-m-agent" dir="auto">
           {m.text}
           <small>{timeOf(m.at)}</small>
         </div>
