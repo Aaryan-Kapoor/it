@@ -1074,6 +1074,21 @@ describe('the owner, where It has workspaces', () => {
     expect(host.querySelector('.finder-overlay')).not.toBeNull()
   })
 
+  test('an address with a slash at its end is the address without it, and one that is none of the site’s is said to be that', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/settings/')
+    await settle()
+    expect(location.pathname).toBe('/settings')
+    await act(async () => root.unmount())
+    host.remove()
+    await start('/nope')
+    await settle()
+    expect(host.querySelector('main.empty h2')?.textContent).toBe('No such page')
+    expect(host.querySelector('.page-card')).toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('main.empty button')!.click())
+    expect(location.pathname).toBe('/')
+  })
+
   test('the ⌘K button in the search opens the finder', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')

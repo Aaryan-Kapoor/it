@@ -980,6 +980,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     if (owners && path === '/pages') navigate('/', true)
   }, [owners, path])
+  // An address with a slash at its end, as some apps add to a link they pass on, is the address without it
+  useEffect(() => {
+    if (path.length > 1 && path.endsWith('/')) navigate(path.replace(/\/+$/, '') || '/', true)
+  }, [path])
 
   if (leaving) return <Splash note="Signing out…" />
   if (stillIn)
@@ -1028,6 +1032,15 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
         <Displays thisDisplay={display?.id} />
       ) : path === '/settings' ? (
         <Settings user={user} owner={owner} display={display ?? null} onSignOut={signOut} starting={owners} />
+      ) : !showing && !KNOWN.includes(path) && !path.endsWith('/') ? (
+        // An address that is none of the site's is said to be that, as a page that is not there is
+        <main className="empty" role="alert">
+          <h2>No such {NOUN.one}</h2>
+          <p className="muted">This address is not one of It’s.</p>
+          <button type="button" className="primary" onClick={() => navigate('/')}>
+            Back to your {NOUN.many}
+          </button>
+        </main>
       ) : (
         <>
           {/* A screen that was given an address of the owner's is shown its pages, and told why */}
@@ -1099,6 +1112,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     </div>
   )
 }
+
+/** The addresses of the site's own views, beside a page's and a workspace's. */
+const KNOWN = ['/', '/pages', '/machines', '/displays', '/settings']
 
 /** Everything of the site but a page that is shown: it scrolls under its own bar, which draws a line once something has passed under it. */
 function Site({ children }: { children: ReactNode }) {
