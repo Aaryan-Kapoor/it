@@ -878,6 +878,8 @@ input[role="switch"]:disabled {
   overscroll-behavior-y: contain;
   scrollbar-width: none;
   padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  /* The keys bring what they move to out from under the bar, however many rows it takes (edges.ts) */
+  scroll-padding-top: var(--bar-h, var(--header-h));
 }
 .site::-webkit-scrollbar {
   display: none;
@@ -906,6 +908,12 @@ input[role="switch"]:disabled {
 
 .site.is-scrolled .grid-header {
   border-bottom-color: var(--line);
+}
+/* What the bar opens, its tray and its menu, is drawn over the pill and its note, which float
+   over the site in the same layer as the bar. Only while it is open: the dim behind the composer
+   is over the bar */
+.grid-header:has(.notif-panel, .menu-list) {
+  z-index: 61;
 }
 
 .grid-brand {
@@ -959,6 +967,15 @@ input[role="switch"]:disabled {
   font-weight: 500;
 }
 
+/* How things stand and the buttons, which go to a second row together, at its end, where the
+   first has no room for both: on their own, the buttons were left alone at the start of a row */
+.grid-end {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  margin-left: auto;
+}
 .grid-meta {
   display: flex;
   align-items: center;
@@ -1050,6 +1067,32 @@ input[role="switch"]:disabled {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+/* A long name for the display is cut short, and is whole in the chip's title */
+.reminders .chip:not(.x) {
+  display: block;
+  max-width: 16em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 24px;
+}
+/* Why a name was refused hangs under the field, over what is under the bar, and pushes nothing in the bar out of the window */
+.reminders .inline {
+  position: relative;
+}
+.name-refused {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 1;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 32px));
+  padding: 7px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-lift);
+  white-space: normal;
 }
 
 /* The search over the grid, with the key that opens the finder at its end */
@@ -1970,6 +2013,15 @@ input.card-title::selection {
 .page-nav-meta > span:not(.page-nav-meta-dot) {
   white-space: nowrap;
 }
+/* Where the words beside the title do not all fit, they are cut short with an ellipsis, how long ago first */
+.page-nav-meta-part {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.page-nav-meta-part:last-child {
+  flex-shrink: 100;
+}
 
 /* Set in the line of the words it parts, on the middle of their small letters */
 .page-nav-meta-dot {
@@ -2122,7 +2174,8 @@ input.card-title::selection {
 .page-nav .status {
   margin-right: 4px;
 }
-/* The controls keep their row. Status text moves below them when it does not fit. */
+/* The controls keep their row. What the bar says of an error in the page, or of clicks refused,
+   moves below them when it does not fit. */
 .page-nav .status,
 .page-nav .working {
   order: 1;
@@ -2134,6 +2187,38 @@ input.card-title::selection {
 .page-nav .page-request-refused {
   flex-basis: 100%;
 }
+/* What the bar says of what was done on the page comes before the controls, on their row, and
+   never moves them: it is laid out as taking no room, so that it never puts them on a row of their
+   own, and is given a share of the room beside the title, up to the whole of its words, on one
+   line, cut short with an ellipsis where that is too little, and read whole where the pointer rests
+   on it (pages.tsx). Said after the controls, every change in its length slid them sideways, and a
+   long one gave the bar a row more and pushed the page down */
+.page-nav-said > .status,
+.page-nav-said > .working {
+  order: 0;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: max-content;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.page-nav-said > .status {
+  display: block;
+  text-overflow: ellipsis;
+}
+.page-nav-said > .status::before {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: 0.1em;
+}
+.page-nav-said > .working > :is(.working-dot, .working-stop) {
+  flex: none;
+}
+.page-nav-said > .working > :is(.working-words, .working-long, .working-short) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* The agent at work in a conversation It did not reopen: named where the bar has room, and in a word on a phone's */
 .page-nav .working-short {
   display: none;
@@ -2141,6 +2226,13 @@ input.card-title::selection {
 @media (max-width: 520px) {
   .page-nav .working-long {
     display: none;
+  }
+  /* A phone's bar has no room beside the title: what is said goes under the controls, which stay where they are, on a row of its own and still one line */
+  .page-nav-said > .status,
+  .page-nav-said > .working {
+    order: 1;
+    flex-basis: 100%;
+    max-width: 100%;
   }
   .page-nav .working-short {
     display: inline;
@@ -2341,6 +2433,10 @@ input.card-title::selection {
   align-items: flex-start;
   gap: 10px;
   padding: 12px 12px 12px 14px;
+}
+/* The card's width, so that the way to put it away is at the card's corner however short the line */
+.page-talk--peek > .page-talk-said {
+  align-self: stretch;
 }
 .page-talk-reply {
   height: 30px;
@@ -3196,7 +3292,8 @@ main:has(.modal-overlay) {
 
 .toast-stack {
   position: fixed;
-  top: calc(var(--header-h) + 10px + env(safe-area-inset-top, 0px));
+  /* Under the bar as it is drawn, however many rows it takes (edges.ts) */
+  top: calc(var(--bar-h, calc(var(--header-h) + env(safe-area-inset-top, 0px))) + 10px);
   right: 16px;
   z-index: 1000;
   display: flex;
@@ -3208,16 +3305,22 @@ main:has(.modal-overlay) {
   margin-right: calc(var(--gutter) - 16px);
 }
 .shell[data-view="page"] .toast-stack {
-  top: calc(var(--nav-h) + 10px + env(safe-area-inset-top, 0px));
+  top: calc(var(--bar-h, calc(var(--nav-h) + env(safe-area-inset-top, 0px))) + 10px);
+}
+/* The agent's new line hangs under a page's bar at its right, where notices come: they come under it */
+.shell[data-view="page"]:has(.page-talk--peek) .toast-stack {
+  top: calc(var(--bar-h, calc(var(--nav-h) + env(safe-area-inset-top, 0px))) + var(--peek-h, 140px) + 16px);
 }
 /* Calls come before notices. Over a page with a call open under the bar, a notice goes to the foot
-   of the screen, where it does not cover the call; and while the window of calls is open, notices
-   wait behind it, to be seen in the tray or once it is closed */
+   of the screen, where it does not cover the call */
 .shell[data-view="page"]:has(.page-call) .toast-stack {
   top: auto;
   bottom: 16px;
 }
-.shell:has(.pl[data-shape="window"]) .toast-stack {
+/* What the person has just opened comes before notices too: while the window of calls, a menu, the
+   tray, the finder, a dialog or the large composer is open, notices wait behind it, and their time
+   to go waits with them (notifications.tsx) */
+.toast-stack[data-waiting] {
   visibility: hidden;
 }
 
@@ -3288,15 +3391,17 @@ main:has(.modal-overlay) {
 }
 
 .toast-btn {
-  height: var(--ctl-h);
+  /* As tall as its words, where they take two lines on a narrow screen */
+  min-height: var(--ctl-h);
   font: inherit;
   font-size: var(--t-sm);
   font-weight: 500;
+  line-height: 1.3;
   color: var(--fg);
   background: var(--control);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-sm);
-  padding: 0 13px;
+  padding: 5px 13px;
   cursor: pointer;
   box-shadow:
     inset 0 1px 0 var(--highlight),
@@ -3398,7 +3503,7 @@ main:has(.modal-overlay) {
 }
 .notif-panel {
   position: fixed;
-  top: calc(var(--header-h) + 6px + env(safe-area-inset-top, 0px));
+  top: calc(var(--bar-h, calc(var(--header-h) + env(safe-area-inset-top, 0px))) + 6px);
   right: var(--gutter);
   width: min(400px, calc(100vw - 32px));
   max-height: min(72vh, 640px);
@@ -3427,7 +3532,7 @@ main:has(.modal-overlay) {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 6px 8px 10px;
+  padding: 6px 6px 8px 12px;
 }
 .notif-head-title {
   font-size: var(--t-base);
@@ -3523,6 +3628,9 @@ main:has(.modal-overlay) {
   font-size: var(--t-base);
   color: var(--fg-muted);
 }
+/* Every notification is laid out the same: its words, the agent's buttons if it has any, and a
+   foot with when it came on the left and Open page and the x on the right, all from one left edge
+   with the tray's heading */
 .note-foot {
   display: flex;
   align-items: center;
@@ -3540,11 +3648,6 @@ main:has(.modal-overlay) {
   color: var(--fg-muted);
 }
 
-/* Every notification is laid out the same: its words, the agent's buttons if it has any, and a
-   foot with when it came on the left and Open page and the x on the right */
-.note-foot .notif-item-meta {
-  padding-left: 2px;
-}
 /* What a notification says once one of its buttons was pressed */
 /* Only there to be read out: what is in it is laid out as if it were not */
 .note-said {
@@ -3957,9 +4060,15 @@ form.row-main {
   display: none;
 }
 .why-said {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: block;
+}
+/* Several things said are a line each; a command in what is said stays in its sentence, where a
+   column made it a bar of its own as wide as the card, between two halves of the sentence */
+.why-said > :where(span + span) {
+  margin-top: 6px;
+}
+.why-said > span {
+  display: block;
 }
 
 /* A name with its why beside it, the i following its last word, and the why under both once it is asked for */
@@ -4443,6 +4552,12 @@ form.row-main {
   border-radius: var(--r-md);
   background: var(--panel);
 }
+/* The notices under the site's bar are drawn over the first screen, which begins under them (edges.ts) */
+.site-notices {
+  position: relative;
+  z-index: 4;
+  display: flow-root;
+}
 .notice {
   position: relative;
   z-index: 2;
@@ -4493,7 +4608,12 @@ form.row-main {
   color: var(--fg);
 }
 .door-card .offer button {
-  height: 44px;
+  /* Its words take two lines where the card is too narrow for one, as on a folding phone's cover screen */
+  height: auto;
+  min-height: 44px;
+  padding-block: 6px;
+  white-space: normal;
+  text-wrap: balance;
 }
 .door-instead {
   align-self: center;
@@ -4557,11 +4677,12 @@ form.row-main {
   grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr);
   align-items: center;
   gap: clamp(28px, 5vw, 84px);
-  padding: calc(var(--header-h) + 18px) clamp(24px, 5vw, 72px) 26px;
+  padding: calc(var(--bar-h, var(--header-h)) + var(--notices-h, 0px) + 18px) clamp(24px, 5vw, 72px) 26px;
   background: var(--bg);
   /* In a window too short for the words, they are scrolled to: cut off, the way to skip the
      tour and what is said of usage data could not be reached with a mouse */
   overflow: hidden auto;
+  scroll-padding-top: var(--bar-h, var(--header-h));
 }
 
 .hello-text {
@@ -4601,6 +4722,11 @@ form.row-main {
 .hello-eyebrow--off::before {
   background: var(--fg-faint);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg-faint) 22%, transparent);
+}
+/* Where It cannot be reached, as the bar says offline, the dot is amber, as what waits is */
+.hello-eyebrow--down::before {
+  background: var(--wait);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wait) 22%, transparent);
 }
 
 .hello-h {
@@ -4671,6 +4797,11 @@ form.row-main {
   font-size: var(--t-lead);
   font-weight: 600;
   letter-spacing: -0.012em;
+  color: var(--bg);
+}
+/* Selected, its words stay to be read on the dark slab: light, on a tint of the light */
+.hello-say:not(.hello-say--quiet) .copyable-text::selection {
+  background: color-mix(in oklab, var(--bg) 30%, transparent);
   color: var(--bg);
 }
 
@@ -5121,8 +5252,9 @@ a.hello-go {
   position: absolute;
   inset: 0;
   overflow-y: auto;
-  padding: calc(var(--header-h) + 34px) clamp(16px, 5vw, 72px) 48px;
+  padding: calc(var(--bar-h, var(--header-h)) + var(--notices-h, 0px) + 34px) clamp(16px, 5vw, 72px) 48px;
   background: var(--bg);
+  scroll-padding-top: var(--bar-h, var(--header-h));
 }
 .starters-in {
   display: flex;
@@ -5659,6 +5791,21 @@ a.hello-go {
     min-height: min(92vw, 440px);
   }
 }
+/* The first screen ends above the pill and its note (grid.css), and where that leaves it short it
+   draws less of itself large, so that the sentence for the tour is in sight before anything is
+   scrolled: the headline smaller, and the drawing of the loop the tour teaches left out, which is
+   said in words beside it to whoever hears the screen */
+.hello {
+  container: hello / size;
+}
+@container hello (max-height: 760px) {
+  .hello-h {
+    font-size: clamp(34px, min(4.7vw, 8cqh), 76px);
+  }
+  .hello-loop {
+    display: none;
+  }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .hello-eyebrow,
@@ -6156,7 +6303,8 @@ fieldset.media-bar {
     gap: 8px;
     padding-top: calc(8px + env(safe-area-inset-top, 0px));
   }
-  .grid-brand {
+  .grid-brand,
+  .grid-end {
     display: contents;
   }
   .grid-title {
@@ -6200,7 +6348,7 @@ fieldset.media-bar {
      less height, so that the film is reached sooner */
   .hello,
   .starters {
-    padding-top: calc(var(--header-h) + 66px);
+    padding-top: calc(var(--bar-h, calc(var(--header-h) + 48px)) + var(--notices-h, 0px) + 18px);
   }
   .hello-h {
     font-size: 36px;
@@ -6235,14 +6383,17 @@ fieldset.media-bar {
     top: auto;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   }
-  /* On a phone, where the pill or a workspace's box has the foot of the screen, a notice comes from the top instead, and covers neither */
+  /* On a phone, where the pill, a workspace's box or its seat has the foot of the screen, a notice
+     comes from the top instead, under the bar where there is one, and covers none of them */
   .shell:has(.pl-dock) .toast-stack,
-  .shell:has(.ws-dock) .toast-stack {
-    top: calc(10px + env(safe-area-inset-top, 0px));
+  .shell:has(.ws-dock) .toast-stack,
+  .shell:has(.ws-seat) .toast-stack {
+    top: calc(var(--bar-h, env(safe-area-inset-top, 0px)) + 10px);
     bottom: auto;
   }
   /* Over a page, a notice rises above the agent's new line, which has the foot of the screen, and does not cover it */
   .shell[data-view="page"]:has(.page-talk--peek) .toast-stack {
+    top: auto;
     bottom: calc(var(--peek-h, 140px) + 20px + env(safe-area-inset-bottom, 0px));
   }
   .notif-panel,
@@ -6379,8 +6530,11 @@ fieldset.media-bar {
     position: absolute;
     inset: -5px -1px;
   }
-  /* A field takes the size a phone does not zoom into as it is typed in */
-  :where(input:not([type="checkbox"], [type="radio"]), select, textarea),
+  /* A field takes the size a phone does not zoom into as it is typed in. Named as elements and not
+     under :where(), whose selectors count for nothing: there the size every field inherits beat it */
+  input:not([type="checkbox"], [type="radio"]),
+  select,
+  textarea,
   .page-talk-box,
   .grid-search,
   .grid-sort,

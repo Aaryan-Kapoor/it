@@ -122,6 +122,23 @@ describe('the pill’s first word', () => {
     expect(localStorage.getItem('it.pillHint')).toBeNull()
   })
 
+  test('goes from this tab too when it is closed in another tab of the same browser', async () => {
+    await shown()
+    expect(hint()).not.toBeNull()
+    localStorage.setItem('it.pillHint', 'seen')
+    await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key: 'it.pillHint', newValue: 'seen' })))
+    expect(hint()).toBeNull()
+  })
+
+  test('says how much of the foot of the screen it stands over, for as long as it is there, so that what scrolls under it keeps clear of it', async () => {
+    const room = () => document.documentElement.style.getPropertyValue('--pl-note-h')
+    await shown()
+    // Its height, nothing in a stand-in browser, and the gap under it
+    expect(room()).toBe('12px')
+    await click(host.querySelector('[aria-label="Dismiss"]'))
+    expect(room()).toBe('')
+  })
+
   test('opens What’s new, which is then always at hand from the bar’s menu and not from the word', async () => {
     await shown()
     await click(button('What’s new'))
