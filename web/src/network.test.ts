@@ -299,6 +299,26 @@ describe('what is said of an agent app on a machine', () => {
     expect(notes()).toEqual(['Installed, offline'])
   })
 
+  test('an app turned off while it waited for an approval says that it goes, and no more that it needs one', async () => {
+    const waiting = [{ id: 'codex', version: '0.160.0', addon: 'needs_approval', detail: 'Approve It’s hooks in Codex.' }]
+    const { Machines } = await import('./machines')
+    watched['machines:list'] = [machine(Date.now() - 3_600_000, waiting, [])]
+    await show(createElement(Machines))
+    expect(notes()).toEqual(['Disconnects when online'])
+    expect(host.textContent).not.toContain('Approve It’s hooks')
+    await act(async () => root.unmount())
+    host.remove()
+    watched['machines:list'] = [machine(Date.now(), waiting, [])]
+    await show(createElement(Machines))
+    expect(notes()).toEqual(['Disconnecting…'])
+    await act(async () => root.unmount())
+    host.remove()
+    // Still wanted, it still needs the approval
+    watched['machines:list'] = [machine(Date.now(), waiting, ['codex'])]
+    await show(createElement(Machines))
+    expect(notes()).toEqual(['Needs your approval'])
+  })
+
   test('a machine is online while it goes on saying so, off once it has been quiet for a minute and a half or its connector has said it was stopping, and the one It runs on is marked', async () => {
     const connected = [{ id: 'claude-code', version: '2.1.0', addon: 'connected' }]
     const said = () => [...host.querySelectorAll('header .status')].map((x) => x.textContent)

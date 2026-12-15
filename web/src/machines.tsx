@@ -85,6 +85,8 @@ function standing(h: Harness, wanted: boolean, online: boolean): { word: string;
   // A fault only for an app the person chose. One they do not use, found on the machine, is said plainly
   if (h.addon === 'too_old') return { word: 'Version too old', ...(wanted ? { tone: 'bad' as const } : {}), detail: h.detail }
   if (h.addon === 'error') return { word: 'Could not connect', tone: 'bad', detail: h.detail }
+  // Turned off here while it waited for an approval in the app: what is asked of the person is that no more, but that it goes
+  if (!wanted && h.addon === 'needs_approval') return { word: online ? 'Disconnecting…' : 'Disconnects when online', tone: 'wait' }
   if (h.addon === 'needs_approval')
     return { word: 'Needs your approval', tone: 'wait', detail: h.detail ?? 'It is waiting for your approval inside the agent app.' }
   // In the app, and turned off there, perhaps on purpose: not connecting, and never turned on again but by the person
