@@ -3,7 +3,7 @@
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { useDraft } from './attach'
+import { draftOf, useDraft } from './attach'
 import {
   copy,
   IconBack,
@@ -26,7 +26,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
-import { Mounts, type Opening } from './mount'
+import { Mounts, type Opening, typedIn } from './mount'
 import { Bell, putAwayToasts, say } from './notifications'
 import {
   dismissMessage,
@@ -400,7 +400,25 @@ function Empty({ owner, notice }: { owner: boolean; notice?: ReactNode }) {
  * over: the screen then goes back to the person's pages, and is not left saying that there is
  * no such page, which is for an address that never led anywhere.
  */
-export const wasShown = new Set<string>()
+export const wasShown = new Map<string, { id: string; title: string; user: string }>()
+/**
+ * A page that was on this screen was deleted while it was: said in a word as the screen goes
+ * back to the pages, with what the person had typed in it and to its agent, to copy, where they
+ * had typed anything.
+ */
+export function sayDeleted(slug: string): void {
+  const was = wasShown.get(slug)
+  wasShown.delete(slug)
+  if (!was) return
+  const typed = [typedIn(was.user, was.id), draftOf(`page ${was.user} ${was.id}`).text.trim()].filter(Boolean).join('\n\n')
+  say(
+    `“${was.title}” was deleted.`,
+    'info',
+    typed
+      ? { label: 'Copy what you typed', run: () => void copy(typed).then((done) => say(done ? 'Copied' : 'Copy failed', done ? 'info' : 'error')) }
+      : undefined,
+  )
+}
 
 /** The display a page is shown on, as far as locking it goes: which it is, its sign-out number, and the page it is locked to. */
 export interface LockableDisplay {
@@ -471,8 +489,8 @@ export function PageView({
   const page = useQuery(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
   const now = useNow()
   useEffect(() => {
-    if (page) wasShown.add(slug)
-  }, [page, slug])
+    if (page) wasShown.set(slug, { id: page.id, title: page.title, user })
+  }, [page, slug, user])
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
   /** Whether the box to type to the page's agent in is open, and the button that opens it. */

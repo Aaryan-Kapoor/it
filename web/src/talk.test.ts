@@ -29,7 +29,7 @@ vi.mock('convex/react', () => ({
   useMutation: () => async () => null,
   useQuery: (fn: unknown) => ({ 'artifacts:get': page, 'actions:forArtifact': [] })[getFunctionName(fn as never)],
 }))
-vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
+vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null, typedIn: () => '' }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root
@@ -270,6 +270,25 @@ describe('the box a person types to a page’s agent in', () => {
     const { forgetAll } = await import('./lib')
     await act(async () => forgetAll('user-1'))
     expect(box()!.value).toBe('')
+  })
+
+  test('what was typed to the agent of a page deleted while it was shown is offered to copy, in the word that says so', async () => {
+    await shown()
+    await act(async () => opener().click())
+    await type('Please split the rent line')
+    const { sayDeleted } = await import('./pages')
+    const { Toasts } = await import('./notifications')
+    const said = document.body.appendChild(document.createElement('div'))
+    const toasts = createRoot(said)
+    await act(async () => toasts.render(createElement(Toasts)))
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void written.push(t) }, configurable: true })
+    await act(async () => sayDeleted('plan'))
+    expect(said.querySelector('.toast-text')?.textContent).toBe('“Plan” was deleted.')
+    await act(async () => said.querySelector<HTMLButtonElement>('.toast-own-act')!.click())
+    expect(written).toEqual(['Please split the rent line'])
+    await act(async () => toasts.unmount())
+    said.remove()
   })
 
   test('is not offered on a page that has nothing published', async () => {

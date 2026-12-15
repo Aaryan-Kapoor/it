@@ -599,6 +599,9 @@ describe('something that failed while the site was being shown', () => {
     await settle()
     expect(location.pathname).toBe('/')
     expect(host.textContent).not.toContain('No such page')
+    // And says why, in a word over the pages, with nothing to copy where nothing was typed
+    const said = [...host.querySelectorAll('.toast--own')].map((t) => t.textContent)
+    expect(said).toEqual(['“The It tour” was deleted.'])
   })
 
   test('the site does not load itself afresh while something done on a page is in this tab alone: the person is told it would be lost, and it is done once that has been sent', async () => {

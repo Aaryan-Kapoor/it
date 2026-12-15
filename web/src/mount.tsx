@@ -209,6 +209,20 @@ const kept = new Map<string, { from: string; carry: string }>()
 const KEPT_MOST = 16
 whenLetGo(() => kept.clear())
 const keptKey = (user: string, artifactId: string) => `${user} ${artifactId}`
+/** The words the person last typed in a page's fields in this tab, one field to a paragraph, for them to take away where the page itself is gone. */
+export function typedIn(user: string, artifactId: string): string {
+  const was = kept.get(keptKey(user, artifactId))
+  if (!was) return ''
+  try {
+    const fields = (JSON.parse(was.carry) as { fields?: unknown }).fields
+    return (Array.isArray(fields) ? fields : [])
+      .map((f) => (Array.isArray(f) && f[1] === 'value' && typeof f[2] === 'string' ? f[2].trim() : ''))
+      .filter(Boolean)
+      .join('\n\n')
+  } catch {
+    return ''
+  }
+}
 
 export type Opening = (id: Id<'artifacts'>) => { request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | undefined
 

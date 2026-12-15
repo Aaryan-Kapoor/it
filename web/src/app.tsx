@@ -62,7 +62,7 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, Grid, PageView, wasShown } from './pages'
+import { type Card, Grid, PageView, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
@@ -1559,7 +1559,7 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
       this.retry()
     }, wait)
   }
-  /** A page that was on this screen and is there no more was taken away: the screen goes back to the person's pages. */
+  /** A page that was on this screen and is there no more was taken away: the screen goes back to the person's pages, and says why. */
   private gone(): boolean {
     const { shown } = this.props
     return shown !== undefined && wasShown.has(shown) && refusal(this.state.error).code === 'not_found'
@@ -1567,8 +1567,8 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
   override componentDidUpdate() {
     if (!this.state.error) this.retries = 0
     if (this.state.error && this.gone()) {
-      wasShown.delete(this.props.shown!)
       navigate('/')
+      sayDeleted(this.props.shown!)
     }
   }
   override render() {
