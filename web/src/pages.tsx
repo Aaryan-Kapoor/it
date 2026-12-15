@@ -509,8 +509,9 @@ export function PageView({
   }, [page])
   // A display locked to this page keeps to it: there is no way back from it while it is locked
   const lockedHere = display?.lockedTo?.slug === slug
-  // A workspace's agent is stopped from the owner's own browsers alone: a screen is not offered
-  // Stop above a page of a workspace's conversation, which It would refuse it
+  // A workspace's agent is typed to and stopped from the owner's own browsers alone: above a page
+  // of a workspace's conversation a screen is offered neither the box nor Stop, which It would
+  // refuse it, and the bubble only gives it the agent's lines to read
   const workspaceOnly = !owner && (page as { workspace?: string | null } | undefined)?.workspace != null
   // Offered only where the backend has the lock: one whose functions are older has none
   const takesLock = useBackendTakes(TAKES.displayLock)
@@ -529,6 +530,7 @@ export function PageView({
     return () => document.removeEventListener('keydown', key)
   }, [lockedHere])
   if (!page) return <main className="page-view" role="status" />
+  const talkSaid = workspaceOnly ? `What ${agentName(page.agent) ?? 'your agent'} said` : `Type to ${agentName(page.agent) ?? 'your agent'}`
   return (
     <main className="page-view">
       <header className="page-bar page-nav">
@@ -639,8 +641,8 @@ export function PageView({
               data-waiting={talkWaiting || undefined}
               aria-expanded={talking}
               aria-controls={talking ? 'page-talk' : undefined}
-              title={`Type to ${agentName(page.agent) ?? 'your agent'}`}
-              aria-label={`Type to ${agentName(page.agent) ?? 'your agent'}${talkWaiting ? ', a new line waits' : ''}`}
+              title={talkSaid}
+              aria-label={`${talkSaid}${talkWaiting ? ', a new line waits' : ''}`}
               onClick={() => setTalking(!talking)}
             >
               <IconSay />
@@ -672,6 +674,7 @@ export function PageView({
             onAway={() => talkButton.current?.focus()}
             onWaiting={setTalkWaiting}
             calling={call !== null}
+            mayType={!workspaceOnly}
             // Closed from the box, with Escape: the keyboard goes back to the button that opened it
             onClose={() => {
               setTalking(false)
@@ -913,6 +916,7 @@ function Talk({
   onAway,
   onWaiting,
   calling = false,
+  mayType = true,
 }: {
   user: string
   artifactId: Id<'artifacts'>
@@ -927,6 +931,8 @@ function Talk({
   calling?: boolean
   /** Told whether a line is tucked into the bubble, waiting to be read, so that the bubble can say so */
   onWaiting: (waiting: boolean) => void
+  /** Whether this browser may type to the agent: a screen reads a workspace's agent's lines here, and is offered no box to type in */
+  mayType?: boolean
 }) {
   const convex = useConvex()
   const now = useNow()
@@ -1127,9 +1133,11 @@ function Talk({
           }}
         >
           {bubble(true)}
-          <button type="button" className="page-talk-reply" onClick={onOpen}>
-            Reply
-          </button>
+          {mayType && (
+            <button type="button" className="page-talk-reply" onClick={onOpen}>
+              Reply
+            </button>
+          )}
         </section>
       </>
     )
@@ -1174,63 +1182,70 @@ function Talk({
               <small>{restored.refused ? 'Not sent' : 'Saved here, not sent yet'}</small>
             </p>
           )}
-          {!line && lastSent === null && !restored && <p className="page-talk-hint">{`${name} gets what you type here, with what you do on the page.`}</p>}
-        </div>
-        <form
-          className="page-talk-form"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void send()
-          }}
-        >
-          <textarea
-            ref={box}
-            className="page-talk-box"
-            rows={1}
-            aria-label={`Type to ${name === 'Your agent' ? 'your agent' : name}`}
-            placeholder={`Message ${name === 'Your agent' ? 'your agent' : name}…`}
-            autoComplete="off"
-            enterKeyHint="send"
-            maxLength={LIMITS.messageText}
-            value={text}
-            onChange={(e) => {
-              edits.current++
-              setText(e.target.value)
-            }}
-            onKeyDown={(e) => {
-              // Enter sends, and Shift and Enter starts a new line
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                void send()
-                return
-              }
-              // Escape closes the box, and does not leave the page as it does anywhere else on the bar
-              if (e.key !== 'Escape') return
-              e.preventDefault()
-              e.nativeEvent.stopImmediatePropagation()
-              onClose()
-            }}
-          />
-          <button
-            type="submit"
-            className="page-talk-send"
-            disabled={sending || (restored !== null && !restored.refused) || !text.trim()}
-            aria-label="Send"
-            title="Send (enter)"
-          >
-            <IconSend />
-          </button>
-          {restored && restored.text !== text && <span className="sr-only" role="status">{`Saved message: ${restored.text}`}</span>}
-          {/* That it went is said aloud as well as shown, from a region that is there before it */}
-          <span className="sr-only" role="status">
-            {lastSent !== null && !restored ? `Sent: ${lastSent}` : ''}
-          </span>
-          {(error || restored?.refused) && (
-            <span className="error" role="alert">
-              {error || restored?.refused}
-            </span>
+          {!line && lastSent === null && !restored && mayType && (
+            <p className="page-talk-hint">{`${name} gets what you type here, with what you do on the page.`}</p>
           )}
-        </form>
+          {!mayType && (
+            <p className="page-talk-hint">{`${name} works for a workspace, and is typed to from a browser paired as yours, not from this screen.`}</p>
+          )}
+        </div>
+        {mayType && (
+          <form
+            className="page-talk-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void send()
+            }}
+          >
+            <textarea
+              ref={box}
+              className="page-talk-box"
+              rows={1}
+              aria-label={`Type to ${name === 'Your agent' ? 'your agent' : name}`}
+              placeholder={`Message ${name === 'Your agent' ? 'your agent' : name}…`}
+              autoComplete="off"
+              enterKeyHint="send"
+              maxLength={LIMITS.messageText}
+              value={text}
+              onChange={(e) => {
+                edits.current++
+                setText(e.target.value)
+              }}
+              onKeyDown={(e) => {
+                // Enter sends, and Shift and Enter starts a new line
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  void send()
+                  return
+                }
+                // Escape closes the box, and does not leave the page as it does anywhere else on the bar
+                if (e.key !== 'Escape') return
+                e.preventDefault()
+                e.nativeEvent.stopImmediatePropagation()
+                onClose()
+              }}
+            />
+            <button
+              type="submit"
+              className="page-talk-send"
+              disabled={sending || (restored !== null && !restored.refused) || !text.trim()}
+              aria-label="Send"
+              title="Send (enter)"
+            >
+              <IconSend />
+            </button>
+            {restored && restored.text !== text && <span className="sr-only" role="status">{`Saved message: ${restored.text}`}</span>}
+            {/* That it went is said aloud as well as shown, from a region that is there before it */}
+            <span className="sr-only" role="status">
+              {lastSent !== null && !restored ? `Sent: ${lastSent}` : ''}
+            </span>
+            {(error || restored?.refused) && (
+              <span className="error" role="alert">
+                {error || restored?.refused}
+              </span>
+            )}
+          </form>
+        )}
       </section>
     </>
   )
