@@ -12,7 +12,7 @@
 // answer, it is the same start still on its way, and never a second one.
 import { TAKES } from '@it/protocol'
 import { useConvex } from 'convex/react'
-import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { type Picked, Thumb, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
 import { folderShort, PASTE_AS_FILE, screenChoices, startBlocked } from './composer-data'
@@ -128,6 +128,7 @@ export function Composer({
   const field = useRef<HTMLTextAreaElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const anchors = useRef<Partial<Record<MenuName, HTMLElement | null>>>({})
+  const named = useId()
   /** Whether this composer is the one that is open, which one that sent a start may no longer be when the start is answered. */
   const alive = useRef(true)
   useEffect(() => {
@@ -287,25 +288,36 @@ export function Composer({
   else if (filled) note = { tone: 'wait', text: filled }
 
   const sent = going && !going.waiting ? going.sent : undefined
+  // A choice is named by its kind and then by what is chosen, as its words say it: a reader of the
+  // screen hears both, and a voice that says the words on it presses it. The plus has no choice in it
   const control = (name: MenuName, className: string, label: string, inner: ReactNode, more: { lit?: boolean; danger?: boolean; other?: boolean } = {}) => (
-    <button
-      type="button"
-      className={className}
-      ref={(el) => {
-        anchors.current[name] = el
-      }}
-      data-menu={name}
-      aria-haspopup="menu"
-      aria-expanded={menu === name}
-      aria-label={label}
-      data-lit={more.lit ? '' : undefined}
-      data-danger={more.danger ? '' : undefined}
-      data-other={more.other ? '' : undefined}
-      onClick={() => toggle(name)}
-    >
-      {inner}
-      {name !== 'plus' && <Glyph name="down" size={13} className="cp-down" />}
-    </button>
+    <>
+      {name !== 'plus' && (
+        <span hidden id={`${named}${name}-kind`}>
+          {label}:
+        </span>
+      )}
+      <button
+        type="button"
+        id={`${named}${name}`}
+        className={className}
+        ref={(el) => {
+          anchors.current[name] = el
+        }}
+        data-menu={name}
+        aria-haspopup="menu"
+        aria-expanded={menu === name}
+        aria-label={name === 'plus' ? label : undefined}
+        aria-labelledby={name === 'plus' ? undefined : `${named}${name}-kind ${named}${name}`}
+        data-lit={more.lit ? '' : undefined}
+        data-danger={more.danger ? '' : undefined}
+        data-other={more.other ? '' : undefined}
+        onClick={() => toggle(name)}
+      >
+        {inner}
+        {name !== 'plus' && <Glyph name="down" size={13} className="cp-down" />}
+      </button>
+    </>
   )
   const notice = c.notice && (
     <span className="cp-note" role="status">

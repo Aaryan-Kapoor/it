@@ -159,6 +159,16 @@ async function field(text: string) {
   return f
 }
 const kept = () => JSON.parse(localStorage.getItem('it.start.choices') ?? '{}')
+/** A control's name as a reader of the screen and a voice have it: the words of what `aria-labelledby` names, in turn, or else its `aria-label`. */
+const nameOf = (el: Element) => {
+  const by = el.getAttribute('aria-labelledby')
+  return by
+    ? by
+        .split(' ')
+        .map((id) => document.getElementById(id)?.textContent ?? '')
+        .join(' ')
+    : el.getAttribute('aria-label')
+}
 /** Files dropped anywhere on the page, as a browser gives them. */
 async function drop(files: File[]) {
   const dataTransfer = { types: ['Files'], files, items: files.map(() => ({ webkitGetAsEntry: () => ({ isDirectory: false }) })), dropEffect: 'none' }
@@ -541,8 +551,8 @@ describe('the composer’s keys', () => {
       const all = [...composer()!.querySelectorAll<HTMLElement>('button, textarea')]
       const first = all[0]!
       const last = all.at(-1)!
-      expect(first.getAttribute('aria-label')).toBe('More room')
-      expect(last.getAttribute('aria-label')).toBe('Show on')
+      expect(nameOf(first)).toBe('More room')
+      expect(nameOf(last)).toBe('Show on: this screen')
       act(() => last.focus())
       const out = await key(last, 'Tab')
       expect(out.defaultPrevented).toBe(true)
@@ -611,11 +621,11 @@ describe('the composer’s keys', () => {
 })
 
 describe('what the composer lays out', () => {
-  test('the box row is the plus, the model, how it asks and send, and the thin row the machine, the folder and the screen', async () => {
+  test('the box row is the plus, the model, how it asks and send, and the thin row the machine, the folder and the screen, each named with what is chosen', async () => {
     await shown()
     await open()
-    expect([...host.querySelectorAll('.cp-row button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Add', 'Model', 'How it asks', 'Start'])
-    expect([...host.querySelectorAll('.cp-where button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Machine', 'Folder', 'Show on'])
+    expect([...host.querySelectorAll('.cp-row button')].map(nameOf)).toEqual(['Add', 'Model: Claude Code’s default', 'How it asks: Auto', 'Start'])
+    expect([...host.querySelectorAll('.cp-where button')].map(nameOf)).toEqual(['Machine: studio', 'Folder: ~/code/it-site', 'Show on: this screen'])
     expect(control('model')!.textContent).toBe('Claude Code’s default')
     expect(control('asks')!.textContent).toBe('Auto')
     expect(control('machine')!.textContent).toBe('studio')

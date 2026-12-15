@@ -5,7 +5,7 @@ import { TAKES } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import qrcode from 'qrcode-generator'
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { version } from '../package.json'
 import { About } from './about'
 import { useChoices } from './composer-choices'
@@ -568,24 +568,32 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
     setMenu(null)
     if (refocus && was) anchors.current[was]?.focus()
   }
+  const named = useId()
+  // Named by its kind and then by what is chosen, as the composer's are (composer.tsx)
   const control = (name: MenuName, className: string, label: string, inner: ReactNode, more: { lit?: boolean; danger?: boolean } = {}) => (
-    <button
-      type="button"
-      className={className}
-      ref={(el) => {
-        anchors.current[name] = el
-      }}
-      data-menu={name}
-      aria-haspopup="menu"
-      aria-expanded={menu === name}
-      aria-label={label}
-      data-lit={more.lit ? '' : undefined}
-      data-danger={more.danger ? '' : undefined}
-      onClick={() => setMenu((was) => (was === name ? null : name))}
-    >
-      {inner}
-      <Glyph name="down" size={15} className="cp-down" />
-    </button>
+    <>
+      <span hidden id={`${named}${name}-kind`}>
+        {label}:
+      </span>
+      <button
+        type="button"
+        id={`${named}${name}`}
+        className={className}
+        ref={(el) => {
+          anchors.current[name] = el
+        }}
+        data-menu={name}
+        aria-haspopup="menu"
+        aria-expanded={menu === name}
+        aria-labelledby={`${named}${name}-kind ${named}${name}`}
+        data-lit={more.lit ? '' : undefined}
+        data-danger={more.danger ? '' : undefined}
+        onClick={() => setMenu((was) => (was === name ? null : name))}
+      >
+        {inner}
+        <Glyph name="down" size={15} className="cp-down" />
+      </button>
+    </>
   )
   const props = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, below: true, onClose: close }
   return (
