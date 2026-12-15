@@ -5,7 +5,7 @@
 
 import { LIMITS, TAKES } from '@it/protocol'
 import { useAction, useMutation, useQuery } from 'convex/react'
-import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, tooLongSaid, useAttach, useDraft } from './attach'
 import { copy, Mark } from './brand'
@@ -93,6 +93,14 @@ export const I = {
         <path d="M14 11a5 5 0 0 0-7.1-.1L4 13.8a5 5 0 0 0 7.1 7.1l1.5-1.5" />
       </>,
     ),
+  copy: (w = 14) =>
+    stroke(
+      w,
+      <>
+        <rect x="9" y="9" width="13" height="13" rx="2" />
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+      </>,
+    ),
   full: (w = 14) => stroke(w, <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />),
   leave: (w = 14) => stroke(w, <path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" />),
   term: (w = 14) =>
@@ -155,6 +163,9 @@ export const I = {
     ),
 }
 
+/** The keys that stop the agent, as this system writes them, as the finder's are. */
+export const STOP_KEY = FIND_KEY.startsWith('⌘') ? '⌘.' : 'Ctrl .'
+
 /** Goes to Pages with the keys in its search, as ⌘K does anywhere on the site. */
 export const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))
 
@@ -211,6 +222,7 @@ export interface SeatProps {
   onOpen: (open: boolean) => void
   onSend: (text: string, files: File[]) => Promise<boolean>
   onStop: () => void
+  /** Whether a stop asked here is on its way to It, which has not answered: it is not asked again meanwhile. */
   stopAsked: boolean
   /** Starts a start that failed again, where that can be done. */
   onRetry: (() => void) | null
@@ -284,6 +296,14 @@ const Shield = ({ on }: { on: boolean }) => (on ? <div className="ws-shield" ari
 /** The seat, in whichever look the state and the page call for. */
 export function Seat(p: SeatProps) {
   const app = appName(p.w.harness)
+  // Closed with the keyboard, the open seat gives the keyboard to the button that opens it again,
+  // where it would otherwise fall to the page's foot, so that the person keeps their place
+  const opener = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(p.open)
+  useEffect(() => {
+    if (wasOpen.current && !p.open && (document.activeElement === null || document.activeElement === document.body)) opener.current?.focus()
+    wasOpen.current = p.open
+  }, [p.open])
   const media = p.pageId ? (
     <div className="ws-media">
       <MediaBar page={p.pageId} />
@@ -291,11 +311,11 @@ export function Seat(p: SeatProps) {
   ) : null
   if (p.open) return <SeatPanel {...p} app={app} media={media} />
   // A call that carries a small page is shown with it, which the page's own place for the seat has no room for
-  if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} media={media} />
-  return <SeatCapsule {...p} app={app} media={media} />
+  if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} media={media} opener={opener} />
+  return <SeatCapsule {...p} app={app} media={media} opener={opener} />
 }
 
-function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
+function SeatCapsule(p: SeatProps & { app: string; media: ReactNode; opener: RefObject<HTMLButtonElement | null> }) {
   const { line } = p
   const kind = line.kind
   return (
@@ -319,7 +339,7 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
         {p.working && p.allowed.stop && (
-          <button type="button" className="ws-b ws-stopx" title="Stop (⌘.)" aria-label={`Stop ${p.app}`} disabled={p.stopAsked} onClick={p.onStop}>
+          <button type="button" className="ws-b ws-stopx" title={`Stop (${STOP_KEY})`} aria-label={`Stop ${p.app}`} disabled={p.stopAsked} onClick={p.onStop}>
             {I.stop(10)}
           </button>
         )}
@@ -333,6 +353,7 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
         <MoreButton menu={p.menu} />
         {/* One way to open the seat: where a notice asks something of the person, Open carries its mark and says it */}
         <button
+          ref={p.opener}
           type="button"
           className={`ws-b${p.alert ? ' has-alert' : ''}`}
           title={p.alert ?? 'Open'}
@@ -348,7 +369,7 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
   )
 }
 
-function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
+function SeatPlaced(p: SeatProps & { app: string; media: ReactNode; opener: RefObject<HTMLButtonElement | null> }) {
   const last = [...p.conversation].reverse().find((m) => m.who === 'agent')
   return (
     <section ref={p.box} className="ws-seat ws-seat--placed" style={p.placement.style} aria-label={`${p.app}, in this workspace`} {...shielded(p.settling)}>
@@ -363,19 +384,32 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
           </b>
           {p.clock && <span className="ws-clock">{p.clock}</span>}
           {p.working && p.allowed.stop && (
-            <button type="button" className="ws-b ws-b--sm ws-stopx" title="Stop (⌘.)" aria-label={`Stop ${p.app}`} disabled={p.stopAsked} onClick={p.onStop}>
+            <button
+              type="button"
+              className="ws-b ws-b--sm ws-stopx"
+              title={`Stop (${STOP_KEY})`}
+              aria-label={`Stop ${p.app}`}
+              disabled={p.stopAsked}
+              onClick={p.onStop}
+            >
               {I.stop(9)}
             </button>
           )}
           <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
-          <button type="button" className="ws-b ws-b--sm" title="Open" aria-label="Open the conversation" onClick={() => p.onOpen(true)}>
+          <button ref={p.opener} type="button" className="ws-b ws-b--sm" title="Open" aria-label="Open the conversation" onClick={() => p.onOpen(true)}>
             {I.expand(13)}
           </button>
-          <MoreButton menu={p.menu} small />
+          <MoreButton menu={p.menu} small apart />
         </div>
-        {last && <p className="ws-dockbox-said">{last.text}</p>}
-        {p.allowed.type && <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} compact />}
+        {last && (
+          <p className="ws-dockbox-said" dir="auto">
+            {last.text}
+          </p>
+        )}
+        {p.allowed.type && <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} compact startsAgain={p.line.kind === 'failed'} />}
       </div>
+      {/* Its menu hangs from the seat, outside the room the page gave it, which would cut it off */}
+      <SeatMenu {...p.menu} />
     </section>
   )
 }
@@ -383,14 +417,12 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
 function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
   const { w, line } = p
   const body = useRef<HTMLDivElement>(null)
-  // It starts at the bottom, where the newest is, and stays there as more comes
-  const count = p.conversation.length
-  useEffect(() => {
-    void count
-    const b = body.current
-    if (b) b.scrollTop = b.scrollHeight
-  }, [count])
+  // It starts at the bottom, where the newest is, and stays there as more comes while the person is there
+  useNewest(body, p.conversation)
   const mode = modeLabel(w.harness, w.mode)
+  // The box to type in has the keyboard as the seat opens, but not where it was opened to rename
+  // the workspace: there the name's field has it, and would be left at once
+  const [typeFirst] = useState(!p.renaming)
   return (
     <section ref={p.box} className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${w.title}`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
@@ -399,28 +431,10 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
         <div className="ws-p-head">
           <PagesMark className="ws-p-home" />
           <div className="ws-p-title">
-            {p.renaming ? (
-              <Rename
-                title={w.title}
-                onDone={(t) => {
-                  p.setRenaming(false)
-                  if (t !== null) p.menu.onRename(t)
-                }}
-              />
-            ) : (
-              <b>
-                {p.allowed.rename ? (
-                  <button type="button" className="ws-title-btn" title="Rename" onClick={() => p.setRenaming(true)}>
-                    {w.title}
-                  </button>
-                ) : (
-                  w.title
-                )}
-              </b>
-            )}
+            <Title w={w} allowed={p.allowed} renaming={p.renaming} setRenaming={p.setRenaming} onRename={p.menu.onRename} />
             <small>
               <AppMark harness={w.harness} via={w.via} size={11} />
-              {[appChoiceName(w.harness, w.via), w.machine.name, folderSaid(w.folder), mode].filter(Boolean).join(' · ')}
+              <span className="ws-where">{[appChoiceName(w.harness, w.via), w.machine.name, folderSaid(w.folder), mode].filter(Boolean).join(' · ')}</span>
             </small>
           </div>
           <MediaAllowedSlot user={p.user} page={p.pageId} title={p.pageTitle} />
@@ -452,7 +466,7 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
         </div>
         {p.allowed.type ? (
           <div className="ws-p-foot">
-            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} autoFocus />
+            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} autoFocus={typeFirst} startsAgain={line.kind === 'failed'} />
             <div className="ws-p-hint">
               <span>
                 <span className="kbd">⏎</span> send
@@ -491,8 +505,8 @@ function StateStrip(p: SeatProps & { app: string }) {
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
         {p.allowed.stop && (
-          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title="Stop (⌘.)">
-            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping…' : 'Stop'}
+          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title={`Stop (${STOP_KEY})`}>
+            {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
         <span className="ws-prog" aria-hidden="true" />
@@ -507,8 +521,8 @@ function StateStrip(p: SeatProps & { app: string }) {
         <span className="ws-clock">{ageSaid(since, p.now)}</span>
         {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
         {p.working && p.allowed.stop && (
-          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title="Stop (⌘.)">
-            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping…' : 'Stop'}
+          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title={`Stop (${STOP_KEY})`}>
+            {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
       </div>
@@ -547,15 +561,87 @@ function StateStrip(p: SeatProps & { app: string }) {
   )
 }
 
-/** The conversation in the open seat: the person's words with where each has got to, the agent's words, and its lines of what it was doing folded between them. */
-function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings: { text: string; at: number }[]; app: string; now: number }) {
+/**
+ * Keeps a conversation's newest words in view while the person is at its bottom, as it opens and
+ * as more comes, however tall what comes is. Once the person scrolls up from the bottom to read
+ * back, what comes leaves them where they are, until they scroll down to it again or send
+ * something themselves.
+ */
+export function useNewest(scroller: RefObject<HTMLElement | null>, conversation: Said[], smooth = false) {
+  const stuck = useRef(true)
+  const drawn = useRef(false)
+  /** Where it was last scrolled to, by the person or from here. */
+  const last = useRef(0)
+  const mine = conversation.filter((m) => m.who === 'person').length
+  const sent = useRef(mine)
+  useEffect(() => {
+    const s = scroller.current
+    if (!s) return
+    const moved = () => {
+      if (s.scrollHeight - s.scrollTop - s.clientHeight < 24) stuck.current = true
+      else if (s.scrollTop < last.current) stuck.current = false
+      last.current = s.scrollTop
+    }
+    s.addEventListener('scroll', moved, { passive: true })
+    return () => s.removeEventListener('scroll', moved)
+  }, [scroller])
+  // Looked at each time the conversation is drawn, which is as anything in it changes
+  useLayoutEffect(() => {
+    if (mine > sent.current) stuck.current = true
+    sent.current = mine
+    const s = scroller.current
+    if (!s || !stuck.current || s.scrollHeight - s.scrollTop - s.clientHeight < 1) return
+    // Opened, it is at the bottom at once; what comes after is moved to
+    if (smooth && drawn.current) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' })
+    else s.scrollTop = s.scrollHeight
+    last.current = s.scrollTop
+    drawn.current = true
+  })
+}
+
+/** A line the agent gave of what it was doing, and when It heard it. */
+export type Doing = { text: string; at: number }
+/** A message of the conversation, or a run of the agent's lines of what it was doing with no message between them. */
+export type Told = { said: Said } | { doing: Doing[] }
+/** What this browser still holds of the person's, and It has not yet: the newest of the conversation, timed by this browser's clock. */
+const HELD_HERE: ReadonlySet<string> = new Set(['sending', 'uploading', 'saved', 'refused'])
+
+/**
+ * The conversation with the agent's lines of what it was doing put among its messages, each
+ * where It heard it, so that a step stands by what it led to; lines with no message between them
+ * are a run. It timed both the messages and the lines by its own clock, and they are ordered by
+ * that alone: what this browser still holds was timed by the browser's own, which may be some way
+ * off It's, and is the person's newest, so it stays last.
+ */
+export function toldInOrder(conversation: Said[], doings: Doing[]): Told[] {
+  const lines = [...doings].sort((a, b) => a.at - b.at)
+  const out: Told[] = []
+  let next = 0
+  const before = (until: number) => {
+    const run: Doing[] = []
+    while (next < lines.length && lines[next]!.at < until) run.push(lines[next++]!)
+    if (run.length) out.push({ doing: run })
+  }
+  for (const m of conversation) {
+    before(m.delivery && HELD_HERE.has(m.delivery.is) ? Number.POSITIVE_INFINITY : m.at)
+    out.push({ said: m })
+  }
+  before(Number.POSITIVE_INFINITY)
+  return out
+}
+
+/** The conversation in the open seat: the person's words with where each has got to, the agent's words, and its lines of what it was doing folded among them, each run where it came. */
+function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings: Doing[]; app: string; now: number }) {
   const rows: ReactNode[] = []
-  for (let i = 0; i < conversation.length; i++) {
-    const m = conversation[i]!
-    const next = conversation[i + 1]
+  for (const told of toldInOrder(conversation, doings)) {
+    if ('doing' in told) {
+      rows.push(<Steps key={`steps-${told.doing[0]!.at}`} lines={told.doing} />)
+      continue
+    }
+    const m = told.said
     rows.push(
       m.who === 'person' ? (
-        <div key={m.id} className="ws-m-you">
+        <div key={m.id} className="ws-m-you" dir="auto">
           {m.text}
           <FilesSent files={m.files} className="ws-m-files" />
           <small>
@@ -569,21 +655,19 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
           </small>
         </div>
       ) : (
-        <div key={m.id} className="ws-m-agent">
+        <div key={m.id} className="ws-m-agent" dir="auto">
           {m.text}
           <small>{timeOf(m.at)}</small>
         </div>
       ),
     )
-    // The lines it said it was doing after this message and before the next, folded into one row that opens to list them
-    const between = doings.filter((d) => d.at >= m.at && (!next || d.at < next.at))
-    if (m.who === 'person' && between.length) rows.push(<Steps key={`steps-${m.id}`} lines={between} />)
   }
   void now
   return <>{rows}</>
 }
 
-function Steps({ lines }: { lines: { text: string; at: number }[] }) {
+/** A run of the agent's lines of what it was doing, folded into one row that opens to list them. */
+function Steps({ lines }: { lines: Doing[] }) {
   return (
     <details className="ws-m-trace">
       <summary>
@@ -599,7 +683,24 @@ function Steps({ lines }: { lines: { text: string; at: number }[] }) {
   )
 }
 
-const timeOf = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()
+/**
+ * When a message was sent, as its time of day, with the day where it was not today: yesterday,
+ * the day of the week within the week, and the date before that, so that messages of different
+ * days are told apart.
+ */
+export function timeOf(at: number, now = Date.now()): string {
+  const d = new Date(at)
+  const today = new Date(now)
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()
+  if (d.toDateString() === today.toDateString()) return time
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
+  if (d.toDateString() === yesterday.toDateString()) return `yesterday, ${time}`
+  const day =
+    now - at < 6 * 24 * 3_600_000
+      ? d.toLocaleDateString(undefined, { weekday: 'short' })
+      : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) })
+  return `${day}, ${time}`
+}
 
 /**
  * A box to type to the agent in: one line that grows, sent with Enter, a new line with Shift and
@@ -619,6 +720,7 @@ export function TypeBox({
   className,
   children,
   focusKey,
+  startsAgain = false,
 }: {
   app: string
   /** The workspace whose draft this box shows. */
@@ -632,17 +734,29 @@ export function TypeBox({
   children?: ReactNode
   /** Changes when something outside asks for the box to have the keyboard. */
   focusKey?: number
+  /** Whether what is sent starts the agent again, as after a start that never began its conversation. */
+  startsAgain?: boolean
 }) {
   const takesFiles = useBackendTakes(TAKES.workspaceFiles)
   const [draft, change] = useDraft(draftKey)
   const text = draft.text
   const setText = (t: string) => change((d) => ({ ...d, text: t }))
-  const [sending, setSending] = useState(false)
+  // What was sent from here and is still on its way, and how much of it the next waits for. Words
+  // alone are kept in this browser and shown as the person's the moment they are sent, and go to
+  // It in the order they were sent, however long It takes to answer: the box is free for the next
+  // at once. Files take a moment to be kept, and the next waits for that, so as not to go first;
+  // and what starts the agent again is one start, which the next waits for too
+  const [going, setGoing] = useState(0)
+  const [ahead, setAhead] = useState(0)
   const [refused, setRefused] = useState<string | null>(null)
   const att = useAttach(setRefused, [draft.files, (fn) => change((d) => ({ ...d, files: fn(d.files) }))])
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
-    if (autoFocus || focusKey) box.current?.focus()
+    const b = box.current
+    if (!(autoFocus || focusKey) || !b) return
+    b.focus()
+    // At the end of what is there already, as typing goes on from it
+    b.setSelectionRange(b.value.length, b.value.length)
   }, [autoFocus, focusKey])
   // It grows with what is typed, to a few lines, and to two in the placed seat's room
   useEffect(() => {
@@ -657,7 +771,9 @@ export function TypeBox({
   const tooLong = text.length > LIMITS.messageText
   /** Sends these words and files. Where they cannot be sent, they are put back only into an empty box, and kept beside it otherwise. */
   const sendThese = async (words: string, files: Picked[]) => {
-    setSending(true)
+    const step = files.length || startsAgain ? 1 : 0
+    setGoing((n) => n + 1)
+    setAhead((n) => n + step)
     setRefused(null)
     const giveBack = () =>
       changeDraft(draftKey, (d) => (!d.text.trim() && !d.files.length ? { ...d, text: words, files, failed: null } : { ...d, failed: { text: words, files } }))
@@ -673,11 +789,12 @@ export function TypeBox({
       giveBack()
       say(refusal(err).message, 'error')
     } finally {
-      setSending(false)
+      setGoing((n) => n - 1)
+      setAhead((n) => n - step)
     }
   }
   const send = async () => {
-    if (!something || sending || tooLong) return
+    if (!something || ahead || tooLong) return
     const words = text
     const files = att.files
     change((d) => ({ ...d, text: '', files: [], failed: null }))
@@ -700,7 +817,7 @@ export function TypeBox({
           <button
             type="button"
             className="ws-box-again"
-            disabled={sending}
+            disabled={going > 0}
             onClick={() => {
               changeDraft(draftKey, (d) => ({ ...d, failed: null }))
               void sendThese(failed.text, failed.files)
@@ -760,18 +877,85 @@ export function TypeBox({
         </span>
       )}
       {children}
-      <button type="submit" className="ws-send" disabled={sending || !something || tooLong} aria-label="Send" title="Send (enter)">
+      <button type="submit" className="ws-send" disabled={ahead > 0 || !something || tooLong} aria-label="Send" title="Send (enter)">
         {I.send(compact ? 13 : 15)}
       </button>
     </form>
   )
 }
 
-/** Changing the workspace's name in place: Enter keeps it, Escape leaves it as it was. */
-export function Rename({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
+/**
+ * The workspace's name, which renames it when pressed where the person may, with the field to
+ * change it in its place while it is changed. Left by a key, the field gives the keyboard back to
+ * the name, so that the person keeps their place.
+ */
+export function Title({
+  w,
+  allowed,
+  renaming,
+  setRenaming,
+  onRename,
+}: {
+  w: Workspace
+  allowed: Allowed
+  renaming: boolean
+  setRenaming: (on: boolean) => void
+  onRename: (title: string) => void
+}) {
+  const name = useRef<HTMLButtonElement>(null)
+  const [back, setBack] = useState(0)
+  useEffect(() => {
+    if (back) name.current?.focus()
+  }, [back])
+  if (renaming)
+    return (
+      <Rename
+        title={w.title}
+        onDone={(t, byKey) => {
+          setRenaming(false)
+          if (t !== null) onRename(t)
+          if (byKey) setBack((n) => n + 1)
+        }}
+      />
+    )
+  return (
+    <b>
+      {allowed.rename ? (
+        <button ref={name} type="button" className="ws-title-btn" title="Rename" onClick={() => setRenaming(true)}>
+          {w.title}
+        </button>
+      ) : (
+        w.title
+      )}
+    </b>
+  )
+}
+
+/**
+ * Changing the workspace's name in place: Enter keeps it, Escape leaves it as it was, and so does
+ * a name left empty. A name the agent gives meanwhile takes the field's place while nothing has
+ * been typed in it, and what the person typed is never replaced. It is done once, however it ends.
+ */
+export function Rename({ title, onDone }: { title: string; onDone: (title: string | null, byKey: boolean) => void }) {
   const [text, setText] = useState(title)
+  const [from, setFrom] = useState(title)
+  if (title !== from) {
+    setFrom(title)
+    if (text === from) setText(title)
+  }
+  // It opens with the name chosen, so that what is typed takes its place
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => field.current?.select(), [])
+  const ended = useRef(false)
+  const end = (byKey: boolean, keep: boolean) => {
+    if (ended.current) return
+    ended.current = true
+    const t = text.trim()
+    onDone(keep && t && t !== title ? t : null, byKey)
+  }
   return (
     <input
+      ref={field}
       className="ws-rename"
       aria-label="The workspace’s name"
       // biome-ignore lint/a11y/noAutofocus: it opens because the person asked to rename, and is where they type
@@ -779,13 +963,16 @@ export function Rename({ title, onDone }: { title: string; onDone: (title: strin
       value={text}
       maxLength={200}
       onChange={(e) => setText(e.target.value)}
-      onBlur={() => onDone(text.trim() && text.trim() !== title ? text.trim() : null)}
+      onBlur={() => end(false, true)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') onDone(text.trim() && text.trim() !== title ? text.trim() : null)
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+          e.preventDefault()
+          end(true, true)
+        }
         if (e.key === 'Escape') {
           e.preventDefault()
           e.nativeEvent.stopImmediatePropagation()
-          onDone(null)
+          end(true, false)
         }
       }}
     />
@@ -818,8 +1005,8 @@ export interface MenuProps {
 /** What is in view beside a menu already, which the menu does not repeat. */
 type InView = { goTo?: boolean; title?: boolean }
 
-/** The three dots, and the menu they open. */
-function MoreButton({ menu, small = false, inView }: { menu: MenuProps; small?: boolean; inView?: InView }) {
+/** The three dots, and the menu they open, which hangs from them or, `apart`, from where the seat draws it. */
+function MoreButton({ menu, small = false, inView, apart = false }: { menu: MenuProps; small?: boolean; inView?: InView; apart?: boolean }) {
   return (
     <span className="ws-more">
       <button
@@ -833,7 +1020,7 @@ function MoreButton({ menu, small = false, inView }: { menu: MenuProps; small?: 
       >
         {I.more()}
       </button>
-      <SeatMenu {...menu} inView={inView} />
+      {!apart && <SeatMenu {...menu} inView={inView} />}
     </span>
   )
 }
@@ -873,6 +1060,41 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
       document.removeEventListener('keydown', key, true)
     }
   }, [open, onOpen])
+  // It opens the way the seat's look lays it, or the other way where the window has room for it
+  // only there (`menuFit`), and is laid again as what is in it changes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: laid again as what is in it changes
+  useLayoutEffect(() => {
+    const b = box.current
+    const from = b?.offsetParent ?? b?.parentElement
+    if (!open || !b || !from) return
+    Object.assign(b.style, { top: '', bottom: '', maxHeight: '', overflowY: '', translate: '' })
+    b.removeAttribute('data-scrolls')
+    if (!b.offsetWidth) return
+    // Measured by its own size, which the way it pops in does not change
+    const r = b.getBoundingClientRect()
+    const left = (r.left + r.right - b.offsetWidth) / 2
+    const fit = menuFit({ top: r.top, left, width: b.offsetWidth, height: b.offsetHeight }, from.getBoundingClientRect(), {
+      width: window.innerWidth,
+      height: window.innerHeight,
+    })
+    if (fit.flip === 'down') Object.assign(b.style, { top: `calc(100% + ${MENU_GAP}px)`, bottom: 'auto' })
+    if (fit.flip === 'up') Object.assign(b.style, { top: 'auto', bottom: `calc(100% + ${MENU_GAP}px)` })
+    // One that scrolls holds its list of screens within it, which beside it would be cut off
+    if (fit.most !== null) {
+      Object.assign(b.style, { maxHeight: `${fit.most}px`, overflowY: 'auto' })
+      b.setAttribute('data-scrolls', '')
+    }
+    if (fit.dx) b.style.translate = `${fit.dx}px 0`
+    // The list of screens beside it grows up from its foot: where that would take it past the
+    // window's top, it hangs down from the menu's top instead, and scrolls where it is longer
+    const list = b.querySelector<HTMLElement>('.ws-sub-screens')
+    if (!list || getComputedStyle(list).position !== 'absolute') return
+    Object.assign(list.style, { top: '', bottom: '', maxHeight: '', overflowY: '' })
+    if (list.getBoundingClientRect().top >= MENU_GAP) return
+    Object.assign(list.style, { top: '0', bottom: 'auto' })
+    const at = list.getBoundingClientRect()
+    if (at.bottom > window.innerHeight - MENU_GAP) Object.assign(list.style, { maxHeight: `${window.innerHeight - MENU_GAP - at.top}px`, overflowY: 'auto' })
+  }, [open, sub, screens])
   if (!m.open) return null
   const others = (screens ?? []).filter((d) => d.paired && !d.here)
   const groups = menuFor(
@@ -955,7 +1177,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                       className="ws-mi ws-mi--boxed"
                       onClick={async () => done((await copy(command)) ? 'Command copied' : 'Copy failed')}
                     >
-                      {I.link(13)}
+                      {I.copy(13)}
                       <span>Copy the command</span>
                     </button>
                     <p className="ws-term-note">
@@ -1049,7 +1271,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
     }
   }
   return (
-    <div className="ws-menu" role="menu" aria-label="Workspace" ref={box}>
+    <div className="ws-menu" role="menu" aria-label="Workspace" ref={box} onKeyDown={menuKeys}>
       {sub === 'show' && (
         <div className="ws-sub-screens">
           <span className="ws-eyebrow">Show it on</span>
@@ -1108,6 +1330,45 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
       ))}
     </div>
   )
+}
+
+/** The arrows move among a menu's rows, round from the last to the first, and Home and End go to the first and the last, as in the site's other menus. */
+export function menuKeys(e: KeyEvent<HTMLElement>) {
+  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')]
+  const at = rows.indexOf(document.activeElement as HTMLElement)
+  const n = rows.length
+  const to = e.key === 'ArrowDown' ? (at + 1) % n : e.key === 'ArrowUp' ? (at - 1 + n) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : null
+  if (to === null || !n) return
+  e.preventDefault()
+  rows[to]?.focus()
+}
+
+/** How far a menu is laid from what it hangs from, and from the window's edges. */
+const MENU_GAP = 8
+
+/**
+ * Where a menu that hangs from a seat goes, given where its look laid it, what it hangs from and
+ * the window: the other way up where it does not fit the way it was laid and there is more room
+ * the other way, as over a seat that a page placed at its top; no taller than the room on its
+ * side, scrolling where it is longer; and moved from side to side to be within the window.
+ */
+export function menuFit(
+  menu: { top: number; left: number; width: number; height: number },
+  from: { top: number; bottom: number },
+  view: { width: number; height: number },
+): { flip: 'up' | 'down' | null; most: number | null; dx: number } {
+  const up = menu.top < from.top
+  const above = from.top - 2 * MENU_GAP
+  const below = view.height - from.bottom - 2 * MENU_GAP
+  const [here, there] = up ? [above, below] : [below, above]
+  const flip = menu.height > here && there > here
+  const room = flip ? there : here
+  const right = menu.left + menu.width
+  return {
+    flip: flip ? (up ? 'down' : 'up') : null,
+    most: menu.height > room ? Math.max(room, 120) : null,
+    dx: menu.left < MENU_GAP ? MENU_GAP - menu.left : right > view.width - MENU_GAP ? view.width - MENU_GAP - right : 0,
+  }
 }
 
 /** One of the person's screens, as the menu shows it. */

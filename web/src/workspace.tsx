@@ -21,7 +21,7 @@ import { ownerOf } from './media'
 import { Mounts } from './mount'
 import { say } from './notifications'
 import { refusedClick, refusedLately, thisSession } from './outbox'
-import { ActionStatus, RefusedClick, RefusedLately, type Turn, useUnreachable } from './pages'
+import { ActionStatus, RefusedClick, RefusedLately, SENDING_SAID_MS, type Turn, useUnreachable } from './pages'
 import { progressFor } from './progress'
 import type { PageConnection } from './readiness'
 import { useSeat } from './seat'
@@ -41,7 +41,22 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { I, type MenuProps, openSearch, Rename, Seat, SeatMenu, seatClock, TypeBox, Who } from './workspace-seat'
+import {
+  I,
+  type MenuProps,
+  menuKeys,
+  openSearch,
+  Seat,
+  SeatMenu,
+  STOP_KEY,
+  seatClock,
+  Title,
+  TypeBox,
+  timeOf,
+  toldInOrder,
+  useNewest,
+  Who,
+} from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -91,7 +106,7 @@ class NoSuchBoundary extends Component<{ children: ReactNode }, { gone: boolean 
     if (!this.state.gone) return this.props.children
     return (
       <main className="ws ws-gone" role="alert">
-        <p>There is no such workspace. It may have been made room for, or this link is for another It.</p>
+        <p>There is no such workspace. It may have been removed to make room for a new one, since It keeps five hundred, or this link is for another It.</p>
         <button type="button" onClick={() => navigate('/')}>
           Back to Pages
         </button>
@@ -129,8 +144,12 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     if (!w) return
     // A workspace that has its page when it is opened shows it at once, with no change
     if (phase === null) setPhase(hasFace ? 'page' : 'forming')
-    else if (phase === 'forming' && hasFace) setPhase('changing')
-    else if (phase !== 'forming' && !hasFace) setPhase('forming')
+    else if (phase === 'forming' && hasFace) {
+      setPhase('changing')
+      // The box the person is typing in goes with the conversation: the seat opens with what they
+      // typed, and its box takes the keyboard as it appears, so that what they type goes on there
+      if (document.activeElement?.closest('.ws-dock')) setSeatOpen(true)
+    } else if (phase !== 'forming' && !hasFace) setPhase('forming')
   }, [w, hasFace, phase])
 
   const [seatOpen, setSeatOpen] = useState(false)
@@ -245,13 +264,15 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const lastEscape = useRef(0)
   const statusNow = status
   const stop = useCallback(() => {
-    if (!w || !allowed.stop) return
+    // Not asked a second time while one is on its way
+    if (!w || !allowed.stop || controls.stopping) return
     used('stop_pressed')
     void controls.stop({ key: w.key }).then(
       (r) => r.stopping || say(NOTHING_TO_STOP),
       (err) => say(refusal(err).message, 'error'),
     )
   }, [w, allowed.stop, controls])
+  const stopSending = useStopSending(controls.stopping, w?.stopping === true)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
@@ -261,6 +282,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         if (escapeLeavesFullscreen() || document.querySelector('.modal-overlay, .finder-overlay, .notif-panel')) return
         if (seatOpen) {
           setSeatOpen(false)
+          return
+        }
+        // Escape in the box to type in is no way out: twice, it would leave what is being typed
+        if (typingHere) {
+          lastEscape.current = 0
           return
         }
         if (performance.now() - lastEscape.current < 900) navigate('/')
@@ -303,6 +329,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const clock = seatClock(since, now)
   const said = seatLine(w, statusNow, now, failure)
   const line = unreachable ? { ...said, after: OUT_OF_REACH } : said
+  const lineSaid = stopSending && line.kind === 'working' ? { ...line, text: STOP_SENDING } : line
   const conversationId = w.conversation
 
   const remedy = (r: Remedy, typed?: string, files?: File[]) => remedies.run(r, typed, files).catch((err) => say(refusal(err).message, 'error'))
@@ -440,6 +467,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
             onSend={onSend}
             onStop={stop}
             stopAsked={controls.stopping}
+            stopSending={stopSending}
             remedies={remedies.list}
             onRemedy={(r) => void remedy(r)}
             remedying={remedies.busy}
@@ -461,7 +489,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         <Seat
           w={w}
           tone={tone}
-          line={line}
+          line={lineSaid}
           clock={line.kind === 'working' ? clock : null}
           working={stoppable(statusNow)}
           allowed={allowed}
@@ -498,6 +526,26 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   )
 }
 
+/** What is said of a stop that has not reached It yet, as a page's bar says it, short enough for the closed seat's one line. */
+const STOP_SENDING = 'Sending the stop. Keep this tab open'
+
+/**
+ * Whether a stop asked from the workspace is to be said to be on its way, with the tab to keep
+ * open. A stop is It's to keep, and It has it only once It has answered: until then it is in this
+ * tab alone, and lost with it. As on a page, that is said once it has been on its way for longer
+ * than an answer takes, so that no sentence comes and goes with each answer, and the agent is said
+ * to be stopping only once It says so.
+ */
+export function useStopSending(asked: boolean, stopping: boolean): boolean {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    if (!asked) return setLate(false)
+    const timer = setTimeout(() => setLate(true), SENDING_SAID_MS)
+    return () => clearTimeout(timer)
+  }, [asked])
+  return asked && late && !stopping
+}
+
 /** What of the seat's box is looked at for whether it moved by itself: its height, and the edges it is laid from. */
 const seatEdges = (r: DOMRect): string => `${r.right} ${r.bottom} ${r.height}`
 
@@ -517,7 +565,10 @@ interface FormingProps {
   setRenaming: (on: boolean) => void
   onSend: (text: string, files?: File[]) => Promise<boolean>
   onStop: () => void
+  /** Whether a stop asked here is on its way to It, which has not answered. */
   stopAsked: boolean
+  /** Whether that stop has been on its way for longer than an answer takes, and the person is to keep the tab open. */
+  stopSending: boolean
   remedies: { r: Remedy; label: string }[]
   onRemedy: (r: Remedy) => void
   remedying: boolean
@@ -580,15 +631,10 @@ function Forming(p: FormingProps) {
     if (doingAt) fieldOf.current?.ripple(1)
   }, [doingAt])
   // New words keep the newest in view, where the person was already at the bottom
-  const count = p.conversation.length + (w.doing ? 1 : 0) + (w.call ? 1 : 0)
-  useEffect(() => {
-    void count
-    const s = scroller.current
-    if (s && s.scrollHeight - s.scrollTop - s.clientHeight < 240) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' })
-  }, [count])
+  useNewest(scroller, p.conversation, true)
 
   const firstSaid = p.conversation.find((m) => m.first)
-  const rest = p.conversation.filter((m) => !m.first)
+  const lastWords = p.conversation.findLast((m) => m.who === 'agent')
   const working = status === 'working' || status === 'starting' || status === 'waiting'
   // The lines before the one it is on now: the one it is on is said large, and once only, while it
   // works. Once it is not at work, the last of them is done with, and is one of the lines before
@@ -599,6 +645,11 @@ function Forming(p: FormingProps) {
       ? [...p.doings, w.doing]
       : p.doings
   const past = (current && before[before.length - 1]?.text === current.text ? before.slice(0, -1) : before).slice(-4)
+  // Its lines among its words and the person's, each where it came, the one it is on now with them
+  const told = toldInOrder(
+    p.conversation.filter((m) => !m.first),
+    current ? [...past, current] : past,
+  )
   const clockMs =
     status === 'failed' && w.facts.ended
       ? w.facts.ended.at - w.createdAt
@@ -627,7 +678,7 @@ function Forming(p: FormingProps) {
         <div className="ws-convo-in">
           {firstSaid && (
             <div className="ws-you-said">
-              <p>{firstSaid.text}</p>
+              <p dir="auto">{firstSaid.text}</p>
               <FilesSent files={firstSaid.files} />
               <small>
                 You, {timeOf(firstSaid.at)}
@@ -642,7 +693,8 @@ function Forming(p: FormingProps) {
             <div className="ws-agent-col">
               <div className="ws-agent-head">
                 <b>{app}</b>
-                <span>{stateWord(status, waits, hasSpoken(w), p.failed)}</span>
+                {/* How it stands is said aloud as it changes, as the seat over a page says it */}
+                <span role="status">{stateWord(status, waits, hasSpoken(w), p.failed)}</span>
                 {clockMs !== null && <span className="ws-agent-clock">{clockOf(clockMs)}</span>}
               </div>
               {p.unreachable && (
@@ -659,38 +711,42 @@ function Forming(p: FormingProps) {
                   </div>
                 ))}
               </div>
-              {(past.length > 0 || current) && (
-                <div className="ws-doing">
-                  {past.map((d) => (
-                    <div key={`${d.at}:${d.text}`} className="ws-doing-past">
-                      {I.check()}
-                      <span>{d.text}</span>
-                    </div>
-                  ))}
-                  {current && (
-                    <div key={current.at} className="ws-doing-now" role="status" aria-live="polite">
-                      <i />
-                      <span className="ws-shimmer">{current.text}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-              {rest.map((m) =>
-                m.who === 'agent' ? (
-                  <p key={m.id} className="ws-words">
-                    {m.text}
+              {told.map((t) =>
+                'doing' in t ? (
+                  <div key={`doing-${t.doing[0]!.at}`} className="ws-doing">
+                    {t.doing.map((d) =>
+                      d === current ? (
+                        <div key={d.at} className="ws-doing-now" role="status" aria-live="polite">
+                          <i />
+                          <span className="ws-shimmer">{d.text}</span>
+                        </div>
+                      ) : (
+                        <div key={`${d.at}:${d.text}`} className="ws-doing-past">
+                          {I.check()}
+                          <span>{d.text}</span>
+                        </div>
+                      ),
+                    )}
+                  </div>
+                ) : t.said.who === 'agent' ? (
+                  <p key={t.said.id} className="ws-words" dir="auto">
+                    {t.said.text}
                   </p>
                 ) : (
-                  <div key={m.id} className="ws-you-said ws-you-said--later">
-                    {m.text && <p>{m.text}</p>}
-                    <FilesSent files={m.files} />
+                  <div key={t.said.id} className="ws-you-said ws-you-said--later">
+                    {t.said.text && <p dir="auto">{t.said.text}</p>}
+                    <FilesSent files={t.said.files} />
                     <small>
-                      You, {timeOf(m.at)}
-                      {m.delivery && <span className={`ws-delivery is-${m.delivery.is}`}> · {deliverySaid(m.delivery, app)}</span>}
+                      You, {timeOf(t.said.at)}
+                      {t.said.delivery && <span className={`ws-delivery is-${t.said.delivery.is}`}> · {deliverySaid(t.said.delivery, app)}</span>}
                     </small>
                   </div>
                 ),
               )}
+              {/* What it says is said aloud as it comes, with its name, as a page says it */}
+              <span className="sr-only" role="status">
+                {lastWords ? `${app}: ${lastWords.text}` : ''}
+              </span>
               {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-q" />}
               {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
               {status === 'failed' && <FailCard {...p} />}
@@ -700,15 +756,25 @@ function Forming(p: FormingProps) {
       </div>
       {p.allowed.type ? (
         <div className="ws-dock">
-          <TypeBox app={app} draftKey={w.key} onSend={p.onSend} placeholder={placeholder} className="ws-dock-in" focusKey={p.focusDock}>
+          <TypeBox
+            app={app}
+            draftKey={w.key}
+            onSend={p.onSend}
+            placeholder={placeholder}
+            className="ws-dock-in"
+            focusKey={p.focusDock}
+            startsAgain={startsAgain}
+          >
             {stoppable(status) && p.allowed.stop && (
-              <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title="Stop (⌘.)">
-                {I.stop()} <span>{p.stopAsked || w.stopping ? 'Stopping…' : 'Stop'}</span>
+              <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title={`Stop (${STOP_KEY})`}>
+                {I.stop()} <span>{w.stopping ? 'Stopping…' : 'Stop'}</span>
               </button>
             )}
           </TypeBox>
           <div className="ws-dock-note">
-            {again === 'retry' ? (
+            {p.stopSending ? (
+              <span role="status">{STOP_SENDING}</span>
+            ) : again === 'retry' ? (
               'Typing here starts it again, with what you type added.'
             ) : again ? (
               'What you type here goes into a new start, which you can change before it begins.'
@@ -789,7 +855,7 @@ function OpensOn({ w }: { w: Workspace }) {
         {chosen ? 'Change' : 'Open it on a screen as well'}
       </button>
       {open && (
-        <span className="ws-menu ws-opens-pop" role="menu" aria-label="Where its page opens">
+        <span className="ws-menu ws-opens-pop" role="menu" aria-label="Where its page opens" onKeyDown={menuKeys}>
           <button type="button" role="menuitem" className={`ws-mi${chosen ? '' : ' is-on'}`} onClick={() => pick(null)}>
             {I.screen()}
             <span>Here only</span>
@@ -841,28 +907,10 @@ function Corner(p: FormingProps) {
         </span>
       </a>
       <div className="ws-corner-title">
-        {p.renaming ? (
-          <Rename
-            title={w.title}
-            onDone={(t) => {
-              p.setRenaming(false)
-              if (t !== null) p.menu.onRename(t)
-            }}
-          />
-        ) : (
-          <b>
-            {p.allowed.rename ? (
-              <button type="button" className="ws-title-btn" title="Rename" onClick={() => p.setRenaming(true)}>
-                {w.title}
-              </button>
-            ) : (
-              w.title
-            )}
-          </b>
-        )}
+        <Title w={w} allowed={p.allowed} renaming={p.renaming} setRenaming={p.setRenaming} onRename={p.menu.onRename} />
         <small>
           <AppMark harness={w.harness} via={w.via} size={12} />
-          {[appChoiceName(w.harness, w.via), w.machine.name, w.folder].filter(Boolean).join(' · ')}
+          <span className="ws-where">{[appChoiceName(w.harness, w.via), w.machine.name, w.folder].filter(Boolean).join(' · ')}</span>
         </small>
       </div>
       <span className="ws-sp" />
@@ -913,7 +961,7 @@ function FailCard(p: FormingProps) {
           <span>{p.system === 'win32' ? '>' : '$'}</span>
           <code title={command}>{shortened(command)}</code>
           <button type="button" onClick={async () => say((await copy(command)) ? 'Command copied' : 'Copy failed')}>
-            {I.link(12)} Copy
+            {I.copy(12)} Copy
           </button>
         </div>
       )}
@@ -930,5 +978,3 @@ function FailCard(p: FormingProps) {
     </div>
   )
 }
-
-const timeOf = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()
