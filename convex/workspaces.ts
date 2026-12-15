@@ -1287,7 +1287,11 @@ export const ended = mutation({
     const runs = machine.runs ?? []
     const left = runs.filter((r) => !its(r))
     const stopped = runs.some((r) => its(r) && r.stop === true) || (machine.stops ?? []).some(its)
-    if (left.length !== runs.length) await ctx.db.patch(machine._id, { runs: left })
+    // A folder its machine would not start in is offered no more among the ones it ran in, until its connector next says which it has
+    const refused = outcome === 'failed' && (failure === 'invalid' || failure === 'folder_gone')
+    const folders = (machine.folders ?? []).filter((f) => !refused || f.path !== ws.folder)
+    if (left.length !== runs.length || folders.length !== (machine.folders ?? []).length)
+      await ctx.db.patch(machine._id, { runs: left, ...(folders.length !== (machine.folders ?? []).length ? { folders } : {}) })
     // Only the ending of its latest run is its start's: one told late, of a run before it, is
     // not. A start that came to nothing before its run began, as where its folder is not there,
     // is ended so too, once

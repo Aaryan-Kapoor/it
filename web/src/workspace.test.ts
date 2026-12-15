@@ -271,6 +271,14 @@ describe('why a start failed', () => {
     expect(['idle', 'failed', 'stopped', 'cut'].some((s) => stoppable(s as never))).toBe(false)
   })
 
+  test('a start its machine could not make as it was given points to its folder first, and to an older It only after', () => {
+    const words = failureWords('invalid', { app: 'Codex', machine: 'studio', folder: 'C:', mode: null, ranMs: null })
+    expect(words.happened).toBe(
+      'studio could not make that start as it was given, as where its folder is not a whole path there, such as /home/ana/notes or C:\\Users\\Ana\\notes.',
+    )
+    expect(words.remedies[0]).toBe('folder')
+  })
+
   test('a thread T3 Code refused to open says so, and offers the app by itself', () => {
     const words = failureWords('t3_refused', { app: 'Codex', machine: 'studio', folder: '~/x', mode: null, ranMs: null })
     expect(words.happened).toBe('T3 Code on studio refused to open a thread for Codex.')

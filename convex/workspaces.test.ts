@@ -1470,6 +1470,16 @@ describe('what is kept, and what goes', () => {
     expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('idle')
   })
 
+  test('a folder its machine would not start in is offered no more among the ones it ran in', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex', folder: 'C:' })
+    const folders = () => f.t.run(async (ctx) => ((await ctx.db.get(f.ids.laptop))!.folders ?? []).map((x) => x.path))
+    expect(await folders()).toContain('C:')
+    await begin(f, key, 'run-1')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'failed', failure: 'invalid' })
+    expect(await folders()).not.toContain('C:')
+  })
+
   test('a start that waits while its machine runs as many starts as it runs at once says how many', async () => {
     const f = await fixture()
     for (let i = 0; i < STARTS_AT_ONCE; i++) {
