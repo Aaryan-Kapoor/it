@@ -838,6 +838,25 @@ describe('a card’s menu', () => {
     expect(calls('workspaces:archive')).toEqual([])
   })
 
+  test('a name half typed is not kept when the grid is hidden, as when an agent brings a page up, and is still being typed when it is back', async () => {
+    await draw()
+    await ask(card('Three days in Lisbon'))
+    await click(row('Rename'))
+    const input = host.querySelector('input.card-title') as HTMLInputElement
+    await typeIn(input, 'Holiday in Rome wi')
+    // The grid hidden: the field is no longer seen, and loses the keys
+    input.checkVisibility = () => false
+    await act(async () => input.blur())
+    expect(calls('workspaces:rename')).toEqual([])
+    input.checkVisibility = () => true
+    expect(host.querySelector('input.card-title')).toBe(input)
+    // Back, the person goes on, and leaves the field for something else, which keeps the name
+    input.focus()
+    await typeIn(input, 'Holiday in Rome with the kids')
+    await act(async () => input.blur())
+    expect(calls('workspaces:rename')).toEqual([{ key: LISBON.key, title: 'Holiday in Rome with the kids' }])
+  })
+
   test('Escape in the field leaves a workspace’s name as it was', async () => {
     await draw()
     await ask(card('Three days in Lisbon'))

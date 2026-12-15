@@ -823,7 +823,12 @@ function Card({
   )
 }
 
-/** A workspace's name changed on its card: Enter keeps it, Escape leaves it as it was. */
+/**
+ * A workspace's name changed on its card: Enter keeps it, and so does leaving the field for
+ * something else, and Escape leaves it as it was. The field hidden with the grid, as when an agent
+ * brings a page up, is no choice of the person's: it stays, with what was typed, for when the grid
+ * is back.
+ */
 function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: () => void }) {
   const rename = useMutation(api.workspaces.rename)
   const [name, setName] = useState(w.title)
@@ -848,7 +853,7 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: () =
       value={name}
       maxLength={200}
       onChange={(e) => setName(e.target.value)}
-      onBlur={() => done(true)}
+      onBlur={(e) => e.currentTarget.checkVisibility?.() !== false && done(true)}
       onKeyDown={(e) => {
         e.stopPropagation()
         if (e.key === 'Enter') {
