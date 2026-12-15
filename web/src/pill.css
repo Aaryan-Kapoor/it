@@ -816,9 +816,11 @@
 .cw-page .call-failed {
   padding: 22px 24px;
 }
-/* One that has only just come takes no press yet, and one that was answered takes none again */
+/* One that has only just come takes no press yet, and one that was answered takes none again.
+   Nor does one under files dragged over Pages, which are dropped on Pages and not into the call */
 .cw[data-fresh] .cw-page,
-.cw[data-sent] .cw-page {
+.cw[data-sent] .cw-page,
+.pl[data-drop] .cw-page {
   pointer-events: none;
 }
 .cw[data-sent] .cw-body {
