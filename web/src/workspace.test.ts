@@ -208,12 +208,18 @@ describe('where what the person typed has got to', () => {
     expect(deliveryOf('held', ws(), 'working', NOW, NOW)).toEqual({ is: 'waits' })
     expect(deliveryOf('dropped', ws(), 'working', NOW, NOW)).toEqual({ is: 'dropped' })
     expect(deliveryOf(null, ws(), 'working', NOW, NOW)).toBeUndefined()
+    expect(deliverySaid({ is: 'dropped' }, 'Claude Code')).toBe('Not given to Claude Code: you stopped it first')
   })
 
   test('one offered to a conversation that is not running waits until the agent can listen, after a moment', () => {
     expect(deliveryOf('waiting', ws(), 'idle', NOW - 1000, NOW)).toEqual({ is: 'sent' })
     expect(deliveryOf('waiting', ws(), 'idle', NOW - 10_000, NOW)).toEqual({ is: 'waits' })
-    expect(deliveryOf('waiting', ws(), 'working', NOW - 10_000, NOW)).toEqual({ is: 'sent' })
+  })
+
+  test('one held for a turn that is running says the agent gets it when it is free, as a click on its page does, and not that it has it', () => {
+    expect(deliveryOf('waiting', ws(), 'working', NOW - 1000, NOW)).toEqual({ is: 'sent' })
+    expect(deliveryOf('waiting', ws(), 'working', NOW - 10_000, NOW)).toEqual({ is: 'busy' })
+    expect(deliverySaid({ is: 'busy' }, 'Claude Code')).toBe('Sent. Claude Code is busy, and gets it when it is free')
   })
 
   test('what this browser still holds is shown at once as the person’s, sending, saved or refused', () => {

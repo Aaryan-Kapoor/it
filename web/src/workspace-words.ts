@@ -466,6 +466,7 @@ export type Delivery =
   | { is: 'saved' }
   | { is: 'refused'; why: string }
   | { is: 'sent' }
+  | { is: 'busy' }
   | { is: 'waits' }
   | { is: 'with' }
   | { is: 'dropped' }
@@ -483,12 +484,14 @@ export function deliverySaid(d: Delivery, app: string): string {
       return `Not sent: ${d.why.replace(/[.\s]+$/, '')}`
     case 'sent':
       return 'Sent'
+    case 'busy':
+      return `Sent. ${app} is busy, and gets it when it is free`
     case 'waits':
       return `Waits until ${app} can listen`
     case 'with':
       return `With ${app}`
     case 'dropped':
-      return 'Not sent on: you stopped the agent first'
+      return `Not given to ${app}: you stopped it first`
   }
 }
 
@@ -501,8 +504,9 @@ export const LISTEN_MS = 3_000
 /**
  * Where one of the person's messages has got to, from what It keeps of it (`MessageFate`): sent,
  * with the agent once handed to its conversation, waiting until the agent can listen where It
- * holds it for that or its conversation is not running to take it, and dropped where a stop came
- * first. Nothing is said of one whose record It no longer keeps.
+ * holds it for that or its conversation is not running to take it, held for a turn that is
+ * running where it has waited past a moment beside it, as a click on a page is said to, and
+ * dropped where a stop came first. Nothing is said of one whose record It no longer keeps.
  */
 export function deliveryOf(fate: MessageFate | null, w: Pick<Workspace, 'bound'>, status: WorkspaceStatus, at: number, now: number): Delivery | undefined {
   switch (fate) {
@@ -516,7 +520,8 @@ export function deliveryOf(fate: MessageFate | null, w: Pick<Workspace, 'bound'>
       return { is: 'sent' }
     case 'waiting': {
       const listening = w.bound && (status === 'working' || status === 'starting')
-      return !listening && now - at > LISTEN_MS ? { is: 'waits' } : { is: 'sent' }
+      if (now - at <= LISTEN_MS) return { is: 'sent' }
+      return listening ? { is: 'busy' } : { is: 'waits' }
     }
     default:
       return undefined
