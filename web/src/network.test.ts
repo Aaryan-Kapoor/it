@@ -334,6 +334,18 @@ describe('what is said of an agent app on a machine', () => {
     expect(notes()).toEqual(['Installed, offline'])
   })
 
+  test('an app turned on that the machine no longer finds keeps its row, which says so and what to do, and can be turned off', async () => {
+    const found = [{ id: 'claude-code', version: '2.1.0', addon: 'connected' }]
+    const { Machines } = await import('./machines')
+    watched['machines:list'] = [machine(Date.now(), found, ['claude-code', 'codex'])]
+    await show(createElement(Machines))
+    expect(notes()).toEqual(['Installed, not verified', 'Not found on this machine'])
+    expect(host.textContent).toContain('It no longer finds Codex on this machine')
+    const codex = [...host.querySelectorAll('li.row')].find((li) => li.textContent?.includes('Codex'))!
+    expect(codex.querySelector<HTMLInputElement>('input[role="switch"]')!.disabled).toBe(false)
+    expect(codex.querySelector('.wake')).toBeNull()
+  })
+
   test('an app turned off while it waited for an approval says that it goes, and no more that it needs one', async () => {
     const waiting = [{ id: 'codex', version: '0.160.0', addon: 'needs_approval', detail: 'Approve It’s hooks in Codex.' }]
     const { Machines } = await import('./machines')
