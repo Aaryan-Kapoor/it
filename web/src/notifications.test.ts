@@ -5,13 +5,15 @@ import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 /** What the backend says of the notifications, which a test changes as the backend would. */
 let notes: Record<string, unknown>[]
 /** What the backend answers a choice with: nothing, until the test lets it. */
 let answer: { accept: () => void; refuse: (why: unknown) => void } | null
 const asked: string[] = []
+/** What each mutation the site asked for was given. */
+const given: { name: string; args: unknown }[] = []
 vi.mock('convex/react', () => ({
   useAction: () => async () => ({ revoked: true }),
   useConvex: () => ({
@@ -23,9 +25,10 @@ vi.mock('convex/react', () => ({
     },
     connectionState: () => ({ isWebSocketConnected: true }),
   }),
-  useMutation: (fn: unknown) => () => {
+  useMutation: (fn: unknown) => (args: unknown) => {
     const name = getFunctionName(fn as never)
     asked.push(name)
+    given.push({ name, args })
     return name === 'notifications:answer'
       ? new Promise<null>((accept, refuse) => {
           answer = { accept: () => accept(null), refuse }
@@ -69,6 +72,7 @@ beforeEach(async () => {
   ]
   answer = null
   asked.length = 0
+  given.length = 0
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
 })
@@ -161,4 +165,102 @@ test('closing and reopening the tray restores the pending choice without allowin
   notes = [{ ...notes[0], answer: 'ok' }]
   await drawn()
   expect(host.querySelector('.notif-item [role="status"]')?.textContent).toBe('Sent to your agent: Fine')
+})
+
+describe('a notice over the screen', () => {
+  /** A notification that has just arrived, which goes by itself unless it asks something or is marked to stay. */
+  const arriving = (id: string, at: number, more: Record<string, unknown> = {}) => ({
+    id,
+    text: `The words of ${id}`,
+    slug: null,
+    sticky: false,
+    buttons: [],
+    at,
+    seen: false,
+    answer: null,
+    ...more,
+  })
+  const shown = () => [...host.querySelectorAll('.toast:not(.toast--own) .toast-text')].map((t) => t.textContent)
+  const stack = () => host.querySelector('.toast-stack')!
+  /** Draws the notices as the site does, with what the backend says now. */
+  const toasts = async () => {
+    const { Toasts } = await import('./notifications')
+    await act(async () => root.render(createElement(Toasts)))
+  }
+  const later = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    // Nothing is there when the site loads: what arrives after is shown
+    notes = []
+  })
+  afterEach(() => vi.useRealTimers())
+
+  test('waits behind a menu the person opened, its time to go waiting with it, and is there to be read once the menu closes', async () => {
+    await toasts()
+    notes = [arriving('n1', 10)]
+    await toasts()
+    expect(shown()).toEqual(['The words of n1'])
+    await later(2_000)
+    // The bar's menu opens: the notice is kept from being drawn over it, and from taking a press meant for it
+    const menu = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'menu-list' }))
+    await act(async () => {})
+    expect(stack().hasAttribute('data-waiting')).toBe(true)
+    await later(30_000)
+    expect(shown()).toEqual(['The words of n1'])
+    menu.remove()
+    await act(async () => {})
+    expect(stack().hasAttribute('data-waiting')).toBe(false)
+    // It has the rest of its time, and no more
+    await later(5_900)
+    expect(shown()).toEqual(['The words of n1'])
+    await later(200)
+    expect(shown()).toEqual([])
+  })
+
+  test('goes after its own time, whatever arrives or goes meanwhile', async () => {
+    await toasts()
+    notes = [arriving('n1', 10)]
+    await toasts()
+    await later(3_000)
+    notes = [arriving('n2', 20), arriving('n1', 10)]
+    await toasts()
+    await later(5_000)
+    expect(shown()).toEqual(['The words of n2'])
+    await later(3_000)
+    expect(shown()).toEqual([])
+  })
+
+  test('of more than three at once, the newest three are shown, and an older one that goes by itself is not brought up after they have gone; one that asks something waits its turn', async () => {
+    await toasts()
+    notes = [5, 4, 3, 2, 1].map((n) => arriving(`n${n}`, n, n === 1 ? { buttons: [{ label: 'Fine', action: 'ok' }] } : {}))
+    await toasts()
+    expect(shown()).toEqual(['The words of n5', 'The words of n4', 'The words of n3'])
+    await later(8_100)
+    expect(shown()).toEqual(['The words of n1'])
+  })
+
+  test('the site’s own words with something to do stay while the keys or the pointer are on them', async () => {
+    const { say } = await import('./notifications')
+    await toasts()
+    await act(async () => say('Archived', 'info', { label: 'Undo', run: () => {} }))
+    const undo = () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Undo')
+    await act(async () => undo()!.focus())
+    await later(20_000)
+    expect(undo()).toBeDefined()
+    await act(async () => undo()!.blur())
+    await later(6_900)
+    expect(undo()).toBeDefined()
+    await later(200)
+    expect(undo()).toBeUndefined()
+    // And the pointer
+    await act(async () => say('Archived', 'info', { label: 'Undo', run: () => {} }))
+    await act(
+      async () =>
+        void undo()!
+          .closest('.toast')!
+          .dispatchEvent(new PointerEvent('pointerover', { bubbles: true })),
+    )
+    await later(20_000)
+    expect(undo()).toBeDefined()
+  })
 })

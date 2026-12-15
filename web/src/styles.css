@@ -3259,13 +3259,15 @@ main:has(.modal-overlay) {
   top: calc(var(--bar-h, calc(var(--nav-h) + env(safe-area-inset-top, 0px))) + var(--peek-h, 140px) + 16px);
 }
 /* Calls come before notices. Over a page with a call open under the bar, a notice goes to the foot
-   of the screen, where it does not cover the call; and while the window of calls is open, notices
-   wait behind it, to be seen in the tray or once it is closed */
+   of the screen, where it does not cover the call */
 .shell[data-view="page"]:has(.page-call) .toast-stack {
   top: auto;
   bottom: 16px;
 }
-.shell:has(.pl[data-shape="window"]) .toast-stack {
+/* What the person has just opened comes before notices too: while the window of calls, a menu, the
+   tray, the finder, a dialog or the large composer is open, notices wait behind it, and their time
+   to go waits with them (notifications.tsx) */
+.toast-stack[data-waiting] {
   visibility: hidden;
 }
 
@@ -4550,13 +4552,13 @@ form.row-main {
 }
 .shell[data-view="page"] > .notice {
   flex-shrink: 0;
-  margin-bottom: 12px;
-}
 /* The notices under the site's bar are drawn over the first screen, which begins under them (edges.ts) */
 .site-notices {
   position: relative;
   z-index: 4;
   display: flow-root;
+}
+  margin-bottom: 12px;
 }
 
 .notice > span {
@@ -4680,9 +4682,9 @@ form.row-main {
 .hello-say {
   display: flex;
   flex-direction: column;
+  scroll-padding-top: var(--bar-h, var(--header-h));
   gap: 8px;
   width: 100%;
-  scroll-padding-top: var(--bar-h, var(--header-h));
   max-width: 440px;
   margin-top: 6px;
   animation: rise-in 0.7s var(--ease-out) 0.18s both;
@@ -5252,9 +5254,9 @@ a.hello-go {
 }
 .starter:hover {
   box-shadow:
+  scroll-padding-top: var(--bar-h, var(--header-h));
     inset 0 0 0 1px var(--line-strong),
     inset 0 1px 0 var(--highlight),
-  scroll-padding-top: var(--bar-h, var(--header-h));
     var(--shadow-card);
 }
 /* The small drawing on each idea's card: the page it leads to, in the site's own surfaces, with the
@@ -5789,8 +5791,6 @@ fieldset.media-bar {
 }
 .media-bar-what {
   flex: none;
-  color: var(--fg-muted);
-}
 /* The first screen ends above the pill and its note (grid.css), and where that leaves it short it
    draws less of itself large, so that the sentence for the tour is in sight before anything is
    scrolled: the headline smaller, and the drawing of the loop the tour teaches left out, which is
@@ -5805,6 +5805,8 @@ fieldset.media-bar {
   .hello-loop {
     display: none;
   }
+}
+  color: var(--fg-muted);
 }
 .media-bar-btn {
   flex: none;
@@ -6391,9 +6393,9 @@ fieldset.media-bar {
     --list-w: 880px;
     --t-xs: 12.5px;
     --t-sm: 13.5px;
+    top: auto;
     --t-base: 15px;
     --t-body: 15.5px;
-    top: auto;
     --t-md: 16.5px;
     --t-lead: 17.5px;
     --t-lg: 19px;
