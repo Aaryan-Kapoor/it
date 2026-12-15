@@ -821,22 +821,29 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     }
   }, [display, convex, key, user])
 
-  // An agent asked for a page to be brought up here. What counts as new is anything after the
-  // request this display had already seen when it loaded, so no clock is compared with another.
-  // Remembered in this tab only, so a browser that is paired again starts afresh
+  // An agent, or the person from another screen, asked for a page to be brought up here. What
+  // counts as new is anything after the request this browser last took up, so no clock is
+  // compared with another. Kept for every tab of the browser and from one visit to the next, so
+  // that one asked while the site was closed here comes up when it is next opened, as the person
+  // and the agent were told; one taken up already, or asked before another, does not. A browser
+  // that has taken up none, as one paired a moment ago, takes what was asked before it as seen
   const shownKey = `it.shownAt.${user}`
-  const shownAt = useRef<number | null>(sessionStorage.getItem(shownKey) === null ? null : Number(sessionStorage.getItem(shownKey)))
+  const shownAt = useRef<number | null>(localStorage.getItem(shownKey) === null ? null : Number(localStorage.getItem(shownKey)))
   useEffect(() => {
     if (display === undefined || display === null) return
     const showing = display.showing
+    // Another tab may have taken up a later one meanwhile: what is kept only goes forward
+    const taken = (at: number) => localStorage.setItem(shownKey, String(Math.max(at, Number(localStorage.getItem(shownKey) ?? 0))))
     if (shownAt.current === null) {
       shownAt.current = showing?.at ?? 0
-      sessionStorage.setItem(shownKey, String(shownAt.current))
+      taken(shownAt.current)
       return
     }
     if (!showing || showing.at <= shownAt.current) return
+    // Not before the pages are known, which say whether it is a workspace's page, to be shown as that
+    if (pages === undefined) return
     shownAt.current = showing.at
-    sessionStorage.setItem(shownKey, String(showing.at))
+    taken(showing.at)
     // The tour's dialog is the way to ask an agent for the tour, and what an agent brings up
     // after it is most often that tour: left open, it would lie over the page it asked for
     setTour(false)

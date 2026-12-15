@@ -289,7 +289,15 @@ describe('what the site keeps in this browser', () => {
       expect(written).toEqual([])
       expect(document.cookie).toBe('')
       // What it does keep is in the storage a browser holds apart for each port
-      expect(Object.keys(localStorage).sort()).toEqual(['it.cookies', 'it.display', 'it.display.session', 'it.person', 'it.pushOff', 'it.session'])
+      expect(Object.keys(localStorage).sort()).toEqual([
+        'it.cookies',
+        'it.display',
+        'it.display.session',
+        'it.person',
+        'it.pushOff',
+        'it.session',
+        'it.shownAt.user-1',
+      ])
     } finally {
       Reflect.deleteProperty(document, 'cookie')
     }
@@ -1118,6 +1126,29 @@ describe('the owner, where It has workspaces', () => {
     // Another of a workspace's pages, which it does not show, is shown as itself
     await shows('notes-draft', 7)
     expect(location.pathname).toBe('/p/notes-draft')
+  })
+
+  test('a page asked onto a screen while its site was closed comes up when the site is next opened there, and one it took up before does not', async () => {
+    cookie = CODES.screencode0000000002!
+    watched['artifacts:list'] = [{ ...PAGES[0]!, slug: 'board', title: 'A scoreboard' }]
+    // A tab of this browser took up what was asked at 5, and then the site was closed. At 8 a page was asked onto it
+    localStorage.setItem('it.shownAt.user-1', '5')
+    watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'board', at: 8 } }
+    await start('/')
+    expect(location.pathname).toBe('/p/board')
+    expect(localStorage.getItem('it.shownAt.user-1')).toBe('8')
+    await act(async () => root.unmount())
+    host.remove()
+    // Opened again, there or in another tab, it has been taken up, and the screen opens where it was asked to
+    await start('/')
+    expect(location.pathname).toBe('/')
+    await act(async () => root.unmount())
+    host.remove()
+    // A browser that took up nothing yet, as one paired a moment ago, takes what was asked before it as seen
+    localStorage.removeItem('it.shownAt.user-1')
+    await start('/')
+    expect(location.pathname).toBe('/')
+    expect(localStorage.getItem('it.shownAt.user-1')).toBe('8')
   })
 
   test('a screen keeps its grid of pages and the bar over it, and is given no tabs of the owner’s and no pill', async () => {
