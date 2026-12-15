@@ -73,7 +73,8 @@ const PUSH_BLOCKED = 'Blocked in this browser’s settings'
  * One display in a list. The browser it is being read on may turn its own notifications on and
  * off and give itself a name. Naming another display and forgetting any are the owner's.
  * `along` says what forgetting it ends besides its own browser's pairing, when it ends more.
- * What is refused is said under its name, where it was asked.
+ * What is refused is said under its name, where it was asked, and every control is named with
+ * the display's name, so that whoever hears them knows which display they change.
  */
 function DisplayItem({
   d,
@@ -160,7 +161,7 @@ function DisplayItem({
       )}
       <span className="row-actions">
         {(owner || here) && name === null && (
-          <button ref={renaming} type="button" className="link" onClick={() => setName(d.named ? d.name : '')}>
+          <button ref={renaming} type="button" className="link" aria-label={`Rename ${d.name}`} onClick={() => setName(d.named ? d.name : '')}>
             Rename
           </button>
         )}
@@ -168,6 +169,7 @@ function DisplayItem({
           <button
             type="button"
             className="link danger"
+            aria-label={`Forget ${d.name}`}
             onClick={() =>
               confirm(
                 [
@@ -204,6 +206,7 @@ function DisplayItem({
             <input
               type="checkbox"
               role="switch"
+              aria-label={`Notifications, ${d.name}`}
               aria-checked={d.push}
               checked={d.push}
               onChange={() => {
@@ -220,6 +223,7 @@ function DisplayItem({
             <input
               type="checkbox"
               role="switch"
+              aria-label={`Open to agents, ${d.name}`}
               aria-checked={d.agents}
               checked={d.agents}
               onChange={() => act(allowAgents({ displayId: d.id as Id<'displays'>, allowed: !d.agents }))}
@@ -230,6 +234,7 @@ function DisplayItem({
           <label className="switch lock-pick" title="Lock this display to a page: it keeps to that page, and agents show no other page there">
             <span>Locked to</span>
             <select
+              aria-label={`Locked to, ${d.name}`}
               value={d.lockedTo?.id ?? ''}
               onChange={(e) =>
                 act(
@@ -318,7 +323,8 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
         </button>
       </header>
       <ul className="rows panel">
-        {displays.map((d) => (
+        {/* The display it is read on first, where it is found without looking for it */}
+        {[...displays.filter((d) => d.id === thisDisplay), ...displays.filter((d) => d.id !== thisDisplay)].map((d) => (
           <DisplayItem key={d.id} d={d} here={d.id === thisDisplay} owner now={now} along={alongWith(d.id)} pages={pages} />
         ))}
       </ul>

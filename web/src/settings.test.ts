@@ -109,10 +109,17 @@ describe('what each kind of session is offered', () => {
     vi.stubGlobal('confirm', () => true)
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
-    const rows = [...host.querySelectorAll('li')].map((li) => [...li.querySelectorAll('button')].map((b) => b.textContent))
+    const rows = [...host.querySelectorAll('li')].map((li) => [...li.querySelectorAll('button')].map((b) => [b.textContent, b.getAttribute('aria-label')]))
+    // Each named, for whoever hears it, with its display's name
     expect(rows).toEqual([
-      ['Rename', 'Forget'],
-      ['Rename', 'Forget'],
+      [
+        ['Rename', 'Rename Chrome on Linux'],
+        ['Forget', 'Forget Chrome on Linux'],
+      ],
+      [
+        ['Rename', 'Rename Kitchen TV'],
+        ['Forget', 'Forget Kitchen TV'],
+      ],
     ])
     await act(async () => [...host.querySelectorAll('li')][1]!.querySelectorAll('button')[1]!.click())
     expect(calls).toEqual([{ fn: 'displays:forget', args: { displayId: 'display-2' } }])
@@ -262,6 +269,8 @@ describe('the switch that opens a display to agents or closes it', () => {
     expect(host.textContent).not.toContain('Closed to agents')
     await act(async () => learnTakes(['displays.allowAgents']))
     expect(switches().map((i) => i.checked)).toEqual([true, false])
+    // Each named with its display, for whoever hears it
+    expect(switches().map((i) => i.getAttribute('aria-label'))).toEqual(['Open to agents, Chrome on Linux', 'Open to agents, Kitchen TV'])
     expect(host.textContent).toContain('Closed to agents')
     await act(async () => switches()[1]!.click())
     expect(calls).toContainEqual({ fn: 'displays:allowAgents', args: { displayId: 'display-2', allowed: true } })
@@ -305,6 +314,7 @@ describe('locking a display to a page from the Displays page', () => {
       ['', ['No page', 'Plan', 'Board']],
       ['page-2', ['No page', 'Plan', 'Board']],
     ])
+    expect(picks.map((one) => one.getAttribute('aria-label'))).toEqual(['Locked to, Chrome on Linux', 'Locked to, Kitchen TV'])
     expect(rows[1]!.querySelector('.row-name')!.textContent).toBe('Kitchen TV')
     expect(rows[1]!.querySelector('.row-sub')!.textContent).toMatch(/^Last open .+ · Locked to “Board”$/)
     const choose = (one: HTMLSelectElement, value: string) =>
@@ -364,9 +374,7 @@ describe('notifications that this browser blocks for It', () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     const mine = [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll(':scope > li')][0]!
-    const notifications = [...mine.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find((i) =>
-      i.closest('label')!.textContent!.startsWith('Notifications'),
-    )!
+    const notifications = mine.querySelector<HTMLInputElement>('input[aria-label="Notifications, Chrome on Linux"]')!
     expect(notifications.closest('label')!.textContent).toBe('NotificationsBlocked in this browser’s settings')
     await act(async () => notifications.click())
     expect(pushAsked).toEqual(['on'])
@@ -669,6 +677,16 @@ describe('Settings where agents are not started from Pages', () => {
 })
 
 describe('the Displays page', () => {
+  test('lists the display it is read on first, wherever it stands among the rest', async () => {
+    watched['displays:list'] = [DISPLAYS[1], DISPLAYS[0]]
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    expect([...host.querySelectorAll('ul.rows')[0]!.querySelectorAll(':scope > li .row-name')].map((n) => n.firstChild!.textContent)).toEqual([
+      'Chrome on Linux',
+      'Kitchen TV',
+    ])
+  })
+
   test('is headed Displays, with Add a display at the heading’s right', async () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))

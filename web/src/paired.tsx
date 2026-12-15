@@ -55,6 +55,9 @@ function endingOthers(paired: Paired[]): string {
   return said.join(' ')
 }
 
+/** A paired browser by the displays it is, or null for one that is none. */
+const browserName = (s: Paired): string | null => (s.displays.length ? s.displays.map((d) => d.name).join(', ') : null)
+
 /** What asked for the code a browser was paired with, as the end of a sentence. */
 function letInBy(by: Paired['invitedBy']): string {
   if (!by) return ''
@@ -104,7 +107,7 @@ export function PairedBrowsers() {
           <li key={s.id} className="row">
             <span className="row-main">
               <span className="row-name">
-                {s.displays.length ? s.displays.map((d) => d.name).join(', ') : 'No display'}
+                {browserName(s) ?? 'No display'}
                 {s.mine && <span className="chip quiet">This browser</span>}
                 <span className="chip quiet">{s.role === 'owner' ? 'Yours' : 'Screen'}</span>
               </span>
@@ -119,12 +122,13 @@ export function PairedBrowsers() {
               <button
                 type="button"
                 className="link danger"
+                aria-label={s.mine ? 'End this browser' : `End ${browserName(s) ?? `the browser paired ${ago(s.pairedAt, now)}, which is no display`}`}
                 onClick={() =>
                   confirm(
                     [
                       s.mine
                         ? 'End this browser’s pairing? This browser is signed out, and has to be paired again before it can be used.'
-                        : 'End this paired browser? It is signed out at once, and pages open on it stop working. It has to be paired again before it can be used.',
+                        : `End ${browserName(s) === null ? 'this paired browser' : `“${browserName(s)}”`}? It is signed out at once, and pages open on it stop working. It has to be paired again before it can be used.`,
                       goesAlong(s.along, me),
                     ]
                       .filter(Boolean)

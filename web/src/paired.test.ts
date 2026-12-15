@@ -107,6 +107,12 @@ describe('the paired browsers on the Displays page', () => {
     // The one that is no display is there with the rest, and says which machine made it
     expect(said[2]).toContain('with a code the machine “the server” asked for')
     expect(rows().map((li) => [...li.querySelectorAll('button')].map((b) => b.textContent))).toEqual([['End'], ['End'], ['End']])
+    // Each named, for whoever hears it, by the browser it ends
+    expect(rows().map((li) => li.querySelector('button')!.getAttribute('aria-label'))).toEqual([
+      'End this browser',
+      'End Kitchen TV, Safari on iPad',
+      'End the browser paired 2 h ago, which is no display',
+    ])
   })
 
   test('a browser that came of a browser which is no display, or whose pairing has ended since, is said to', async () => {
@@ -160,8 +166,11 @@ describe('the paired browsers on the Displays page', () => {
     expect(asked[0]).toBe(
       'End this paired browser? It is signed out at once, and pages open on it stop working. It has to be paired again before it can be used. 2 paired browsers and 2 machines came from it, and are ended with it. This browser is one of them.',
     )
+    // One that is displays is named by them
+    await press(button('End', rows()[1]))
+    expect(asked[1]).toMatch(/^End “Kitchen TV, Safari on iPad”\? It is signed out at once/)
     await press(button('End all others'))
-    expect(asked[1]).toBe(
+    expect(asked[2]).toBe(
       'End all others? The 2 paired browsers besides this one are signed out at once, and each has to be paired again before it can be used. 2 machines that came from them are ended with them. This browser came from one of them, and stays paired.',
     )
   })
