@@ -100,6 +100,12 @@ export function PagesGrid({
   const grid = useRef<HTMLUListElement>(null)
   /** The card of what was just started, which gets the keys once the grid has it. */
   const [fresh, setFresh] = useState<string | null>(null)
+  /**
+   * The place of a card that left the grid by a press on its tray, with where that press was. It
+   * is kept empty until the pointer moves, so that the cards after it do not close up under a
+   * pointer at rest, with the same button of the next card's tray under it for a second press.
+   */
+  const [gap, setGap] = useState<{ key: string; at: number; x: number; y: number; for: string } | null>(null)
 
   const organize = useMutation(api.artifacts.organize)
   const remove = useMutation(api.artifacts.remove)
@@ -207,6 +213,14 @@ export function PagesGrid({
     }
   }, [tray])
 
+  useEffect(() => {
+    if (!gap) return
+    // The browser says a pointer moved where it was only the cards that moved under it: only a move away from where it was counts
+    const moved = (e: PointerEvent) => Math.hypot(e.clientX - gap.x, e.clientY - gap.y) > 4 && setGap(null)
+    document.addEventListener('pointermove', moved)
+    return () => document.removeEventListener('pointermove', moved)
+  }, [gap])
+
   /** Puts the keys on a card, once what was drawn over it has gone. */
   const backTo = useCallback((key: string) => requestAnimationFrame(() => cardEl(grid.current, key)?.focus()), [])
   // Closed with nothing chosen, a card's menu gives the keys back to its card: what is chosen from it puts them where it needs them
@@ -249,6 +263,11 @@ export function PagesGrid({
     if (!confirm(`Delete “${c.title}”? It will leave every display.`)) return false
     void remove({ artifactId: c.page!.id as Id<'artifacts'> }).catch(failed)
     return true
+  }
+  /** A card leaves the grid by a press of a pointer that can rest over the next: its place is kept until the pointer moves. */
+  const keepPlace = (c: GridCard, e: { detail: number; clientX: number; clientY: number; nativeEvent: Event }) => {
+    if (e.detail === 0 || (e.nativeEvent as PointerEvent).pointerType === 'touch') return
+    setGap({ key: c.key, at: shown.findIndex((s) => s.key === c.key), x: e.clientX, y: e.clientY, for: drawnFor })
   }
   const canPin = (c: GridCard) => !c.workspace || pins
   const rowsFor = (c: GridCard): MenuRow[] => [
@@ -305,6 +324,9 @@ export function PagesGrid({
   }
 
   const lit = (f: Filter) => all.some((c) => inFilter(c, f))
+  // The cards as they lie, with the place of one that has just left kept empty, while it has left and the grid is drawn for what it was then
+  const hole = gap && gap.for === drawnFor && gap.at >= 0 && !shown.some((c) => c.key === gap.key) ? gap.at : -1
+  const laid: (GridCard | null)[] = hole < 0 ? shown : [...shown.slice(0, hole), null, ...shown.slice(hole)]
   const typed = query.trim()
   const menuCard = cardMenu ? all.find((c) => c.key === cardMenu.key) : undefined
   const filtered = showing !== 'all' || app !== null
@@ -396,84 +418,89 @@ export function PagesGrid({
                   )}
                 </li>
               )}
-              {shown.map((c) => (
-                <Card
-                  key={c.key}
-                  c={c}
-                  now={now}
-                  onOpen={onOpen}
-                  machines={machineCount}
-                  renaming={renaming === c.key}
-                  onRenamed={() => {
-                    setRenaming(null)
-                    requestAnimationFrame(() => cardEl(grid.current, c.key)?.focus())
-                  }}
-                  onMenu={(at) => setCardMenu({ key: c.key, at })}
-                  tray={{
-                    open: tray === c.key,
-                    onToggle: (opening) => setTray(opening ? c.key : null),
-                    actions: (
-                      <>
-                        <button
-                          type="button"
-                          className="card-action"
-                          title="Copy link"
-                          aria-label="Copy link"
-                          onClick={(e) => {
-                            closeTray(e.currentTarget)
-                            void copyLink(c)
-                          }}
-                        >
-                          <IconLink />
-                        </button>
-                        {canPin(c) && (
+              {laid.map((c) =>
+                c === null ? (
+                  <li key="gap" className="grid-gap" aria-hidden="true" />
+                ) : (
+                  <Card
+                    key={c.key}
+                    c={c}
+                    now={now}
+                    onOpen={onOpen}
+                    machines={machineCount}
+                    renaming={renaming === c.key}
+                    onRenamed={() => {
+                      setRenaming(null)
+                      requestAnimationFrame(() => cardEl(grid.current, c.key)?.focus())
+                    }}
+                    onMenu={(at) => setCardMenu({ key: c.key, at })}
+                    tray={{
+                      open: tray === c.key,
+                      onToggle: (opening) => setTray(opening ? c.key : null),
+                      actions: (
+                        <>
                           <button
                             type="button"
                             className="card-action"
-                            aria-pressed={c.pinned}
-                            title={c.pinned ? 'Unpin' : 'Pin to the front'}
-                            aria-label={c.pinned ? 'Unpin' : 'Pin'}
+                            title="Copy link"
+                            aria-label="Copy link"
                             onClick={(e) => {
                               closeTray(e.currentTarget)
-                              void togglePin(c)
+                              void copyLink(c)
                             }}
                           >
-                            <IconPin />
+                            <IconLink />
                           </button>
-                        )}
-                        {c.workspace ? (
-                          <button
-                            type="button"
-                            className="card-action"
-                            title="Archive"
-                            aria-label="Archive"
-                            onClick={(e) => {
-                              closeTray(e.currentTarget)
-                              archiveIt(c)
-                            }}
-                          >
-                            <IconArchive />
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            className="card-action card-action--danger"
-                            title="Delete"
-                            aria-label="Delete"
-                            onClick={(e) => {
-                              const from = e.currentTarget
-                              deleteIt(c)
-                              closeTray(from)
-                            }}
-                          >
-                            <IconX />
-                          </button>
-                        )}
-                      </>
-                    ),
-                  }}
-                />
-              ))}
+                          {canPin(c) && (
+                            <button
+                              type="button"
+                              className="card-action"
+                              aria-pressed={c.pinned}
+                              title={c.pinned ? 'Unpin' : 'Pin to the front'}
+                              aria-label={c.pinned ? 'Unpin' : 'Pin'}
+                              onClick={(e) => {
+                                closeTray(e.currentTarget)
+                                void togglePin(c)
+                              }}
+                            >
+                              <IconPin />
+                            </button>
+                          )}
+                          {c.workspace ? (
+                            <button
+                              type="button"
+                              className="card-action"
+                              title="Archive"
+                              aria-label="Archive"
+                              onClick={(e) => {
+                                closeTray(e.currentTarget)
+                                keepPlace(c, e)
+                                archiveIt(c)
+                              }}
+                            >
+                              <IconArchive />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="card-action card-action--danger"
+                              title="Delete"
+                              aria-label="Delete"
+                              onClick={(e) => {
+                                const from = e.currentTarget
+                                if (deleteIt(c)) keepPlace(c, e)
+                                closeTray(from)
+                              }}
+                            >
+                              <IconX />
+                            </button>
+                          )}
+                        </>
+                      ),
+                    }}
+                  />
+                ),
+              )}
             </ul>
           )}
           {/* The way to what was archived */}

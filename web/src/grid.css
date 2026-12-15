@@ -198,6 +198,11 @@
   flex: none;
 }
 
+/* The place of a card that has just left, kept until the pointer moves: a cell of the grid with nothing in it to see or press */
+.grid-gap {
+  visibility: hidden;
+}
+
 /* An archived card offers to come back, where another has its tray */
 .card-back {
   position: absolute;

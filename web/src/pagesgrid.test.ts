@@ -484,6 +484,42 @@ describe('a card’s tray', () => {
     expect(calls('workspaces:archive')).toEqual([{ key: LISBON.key }])
     expect(toasts()).toContain('Archived “Three days in Lisbon”.Undo')
   })
+
+  test('a card archived or deleted with the pointer leaves its place empty until the pointer moves, so that the next card’s tray does not come under it', async () => {
+    await draw()
+    const items = () => [...host.querySelectorAll('.grid > li')].map((li) => (li.classList.contains('grid-gap') ? 'gap' : li.querySelector('.card-title')?.textContent))
+    const before = items()
+    const at = before.indexOf('Three days in Lisbon')
+    const press = (el: Element, x: number, y: number) =>
+      act(async () => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y })))
+    const point = (x: number, y: number) => act(async () => void document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: y })))
+    await press(action('Three days in Lisbon', 'Archive'), 300, 200)
+    expect(calls('workspaces:archive')).toEqual([{ key: LISBON.key }])
+    data['workspaces:list'] = [NOTES, PR, RUNS]
+    await draw()
+    // Every other card where it was, and nothing in its place to press
+    expect(items()).toEqual(before.map((name, i) => (i === at ? 'gap' : name)))
+    // The browser says the pointer moved where only the cards moved under it: they stay
+    await point(300, 200)
+    expect(items()[at]).toBe('gap')
+    // The pointer moved: the cards close up
+    await point(330, 200)
+    expect(items()).toEqual(before.filter((name) => name !== 'Three days in Lisbon'))
+    // Deleted the same way, once the person has said yes
+    vi.stubGlobal('confirm', () => true)
+    const outage = items().indexOf('Outage note to customers')
+    await press(action('Outage note to customers', 'Delete'), 500, 400)
+    data['artifacts:list'] = PAGES.filter((p) => p.slug !== 'outage')
+    await draw()
+    expect(items()[outage]).toBe('gap')
+    vi.unstubAllGlobals()
+    // From the keyboard, which rests on no other card, they close up at once
+    await point(0, 0)
+    await click(action('Release notes for version 50', 'Archive'))
+    data['workspaces:list'] = [PR, RUNS]
+    await draw()
+    expect(items()).not.toContain('gap')
+  })
 })
 
 describe('the filters', () => {
