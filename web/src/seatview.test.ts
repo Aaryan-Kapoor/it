@@ -581,3 +581,43 @@ describe('the agent’s lines of what it was doing', () => {
     expect(rows).toEqual(['Plan the party', '[Pricing Leeds]', 'Leeds is 95 a head.', '[Pricing Bolton, Checking the coach]', 'Bolton is 104 a head.'])
   })
 })
+
+describe('a stop asked while It cannot be reached', () => {
+  test('is not said to be stopping, nor asked again, until It has it', async () => {
+    await seat({ open: true, working: true, line: { kind: 'working', text: 'Migrating' }, stopAsked: true, w: { ...W, call: null, waitsOn: null } })
+    const stop = host.querySelector('.ws-p-state .ws-stopb') as HTMLButtonElement
+    expect(stop.textContent?.trim()).toBe('Stop')
+    expect(stop.disabled).toBe(true)
+    // It has it, and says the run is being stopped
+    await seat({ open: true, working: true, line: { kind: 'working', text: 'Migrating' }, w: { ...W, call: null, waitsOn: null, stopping: true } })
+    expect((host.querySelector('.ws-p-state .ws-stopb') as HTMLButtonElement).textContent?.trim()).toBe('Stopping…')
+  })
+
+  test('is said to be on its way, with the tab to keep open, once it has been for longer than an answer takes, and no longer once It has it', async () => {
+    const { useStopSending } = await import('./workspace')
+    const { SENDING_SAID_MS } = await import('./pages')
+    let sending: boolean[] = []
+    const Probe = ({ asked, stopping }: { asked: boolean; stopping: boolean }) => {
+      sending.push(useStopSending(asked, stopping))
+      return null
+    }
+    vi.useFakeTimers()
+    try {
+      await act(async () => root.render(createElement(Probe, { asked: true, stopping: false })))
+      expect(sending.at(-1)).toBe(false)
+      await act(async () => void vi.advanceTimersByTime(SENDING_SAID_MS + 10))
+      expect(sending.at(-1)).toBe(true)
+      await act(async () => root.render(createElement(Probe, { asked: true, stopping: true })))
+      expect(sending.at(-1)).toBe(false)
+      // Answered at once, nothing was said at all
+      sending = []
+      await act(async () => root.render(createElement(Probe, { asked: false, stopping: false })))
+      await act(async () => root.render(createElement(Probe, { asked: true, stopping: false })))
+      await act(async () => root.render(createElement(Probe, { asked: false, stopping: true })))
+      await act(async () => void vi.advanceTimersByTime(SENDING_SAID_MS + 10))
+      expect(sending.every((s) => !s)).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

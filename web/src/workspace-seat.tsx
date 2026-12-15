@@ -211,6 +211,7 @@ export interface SeatProps {
   onOpen: (open: boolean) => void
   onSend: (text: string, files: File[]) => Promise<boolean>
   onStop: () => void
+  /** Whether a stop asked here is on its way to It, which has not answered: it is not asked again meanwhile. */
   stopAsked: boolean
   /** Starts a start that failed again, where that can be done. */
   onRetry: (() => void) | null
@@ -474,7 +475,7 @@ function StateStrip(p: SeatProps & { app: string }) {
         {p.clock && <span className="ws-clock">{p.clock}</span>}
         {p.allowed.stop && (
           <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title="Stop (⌘.)">
-            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping…' : 'Stop'}
+            {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
         <span className="ws-prog" aria-hidden="true" />
@@ -490,7 +491,7 @@ function StateStrip(p: SeatProps & { app: string }) {
         {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
         {p.working && p.allowed.stop && (
           <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title="Stop (⌘.)">
-            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping…' : 'Stop'}
+            {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
       </div>

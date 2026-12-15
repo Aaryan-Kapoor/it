@@ -21,7 +21,7 @@ import { ownerOf } from './media'
 import { Mounts } from './mount'
 import { say } from './notifications'
 import { refusedClick, refusedLately, thisSession } from './outbox'
-import { ActionStatus, RefusedClick, RefusedLately, type Turn, useUnreachable } from './pages'
+import { ActionStatus, RefusedClick, RefusedLately, SENDING_SAID_MS, type Turn, useUnreachable } from './pages'
 import { progressFor } from './progress'
 import type { PageConnection } from './readiness'
 import { useSeat } from './seat'
@@ -244,13 +244,15 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const lastEscape = useRef(0)
   const statusNow = status
   const stop = useCallback(() => {
-    if (!w || !allowed.stop) return
+    // Not asked a second time while one is on its way
+    if (!w || !allowed.stop || controls.stopping) return
     used('stop_pressed')
     void controls.stop({ key: w.key }).then(
       (r) => r.stopping || say(NOTHING_TO_STOP),
       (err) => say(refusal(err).message, 'error'),
     )
   }, [w, allowed.stop, controls])
+  const stopSending = useStopSending(controls.stopping, w?.stopping === true)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
@@ -300,6 +302,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const since = clockSince(w, statusNow)
   const clock = seatClock(since, now)
   const line = seatLine(w, statusNow, now)
+  const lineSaid = stopSending && line.kind === 'working' ? { ...line, text: STOP_SENDING } : line
   const conversationId = w.conversation
 
   const remedy = (r: Remedy, typed?: string, files?: File[]) => remedies.run(r, typed, files).catch((err) => say(refusal(err).message, 'error'))
@@ -431,6 +434,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
             onSend={onSend}
             onStop={stop}
             stopAsked={controls.stopping}
+            stopSending={stopSending}
             remedies={remedies.list}
             onRemedy={(r) => void remedy(r)}
             remedying={remedies.busy}
@@ -451,7 +455,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         <Seat
           w={w}
           tone={tone}
-          line={line}
+          line={lineSaid}
           clock={line.kind === 'working' ? clock : null}
           working={stoppable(statusNow)}
           allowed={allowed}
@@ -488,6 +492,26 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   )
 }
 
+/** What is said of a stop that has not reached It yet, as a page's bar says it, short enough for the closed seat's one line. */
+const STOP_SENDING = 'Sending the stop. Keep this tab open'
+
+/**
+ * Whether a stop asked from the workspace is to be said to be on its way, with the tab to keep
+ * open. A stop is It's to keep, and It has it only once It has answered: until then it is in this
+ * tab alone, and lost with it. As on a page, that is said once it has been on its way for longer
+ * than an answer takes, so that no sentence comes and goes with each answer, and the agent is said
+ * to be stopping only once It says so.
+ */
+export function useStopSending(asked: boolean, stopping: boolean): boolean {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    if (!asked) return setLate(false)
+    const timer = setTimeout(() => setLate(true), SENDING_SAID_MS)
+    return () => clearTimeout(timer)
+  }, [asked])
+  return asked && late && !stopping
+}
+
 /** What of the seat's box is looked at for whether it moved by itself: its height, and the edges it is laid from. */
 const seatEdges = (r: DOMRect): string => `${r.right} ${r.bottom} ${r.height}`
 
@@ -507,7 +531,10 @@ interface FormingProps {
   setRenaming: (on: boolean) => void
   onSend: (text: string, files?: File[]) => Promise<boolean>
   onStop: () => void
+  /** Whether a stop asked here is on its way to It, which has not answered. */
   stopAsked: boolean
+  /** Whether that stop has been on its way for longer than an answer takes, and the person is to keep the tab open. */
+  stopSending: boolean
   remedies: { r: Remedy; label: string }[]
   onRemedy: (r: Remedy) => void
   remedying: boolean
@@ -671,12 +698,14 @@ function Forming(p: FormingProps) {
           >
             {working && p.allowed.stop && (
               <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title="Stop (⌘.)">
-                {I.stop()} <span>{p.stopAsked || w.stopping ? 'Stopping…' : 'Stop'}</span>
+                {I.stop()} <span>{w.stopping ? 'Stopping…' : 'Stop'}</span>
               </button>
             )}
           </TypeBox>
           <div className="ws-dock-note">
-            {startsAgain || status === 'failed' ? (
+            {p.stopSending ? (
+              <span role="status">{STOP_SENDING}</span>
+            ) : startsAgain || status === 'failed' ? (
               'Typing here starts it again, with what you type added.'
             ) : (
               <>
