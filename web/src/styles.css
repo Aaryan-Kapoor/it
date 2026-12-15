@@ -4047,9 +4047,15 @@ form.row-main {
   display: none;
 }
 .why-said {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: block;
+}
+/* Several things said are a line each; a command in what is said stays in its sentence, where a
+   column made it a bar of its own as wide as the card, between two halves of the sentence */
+.why-said > :where(span + span) {
+  margin-top: 6px;
+}
+.why-said > span {
+  display: block;
 }
 
 /* A name with its why beside it, the i following its last word, and the why under both once it is asked for */
@@ -4546,18 +4552,18 @@ form.row-main {
 /* A notice that something waits or has failed: a dot and a tint of its colour */
 .notice[data-tone] {
   color: var(--fg);
-}
-.notice[data-tone]::before {
-  content: "";
-  flex: none;
-  width: 8px;
-  height: 8px;
 /* The notices under the site's bar are drawn over the first screen, which begins under them (edges.ts) */
 .site-notices {
   position: relative;
   z-index: 4;
   display: flow-root;
 }
+}
+.notice[data-tone]::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
   background: var(--wait);
 }
@@ -4676,13 +4682,13 @@ form.row-main {
   height: 28px;
   font-size: var(--t-sm);
   font-weight: 500;
+  scroll-padding-top: var(--bar-h, var(--header-h));
   color: var(--fg-muted);
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: var(--r-pill);
   padding: 0 12px 0 10px;
   animation: rise-in 0.7s var(--ease-out) both;
-  scroll-padding-top: var(--bar-h, var(--header-h));
 }
 
 .hello-eyebrow::before {
@@ -5248,13 +5254,13 @@ a.hello-go {
   align-items: flex-start;
   gap: 12px;
   padding: 16px;
+  scroll-padding-top: var(--bar-h, var(--header-h));
   border-radius: var(--r-lg);
   background: var(--surface);
   box-shadow:
     inset 0 0 0 1px var(--line-strong),
     inset 0 1px 0 var(--highlight),
     var(--shadow-card);
-  scroll-padding-top: var(--bar-h, var(--header-h));
 }
 .starters-connect .hello-say {
   margin: 0;
@@ -5785,12 +5791,6 @@ a.hello-go {
 .star-ask {
   flex: none;
 }
-.star-ask a.chip {
-  text-decoration: none;
-}
-/* The room it sits in is cut to its height, so its ring is drawn inside it, where it is not cut off */
-.star-ask .chip:focus-visible {
-  outline-offset: -2px;
 /* The first screen ends above the pill and its note (grid.css), and where that leaves it short it
    draws less of itself large, so that the sentence for the tour is in sight before anything is
    scrolled: the headline smaller, and the drawing of the loop the tour teaches left out, which is
@@ -5806,6 +5806,12 @@ a.hello-go {
     display: none;
   }
 }
+.star-ask a.chip {
+  text-decoration: none;
+}
+/* The room it sits in is cut to its height, so its ring is drawn inside it, where it is not cut off */
+.star-ask .chip:focus-visible {
+  outline-offset: -2px;
 }
 
 /* ══ The microphone and the camera ══ */
@@ -6387,13 +6393,13 @@ fieldset.media-bar {
   /* Nothing passes under the bar over a page, so its blur shows nothing; without it, the tray and
      what dims the screen round it are placed on the screen, and not in the bar */
   .page-nav {
+    top: auto;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
 }
 
 /* One card across only on the narrowest phones: a 375 px phone still has two, and sees four at once */
-    top: auto;
 @media (max-width: 359px) {
   .grid {
     grid-template-columns: minmax(0, 1fr);
