@@ -752,6 +752,14 @@
   gap: 1px;
   font-variant-numeric: tabular-nums;
 }
+/* An answer that waits for It to be reached, said for as long as it waits, cut where the head is narrow */
+.cw-wait {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-muted);
+  text-overflow: ellipsis;
+}
 .cw-gap {
   flex: 1;
 }
