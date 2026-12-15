@@ -41,7 +41,7 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { I, type MenuProps, openSearch, Seat, SeatMenu, STOP_KEY, seatClock, Title, TypeBox, toldInOrder, useNewest, Who } from './workspace-seat'
+import { I, type MenuProps, menuKeys, openSearch, Seat, SeatMenu, STOP_KEY, seatClock, Title, TypeBox, toldInOrder, useNewest, Who } from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -781,7 +781,7 @@ function OpensOn({ w }: { w: Workspace }) {
         {chosen ? 'Change' : 'Open it on a screen as well'}
       </button>
       {open && (
-        <span className="ws-menu ws-opens-pop" role="menu" aria-label="Where its page opens">
+        <span className="ws-menu ws-opens-pop" role="menu" aria-label="Where its page opens" onKeyDown={menuKeys}>
           <button type="button" role="menuitem" className={`ws-mi${chosen ? '' : ' is-on'}`} onClick={() => pick(null)}>
             {I.screen()}
             <span>Here only</span>

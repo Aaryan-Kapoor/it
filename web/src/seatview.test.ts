@@ -671,3 +671,26 @@ test('closed with the keyboard, the open seat gives the keyboard to the button t
   await seat({ open: false, w, line: { kind: 'idle', text: 'Done' }, placement: { placed: true, style: {} } })
   expect(document.activeElement?.getAttribute('aria-label')).toBe('Open the conversation')
 })
+
+test('the seat’s menu is moved through with the arrows, Home and End', async () => {
+  const { allowedFor } = await import('./workspace-words')
+  const w = { ...W, call: null, waitsOn: null }
+  await seat({ w, line: { kind: 'idle', text: 'Done' }, menu: { w, allowed: allowedFor('owner'), open: true, onOpen: () => {} } })
+  const menu = host.querySelector('.ws-menu') as HTMLElement
+  const rows = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  const key = (k: string) =>
+    act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })))
+  // The keyboard goes into the menu a frame after it opens
+  await act(async () => void (await new Promise((r) => requestAnimationFrame(r))))
+  expect(document.activeElement).toBe(rows[0])
+  await key('ArrowDown')
+  expect(document.activeElement).toBe(rows[1])
+  await key('End')
+  expect(document.activeElement).toBe(rows.at(-1))
+  await key('ArrowDown')
+  expect(document.activeElement).toBe(rows[0])
+  await key('ArrowUp')
+  expect(document.activeElement).toBe(rows.at(-1))
+  await key('Home')
+  expect(document.activeElement).toBe(rows[0])
+})

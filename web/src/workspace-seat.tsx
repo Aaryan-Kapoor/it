@@ -5,7 +5,7 @@
 
 import { TAKES } from '@it/protocol'
 import { useAction, useMutation, useQuery } from 'convex/react'
-import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, useAttach, useDraft } from './attach'
 import { copy, Mark } from './brand'
@@ -1215,7 +1215,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
     }
   }
   return (
-    <div className="ws-menu" role="menu" aria-label="Workspace" ref={box}>
+    <div className="ws-menu" role="menu" aria-label="Workspace" ref={box} onKeyDown={menuKeys}>
       {sub === 'show' && (
         <div className="ws-sub-screens">
           <span className="ws-eyebrow">Show it on</span>
@@ -1274,6 +1274,17 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
       ))}
     </div>
   )
+}
+
+/** The arrows move among a menu's rows, round from the last to the first, and Home and End go to the first and the last, as in the site's other menus. */
+export function menuKeys(e: KeyEvent<HTMLElement>) {
+  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')]
+  const at = rows.indexOf(document.activeElement as HTMLElement)
+  const n = rows.length
+  const to = e.key === 'ArrowDown' ? (at + 1) % n : e.key === 'ArrowUp' ? (at - 1 + n) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : null
+  if (to === null || !n) return
+  e.preventDefault()
+  rows[to]?.focus()
 }
 
 /** How far a menu is laid from what it hangs from, and from the window's edges. */
