@@ -4625,7 +4625,9 @@ describe('still pictures of pages', () => {
     const p = await publish(m, 'plan')
     const key = displayKey('alice')
     const { mountId } = await alice.browser.action(api.mounts.openPage, { artifactId: p.artifactId, displayKey: key })
-    const index = () => alice.browser.query(api.pictures.index, { displayKey: key })
+    const index = Object.assign(() => alice.browser.query(api.pictures.index, { displayKey: key }), {
+      older: () => alice.browser.query(api.pictures.index, { displayKey: key, older: true }),
+    })
     const keep = (extra: Record<string, unknown> = {}) =>
       alice.browser.mutation(api.pictures.keep, { mountId, version: 1, revision: 0, scheme: 'dark' as const, bytes: PNG, ...extra })
     const revision = async () => (await m.as.query(api.state.get, { slug: 'plan' })).revision
@@ -4685,6 +4687,66 @@ describe('still pictures of pages', () => {
     const files = await alice.browser.query(api.pictures.files, { displayKey: key, files: kept.map((k) => k.file) })
     expect(files.map((f) => new Uint8Array(f.bytes)[0])).toEqual([0x89, 0x89])
     expect(await alice.browser.query(api.pictures.files, { displayKey: key, files: [one!.file] })).toEqual([])
+  })
+
+  test('a screen that asks for older pictures too is told of the newest there is, until a newer one is drawn', async () => {
+    const { m, index, keep, revision } = await opened()
+    const older = async () => ((await index.older()) ?? []).map((k) => [k.file, k.current])
+    expect(await keep({ revision: await revision() })).toEqual({ kept: true })
+    const [first] = (await index())!
+    expect(await older()).toEqual([[first!.file, true]])
+    // The page's state changed: the picture stays, as of the page as it was, and a screen that does not ask for older ones is told of none
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":2}' })
+    expect(await older()).toEqual([[first!.file, false]])
+    expect(await index()).toEqual([])
+    // Published again: the same
+    await publish(m, 'plan')
+    expect(await older()).toEqual([[first!.file, false]])
+    // A newer one drawn takes its place
+    expect(await keep({ version: 2, revision: await revision() })).toEqual({ kept: true })
+    const [second] = (await index())!
+    expect(second!.file).not.toBe(first!.file)
+    expect(await older()).toEqual([[second!.file, true]])
+  })
+
+  test('no older picture is shown of a page that another conversation has now, or whose version was taken back, or that an earlier It kept', async () => {
+    const { t, m, p, index, keep, revision } = await opened()
+    const older = async () => ((await index.older()) ?? []).map((k) => k.current)
+    expect(await keep({ revision: await revision() })).toEqual({ kept: true })
+    // Another conversation takes the page: the picture of the page as it is now is still the page, and an older one is not
+    await m.as.mutation(api.artifacts.take, { slug: 'plan', session: { harness: 'codex', id: 'thread-2' } })
+    expect(await older()).toEqual([true])
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":2}' })
+    expect(await older()).toEqual([])
+    // Drawn again under the conversation that has it now, then taken back to its first version: forgotten
+    await publish(m, 'plan')
+    expect(await keep({ version: 2, revision: await revision() })).toEqual({ kept: true })
+    expect(await older()).toEqual([true])
+    await m.as.mutation(api.artifacts.rollback, { slug: 'plan', version: 1 })
+    expect(await older()).toEqual([])
+    expect(await t.run(async (ctx) => [(await ctx.db.query('pictures').collect()).length, (await ctx.db.query('pictureFiles').collect()).length])).toEqual([
+      0, 0,
+    ])
+    // One an earlier It kept says neither who drew it nor whose the page was: shown only while the page is as it was drawn
+    const now = await revision()
+    await t.run(async (ctx) => {
+      const a = (await ctx.db.get(p.artifactId as Id<'artifacts'>))!
+      const file = await ctx.db.insert('pictureFiles', { userId: a.userId, bytes: PNG })
+      await ctx.db.insert('pictures', {
+        userId: a.userId,
+        artifactId: a._id,
+        scheme: 'dark',
+        version: 1,
+        revision: now,
+        at: 0,
+        type: 'image/png',
+        size: 12,
+        file,
+      })
+    })
+    expect(await older()).toEqual([true])
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":3}' })
+    expect(await older()).toEqual([])
   })
 
   test('what is no picture, or too large a one, is refused', async () => {
@@ -4986,6 +5048,7 @@ describe('displays and machines', () => {
         'mounts.advance',
         'delivery.receipts',
         'displays.used',
+        'pictures.index.older',
       ],
       now: expect.any(Number),
     })
