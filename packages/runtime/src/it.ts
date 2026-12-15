@@ -455,6 +455,32 @@ async function advance(to: Extract<SiteToPage, { type: 'it:version' }>): Promise
   return why
 }
 
+// What the person types and chooses is told to the site a moment after, unasked, as what this
+// document carries. The site keeps the last of it in its tab and puts it back when the page is
+// shown there again, after another page took its place: by then this document is gone, and
+// cannot be asked. Not in the small page of a call, which is shown afresh for each call.
+const KEEP_MS = 150
+let keeping: ReturnType<typeof setTimeout> | null = null
+function tellCarried(): void {
+  keeping = null
+  if (!port || framesCall) return
+  let carry: unknown = null
+  try {
+    carry = carried(document)
+  } catch {
+    return
+  }
+  post(port, { type: 'it:carry', carry })
+}
+for (const event of ['input', 'change'])
+  document.addEventListener(
+    event,
+    () => {
+      if (keeping === null) keeping = setTimeout(tellCarried, KEEP_MS)
+    },
+    true,
+  )
+
 /** How long a document made ready behind another waits for its pictures and its lettering before it says it is to be seen. */
 const ARRIVE_MS = 1200
 

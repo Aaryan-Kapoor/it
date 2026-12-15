@@ -7,6 +7,7 @@
 import { LIMITS, sizeSaid } from '@it/protocol'
 import { type ClipboardEvent, type DragEvent, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Glyph } from './glyphs'
+import { whenLetGo } from './lib'
 
 /** A file the person has added. */
 export interface Picked {
@@ -145,6 +146,12 @@ const hearDrafts = (fn: () => void) => {
   draftHearers.add(fn)
   return () => void draftHearers.delete(fn)
 }
+// What was written and not sent is the person's own: every draft goes when this browser lets go of what it keeps for them
+whenLetGo(() => {
+  if (!drafts.size) return
+  drafts.clear()
+  for (const fn of draftHearers) fn()
+})
 /** The draft under a name, as it stands. */
 export const draftOf = (key: string): Draft => drafts.get(key) ?? EMPTY_DRAFT
 /** Changes the draft under a name. */

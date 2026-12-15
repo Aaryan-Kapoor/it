@@ -3,6 +3,7 @@
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useDraft } from './attach'
 import {
   copy,
   IconBack,
@@ -929,7 +930,12 @@ function Talk({
   const now = useNow()
   useSyncExternalStore(watchOutbox, outboxChanges)
   const restored = pendingMessage(user, artifactId)
-  const [text, setText] = useState(() => restored?.text ?? '')
+  // What is typed here is kept in this tab for the page, as the composer's and a workspace's are:
+  // it is there again when the page is, after Back, Escape, another page brought up over it or a
+  // page opened from the finder, and goes when the browser lets go of what it keeps for the person
+  const [draft, change] = useDraft(`page ${user} ${artifactId}`)
+  const text = draft.text
+  const setText = useCallback((typed: string) => change((d) => ({ ...d, text: typed })), [change])
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
@@ -938,10 +944,11 @@ function Talk({
   // One id for what is in the box until it has been taken, so that sending it twice over a
   // connection that dropped is one message. Not `randomUUID`, which a browser offers only to a
   // site it reached securely
-  const id = useRef(restored?.id ?? fresh())
-  const pendingDraft = useRef(restored ? { id: restored.id, edits: 0 } : null)
+  const id = useRef(fresh())
+  const pendingDraft = useRef<{ id: string; edits: number } | null>(null)
   useEffect(() => {
-    if (restored && pendingDraft.current?.id !== restored.id && edits.current === 0 && !sending) {
+    // Words kept in this browser are put back in the box only where it is empty: what was typed since is never written over
+    if (restored && pendingDraft.current?.id !== restored.id && edits.current === 0 && !sending && !text) {
       setText(restored.text)
       id.current = restored.id
       pendingDraft.current = { id: restored.id, edits: edits.current }
@@ -952,7 +959,7 @@ function Talk({
       setError('')
       id.current = fresh()
     }
-  }, [restored, sending])
+  }, [restored, sending, text, setText])
   // The line a person closed stays closed, in this tab: the next thing the agent says is another line
   const closedKey = `it.said.${artifactId}`
   const [closed, setClosed] = useState(() => Number(sessionStorage.getItem(closedKey) ?? 0))

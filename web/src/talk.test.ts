@@ -228,6 +228,45 @@ describe('the box a person types to a page’s agent in', () => {
     expect(document.activeElement).toBe(opener())
   })
 
+  test('what was typed and not sent is in the box again when the page is shown again in the tab, and words kept in this browser never take its place', async () => {
+    await shown()
+    await act(async () => opener().click())
+    await type('Please split the rent line into two')
+    // The page goes, as when another page is brought up over it, and comes back
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await drawnAgain()
+    await act(async () => opener().click())
+    expect(box()!.value).toBe('Please split the rent line into two')
+    // A message this browser still keeps for the page is shown beside it, and is not put over it
+    const key = 'it.outbox.user-1.page-1.typed-kept'
+    localStorage.setItem(
+      key,
+      JSON.stringify({
+        user: 'user-1',
+        artifactId: 'page-1',
+        at: Date.now(),
+        format: 2,
+        session: 'session-1',
+        envelope: { clientActionId: 'typed-kept' },
+        operation: { kind: 'message', text: 'An older message' },
+      }),
+    )
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await drawnAgain()
+    await act(async () => opener().click())
+    expect(box()!.value).toBe('Please split the rent line into two')
+    expect(host.querySelector('.page-talk-mine--held')?.textContent).toContain('An older message')
+    localStorage.removeItem(key)
+    await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key })))
+    expect(box()!.value).toBe('Please split the rent line into two')
+    // And it goes when the browser lets go of what it keeps for the person
+    const { forgetAll } = await import('./lib')
+    await act(async () => forgetAll('user-1'))
+    expect(box()!.value).toBe('')
+  })
+
   test('is not offered on a page that has nothing published', async () => {
     page = { ...page, version: null }
     await shown()

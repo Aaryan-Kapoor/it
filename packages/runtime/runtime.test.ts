@@ -3127,6 +3127,25 @@ describe('a newer version of the page', () => {
     expect(next.port.sent.filter((m) => m.type === 'it:settled').length).toBe(2)
   })
 
+  test('what the person types and chooses is said to the site a moment after, unasked, once for each moment however many keys, and not by the small page of a call', async () => {
+    const { p, port } = shown(FIRST)
+    const field = p.w.document.querySelector('#name')
+    for (const value of ['A', 'An', 'Ana']) {
+      field.value = value
+      field.dispatchEvent(new p.w.Event('input', { bubbles: true }))
+    }
+    expect(port.sent.filter((m) => m.type === 'it:carry')).toEqual([])
+    await p.advance(200)
+    expect(port.sent.filter((m) => m.type === 'it:carry')).toMatchObject([{ carry: { v: 3, fields: [['#name', 'value', 'Ana']] } }])
+    expect(port.sent.find((m) => m.type === 'it:carry').requestId).toBeUndefined()
+    const call = load(FIRST)
+    const framed = call.answer(APP, call.w.parent, CHANNEL_VERSION, { call: true })
+    call.w.document.querySelector('#name').value = 'Bo'
+    call.w.document.querySelector('#name').dispatchEvent(new call.w.Event('change', { bubbles: true }))
+    await call.advance(200)
+    expect(framed.sent.filter((m) => m.type === 'it:carry')).toEqual([])
+  })
+
   test('brought a second time once it is to be seen, what the old document carried by then is put back at once, in place of the first', async () => {
     const next = shown(FIRST)
     const carry = (fields: unknown[]) => ({ v: 3, counts: {}, scroll: [0, 0], scrolls: [], open: [], fields })

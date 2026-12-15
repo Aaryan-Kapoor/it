@@ -45,7 +45,7 @@ import {
   NOT_FULLSCREEN,
   onFullscreenChange,
 } from './fullscreen'
-import { api, backendTakes, displayKey, type Id, note, refusal } from './lib'
+import { api, backendTakes, displayKey, type Id, note, refusal, whenLetGo } from './lib'
 import { useLiveState } from './live'
 import {
   allow,
@@ -194,6 +194,21 @@ export function openFromCard(convex: ReturnType<typeof useConvex>, artifactId: I
     wanted,
   )
 }
+
+/**
+ * What the document of each page that was in front last said it carries, in this tab alone: what
+ * the person typed and chose there, as a page's own script tells it as they do (`it:carry`
+ * unasked), with the showing it came from. When the page is shown again in this tab, after another
+ * page took its place, Back or a page opened from elsewhere, it is put back in the new document,
+ * on the same terms as from one version to the next: only where the backend says the two showings
+ * are of one publisher's page on this display under its pairing as it is (`mounts.handsOn`), and
+ * nothing over what the person has done in the new document. The last few pages only, and none of
+ * it once the browser lets go of what it keeps for the person.
+ */
+const kept = new Map<string, { from: string; carry: string }>()
+const KEPT_MOST = 16
+whenLetGo(() => kept.clear())
+const keptKey = (user: string, artifactId: string) => `${user} ${artifactId}`
 
 export type Opening = (id: Id<'artifacts'>) => { request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | undefined
 
@@ -939,6 +954,14 @@ export function Mount({
       if (!message || typeof message !== 'object' || from !== port.current) return
       if (message.type === 'it:advanced' || message.type === 'it:carry' || message.type === 'it:settled') {
         if (typeof message.requestId === 'string') asked.get(message.requestId)?.(message)
+        // Said unasked by the document in front: kept for when the page is shown again in this tab
+        else if (message.type === 'it:carry' && !isBehind.current) {
+          const carry = jsonText(message.carry ?? null, CARRIED_MOST)
+          const k = keptKey(user, artifactId)
+          kept.delete(k)
+          if (carry !== null) kept.set(k, { from: mount.mountId, carry })
+          for (const old of kept.keys()) if (kept.size > KEPT_MOST) kept.delete(old)
+        }
         return
       }
       // A showing behind another is not the page yet. What its document asks of the site, as it
@@ -1394,6 +1417,18 @@ export function Mount({
         // A document made ready behind the one on the screen is given what that one was carrying,
         // asked for now, at the last moment, so that nothing typed while this one loaded is left
         // behind. It says when it has put it back and drawn itself, and is then put in front
+        // A document shown in front from the start is given what the page's document carried the
+        // last time it was in front in this tab, where it may be
+        if (first && !carrying.current && !isBehind.current) {
+          const was = kept.get(keptKey(user, artifactId))
+          if (was && was.from !== mount.mountId && backendTakes(TAKES.advance))
+            void Promise.race([
+              convex.query(api.mounts.handsOn, { from: was.from, to: mount.mountId }).catch(() => false),
+              new Promise<false>((done) => setTimeout(() => done(false), HANDS_ON_MS)),
+            ]).then((may) => {
+              if (may === true && live && port.current === channel.port1) void askPage.current?.({ type: 'it:arrive', carry: JSON.parse(was.carry) }, SETTLE_MS)
+            })
+        }
         if (first && carrying.current)
           void (async () => {
             // What one document hands the next is plain values, and no more of them than this
