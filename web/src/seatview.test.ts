@@ -629,3 +629,18 @@ test('Stop names its keys as this system writes them', async () => {
   await seat({ working: true, open: true, w: { ...W, call: null, waitsOn: null }, line: { kind: 'working', text: 'Migrating' } })
   expect(host.querySelector('.ws-stopb')!.getAttribute('title')).toBe('Stop (Ctrl .)')
 })
+
+test('Copy the command shows the copy icon, and not the link of Copy link', async () => {
+  const { allowedFor } = await import('./workspace-words')
+  const w = { ...W, call: null, waitsOn: null }
+  await seat({
+    open: true,
+    w,
+    line: { kind: 'idle', text: 'Done' },
+    menu: { w, allowed: allowedFor('owner'), open: true, onOpen: () => {}, conversation: 'c0ffee00-0000-4000-8000-000000000000' },
+  })
+  const row = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.ws-menu [role="menuitem"]')].find((b) => b.textContent?.includes(name))!
+  await act(async () => row('Continue in a terminal').click())
+  expect(row('Copy the command').querySelector('svg')!.innerHTML).not.toBe(row('Copy link').querySelector('svg')!.innerHTML)
+  expect(row('Copy the command').querySelector('svg rect')).not.toBeNull()
+})

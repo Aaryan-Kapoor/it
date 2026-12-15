@@ -93,6 +93,14 @@ export const I = {
         <path d="M14 11a5 5 0 0 0-7.1-.1L4 13.8a5 5 0 0 0 7.1 7.1l1.5-1.5" />
       </>,
     ),
+  copy: (w = 14) =>
+    stroke(
+      w,
+      <>
+        <rect x="9" y="9" width="13" height="13" rx="2" />
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+      </>,
+    ),
   full: (w = 14) => stroke(w, <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />),
   leave: (w = 14) => stroke(w, <path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5" />),
   term: (w = 14) =>
@@ -1100,7 +1108,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                       className="ws-mi ws-mi--boxed"
                       onClick={async () => done((await copy(command)) ? 'Command copied' : 'Copy failed')}
                     >
-                      {I.link(13)}
+                      {I.copy(13)}
                       <span>Copy the command</span>
                     </button>
                     <p className="ws-term-note">

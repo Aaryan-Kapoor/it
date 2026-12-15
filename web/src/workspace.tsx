@@ -887,7 +887,7 @@ function FailCard(p: FormingProps) {
           <span>$</span>
           <code title={command}>{shortened(command)}</code>
           <button type="button" onClick={async () => say((await copy(command)) ? 'Command copied' : 'Copy failed')}>
-            {I.link(12)} Copy
+            {I.copy(12)} Copy
           </button>
         </div>
       )}
