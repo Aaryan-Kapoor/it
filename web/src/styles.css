@@ -2434,6 +2434,10 @@ input.card-title::selection {
   color: var(--bg);
   font-size: var(--t-sm);
   font-weight: 600;
+/* The card's width, so that the way to put it away is at the card's corner however short the line */
+.page-talk--peek > .page-talk-said {
+  align-self: stretch;
+}
   cursor: pointer;
 }
 .page-talk-reply:hover {
@@ -3392,11 +3396,11 @@ main:has(.modal-overlay) {
   box-shadow:
     inset 0 1px 0 var(--highlight),
     var(--shadow-raised);
+  line-height: 1.3;
   transition:
     background 0.15s var(--ease-swift),
     opacity 0.15s var(--ease-swift);
 }
-  line-height: 1.3;
 .toast-btn:hover:not(:disabled) {
   background: var(--control-hover);
 }
@@ -3624,13 +3628,13 @@ main:has(.modal-overlay) {
 .note-foot .notif-item-meta {
   flex: 1;
 }
+/* Every notification is laid out the same: its words, the agent's buttons if it has any, and a
+   foot with when it came on the left and Open page and the x on the right, all from one left edge
+   with the tray's heading */
 .note-text {
   overflow-wrap: anywhere;
 }
 .notif-item--done .note-text,
-/* Every notification is laid out the same: its words, the agent's buttons if it has any, and a
-   foot with when it came on the left and Open page and the x on the right, all from one left edge
-   with the tray's heading */
 .notif-item--done .notif-item-meta {
   color: var(--fg-muted);
 }
@@ -4548,16 +4552,16 @@ form.row-main {
   border: 1px solid var(--line);
   border-radius: var(--r-md);
   box-shadow: var(--shadow-raised);
-}
-/* A notice that something waits or has failed: a dot and a tint of its colour */
-.notice[data-tone] {
-  color: var(--fg);
 /* The notices under the site's bar are drawn over the first screen, which begins under them (edges.ts) */
 .site-notices {
   position: relative;
   z-index: 4;
   display: flow-root;
 }
+}
+/* A notice that something waits or has failed: a dot and a tint of its colour */
+.notice[data-tone] {
+  color: var(--fg);
 }
 .notice[data-tone]::before {
   content: "";
@@ -4678,11 +4682,11 @@ form.row-main {
 .hello-eyebrow {
   display: inline-flex;
   align-items: center;
+  scroll-padding-top: var(--bar-h, var(--header-h));
   gap: 8px;
   height: 28px;
   font-size: var(--t-sm);
   font-weight: 500;
-  scroll-padding-top: var(--bar-h, var(--header-h));
   color: var(--fg-muted);
   background: var(--panel);
   border: 1px solid var(--line);
@@ -5250,11 +5254,11 @@ a.hello-go {
 }
 .starters-connect {
   display: flex;
+  scroll-padding-top: var(--bar-h, var(--header-h));
   flex-direction: column;
   align-items: flex-start;
   gap: 12px;
   padding: 16px;
-  scroll-padding-top: var(--bar-h, var(--header-h));
   border-radius: var(--r-lg);
   background: var(--surface);
   box-shadow:
@@ -5787,10 +5791,6 @@ a.hello-go {
   min-width: 0;
   display: flex;
   justify-content: flex-end;
-}
-.star-ask {
-  flex: none;
-}
 /* The first screen ends above the pill and its note (grid.css), and where that leaves it short it
    draws less of itself large, so that the sentence for the tour is in sight before anything is
    scrolled: the headline smaller, and the drawing of the loop the tour teaches left out, which is
@@ -5805,6 +5805,10 @@ a.hello-go {
   .hello-loop {
     display: none;
   }
+}
+}
+.star-ask {
+  flex: none;
 }
 .star-ask a.chip {
   text-decoration: none;
@@ -6389,11 +6393,11 @@ fieldset.media-bar {
     inset: 0;
     z-index: 1000;
     background: var(--scrim);
+    top: auto;
   }
   /* Nothing passes under the bar over a page, so its blur shows nothing; without it, the tray and
      what dims the screen round it are placed on the screen, and not in the bar */
   .page-nav {
-    top: auto;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
