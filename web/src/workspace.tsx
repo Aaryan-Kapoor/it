@@ -41,7 +41,7 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { I, type MenuProps, openSearch, Seat, SeatMenu, seatClock, Title, TypeBox, Who } from './workspace-seat'
+import { I, type MenuProps, openSearch, Seat, SeatMenu, seatClock, Title, TypeBox, useNewest, Who } from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -556,12 +556,7 @@ function Forming(p: FormingProps) {
     if (doingAt) fieldOf.current?.ripple(1)
   }, [doingAt])
   // New words keep the newest in view, where the person was already at the bottom
-  const count = p.conversation.length + (w.doing ? 1 : 0) + (w.call ? 1 : 0)
-  useEffect(() => {
-    void count
-    const s = scroller.current
-    if (s && s.scrollHeight - s.scrollTop - s.clientHeight < 240) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' })
-  }, [count])
+  useNewest(scroller, p.conversation, true)
 
   const firstSaid = p.conversation.find((m) => m.first)
   const rest = p.conversation.filter((m) => !m.first)

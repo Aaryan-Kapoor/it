@@ -453,3 +453,42 @@ describe('the seat’s menu', () => {
     expect(menuFit({ top: 200, left: -20, width: 284, height: 339 }, { top: 560, bottom: 680 }, view)).toEqual({ flip: null, most: null, dx: 28 })
   })
 })
+
+describe('the conversation in the open seat', () => {
+  const said = (n: number, who: 'agent' | 'person' = 'agent') =>
+    Array.from({ length: n }, (_, i) => ({ id: `m${i}`, who: i === 0 ? ('person' as const) : who, text: `Line ${i}`, at: NOW + i }))
+  const body = () => host.querySelector('.ws-p-body') as HTMLElement
+  /** The body as laid out, which a stand-in browser does not lay out: this tall, in a window this tall. */
+  const laid = (tall: number) => {
+    Object.defineProperty(body(), 'scrollHeight', { value: tall, configurable: true })
+    Object.defineProperty(body(), 'clientHeight', { value: 300, configurable: true })
+  }
+  const scrolled = (top: number) =>
+    act(async () => {
+      body().scrollTop = top
+      body().dispatchEvent(new Event('scroll'))
+    })
+  const open = (conversation: unknown[]) => seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null }, conversation })
+
+  test('keeps the newest in view however tall it is while the person is at the bottom, and leaves them where they read back', async () => {
+    await open(said(2))
+    laid(1000)
+    await open(said(3))
+    expect(body().scrollTop).toBe(1000)
+    // Read back: what the agent says next leaves the person where they are
+    await scrolled(200)
+    laid(1600)
+    await open(said(4))
+    expect(body().scrollTop).toBe(200)
+    // Back at the bottom, a message far taller than the window is followed all the same
+    await scrolled(1300)
+    laid(2500)
+    await open(said(5))
+    expect(body().scrollTop).toBe(2500)
+    // What the person sends brings them to the bottom from anywhere
+    await scrolled(500)
+    laid(2600)
+    await open([...said(5), { id: 'mine', who: 'person', text: 'And the June file', at: NOW + 9 }])
+    expect(body().scrollTop).toBe(2600)
+  })
+})

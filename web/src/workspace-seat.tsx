@@ -385,13 +385,8 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
 function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
   const { w, line } = p
   const body = useRef<HTMLDivElement>(null)
-  // It starts at the bottom, where the newest is, and stays there as more comes
-  const count = p.conversation.length
-  useEffect(() => {
-    void count
-    const b = body.current
-    if (b) b.scrollTop = b.scrollHeight
-  }, [count])
+  // It starts at the bottom, where the newest is, and stays there as more comes while the person is there
+  useNewest(body, p.conversation)
   const mode = modeLabel(w.harness, w.mode)
   // The box to type in has the keyboard as the seat opens, but not where it was opened to rename
   // the workspace: there the name's field has it, and would be left at once
@@ -517,6 +512,44 @@ function StateStrip(p: SeatProps & { app: string }) {
       {p.w.said && <span className="ws-clock">{ageSaid(p.w.said.at, p.now)}</span>}
     </div>
   )
+}
+
+/**
+ * Keeps a conversation's newest words in view while the person is at its bottom, as it opens and
+ * as more comes, however tall what comes is. Once the person scrolls up from the bottom to read
+ * back, what comes leaves them where they are, until they scroll down to it again or send
+ * something themselves.
+ */
+export function useNewest(scroller: RefObject<HTMLElement | null>, conversation: Said[], smooth = false) {
+  const stuck = useRef(true)
+  const drawn = useRef(false)
+  /** Where it was last scrolled to, by the person or from here. */
+  const last = useRef(0)
+  const mine = conversation.filter((m) => m.who === 'person').length
+  const sent = useRef(mine)
+  useEffect(() => {
+    const s = scroller.current
+    if (!s) return
+    const moved = () => {
+      if (s.scrollHeight - s.scrollTop - s.clientHeight < 24) stuck.current = true
+      else if (s.scrollTop < last.current) stuck.current = false
+      last.current = s.scrollTop
+    }
+    s.addEventListener('scroll', moved, { passive: true })
+    return () => s.removeEventListener('scroll', moved)
+  }, [scroller])
+  // Looked at each time the conversation is drawn, which is as anything in it changes
+  useLayoutEffect(() => {
+    if (mine > sent.current) stuck.current = true
+    sent.current = mine
+    const s = scroller.current
+    if (!s || !stuck.current || s.scrollHeight - s.scrollTop - s.clientHeight < 1) return
+    // Opened, it is at the bottom at once; what comes after is moved to
+    if (smooth && drawn.current) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' })
+    else s.scrollTop = s.scrollHeight
+    last.current = s.scrollTop
+    drawn.current = true
+  })
 }
 
 /** The conversation in the open seat: the person's words with where each has got to, the agent's words, and its lines of what it was doing folded between them. */
