@@ -517,6 +517,8 @@ export function PagesGrid({
           now={now}
           working={all.filter((c) => inFilter(c, 'working')).length}
           onWorking={() => {
+            // It counts the work of every agent app, and shows all it counted
+            setBy(null)
             setShowing('working')
             grid.current?.closest('.site')?.scrollTo?.({ top: 0 })
           }}

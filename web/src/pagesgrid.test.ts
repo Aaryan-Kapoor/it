@@ -949,6 +949,17 @@ describe('what starts an agent', () => {
     expect(names()).toEqual(['Test run time', 'Release notes for version 50'])
   })
 
+  test('the count shows every card it counts, with a filter by agent app taken off', async () => {
+    data['workspaces:list'] = [LISBON, { ...NOTES, harness: 'codex' }, PR, RUNS]
+    await draw()
+    await click(filter('Claude Code'))
+    const working = host.querySelector('.pl-working') as HTMLElement
+    expect(working.textContent).toBe('2 working')
+    await click(working)
+    expect([filter('Working').getAttribute('aria-pressed'), filter('Claude Code').getAttribute('aria-pressed')]).toEqual(['true', 'false'])
+    expect(names()).toEqual(['Test run time', 'Release notes for version 50'])
+  })
+
   test('with no pages and no workspaces there are no filters, and the pill is still there', async () => {
     data['workspaces:list'] = []
     data['artifacts:list'] = []
