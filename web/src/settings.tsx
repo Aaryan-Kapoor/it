@@ -54,17 +54,32 @@ interface DisplayRow {
   lockedTo?: { id: string; slug: string; title: string } | null
 }
 
+/** Turning notifications on here, refused in a sentence that says what stands in the way, and what to do, where they could not be turned on. */
+function pushOn(convex: ReturnType<typeof useConvex>): Promise<void> {
+  return turnOnPush(convex).then((r) => {
+    if (r === 'on') return
+    const said: Record<string, string> = {
+      'Blocked in this browser’s settings': 'Notifications are blocked for It in this browser’s settings. Allow them there, then turn this on again.',
+      'Not allowed': 'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',
+    }
+    throw new ConvexError({ code: 'unavailable', message: said[r] ?? `${r}.` })
+  })
+}
+
+/** What is said under a notifications switch where the browser has them blocked for It: turning it on cannot work until they are allowed there. */
+const PUSH_BLOCKED = 'Blocked in this browser’s settings'
+
 /**
  * One display in a list. The browser it is being read on may turn its own notifications on and
  * off and give itself a name. Naming another display and forgetting any are the owner's.
  * `along` says what forgetting it ends besides its own browser's pairing, when it ends more.
+ * What is refused is said under its name, where it was asked.
  */
 function DisplayItem({
   d,
   here,
   owner,
   now,
-  act,
   along = '',
   pages,
 }: {
@@ -72,11 +87,15 @@ function DisplayItem({
   here: boolean
   owner: boolean
   now: number
-  act: (p: Promise<unknown>) => Promise<void>
   along?: string
   /** The pages a display can be locked to, where the owner is offered that. */
   pages?: { id: string; title: string; version?: number | null }[]
 }) {
+  const [error, act] = useAct()
+  const refused = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (error) refused.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [error])
   const convex = useConvex()
   const rename = useMutation(api.displays.rename)
   const forget = useMutation(api.displays.forget)
@@ -166,6 +185,12 @@ function DisplayItem({
           </button>
         )}
       </span>
+      {/* What was refused, under its name and before its settings, and brought into sight */}
+      {error && (
+        <p ref={refused} className="error row-error" role="alert">
+          {error}
+        </p>
+      )}
       {/* What can be set for the display, a line each under its name */}
       <div className="row-settings">
         {here && support !== 'unsupported' && (
@@ -174,6 +199,7 @@ function DisplayItem({
             <span className="switch-text">
               Notifications
               {support === 'needs-install' && <small className="switch-sub">On an iPhone or iPad, add this site to the Home Screen first</small>}
+              {support === 'denied' && !d.push && <small className="switch-sub">{PUSH_BLOCKED}</small>}
             </span>
             <input
               type="checkbox"
@@ -183,11 +209,7 @@ function DisplayItem({
               onChange={() => {
                 // Turned off for the session that asked, and for no later one
                 const began = thisPairing()
-                return act(
-                  d.push
-                    ? turnOffPush(convex, () => thisPairing() === began)
-                    : turnOnPush(convex).then((r) => (r === 'on' ? undefined : Promise.reject(new Error(r)))),
-                )
+                return act(d.push ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex))
               }}
             />
           </label>
@@ -283,7 +305,6 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
   const alongWith = (display: string) =>
     goesAlong(paired?.find((s) => s.displays.some((d) => d.id === display))?.along ?? left?.find((l) => l.display === display)?.along, me)
   const now = useNow()
-  const [error, act] = useAct()
   const [adding, setAdding] = useState(false)
   const done = useCallback(() => setAdding(false), [])
   // Forget also ends descendants. Their counts must be known before its confirmation is offered.
@@ -296,14 +317,9 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
           Add a display
         </button>
       </header>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
       <ul className="rows panel">
         {displays.map((d) => (
-          <DisplayItem key={d.id} d={d} here={d.id === thisDisplay} owner now={now} act={act} along={alongWith(d.id)} pages={pages} />
+          <DisplayItem key={d.id} d={d} here={d.id === thisDisplay} owner now={now} along={alongWith(d.id)} pages={pages} />
         ))}
       </ul>
       <Network />
@@ -485,12 +501,19 @@ function Qr({ text }: { text: string }) {
   )
 }
 
-/** One switch on a line of its own, by its name. */
-function SwitchRow({ name, on, onChange, title }: { name: string; on: boolean; onChange: () => void; title?: string }) {
+/** One switch on a line of its own, by its name, with what stands in its way under the name where something does. */
+function SwitchRow({ name, on, onChange, title, sub }: { name: string; on: boolean; onChange: () => void; title?: string; sub?: string }) {
   return (
     <li className="row">
       <label className="switch switch--row" title={title}>
-        <span className="row-name">{name}</span>
+        {sub ? (
+          <span className="switch-text">
+            <span className="row-name">{name}</span>
+            <small className="switch-sub">{sub}</small>
+          </span>
+        ) : (
+          <span className="row-name">{name}</span>
+        )}
         <input type="checkbox" role="switch" aria-checked={on} checked={on} onChange={onChange} />
       </label>
     </li>
@@ -533,14 +556,11 @@ function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: P
           name="Notify when a page needs you"
           on={display.push}
           title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : undefined}
+          sub={support === 'denied' && !display.push ? PUSH_BLOCKED : undefined}
           onChange={() => {
             // Turned off for the session that asked, and for no later one
             const began = thisPairing()
-            void act(
-              display.push
-                ? turnOffPush(convex, () => thisPairing() === began)
-                : turnOnPush(convex).then((r) => (r === 'on' ? undefined : Promise.reject(new Error(r)))),
-            )
+            void act(display.push ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex))
           }}
         />
       )}
@@ -737,7 +757,7 @@ export function Settings({
       <section>
         <h3>This browser</h3>
         <ul className="rows panel">
-          {display && <DisplayItem d={display} here owner={false} now={now} act={act} />}
+          {display && <DisplayItem d={display} here owner={false} now={now} />}
           <li className="row">
             {/* What a screen may do is said where it can be read: what a browser paired as one can do is not to be looked for */}
             {owner ? (

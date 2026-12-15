@@ -30,14 +30,16 @@ vi.mock('convex/react', () => ({
   useQuery: (fn: unknown) => watched[getFunctionName(fn as never)],
 }))
 /** Whether the stand-in browser can be sent notifications, and what turning them on and off was asked for. */
-let pushes: 'ready' | 'unsupported' = 'unsupported'
+let pushes: 'ready' | 'unsupported' | 'denied' = 'unsupported'
+/** What turning them on answers: 'on', or the browser's short word for why not. */
+let pushAnswer = 'on'
 const pushAsked: string[] = []
 vi.mock('./push', async (original) => ({
   ...(await original<typeof import('./push')>()),
   pushSupport: () => pushes,
   turnOnPush: async () => {
     pushAsked.push('on')
-    return 'on'
+    return pushAnswer
   },
   turnOffPush: async () => void pushAsked.push('off'),
 }))
@@ -64,6 +66,7 @@ const type = (input: HTMLInputElement, value: string) =>
 beforeEach(() => {
   calls.length = 0
   pushes = 'unsupported'
+  pushAnswer = 'on'
   pushAsked.length = 0
   for (const name of Object.keys(answers)) delete answers[name]
   answers['sessions:inviteScreen'] = () => ({ code: CODE, expiresAt: Date.now() + 600_000 })
@@ -333,6 +336,59 @@ describe('a name another display has', () => {
     await type(host.querySelector('input[aria-label="Display name"]') as HTMLInputElement, ' Kitchen TV ')
     await press('Save')
     expect(host.textContent).toContain('Another screen is already called Kitchen TV. Pick another name.')
+  })
+
+  test('on the Displays page, is said under the display that was being named, and nowhere else', async () => {
+    const { ConvexError } = await import('convex/values')
+    answers['displays:rename'] = () => {
+      throw new ConvexError({ code: 'conflict', message: 'Another screen already has that name. Pick another name.', nameTaken: true })
+    }
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    const kitchen = () => [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll(':scope > li')][1]!
+    await act(async () => [...kitchen().querySelectorAll('button')].find((b) => b.textContent === 'Rename')!.click())
+    await type(kitchen().querySelector('input[aria-label="Display name"]') as HTMLInputElement, 'chrome on linux')
+    await act(async () => [...kitchen().querySelectorAll('button')].find((b) => b.textContent === 'Save')!.click())
+    expect([...host.querySelectorAll('[role="alert"]')].map((e) => [e.closest('li') === kitchen(), e.textContent])).toEqual([
+      [true, 'Another screen is already called chrome on linux. Pick another name.'],
+    ])
+    // The field stays open, beside what was said of it
+    expect(kitchen().querySelector('input[aria-label="Display name"]')).not.toBeNull()
+  })
+})
+
+describe('notifications that this browser blocks for It', () => {
+  test('its switches say so, and turned on, say what stands in the way and what to do, under the switch that was pressed', async () => {
+    pushes = 'denied'
+    pushAnswer = 'Blocked in this browser’s settings'
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    const mine = [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll(':scope > li')][0]!
+    const notifications = [...mine.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find((i) =>
+      i.closest('label')!.textContent!.startsWith('Notifications'),
+    )!
+    expect(notifications.closest('label')!.textContent).toBe('NotificationsBlocked in this browser’s settings')
+    await act(async () => notifications.click())
+    expect(pushAsked).toEqual(['on'])
+    expect([...host.querySelectorAll('[role="alert"]')].map((e) => [e.closest('li') === mine, e.textContent])).toEqual([
+      [true, 'Notifications are blocked for It in this browser’s settings. Allow them there, then turn this on again.'],
+    ])
+  })
+
+  test('as the browser’s question answered no says that, and any other word is said as it is', async () => {
+    pushes = 'ready'
+    const { Settings } = await import('./settings')
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {}, starting: true }))
+    const notify = () =>
+      [...host.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find((i) => i.closest('label')?.textContent === 'Notify when a page needs you')!
+    pushAnswer = 'Not allowed'
+    await act(async () => notify().click())
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(
+      'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',
+    )
+    pushAnswer = 'Could not turn on notifications'
+    await act(async () => notify().click())
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('Could not turn on notifications.')
   })
 })
 

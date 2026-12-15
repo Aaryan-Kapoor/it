@@ -3784,6 +3784,10 @@ form.row-main {
   width: min(18rem, 55%);
   max-width: none;
 }
+/* What a display refused, under its name, where it was asked */
+.row-error {
+  flex: 1 0 100%;
+}
 /* A choice in a row is drawn as a field, though it shares the bar's own choice of order */
 .list-view .grid-sort {
   height: var(--ctl-h);
