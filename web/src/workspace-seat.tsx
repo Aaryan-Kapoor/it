@@ -296,6 +296,14 @@ const Shield = ({ on }: { on: boolean }) => (on ? <div className="ws-shield" ari
 /** The seat, in whichever look the state and the page call for. */
 export function Seat(p: SeatProps) {
   const app = appName(p.w.harness)
+  // Closed with the keyboard, the open seat gives the keyboard to the button that opens it again,
+  // where it would otherwise fall to the page's foot, so that the person keeps their place
+  const opener = useRef<HTMLButtonElement>(null)
+  const wasOpen = useRef(p.open)
+  useEffect(() => {
+    if (wasOpen.current && !p.open && (document.activeElement === null || document.activeElement === document.body)) opener.current?.focus()
+    wasOpen.current = p.open
+  }, [p.open])
   const media = p.pageId ? (
     <div className="ws-media">
       <MediaBar page={p.pageId} />
@@ -303,11 +311,11 @@ export function Seat(p: SeatProps) {
   ) : null
   if (p.open) return <SeatPanel {...p} app={app} media={media} />
   // A call that carries a small page is shown with it, which the page's own place for the seat has no room for
-  if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} media={media} />
-  return <SeatCapsule {...p} app={app} media={media} />
+  if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} media={media} opener={opener} />
+  return <SeatCapsule {...p} app={app} media={media} opener={opener} />
 }
 
-function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
+function SeatCapsule(p: SeatProps & { app: string; media: ReactNode; opener: RefObject<HTMLButtonElement | null> }) {
   const { line } = p
   const kind = line.kind
   return (
@@ -345,6 +353,7 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
         <MoreButton menu={p.menu} />
         {/* One way to open the seat: where a notice asks something of the person, Open carries its mark and says it */}
         <button
+          ref={p.opener}
           type="button"
           className={`ws-b${p.alert ? ' has-alert' : ''}`}
           title={p.alert ?? 'Open'}
@@ -360,7 +369,7 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode }) {
   )
 }
 
-function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
+function SeatPlaced(p: SeatProps & { app: string; media: ReactNode; opener: RefObject<HTMLButtonElement | null> }) {
   const last = [...p.conversation].reverse().find((m) => m.who === 'agent')
   return (
     <section ref={p.box} className="ws-seat ws-seat--placed" style={p.placement.style} aria-label={`${p.app}, in this workspace`} {...shielded(p.settling)}>
@@ -387,7 +396,7 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
             </button>
           )}
           <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
-          <button type="button" className="ws-b ws-b--sm" title="Open" aria-label="Open the conversation" onClick={() => p.onOpen(true)}>
+          <button ref={p.opener} type="button" className="ws-b ws-b--sm" title="Open" aria-label="Open the conversation" onClick={() => p.onOpen(true)}>
             {I.expand(13)}
           </button>
           <MoreButton menu={p.menu} small apart />

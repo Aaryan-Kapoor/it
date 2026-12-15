@@ -658,3 +658,16 @@ test('words in a language written from right to left are laid out from the right
   expect(host.querySelector('.ws-m-you')!.getAttribute('dir')).toBe('auto')
   expect(host.querySelector('.ws-m-agent')!.getAttribute('dir')).toBe('auto')
 })
+
+test('closed with the keyboard, the open seat gives the keyboard to the button that opens it again', async () => {
+  const w = { ...W, call: null, waitsOn: null }
+  await seat({ open: true, w, line: { kind: 'idle', text: 'Done' } })
+  box().focus()
+  await seat({ open: false, w, line: { kind: 'idle', text: 'Done' } })
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Open the conversation')
+  // And where it is placed on the page
+  await seat({ open: true, w, line: { kind: 'idle', text: 'Done' } })
+  box().focus()
+  await seat({ open: false, w, line: { kind: 'idle', text: 'Done' }, placement: { placed: true, style: {} } })
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Open the conversation')
+})
