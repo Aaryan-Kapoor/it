@@ -32,8 +32,10 @@ vi.mock('convex/react', () => ({
         })
       : Promise.resolve(null)
   },
-  useQuery: () => notes,
+  useQuery: (fn: unknown) => (getFunctionName(fn as never) === 'displays:mine' ? mine : notes),
 }))
+/** This display, as the backend says it is. */
+let mine: { lockedTo: { slug: string } | null } | undefined
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root
@@ -211,4 +213,27 @@ test('what is shown over the screen is put away at once, as Escape over a page d
   })
   expect([put, host.querySelectorAll('.toast').length]).toEqual([true, 0])
   expect(putAwayToasts()).toBe(false)
+})
+
+test('on a display locked to a page, a notification about another page offers no way to it, and one about that page does', async () => {
+  const note = (id: string, slug: string) => ({
+    id,
+    text: `About ${slug}`,
+    slug,
+    workspace: null,
+    sticky: false,
+    buttons: [],
+    at: Date.now(),
+    seen: true,
+    answer: null,
+  })
+  mine = { lockedTo: { slug: 'gym' } }
+  try {
+    notes = [note('note-1', 'review'), note('note-2', 'gym')]
+    await drawn()
+    await act(async () => bell().click())
+    expect([...host.querySelectorAll('.notif-item')].map((i) => i.querySelector('.notif-open') !== null)).toEqual([false, true])
+  } finally {
+    mine = undefined
+  }
 })
