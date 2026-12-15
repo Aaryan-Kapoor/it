@@ -435,6 +435,35 @@ describe('what a document carries to the one that takes its place', () => {
     expect(heard).toBe(0)
   })
 
+  test('a dialog the person had open is opened again, as it was, and the keyboard put back in it', () => {
+    const dialog = '<dialog id="ask"><input id="who"></dialog><dialog id="side"></dialog>'
+    const old = used(page(dialog))
+    const modal = $<HTMLDialogElement>(old, '#ask')
+    // Opened over the document as a page opens one with showModal, which the stand-in browser marks as a browser does
+    modal.open = true
+    modal.matches = ((sel: string) => sel === ':modal') as never
+    $<HTMLInputElement>(old, '#who').value = 'Ana'
+    $<HTMLInputElement>(old, '#who').focus()
+    const carry = JSON.parse(JSON.stringify(carried(old)))
+    expect(carry.dialogs).toEqual([['#ask', true]])
+    const next = used(page(dialog))
+    const opened: string[] = []
+    for (const el of next.querySelectorAll<HTMLDialogElement>('dialog')) {
+      el.showModal = () => {
+        opened.push(`${el.id} over the page`)
+        el.open = true
+      }
+      el.show = () => {
+        opened.push(el.id)
+        el.open = true
+      }
+    }
+    putBack(next, carry)
+    expect(opened).toEqual(['ask over the page'])
+    expect($<HTMLInputElement>(next, '#who').value).toBe('Ana')
+    expect(next.activeElement).toBe($(next, '#who'))
+  })
+
   test('what the person never touched is not carried, so that what the new file says of it stands', () => {
     const old = used()
     const carry = carried(old)
