@@ -515,6 +515,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-wrap: wrap;
   min-height: 46px;
   padding: 8px 14px 9px;
   border-top: 1px solid var(--line);
@@ -548,6 +549,12 @@
 .cp-w[data-other] {
   font-weight: 650;
 }
+/* A name too long for the row is cut at its end, and never drawn over what is beside it */
+.cp-cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .cp-w--path {
   max-width: 340px;
   font-family: var(--mono);
@@ -566,6 +573,15 @@
   display: flex;
   align-items: center;
   gap: 4px;
+}
+/* Where the row has no room for all it holds, the screen goes onto a line of its own, at the right */
+.cp-show {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+}
+.cp-label {
+  flex: none;
 }
 .cp-note {
   gap: 8px;

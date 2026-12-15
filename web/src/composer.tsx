@@ -453,7 +453,7 @@ export function Composer({
       {phone && notice && <div className="cp-note-row">{notice}</div>}
       <div className="cp-where">
         {!phone && <Glyph name="server" size={14} className="cp-wg" />}
-        {control('machine', 'cp-w', 'Machine', machineSaid(c, now), { lit: c.lit === 'machine' })}
+        {control('machine', 'cp-w', 'Machine', <span className="cp-cut">{machineSaid(c, now)}</span>, { lit: c.lit === 'machine' })}
         {control(
           'folder',
           'cp-w cp-w--path',
@@ -468,7 +468,7 @@ export function Composer({
           <span className="cp-show">
             {!phone && <Glyph name="display" size={14} className="cp-wg" />}
             <span className="cp-label">Show on</span>
-            {control('show', 'cp-w', 'Show on', shown?.name ?? 'this screen', { other: showId !== null })}
+            {control('show', 'cp-w', 'Show on', <span className="cp-cut">{shown?.name ?? 'this screen'}</span>, { other: showId !== null })}
           </span>
         )}
       </div>

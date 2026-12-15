@@ -611,7 +611,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
           </span>
         )}
         <span className="cp-grow" />
-        {control('machine', 'cp-w', 'Machine', machineSaid(c, now), { lit: c.lit === 'machine' })}
+        {control('machine', 'cp-w', 'Machine', <span className="cp-cut">{machineSaid(c, now)}</span>, { lit: c.lit === 'machine' })}
         {control(
           'folder',
           'cp-w cp-w--path',
