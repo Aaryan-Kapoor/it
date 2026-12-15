@@ -331,3 +331,22 @@
     font-size: 15px;
   }
 }
+
+/* With the system's own colours forced, as Windows High Contrast does, what is said only in a fill
+   or a shadow is not drawn: the row of a card's menu that has the keys is given an outline, a
+   card its edge, and the dots that say a state, and that a card finished unseen, are drawn in the
+   system's colour of text */
+@media (forced-colors: active) {
+  .menu-pop button:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .card-preview::after {
+    border: 1px solid CanvasText;
+  }
+  .grid-dot,
+  .card-unseen {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}

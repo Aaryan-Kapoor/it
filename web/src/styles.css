@@ -6602,7 +6602,8 @@ fieldset.media-bar {
   .page-talk-box:focus {
     outline: 2px solid Highlight;
   }
-  .finder-result--active {
+  .finder-result--active,
+  .pop [data-row]:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
