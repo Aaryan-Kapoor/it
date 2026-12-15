@@ -788,12 +788,15 @@ export function Settings({
       // another tab: what is here is then the new person's, and only what was kept under the
       // erased person's id goes
       forgetAll(user)
-      noteErased()
+      noteErased(false)
       // This browser's session went with everything else. It is ended here as well, so that the
       // browser lets go of its cookie, unless the browser has been paired again meanwhile
-      const out = thisPairing() !== began || (await endSession())
+      const still = thisPairing() === began
+      const out = !still || (await endSession())
       // And whatever the site wrote here while it was still on screen goes with the rest
       if (!current().paired) forgetAll(user)
+      // Said in every tab of the browser, and after a reload, where it is still the erased person's
+      if (still && !current().paired) noteErased()
       // The backend could not be reached to end it: the session is over there all the same, and the site finds that out for itself
       if (!out) {
         doneLeaving()

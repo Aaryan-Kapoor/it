@@ -471,8 +471,9 @@ describe('erasing everything', () => {
     expect(calls).toEqual([{ fn: 'account:requestDeletion', args: { confirm: 'erase everything', user: 'user-1' } }])
     // Its session is ended by name, and then it asks what this browser is now
     expect(asked).toEqual(['/session/end', '/session/token'])
-    // And the browser that asked for the erasing keeps nothing of It's from that moment
-    expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)]).toEqual(['another-programs'])
+    // And the browser that asked for the erasing keeps nothing of It's from that moment, but that
+    // it was erased, for its other tabs and a reload to say what to run, until it is paired again
+    expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)].sort()).toEqual(['another-programs', 'it.erased'])
   })
 
   test('when the backend refuses, nothing is ended here and the person is told what it said', async () => {

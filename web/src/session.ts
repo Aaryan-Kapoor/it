@@ -13,7 +13,7 @@
 // document and has no cookies at all. What the site remembers is in the browser's storage,
 // which is kept apart for each port.
 import { useCallback, useMemo, useSyncExternalStore } from 'react'
-import { COOKIES, forgetAll, keepFor, keptFor, letGoElsewhere } from './lib'
+import { COOKIES, erasedNoMore, forgetAll, keepFor, keptFor, letGoElsewhere } from './lib'
 
 /** What a session may do: everything, or what a screen may, which is to open any page and answer on it. */
 export type Role = 'owner' | 'screen'
@@ -559,6 +559,7 @@ export async function pair(typed: string, tries = 1): Promise<void> {
   // Whatever else came of it, a code that was held is held no more: it is spent, or was refused
   held = null
   if (outcome !== 'paired') return set({ ...state, code: outcome, wait: null })
+  erasedNoMore()
   letGo()
   tellOtherTabs()
   set({ ...state, code: null, wait: null })

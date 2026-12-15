@@ -43,6 +43,7 @@ import {
   usePath,
   useStored,
   wasErasedHere,
+  watchErased,
 } from './lib'
 import { Machines } from './machines'
 import { forgetGrants } from './media'
@@ -266,7 +267,8 @@ function NotPaired() {
   // Opened with a screen's code, it offers that alone, and the owner's way in only when asked for
   const [asOwner, setAsOwner] = useState(false)
   const screenOnly = code === 'screen' && !asOwner
-  const erased = wasErasedHere()
+  // Heard of from another tab too, which erased everything while this one was open
+  const erased = useSyncExternalStore(watchErased, wasErasedHere)
   return (
     <main className="door">
       <div className="door-card">
@@ -1510,6 +1512,9 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
   override render() {
     if (!this.state.error) return this.props.children
     if (this.state.asking) return <Splash note="Connecting…" />
+    // On its way out by its own doing, as when everything was just erased here: what it is refused
+    // meanwhile is no fault, and nothing is said of one before the screen that says how to pair
+    if (isLeaving()) return <Splash />
     return (
       <main className="splash" role="alert">
         <span className="mark">
