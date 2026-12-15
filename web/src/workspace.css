@@ -1819,3 +1819,10 @@
     font-size: 16px;
   }
 }
+
+/* Where there are no keys, as on a phone or a tablet, no key is named beside a choice */
+@media (hover: none) and (pointer: coarse) {
+  .ws-mi-k .kbd {
+    display: none;
+  }
+}
