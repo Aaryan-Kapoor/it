@@ -364,9 +364,16 @@ export const NEWS: News[] = [
 ]
 
 const hearers = new Set<(open: boolean) => void>()
+/**
+ * What the keys go back to when What's new closes: what opened it, or, where that was a row of a
+ * menu that closes as it is chosen, the button that opens the menu.
+ */
+let openedFrom: HTMLElement | null = null
 /** Opens What's new, wherever it is drawn. Counted here, where the person opens it, and never by what it shows (used.ts). */
 export function openWhatsNew(): void {
   used('news_open')
+  const at = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  openedFrom = at?.closest('[role="menu"]')?.parentElement?.querySelector<HTMLElement>('[aria-haspopup="menu"]') ?? at
   for (const fn of hearers) fn(true)
 }
 /** Whether What's new is open, and how to close it. */
@@ -380,7 +387,15 @@ export function useWhatsNew(): [boolean, () => void] {
 }
 
 /** What's new, one thing at a time: the arrows and its own buttons go from one to the next. */
-export function WhatsNew({ onClose, news = NEWS }: { onClose: () => void; news?: readonly News[] }) {
+export function WhatsNew({ onClose: close, news = NEWS }: { onClose: () => void; news?: readonly News[] }) {
+  // Closed, the keys go back to what opened it where nothing else has them, once it has gone
+  const onClose = () => {
+    const back = openedFrom
+    close()
+    requestAnimationFrame(() => {
+      if (back?.isConnected && (document.activeElement === document.body || document.activeElement === null)) back.focus()
+    })
+  }
   const [at, setAt] = useState(0)
   const item = news[Math.min(at, news.length - 1)]
   const last = at >= news.length - 1

@@ -1,0 +1,68 @@
+// What's new (whatsnew.tsx), opened from the bar's More menu as the site opens it: closed, the keys
+// go back to the button that opened the menu, which has closed meanwhile.
+import { act, createElement, Fragment } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, expect, test } from 'vitest'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+let root: Root
+let host: HTMLElement
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+const frame = () => act(() => new Promise((r) => requestAnimationFrame(() => r(undefined))))
+
+/** The bar's More menu and What's new beside it, as the site draws them. */
+async function bar() {
+  const { useState } = await import('react')
+  const { openWhatsNew, useWhatsNew, WhatsNew } = await import('./whatsnew')
+  function Bar() {
+    const [menu, setMenu] = useState(false)
+    const [news, closeNews] = useWhatsNew()
+    return createElement(
+      Fragment,
+      null,
+      createElement(
+        'div',
+        { className: 'menu' },
+        createElement('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-label': 'More', onClick: () => setMenu(!menu) }),
+        menu &&
+          createElement(
+            'div',
+            { role: 'menu', onClick: () => setMenu(false) },
+            createElement('button', { type: 'button', role: 'menuitem', onClick: openWhatsNew }, 'What’s new'),
+          ),
+      ),
+      news ? createElement(WhatsNew, { onClose: closeNews }) : null,
+    )
+  }
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+  await act(async () => root.render(createElement(Bar)))
+  const more = host.querySelector('[aria-label="More"]') as HTMLButtonElement
+  await act(async () => more.click())
+  const item = host.querySelector('[role="menuitem"]') as HTMLButtonElement
+  item.focus()
+  await act(async () => item.click())
+  return more
+}
+
+test('closed with Escape or its own button, it gives the keys back to the More button, the menu row that opened it being gone', async () => {
+  const more = await bar()
+  expect(host.querySelector('[role="menu"]')).toBeNull()
+  expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+  await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  await frame()
+  expect(host.querySelector('[role="dialog"]')).toBeNull()
+  expect(document.activeElement).toBe(more)
+  // And again, closed with its Close
+  await act(async () => more.click())
+  const item = host.querySelector('[role="menuitem"]') as HTMLButtonElement
+  item.focus()
+  await act(async () => item.click())
+  await act(async () => (host.querySelector('.modal-close') as HTMLButtonElement).click())
+  await frame()
+  expect(document.activeElement).toBe(more)
+})
