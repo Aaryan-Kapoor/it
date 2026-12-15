@@ -1826,3 +1826,10 @@
     display: none;
   }
 }
+
+/* On the narrowest phones the closed seat keeps its room for what the agent is doing, before its clock */
+@media (max-width: 359px) {
+  .ws-cap .ws-clock {
+    display: none;
+  }
+}
