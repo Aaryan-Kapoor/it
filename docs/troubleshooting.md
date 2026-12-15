@@ -13,7 +13,7 @@ This is the one to check first, and it takes a minute. What you did is kept mean
 
 ## A start that came to nothing
 
-A workspace whose agent app could not be started, or ended before its agent joined, says so in the workspace, by one of these codes, and its card on Pages says that it could not start. The service's log says the same code for the start, by the workspace's id, and `it service logs` on that machine prints it. It shows nothing of what an agent app prints, so where the app itself went wrong, the reason is in the app: start it yourself in that folder, at a terminal on that machine, and it says why.
+A workspace whose agent app could not be started, or ended before its agent joined, says so in the workspace, by one of these codes, and its card on Pages says so in a few words: "Could not start" for most of them. The service's log says the same code for the start, by the workspace's id, and `it service logs` on that machine prints it. It shows nothing of what an agent app prints, so where the app itself went wrong, the reason is in the app: start it yourself in that folder, at a terminal on that machine, and it says why.
 
 | Code | What it means | What to do |
 |---|---|---|
@@ -28,14 +28,18 @@ A workspace whose agent app could not be started, or ended before its agent join
 | `t3_no_model` | T3 Code has no model chosen for that agent app yet | Start a thread of that app in T3 Code once, which chooses one |
 | `t3_mode` | T3 Code has no mode that allows as little as the one chosen | Choose a mode that allows more |
 | `t3_refused` | T3 Code refused to launch the thread, as where it runs no conversation of that agent app | Start a thread of that app in T3 Code's own window to see why, or start the app with its own command instead |
-| `exited` | The agent app ended with an error before its agent joined the workspace | Start the app yourself in that folder to see what it says. Its sign-in, its settings and its approvals are the usual causes |
+| `exited` | The agent app ended with an error. Where its agent had said something through `it` first, it had begun, and the workspace says that it stopped with an error, and what you type carries its conversation on | Start the app yourself in that folder to see what it says. Its sign-in, its settings and its approvals are the usual causes |
 | `timed_out` | The run went on for longer than It lets one: an hour with nothing heard of it through `it`, or eight hours in all | Look at the conversation in the app's own window to see where it stopped, and try again |
-| `never_joined` | The agent app ended well, and its agent never ran `it` in that conversation | Run `it status` on that machine. An agent that could not reach It, as in Codex's sandbox without It's rule, or that did not load the agent skill, never joins |
+| `never_joined` | The agent app ended well, and its agent never ran `it` in that conversation, or, in Claude Code, whose conversation It names before it begins, never said anything through `it` nor opened a page | Run `it status` on that machine. An agent that could not reach It, as in Codex's sandbox without It's rule, or that did not load the agent skill, never joins |
 | `cut_off` | It stopped on that machine after the start was handed over and before the agent app was begun, and for that app It cannot tell whether it ever began. Nothing more is run for it | Start it again. Where the app did begin, its conversation is in the app, and you can open it there |
-| `machine_gone` | The machine was removed from It | Start the workspace on another machine |
+| `machine_gone` | The machine was removed from It. A start that had failed before keeps its own code | Start the workspace on another machine |
 | `unknown` | Anything else | Read the service's log on that machine |
 
-A start for a machine that went off after you asked waits, and the workspace says so, until the machine is back. Try again on another machine where you would rather not wait.
+A start for a machine that went off after you asked waits, and the workspace says so, until the machine is back. Try again on another machine where you would rather not wait. A machine starts three agent apps for workspaces at a time, and a start that comes while three are still on their first turn waits for one of them to end: the workspace says so, and its card says "Waiting to start".
+
+## A workspace that says what It cannot know
+
+A workspace whose machine went quiet while its agent was working says that the machine is not answering, and that whether the agent is still at work there is not known, as the bar above a page does. Stop can still be asked, and is kept for the machine. One whose agent was working when It stopped on its machine, for an update, a restart or a crash, says that it was cut off: what you type to it carries the conversation on, and the agent is told that its turn was cut off. One whose machine could not reopen its conversation for what you sent it, as where the app's sign-in has run out, says so with the machine's own words, and It tries no more until the conversation runs: open it in the agent app yourself, or carry it on in a terminal with the command the workspace gives, and what you sent reaches it there. While the browser cannot reach It, a workspace says that what it shows may be out of date, and its clocks stop.
 
 ## A started agent that says nothing
 

@@ -12,7 +12,7 @@ import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
 import { log } from './lib/log'
 import { bump, nextSequence } from './lib/tally'
-import { followPage, workspaceOf, workspaceOfPage } from './lib/workspace'
+import { faceGoes, followPage, workspaceOf, workspaceOfPage } from './lib/workspace'
 import { session } from './schema'
 import { turnOf } from './turns'
 
@@ -294,6 +294,8 @@ export async function removeArtifact(ctx: MutationCtx, a: Doc<'artifacts'>) {
     .withIndex('by_user', (q) => q.eq('userId', a.userId))
     .take(QUOTA.displays)
   for (const d of displays) if (d.lockedTo?.artifactId === a._id) await ctx.db.patch(d._id, { lockedTo: undefined, lockEnded: Date.now() })
+  // A workspace that showed it shows the page of its conversation opened before it, where there is one
+  await faceGoes(ctx, a)
   const job = await ctx.db.insert('deletions', { userId: a.userId, artifactId: a._id, slug: a.slug, title: a.title, requestedAt: Date.now(), attempts: 0 })
   await ctx.db.delete(a._id)
   await ctx.scheduler.runAfter(0, internal.retention.purgeArtifact, { artifactId: a._id, deletionId: job })

@@ -7,7 +7,6 @@
 import {
   ALIVE,
   type AttentionCall,
-  type StartFailure,
   type StartModel,
   type StartModelOffer,
   type StartModels,
@@ -15,6 +14,7 @@ import {
   startRoute,
   WAKE_MODES,
   type WorkspaceFacts,
+  type WorkspaceFailure,
   type WorkspaceStatus,
   wakeModeOf,
   workspaceStatus,
@@ -32,7 +32,7 @@ export interface WorkspaceRow {
   machine: { id: string; name: string | null }
   folder: string
   status: WorkspaceStatus
-  failure: StartFailure | null
+  failure: WorkspaceFailure | null
   stopping: boolean
   facts?: WorkspaceFacts
   said: { text: string; at: number } | null
@@ -123,7 +123,7 @@ export interface PageRow {
 // ---------- how a workspace stands ----------
 
 /** A workspace's status by the clock now: the backend's facts worked out again, since a machine that goes quiet says nothing of it. */
-export function standing(w: WorkspaceRow, now: number): { status: WorkspaceStatus; failure: StartFailure | null; stopping: boolean } {
+export function standing(w: WorkspaceRow, now: number): { status: WorkspaceStatus; failure: WorkspaceFailure | null; stopping: boolean } {
   if (!w.facts) return { status: w.status, failure: w.failure, stopping: w.stopping }
   return workspaceStatus(w.facts, now)
 }

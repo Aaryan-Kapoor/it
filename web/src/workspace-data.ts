@@ -2,7 +2,7 @@
 // worked out again as time passes, the agent's recent lines, what the person types (kept in this
 // browser until It has it, as a click is), and the person's own controls over it.
 
-import { type StartFailure, TAKES } from '@it/protocol'
+import { TAKES, type WorkspaceFailure } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { appChoiceName } from './appmark'
@@ -210,7 +210,7 @@ export function filesNotAgain(files: readonly FileSaid[]): string | null {
  */
 export function useRemedies(
   w: Again,
-  failure: StartFailure | null,
+  failure: WorkspaceFailure | null,
   words: FailureWords,
   machines: readonly MachineRow[] | undefined,
   now: number,

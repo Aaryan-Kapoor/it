@@ -5946,11 +5946,14 @@ describe('whether a turn of a page’s conversation is running, as its machine s
     // Its add-on went quiet in the middle of the turn: nothing is known of that one conversation
     await m.as.mutation(api.turns.say, { for: SESSION })
     expect([await turn('plan'), (await turn('other'))?.endedAt, (await turn('elsewhere'))?.endedAt]).toEqual([null, null, null])
-    // The machine's connector starts, and knows of none of its turns. Another machine's are as they were
+    // The machine's connector starts, and knows of none of its turns. Another machine's are as they were.
+    // Those it said were running are kept as cut off then, for their workspaces, and are nothing to a page
     await m.as.mutation(api.turns.say, { for: SESSION, running: true })
     await m.as.mutation(api.turns.say, {})
     expect([await turn('plan'), await turn('other'), (await turn('elsewhere'))?.endedAt]).toEqual([null, null, null])
-    expect((await turns(t)).map((row) => row.machineId)).toEqual([desktop.id])
+    const left = await turns(t)
+    expect(left.filter((row) => row.machineId === desktop.id)).toHaveLength(1)
+    expect(left.filter((row) => row.machineId !== desktop.id).every((row) => row.cut === true && row.endedAt !== undefined)).toBe(true)
   })
 
   test('a machine that is revoked takes what it said with it, and so does one that gives up its own access', async () => {

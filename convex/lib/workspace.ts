@@ -135,6 +135,26 @@ export async function faceOnBinding(ctx: MutationCtx, ws: Doc<'workspaces'>) {
 }
 
 /**
+ * A page is being removed. Where it is the page a workspace shows, the workspace shows the page
+ * its conversation opened last of those it still has, as when it was bound, or none where it has
+ * none left: the workspace does not go back to its words while one of its pages is there.
+ */
+export async function faceGoes(ctx: MutationCtx, page: Doc<'artifacts'>) {
+  if (!page.machineId || !page.session || page.workspace !== undefined) return
+  const ws = await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id)
+  if (!ws || ws.face !== page._id || ws.conversation === undefined) return
+  const pages = await ctx.db
+    .query('artifacts')
+    .withIndex('by_user_conversation', (q) => q.eq('userId', ws.userId).eq('session.harness', ws.harness).eq('session.id', ws.conversation))
+    .take(QUOTA.artifacts)
+  let last: Doc<'artifacts'> | null = null
+  for (const p of pages)
+    if (p._id !== page._id && p.machineId === ws.machineId && p.workspace === undefined && p.currentVersion !== undefined && p.openedAt !== undefined)
+      if (!last || p.openedAt > (last.openedAt ?? 0)) last = p
+  await ctx.db.patch(ws._id, { face: last?._id })
+}
+
+/**
  * Asks one display of the person's to bring a page up, as the owner's browser does with
  * `displays.showOn`, and says what came of it: `shown`; `notPaired` where the display's browser's
  * pairing has ended, which shows nothing until it is paired again; or `locked` where it is

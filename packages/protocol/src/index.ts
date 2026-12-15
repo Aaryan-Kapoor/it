@@ -1141,10 +1141,26 @@ export const timeBand = (ms: number): TimeBand =>
  * How a workspace stands, as the site says it: `waiting` for its machine to take the start,
  * `starting` while the app is being started and its agent has not yet joined, `working` while a
  * turn of its conversation runs, `idle` between turns, `failed` with a code from
- * `START_FAILURES`, and `stopped` once the person stopped it and it has not been set going since.
+ * `START_FAILURES` or `not_woken`, and `stopped` once the person stopped it and it has not been
+ * set going since. And two that say what It cannot know: `unreachable` while its machine is not
+ * heard from and a turn or a run of it was going when it last was, so that whether the agent still
+ * works there is not known; and `cut` where a turn of it was going when It stopped on its machine,
+ * which ended the app It ran there, so that the agent is between turns without having finished one.
  */
-export const WORKSPACE_STATUSES = ['waiting', 'starting', 'working', 'idle', 'failed', 'stopped'] as const
+export const WORKSPACE_STATUSES = ['waiting', 'starting', 'working', 'idle', 'failed', 'stopped', 'unreachable', 'cut'] as const
 export type WorkspaceStatus = (typeof WORKSPACE_STATUSES)[number]
+/**
+ * Why a workspace failed: why its start came to nothing (`START_FAILURES`), or `not_woken`, where
+ * its machine tried to reopen its conversation for something the person sent it and could not,
+ * and nothing of it has run since.
+ */
+export type WorkspaceFailure = StartFailure | 'not_woken'
+
+/**
+ * How many workspaces' apps a machine starts at once. A start runs for as long as its agent's
+ * first turn does, and one that comes while so many run waits, untaken, until one of them ends.
+ */
+export const STARTS_AT_ONCE = 3
 
 /** What a workspace's status is worked out from, as the backend gives it with each workspace. */
 export interface WorkspaceFacts {
@@ -1157,14 +1173,28 @@ export interface WorkspaceFacts {
   via: StartVia | null
   /** A run of its conversation that its machine says it is running, and whether the person has asked for it to stop. */
   run: { since: number; stopping: boolean } | null
-  /** What its machine last said of a turn of its conversation. */
-  turn: { since: number; endedAt: number | null } | null
+  /**
+   * What its machine last said of a turn of its conversation. `cut` where the turn was going when
+   * It stopped on that machine: It started again knowing nothing of it, and the turn is taken to
+   * have ended then. Backends from before say no `cut`.
+   */
+  turn: { since: number; endedAt: number | null; cut?: boolean } | null
   /** How the start's run ended, where its machine has said. */
   ended: { at: number; outcome: 'ok' | 'failed' | 'stopped'; failure: StartFailure | null } | null
   /** When the person last asked for it to stop. */
   stoppedAt: number | null
   /** When its machine was last heard from (null where it has no connector), whether it said it was stopping, and whether it was removed. */
   machine: { seenAt: number | null; off: boolean; revoked: boolean }
+  /**
+   * Whether its agent has been heard from through It: said something, said what it was doing,
+   * opened a page, or bound its conversation itself. Backends from before do not say, and an
+   * agent is then taken to have been heard from wherever It knows its conversation.
+   */
+  heard?: boolean
+  /** When its machine last said it could not reopen its conversation, and why in its own words, where it has said so and has not run it since. Backends from before do not say. */
+  woke?: { at: number; why: string } | null
+  /** While its start waits for its machine to take it: how many other starts that machine is running now (`STARTS_AT_ONCE`). Backends from before do not say. */
+  ahead?: number
 }
 
 /**
@@ -1172,9 +1202,10 @@ export interface WorkspaceFacts {
  * place it is worked out: the backend gives it with each workspace, and the site works it out
  * again as time passes, since a machine that goes quiet says nothing of it.
  */
-export function workspaceStatus(f: WorkspaceFacts, now: number): { status: WorkspaceStatus; failure: StartFailure | null; stopping: boolean } {
-  const is = (status: WorkspaceStatus, failure: StartFailure | null = null) => ({ status, failure, stopping: f.run?.stopping === true })
-  if (f.machine.revoked) return is('failed', 'machine_gone')
+export function workspaceStatus(f: WorkspaceFacts, now: number): { status: WorkspaceStatus; failure: WorkspaceFailure | null; stopping: boolean } {
+  const is = (status: WorkspaceStatus, failure: WorkspaceFailure | null = null) => ({ status, failure, stopping: f.run?.stopping === true })
+  // A machine that was removed runs nothing more of it. A start that had failed before keeps its own reason
+  if (f.machine.revoked) return is('failed', f.ended?.outcome === 'failed' ? (f.ended.failure ?? 'unknown') : 'machine_gone')
   if (f.startStopped) return is('stopped')
   if (f.start === 'pending') return is('waiting')
   if (f.start === 'leased') return is('starting')
@@ -1182,16 +1213,28 @@ export function workspaceStatus(f: WorkspaceFacts, now: number): { status: Works
   // What the person did since stopping it: a turn or a run begun after the stop has set it going again
   const since = Math.max(f.turn?.since ?? 0, f.run?.since ?? 0)
   const stopped = f.stoppedAt !== null && since <= f.stoppedAt
-  if (online && f.turn && f.turn.endedAt === null && !stopped) return is('working')
+  const turning = f.turn !== null && f.turn.endedAt === null
+  if (online && turning && !stopped) return is('working')
   if (online && f.run && !stopped) return is(f.bound ? 'working' : 'starting')
-  if (stopped) return is('stopped')
+  // Its machine has gone quiet in the middle of a turn or a run: it may have ended them, or not, and cannot say.
+  // A run the person asked to stop is still that until the machine is back to be told
+  if (!online && (turning || f.run) && (!stopped || f.run?.stopping)) return is('unreachable')
+  // Its machine could not reopen it for something the person sent it, and nothing of it has run since, a stop included
+  const woke = f.woke && f.woke.at > since && (f.stoppedAt === null || f.woke.at > f.stoppedAt) ? f.woke : null
+  if (stopped && !woke) return is('stopped')
+  if (woke) return is('failed', 'not_woken')
+  // A turn that was going when It stopped there, and nothing has run since. A thread of T3 Code is no run of It's, and goes on
+  const cut = f.turn?.cut === true && f.via !== 't3'
   // Its start ended, and nothing has run since
   if (f.ended && since <= f.ended.at) {
     if (f.ended.outcome === 'stopped') return is('stopped')
     if (f.ended.outcome === 'failed') return is('failed', f.ended.failure ?? 'unknown')
     // T3 Code runs the agent in its thread after It has opened it, and the agent joins when it first runs `it`
-    if (!f.bound) return f.via === 't3' ? is('starting') : is('failed', 'never_joined')
+    if (f.via === 't3') {
+      if (!f.bound) return is('starting')
+    } else if (!cut && (!f.bound || f.heard === false)) return is('failed', 'never_joined')
   }
+  if (cut) return is('cut')
   return is(f.bound ? 'idle' : 'starting')
 }
 
@@ -1239,9 +1282,9 @@ export interface AttentionCall {
 /**
  * What a workspace waits on the person for, where it waits on them:
  * - `call`: its agent called for them with `it attention`, for the workspace or for the page it
- *   shows, the call is still open, and the workspace has not failed. The call is the
- *   workspace's `call`.
- * - `page`: no call is open, its agent is between turns, it has a page it shows, the agent
+ *   shows, and the call is still open, whatever became of the agent's run since: it can still be
+ *   answered. The call is the workspace's `call`.
+ * - `page`: no call is open, its agent is between turns that it ended, it has a page it shows, the agent
  *   has answered (said something, published or changed that page's state) since the person last
  *   typed to it or answered it, and nothing the person did on that page waits for the agent.
  *   The choice is on the page.

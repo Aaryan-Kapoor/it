@@ -25,6 +25,7 @@ import {
   fileName,
   fileType,
   HARNESSES,
+  isWorkspaceId,
   LIMITS,
   MESSAGE,
   type MessageFate,
@@ -113,9 +114,12 @@ async function setNow(ctx: MutationCtx, ws: Doc<'workspaces'>, now: Doc<'workspa
 }
 /**
  * The call a workspace shows: the one its agent made for the workspace itself, or else the one it
- * made for the page the workspace shows.
+ * made for the page the workspace shows. None for one that is archived, or whose machine was
+ * removed: such a call ends with that (`archive`, `revokeMachine`), and one an It from before left
+ * open is not shown.
  */
-async function callOf(ctx: QueryCtx, ws: Doc<'workspaces'>, face: Doc<'artifacts'> | null): Promise<AttentionCall | null> {
+async function callOf(ctx: QueryCtx, ws: Doc<'workspaces'>, face: Doc<'artifacts'> | null, machine: Doc<'machines'> | null): Promise<AttentionCall | null> {
+  if (ws.archivedAt !== undefined || !machine || machine.revoked) return null
   const c = (await openCall(ctx, ws.page)) ?? (face ? await openCall(ctx, face._id) : null)
   return c ? callSaid(c) : null
 }
@@ -134,12 +138,16 @@ const isOn = (m: Doc<'machines'>) => !m.revoked && m.connectorVersion !== undefi
 const noted = (ws: Doc<'workspaces'>) => ({ harness: ws.harness, sessionId: ws.conversation ?? ws.key })
 
 /** What a workspace's status is worked out from (`workspaceStatus`). */
-async function factsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null): Promise<WorkspaceFacts> {
+async function factsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null, now: Doc<'workspaceNow'> | null): Promise<WorkspaceFacts> {
   const start = ws.start ? await ctx.db.get(ws.start) : null
   const at = noted(ws)
-  const run = machine && !machine.revoked ? (machine.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
-  const turn = ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }) : null
+  const live = machine && !machine.revoked ? machine : null
+  const run = live ? (live.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
+  const turn = ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }, true) : null
+  // What its machine last said of not being able to reopen it: the page's bar says the same (`artifacts.list`)
+  const woke = live ? (live.fails ?? []).find((f) => f.harness === at.harness && f.sessionId === at.sessionId) : undefined
   return {
+    ...(start?.delivery === 'pending' && live ? { ahead: await startsRunning(ctx, live) } : {}),
     start: start ? start.delivery : null,
     startStopped: start?.route === 'stopped',
     bound: ws.conversation !== undefined,
@@ -163,7 +171,30 @@ async function factsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
       off: machine?.offAt !== undefined,
       revoked: !machine || machine.revoked,
     },
+    // Its agent ran `it`: said something or what it was doing, opened a page, or bound its
+    // conversation itself, once its run had begun. A conversation It chose the id of, as Claude
+    // Code's, is bound before its app begins, which says nothing of its agent
+    heard:
+      now?.firstHeardAt !== undefined ||
+      ws.face !== undefined ||
+      (ws.boundAt !== undefined && (ws.beganAt === undefined || ws.boundAt >= ws.beganAt) && ws.via !== 't3'),
+    woke: woke ? { at: woke.at, why: woke.why } : null,
   }
+}
+
+/**
+ * How many workspaces' starts a machine is running now: the runs it noted that are a workspace's
+ * start run (`began`), and not a conversation it reopened. A start that comes while
+ * `STARTS_AT_ONCE` of them run waits to be taken until one ends.
+ */
+async function startsRunning(ctx: QueryCtx, machine: Doc<'machines'>): Promise<number> {
+  let n = 0
+  for (const r of machine.runs ?? []) {
+    if (!r.run) continue
+    const ws = isWorkspaceId(r.sessionId) ? await workspaceByKey(ctx, machine.userId, r.sessionId) : await workspaceOf(ctx, machine._id, r.harness, r.sessionId)
+    if (ws && ws.machineId === machine._id && ws.run?.name === r.run) n++
+  }
+  return n
 }
 
 /** The page a workspace shows, where its conversation has opened one and still has it. */
@@ -175,10 +206,10 @@ async function faceOf(ctx: QueryCtx, ws: Doc<'workspaces'>): Promise<Doc<'artifa
 
 /**
  * What a workspace waits on the person for (`WorkspaceWaitsOn`): a call its agent made that is
- * open, unless the workspace failed; or, with no call open and its agent between turns, the
- * agent having answered since the person last typed to it or answered it, on the page it shows
- * where it has one and nothing done on that page waits for the agent, and in its words where it
- * has none.
+ * open, whatever became of its run, since the call can still be answered; or, with no call open
+ * and its agent between turns that it ended, the agent having answered since the person last
+ * typed to it or answered it, on the page it shows where it has one and nothing done on that page
+ * waits for the agent, and in its words where it has none.
  */
 async function waitsOnOf(
   ctx: QueryCtx,
@@ -188,7 +219,7 @@ async function waitsOnOf(
   status: string,
   call: AttentionCall | null,
 ): Promise<WorkspaceWaitsOn | null> {
-  if (call && status !== 'failed') return 'call'
+  if (call) return 'call'
   if (status !== 'idle') return null
   const heard = now?.heardAt ?? ws.createdAt
   if (!face) return (now?.said?.at ?? 0) > heard ? 'words' : null
@@ -204,11 +235,11 @@ async function waitsOnOf(
 
 /** A workspace as Pages lists it, and as the top of its own view says it, with the newest `doings` of the lines its agent gave of what it was doing. */
 async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null, doings = 2) {
-  const facts = await factsOf(ctx, ws, machine)
-  const { status, failure, stopping } = workspaceStatus(facts, Date.now())
   const now = await nowOf(ctx, ws._id)
+  const facts = await factsOf(ctx, ws, machine, now)
+  const { status, failure, stopping } = workspaceStatus(facts, Date.now())
   const face = await faceOf(ctx, ws)
-  const call = await callOf(ctx, ws, face)
+  const call = await callOf(ctx, ws, face, machine)
   const waitsOn = await waitsOnOf(ctx, ws, now, face, status, call)
   return {
     key: ws.key,
@@ -986,14 +1017,23 @@ export const rename = mutation({
   },
 })
 
-/** The person puts a workspace away from Pages, or brings it back. Nothing about its agent changes. */
+/**
+ * The person puts a workspace away from Pages, or brings it back. Nothing about its agent's run
+ * changes. A call its agent had open, for the workspace or for the page it shows, is put away with
+ * it, unanswered, and is not brought back with it: the person put the question away. Its agent
+ * calls for it no more until it is brought back (`attention.call`).
+ */
 export const archive = mutation({
   args: { key: v.string(), expectedSession: v.optional(v.string()) },
   handler: async (ctx, { key, expectedSession }) => {
     const { user } = await requireOwner(ctx, expectedSession)
     const ws = await ownWorkspace(ctx, user._id, key)
     await rateLimit(ctx, 'workspaceEdit', user._id)
-    if (ws.archivedAt === undefined) await ctx.db.patch(ws._id, { archivedAt: Date.now() })
+    if (ws.archivedAt !== undefined) return null
+    await ctx.db.patch(ws._id, { archivedAt: Date.now() })
+    await endCallOn(ctx, ws.page, 'archived')
+    const face = await faceOf(ctx, ws)
+    if (face) await endCallOn(ctx, face._id, 'archived')
     return null
   },
 })
@@ -1247,7 +1287,11 @@ export const ended = mutation({
     const runs = machine.runs ?? []
     const left = runs.filter((r) => !its(r))
     const stopped = runs.some((r) => its(r) && r.stop === true) || (machine.stops ?? []).some(its)
-    if (left.length !== runs.length) await ctx.db.patch(machine._id, { runs: left })
+    // A folder its machine would not start in is offered no more among the ones it ran in, until its connector next says which it has
+    const refused = outcome === 'failed' && (failure === 'invalid' || failure === 'folder_gone')
+    const folders = (machine.folders ?? []).filter((f) => !refused || f.path !== ws.folder)
+    if (left.length !== runs.length || folders.length !== (machine.folders ?? []).length)
+      await ctx.db.patch(machine._id, { runs: left, ...(folders.length !== (machine.folders ?? []).length ? { folders } : {}) })
     // Only the ending of its latest run is its start's: one told late, of a run before it, is
     // not. A start that came to nothing before its run began, as where its folder is not there,
     // is ended so too, once

@@ -51,6 +51,7 @@ import {
   type FailureWords,
   failureOf,
   hasSpoken,
+  OUT_OF_REACH,
   type Remedy,
   resumeCommand,
   type Said,
@@ -68,7 +69,7 @@ import {
 
 /** What the remedies of a failed start are asked of before the workspace is there, which is nothing. */
 const NO_WORKSPACE: Again = { key: '', title: '', harness: '', via: null, machine: { id: '', name: null }, folderPath: '', mode: null }
-const NO_FAILURE: FailureWords = { headline: '', happened: '', todo: '', step: '', short: '', remedies: [], showsInTerminal: false }
+const NO_FAILURE: FailureWords = { headline: '', state: '', mark: '', happened: '', todo: '', step: '', short: '', remedies: [], showsInTerminal: false }
 
 /** The workspace at `/w/<key>`. */
 export function WorkspaceView({ workspaceKey }: { workspaceKey: string }) {
@@ -297,9 +298,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const app = appName(w.harness)
   const waits = waitsForYou(w, statusNow)
   const tone = toneOf(statusNow, waits)
-  const since = clockSince(w, statusNow)
+  // While It cannot be reached nothing here is new: no clock runs on, and the seat's line says so
+  const since = unreachable ? null : clockSince(w, statusNow)
   const clock = seatClock(since, now)
-  const line = seatLine(w, statusNow, now)
+  const said = seatLine(w, statusNow, now, failure)
+  const line = unreachable ? { ...said, after: OUT_OF_REACH } : said
   const conversationId = w.conversation
 
   const remedy = (r: Remedy, typed?: string, files?: File[]) => remedies.run(r, typed, files).catch((err) => say(refusal(err).message, 'error'))
@@ -307,8 +310,9 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const onSend = async (text: string, files: File[] = []): Promise<boolean> => {
     // A start that failed before its conversation began has nothing for a message to go to: it is started again, with what was typed added
     if (typingStartsAgain(w, statusNow)) {
-      // With files, the composer is opened with all of it, to be started from there, since a start again from here sends no file
-      await remedy(files.length ? 'edit' : 'retry', text, files)
+      // With files, the composer is opened with all of it, to be started from there, since a start again from here sends no file;
+      // and so it is where starting it again as it was would fail as it did, as in a folder that cannot be used
+      await remedy(againBy(failed, files.length > 0), text, files)
       return true
     }
     return typing.send(text, files)
@@ -350,6 +354,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
 
   const notices = page ? (
     <div className="ws-p-notes">
+      {unreachable && (
+        <span className="ws-note" role="status">
+          {OUT_OF_REACH}.
+        </span>
+      )}
       {faulted && (
         <span className="ws-note" data-tone="bad" role="alert" title={faulted.message}>
           This page has an error in it, so it may not send what you do. {faulted.agentTold ? 'It has been sent to your agent' : 'Tell your agent'}:{' '}
@@ -443,6 +452,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
             system={machine?.system ?? null}
             conversationId={conversationId}
             changing={phase === 'changing'}
+            unreachable={unreachable}
           />
         </div>
       )}
@@ -520,6 +530,20 @@ interface FormingProps {
   system: string | null
   conversationId: string | null
   changing: boolean
+  /** Whether It has not been reachable for a few seconds: what is shown may be out of date. */
+  unreachable: boolean
+}
+
+/**
+ * What starts a failed start again when the person types to it: Try again, which starts it as it
+ * was with what they typed added; or, with files, or where as it was it would only fail again (a
+ * folder that cannot be used, what was asked being too long), the composer filled in with it all,
+ * at what the failure's own first remedy changes.
+ */
+function againBy(failed: FailureWords | null, files: boolean): Remedy {
+  const first = failed?.remedies[0]
+  if (!first || first === 'retry') return files ? 'edit' : 'retry'
+  return first === 'machines' ? 'edit' : first
 }
 
 /** The conversation before the agent has a page, over the field the page will be made of. */
@@ -565,25 +589,35 @@ function Forming(p: FormingProps) {
 
   const firstSaid = p.conversation.find((m) => m.first)
   const rest = p.conversation.filter((m) => !m.first)
-  // The lines before the one it is on now: the one it is on is said large, and once only
-  const before = w.doing ? p.doings.filter((d) => d.at < (w.doing?.at ?? 0)) : p.doings
-  const past = (w.doing && before[before.length - 1]?.text === w.doing.text ? before.slice(0, -1) : before).slice(-4)
+  const working = status === 'working' || status === 'starting' || status === 'waiting'
+  // The lines before the one it is on now: the one it is on is said large, and once only, while it
+  // works. Once it is not at work, the last of them is done with, and is one of the lines before
+  const current = working ? w.doing : null
+  const before = current
+    ? p.doings.filter((d) => d.at < current.at)
+    : w.doing && !p.doings.some((d) => d.at === w.doing?.at)
+      ? [...p.doings, w.doing]
+      : p.doings
+  const past = (current && before[before.length - 1]?.text === current.text ? before.slice(0, -1) : before).slice(-4)
   const clockMs =
     status === 'failed' && w.facts.ended
       ? w.facts.ended.at - w.createdAt
       : (() => {
-          const s = clockSince(w, status)
+          const s = p.unreachable ? null : clockSince(w, status)
           return s === null ? null : now - s
         })()
-  const working = status === 'working' || status === 'starting' || status === 'waiting'
   const startsAgain = typingStartsAgain(w, status)
+  // Starting it again as it was, or opening a new start with what is typed, where as it was it would fail again
+  const again = startsAgain ? againBy(p.failed, false) : null
   const placeholder = waits
     ? 'Or answer in your own words…'
-    : status === 'failed'
+    : again === 'retry'
       ? `Say something, and It starts ${app} again with it…`
-      : working
-        ? `Tell ${app} something while it works…`
-        : `Tell ${app} something…`
+      : again
+        ? `Say something to start ${app} again with…`
+        : working
+          ? `Tell ${app} something while it works…`
+          : `Tell ${app} something…`
 
   return (
     <>
@@ -608,19 +642,24 @@ function Forming(p: FormingProps) {
             <div className="ws-agent-col">
               <div className="ws-agent-head">
                 <b>{app}</b>
-                <span>{stateWord(status, waits, hasSpoken(w))}</span>
+                <span>{stateWord(status, waits, hasSpoken(w), p.failed)}</span>
                 {clockMs !== null && <span className="ws-agent-clock">{clockOf(clockMs)}</span>}
               </div>
+              {p.unreachable && (
+                <p className="ws-note" role="status">
+                  {OUT_OF_REACH}.
+                </p>
+              )}
               <div className="ws-steps">
                 {steps.map((s) => (
                   <div key={s.text} className={`ws-step is-${s.kind}`}>
                     {s.kind === 'done' ? I.check() : s.kind === 'bad' ? I.x() : <span className="ws-spin" />}
                     <span>{s.text}</span>
-                    <span className="ws-step-t">{s.since !== undefined ? clockOf(now - s.since) : (s.at ?? '')}</span>
+                    <span className="ws-step-t">{s.since !== undefined ? (p.unreachable ? '' : clockOf(now - s.since)) : (s.at ?? '')}</span>
                   </div>
                 ))}
               </div>
-              {(past.length > 0 || w.doing) && (
+              {(past.length > 0 || current) && (
                 <div className="ws-doing">
                   {past.map((d) => (
                     <div key={`${d.at}:${d.text}`} className="ws-doing-past">
@@ -628,10 +667,10 @@ function Forming(p: FormingProps) {
                       <span>{d.text}</span>
                     </div>
                   ))}
-                  {w.doing && (
-                    <div key={w.doing.at} className={`ws-doing-now${working ? '' : ' is-still'}`} role="status" aria-live="polite">
+                  {current && (
+                    <div key={current.at} className="ws-doing-now" role="status" aria-live="polite">
                       <i />
-                      <span className={working ? 'ws-shimmer' : undefined}>{w.doing.text}</span>
+                      <span className="ws-shimmer">{current.text}</span>
                     </div>
                   )}
                 </div>
@@ -662,18 +701,23 @@ function Forming(p: FormingProps) {
       {p.allowed.type ? (
         <div className="ws-dock">
           <TypeBox app={app} draftKey={w.key} onSend={p.onSend} placeholder={placeholder} className="ws-dock-in" focusKey={p.focusDock}>
-            {working && p.allowed.stop && (
+            {stoppable(status) && p.allowed.stop && (
               <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title="Stop (⌘.)">
                 {I.stop()} <span>{p.stopAsked || w.stopping ? 'Stopping…' : 'Stop'}</span>
               </button>
             )}
           </TypeBox>
           <div className="ws-dock-note">
-            {startsAgain || status === 'failed' ? (
+            {again === 'retry' ? (
               'Typing here starts it again, with what you type added.'
+            ) : again ? (
+              'What you type here goes into a new start, which you can change before it begins.'
             ) : (
               <>
-                <span className="ws-dock-say">When {app} opens its page, the page takes this window and this conversation moves to its corner.</span>{' '}
+                {/* A page it may open is said while it works: one that ended its turn without one has made none */}
+                {working && (
+                  <span className="ws-dock-say">When {app} opens its page, the page takes this window and this conversation moves to its corner.</span>
+                )}{' '}
                 <OpensOn w={w} />
               </>
             )}
@@ -683,7 +727,7 @@ function Forming(p: FormingProps) {
         <div className="ws-dock ws-dock--screen">
           <div className="ws-dock-screen">
             <Who w={w} tone={tone} />
-            <span>{w.doing && working ? w.doing.text : `${app} ${stateWord(status, waits)}`}</span>
+            <span>{w.doing && working ? w.doing.text : `${app} ${stateWord(status, waits, true, p.failed)}`}</span>
           </div>
         </div>
       )}
@@ -866,7 +910,7 @@ function FailCard(p: FormingProps) {
       </p>
       {command && (
         <div className="ws-copy">
-          <span>$</span>
+          <span>{p.system === 'win32' ? '>' : '$'}</span>
           <code title={command}>{shortened(command)}</code>
           <button type="button" onClick={async () => say((await copy(command)) ? 'Command copied' : 'Copy failed')}>
             {I.link(12)} Copy

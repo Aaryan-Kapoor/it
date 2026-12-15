@@ -498,12 +498,12 @@ function StateStrip(p: SeatProps & { app: string }) {
         <span className="ws-prog" aria-hidden="true" />
       </div>
     )
-  if (line.kind === 'needs' || line.kind === 'call') {
-    const since = line.kind === 'call' ? (p.w.call?.at ?? p.w.updatedAt) : (p.w.said?.at ?? p.w.updatedAt)
+  if (line.kind === 'call') {
+    const since = p.w.call?.at ?? p.w.updatedAt
     return (
       <div className="ws-p-state">
         <span className="ws-sdot" data-s="needs" />
-        <span className="ws-p-state-t">{line.kind === 'call' ? 'Needs you' : 'Waiting for you on the page'}</span>
+        <span className="ws-p-state-t">Needs you</span>
         <span className="ws-clock">{ageSaid(since, p.now)}</span>
         {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
         {p.working && p.allowed.stop && (
@@ -521,6 +521,21 @@ function StateStrip(p: SeatProps & { app: string }) {
         <span className="ws-p-state-t">
           {line.text} · <small>{line.after}</small>
         </span>
+      </div>
+    )
+  // What It cannot know of the agent is said as the seat's line says it, with Stop where a stop is kept for its machine
+  if (line.kind === 'unreachable' || line.kind === 'cut')
+    return (
+      <div className="ws-p-state">
+        <span className="ws-sdot" data-s={p.tone} />
+        <span className="ws-p-state-t">
+          {line.text} · <small>{line.after}</small>
+        </span>
+        {p.working && p.allowed.stop && (
+          <button type="button" className="ws-stopb" disabled={p.stopAsked || p.w.stopping} onClick={p.onStop} title="Stop when its machine is back">
+            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping…' : 'Stop'}
+          </button>
+        )}
       </div>
     )
   return (
@@ -926,7 +941,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                 {command ? (
                   <>
                     <div className="ws-term">
-                      <span>$</span> {shortened(command)}
+                      <span>{m.system === 'win32' ? '>' : '$'}</span> {shortened(command)}
                     </div>
                     <button
                       type="button"

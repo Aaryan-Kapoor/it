@@ -34,23 +34,27 @@ const kept = (ctx: QueryCtx, machineId: Id<'machines'>, harness: string, session
 /**
  * What is known of the turn of a page's conversation, for the page: since when one has been
  * running, and when it ended, where it has. Nothing where the machine has said nothing of that
- * conversation, or is no longer one of the person's.
+ * conversation, or is no longer one of the person's. A turn that was cut off when It stopped on
+ * the machine is nothing known to a page, as it was before It kept that; a workspace asks with
+ * `cut`, and is told it was cut off.
  */
 export async function turnOf(
   ctx: QueryCtx,
   machine: Doc<'machines'> | null,
   conversation: { harness: string; id: string } | undefined,
-): Promise<{ since: number; endedAt: number | null } | null> {
+  withCut = false,
+): Promise<{ since: number; endedAt: number | null; cut?: true } | null> {
   if (!machine || machine.revoked || !conversation) return null
   const row = await kept(ctx, machine._id, conversation.harness, conversation.id)
-  return row ? { since: row.since, endedAt: row.endedAt ?? null } : null
+  if (!row || (row.cut && !withCut)) return null
+  return { since: row.since, endedAt: row.endedAt ?? null, ...(row.cut ? { cut: true as const } : {}) }
 }
 
 /**
  * The machine says how the turn of one of its conversations stands: running, ended, or, with
  * neither said, not known any more, as when the conversation's add-on has gone quiet in the
  * middle of a turn. With no conversation named, that none of its turns is known any more, which
- * is so when its connector starts.
+ * is so when its connector starts: a turn it last said was running is kept as cut off then.
  *
  * A turn said to be running that is running already keeps the moment it was first said, and
  * one said to have ended that was never said to be running is nothing to keep, so that an
@@ -67,7 +71,7 @@ export const say = mutation({
     const { user, machine } = await requireMachine(ctx)
     await rateLimit(ctx, 'turn', machine._id)
     if (!s) {
-      await forgetTurns(ctx, machine._id)
+      await forgetTurns(ctx, machine._id, Date.now(), true)
       return null
     }
     const harness = s.harness.slice(0, 40)
@@ -82,7 +86,9 @@ export const say = mutation({
         await ctx.db.insert('turns', { userId: user._id, machineId: machine._id, harness, sessionId, since: now })
       } else if (row.endedAt !== undefined) await ctx.db.replace(row._id, { userId: row.userId, machineId: row.machineId, harness, sessionId, since: now })
     } else if (row && row.endedAt === undefined) await ctx.db.patch(row._id, { endedAt: now })
-    else if (untold && row) await ctx.db.patch(row._id, { since: now, endedAt: now })
+    // One that was taken to be cut off went on after all, and has ended now
+    else if (row?.cut && !untold) await ctx.db.patch(row._id, { endedAt: now, cut: undefined })
+    else if (untold && row) await ctx.db.patch(row._id, { since: now, endedAt: now, cut: undefined })
     else if (untold) {
       await makeRoom(ctx, machine._id)
       await ctx.db.insert('turns', { userId: user._id, machineId: machine._id, harness, sessionId, since: now, endedAt: now })
@@ -104,24 +110,34 @@ async function makeRoom(ctx: MutationCtx, machineId: Id<'machines'>): Promise<vo
 
 /**
  * Removes what a machine said of its conversations' turns, a batch at a time: when its
- * connector starts and knows of none of them, and when the machine is revoked.
+ * connector starts and knows of none of them, and when the machine is revoked. When its connector
+ * starts (`cut`), a turn it last said was running was going when It stopped there, which ended
+ * whatever It ran of it: that one is kept as ended then and cut off, for its workspace to say
+ * so, and is kept through later starts until it is told of again or ends its week.
  */
-export async function forgetTurns(ctx: MutationCtx, machineId: Id<'machines'>, before = Date.now()): Promise<void> {
+export async function forgetTurns(ctx: MutationCtx, machineId: Id<'machines'>, before = Date.now(), cut = false): Promise<void> {
   const rows = await ctx.db
     .query('turns')
     .withIndex('by_conversation', (q) => q.eq('machineId', machineId))
     .take(BATCH)
   // Only what was there when the machine said so: what it says after that, before a later step
   // has run, is of turns it knows of, and stays
-  const old = rows.filter((row) => row.since <= before)
-  for (const row of old) await ctx.db.delete(row._id)
-  if (rows.length === BATCH && old.length > 0) await ctx.scheduler.runAfter(0, internal.turns.forget, { machineId, before })
+  const old = rows.filter((row) => row.since <= before && !(cut && row.cut))
+  let gone = 0
+  for (const row of old) {
+    if (cut && row.endedAt === undefined) await ctx.db.patch(row._id, { endedAt: before, cut: true })
+    else {
+      await ctx.db.delete(row._id)
+      gone++
+    }
+  }
+  if (rows.length === BATCH && gone > 0) await ctx.scheduler.runAfter(0, internal.turns.forget, { machineId, before, ...(cut ? { cut } : {}) })
 }
 
 export const forget = internalMutation({
-  args: { machineId: v.id('machines'), before: v.optional(v.number()) },
-  handler: async (ctx, { machineId, before }) => {
-    await forgetTurns(ctx, machineId, before)
+  args: { machineId: v.id('machines'), before: v.optional(v.number()), cut: v.optional(v.boolean()) },
+  handler: async (ctx, { machineId, before, cut }) => {
+    await forgetTurns(ctx, machineId, before, cut)
     return null
   },
 })

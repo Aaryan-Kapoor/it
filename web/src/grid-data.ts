@@ -9,6 +9,7 @@ import { appChoiceName } from './appmark'
 import { agentName } from './lib'
 import { atWorkNow, type Work } from './pages'
 import { atWork, type PageRow, type ScreenRow, standing, type WorkspaceRow } from './start-data'
+import { failureOf, queued } from './workspace-words'
 
 /** One page as `artifacts.list` gives it, with what a card reads of its call and of its agent's work. */
 export interface PageCardRow extends PageRow {
@@ -48,8 +49,12 @@ export interface GridCard {
   state: CardState
   /** The agent's own sentence at the picture's foot: its call's words, or what it is doing. */
   sentence: string | null
-  /** The mark in the picture's corner, where the card has a state and no sentence to say it with. */
-  mark: 'Working' | 'Stopped' | 'Could not start' | null
+  /**
+   * The mark in the picture's corner, where the card has a state and no sentence to say it with:
+   * "Working", "Stopped", what It cannot know of the agent, or its failure in the words the
+   * workspace's own failure has ("Could not start", "Stopped with an error", "Machine removed").
+   */
+  mark: string | null
   /** Whether it finished, said something or opened a page since the person last opened it here. */
   unseen: boolean
   /** The page its picture is of, or nothing before it has one. A page with nothing published yet is drawn as its stand-in. */
@@ -145,11 +150,17 @@ function shownOn(screens: readonly ScreenRow[], slug: string | null, workspace: 
   return on?.name ?? null
 }
 
-/** The card of a workspace: its picture is the page its conversation opened last, where it still has it. */
+/**
+ * The card of a workspace: its picture is the page its conversation opened last, where it still
+ * has it. A call its agent made needs the person whatever became of its run, since it can still be
+ * answered. One whose machine is not answering is neither at work nor finished: that is not known.
+ */
 export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, screens: readonly ScreenRow[], now: number, seen: SeenKept): GridCard {
-  const { status } = standing(w, now)
+  const { status, failure } = standing(w, now)
   const call = w.call ?? null
-  const state: CardState = call && status !== 'failed' ? 'needs' : atWork(status) ? 'working' : 'rest'
+  // A start that waits for others on its machine to end is not at work yet
+  const waits = status === 'waiting' && queued(w.facts)
+  const state: CardState = call ? 'needs' : atWork(status) && !waits ? 'working' : 'rest'
   const doing = w.doing?.text.trim() || null
   const sentence = state === 'needs' ? (call?.sentence ?? null) : state === 'working' && face ? doing : null
   const key = workspaceCard(w.key)
@@ -170,8 +181,17 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
     pinned: w.pinned === true,
     state,
     sentence,
-    mark: status === 'failed' ? 'Could not start' : sentence ? null : state === 'working' ? 'Working' : status === 'stopped' ? 'Stopped' : null,
-    unseen: state === 'rest' && came > seenAt(seen, key),
+    mark:
+      status === 'failed'
+        ? failureOf({ ...w, folderPath: w.folderPath ?? '', mode: w.mode ?? null }, failure).mark
+        : sentence
+          ? null
+          : state === 'working'
+            ? 'Working'
+            : waits
+              ? 'Waiting to start'
+              : (STILL[status] ?? null),
+    unseen: state === 'rest' && status !== 'unreachable' && came > seenAt(seen, key),
     picture: face && face.version !== null ? { id: face.id, title: face.title, version: face.version } : null,
     pending: face?.pending ?? 0,
     words: face ? [] : wordsOf(w),
@@ -181,6 +201,9 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
     page: null,
   }
 }
+
+/** The corner's words for a workspace at rest that It has something to say of. */
+const STILL: Partial<Record<ReturnType<typeof standing>['status'], string>> = { stopped: 'Stopped', unreachable: 'Not answering', cut: 'Cut off' }
 
 /** The card of a page that is no workspace's face. Its agent says nothing to It of what it is doing, so its card says only that it is at work. */
 export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: number, seen: SeenKept): GridCard {
@@ -216,7 +239,8 @@ export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: n
 /**
  * Every card, in no order: one for each workspace, with the page its conversation opened last as
  * its picture, and one for each page that is no workspace's face, but a workspace's page that has
- * nothing published yet.
+ * nothing published yet. An archived workspace is put away with the page it shows, which is no
+ * card of its own either.
  */
 export function cardsOf(
   pages: readonly PageCardRow[],
@@ -229,14 +253,21 @@ export function cardsOf(
   const faces = new Set<string>()
   const cards: GridCard[] = []
   for (const w of workspaces) {
-    if (w.archivedAt) continue
     const face = w.face ? (bySlug.get(w.face.slug) ?? null) : null
     if (face) faces.add(face.slug)
-    cards.push(cardOfWorkspace(w, face, screens, now, seen))
+    if (!w.archivedAt) cards.push(cardOfWorkspace(w, face, screens, now, seen))
   }
-  for (const p of pages) if (!faces.has(p.slug) && !staged(p)) cards.push(cardOfPage(p, screens, now, seen))
+  const listed = new Set(workspaces.filter((w) => !w.archivedAt).map((w) => w.key))
+  for (const p of pages) if (!faces.has(p.slug) && !staged(p) && !putAway(p, listed)) cards.push(cardOfPage(p, screens, now, seen))
   return cards
 }
+
+/**
+ * Whether a page is the one an archived workspace shows, as the backend says of each page: the
+ * workspace's list leaves archived ones out, and its page goes with it. Backends from before that
+ * say no `face`, and their pages are cards as they were.
+ */
+const putAway = (p: PageCardRow, listed: ReadonlySet<string>): boolean => p.face === true && Boolean(p.workspace) && !listed.has(p.workspace!)
 
 /**
  * Whether a page is a workspace's and has nothing published yet: its agent is still putting it up,
@@ -262,6 +293,7 @@ export interface Findable {
 export function findable(pages: readonly PageCardRow[], workspaces: readonly WorkspaceCardRow[] | undefined): Findable[] {
   const listed = (workspaces ?? []).filter((w) => !w.archivedAt)
   const faces = new Set(listed.map((w) => w.face?.slug).filter((s): s is string => Boolean(s)))
+  const keys = new Set(listed.map((w) => w.key))
   const bySlug = new Map(pages.map((p) => [p.slug, p]))
   return [
     ...listed.map((w) => ({
@@ -273,7 +305,7 @@ export function findable(pages: readonly PageCardRow[], workspaces: readonly Wor
       href: `/w/${w.key}`,
     })),
     ...pages
-      .filter((p) => !faces.has(p.slug) && !staged(p))
+      .filter((p) => !faces.has(p.slug) && !staged(p) && !(workspaces && putAway(p, keys)))
       .map((p) => ({ id: p.id, slug: p.slug, title: p.title, agent: p.agent, updatedAt: p.updatedAt, href: `/p/${encodeURIComponent(p.slug)}` })),
   ]
 }
