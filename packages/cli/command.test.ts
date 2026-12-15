@@ -1803,6 +1803,9 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       refusal = { code: 'forbidden', message: 'That display takes nothing from agents now.', notSent: 'agents_off' }
       let ran = await run(m, ['notify', 'hi', '--on', 'Kitchen'], b.env)
       expect([ran.code, error(ran).code, error(ran).message]).toEqual([1, 'agents_off', expect.stringContaining('Agents may not use "Kitchen"')])
+      // One named by its id is named by the name the person knows it by, with the id, in the middle of the sentence
+      ran = await run(m, ['notify', 'hi', '--on-id', 'b2'], b.env)
+      expect(error(ran).message).toMatch(/^Agents may not use the display "tv" \(b2\): the user turned that off for it/)
       refusal = { code: 'forbidden', message: 'No display can take this notification now.', notSent: 'nowhere' }
       ran = await run(m, ['notify', 'hi'], b.env)
       expect([error(ran).code, error(ran).hint]).toEqual(['nowhere', '"tv" is closed to agents.'])

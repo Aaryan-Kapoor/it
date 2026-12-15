@@ -556,17 +556,31 @@ async function canAimEverywhere(a: Args, form: string): Promise<void> {
 /** A display named as the person would read it: by its name, or by its id. */
 const whichDisplay = (target: Where): string => (target.displayId !== undefined ? `The display ${named(target.displayId)}` : named(target.display ?? ''))
 /**
+ * A display named in the middle of a sentence: by its name, and one asked for by its id by the
+ * name It lists it under, with the id after it, where It can be asked; otherwise by its id.
+ */
+async function displaySaid(target: Where): Promise<string> {
+  if (target.displayId === undefined) return named(target.display ?? '')
+  const name = await call<{ id: string; name: string }[]>('query', api.displays.list).then(
+    (all) => all.find((d) => d.id === target.displayId)?.name,
+    () => undefined,
+  )
+  return name ? `the display ${named(name)} (${target.displayId})` : `the display ${named(target.displayId)}`
+}
+/**
  * What is said where the one display named takes nothing from agents now, alike for a page and a
  * notification: closed to agents, or no longer paired. And, for a page alone, locked by the user to
  * another page, which a notification is not kept from. `link` is the page's, where there is one to give instead.
  */
-function notTaken(
+async function notTaken(
   target: Where,
   code: 'agents_off' | 'not_paired' | 'locked',
   what: 'sent' | 'shown',
   address: { url?: string; urlNote?: string } = {},
-): Problem {
-  const which = whichDisplay(target)
+): Promise<Problem> {
+  const said = await displaySaid(target)
+  // At the head of a sentence, and in the middle of one
+  const which = said.charAt(0).toUpperCase() + said.slice(1)
   const nothing = what === 'sent' ? 'Nothing was sent.' : 'It was shown nowhere.'
   // The link as `it create` gives it, with why it is not at the place chosen for links where it is not
   const link = address.url ? ` Or give the user its link: ${address.url}${address.urlNote ? ` ${address.urlNote}` : ''}` : ''
@@ -579,7 +593,7 @@ function notTaken(
     )
   return code === 'agents_off'
     ? new Problem(
-        `Agents may not use ${which}: the user turned that off for it, on the display itself or on the site under Displays. ${nothing}`,
+        `Agents may not use ${said}: the user turned that off for it, on the display itself or on the site under Displays. ${nothing}`,
         'agents_off',
         `${instead} Only the user can let agents use that display again.`,
       )
@@ -599,7 +613,7 @@ async function onDisplay<T extends object>(
   } catch (err) {
     if (!(err instanceof Problem)) throw err
     const which = whichDisplay(target)
-    if (err.code === 'agents_off' || err.code === 'not_paired') throw notTaken(target, err.code, 'sent')
+    if (err.code === 'agents_off' || err.code === 'not_paired') throw await notTaken(target, err.code, 'sent')
     if (err.code === 'shared_name') {
       const ids = await call<{ id: string; name: string }[]>('query', api.displays.list).then(
         (all) => all.filter((d) => d.name.toLowerCase() === (target.display ?? '').trim().toLowerCase()).map((d) => `${named(d.name)} (${d.id})`),
@@ -681,7 +695,7 @@ async function show(slug: string, a: Args, also: Record<string, unknown> = {}) {
     !shown.displays.length &&
     (reason === 'agents_off' || reason === 'not_paired' || reason === 'locked')
   )
-    throw notTaken(target, reason, 'shown', addressOf(shown))
+    throw await notTaken(target, reason, 'shown', addressOf(shown))
   return shown
 }
 /** What is said where `--everywhere` was asked of an It of an earlier version, of a page or of a notification. */
