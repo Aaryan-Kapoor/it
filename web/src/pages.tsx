@@ -127,9 +127,16 @@ export function Grid({
   const filter = by !== null && agents.includes(by) ? by : null
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return (pages ?? [])
-      .filter((p) => (!q || p.title.toLowerCase().includes(q) || p.slug.includes(q)) && (filter === null || p.agent === filter))
-      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || SORTS[sort](a, b))
+    return (
+      (pages ?? [])
+        // By a page's name or id, its agent app or its machine, as the owner's grid finds them
+        .filter(
+          (p) =>
+            (!q || p.slug.includes(q) || `${p.title}\n${agentName(p.agent) ?? ''}\n${p.machine ?? ''}`.toLowerCase().includes(q)) &&
+            (filter === null || p.agent === filter),
+        )
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || SORTS[sort](a, b))
+    )
   }, [pages, query, sort, filter])
   useEffect(() => {
     if (menu === null) return

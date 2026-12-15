@@ -200,6 +200,23 @@ describe('the actions it opens', () => {
   })
 })
 
+describe('the search on a screen’s grid', () => {
+  test('finds a page by its name, its id, its agent app or its machine, as the owner’s does', async () => {
+    const pages = [card('plan', 'Plan'), { ...card('list', 'List'), agent: 'codex', machine: 'the studio' }]
+    const { Grid } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const found = async (query: string) => {
+      await act(async () => root.render(createElement(Grid, { pages, owner: false, query, onQuery: () => {} })))
+      return [...host.querySelectorAll('.page-card .card-title')].map((t) => t.textContent)
+    }
+    expect(await found('plan')).toEqual(['Plan'])
+    expect(await found('codex')).toEqual(['List'])
+    expect(await found('studio')).toEqual(['List'])
+    expect(await found('claude')).toEqual(['Plan'])
+  })
+})
+
 describe('the stylesheet', () => {
   const sheet = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'styles.css'), 'utf8')
   const touch = sheet.slice(sheet.indexOf('@media (hover: none) {'))
