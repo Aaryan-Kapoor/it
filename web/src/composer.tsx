@@ -4,17 +4,18 @@
 // asks, and send. Under the box is a thin row: the machine and the folder it runs in, and the
 // screen it is shown on. What is attached sits as chips over the words. Enter starts, Shift and
 // Enter is a new line, and Ctrl or ⌘ and Enter starts and opens the new page; Enter with nothing
-// written shakes the pill, and with no agent app on any machine it says how to connect one. Tab goes round what is in the composer while it is open. A start that
-// is refused says why here, and the composer stays open with the words. The start that is on its
-// way is kept apart from the composer that sent it, which is drawn afresh each time it opens:
-// closed and opened again before the answer, it is the same start still on its way, and never a
-// second one.
+// written shakes the pill, and with no agent app on any machine it says how to connect one. With
+// something else in the way it opens the choice that puts it right, which says why. Tab goes round
+// what is in the composer while it is open. A start that is refused says why here, and the
+// composer stays open with the words. The start that is on its way is kept apart from the composer
+// that sent it, which is drawn afresh each time it opens: closed and opened again before the
+// answer, it is the same start still on its way, and never a second one.
 import { TAKES } from '@it/protocol'
 import { useConvex } from 'convex/react'
 import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { type Picked, Thumb, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
-import { folderShort, PASTE_AS_FILE, screenChoices } from './composer-data'
+import { folderShort, PASTE_AS_FILE, screenChoices, startBlocked } from './composer-data'
 import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, PlusMenu, ShowMenu } from './composer-menus'
 import { Glyph } from './glyphs'
 import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
@@ -118,6 +119,8 @@ export function Composer({
   const takesFiles = useBackendTakes(TAKES.workspaceFiles)
   const takesShow = useBackendTakes(TAKES.startShowOn)
   const [menu, setMenu] = useState<MenuName | null>(null)
+  /** Why Start opened the menu that is open rather than starting, which that menu says until it closes. */
+  const [blocked, setBlocked] = useState<string | null>(null)
   const { busy, going, said: refused } = useSyncExternalStore(hearSending, () => sending)
   const [filled, setFilled] = useState<string | null>(opened?.note ?? null)
   /** Whether a start was asked for where no machine has an agent app to start, which the composer then says how to mend. */
@@ -166,9 +169,13 @@ export function Composer({
 
   const closeMenu = (refocus: boolean) => {
     setMenu(null)
+    setBlocked(null)
     if (refocus) field.current?.focus({ preventScroll: true })
   }
-  const toggle = (name: MenuName) => setMenu((was) => (was === name ? null : name))
+  const toggle = (name: MenuName) => {
+    setMenu((was) => (was === name ? null : name))
+    setBlocked(null)
+  }
 
   // ---------- starting ----------
   const go = async (open: boolean) => {
@@ -180,9 +187,12 @@ export function Composer({
       used('start_no_app')
       return setNoApp(true)
     }
-    // What is in the way is shown where it is chosen
-    if (!c.machine || !c.online) return setMenu('machine')
-    if (!c.app) return setMenu('model')
+    // What is in the way is shown where it is chosen, and said there. The folder's menu says itself what a folder is for
+    if (!c.machine || !c.online || !c.app) {
+      const why = startBlocked(c.machine, c.app, now)
+      setBlocked(why?.text ?? null)
+      return setMenu(why?.menu ?? 'machine')
+    }
     if (!c.folder) return setMenu('folder')
     // Counted as it is sent, and as refused below where it is: what became of a start that was made is the backend's to count
     used('start_pressed')
@@ -300,7 +310,7 @@ export function Composer({
       </button>
     </span>
   )
-  const menuProps = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, onClose: closeMenu }
+  const menuProps = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, said: blocked, onClose: closeMenu }
 
   return (
     <div

@@ -236,6 +236,24 @@ export function machineChoices(machines: readonly MachineRow[], harness: string 
   })
 }
 
+/**
+ * Why a start cannot be made on the chosen machine, said in the menu that Start opens to put it
+ * right: the machine's where it is not there to take a start, and else the model's where no agent
+ * app can be started on it. Nothing where it can.
+ */
+export function startBlocked(machine: MachineRow | null, app: AppChoice | null, now: number): { menu: 'machine' | 'model'; text: string } | null {
+  if (!machine) return { menu: 'machine', text: 'Choose the machine the agent works on.' }
+  const name = machine.name
+  const down = machineState(machine, now)
+  if (down === 'off') return { menu: 'machine', text: `${name} is off. Start It there, or choose another machine.` }
+  if (down === 'paused') return { menu: 'machine', text: `${name} hands nothing to an agent for now. Update It there, or choose another machine.` }
+  if (down) return { menu: 'machine', text: `${name} is offline. Start It there, or choose another machine.` }
+  if (app) return null
+  if (appChoices(machine).some((a) => a.word === 'Update It there'))
+    return { menu: 'model', text: `It on ${name} is too old to start its agent apps. Update It there, or choose an app on another machine.` }
+  return { menu: 'model', text: `No agent app can be started on ${name}. Choose one on another machine.` }
+}
+
 // ---------- the folders ----------
 
 /** A folder as the thin row says it on a phone: its last part after a mark that more came before it. */

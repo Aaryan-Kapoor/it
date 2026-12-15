@@ -923,6 +923,11 @@ describe('the machine', () => {
     await type('Make me a dashboard')
     await key(area(), 'Enter')
     expect(starts()).toHaveLength(0)
+    // It says why, in the menu where the person is looking, and to a reader of the screen at once
+    const why = pop()!.querySelector('.pop-said')!
+    expect(why.textContent).toBe('tower is offline. Start It there, or choose another machine.')
+    expect(why.getAttribute('role')).toBe('alert')
+    expect(pop()!.getAttribute('aria-describedby')).toBe(why.id)
     expect(rows().map(said)).toEqual([
       ['studio', null],
       ['tower', 'offline'],
@@ -968,6 +973,11 @@ describe('with no agent app', () => {
     expect(starts()).toHaveLength(0)
     expect(note()).toBeNull()
     expect(side('OpenCode')).not.toBeNull()
+    expect(pop()!.querySelector('[role="alert"]')!.textContent).toBe('No agent app can be started on attic. Choose one on another machine.')
+    // Opened by hand, it has nothing to say of why
+    await key(document.activeElement!, 'Escape')
+    await click(control('model'))
+    expect(pop()!.querySelector('.pop-said')).toBeNull()
   })
 })
 
@@ -1006,14 +1016,57 @@ describe('the folder', () => {
     expect(document.activeElement).toBe(f)
   })
 
-  test('with no folder yet the control says so, and Enter opens the folders', async () => {
+  const hint = () => pop()!.querySelector('.pop-said') as HTMLElement
+
+  test('with no folder yet the control says so, and Enter opens the folders, which say what one is for to the eye and to the field', async () => {
     await shown([{ ...machine, folders: [] }])
     await open()
     expect(control('folder')!.textContent).toBe('no folder')
     await type('go')
     await key(area(), 'Enter')
     expect(starts()).toHaveLength(0)
-    expect(pop()!.querySelector('input')!.getAttribute('aria-label')).toBe('Path')
+    const f = pop()!.querySelector('input')!
+    expect(f.getAttribute('aria-label')).toBe('Path')
+    expect(document.activeElement).toBe(f)
+    expect(hint().textContent).toBe('Choose the folder Claude Code works in, or type its whole path. It makes the folder if it is not there yet.')
+    expect(hint().getAttribute('role')).toBe('status')
+    expect(f.getAttribute('aria-describedby')).toBe(hint().id)
+    expect(pop()!.getAttribute('aria-describedby')).toBe(hint().id)
+  })
+
+  test('a path that is not whole on that machine is offered nothing and is told how to write one, as its system does', async () => {
+    await shown([{ ...machine, system: 'win32', folders: [] }])
+    await open()
+    await click(control('folder'))
+    let f = await field('projects\\lisbon')
+    expect(rows()).toHaveLength(0)
+    expect(hint().textContent).toBe('Type the whole path, such as C:\\Users\\you\\projects\\lisbon')
+    await key(f, 'Enter')
+    expect(control('folder')!.textContent).toBe('no folder')
+    // A stroke alone is no whole path on Windows, and a drive's root keeps its own
+    await field('/srv/site')
+    expect(rows()).toHaveLength(0)
+    f = await field('C:\\')
+    expect(rows().map((r) => r.textContent)).toEqual(['C:\\'])
+    expect(hint().textContent).toBe('Choose the folder Claude Code works in, or type its whole path. It makes the folder if it is not there yet.')
+    await key(f, 'Enter')
+    expect(control('folder')!.textContent).toBe('C:\\')
+    // Chosen, the menu has nothing to say until what is typed is in the way
+    await click(control('folder'))
+    expect(hint().textContent).toBe('')
+    await field('lisbon')
+    expect(hint().textContent).toBe('Type the whole path, such as C:\\Users\\you\\lisbon')
+  })
+
+  test('on a machine of another system, a path is whole from its root', async () => {
+    await shown([{ ...machine, system: 'darwin', folders: [] }])
+    await open()
+    await click(control('folder'))
+    await field('C:\\code')
+    expect(rows()).toHaveLength(0)
+    expect(hint().textContent).toBe('Type the whole path, such as /Users/you/projects')
+    await field('/Users/ana/lisbon/')
+    expect(rows().map((r) => r.textContent)).toEqual(['/Users/ana/lisbon'])
   })
 })
 
