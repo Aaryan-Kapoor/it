@@ -1362,7 +1362,8 @@
   display: block;
   padding: 6px 8px 8px;
 }
-.ws-panel .ws-sub-screens {
+.ws-panel .ws-sub-screens,
+.ws-menu[data-scrolls] .ws-sub-screens {
   position: static;
   width: auto;
   padding: 0 0 6px;
@@ -1736,6 +1737,9 @@
 }
 .ws-opens-pop {
   position: absolute;
+  /* However many screens there are, the list stays within the window, and scrolls */
+  max-height: calc(100vh - 110px);
+  overflow-y: auto;
   bottom: calc(100% + 8px);
   left: 50%;
   margin-left: -142px;
