@@ -25,9 +25,19 @@ const asked: string[] = []
 let waitingWhenAsked = true
 let askReply: Promise<{ waiting: boolean }> | null = null
 let doneReply: Promise<null> | null = null
+/** Whether It can be reached, as the stand-in connection says, and who is told when that changes. */
+let live = true
+const hearing = new Set<() => void>()
+const connection = {
+  connectionState: () => ({ isWebSocketConnected: live }),
+  subscribeToConnectionState: (fn: () => void) => {
+    hearing.add(fn)
+    return () => void hearing.delete(fn)
+  },
+}
 vi.mock('convex/react', () => ({
   useAction: () => async () => ({ revoked: true }),
-  useConvex: () => ({}),
+  useConvex: () => connection,
   useMutation: (fn: unknown) => async () => {
     asked.push(getFunctionName(fn as never))
     return getFunctionName(fn as never) === 'tour:ask' ? (askReply ?? { waiting: waitingWhenAsked, by: 'claude-code' }) : doneReply
@@ -57,6 +67,7 @@ async function shown(owner = true) {
 
 beforeEach(() => {
   vi.resetModules()
+  live = true
   tour = { ...NOBODY }
   machines = [{ harnesses: [{ id: 'claude-code', addon: 'connected' }], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
   asked.length = 0
@@ -185,6 +196,19 @@ describe('the way into the tour, for someone with no pages', () => {
     await shown(false)
     expect(host.querySelector('.hello-setup')).toBeNull()
     expect(host.textContent).toContain('Say this to your agent')
+  })
+})
+
+describe('the first screen, while It cannot be reached', () => {
+  test('does not say that It is ready to show pages, and says so again once It is back', async () => {
+    live = false
+    await shown()
+    expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('It is not answering')
+    live = true
+    await act(async () => {
+      for (const fn of hearing) fn()
+    })
+    expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('It is ready to show pages')
   })
 })
 

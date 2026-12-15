@@ -4723,6 +4723,11 @@ form.row-main {
   background: var(--fg-faint);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--fg-faint) 22%, transparent);
 }
+/* Where It cannot be reached, as the bar says offline, the dot is amber, as what waits is */
+.hello-eyebrow--down::before {
+  background: var(--wait);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--wait) 22%, transparent);
+}
 
 .hello-h {
   font-family: var(--font-display);
@@ -4794,16 +4799,16 @@ form.row-main {
   letter-spacing: -0.012em;
   color: var(--bg);
 }
-
-.hello-say:not(.hello-say--quiet) .copyable-btn {
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 9px;
 /* Selected, its words stay to be read on the dark slab: light, on a tint of the light */
 .hello-say:not(.hello-say--quiet) .copyable-text::selection {
   background: color-mix(in oklab, var(--bg) 30%, transparent);
   color: var(--bg);
 }
+
+.hello-say:not(.hello-say--quiet) .copyable-btn {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
   color: var(--fg);
   background: var(--bg);
 }
@@ -5249,12 +5254,12 @@ a.hello-go {
   overflow-y: auto;
   padding: calc(var(--bar-h, var(--header-h)) + var(--notices-h, 0px) + 34px) clamp(16px, 5vw, 72px) 48px;
   background: var(--bg);
+  scroll-padding-top: var(--bar-h, var(--header-h));
 }
 .starters-in {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  scroll-padding-top: var(--bar-h, var(--header-h));
   max-width: 880px;
   margin: 0 auto;
 }
@@ -5786,11 +5791,6 @@ a.hello-go {
     min-height: min(92vw, 440px);
   }
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .hello-eyebrow,
-  .hello-h,
-  .hello-lede,
 /* The first screen ends above the pill and its note (grid.css), and where that leaves it short it
    draws less of itself large, so that the sentence for the tour is in sight before anything is
    scrolled: the headline smaller, and the drawing of the loop the tour teaches left out, which is
@@ -5806,6 +5806,11 @@ a.hello-go {
     display: none;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .hello-eyebrow,
+  .hello-h,
+  .hello-lede,
   .hello-say {
     animation: none;
   }
@@ -6388,11 +6393,11 @@ fieldset.media-bar {
   }
   /* Over a page, a notice rises above the agent's new line, which has the foot of the screen, and does not cover it */
   .shell[data-view="page"]:has(.page-talk--peek) .toast-stack {
+    top: auto;
     bottom: calc(var(--peek-h, 140px) + 20px + env(safe-area-inset-bottom, 0px));
   }
   .notif-panel,
   .notif-panel--low {
-    top: auto;
     top: auto;
     bottom: 0;
     left: 0;
