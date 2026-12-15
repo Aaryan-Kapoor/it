@@ -792,6 +792,21 @@ describe('the model', () => {
     expect(rows().map((r) => r.textContent)).toEqual(['GPT-6.2-Sol'])
   })
 
+  test('where the app chosen last is switched off for It on its machine, it says that another starts instead, and the menu says the app is off', async () => {
+    localStorage.setItem('it.start.choices', JSON.stringify({ app: { m1: 'codex' } }))
+    await shown([{ ...machine, wanted: ['claude-code', 'pi', 'hermes'] }])
+    await open()
+    expect(control('model')!.textContent).toBe('Claude Code’s default')
+    const note = host.querySelector('.cp-said') as HTMLElement
+    expect(note.querySelector('span')!.textContent).toBe('Codex is off for It on studio, so Claude Code starts instead.')
+    expect(note.querySelector('button')!.textContent).toBe('Open Machines')
+    await click(control('model'))
+    expect(side('Codex').textContent).toBe('Codexoff')
+    // Claude Code chosen, nothing more is said of it
+    await click(row('Claude Code’s default'))
+    expect(host.querySelector('.cp-said')).toBeNull()
+  })
+
   test('a model whose app is on another machine moves the run there, lights the machine and says so once, with Undo', async () => {
     await shown([machine, laptop])
     await open()
@@ -994,6 +1009,18 @@ describe('with no agent app', () => {
     expect(chips()).toEqual(['sales.csv'])
     await click(note()!.querySelector('button'))
     expect(location.pathname).toBe('/machines')
+  })
+
+  test('where the apps are only switched off for It, it says so, and where to turn one on', async () => {
+    await shown([{ ...machine, wanted: [] }])
+    await open()
+    await type('Water the plants')
+    await key(area(), 'Enter')
+    expect(starts()).toHaveLength(0)
+    expect(note()!.querySelector('span')!.textContent).toBe(
+      'Claude Code, Codex and Hermes Agent are off for It on studio. Turn one on under Machines. What you wrote stays here.',
+    )
+    expect(note()!.querySelector('button')!.textContent).toBe('Open Machines')
   })
 
   test('where another machine can start one, Enter opens the models as before, and says nothing of connecting one', async () => {

@@ -1076,12 +1076,20 @@
   opacity: 0.45;
   cursor: default;
 }
+/* What is true of an app at its edge gives up its room before the app's name does */
 .pop-side-b small {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   margin-left: auto;
+  overflow: hidden;
   color: var(--fg-faint);
   font-size: 12px;
   font-weight: 400;
+  text-overflow: ellipsis;
+}
+.pop-side-b > span:not(.cp-mk):not(:only-of-type) {
+  flex-shrink: 0;
+  max-width: 100%;
 }
 .pop-main {
   display: flex;

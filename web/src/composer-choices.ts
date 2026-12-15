@@ -67,6 +67,8 @@ export interface Choices {
   /** Whether the chosen machine is there to take a start now. */
   online: boolean
   app: AppChoice | null
+  /** The app chosen last on this machine, where it cannot be started there now and another is started instead. */
+  instead: AppChoice | null
   /** The apps of the model menu's side list. */
   rows: AppRow[]
   /** The model chosen, or nothing for the app's own default. */
@@ -134,6 +136,8 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
     (machine === begins.machine ? begins.app : apps.find((a) => a.startable)) ??
     null
   const cid = app ? choiceId(app.harness, app.via) : ''
+  const keptApp = machine ? kept.app?.[machine.id] : undefined
+  const instead = (app && keptApp !== cid && apps.find((a) => !a.startable && choiceId(a.harness, a.via) === keptApp)) || null
   const folder = over.folder ?? (machine ? (kept.folder?.[machine.id] ?? machine.folders?.[0]?.path ?? '') : '')
   const offered = app ? modelsOffered(machine, app.harness, app.via) : null
   const chosenModel = offered?.models.find((x) => x.id === kept.model?.[cid]) ?? null
@@ -263,6 +267,7 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
     machine,
     online: machine ? machineOnline(machine, now) : false,
     app,
+    instead,
     rows: appRows(machines, machine, now),
     model: chosenModel ? { id: chosenModel.id, name: modelShort(chosenModel.label) } : null,
     effort,

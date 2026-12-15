@@ -15,7 +15,7 @@ import { useConvex } from 'convex/react'
 import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { type Picked, Thumb, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
-import { folderShort, PASTE_AS_FILE, screenChoices, startBlocked } from './composer-data'
+import { appsOffSaid, folderShort, PASTE_AS_FILE, screenChoices, startBlocked, startsInstead } from './composer-data'
 import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, PlusMenu, ShowMenu } from './composer-menus'
 import { Glyph } from './glyphs'
 import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
@@ -284,7 +284,7 @@ export function Composer({
   else if (noApp && !c.app)
     note = {
       tone: 'wait',
-      text: (
+      text: appsOffSaid(c.machine) ?? (
         <>
           No agent app is connected yet. Install one and run <code>it setup</code>, or add a machine that has one. What you wrote stays here.
         </>
@@ -300,6 +300,8 @@ export function Composer({
         : 'It cannot be reached just now. The start goes as soon as it can be.',
     }
   else if (filled) note = { tone: 'wait', text: filled }
+  else if (c.instead && c.app && c.machine)
+    note = { tone: 'wait', text: startsInstead(c.instead, c.app, c.machine.name), act: { label: 'Open Machines', run: () => navigate('/machines') } }
 
   const sent = going && !going.waiting ? going.sent : undefined
   // A choice is named by its kind and then by what is chosen, as its words say it: a reader of the

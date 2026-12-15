@@ -5,7 +5,7 @@
 // It leans on what `start-data.ts` already works out: which app can be started
 // on which machine, and why not.
 import { startModes } from '@it/protocol'
-import { appName } from './appmark'
+import { appChoiceName, appName } from './appmark'
 import { type AppChoice, appChoices, effortsFor, type MachineRow, machineOnline, modelShort, modelsOffered, type ScreenRow, shortPath } from './start-data'
 
 // ---------- how it asks ----------
@@ -76,7 +76,8 @@ export function routeFor(m: MachineRow | null, harness: string, wantT3: boolean)
 export function appState(a: AppChoice): string {
   if (a.word === 'Version too old') return 'too old'
   if (a.word === 'Needs your approval') return 'needs approval'
-  if (a.word === 'Found, not connected') return 'not connected'
+  // Found there and not switched on for It, which Machines calls Off
+  if (a.word === 'Found, not connected') return 'off'
   if (a.word === 'Connecting…') return 'connecting'
   if (a.word === 'Update It there') return 'update It'
   if (a.word === 'Not started from It') return 'not from It'
@@ -119,6 +120,25 @@ export function appRows(machines: readonly MachineRow[], machine: MachineRow | n
       rows.push({ harness: a.harness, name: appName(a.harness), here: false, elsewhere: m, state: null })
     }
   return rows
+}
+
+/** Apps named together as a sentence has them: "Codex", "Claude Code and Codex", "Pi, Claude Code and Codex". */
+const together = (names: readonly string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
+
+/**
+ * What the composer says where no agent app can be started on any machine, and the chosen machine
+ * has apps that are only switched off for It: that they are. Nothing where it has none.
+ */
+export function appsOffSaid(machine: MachineRow | null): string | null {
+  const off = machine ? appChoices(machine).filter((a) => a.word === 'Found, not connected' && a.harness !== 'openclaw') : []
+  if (!machine || !off.length) return null
+  return `${together(off.map((a) => a.name))} ${off.length > 1 ? 'are' : 'is'} off for It on ${machine.name}. Turn ${off.length > 1 ? 'one' : 'it'} on under Machines. What you wrote stays here.`
+}
+
+/** What the composer says where the app chosen last on a machine cannot be started there now, and another is started instead. */
+export function startsInstead(kept: AppChoice, app: AppChoice, machine: string): string {
+  const why = kept.word === 'Found, not connected' ? 'is off for It' : kept.word === 'Turned off' ? 'has It’s add-on turned off' : 'cannot be started'
+  return `${appChoiceName(kept.harness, kept.via)} ${why} on ${machine}, so ${appChoiceName(app.harness, app.via)} starts instead.`
 }
 
 // ---------- the models ----------
