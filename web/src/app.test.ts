@@ -978,6 +978,25 @@ describe('the owner, where It has workspaces', () => {
     expect(host.querySelector('.list-head h2')!.textContent).toBe('Machines')
   })
 
+  test('the bar’s menu takes the keys as a menu does: its first item has them once it opens, the arrows move among its items, and Escape closes it and gives them back to More', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    const bar = host.querySelector('header.bar') as HTMLElement
+    const more = bar.querySelector<HTMLButtonElement>('button[aria-label="More"]')!
+    const pressed = (key: string) =>
+      act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+    await act(async () => more.click())
+    expect(document.activeElement?.textContent).toBe('What’s new')
+    await pressed('ArrowDown')
+    expect(document.activeElement?.textContent).toBe('Settings')
+    await pressed('ArrowUp')
+    await pressed('ArrowUp')
+    expect(document.activeElement?.textContent).toBe('Sign out')
+    await pressed('Escape')
+    expect(bar.querySelector('[role="menu"]')).toBeNull()
+    expect(document.activeElement).toBe(more)
+  })
+
   test('where the site’s bar ends is kept for what is placed under it, and is let go with the bar', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')

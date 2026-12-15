@@ -2,12 +2,24 @@
 
 import { isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
 import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
-import { Activity, Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  Activity,
+  Component,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { version } from '../package.json'
 import { askTwice } from './backend'
 import { IconGuide, IconMore, Mark } from './brand'
 import { stayedOn } from './composer-data'
 import { Copyable } from './dialog'
+import { barEdge, noticesEdge } from './edges'
 import { Finder } from './finder'
 import { leaveFullscreen } from './fullscreen'
 import { noteOpen, PagesGrid } from './grid'
@@ -19,7 +31,6 @@ import {
   doneLeaving,
   forgetDisplayKey,
   hasSignOutToken,
-import { barEdge, noticesEdge } from './edges'
   type Id,
   isLeaving,
   keepSignOutToken,
@@ -1155,12 +1166,35 @@ function TopBar({
     () => convex.connectionState().isWebSocketConnected,
   )
   const box = useRef<HTMLDivElement>(null)
+  const more = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!menu) return
     const away = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setMenu(false)
     document.addEventListener('mousedown', away)
     return () => document.removeEventListener('mousedown', away)
   }, [menu])
+  // The menu takes the keys as a menu does (menu.tsx): its first item has them once it opens, the
+  // arrows move among its items, and Escape or Tab closes it and gives them back to More
+  useEffect(() => {
+    if (menu) list.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
+  }, [menu])
+  const menuKeys = (e: ReactKeyboardEvent) => {
+    const all = [...(list.current?.querySelectorAll<HTMLElement>('button') ?? [])]
+    const n = all.indexOf(document.activeElement as HTMLElement)
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      all[(n + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus()
+    } else if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault()
+      all[e.key === 'Home' ? 0 : all.length - 1]?.focus()
+    } else if (e.key === 'Escape' || e.key === 'Tab') {
+      e.preventDefault()
+      e.stopPropagation()
+      setMenu(false)
+      more.current?.focus()
+    }
+  }
   const tab = (href: string, label: string) => (
     <a
       className="grid-chip"
@@ -1224,53 +1258,56 @@ function TopBar({
           </button>
         </span>
       )}
-      <div className={`grid-meta${live ? ' online' : ''}`}>
-        {newer(service?.version, version) && <Updated to={service?.version as string} />}
-        {display && <Reminders display={display} />}
-        {search && count !== undefined && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
-        <span className="grid-meta-live" role="status">
-          <span className="live-dot" />
-          {/* The word shown is drawn by the stylesheet; this one is there to be said, and changes as the connection does */}
-          <span className="sr-only">{live ? 'Connected' : 'Offline'}</span>
-        </span>
-      </div>
-      <div className="grid-actions">
-        <Bell />
-        {/* The tour, which is worth taking, by its name where the bar has room for it */}
-        {!locked && (
-          <button type="button" className="grid-icon-btn grid-tour" title="Take the tour" aria-label="Take the tour" onClick={onTour}>
-            <IconGuide />
-            <span className="grid-tour-word" aria-hidden="true">
-              Tour
-            </span>
-          </button>
-        )}
-        <div className="menu" ref={box}>
-          <button
-            type="button"
-            className="icon grid-icon-btn"
-            aria-haspopup="menu"
-            aria-expanded={menu}
-            aria-label="More"
-            title="More"
-            onClick={() => setMenu(!menu)}
-          >
-            <IconMore />
-          </button>
-          {menu && (
-            // biome-ignore lint/a11y/useKeyWithClickEvents: the items themselves are buttons
-            <div className="menu-list" role="menu" onClick={() => setMenu(false)}>
-              <button type="button" role="menuitem" onClick={openWhatsNew}>
-                What’s new
-              </button>
-              <button type="button" role="menuitem" onClick={() => navigate('/settings')}>
-                Settings
-              </button>
-              <button type="button" role="menuitem" onClick={onSignOut}>
-                Sign out
-              </button>
-            </div>
+      {/* How things stand and the few buttons are one end of the bar, and go to a second row together where the first has no room for them */}
+      <div className="grid-end">
+        <div className={`grid-meta${live ? ' online' : ''}`}>
+          {newer(service?.version, version) && <Updated to={service?.version as string} />}
+          {display && <Reminders display={display} />}
+          {search && count !== undefined && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
+          <span className="grid-meta-live" role="status">
+            <span className="live-dot" />
+            {/* The word shown is drawn by the stylesheet; this one is there to be said, and changes as the connection does */}
+            <span className="sr-only">{live ? 'Connected' : 'Offline'}</span>
+          </span>
+        </div>
+        <div className="grid-actions">
+          <Bell />
+          {/* The tour, which is worth taking, by its name where the bar has room for it */}
+          {!locked && (
+            <button type="button" className="grid-icon-btn grid-tour" title="Take the tour" aria-label="Take the tour" onClick={onTour}>
+              <IconGuide />
+              <span className="grid-tour-word" aria-hidden="true">
+                Tour
+              </span>
+            </button>
           )}
+          <div className="menu" ref={box}>
+            <button
+              ref={more}
+              type="button"
+              className="icon grid-icon-btn"
+              aria-haspopup="menu"
+              aria-expanded={menu}
+              aria-label="More"
+              title="More"
+              onClick={() => setMenu(!menu)}
+            >
+              <IconMore />
+            </button>
+            {menu && (
+              <div ref={list} className="menu-list" role="menu" onClick={() => setMenu(false)} onKeyDown={menuKeys}>
+                <button type="button" role="menuitem" onClick={openWhatsNew}>
+                  What’s new
+                </button>
+                <button type="button" role="menuitem" onClick={() => navigate('/settings')}>
+                  Settings
+                </button>
+                <button type="button" role="menuitem" onClick={onSignOut}>
+                  Sign out
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </header>
@@ -1334,13 +1371,14 @@ function Reminders({ display }: { display: DisplayView }) {
           <button type="submit" disabled={!name.trim()}>
             Save
           </button>
-          {error && <span className="error">{error}</span>}
+          {error && <span className="error name-refused">{error}</span>}
         </form>
       ) : (
         <button
           type="button"
           className={display.named ? 'chip' : 'chip ask'}
-          title={display.named ? 'Rename this display' : 'Agents send pages to a display by its name'}
+          // A long name is cut short in the bar, and is whole here
+          title={display.named ? `${display.name}. Rename this display` : 'Agents send pages to a display by its name'}
           onClick={() => {
             setName(display.named ? display.name : '')
             setEditing(true)
