@@ -993,6 +993,25 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { answeredAt: 0 })
   })
 
+  test('what the agent said it could not do after something later was done is said beside what became of that, which alone would read as all done', async () => {
+    // Pay, then Archive; the agent answers the archive first and then says the payment failed
+    recent = [
+      { at: NOW - 20_000, delivery: 'handed_off', outcome: 'succeeded', route: 'addon', handedAt: NOW - 19_000, settledAt: NOW - 10_000 },
+      { at: NOW - 21_000, delivery: 'handed_off', outcome: 'failed', route: 'addon', handedAt: NOW - 20_500, settledAt: NOW - 5_000 },
+    ]
+    Object.assign(PAGE, { answeredAt: 0 })
+    await shown()
+    expect(said()).toBe('Done. Claude Code could not do something else done here just before')
+    expect(host.querySelector('.page-nav .status')?.getAttribute('data-tone')).toBe('bad')
+    await act(async () => root.unmount())
+    host.remove()
+    // Once the agent has changed the page since, its answer is there
+    Object.assign(PAGE, { answeredAt: NOW - 1_000 })
+    await shown()
+    expect(said()).toBe('Done')
+    Object.assign(PAGE, { answeredAt: 0 })
+  })
+
   test('what the agent had already done is not said to have been stopped by a stop that came after it', async () => {
     // Done a minute ago, and the conversation was stopped since, from another of its pages
     recent = [{ at: NOW - 60_000, delivery: 'handed_off', outcome: 'succeeded', route: 'addon', handedAt: NOW - 59_000 }]

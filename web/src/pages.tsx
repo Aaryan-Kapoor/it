@@ -1631,6 +1631,21 @@ export function ActionStatus({
     // there is later than the failure, which the bar no longer says. Left up, the red read as out
     // of date beside the answer the agent had gone on to give (seen with Codex, retrying a photo)
     const failed = last.outcome === 'failed' && !(last.settledAt != null && answeredAt !== null && answeredAt > last.settledAt)
+    // And what else done here it said it could not do only once the last was done, so that the bar
+    // never said so before the person went on: said beside what became of the last, which alone
+    // would read as all of it having gone well. On the same terms as the last: not stopped, and
+    // not where the agent has changed the page since
+    const failedToo = (recent ?? []).filter(
+      (x) =>
+        x !== last &&
+        x.delivery === 'handed_off' &&
+        x.route !== 'stopped' &&
+        x.outcome === 'failed' &&
+        x.settledAt != null &&
+        x.settledAt > last.at &&
+        !(x.settledAt != null && answeredAt !== null && answeredAt > x.settledAt) &&
+        !(stoppedAt !== null && beforeStop(x, { stoppedAt, stoppedSequence })),
+    ).length
     // Unless it is still at work, as its machine says: then that is said, since the page looks done and its agent is not
     // A turn of its conversation is running: that is said, whatever became of what was done, but
     // where the agent said it could not do it, which the person may want to do again
@@ -1639,11 +1654,11 @@ export function ActionStatus({
     const handed = last.handedAt ?? last.at
     const begunByIt = turn !== null && turn.since >= last.at && turn.since <= handed + 10_000
     const mayWait = atWork === 'running' && begunByIt && !changed && (last.outcome === null || last.outcome === 'running') && now - handed > MAY_WAIT_MS
-    if (working && !failed) return <WorkingNow agent={agent} mayWait={mayWait} />
-    if ((last.outcome === null || last.outcome === 'running' || (last.outcome === 'failed' && !failed)) && changed) return null
+    if (working && !failed && !failedToo) return <WorkingNow agent={agent} mayWait={mayWait} />
+    if ((last.outcome === null || last.outcome === 'running' || (last.outcome === 'failed' && !failed)) && changed && !failedToo) return null
     // Its turn ended after it was handed over, and the page is as it was: said as that. Left as
     // "Your agent has it", it read as an agent still at work on something it had finished with
-    if (atWork === 'ended') return <span className="status">{`${agent ?? 'Your agent'} finished without changing this ${NOUN.one}`}</span>
+    if (atWork === 'ended' && !failedToo) return <span className="status">{`${agent ?? 'Your agent'} finished without changing this ${NOUN.one}`}</span>
     // When what became of it cannot be told, the person is told exactly that, so they can decide whether to do it again
     const said =
       last.outcome === 'failed'
@@ -1653,9 +1668,14 @@ export function ActionStatus({
           : last.outcome === 'unknown'
             ? 'Your agent got it; whether it finished is not known'
             : 'Your agent has it'
+    const alsoSaid =
+      failedToo === 0 || last.outcome === 'failed'
+        ? ''
+        : `. ${agent ?? 'Your agent'} could not do ${failedToo === 1 ? 'something else done here just before' : `${failedToo} other things done here just before`}`
     return (
-      <span className="status" data-tone={last.outcome === 'failed' ? 'bad' : last.outcome === 'unknown' ? 'wait' : 'ok'}>
+      <span className="status" data-tone={last.outcome === 'failed' || failedToo > 0 ? 'bad' : last.outcome === 'unknown' ? 'wait' : 'ok'}>
         {said}
+        {alsoSaid}
       </span>
     )
   }
