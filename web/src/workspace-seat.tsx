@@ -391,6 +391,9 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
     if (b) b.scrollTop = b.scrollHeight
   }, [count])
   const mode = modeLabel(w.harness, w.mode)
+  // The box to type in has the keyboard as the seat opens, but not where it was opened to rename
+  // the workspace: there the name's field has it, and would be left at once
+  const [typeFirst] = useState(!p.renaming)
   return (
     <section ref={p.box} className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${w.title}`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
@@ -399,25 +402,7 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
         <div className="ws-p-head">
           <PagesMark className="ws-p-home" />
           <div className="ws-p-title">
-            {p.renaming ? (
-              <Rename
-                title={w.title}
-                onDone={(t) => {
-                  p.setRenaming(false)
-                  if (t !== null) p.menu.onRename(t)
-                }}
-              />
-            ) : (
-              <b>
-                {p.allowed.rename ? (
-                  <button type="button" className="ws-title-btn" title="Rename" onClick={() => p.setRenaming(true)}>
-                    {w.title}
-                  </button>
-                ) : (
-                  w.title
-                )}
-              </b>
-            )}
+            <Title w={w} allowed={p.allowed} renaming={p.renaming} setRenaming={p.setRenaming} onRename={p.menu.onRename} />
             <small>
               <AppMark harness={w.harness} via={w.via} size={11} />
               {[appChoiceName(w.harness, w.via), w.machine.name, folderSaid(w.folder), mode].filter(Boolean).join(' · ')}
@@ -452,7 +437,7 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
         </div>
         {p.allowed.type ? (
           <div className="ws-p-foot">
-            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} autoFocus />
+            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} autoFocus={typeFirst} />
             <div className="ws-p-hint">
               <span>
                 <span className="kbd">⏎</span> send
@@ -746,11 +731,78 @@ export function TypeBox({
   )
 }
 
-/** Changing the workspace's name in place: Enter keeps it, Escape leaves it as it was. */
-export function Rename({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
+/**
+ * The workspace's name, which renames it when pressed where the person may, with the field to
+ * change it in its place while it is changed. Left by a key, the field gives the keyboard back to
+ * the name, so that the person keeps their place.
+ */
+export function Title({
+  w,
+  allowed,
+  renaming,
+  setRenaming,
+  onRename,
+}: {
+  w: Workspace
+  allowed: Allowed
+  renaming: boolean
+  setRenaming: (on: boolean) => void
+  onRename: (title: string) => void
+}) {
+  const name = useRef<HTMLButtonElement>(null)
+  const [back, setBack] = useState(0)
+  useEffect(() => {
+    if (back) name.current?.focus()
+  }, [back])
+  if (renaming)
+    return (
+      <Rename
+        title={w.title}
+        onDone={(t, byKey) => {
+          setRenaming(false)
+          if (t !== null) onRename(t)
+          if (byKey) setBack((n) => n + 1)
+        }}
+      />
+    )
+  return (
+    <b>
+      {allowed.rename ? (
+        <button ref={name} type="button" className="ws-title-btn" title="Rename" onClick={() => setRenaming(true)}>
+          {w.title}
+        </button>
+      ) : (
+        w.title
+      )}
+    </b>
+  )
+}
+
+/**
+ * Changing the workspace's name in place: Enter keeps it, Escape leaves it as it was, and so does
+ * a name left empty. A name the agent gives meanwhile takes the field's place while nothing has
+ * been typed in it, and what the person typed is never replaced. It is done once, however it ends.
+ */
+export function Rename({ title, onDone }: { title: string; onDone: (title: string | null, byKey: boolean) => void }) {
   const [text, setText] = useState(title)
+  const [from, setFrom] = useState(title)
+  if (title !== from) {
+    setFrom(title)
+    if (text === from) setText(title)
+  }
+  // It opens with the name chosen, so that what is typed takes its place
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => field.current?.select(), [])
+  const ended = useRef(false)
+  const end = (byKey: boolean, keep: boolean) => {
+    if (ended.current) return
+    ended.current = true
+    const t = text.trim()
+    onDone(keep && t && t !== title ? t : null, byKey)
+  }
   return (
     <input
+      ref={field}
       className="ws-rename"
       aria-label="The workspace’s name"
       // biome-ignore lint/a11y/noAutofocus: it opens because the person asked to rename, and is where they type
@@ -758,13 +810,16 @@ export function Rename({ title, onDone }: { title: string; onDone: (title: strin
       value={text}
       maxLength={200}
       onChange={(e) => setText(e.target.value)}
-      onBlur={() => onDone(text.trim() && text.trim() !== title ? text.trim() : null)}
+      onBlur={() => end(false, true)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter') onDone(text.trim() && text.trim() !== title ? text.trim() : null)
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+          e.preventDefault()
+          end(true, true)
+        }
         if (e.key === 'Escape') {
           e.preventDefault()
           e.nativeEvent.stopImmediatePropagation()
-          onDone(null)
+          end(true, false)
         }
       }}
     />

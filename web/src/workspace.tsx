@@ -41,7 +41,7 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { I, type MenuProps, openSearch, Rename, Seat, SeatMenu, seatClock, TypeBox, Who } from './workspace-seat'
+import { I, type MenuProps, openSearch, Seat, SeatMenu, seatClock, Title, TypeBox, Who } from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -797,25 +797,7 @@ function Corner(p: FormingProps) {
         </span>
       </a>
       <div className="ws-corner-title">
-        {p.renaming ? (
-          <Rename
-            title={w.title}
-            onDone={(t) => {
-              p.setRenaming(false)
-              if (t !== null) p.menu.onRename(t)
-            }}
-          />
-        ) : (
-          <b>
-            {p.allowed.rename ? (
-              <button type="button" className="ws-title-btn" title="Rename" onClick={() => p.setRenaming(true)}>
-                {w.title}
-              </button>
-            ) : (
-              w.title
-            )}
-          </b>
-        )}
+        <Title w={w} allowed={p.allowed} renaming={p.renaming} setRenaming={p.setRenaming} onRename={p.menu.onRename} />
         <small>
           <AppMark harness={w.harness} via={w.via} size={12} />
           {[appChoiceName(w.harness, w.via), w.machine.name, w.folder].filter(Boolean).join(' · ')}

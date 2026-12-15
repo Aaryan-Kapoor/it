@@ -6,9 +6,10 @@
 // typed since.
 import { SANDBOX, TAKES, type WorkspaceFacts } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
-import { act, createElement } from 'react'
+import { act, createElement, type FunctionComponent, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import type { SeatProps } from './workspace-seat'
 
 /** What the site asked of the backend for a call: the showings it asked for, by the call's id. */
 const shown: string[] = []
@@ -86,7 +87,7 @@ let root: Root
 let host: HTMLElement
 const stopped: number[] = []
 let send: (text: string, files: File[]) => Promise<boolean> = async () => true
-async function seat(over: Record<string, unknown> = {}) {
+async function seat(over: Record<string, unknown> = {}, as?: (seat: FunctionComponent<SeatProps>) => FunctionComponent<SeatProps>) {
   const { Seat } = await import('./workspace-seat')
   const { allowedFor } = await import('./workspace-words')
   const props = {
@@ -135,16 +136,17 @@ async function seat(over: Record<string, unknown> = {}) {
     now: NOW,
     ...over,
   }
-  await act(async () => root.render(createElement(Seat, props as never)))
+  await act(async () => root.render(createElement(as ? as(Seat) : Seat, props as never)))
 }
 const box = () => host.querySelector('textarea') as HTMLTextAreaElement
-async function type(text: string) {
-  const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+async function type(text: string, into: HTMLTextAreaElement | HTMLInputElement = box()) {
+  const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(into), 'value')!.set!
   await act(async () => {
-    set.call(box(), text)
-    box().dispatchEvent(new Event('input', { bubbles: true }))
+    set.call(into, text)
+    into.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
+const press = (on: Element, key: string) => act(async () => void on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
 
 beforeEach(async () => {
   shown.length = 0
@@ -349,5 +351,86 @@ describe('a call its agent made, in the seat', () => {
     expect(host.querySelector('.call-seen span')!.textContent).toBe(CALL.sentence)
     await act(async () => (host.querySelector('.call-seen button') as HTMLButtonElement).click())
     expect(put).toBe(1)
+  })
+})
+
+describe('renaming the workspace from its seat', () => {
+  const renamed: string[] = []
+  const sent: string[] = []
+  /** The seat as the view holds it: Rename in its menu opens it and asks for the name at once. */
+  let Held: FunctionComponent<SeatProps> | null = null
+  const held = (Seat: FunctionComponent<SeatProps>) =>
+    (Held ??= (props: SeatProps) => {
+      const [renaming, setRenaming] = useState(true)
+      return createElement(Seat, { ...props, renaming, setRenaming })
+    })
+  const field = () => host.querySelector('input.ws-rename') as HTMLInputElement | null
+  const name = () => host.querySelector('.ws-title-btn') as HTMLButtonElement | null
+  async function opened(over: Record<string, unknown> = {}) {
+    const { allowedFor } = await import('./workspace-words')
+    const w = { ...W, call: null, waitsOn: null, ...(over.w as object) }
+    await seat(
+      {
+        open: true,
+        line: { kind: 'idle', text: 'Done' },
+        w,
+        menu: { w, allowed: allowedFor('owner'), open: false, onOpen: () => {}, onRename: (t: string) => void renamed.push(t) },
+      },
+      held,
+    )
+  }
+  beforeEach(() => {
+    Held = null
+    renamed.length = 0
+    sent.length = 0
+    send = async (t) => {
+      sent.push(t)
+      return true
+    }
+  })
+
+  test('the seat opened by Rename gives the keyboard to the name, which Enter keeps, and nothing goes to the agent', async () => {
+    await opened()
+    expect(document.activeElement).toBe(field())
+    expect(field()!.value).toBe('Q4 numbers')
+    // Chosen whole, so that what is typed takes its place
+    expect([field()!.selectionStart, field()!.selectionEnd]).toEqual([0, 'Q4 numbers'.length])
+    await type('Q4 for the board', field()!)
+    await press(field()!, 'Enter')
+    expect(renamed).toEqual(['Q4 for the board'])
+    expect(sent).toEqual([])
+    expect(box().value).toBe('')
+    // The keyboard is given back to the name, where the field was
+    expect(field()).toBeNull()
+    expect(document.activeElement).toBe(name())
+  })
+
+  test('Escape, and a name left empty, leave the name as it was', async () => {
+    await opened()
+    await type('Something else', field()!)
+    await press(field()!, 'Escape')
+    expect(field()).toBeNull()
+    expect(document.activeElement).toBe(name())
+    await act(async () => name()!.click())
+    await type('   ', field()!)
+    await press(field()!, 'Enter')
+    expect(renamed).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  test('a name the agent gives meanwhile is shown while nothing is typed, and is not put back when the field is left', async () => {
+    await opened()
+    await opened({ w: { title: 'Board pack' } })
+    expect(field()!.value).toBe('Board pack')
+    await act(async () => box().focus())
+    expect(field()).toBeNull()
+    expect(renamed).toEqual([])
+    // What the person typed is theirs, whatever the agent names it meanwhile
+    await act(async () => name()!.click())
+    await type('Mine', field()!)
+    await opened({ w: { title: 'Board pack, final' } })
+    expect(field()!.value).toBe('Mine')
+    await press(field()!, 'Enter')
+    expect(renamed).toEqual(['Mine'])
   })
 })
