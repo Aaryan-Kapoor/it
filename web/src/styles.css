@@ -3645,6 +3645,9 @@ section.panel {
   font-size: var(--t-md);
   font-weight: 600;
   letter-spacing: -0.016em;
+  /* A long name with no space in it, as a host name can be, breaks inside the card rather than running out of it */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .panel-head .inline input {
   width: min(240px, 50vw);
