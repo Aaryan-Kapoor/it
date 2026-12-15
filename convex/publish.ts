@@ -246,7 +246,14 @@ export const _begin = internalMutation({
       fail('conflict', ANOTHERS, { anothers: true })
     }
     if (!artifact) {
-      quota(mine.length, QUOTA.artifacts, 'pages', user._id)
+      // Said to the agent with what to do, which it passes on: only the person, or the agent whose pages they are, makes room
+      quota(
+        mine.length,
+        QUOTA.artifacts,
+        'pages',
+        user._id,
+        'Tell the user, who can delete pages they no longer need from a card’s menu on Pages, or delete pages of yours that are done with `it delete <id>`.',
+      )
       let slug = args.slug ?? slugify(title)
       if (!args.slug) while (mine.some((a) => a.slug === slug)) slug = `${slugify(title)}-${crypto.randomUUID().slice(0, 6)}`
       const id = await ctx.db.insert('artifacts', {

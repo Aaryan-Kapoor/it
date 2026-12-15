@@ -1219,6 +1219,24 @@ describe('publishing', () => {
     }
   })
 
+  test('with the most pages It keeps, a new page is refused, and the agent is told what the person and it can do to make room', async () => {
+    const t = backend()
+    const { user } = await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    await t.run(async (ctx) => {
+      for (let i = 0; i < QUOTA.artifacts; i++)
+        await ctx.db.insert('artifacts', { userId: user as never, slug: `kept-${i}`, title: 'x', currentVersion: 1, lastVersion: 1, bytes: 1, createdAt: 1, updatedAt: 1 })
+    })
+    const refused = await m.as.action(api.publish.begin, { slug: 'one-more', title: 'x', files: page }).then(
+      () => null,
+      (e) => e,
+    )
+    expect(refusalCode(refused)).toBe('limit')
+    expect(String(refused)).toContain(
+      `It already has the most pages it can have (${QUOTA.artifacts}). Tell the user, who can delete pages they no longer need from a card’s menu on Pages, or delete pages of yours that are done with \`it delete <id>\`.`,
+    )
+  })
+
   test('only so many publishes may be in progress at once, and an abandoned one for the same page is cleared by the next', async () => {
     const t = backend()
     await person(t, 'alice')

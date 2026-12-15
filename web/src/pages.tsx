@@ -1,6 +1,6 @@
 // The person's pages: the grid of all of them, and one of them shown.
 
-import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
+import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
@@ -328,6 +328,29 @@ export function Grid({
       </ul>
       {asking}
     </main>
+  )
+}
+
+/** How many pages It holds before Pages says how near it is to the most it keeps. */
+export const PAGES_NEAR = QUOTA.artifacts - 50
+
+/**
+ * How near It is to the most pages it keeps, for the owner, since past it every new page an
+ * agent makes is refused: on Pages, as it comes near, and once it is there, in every view, the
+ * composer's and a workspace's whose start could make no page among them, with what to do. The
+ * count is of pages, and not of the cards on Pages, which count workspaces too.
+ */
+export function PagesKept({ count, onPages }: { count: number | undefined; onPages: boolean }) {
+  if (count === undefined || count < PAGES_NEAR || (count < QUOTA.artifacts && !onPages)) return null
+  const full = count >= QUOTA.artifacts
+  return (
+    <p className="notice" data-tone={full ? 'bad' : 'wait'} role="status">
+      <span>
+        {full
+          ? `It holds ${count} ${NOUN.many}, the most it keeps, so an agent can make no new one, and one you start now cannot make its ${NOUN.one}. Delete ${NOUN.many} you no longer need, from a card’s menu on Pages, to make room.`
+          : `It holds ${count} of the ${QUOTA.artifacts} ${NOUN.many} it keeps. Once it holds ${QUOTA.artifacts}, an agent can make no new one until you delete some, from a card’s menu.`}
+      </span>
+    </p>
   )
 }
 

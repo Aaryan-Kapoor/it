@@ -62,7 +62,7 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, Grid, PageView, wasShown } from './pages'
+import { type Card, Grid, PagesKept, PageView, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
@@ -1056,6 +1056,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       <GivenUp user={user} />
       {code === 'owner' && <CodeForAnotherScreen />}
       {code === 'screen' && <ScreenOffered onDecline={codeSeen} />}
+      {owner && <PagesKept count={pages?.length} onPages={!showing && (path === '/' || path === '/pages')} />}
     </>
   )
   return (

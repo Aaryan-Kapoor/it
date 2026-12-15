@@ -1947,3 +1947,33 @@ describe('a page that is published again while it is on the screen', () => {
     expect([mounted.made, mounted.version]).toEqual([1, 1])
   })
 })
+
+describe('how near It is to the most pages it keeps', () => {
+  /** What is said for so many pages, on Pages or in another view, or null where nothing is. */
+  const said = async (count: number | undefined, onPages: boolean) => {
+    const { PagesKept } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(PagesKept, { count, onPages })))
+    const text = host.querySelector('.notice')?.textContent ?? null
+    await act(async () => root.unmount())
+    host.remove()
+    return text
+  }
+
+  test('is said on Pages once it comes near, and once it is there, in every view, with what to do', async () => {
+    expect(await said(undefined, true)).toBeNull()
+    expect(await said(449, true)).toBeNull()
+    expect(await said(463, true)).toBe(
+      'It holds 463 of the 500 pages it keeps. Once it holds 500, an agent can make no new one until you delete some, from a card’s menu.',
+    )
+    expect(await said(463, false)).toBeNull()
+    const full =
+      'It holds 500 pages, the most it keeps, so an agent can make no new one, and one you start now cannot make its page. Delete pages you no longer need, from a card’s menu on Pages, to make room.'
+    expect(await said(500, true)).toBe(full)
+    expect(await said(500, false)).toBe(full)
+    // The test's own afterEach unmounts what it drew: something is left for it
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+  })
+})

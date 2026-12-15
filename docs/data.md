@@ -425,7 +425,7 @@ A page that sends a photo or any other file attaches it to an action as the file
 
 | What | The most |
 |---|---|
-| Pages | 500, and 100 GB of their files in all, with every kept version counted, unless It was set up to keep another amount |
+| Pages | 500, and 100 GB of their files in all, with every kept version counted, unless It was set up to keep another amount. From 450, Pages says how many It holds, and at 500 every view of the site says that an agent can make no new page until you delete some, and an agent whose page is refused is told what you and it can do |
 | One version of a page | 500 files and 4 GB, with no file over 2 GB. A file's path is at most 300 bytes, and the paths of one version are at most 64 KB together |
 | A page's state | 512 KB as JSON, with what the page stored for itself counted in. A page stores at most 5,000 values, each at most 32 KB |
 | What one action carries | 32 KB of data, and beside it up to 10 files, each at most 1 GB and 2 GB together. The names of its files count toward the 32 KB |
