@@ -403,7 +403,7 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
             <Title w={w} allowed={p.allowed} renaming={p.renaming} setRenaming={p.setRenaming} onRename={p.menu.onRename} />
             <small>
               <AppMark harness={w.harness} via={w.via} size={11} />
-              {[appChoiceName(w.harness, w.via), w.machine.name, folderSaid(w.folder), mode].filter(Boolean).join(' · ')}
+              <span className="ws-where">{[appChoiceName(w.harness, w.via), w.machine.name, folderSaid(w.folder), mode].filter(Boolean).join(' · ')}</span>
             </small>
           </div>
           <MediaAllowedSlot user={p.user} page={p.pageId} title={p.pageTitle} />

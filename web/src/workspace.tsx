@@ -836,7 +836,7 @@ function Corner(p: FormingProps) {
         <Title w={w} allowed={p.allowed} renaming={p.renaming} setRenaming={p.setRenaming} onRename={p.menu.onRename} />
         <small>
           <AppMark harness={w.harness} via={w.via} size={12} />
-          {[appChoiceName(w.harness, w.via), w.machine.name, w.folder].filter(Boolean).join(' · ')}
+          <span className="ws-where">{[appChoiceName(w.harness, w.via), w.machine.name, w.folder].filter(Boolean).join(' · ')}</span>
         </small>
       </div>
       <span className="ws-sp" />
