@@ -4799,6 +4799,11 @@ form.row-main {
 }
 
 /* Its ring goes round it, on the light of the slab, where one drawn inside would be the colour of the button */
+/* Selected, its words stay to be read on the dark slab: light, on a tint of the light */
+.hello-say:not(.hello-say--quiet) .copyable-text::selection {
+  background: color-mix(in oklab, var(--bg) 30%, transparent);
+  color: var(--bg);
+}
 .hello-say:not(.hello-say--quiet) .copyable-btn:focus-visible {
   outline: 2px solid var(--bg);
   outline-offset: 2px;
@@ -5249,12 +5254,12 @@ a.hello-go {
 }
 .starters-h {
   text-wrap: balance;
+  scroll-padding-top: var(--bar-h, var(--header-h));
   font-family: var(--font-display);
   font-size: clamp(30px, 3.4vw, 46px);
   font-weight: 600;
   letter-spacing: -0.04em;
   line-height: 1.05;
-  scroll-padding-top: var(--bar-h, var(--header-h));
 }
 .starters-lede {
   max-width: 54ch;
@@ -5786,11 +5791,6 @@ a.hello-go {
   }
 }
 
-/* ══ The ask for a star ══ */
-
-/* The ask for a star on GitHub: one quiet chip inside the bar's spacer, so that it adds nothing to
-   the bar's layout, and hidden where the spacer is too small for it, so that it gives way before
-   anything else there */
 /* The first screen ends above the pill and its note (grid.css), and where that leaves it short it
    draws less of itself large, so that the sentence for the tour is in sight before anything is
    scrolled: the headline smaller, and the drawing of the loop the tour teaches left out, which is
@@ -5806,6 +5806,11 @@ a.hello-go {
     display: none;
   }
 }
+/* ══ The ask for a star ══ */
+
+/* The ask for a star on GitHub: one quiet chip inside the bar's spacer, so that it adds nothing to
+   the bar's layout, and hidden where the spacer is too small for it, so that it gives way before
+   anything else there */
 .grid-header-spacer:has(.star-room) {
   display: flex;
   overflow: hidden;
@@ -6388,12 +6393,12 @@ fieldset.media-bar {
     right: 0;
     width: auto;
     max-height: 78dvh;
+    top: auto;
     padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
     border-bottom: 0;
     border-radius: var(--r-xl) var(--r-xl) 0 0;
     box-shadow:
       0 -1px 0 var(--line),
-    top: auto;
       var(--shadow-pop);
   }
   /* What is round the sheet, dimmed, and what takes the tap that closes it */
