@@ -264,6 +264,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
           setSeatOpen(false)
           return
         }
+        // Escape in the box to type in is no way out: twice, it would leave what is being typed
+        if (typingHere) {
+          lastEscape.current = 0
+          return
+        }
         if (performance.now() - lastEscape.current < 900) navigate('/')
         lastEscape.current = performance.now()
         return
