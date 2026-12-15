@@ -74,10 +74,10 @@ const machine = (over: Partial<MachineRow> = {}): MachineRow => ({
 })
 
 describe('how a workspace stands', () => {
-  test('is worked out again by the clock now: a machine that has gone quiet takes a running turn with it', () => {
+  test('is worked out again by the clock now: a machine that has gone quiet leaves a running turn not known', () => {
     const w = ws({ status: 'working', facts: facts({ turn: { since: NOW - MIN, endedAt: null } }) })
     expect(standing(w, NOW).status).toBe('working')
-    expect(standing(w, NOW + ALIVE.onlineMs + 10_000).status).toBe('idle')
+    expect(standing(w, NOW + ALIVE.onlineMs + 10_000).status).toBe('unreachable')
   })
 })
 
