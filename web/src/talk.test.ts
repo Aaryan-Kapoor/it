@@ -184,6 +184,19 @@ describe('the box a person types to a page’s agent in', () => {
     expect(messageMutation.mock.calls[2]![1].clientActionId).not.toBe(first)
   })
 
+  test('words It refuses this browser for good, as a workspace’s agent refuses a screen’s, are said to be refused and not to wait', async () => {
+    await shown()
+    const outbox = await import('./outbox')
+    await act(async () => opener().click())
+    await type('from the television')
+    await act(async () => send().click())
+    const why = 'Only a browser paired with `it site` can type to a workspace’s agent.'
+    await act(async () => answer!.refuse(new ConvexError({ code: 'forbidden', message: why })))
+    expect(host.querySelector('.page-talk .error')?.textContent).toBe(why)
+    expect(outbox.unsent('user-1', 'page-1')).toBe(0)
+    expect(host.querySelector('.status')?.textContent ?? null).toBeNull()
+  })
+
   test.each([false, true])('a message saved by another tab is readable without replacing local edits: %s', async (edited) => {
     await shown()
     await act(async () => opener().click())
@@ -442,5 +455,38 @@ describe('what a page’s agent said above the page', () => {
     expect(host.querySelector('.page-talk')).toBeNull()
     await act(async () => opener().click())
     expect(line()).toBe('Yesterday’s answer.')
+  })
+})
+
+describe('above a page of a workspace’s conversation', () => {
+  /** The page drawn for the owner's browser or for a paired screen, with its agent at work and a line of its own above it. */
+  async function drawnFor(owner: boolean) {
+    page = { ...page, workspace: 'ws-garden', run: { identity: 'run-1', since: NOW, stopping: false }, said: { text: 'Bigger now.', at: NOW - 1000 } }
+    const { PageView } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(PageView, { slug: 'plan', user: 'user-1', owner })))
+  }
+  const named = (label: string) => [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === label)
+
+  test('a screen is shown the agent’s words and that it works, and is offered neither a box to type to it nor Stop', async () => {
+    await drawnFor(false)
+    expect(host.querySelector('.working')?.textContent).toContain('Working')
+    expect(host.querySelector('.working-stop')).toBeNull()
+    expect(line()).toBe('Bigger now.')
+    expect(host.querySelector('.page-talk-reply')).toBeNull()
+    expect(named('Type to Claude Code')).toBeUndefined()
+    await act(async () => named('What Claude Code said')!.click())
+    expect(line()).toBe('Bigger now.')
+    expect(box()).toBeNull()
+    expect(host.querySelector('.page-talk-hint')?.textContent).toContain('typed to from a browser paired as yours')
+  })
+
+  test('the owner’s own browser is offered both, as above any page', async () => {
+    await drawnFor(true)
+    expect(host.querySelector('.working-stop')).not.toBeNull()
+    expect(host.querySelector('.page-talk-reply')).not.toBeNull()
+    await act(async () => opener().click())
+    expect(box()).not.toBeNull()
   })
 })

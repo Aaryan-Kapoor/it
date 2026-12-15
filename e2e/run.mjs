@@ -110,6 +110,17 @@ function check(name, ok, detail = '') {
   console.log(verdict(name, ok, detail))
 }
 const section = (title) => console.log(`\n${title}`)
+/**
+ * Answers the site's own question before a step that cannot be taken back, as the person does,
+ * with the button named for the step, and gives back what it said: its title and its words.
+ */
+async function answerAsked(page, act) {
+  const box = page.locator('.modal-panel.asking')
+  await box.waitFor({ timeout: 15_000 })
+  const said = `${await box.locator('.modal-title').innerText()} ${await box.locator('.modal-lede').innerText()}`
+  await box.locator('.modal-actions').getByRole('button', { name: act, exact: true }).click()
+  return said
+}
 async function until(fn, ms = 10_000, every = 200) {
   const end = Date.now() + ms
   for (;;) {
@@ -4526,12 +4537,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       /a code the machine/.test(await unseen.innerText()),
     JSON.stringify(itsRow),
   )
-  let saidBeforeEnding = ''
-  page.once('dialog', (d) => {
-    saidBeforeEnding = d.message()
-    void d.accept()
-  })
   await unseen.getByRole('button', { name: 'End' }).click()
+  const saidBeforeEnding = await answerAsked(page, 'End')
   check(
     'the owner ends it there, and from that moment its cookie earns no token and the token it holds is refused',
     (await until(async () => (await tokenWith(byScript.cookie)).status === 401)) &&
@@ -4547,7 +4554,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     'and what it let in goes with it: the site said first how many paired browsers and machines came from it, and the screen it paired and the machine it added are ended with it, at once',
     takenAlong.listed &&
       takenAlong.askedAbout === '401' &&
-      /^End this paired browser\? .* 1 paired browser and 1 machine came from it, and are ended with it\.$/.test(saidBeforeEnding) &&
+      /^End (this paired browser|“.*”)\? .* 1 paired browser and 1 machine came from it, and are ended with it\.$/.test(saidBeforeEnding) &&
       JSON.stringify(afterTheOwnersEnding) === JSON.stringify(allGone) &&
       (await answerTo('query', 'artifacts:list', {}, takenAlong.screen.token)) === 'unauthenticated',
     JSON.stringify({ along: takenAlong.along, askedAbout: takenAlong.askedAbout, said: saidBeforeEnding.slice(0, 300), afterTheOwnersEnding }),
@@ -4853,14 +4860,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     () => itsRowThere.getByRole('button', { name: 'Forget' }).isVisible(),
     20_000,
   )
-  let saidBeforeForgetting = ''
-  page.once('dialog', (d) => {
-    saidBeforeForgetting = d.message()
-    void d.accept()
-  })
   // Each of its two tabs learns that the pairing has ended, and the run asks as the site does until it has
   nowNotPaired(lateOne, 'the display of a browser with two tabs open was forgotten', { asks: 10 })
   await itsRowThere.getByRole('button', { name: 'Forget' }).click()
+  const saidBeforeForgetting = await answerAsked(page, 'Forget')
   const forgotten = {
     theScreenItPaired: await until(async () => ((await tokenWith(pairedByIt.cookie)).status === 401 ? 401 : undefined), 20_000),
     theBrowser: await until(async () => ((await sessionOf(tabTwo)).status === 401 ? 401 : undefined), 20_000),
@@ -5945,16 +5948,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const itsOwnBrowser = await pairedByScript(await ownerAddress({ home: C }))
   const itsWaitingCode = await codeFrom(itsOwnBrowser, 'a machine')
   const asked = []
-  const answer = (d) => {
-    asked.push(d.message())
-    void d.accept()
-  }
-  page.on('dialog', answer)
   await page.goto(`${APP}/machines`)
   const box = page.locator('.panel', { hasText: BOX })
   await box.getByRole('button', { name: 'Revoke' }).click()
+  asked.push(await answerAsked(page, 'Revoke'))
   const revokedOnSite = await until(async () => (await box.getByRole('button', { name: 'Revoke' }).count()) === 0, 15_000)
-  page.off('dialog', answer)
   let lastSaid
   check(
     'a revoked machine can do nothing at once',
@@ -6007,11 +6005,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const toldOfTheScreen = toldItIsOver(theScreens)
   // The token the screen's session earned it a moment before it is forgotten, which has minutes left to run
   const screensToken = (await sessionOf(two.page)).token
-  page.once('dialog', (d) => d.accept())
   await page.goto(`${APP}/displays`)
   // Its one tab learns that its pairing has ended, and the run asks as the site does whether it has a session
   nowNotPaired(two, 'the screen’s display was forgotten from the owner’s browser', { asks: 6 })
   await page.locator('.row', { hasText: SCREEN }).getByRole('button', { name: 'Forget' }).click()
+  await answerAsked(page, 'Forget')
   check(
     'a display forgotten from another one is signed out where it stands, its page taken off the screen',
     await until(() => two.page.locator('.door').isVisible(), 30_000),
@@ -6372,10 +6370,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     JSON.stringify(exported).slice(0, 300),
   )
   const before = (await it(A, ['displays'])).length
-  page.once('dialog', (d) => d.accept())
   await page.goto(`${APP}/displays`)
   const forgetsItself = nowNotPaired(one, 'the owner’s browser forgot the display it is', { asks: 4 })
   await page.locator('.row', { hasText: 'This display' }).getByRole('button', { name: 'Forget' }).click()
+  await answerAsked(page, 'Forget')
   check('a display that is forgotten is signed out', await until(() => page.locator('.door').isVisible(), 20_000))
   // The browser has found out that it is not paired, and has done what it does about that:
   // had it been going to make itself a display again, it would have by now
@@ -6874,14 +6872,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await page.goto(`${APP}/displays`)
   const endAllOthers = page.getByRole('button', { name: 'End all others' })
   await awaited('the Displays page did not offer to end all other browsers', () => endAllOthers.isEnabled(), 20_000)
-  let saidBeforeEndingAll = ''
-  page.once('dialog', (d) => {
-    saidBeforeEndingAll = d.message()
-    void d.accept()
-  })
   // The other browser learns that its pairing has ended, and the run asks as the site does until it has
   nowNotPaired(three, 'a browser was ended by another that ended all others', { asks: 6 })
   await endAllOthers.click()
+  const saidBeforeEndingAll = await answerAsked(page, 'End all others')
   const endedAllOthers = {
     theOtherBrowser: await until(async () => ((await sessionOf(three.page)).status === 401 ? 401 : undefined), 20_000),
     theMachineItAdded: await until(async () => {

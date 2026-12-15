@@ -3,6 +3,7 @@
 // registered as a display: one that did not is as much a way in as one that did.
 import { useMutation, useQuery } from 'convex/react'
 import { useState } from 'react'
+import { useAsk } from './dialog'
 import { ago, api, type Id, refusal, useNow } from './lib'
 
 export interface Paired {
@@ -40,13 +41,13 @@ export function goesAlong(along: Paired['along'] | undefined, me: string | undef
   return `${said} ${along.browsers.length === 1 ? 'This browser is that one.' : 'This browser is one of them.'}`
 }
 
-/** What the person is asked before every paired browser but the one being read on is ended. */
+/** What the person is told before every paired browser but the one being read on is ended. */
 function endingOthers(paired: Paired[]): string {
   const others = paired.filter((s) => !s.mine)
   const machines = new Set(others.flatMap((s) => s.along.machines)).size
   const me = paired.find((s) => s.mine)?.id
   const said = [
-    `End all others? The ${some(others.length, 'paired browser', 'paired browsers')} besides this one ${others.length === 1 ? 'is' : 'are'} signed out at once, and each has to be paired again before it can be used.`,
+    `The ${some(others.length, 'paired browser', 'paired browsers')} besides this one ${others.length === 1 ? 'is' : 'are'} signed out at once, and each has to be paired again before it can be used.`,
   ]
   if (machines) said.push(`${some(machines, 'machine', 'machines')} that came from them ${machines === 1 ? 'is' : 'are'} ended with them.`)
   // This browser was paired with a code from a machine that one of the others added, and so came
@@ -54,6 +55,9 @@ function endingOthers(paired: Paired[]): string {
   if (me !== undefined && others.some((s) => s.along.browsers.includes(me))) said.push('This browser came from one of them, and stays paired.')
   return said.join(' ')
 }
+
+/** A paired browser by the displays it is, or null for one that is none. */
+const browserName = (s: Paired): string | null => (s.displays.length ? s.displays.map((d) => d.name).join(', ') : null)
 
 /** What asked for the code a browser was paired with, as the end of a sentence. */
 function letInBy(by: Paired['invitedBy']): string {
@@ -75,6 +79,7 @@ export function PairedBrowsers() {
   const endOthers = useMutation(api.sessions.endOthers)
   const now = useNow()
   const [error, setError] = useState('')
+  const [ask, asking] = useAsk()
   const act = (p: Promise<unknown>) =>
     p.then(
       () => setError(''),
@@ -89,7 +94,13 @@ export function PairedBrowsers() {
         <h3>Paired browsers</h3>
         {/* Not there at all where there are no others: a faded button looks broken, and says nothing */}
         {others > 0 && (
-          <button type="button" className="link danger" onClick={() => confirm(endingOthers(paired)) && act(endOthers({}))}>
+          <button
+            type="button"
+            className="link danger"
+            onClick={async () => {
+              if (await ask({ title: 'End all others?', said: endingOthers(paired), act: 'End all others', danger: true })) void act(endOthers({}))
+            }}
+          >
             End all others
           </button>
         )}
@@ -104,7 +115,7 @@ export function PairedBrowsers() {
           <li key={s.id} className="row">
             <span className="row-main">
               <span className="row-name">
-                {s.displays.length ? s.displays.map((d) => d.name).join(', ') : 'No display'}
+                {browserName(s) ?? 'No display'}
                 {s.mine && <span className="chip quiet">This browser</span>}
                 <span className="chip quiet">{s.role === 'owner' ? 'Yours' : 'Screen'}</span>
               </span>
@@ -119,18 +130,18 @@ export function PairedBrowsers() {
               <button
                 type="button"
                 className="link danger"
-                onClick={() =>
-                  confirm(
-                    [
-                      s.mine
-                        ? 'End this browser’s pairing? This browser is signed out, and has to be paired again before it can be used.'
-                        : 'End this paired browser? It is signed out at once, and pages open on it stop working. It has to be paired again before it can be used.',
-                      goesAlong(s.along, me),
-                    ]
-                      .filter(Boolean)
-                      .join(' '),
-                  ) && act(end({ session: s.id as Id<'sessions'> }))
-                }
+                aria-label={s.mine ? 'End this browser' : `End ${browserName(s) ?? `the browser paired ${ago(s.pairedAt, now)}, which is no display`}`}
+                onClick={async () => {
+                  const said = [
+                    s.mine
+                      ? 'This browser is signed out, and has to be paired again before it can be used.'
+                      : 'It is signed out at once, and pages open on it stop working. It has to be paired again before it can be used.',
+                    goesAlong(s.along, me),
+                  ]
+                  const name = browserName(s)
+                  const title = s.mine ? 'End this browser’s pairing?' : name ? `End “${name}”?` : 'End this paired browser?'
+                  if (await ask({ title, said: said.filter(Boolean).join(' '), act: 'End', danger: true })) void act(end({ session: s.id as Id<'sessions'> }))
+                }}
               >
                 End
               </button>
@@ -138,6 +149,7 @@ export function PairedBrowsers() {
           </li>
         ))}
       </ul>
+      {asking}
     </section>
   )
 }
@@ -154,7 +166,7 @@ interface Revocable {
 /** What the person is told before a machine is revoked: what ends at once, what goes with it, and how it is used again. */
 function revoking(m: Revocable): string {
   const { browsers = 0, mine = false, machines = 0 } = m.descendants ?? {}
-  const said = [`Revoke “${m.name}”? Its agents can ask nothing more of It from this moment, though an upload already begun may still finish.`]
+  const said = ['Its agents can ask nothing more of It from this moment, though an upload already begun may still finish.']
   const along = cameFromIt(browsers, machines)
   if (along) said.push(along)
   if (m.runsIt) {
@@ -172,9 +184,21 @@ function revoking(m: Revocable): string {
 /** The Revoke button of a machine on the Machines page. It says, before the person confirms, how many paired browsers and machines go with the machine. */
 export function RevokeMachine({ m, act }: { m: Revocable; act: (p: Promise<unknown>) => Promise<void> }) {
   const revoke = useMutation(api.machines.revoke)
+  const [ask, asking] = useAsk()
   return (
-    <button type="button" className="link danger" onClick={() => confirm(revoking(m)) && act(revoke({ machineId: m.id as Id<'machines'> }))}>
-      Revoke
-    </button>
+    <>
+      <button
+        type="button"
+        className="link danger"
+        aria-label={`Revoke ${m.name}`}
+        onClick={async () => {
+          if (await ask({ title: `Revoke “${m.name}”?`, said: revoking(m), act: 'Revoke', danger: true }))
+            void act(revoke({ machineId: m.id as Id<'machines'> }))
+        }}
+      >
+        Revoke
+      </button>
+      {asking}
+    </>
   )
 }

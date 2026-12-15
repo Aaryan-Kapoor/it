@@ -1,6 +1,6 @@
 // The person's pages: the grid of all of them, and one of them shown.
 
-import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
+import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { draftOf, tooLongSaid, useDraft } from './attach'
@@ -23,7 +23,9 @@ import {
 import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
 import { barEdge } from './edges'
+import { useAsk } from './dialog'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
+import { stepFrom } from './grid-data'
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
@@ -101,7 +103,7 @@ const LIVE_MS = 60_000
 
 /** Every page there is. Pinning one and deleting one are the owner's to do, and a screen is not offered them. */
 export function Grid({
-  pages,
+  pages: listed,
   owner,
   query,
   onQuery,
@@ -114,12 +116,55 @@ export function Grid({
   onQuery: (q: string) => void
 }) {
   const now = useNow()
+  // A screen is shown the page a workspace shows under the workspace's own name, as the owner's
+  // grid names its card: two workspaces whose pages share a title are told apart, and a
+  // workspace the owner renamed goes by that name here too. Asked only of a backend that has workspaces
+  const takesWorkspaces = useBackendTakes(TAKES.workspaces)
+  const workspaces = useQuery(api.workspaces.list, !owner && takesWorkspaces ? {} : 'skip') as { key: string; title: string }[] | undefined
+  const pages = useMemo(() => {
+    const names = new Map((workspaces ?? []).filter((w) => w.title).map((w) => [w.key, w.title]))
+    return listed?.map((p) => {
+      const of = p as Card & { workspace?: string | null; face?: boolean }
+      const name = of.face && of.workspace ? names.get(of.workspace) : undefined
+      return name ? { ...p, title: name } : p
+    })
+  }, [listed, workspaces])
   const [sort, setSort] = useState<Sort>('newest')
   const [by, setBy] = useState<string | null>(null)
   // The card whose actions are open, on a screen that cannot hover to show them
   const [menu, setMenu] = useState<string | null>(null)
   const organize = useMutation(api.artifacts.organize)
   const remove = useMutation(api.artifacts.remove)
+  const [ask, asking] = useAsk()
+  const grid = useRef<HTMLUListElement>(null)
+  // The arrows move among the cards as they lie on the screen, as on the owner's grid, and from
+  // nowhere in particular they go to the first card: a remote with arrows and Enter reaches a page
+  const step = (key: string, from: Element | null): boolean => {
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return false
+    const cards = [...(grid.current?.querySelectorAll<HTMLElement>('.card-preview') ?? [])]
+    if (!cards.length) return false
+    const at = cards.indexOf(from as HTMLElement)
+    if (at < 0) {
+      if (from !== document.body && from !== null) return false
+      cards[0]!.focus()
+      return true
+    }
+    const to = stepFrom(
+      cards.map((el) => el.getBoundingClientRect()),
+      at,
+      key as 'ArrowLeft',
+    )
+    if (to !== null) cards[to]?.focus()
+    return true
+  }
+  useEffect(() => {
+    const fromNowhere = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('.modal-overlay, .finder-overlay')) return
+      if (document.activeElement === document.body && step(e.key, document.body)) e.preventDefault()
+    }
+    document.addEventListener('keydown', fromNowhere)
+    return () => document.removeEventListener('keydown', fromNowhere)
+  })
   // The agent apps that made these pages, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set((pages ?? []).map((p) => p.agent).filter((a): a is string => a !== null))].sort(), [pages])
   // A card names the machine its page came from only where the pages come from more than one: the same name on every card says nothing
@@ -127,9 +172,16 @@ export function Grid({
   const filter = by !== null && agents.includes(by) ? by : null
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
-    return (pages ?? [])
-      .filter((p) => (!q || p.title.toLowerCase().includes(q) || p.slug.includes(q)) && (filter === null || p.agent === filter))
-      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || SORTS[sort](a, b))
+    return (
+      (pages ?? [])
+        // By a page's name or id, its agent app or its machine, as the owner's grid finds them
+        .filter(
+          (p) =>
+            (!q || p.slug.includes(q) || `${p.title}\n${agentName(p.agent) ?? ''}\n${p.machine ?? ''}`.toLowerCase().includes(q)) &&
+            (filter === null || p.agent === filter),
+        )
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || SORTS[sort](a, b))
+    )
   }, [pages, query, sort, filter])
   useEffect(() => {
     if (menu === null) return
@@ -190,7 +242,13 @@ export function Grid({
           <option value="za">Z–A</option>
         </select>
       </div>
-      <ul className="grid">
+      <ul
+        className="grid"
+        ref={grid}
+        onKeyDown={(e) => {
+          if (!e.metaKey && !e.ctrlKey && !e.altKey && step(e.key, document.activeElement)) e.preventDefault()
+        }}
+      >
         {shown.length === 0 && (
           <li className="grid-empty">
             <p className="grid-empty-line">{query.trim() ? `No ${NOUN.many} match “${query.trim()}”` : 'Nothing in this filter'}</p>
@@ -253,9 +311,10 @@ export function Grid({
                     className="card-action card-action--danger"
                     title="Delete"
                     aria-label="Delete"
-                    onClick={(e) => {
+                    onClick={async (e) => {
                       const from = e.currentTarget
-                      if (confirm(`Delete “${p.title}”? It will leave every display.`)) act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
+                      if (await ask({ title: `Delete “${p.title}”?`, said: 'It will leave every display.', act: 'Delete', danger: true }))
+                        act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
                       else close(from)
                     }}
                   >
@@ -325,7 +384,31 @@ export function Grid({
           </li>
         ))}
       </ul>
+      {asking}
     </main>
+  )
+}
+
+/** How many pages It holds before Pages says how near it is to the most it keeps. */
+export const PAGES_NEAR = QUOTA.artifacts - 50
+
+/**
+ * How near It is to the most pages it keeps, for the owner, since past it every new page an
+ * agent makes is refused: on Pages, as it comes near, and once it is there, in every view, the
+ * composer's and a workspace's whose start could make no page among them, with what to do. The
+ * count is of pages, and not of the cards on Pages, which count workspaces too.
+ */
+export function PagesKept({ count, onPages }: { count: number | undefined; onPages: boolean }) {
+  if (count === undefined || count < PAGES_NEAR || (count < QUOTA.artifacts && !onPages)) return null
+  const full = count >= QUOTA.artifacts
+  return (
+    <p className="notice" data-tone={full ? 'bad' : 'wait'} role="status">
+      <span>
+        {full
+          ? `It holds ${count} ${NOUN.many}, the most it keeps, so an agent can make no new one, and one you start now cannot make its ${NOUN.one}. Delete ${NOUN.many} you no longer need, from a card’s menu on Pages, to make room.`
+          : `It holds ${count} of the ${QUOTA.artifacts} ${NOUN.many} it keeps. Once it holds ${QUOTA.artifacts}, an agent can make no new one until you delete some, from a card’s menu.`}
+      </span>
+    </p>
   )
 }
 
@@ -540,6 +623,10 @@ export function PageView({
   }, [page])
   // A display locked to this page keeps to it: there is no way back from it while it is locked
   const lockedHere = display?.lockedTo?.slug === slug
+  // A workspace's agent is typed to and stopped from the owner's own browsers alone: above a page
+  // of a workspace's conversation a screen is offered neither the box nor Stop, which It would
+  // refuse it, and the bubble only gives it the agent's lines to read
+  const workspaceOnly = !owner && (page as { workspace?: string | null } | undefined)?.workspace != null
   // Offered only where the backend has the lock: one whose functions are older has none
   const takesLock = useBackendTakes(TAKES.displayLock)
   // Escape goes back, from wherever on the site's own part of the screen the keyboard is. With
@@ -596,6 +683,7 @@ export function PageView({
         </header>
       </main>
     )
+  const talkSaid = workspaceOnly ? `What ${agentName(page.agent) ?? 'your agent'} said` : `Type to ${agentName(page.agent) ?? 'your agent'}`
   return (
     <main className="page-view">
       <header ref={barEdge} className="page-bar page-nav">
@@ -636,6 +724,7 @@ export function PageView({
               machine={page.machine}
               machineSeenAt={page.machineSeenAt}
               agent={agentName(page.agent)}
+              mayStop={!workspaceOnly}
             />
           ) : (
             <ActionStatus
@@ -686,8 +775,8 @@ export function PageView({
               data-waiting={talkWaiting || undefined}
               aria-expanded={talking}
               aria-controls={talking ? 'page-talk' : undefined}
-              title={`Type to ${agentName(page.agent) ?? 'your agent'}`}
-              aria-label={`Type to ${agentName(page.agent) ?? 'your agent'}${talkWaiting ? ', a new line waits' : ''}`}
+              title={talkSaid}
+              aria-label={`${talkSaid}${talkWaiting ? ', a new line waits' : ''}`}
               onClick={() => setTalking(!talking)}
             >
               <IconSay />
@@ -720,6 +809,7 @@ export function PageView({
             onWaiting={setTalkWaiting}
             hearTyping={hearTyping}
             calling={call !== null}
+            mayType={!workspaceOnly}
             // Closed from the box, with Escape: the keyboard goes back to the button that opened it
             onClose={() => {
               setTalking(false)
@@ -992,6 +1082,7 @@ function Talk({
   onWaiting,
   hearTyping,
   calling = false,
+  mayType = true,
 }: {
   user: string
   artifactId: Id<'artifacts'>
@@ -1008,6 +1099,8 @@ function Talk({
   onWaiting: (waiting: boolean) => void
   /** Hears each time the person has just typed or chosen something in the page itself. */
   hearTyping?: (fn: () => void) => () => void
+  /** Whether this browser may type to the agent: a screen reads a workspace's agent's lines here, and is offered no box to type in */
+  mayType?: boolean
 }) {
   const convex = useConvex()
   const now = useNow()
@@ -1241,9 +1334,11 @@ function Talk({
           }}
         >
           {bubble(true)}
-          <button type="button" className="page-talk-reply" onClick={onOpen}>
-            Reply
-          </button>
+          {mayType && (
+            <button type="button" className="page-talk-reply" onClick={onOpen}>
+              Reply
+            </button>
+          )}
         </section>
       </>
     )
@@ -1284,67 +1379,74 @@ function Talk({
               <small>{restored.refused ? 'Not sent' : 'Saved here, not sent yet'}</small>
             </p>
           )}
-          {!line && lastSent === null && !restored && <p className="page-talk-hint">{`${name} gets what you type here, with what you do on the page.`}</p>}
+          {!line && lastSent === null && !restored && mayType && (
+            <p className="page-talk-hint">{`${name} gets what you type here, with what you do on the page.`}</p>
+          )}
+          {!mayType && (
+            <p className="page-talk-hint">{`${name} works for a workspace, and is typed to from a browser paired as yours, not from this screen.`}</p>
+          )}
         </div>
-        <form
-          className="page-talk-form"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void send()
-          }}
-        >
-          <textarea
-            ref={box}
-            className="page-talk-box"
-            rows={1}
-            aria-label={`Type to ${name === 'Your agent' ? 'your agent' : name}`}
-            placeholder={`Message ${name === 'Your agent' ? 'your agent' : name}…`}
-            autoComplete="off"
-            enterKeyHint="send"
-            value={text}
-            onChange={(e) => {
-              edits.current++
-              setText(e.target.value)
-            }}
-            onKeyDown={(e) => {
-              // Enter sends, and Shift and Enter starts a new line
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault()
-                void send()
-                return
-              }
-              // Escape closes the box, and does not leave the page as it does anywhere else on the bar
-              if (e.key !== 'Escape') return
+        {mayType && (
+          <form
+            className="page-talk-form"
+            onSubmit={(e) => {
               e.preventDefault()
-              e.nativeEvent.stopImmediatePropagation()
-              onClose()
+              void send()
             }}
-          />
-          <button
-            type="submit"
-            className="page-talk-send"
-            disabled={sending || (restored !== null && !restored.refused) || !text.trim() || tooLong}
-            aria-label="Send"
-            title="Send (enter)"
           >
-            <IconSend />
-          </button>
-          {restored && restored.text !== text && <span className="sr-only" role="status">{`Saved message: ${restored.text}`}</span>}
-          {/* That it went is said aloud as well as shown, from a region that is there before it */}
-          <span className="sr-only" role="status">
-            {lastSent !== null && !lastSent.answered && !restored ? `Sent: ${lastSent.text}` : ''}
-          </span>
-          {tooLong && (
-            <span className="error" role="alert">
-              {tooLongSaid(text.length)}
+            <textarea
+              ref={box}
+              className="page-talk-box"
+              rows={1}
+              aria-label={`Type to ${name === 'Your agent' ? 'your agent' : name}`}
+              placeholder={`Message ${name === 'Your agent' ? 'your agent' : name}…`}
+              autoComplete="off"
+              enterKeyHint="send"
+              value={text}
+              onChange={(e) => {
+                edits.current++
+                setText(e.target.value)
+              }}
+              onKeyDown={(e) => {
+                // Enter sends, and Shift and Enter starts a new line
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  void send()
+                  return
+                }
+                // Escape closes the box, and does not leave the page as it does anywhere else on the bar
+                if (e.key !== 'Escape') return
+                e.preventDefault()
+                e.nativeEvent.stopImmediatePropagation()
+                onClose()
+              }}
+            />
+            <button
+              type="submit"
+              className="page-talk-send"
+              disabled={sending || (restored !== null && !restored.refused) || !text.trim() || tooLong}
+              aria-label="Send"
+              title="Send (enter)"
+            >
+              <IconSend />
+            </button>
+            {restored && restored.text !== text && <span className="sr-only" role="status">{`Saved message: ${restored.text}`}</span>}
+            {/* That it went is said aloud as well as shown, from a region that is there before it */}
+            <span className="sr-only" role="status">
+              {lastSent !== null && !lastSent.answered && !restored ? `Sent: ${lastSent.text}` : ''}
             </span>
-          )}
-          {(error || restored?.refused) && (
-            <span className="error" role="alert">
-              {error || restored?.refused}
-            </span>
-          )}
-        </form>
+            {tooLong && (
+              <span className="error" role="alert">
+                {tooLongSaid(text.length)}
+              </span>
+            )}
+            {(error || restored?.refused) && (
+              <span className="error" role="alert">
+                {error || restored?.refused}
+              </span>
+            )}
+          </form>
+        )}
       </section>
     </>
   )
@@ -1363,6 +1465,7 @@ function Working({
   machine,
   machineSeenAt,
   agent,
+  mayStop = true,
 }: {
   artifactId: Id<'artifacts'>
   stopping: boolean
@@ -1373,6 +1476,8 @@ function Working({
   machine: string | null
   machineSeenAt: number | null
   agent: string | null
+  /** Whether this browser may stop it: a screen may not stop a workspace's agent, and is told that it works and no more. */
+  mayStop?: boolean
 }) {
   const stop = useMutation(api.artifacts.stop)
   // A stop is It's to keep, and It has it only once It has answered. Until then it is in this
@@ -1444,7 +1549,7 @@ function Working({
         {reopenedSo}
         {keepOpen}
         {/* It can still be asked to stop: It keeps the asking, and the machine acts on it the moment it is back. Not a second time while one is on its way */}
-        {!ending && !sending && (
+        {mayStop && !ending && !sending && (
           <button type="button" className="working-stop" title="Stop the agent when its machine is back" aria-label="Stop the agent" onClick={askStop}>
             <IconStop />
             Stop
@@ -1462,7 +1567,7 @@ function Working({
           {ending ? 'Stopping' : more ? `Working, ${more} more waiting` : 'Working'}
           {notSent > 0 && `, and ${notSent} not sent yet`}
         </span>
-        {!ending && !sending && (
+        {mayStop && !ending && !sending && (
           <button
             type="button"
             className="working-stop"
@@ -1561,6 +1666,7 @@ export function ActionStatus({
   const convex = useConvex()
   const setWake = useMutation(api.machines.wake)
   const retry = useMutation(api.actions.retry)
+  const [ask, asking] = useAsk()
   const recent = useQuery(api.actions.forArtifact, { artifactId })
   // Asking for what was set aside to be tried again is It's to keep once It has answered, and is
   // said to be on its way until then, as a stop is, once it has been for a moment
@@ -1831,8 +1937,8 @@ export function ActionStatus({
   // once it is back, the bar says what it says of anything waiting, Wake included, where that
   // is what would get it there. (While a run It reopened is working, the bar is about that run,
   // with Stop: a run of the conversation gives back what was set aside for it by itself)
-  const askRetry = () => {
-    if (!confirm(retryAsked(agent ?? 'your agent', machine ?? 'its machine', workspace))) return
+  const askRetry = async () => {
+    if (!(await ask({ ...retryAsked(agent ?? 'your agent', machine ?? 'its machine', workspace), act: 'Try again' }))) return
     setRetrying(true)
     const release = holdPending(user)
     retry({ artifactId, expectedSession: thisSession() })
@@ -1854,10 +1960,11 @@ export function ActionStatus({
       )}
       {/* Not a second time while one is on its way */}
       {!retrying && (
-        <button type="button" className="link" title="Try it again now, without waiting for its conversation to run" onClick={askRetry}>
+        <button type="button" className="link" title="Try it again now, without waiting for its conversation to run" onClick={() => void askRetry()}>
           Retry
         </button>
       )}
+      {asking}
     </>
   )
   // Its machine will not start its conversation for it, and says why, with what to do: as for a
@@ -1943,14 +2050,15 @@ export function ActionStatus({
           type="button"
           className="link"
           title="Its conversation may be closed. Reopen it for this click, and from now on."
-          onClick={() =>
-            confirm(wakeAsked(agent ?? 'your agent', machine ?? 'its machine')) &&
-            setWake({ machineId: wakes.machineId as Id<'machines'>, harness: wakes.harness, on: true }).catch((err) => say(refusal(err).message, 'error'))
-          }
+          onClick={async () => {
+            if (await ask({ ...wakeAsked(agent ?? 'your agent', machine ?? 'its machine'), act: 'Turn on Auto-wake' }))
+              setWake({ machineId: wakes.machineId as Id<'machines'>, harness: wakes.harness, on: true }).catch((err) => say(refusal(err).message, 'error'))
+          }}
         >
           Wake it
         </button>
       )}
+      {asking}
     </>
   )
 }
@@ -1980,8 +2088,12 @@ const WAKE_OFFER_MS = 3_000
 /** How long It has not been reachable before the page says so: longer than a connection takes to come back by itself. */
 const DOWN_MS = 5_000
 /** What the person is asked before what was set aside on a page is tried again, which may reopen its conversation with nobody there. */
-export const retryAsked = (agent: string, machine: string, workspace = false): string =>
-  `Try again to hand this to ${agent}? ${machine} tries it as it would anything just done here, which reopens its conversation, with nobody watching${workspace ? '' : ', where Auto-wake is on'}.`
+export const retryAsked = (agent: string, machine: string, workspace = false): { title: string; said: string } => ({
+  title: `Try again to hand this to ${agent}?`,
+  said: `${machine} tries it as it would anything just done here, which reopens its conversation, with nobody watching${workspace ? '' : ', where Auto-wake is on'}.`,
+})
 /** What the person is asked before closed conversations of an agent app may be reopened on a machine, where they switch it on from a page. */
-export const wakeAsked = (agent: string, machine: string): string =>
-  `Turn on Auto-wake for ${agent} on ${machine}? It then runs ${agent} there, with nobody watching, when you use a page whose conversation is closed. You can turn it off under Machines.`
+export const wakeAsked = (agent: string, machine: string): { title: string; said: string } => ({
+  title: `Turn on Auto-wake for ${agent} on ${machine}?`,
+  said: `It then runs ${agent} there, with nobody watching, when you use a page whose conversation is closed. You can turn it off under Machines.`,
+})

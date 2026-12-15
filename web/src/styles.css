@@ -3748,6 +3748,9 @@ section.panel {
   font-size: var(--t-md);
   font-weight: 600;
   letter-spacing: -0.016em;
+  /* A long name with no space in it, as a host name can be, breaks inside the card rather than running out of it */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .panel-head .inline input {
   width: min(240px, 50vw);
@@ -3886,6 +3889,24 @@ form.row-main {
 .row-settings .lock-pick select {
   width: min(18rem, 55%);
   max-width: none;
+}
+/* A display's own settings are set in under its name, with their lines, and the line from one
+   display to the next runs the whole width and is firmer: with several displays, each reads as
+   one, and which display a switch is of is seen */
+.row--display .row-settings .switch {
+  margin-left: 36px;
+  padding-left: 0;
+}
+.row--display + .row--display {
+  box-shadow: inset 0 1px 0 var(--line);
+}
+/* What a display refused, under its name, where it was asked */
+.row-error {
+  flex: 1 0 100%;
+}
+/* A question before a step that cannot be taken back is a smaller box of the same kind */
+.modal-panel.asking {
+  width: min(440px, 100%);
 }
 /* A choice in a row is drawn as a field, though it shares the bar's own choice of order */
 .list-view .grid-sort {
@@ -6275,6 +6296,10 @@ fieldset.media-bar {
   }
   .row-settings .switch {
     padding: 0 16px;
+  }
+  .row--display .row-settings .switch {
+    margin-left: 32px;
+    padding-left: 0;
   }
   /* Set in under its app, as on a wider screen, so that it reads as the app's and not as another app */
   .wake {

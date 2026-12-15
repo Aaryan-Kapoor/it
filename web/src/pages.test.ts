@@ -425,15 +425,23 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { machineSeenAt: NOW, agent: 'pi', pending: 1 })
     recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null, parked: true, expiresAt: NOW - 60_000 + MONTH }]
     functions = 'current'
-    const asking = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    /** The site's own question, as it reads, and its answer: the button named for the step, or Cancel. */
+    const question = () => document.querySelector('.modal-panel.asking')?.textContent ?? null
+    const answer = (yes: boolean) =>
+      act(async () =>
+        [...document.querySelectorAll<HTMLButtonElement>('.modal-panel.asking .modal-actions button')]
+          .find((b) => (b.textContent === 'Cancel') !== yes)!
+          .click(),
+      )
     try {
       await shown()
       // Not asked of It until the person says yes
       await act(async () => buttons('Retry')[0]!.click())
-      expect(asking).toHaveBeenCalledWith(expect.stringMatching(/^Try again to hand this to Pi\? the laptop tries it/))
+      expect(question()).toMatch(/Try again to hand this to Pi\?the laptop tries it/)
+      await answer(false)
       expect(retriesAsked).toHaveLength(0)
-      asking.mockReturnValue(true)
       await act(async () => buttons('Retry')[0]!.click())
+      await answer(true)
       expect(retriesAsked.map((r) => r.input)).toEqual([{ artifactId: 'page-1', expectedSession: 'session-1' }])
       expect(buttons('Retry')).toHaveLength(0)
       // For the moment an answer usually takes, nothing more is said
@@ -1987,5 +1995,35 @@ describe('a page that is published again while it is on the screen', () => {
     Object.assign(PAGE, { version: 1 })
     await drawnAgain()
     expect([mounted.made, mounted.version]).toEqual([1, 1])
+  })
+})
+
+describe('how near It is to the most pages it keeps', () => {
+  /** What is said for so many pages, on Pages or in another view, or null where nothing is. */
+  const said = async (count: number | undefined, onPages: boolean) => {
+    const { PagesKept } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(PagesKept, { count, onPages })))
+    const text = host.querySelector('.notice')?.textContent ?? null
+    await act(async () => root.unmount())
+    host.remove()
+    return text
+  }
+
+  test('is said on Pages once it comes near, and once it is there, in every view, with what to do', async () => {
+    expect(await said(undefined, true)).toBeNull()
+    expect(await said(449, true)).toBeNull()
+    expect(await said(463, true)).toBe(
+      'It holds 463 of the 500 pages it keeps. Once it holds 500, an agent can make no new one until you delete some, from a card’s menu.',
+    )
+    expect(await said(463, false)).toBeNull()
+    const full =
+      'It holds 500 pages, the most it keeps, so an agent can make no new one, and one you start now cannot make its page. Delete pages you no longer need, from a card’s menu on Pages, to make room.'
+    expect(await said(500, true)).toBe(full)
+    expect(await said(500, false)).toBe(full)
+    // The test's own afterEach unmounts what it drew: something is left for it
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
   })
 })

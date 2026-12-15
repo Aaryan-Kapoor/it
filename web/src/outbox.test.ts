@@ -693,7 +693,7 @@ describe('the outbox', () => {
     }
   })
 
-  test.each(['invalid', 'not_found', 'conflict'])('unsaved clicks refused with %s leave room for another request', async (code) => {
+  test.each(['invalid', 'not_found', 'conflict', 'forbidden'])('unsaved clicks refused with %s leave room for another request', async (code) => {
     const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('QuotaExceededError')
     })

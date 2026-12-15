@@ -130,10 +130,13 @@ export function keepFor(person: string): void {
 }
 
 /** Removes what the site keeps in one of the browser's two stores: all of it, or what `only` picks. */
+/** Where it is kept that everything was erased from this browser (`noteErased`). */
+const ERASED = 'it.erased'
 function emptied(store: Storage, only: (name: string) => boolean = () => true): void {
   const names: string[] = []
   for (let i = 0; i < store.length; i++) names.push(store.key(i) ?? '')
-  for (const name of names) if (name.startsWith(KEPT) && name !== COOKIES && only(name)) store.removeItem(name)
+  // Kept but for the name of the cookie, and the mark that everything was erased, which goes once the browser is paired again
+  for (const name of names) if (name.startsWith(KEPT) && name !== COOKIES && name !== ERASED && only(name)) store.removeItem(name)
 }
 /** What is kept under a name that has a person's id as one of its parts, which is how a thing kept for one person among others is told. */
 const namedFor =
@@ -211,13 +214,39 @@ export function letGoElsewhere(e: StorageEvent): boolean {
   return true
 }
 
-// That this tab has just had everything erased, for the screen it then shows to say so. Kept in
-// the tab's memory and nowhere else: it is said once, to the person who asked for it.
+// That everything was erased from this browser, for the screen that says how to pair to say what
+// to run first. Kept in the tab's memory, and, where the browser is still the erased person's,
+// for its other tabs and for after a reload as well, until the browser is paired again: each of
+// them is told then to set It up again, which `it site` alone does not do.
 let erased = false
-export const noteErased = () => {
+export const noteErased = (shared = true) => {
   erased = true
+  if (!shared) return
+  try {
+    localStorage.setItem(ERASED, '1')
+  } catch {}
 }
-export const wasErasedHere = () => erased
+export const wasErasedHere = (): boolean => {
+  if (erased) return true
+  try {
+    return localStorage.getItem(ERASED) !== null
+  } catch {
+    return false
+  }
+}
+/** The browser has been paired again: what was said of an erasing is said no more. */
+export const erasedNoMore = () => {
+  erased = false
+  try {
+    localStorage.removeItem(ERASED)
+  } catch {}
+}
+/** Tells whoever asks when another tab says that everything was erased, or no more. */
+export const watchErased = (fn: () => void): (() => void) => {
+  const heard = (e: StorageEvent) => (e.key === ERASED || e.key === null) && fn()
+  window.addEventListener('storage', heard)
+  return () => window.removeEventListener('storage', heard)
+}
 
 // ---------- starting again ----------
 

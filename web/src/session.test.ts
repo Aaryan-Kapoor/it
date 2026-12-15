@@ -1167,6 +1167,42 @@ describe('pairing with a code', () => {
     expect(session.current().wait).toBeNull()
   })
 
+  test('a wait is said no more once it is over, and a code in the address that waited for it is asked about then, and pairs the browser', async () => {
+    vi.useFakeTimers()
+    let now = tooMany(30)
+    let nowPaired = false
+    const d = door((a) => {
+      if (a.path === '/session/code') return now
+      if (a.path === '/session/redeem') {
+        nowPaired = true
+        return { status: 200 }
+      }
+      return nowPaired ? paired() : refused
+    })
+    history.replaceState(null, '', `/pair#${CODE}`)
+    const session = await load()
+    await session.begin()
+    expect(session.current()).toMatchObject({ paired: false, wait: 30 })
+    now = isFor('owner')
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(session.current().wait).toBe(30)
+    await vi.advanceTimersByTimeAsync(2_000)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(d.to('/session/code').length).toBe(2)
+    expect(session.current()).toMatchObject({ paired: true, wait: null })
+  })
+
+  test('a typed code’s wait is said no more once it is over', async () => {
+    vi.useFakeTimers()
+    door((a) => (a.path === '/session/redeem' ? tooMany(20) : refused))
+    const session = await load()
+    await session.begin()
+    await session.pair(CODE)
+    expect(session.current().wait).toBe(20)
+    await vi.advanceTimersByTimeAsync(20_500)
+    expect(session.current()).toMatchObject({ paired: false, wait: null })
+  })
+
   test('told to wait only a moment, or told so by anything but the door’s own count of wrong codes, a code is taken to have met trouble', async () => {
     for (const answer of [
       tooMany(1),

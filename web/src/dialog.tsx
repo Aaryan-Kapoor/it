@@ -1,5 +1,6 @@
-// The one box every dialog of the site is built to, and a button that copies what is beside it.
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react'
+// The one box every dialog of the site is built to, the question asked in it before a step that
+// cannot be taken back, and a button that copies what is beside it.
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { copy, IconCopy, IconX } from './brand'
 import { useDialogKeys } from './overlay'
 
@@ -45,6 +46,66 @@ export function Dialog({
       </div>
     </div>
   )
+}
+
+/** A question asked before a step that cannot be taken back: what the step is, what follows from it, and the button that takes it, named for the step. */
+export interface Asked {
+  title: string
+  said: ReactNode
+  /** The button's word, such as Delete or Forget, and never OK */
+  act: string
+  /** Drawn in red, for a step that loses something */
+  danger?: boolean
+}
+
+/**
+ * Asks the person before a step that cannot be taken back, in the site's own dialog, as Erase
+ * everything does, and not in the browser's grey box, which is drawn outside the site's look and
+ * names its buttons OK and Cancel. `ask` answers true once the person presses the button named
+ * for the step, and false where they cancel, close the dialog or press Escape, or where another
+ * question takes its place. The keyboard starts on Cancel, so that Enter pressed on the way does
+ * no harm, and goes back where it was once the dialog closes. Draw what is returned beside the
+ * rest of the component, which renders nothing while no question is asked:
+ *
+ *   const [ask, asking] = useAsk()
+ *   if (await ask({ title: `Delete “${title}”?`, said: 'It will leave every display.', act: 'Delete', danger: true })) remove()
+ *   return <>{…}{asking}</>
+ */
+export function useAsk(): [(asked: Asked) => Promise<boolean>, ReactNode] {
+  const [open, setOpen] = useState<(Asked & { answer: (yes: boolean) => void }) | null>(null)
+  const pending = useRef<((yes: boolean) => void) | null>(null)
+  // A question left open as the component goes is answered no, so that nothing waits on it for ever
+  useEffect(() => () => pending.current?.(false), [])
+  const ask = useCallback(
+    (asked: Asked) =>
+      new Promise<boolean>((resolve) => {
+        pending.current?.(false)
+        const answer = (yes: boolean) => {
+          if (pending.current !== answer) return
+          pending.current = null
+          setOpen(null)
+          resolve(yes)
+        }
+        pending.current = answer
+        setOpen({ ...asked, answer })
+      }),
+    [],
+  )
+  const asking = open && (
+    <Dialog title={open.title} onClose={() => open.answer(false)} className="asking">
+      <p className="modal-lede">{open.said}</p>
+      <div className="modal-actions">
+        <button type="button" className={open.danger ? 'danger solid' : 'primary'} onClick={() => open.answer(true)}>
+          {open.act}
+        </button>
+        {/* biome-ignore lint/a11y/noAutofocus: the safe choice has the keyboard as the question opens */}
+        <button type="button" autoFocus onClick={() => open.answer(false)}>
+          Cancel
+        </button>
+      </div>
+    </Dialog>
+  )
+  return [ask, asking]
 }
 
 /**

@@ -69,6 +69,15 @@ interface Machine {
   modes?: string[]
 }
 
+/** A mode as its choice says it: by its name, with whether it is the one an app starts in and whether It recommends it. */
+export function modeSaid(c: { id: string; label: string; recommended?: boolean }, starting: string): string {
+  const marks = [c.id === starting ? 'default' : null, c.recommended ? 'recommended' : null].filter(Boolean)
+  return marks.length ? `${c.label} (${marks.join(', ')})` : c.label
+}
+
+/** What an app turned on here is said to be where the machine no longer reports finding it: no word of the machine's own. */
+const NOT_FOUND = 'not_found_here'
+
 /**
  * How one agent app on a machine stands, in a word or two, and whether that is something the
  * person has to act on. That its add-on is installed is not the same as a click reaching a
@@ -76,9 +85,18 @@ interface Machine {
  */
 function standing(h: Harness, wanted: boolean, online: boolean): { word: string; tone?: 'ok' | 'wait' | 'bad'; detail?: string; title?: string } {
   if (h.addon === 'unavailable') return { word: 'Not available yet', detail: h.detail }
+  // Turned on, and no longer found by the machine: said as that, with what to do, where its pages and workspaces send the person to look
+  if (h.addon === NOT_FOUND)
+    return {
+      word: 'Not found on this machine',
+      ...(wanted ? { tone: 'bad' as const } : {}),
+      detail: `It no longer finds ${LABEL[h.id] ?? 'this app'} on this machine, so nothing you do on its pages reaches it. Install it there again, or check that its command is on the path It's service runs with, or turn it off here.`,
+    }
   // A fault only for an app the person chose. One they do not use, found on the machine, is said plainly
   if (h.addon === 'too_old') return { word: 'Version too old', ...(wanted ? { tone: 'bad' as const } : {}), detail: h.detail }
   if (h.addon === 'error') return { word: 'Could not connect', tone: 'bad', detail: h.detail }
+  // Turned off here while it waited for an approval in the app: what is asked of the person is that no more, but that it goes
+  if (!wanted && h.addon === 'needs_approval') return { word: online ? 'Disconnecting…' : 'Disconnects when online', tone: 'wait' }
   if (h.addon === 'needs_approval')
     return { word: 'Needs your approval', tone: 'wait', detail: h.detail ?? 'It is waiting for your approval inside the agent app.' }
   // In the app, and turned off there, perhaps on purpose: not connecting, and never turned on again but by the person
@@ -490,7 +508,13 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
       (err) => setError(refusal(err).message),
     )
   const machineId = m.id as Id<'machines'>
-  const known = m.harnesses.filter((h) => (HARNESSES as readonly string[]).includes(h.id))
+  // An app turned on here that the machine no longer reports finding keeps its row, which says so: left out, it went without a word
+  const missing = m.harnesses.length
+    ? m.wanted
+        .filter((id) => (HARNESSES as readonly string[]).includes(id) && !m.harnesses.some((h) => h.id === id))
+        .map((id): Harness => ({ id, addon: NOT_FOUND }))
+    : []
+  const known = [...m.harnesses.filter((h) => (HARNESSES as readonly string[]).includes(h.id)), ...missing]
   // Apps It cannot connect to here yet are named together in one line: there is nothing to do about them on this page
   const usable = known.filter((h) => h.addon !== 'unavailable')
   const notYet = known.filter((h) => h.addon === 'unavailable')
@@ -559,7 +583,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
               const fixed = h.addon === 'unavailable' || h.addon === 'too_old'
               const is = standing(h, wanted, online)
               // Only for a selected app It can reopen a closed conversation of
-              const couldWake = wanted && !fixed && (WAKES as readonly string[]).includes(h.id)
+              const couldWake = wanted && !fixed && h.addon !== NOT_FOUND && (WAKES as readonly string[]).includes(h.id)
               // And only on a machine of a system It reopens conversations on
               const wakeable = couldWake && wakesOn(m.system, m.reopens)
               const wakes = m.wakes.some((w) => w.harness === h.id)
@@ -639,18 +663,22 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                             <select
                               id={`wake-mode-${machineId}-${h.id}`}
                               className="grid-sort wake-mode-pick"
-                              // Nothing chosen shows the starting value as that, and choosing the same mode makes it a choice of the person's own
+                              // Nothing chosen shows the starting value as that, and choosing the same mode makes it a
+                              // choice of the person's own. What shows it is kept out of the list, where it read as
+                              // another mode of the same name beside the mode itself, which the list marks as the default
                               value={chosenHere ? (mode ?? '') : ''}
                               onChange={(e) => {
                                 if (e.target.value) act(chooseMode({ machineId, harness: h.id, mode: e.target.value }))
                               }}
                             >
                               {!chosenHere && (
-                                <option value="">{`${modes.choices.find((c) => c.id === modes.default)?.label ?? modes.default} (default)`}</option>
+                                <option value="" hidden>
+                                  {modeSaid(modes.choices.find((c) => c.id === modes.default) ?? { id: modes.default, label: modes.default }, modes.default)}
+                                </option>
                               )}
                               {modes.choices.map((c) => (
                                 <option key={c.id} value={c.id}>
-                                  {c.recommended ? `${c.label} (recommended)` : c.label}
+                                  {modeSaid(c, modes.default)}
                                 </option>
                               ))}
                             </select>

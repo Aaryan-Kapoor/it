@@ -820,8 +820,8 @@ const TOO_MANY_WAITING = 'This page sends faster than It takes clicks, and too m
 const notNow = (err: unknown) => ['rate_limited', 'limit'].includes(refusal(err).code)
 const waitFor = (err: unknown) =>
   Math.max(250, Number((refusal(err) as { retryAfterMs?: number }).retryAfterMs ?? (refusal(err).code === 'limit' ? 30_000 : 1000)))
-/** Whether a refusal is for good: the same however often it is asked again. */
-export const settled = (err: unknown) => ['invalid', 'not_found', 'conflict'].includes(refusal(err).code)
+/** Whether a refusal is for good: the same however often it is asked again. What this browser may not do, it may not do the next time either. */
+export const settled = (err: unknown) => ['invalid', 'not_found', 'conflict', 'forbidden'].includes(refusal(err).code)
 /** The longest one sleep is while a page waits for It to take its clicks again: a longer wait is slept a piece at a time. */
 const LONGEST_WAIT_MS = 60_000
 

@@ -30,14 +30,16 @@ vi.mock('convex/react', () => ({
   useQuery: (fn: unknown) => watched[getFunctionName(fn as never)],
 }))
 /** Whether the stand-in browser can be sent notifications, and what turning them on and off was asked for. */
-let pushes: 'ready' | 'unsupported' = 'unsupported'
+let pushes: 'ready' | 'unsupported' | 'denied' = 'unsupported'
+/** What turning them on answers: 'on', or the browser's short word for why not. */
+let pushAnswer = 'on'
 const pushAsked: string[] = []
 vi.mock('./push', async (original) => ({
   ...(await original<typeof import('./push')>()),
   pushSupport: () => pushes,
   turnOnPush: async () => {
     pushAsked.push('on')
-    return 'on'
+    return pushAnswer
   },
   turnOffPush: async () => void pushAsked.push('off'),
 }))
@@ -55,6 +57,18 @@ const show = async (what: React.ReactElement) => {
 }
 const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label)
 const press = (label: string) => act(async () => button(label)!.click())
+/** The site's own question before a step that cannot be taken back, as it reads, title and words, where one is open. */
+const question = () => {
+  const box = document.querySelector('.modal-panel.asking')
+  return box && `${box.querySelector('.modal-title')!.textContent} ${box.querySelector('.modal-lede')!.textContent}`
+}
+/** Answers it as the person does: by the button named for the step, or by Cancel, which has the keyboard. */
+const answer = (yes: boolean) =>
+  act(async () => {
+    const box = document.querySelector('.modal-panel.asking')!
+    expect(document.activeElement?.textContent).toBe('Cancel')
+    ;[...box.querySelectorAll<HTMLButtonElement>('.modal-actions button')].find((b) => (b.textContent === 'Cancel') !== yes)!.click()
+  })
 const type = (input: HTMLInputElement, value: string) =>
   act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
@@ -64,6 +78,7 @@ const type = (input: HTMLInputElement, value: string) =>
 beforeEach(() => {
   calls.length = 0
   pushes = 'unsupported'
+  pushAnswer = 'on'
   pushAsked.length = 0
   for (const name of Object.keys(answers)) delete answers[name]
   answers['sessions:inviteScreen'] = () => ({ code: CODE, expiresAt: Date.now() + 600_000 })
@@ -86,33 +101,48 @@ describe('what each kind of session is offered', () => {
   const mine = DISPLAYS[0]!
 
   test.each(['sessions:list', 'sessions:leftBehind'])('does not offer Forget before %s has answered', async (delayed) => {
-    const confirm = vi.fn(() => false)
-    vi.stubGlobal('confirm', confirm)
     watched[delayed] = undefined
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     expect(button('Forget')).toBeUndefined()
-    expect(confirm).not.toHaveBeenCalled()
+    expect(question()).toBeNull()
     watched['sessions:list'] = []
     watched['sessions:leftBehind'] = [{ display: 'display-2', along: { browsers: ['browser-child'], machines: ['machine-child'] } }]
     await act(async () => root.render(createElement(Displays, { thisDisplay: 'display-1' })))
     const row = [...host.querySelectorAll('li')].find((li) => li.textContent?.includes('Kitchen TV'))!
     await act(async () => [...row.querySelectorAll('button')].find((b) => b.textContent === 'Forget')!.click())
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('1 paired browser and 1 machine'))
+    expect(question()).toContain('1 paired browser and 1 machine')
+    await answer(false)
     expect(calls).toEqual([])
   })
 
-  test('the owner may name and forget every display', async () => {
-    vi.stubGlobal('confirm', () => true)
+  test('the owner may name and forget every display, each named for whoever hears it, and is asked in the site’s own dialog first', async () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
-    const rows = [...host.querySelectorAll('li')].map((li) => [...li.querySelectorAll('button')].map((b) => b.textContent))
+    const rows = [...host.querySelectorAll('li')].map((li) => [...li.querySelectorAll('button')].map((b) => [b.textContent, b.getAttribute('aria-label')]))
     expect(rows).toEqual([
-      ['Rename', 'Forget'],
-      ['Rename', 'Forget'],
+      [
+        ['Rename', 'Rename Chrome on Linux'],
+        ['Forget', 'Forget Chrome on Linux'],
+      ],
+      [
+        ['Rename', 'Rename Kitchen TV'],
+        ['Forget', 'Forget Kitchen TV'],
+      ],
     ])
-    await act(async () => [...host.querySelectorAll('li')][1]!.querySelectorAll('button')[1]!.click())
+    const forget = [...host.querySelectorAll('li')][1]!.querySelectorAll('button')[1]!
+    // Pressed, as a person presses it, which gives it the keyboard
+    await act(async () => {
+      forget.focus()
+      forget.click()
+    })
+    expect(question()).toMatch(/^Forget “Kitchen TV”\? It is signed out/)
+    expect([...document.querySelectorAll('.modal-panel.asking .modal-actions button')].map((b) => b.textContent)).toEqual(['Forget', 'Cancel'])
+    await answer(true)
+    expect(question()).toBeNull()
     expect(calls).toEqual([{ fn: 'displays:forget', args: { displayId: 'display-2' } }])
+    // And the keyboard is back where it was
+    expect(document.activeElement).toBe(forget)
   })
 
   test('however the field for a display’s name is left, by Escape, by Cancel or by saving, the keyboard is back on Rename', async () => {
@@ -162,11 +192,7 @@ describe('what each kind of session is offered', () => {
   })
 
   test('before a display is forgotten, the owner is told what goes with the pairing of the browser it is', async () => {
-    const asked: string[] = []
-    vi.stubGlobal('confirm', (text: string) => {
-      asked.push(text)
-      return false
-    })
+    const asked: (string | null)[] = []
     const row = { role: 'owner', pairedAt: 0, lastSeenAt: 0, invitedBy: null }
     // The kitchen's browser paired a screen and added a machine, from which the browser being read on was paired
     watched['sessions:list'] = [
@@ -181,8 +207,11 @@ describe('what each kind of session is offered', () => {
     ]
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
-    const forget = (row: number) =>
-      act(async () => [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')][row]!.querySelectorAll('button')[1]!.click())
+    const forget = async (row: number) => {
+      await act(async () => [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')][row]!.querySelectorAll('button')[1]!.click())
+      asked.push(question())
+      await answer(false)
+    }
     await forget(1)
     await forget(0)
     expect(asked).toEqual([
@@ -193,11 +222,6 @@ describe('what each kind of session is offered', () => {
   })
 
   test('and what a browser that signed itself out let in, which goes when the display it was is forgotten', async () => {
-    const asked: string[] = []
-    vi.stubGlobal('confirm', (text: string) => {
-      asked.push(text)
-      return false
-    })
     watched['displays:list'] = [
       { ...DISPLAYS[0]!, paired: true },
       { ...DISPLAYS[1]!, paired: false, push: false },
@@ -218,9 +242,10 @@ describe('what each kind of session is offered', () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     await act(async () => [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')][1]!.querySelectorAll('button')[1]!.click())
-    expect(asked).toEqual([
+    expect(question()).toBe(
       'Forget “Kitchen TV”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used. 1 paired browser and 1 machine came from it, and are ended with it.',
-    ])
+    )
+    await answer(false)
     expect(calls).toEqual([])
   })
 
@@ -259,6 +284,8 @@ describe('the switch that opens a display to agents or closes it', () => {
     expect(host.textContent).not.toContain('Closed to agents')
     await act(async () => learnTakes(['displays.allowAgents']))
     expect(switches().map((i) => i.checked)).toEqual([true, false])
+    // Each named with its display, for whoever hears it
+    expect(switches().map((i) => i.getAttribute('aria-label'))).toEqual(['Open to agents, Chrome on Linux', 'Open to agents, Kitchen TV'])
     expect(host.textContent).toContain('Closed to agents')
     await act(async () => switches()[1]!.click())
     expect(calls).toContainEqual({ fn: 'displays:allowAgents', args: { displayId: 'display-2', allowed: true } })
@@ -302,6 +329,7 @@ describe('locking a display to a page from the Displays page', () => {
       ['', ['No page', 'Plan', 'Board']],
       ['page-2', ['No page', 'Plan', 'Board']],
     ])
+    expect(picks.map((one) => one.getAttribute('aria-label'))).toEqual(['Locked to, Chrome on Linux', 'Locked to, Kitchen TV'])
     expect(rows[1]!.querySelector('.row-name')!.textContent).toBe('Kitchen TV')
     expect(rows[1]!.querySelector('.row-sub')!.textContent).toMatch(/^Last open .+ · Locked to “Board”$/)
     const choose = (one: HTMLSelectElement, value: string) =>
@@ -333,6 +361,75 @@ describe('a name another display has', () => {
     await type(host.querySelector('input[aria-label="Display name"]') as HTMLInputElement, ' Kitchen TV ')
     await press('Save')
     expect(host.textContent).toContain('Another screen is already called Kitchen TV. Pick another name.')
+  })
+
+  test('on the Displays page, is said under the display that was being named, and nowhere else', async () => {
+    const { ConvexError } = await import('convex/values')
+    answers['displays:rename'] = () => {
+      throw new ConvexError({ code: 'conflict', message: 'Another screen already has that name. Pick another name.', nameTaken: true })
+    }
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    const kitchen = () => [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll(':scope > li')][1]!
+    await act(async () => [...kitchen().querySelectorAll('button')].find((b) => b.textContent === 'Rename')!.click())
+    await type(kitchen().querySelector('input[aria-label="Display name"]') as HTMLInputElement, 'chrome on linux')
+    await act(async () => [...kitchen().querySelectorAll('button')].find((b) => b.textContent === 'Save')!.click())
+    expect([...host.querySelectorAll('[role="alert"]')].map((e) => [e.closest('li') === kitchen(), e.textContent])).toEqual([
+      [true, 'Another screen is already called chrome on linux. Pick another name.'],
+    ])
+    // The field stays open, beside what was said of it
+    expect(kitchen().querySelector('input[aria-label="Display name"]')).not.toBeNull()
+  })
+})
+
+describe('notifications that this browser blocks for It', () => {
+  test('its switches say so, and turned on, say what stands in the way and what to do, under the switch that was pressed', async () => {
+    pushes = 'denied'
+    pushAnswer = 'Blocked in this browser’s settings'
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    const mine = [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll(':scope > li')][0]!
+    const notifications = mine.querySelector<HTMLInputElement>('input[aria-label="Notifications, Chrome on Linux"]')!
+    expect(notifications.closest('label')!.textContent).toBe('NotificationsBlocked in this browser’s settings')
+    await act(async () => notifications.click())
+    expect(pushAsked).toEqual(['on'])
+    expect([...host.querySelectorAll('[role="alert"]')].map((e) => [e.closest('li') === mine, e.textContent])).toEqual([
+      [true, 'Notifications are blocked for It in this browser’s settings. Allow them there, then turn this on again.'],
+    ])
+  })
+
+  test('as the browser’s question answered no says that, and any other word is said as it is', async () => {
+    pushes = 'ready'
+    const { Settings } = await import('./settings')
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {}, starting: true }))
+    const notify = () =>
+      [...host.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find((i) => i.closest('label')?.textContent === 'Notify when a page needs you')!
+    pushAnswer = 'Not allowed'
+    await act(async () => notify().click())
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(
+      'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',
+    )
+    pushAnswer = 'Could not turn on notifications'
+    await act(async () => notify().click())
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('Could not turn on notifications.')
+  })
+})
+
+describe('the pages a display can be locked to', () => {
+  test('are each told apart where two share a title, by their app, machine and age, and by title alone otherwise', async () => {
+    const { lockChoices } = await import('./settings')
+    const now = Date.UTC(2026, 11, 1, 12)
+    const page = (id: string, title: string, agent: string, machine: string, ago: number) => ({ id, title, version: 1, agent, machine, updatedAt: now - ago })
+    expect(
+      lockChoices(
+        [
+          page('p1', 'Pricing', 'codex', 'the laptop', 5 * 60_000),
+          page('p2', 'Pricing', 'claude-code', 'the studio', 2 * 86_400_000),
+          page('p3', 'Bills', 'codex', 'the laptop', 60_000),
+        ],
+        now,
+      ).map((c) => c.said),
+    ).toEqual(['Pricing · Codex · the laptop · 5 min ago', 'Pricing · Claude Code · the studio · 2 d ago', 'Bills'])
   })
 })
 
@@ -374,8 +471,9 @@ describe('erasing everything', () => {
     expect(calls).toEqual([{ fn: 'account:requestDeletion', args: { confirm: 'erase everything', user: 'user-1' } }])
     // Its session is ended by name, and then it asks what this browser is now
     expect(asked).toEqual(['/session/end', '/session/token'])
-    // And the browser that asked for the erasing keeps nothing of It's from that moment
-    expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)]).toEqual(['another-programs'])
+    // And the browser that asked for the erasing keeps nothing of It's from that moment, but that
+    // it was erased, for its other tabs and a reload to say what to run, until it is paired again
+    expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)].sort()).toEqual(['another-programs', 'it.erased'])
   })
 
   test('when the backend refuses, nothing is ended here and the person is told what it said', async () => {
@@ -433,6 +531,19 @@ describe('downloading the records', () => {
     expect(click).not.toHaveBeenCalled()
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('This browser has been paired again.')
     expect(button('Download my data')!.disabled).toBe(false)
+  })
+
+  test('a download that cannot reach It says so in words, under its button, and not as the browser’s Failed to fetch', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    const { Settings } = await import('./settings')
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: null, onSignOut: () => {} }))
+    await press('Download my data')
+    const said = host.querySelector('[role="alert"]')!
+    expect(said.textContent).toBe('It could not be reached, so the download did not start. Try again when it is back.')
+    // In the same group as the button, and not under the rest of the page
+    expect(said.closest('section')).toBe(button('Download my data')!.closest('section'))
   })
 
   test('leaving settings cancels a preparation that has not answered', async () => {
@@ -537,7 +648,10 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
   test('then three switches, each one line by its name, of which two are kept in this browser', async () => {
     pushes = 'ready'
     await settings()
-    expect([...host.querySelectorAll('.starts + .rows .row-name')].map((n) => n.textContent)).toEqual([
+    // Under a name of their own, set as the name of every other group of Settings is, as the name of what new pages start with is too
+    expect(host.querySelector('.starts + section > h3')!.textContent).toBe('Pages')
+    expect(host.querySelector('.starts > h3.starts-name')).not.toBeNull()
+    expect([...host.querySelectorAll('.starts + section .rows .row-name')].map((n) => n.textContent)).toEqual([
       'Working and Needs you first',
       'Stay on Pages when something starts',
       'Notify when a page needs you',

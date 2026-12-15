@@ -55,6 +55,7 @@ import {
   usePath,
   useStored,
   wasErasedHere,
+  watchErased,
 } from './lib'
 import { Machines } from './machines'
 import { forgetGrants } from './media'
@@ -74,7 +75,7 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, Grid, PageView, sayDeleted, wasShown } from './pages'
+import { type Card, Grid, PagesKept, PageView, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
@@ -235,32 +236,38 @@ const waitFirst = (seconds: number): string =>
  * leave nothing for the screen it was made for. It is used when the person says this browser is
  * that screen. A browser that is paired already is shown it under the bar, and may decline.
  */
-function ScreenOffered({ onDecline }: { onDecline?: () => void }) {
+function ScreenOffered({ onDecline, already }: { onDecline?: () => void; already?: string | null }) {
   const { wait } = useSession()
   const [busy, setBusy] = useState(false)
   return (
     <div className={onDecline ? 'notice' : 'offer'} role="status">
-      <span>This address pairs one screen, once. Use it here only if this browser is that screen.</span>
+      {/* A browser that is a screen already is most likely not the screen the address was sent to: it is told so, and leaving the code for that one comes first */}
+      <span>
+        {onDecline
+          ? `This browser is already ${already ? `the screen “${already}”` : 'a screen of It'}. This address pairs one other screen, once: leave it for that screen, unless this browser is to be paired again.`
+          : 'This address pairs one screen, once. Use it here only if this browser is that screen.'}
+      </span>
       {wait !== null && !busy && (
         <span className="error" role="alert">
           {waitFirst(wait)}
         </span>
       )}
+      {onDecline && (
+        <button type="button" disabled={busy} onClick={onDecline}>
+          Leave it for the other screen
+        </button>
+      )}
       <button
         type="button"
+        className={onDecline ? 'link' : undefined}
         disabled={busy}
         onClick={() => {
           setBusy(true)
           void pairAsScreen().finally(() => setBusy(false))
         }}
       >
-        {busy ? 'Pairing…' : 'Make this browser a screen of It'}
+        {busy ? 'Pairing…' : onDecline ? 'Pair this browser again' : 'Make this browser a screen of It'}
       </button>
-      {onDecline && (
-        <button type="button" className="link" disabled={busy} onClick={onDecline}>
-          Not now
-        </button>
-      )}
     </div>
   )
 }
@@ -285,7 +292,8 @@ function NotPaired() {
   // Opened with a screen's code, it offers that alone, and the owner's way in only when asked for
   const [asOwner, setAsOwner] = useState(false)
   const screenOnly = code === 'screen' && !asOwner
-  const erased = wasErasedHere()
+  // Heard of from another tab too, which erased everything while this one was open
+  const erased = useSyncExternalStore(watchErased, wasErasedHere)
   return (
     <main className="door">
       <div className="door-card">
@@ -320,7 +328,9 @@ function NotPaired() {
               <span className="door-n">1</span>
               <div className="door-step">
                 <h2>Run this on the computer where It is installed</h2>
-                <Copyable prompt text={erased ? 'it setup && it site' : 'it site'} />
+                {/* After an erasing, two commands, one after the other: joined with &&, they were one line that Windows PowerShell refuses whole */}
+                {erased && <Copyable prompt text="it setup" />}
+                <Copyable prompt text="it site" />
               </div>
             </li>
             <li>
@@ -852,22 +862,29 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     }
   }, [display, convex, key, user])
 
-  // An agent asked for a page to be brought up here. What counts as new is anything after the
-  // request this display had already seen when it loaded, so no clock is compared with another.
-  // Remembered in this tab only, so a browser that is paired again starts afresh
+  // An agent, or the person from another screen, asked for a page to be brought up here. What
+  // counts as new is anything after the request this browser last took up, so no clock is
+  // compared with another. Kept for every tab of the browser and from one visit to the next, so
+  // that one asked while the site was closed here comes up when it is next opened, as the person
+  // and the agent were told; one taken up already, or asked before another, does not. A browser
+  // that has taken up none, as one paired a moment ago, takes what was asked before it as seen
   const shownKey = `it.shownAt.${user}`
-  const shownAt = useRef<number | null>(sessionStorage.getItem(shownKey) === null ? null : Number(sessionStorage.getItem(shownKey)))
+  const shownAt = useRef<number | null>(localStorage.getItem(shownKey) === null ? null : Number(localStorage.getItem(shownKey)))
   useEffect(() => {
     if (display === undefined || display === null) return
     const showing = display.showing
+    // Another tab may have taken up a later one meanwhile: what is kept only goes forward
+    const taken = (at: number) => localStorage.setItem(shownKey, String(Math.max(at, Number(localStorage.getItem(shownKey) ?? 0))))
     if (shownAt.current === null) {
       shownAt.current = showing?.at ?? 0
-      sessionStorage.setItem(shownKey, String(shownAt.current))
+      taken(shownAt.current)
       return
     }
     if (!showing || showing.at <= shownAt.current) return
+    // Not before the pages are known, which say whether it is a workspace's page, to be shown as that
+    if (pages === undefined) return
     shownAt.current = showing.at
-    sessionStorage.setItem(shownKey, String(showing.at))
+    taken(showing.at)
     // The tour's dialog is the way to ask an agent for the tour, and what an agent brings up
     // after it is most often that tour: left open, it would lie over the page it asked for
     setTour(false)
@@ -1079,7 +1096,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             <p className="notice" role="status">
               <span>
                 This browser is paired as a screen, which can open every page and answer on it. {path === '/machines' ? 'Machines' : 'Displays'} is shown in a
-                browser paired as yours: run `it site` where It runs to pair one.
+                browser paired as yours: run <code>it site</code> where It runs to pair one.
               </span>
             </p>
           )}
@@ -1095,7 +1112,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       <ReloadNotice slug={slug ?? undefined} />
       <GivenUp user={user} />
       {code === 'owner' && <CodeForAnotherScreen />}
-      {code === 'screen' && <ScreenOffered onDecline={codeSeen} />}
+      {code === 'screen' && <ScreenOffered onDecline={codeSeen} already={display?.name ?? null} />}
+      {owner && <PagesKept count={pages?.length} onPages={!showing && (path === '/' || path === '/pages')} />}
     </>
   )
   return (
@@ -1577,6 +1595,9 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
   override render() {
     if (!this.state.error) return this.props.children
     if (this.state.asking) return <Splash note="Connecting…" />
+    // On its way out by its own doing, as when everything was just erased here: what it is refused
+    // meanwhile is no fault, and nothing is said of one before the screen that says how to pair
+    if (isLeaving()) return <Splash />
     return (
       <main className="splash" role="alert">
         <span className="mark">
