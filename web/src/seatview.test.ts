@@ -703,3 +703,14 @@ test('the open seat’s box takes the keyboard at the end of what was typed alre
   expect(document.activeElement).toBe(box())
   expect([box().selectionStart, box().selectionEnd]).toEqual([25, 25])
 })
+
+test('a message says the day it was sent where that was not today', async () => {
+  const { timeOf } = await import('./workspace-seat')
+  const now = new Date(2026, 11, 15, 10, 0).getTime()
+  const at = (d: number, h: number) => new Date(2026, 11, d, h, 21).getTime()
+  const time = (h: number) => new Date(2026, 11, 15, h, 21).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()
+  expect(timeOf(at(15, 3), now)).toBe(time(3))
+  expect(timeOf(at(14, 15), now)).toBe(`yesterday, ${time(15)}`)
+  expect(timeOf(at(11, 15), now)).toBe(`${new Date(at(11, 15)).toLocaleDateString(undefined, { weekday: 'short' })}, ${time(15)}`)
+  expect(timeOf(at(1, 15), now)).toBe(`${new Date(at(1, 15)).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, ${time(15)}`)
+})

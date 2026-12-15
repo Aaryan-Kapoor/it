@@ -41,7 +41,22 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { I, type MenuProps, menuKeys, openSearch, Seat, SeatMenu, STOP_KEY, seatClock, Title, TypeBox, toldInOrder, useNewest, Who } from './workspace-seat'
+import {
+  I,
+  type MenuProps,
+  menuKeys,
+  openSearch,
+  Seat,
+  SeatMenu,
+  STOP_KEY,
+  seatClock,
+  Title,
+  TypeBox,
+  timeOf,
+  toldInOrder,
+  useNewest,
+  Who,
+} from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -913,5 +928,3 @@ function FailCard(p: FormingProps) {
     </div>
   )
 }
-
-const timeOf = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()

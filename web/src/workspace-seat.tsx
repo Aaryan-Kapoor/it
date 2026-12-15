@@ -668,7 +668,24 @@ function Steps({ lines }: { lines: Doing[] }) {
   )
 }
 
-const timeOf = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()
+/**
+ * When a message was sent, as its time of day, with the day where it was not today: yesterday,
+ * the day of the week within the week, and the date before that, so that messages of different
+ * days are told apart.
+ */
+export function timeOf(at: number, now = Date.now()): string {
+  const d = new Date(at)
+  const today = new Date(now)
+  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()
+  if (d.toDateString() === today.toDateString()) return time
+  const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
+  if (d.toDateString() === yesterday.toDateString()) return `yesterday, ${time}`
+  const day =
+    now - at < 6 * 24 * 3_600_000
+      ? d.toLocaleDateString(undefined, { weekday: 'short' })
+      : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) })
+  return `${day}, ${time}`
+}
 
 /**
  * A box to type to the agent in: one line that grows, sent with Enter, a new line with Shift and
