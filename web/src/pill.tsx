@@ -14,13 +14,14 @@
 // nothing. A start that is answered after its composer was closed lets go of what it sent, and of
 // nothing written since. A start made from the composer leaves its glass to fly to the card it
 // made. Files dropped anywhere on Pages are attached, and open the composer. A letter typed while the
-// keys are on the pill at rest, where Escape leaves them, opens the composer with the letter after the draft.
+// keys are on the pill at rest, on its words or its count, where Escape leaves them, opens the
+// composer with the letter after the draft.
 import { TAKES } from '@it/protocol'
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { appName } from './appmark'
 import { changeDraft, draftOf, useAttach, useDraft } from './attach'
 import { CallCount, CallWindow, useQueue } from './calls'
-import { Composer, type Sent } from './composer'
+import { Composer, type Sent, useStarting } from './composer'
 import { useChoices } from './composer-choices'
 import { stayKept } from './composer-data'
 import { AppBox, type MenuName } from './composer-menus'
@@ -297,6 +298,9 @@ export function Pill({
   }, [])
 
   const typed = draft.text.trim()
+  // The words of a start on its way are no draft: they are kept until it is made, and said to be starting
+  const starting = useStarting()
+  const draftSaid = typed && starting === draft.text ? 'Starting' : 'Draft'
   const needs = calls.queue.length
   // The pill used, by whatever way it was opened, is the first word seen to its end
   useEffect(() => {
@@ -386,6 +390,18 @@ export function Pill({
     att.choose()
   }
 
+  /**
+   * A letter typed while the keys are on the pill, as they are once the composer or the window of
+   * the calls closes, opens the composer with the letter after the draft, as a letter typed
+   * elsewhere on Pages does.
+   */
+  const typeIn = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return
+    if (e.key.length !== 1 || !/\S/.test(e.key) || e.key === '/' || document.querySelector('[role="dialog"], [role="menu"]')) return
+    e.preventDefault()
+    openPill({ typed: e.key, by: 'keyboard' })
+  }
+
   const flat = typed.replace(/\s+/g, ' ')
   const who = c.app && c.machine ? `${c.model?.name ?? appName(c.app.harness)} · ${c.machine.name}` : null
   return (
@@ -417,22 +433,16 @@ export function Pill({
                 ref={words}
                 type="button"
                 className="pl-words"
-                aria-label={typed ? `Draft: ${flat}` : 'Make something new'}
+                aria-label={typed ? `${draftSaid}: ${flat}` : 'Make something new'}
                 aria-describedby={who ? whoId : undefined}
                 onClick={() => openComposer('composer_click')}
-                onKeyDown={(e) => {
-                  // A letter typed while the keys are on the pill, as they are once the composer closes, opens it with the letter after the draft, as a letter typed elsewhere on Pages does
-                  if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return
-                  if (e.key.length !== 1 || !/\S/.test(e.key) || e.key === '/' || document.querySelector('[role="dialog"], [role="menu"]')) return
-                  e.preventDefault()
-                  openPill({ typed: e.key, by: 'keyboard' })
-                }}
+                onKeyDown={typeIn}
               />
               <span className="pl-say" aria-hidden="true">
                 <span data-draft={typed ? '' : undefined} data-turning={turning ?? undefined}>
                   {typed ? (
                     <>
-                      <small>Draft</small>
+                      <small>{draftSaid}</small>
                       {flat}
                     </>
                   ) : (
@@ -446,6 +456,7 @@ export function Pill({
                     <CallCount
                       ref={count}
                       n={needs}
+                      onKeyDown={typeIn}
                       onOpen={() => {
                         used('calls_open')
                         setHolds('calls')

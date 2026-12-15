@@ -486,7 +486,19 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     expect(host.querySelector('.list-view > .list-head h2')!.textContent).toBe('Settings')
     expect(host.querySelector('.list-view > .list-head')!.nextElementSibling).toBe(starts)
     expect(starts.querySelector('.starts-name')!.textContent).toBe('New pages start with')
-    expect([...starts.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Model', 'How it asks', 'Machine', 'Folder'])
+    // Each is named by its kind and then by what is chosen, as a reader of the screen has it from `aria-labelledby`
+    const named = (b: Element) =>
+      b
+        .getAttribute('aria-labelledby')!
+        .split(' ')
+        .map((id) => document.getElementById(id)!.textContent)
+        .join(' ')
+    expect([...starts.querySelectorAll('button')].map(named)).toEqual([
+      'Model: Claude Code’s default',
+      'How it asks: Auto',
+      'Machine: studio',
+      'Folder: ~/code/it',
+    ])
     expect(control('model').textContent).toBe('Claude Code’s default')
     await act(async () => control('model').click())
     await act(async () =>

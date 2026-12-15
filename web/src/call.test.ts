@@ -16,11 +16,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 const asked: { fn: string; args: Record<string, any> }[] = []
 /** What the backend answers the next answer with, in place of taking it. */
 let refuse: unknown
+/** Whether It can be reached, and, while it cannot, what lets an answer through once it can. */
+let online = true
+let through: (() => void) | null = null
 const client = {
-  connectionState: () => ({ isWebSocketConnected: true }),
+  connectionState: () => ({ isWebSocketConnected: online }),
   mutation: vi.fn(async (fn: unknown, args: Record<string, any>) => {
     const name = getFunctionName(fn as never)
     asked.push({ fn: name, args })
+    if (name === 'attention:answer' && !online) await new Promise<void>((r) => (through = r))
     if (name === 'attention:answer' && refuse) throw refuse
     if (name === 'attention:answer') return { actionId: 'action-1' }
     return { mountId: `mount-${asked.filter((a) => a.fn === name).length}`, version: 3 }
@@ -101,6 +105,8 @@ beforeEach(() => {
   seenAsked.length = 0
   seenFails = false
   refuse = undefined
+  online = true
+  through = null
   answered = 0
   localStorage.clear()
   localStorage.setItem('it.display', 'a-display-key-000001')
@@ -389,6 +395,23 @@ describe('a call as it is shown', () => {
     expect([card().dataset.fresh, card().dataset.answered]).toEqual(['true', undefined])
     await wait(CALL_STILL_MS + 50)
     expect(card().dataset.fresh).toBeUndefined()
+  })
+
+  test('answered while It cannot be reached, says so at its head until It is, and then says Sent', async () => {
+    const { CallCard, CALL_WAITS } = await import('./call')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(CallCard, { call: CALL } as never)))
+    const since = () => host.querySelector('.call-since')!.textContent
+    await arrived(() => frame() !== null)
+    const { port } = await greeted()
+    online = false
+    await send(port, action('delete'))
+    expect(since()).toBe('Waiting for It')
+    expect(host.querySelector('.call-since')!.getAttribute('title')).toBe(CALL_WAITS)
+    online = true
+    await act(async () => through?.())
+    await arrived(() => since() === 'Sent')
   })
 })
 

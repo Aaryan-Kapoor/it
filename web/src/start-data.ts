@@ -294,8 +294,27 @@ export function folderChoices(m: MachineRow | null, typed: string): { path: stri
     .filter((f) => !q || f.path.toLowerCase().includes(q) || f.name.toLowerCase().includes(q))
 }
 
-/** Whether what is typed in the folder's menu is a path of its own, to be offered as the folder to use. */
-export const looksLikePath = (typed: string): boolean => /^(~(?:$|[\\/])|\/|[A-Za-z]:[\\/]|\\\\)/.test(typed.trim())
+/**
+ * Whether what is typed in the folder's menu is a path of its own, to be offered as the folder to
+ * use: a whole path as a machine of that system takes one (`wholePath` in the command), or one from
+ * the home folder. On Windows that is from a drive or a share, since one that begins with a stroke
+ * alone is on whichever drive is current; elsewhere from `/`. Where the system is not known, either.
+ */
+export function looksLikePath(typed: string, system?: string | null): boolean {
+  const t = typed.trim()
+  const windows = /^(~(?:$|[\\/])|[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/.test(t)
+  const posix = /^(~(?:$|\/)|\/)/.test(t)
+  return system === 'win32' ? windows : system ? posix : windows || posix
+}
+
+/** A whole path as a machine of that system writes one, for the person to follow: what they typed, where it is a path from nowhere in particular, put under a home folder. */
+export function wholePathLike(typed: string, system?: string | null): string {
+  const t = typed.trim().replace(/^\.[\\/]/, '')
+  const rest = t && !/[:~]/.test(t) && !/^[\\/]/.test(t) ? t.replace(/[\\/]+$/, '') : 'projects'
+  if (system === 'win32') return `C:\\Users\\you\\${rest.replace(/\//g, '\\')}`
+  const posix = rest.replace(/\\/g, '/')
+  return system === 'darwin' ? `/Users/you/${posix}` : system ? `/home/you/${posix}` : `~/${posix}`
+}
 
 // ---------- the model and the effort ----------
 
@@ -332,7 +351,8 @@ export const modelShort = (label: string): string => label.replace(/^Claude /, '
 
 // ---------- what this browser remembers ----------
 
-const CHOICES = 'it.start.choices'
+/** Where this browser keeps the choices. */
+export const CHOICES = 'it.start.choices'
 
 /** The choices the person last made here: the machine, the app on each machine, the folder on each machine, the mode of each app, and the model and effort of each way of starting one. */
 export interface Remembered {

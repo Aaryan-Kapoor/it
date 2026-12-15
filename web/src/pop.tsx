@@ -1,11 +1,12 @@
 // What a control of the composer opens: on a desk a menu 8 pixels above the control that opened
 // it, on its left edge, or under it where there is no room above or where it is asked to be; on a
 // phone a sheet from the foot of the screen, with a handle. Its rows are large enough to choose
-// comfortably, and it has no heading. The arrows move among its rows, Enter chooses, and Escape
-// closes it and gives the keyboard back to whoever opened it. Tab goes round what is in it. A
-// press anywhere else closes it. On a phone a sheet takes the keyboard's place: nothing in it asks
-// for the keyboard as it opens, a field in it that is being typed in gives it the whole height,
-// and the window's change of size when a keyboard comes or goes closes nothing.
+// comfortably, and it has no heading: it says in words only what is in the way. The arrows move
+// among its rows, Enter chooses, and Escape closes it and gives the keyboard back to whoever
+// opened it. Tab goes round what is in it. A press anywhere else closes it, and on a desk so does a
+// scroll that takes its control away. On a phone a sheet takes the keyboard's place: nothing in it
+// asks for the keyboard as it opens, a field in it that is being typed in gives it the whole
+// height, and the window's change of size when a keyboard comes or goes closes nothing.
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Glyph, type GlyphName } from './glyphs'
@@ -41,6 +42,8 @@ export interface PopProps {
   /** Placed by its control's right edge. */
   right?: boolean
   label: string
+  /** The id of what it says of itself, which a reader of the screen hears with its name. */
+  describedBy?: string
   className?: string
   /** Told when it closes, and whether the keyboard should go back to where it came from. */
   onClose: (refocus: boolean) => void
@@ -56,7 +59,7 @@ const focusable = (el: HTMLElement | null): HTMLElement[] =>
     (x) => x.tabIndex !== -1 || x.tagName === 'INPUT',
   )
 
-export function Pop({ anchor, below, right, label, className = '', onClose, onKey, children }: PopProps) {
+export function Pop({ anchor, below, right, label, describedBy, className = '', onClose, onKey, children }: PopProps) {
   const phone = usePhone()
   const box = useRef<HTMLDivElement>(null)
   /** Whether a field of a sheet is being typed in, which gives the sheet the whole height. */
@@ -79,12 +82,21 @@ export function Pop({ anchor, below, right, label, className = '', onClose, onKe
       m.style.top = `${Math.max(EDGE, top)}px`
     }
     place()
-    if (typeof ResizeObserver === 'undefined') return
-    const watch = new ResizeObserver(place)
-    watch.observe(m)
+    // What holds its control scrolled it away: it closes, as a menu left behind would hang over
+    // something else. A scroll in it, or one that leaves its control where it is, closes nothing
+    const at = anchor.getBoundingClientRect()
+    const scrolled = (e: Event) => {
+      if (m.contains(e.target as Node)) return
+      const r = anchor.getBoundingClientRect()
+      if (r.top !== at.top || r.left !== at.left) close.current(false)
+    }
+    document.addEventListener('scroll', scrolled, true)
     window.addEventListener('resize', place)
+    const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+    watch?.observe(m)
     return () => {
-      watch.disconnect()
+      watch?.disconnect()
+      document.removeEventListener('scroll', scrolled, true)
       window.removeEventListener('resize', place)
     }
   }, [anchor, below, right, phone])
@@ -183,6 +195,7 @@ export function Pop({ anchor, below, right, label, className = '', onClose, onKe
         className={`pop ${phone ? 'pop--sheet' : ''} ${className}`}
         role="menu"
         aria-label={label}
+        aria-describedby={describedBy}
         tabIndex={-1}
         data-typing={typing ? '' : undefined}
         onKeyDown={keys}

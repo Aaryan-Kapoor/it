@@ -19,12 +19,16 @@ import type { OpenCall } from './calls-data'
 const NOW = Date.now()
 /** What the site asked of the backend, each with what it was asked with. */
 const asked: { fn: string; args: Record<string, any> }[] = []
+/** Whether It can be reached, and, while it cannot, what lets an answer through once it can. */
+let online = true
+let through: (() => void) | null = null
 const client = {
-  connectionState: () => ({ isWebSocketConnected: true }),
+  connectionState: () => ({ isWebSocketConnected: online }),
   query: vi.fn(async () => undefined),
   mutation: vi.fn(async (fn: unknown, args: Record<string, any>) => {
     const name = getFunctionName(fn as never)
     asked.push({ fn: name, args })
+    if (name === 'attention:answer' && !online) await new Promise<void>((r) => (through = r))
     if (name === 'attention:answer') return { actionId: 'action-1' }
     return { mountId: `mount-of-${args.call}`, version: 3 }
   }),
@@ -168,6 +172,8 @@ beforeEach(() => {
   went.length = 0
   calls = THREE()
   takes = true
+  online = true
+  through = null
   role = 'owner'
   localStorage.clear()
   sessionStorage.clear()
@@ -418,6 +424,23 @@ describe('answering', () => {
     expect(frameOf('a')).toBeNull()
   })
 
+  test('sent while It cannot be reached, says so in the head and to a screen reader until It is, and then says Sent', async () => {
+    const { CALL_WAITS } = await import('./call')
+    await drawn()
+    await opened()
+    const port = await tall('a', 200)
+    online = false
+    await send(port, answer())
+    expect(win()!.querySelector('.cw-wait')!.textContent).toBe(CALL_WAITS)
+    expect(win()!.querySelector('[role="status"]')!.textContent).toBe(CALL_WAITS)
+    expect(win()!.dataset.sent).toBeUndefined()
+    online = true
+    await act(async () => through?.())
+    await arrived(() => win()?.dataset.sent === 'true')
+    expect(win()!.querySelector('.cw-wait')).toBeNull()
+    expect(win()!.querySelector('.cw-sent')!.textContent).toBe('Sent')
+  })
+
   test('the call after an answer is the first of the queue, wherever in it the answered one was', async () => {
     await drawn()
     await opened()
@@ -633,6 +656,18 @@ describe('the keys, and where they are', () => {
     expect(pill().dataset.shape).toBe('rest')
     expect(count()!.textContent).toBe('3 need you')
     expect(document.activeElement).toBe(count())
+  })
+
+  test('a letter typed on the count, where Escape leaves them, opens the composer with that letter, as it does on the pill’s words', async () => {
+    await drawn()
+    await opened()
+    await press('Escape')
+    expect(document.activeElement).toBe(count())
+    const typed = await press('h')
+    expect(typed.defaultPrevented).toBe(true)
+    await after(0)
+    expect(pill().dataset.shape).toBe('composer')
+    expect(host.querySelector<HTMLTextAreaElement>('.cp-words')!.value).toBe('h')
   })
 
   test('Escape closes it from wherever under the bar the keys are, but not from a field, which keeps the key', async () => {

@@ -11,12 +11,12 @@
 //
 // The pill grows into the window, and the window grows again as it learns how tall its tallest
 // call is. An answer says Sent for most of a second and brings the next call, and the keys stay in
-// the window as it does. Later puts a call at the back of the queue, in this browser alone.
+// the window as it does; one sent while It cannot be reached says so until It is. Later puts a call at the back of the queue, in this browser alone.
 // Nothing behind the window is dimmed, and Escape closes it with every call still counted.
 import { TAKES } from '@it/protocol'
 import { useQuery } from 'convex/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { CallFrame, useStill } from './call'
+import { CALL_WAITS, CallFrame, useStill } from './call'
 import {
   framedOf,
   hrefOf,
@@ -96,10 +96,20 @@ export function useQueue(on = true): { queue: OpenCall[]; later: string[]; putOf
 
 // ── The count ───────────────────────────────────────────────────────────────────────────────────
 
-/** The count at the pill's end: how many pages need the person, which opens the window. */
-export function CallCount({ n, onOpen, ref }: { n: number; onOpen: () => void; ref?: React.Ref<HTMLButtonElement> }) {
+/** The count at the pill's end: how many pages need the person, which opens the window. `onKeyDown` hears a key pressed on it. */
+export function CallCount({
+  n,
+  onOpen,
+  onKeyDown,
+  ref,
+}: {
+  n: number
+  onOpen: () => void
+  onKeyDown?: (e: React.KeyboardEvent<HTMLButtonElement>) => void
+  ref?: React.Ref<HTMLButtonElement>
+}) {
   return (
-    <button ref={ref} type="button" className="pl-n pl-need" aria-expanded={false} aria-label={needSaid(n)} onClick={onOpen}>
+    <button ref={ref} type="button" className="pl-n pl-need" aria-expanded={false} aria-label={needSaid(n)} onClick={onOpen} onKeyDown={onKeyDown}>
       <i aria-hidden="true" />
       <b>
         {n}
@@ -145,6 +155,8 @@ export function CallWindow({
   const [at, setAt] = useState<string>(() => queue[0]?.id ?? '')
   /** The call that was answered here, kept in view while the head says Sent, though it is open no more. */
   const [sent, setSent] = useState<OpenCall | null>(null)
+  /** The call whose answer was sent while It could not be reached, and waits for It. */
+  const [waiting, setWaiting] = useState<string | null>(null)
   const [heights, setHeights] = useState<Record<string, number>>({})
   const tell = useCallback((id: string, tall: number) => setHeights((was) => (was[id] === tall ? was : { ...was, [id]: tall })), [])
   const viewHeight = useViewHeight()
@@ -290,6 +302,7 @@ export function CallWindow({
             Sent
           </span>
         )}
+        {!answered && waiting === shown.id && <span className="cw-wait">{CALL_WAITS}</span>}
         <span className="cw-gap" />
         {!answered && queue.length > 1 && place >= 0 && (
           <span className="cw-pager">
@@ -326,6 +339,7 @@ export function CallWindow({
                 // An arrow or Escape pressed in the small page, which it left alone, does what it does in the window
                 onKey={(key) => (key === 'Escape' ? close(true) : step(key === 'ArrowRight' ? 1 : -1))}
                 onHeight={(tall) => tell(id, tall)}
+                onWaiting={(waits) => setWaiting((was) => (waits ? id : was === id ? null : was))}
               />
             </div>
           )
@@ -340,7 +354,7 @@ export function CallWindow({
         )}
       </div>
       <span className="sr-only" role="status">
-        {answered ? 'Sent' : `${needSaid(queue.length)}. ${place + 1} of ${queue.length}: ${shown.name}. ${shown.sentence}`}
+        {answered ? 'Sent' : waiting === shown.id ? CALL_WAITS : `${needSaid(queue.length)}. ${place + 1} of ${queue.length}: ${shown.name}. ${shown.sentence}`}
       </span>
     </section>
   )

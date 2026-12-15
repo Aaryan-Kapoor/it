@@ -44,6 +44,8 @@ type Asked = { type?: unknown; requestId?: unknown; envelope?: { clientActionId?
 
 /** What is said when the small page of a call sends its answer after the call was closed. */
 export const CALL_CLOSED = 'That call is no longer open.'
+/** What is said of an answer sent while It cannot be reached, which waits in this tab until It can be. */
+export const CALL_WAITS = 'Can’t reach It. Sent when It is back'
 /** What is said when the small page of a call sends its answer while it is framed out of the person's sight. */
 export const CALL_UNSEEN = 'This call is not in front of the person yet, so nothing it sends is taken for an answer.'
 /** How long after the small page of a call was shown afresh, because its showing ran out, before it is shown afresh for that again. */
@@ -170,7 +172,8 @@ export function answerOf(envelope: { name?: unknown; payload?: unknown }): { nam
  * be, each time it says so. While `quiet`, the small page is framed and measured and nothing it
  * sends is taken for the call's answer: it is not the one the person is looking at. `onKey` is
  * told of an arrow or Escape that was pressed in the small page and that the page did not use,
- * while the keyboard is in its frame.
+ * while the keyboard is in its frame. `onWaiting` is told when an answer was sent while It could
+ * not be reached, and waits for it, and again when it no longer waits.
  */
 export function CallFrame({
   call,
@@ -181,6 +184,7 @@ export function CallFrame({
   onAnswered,
   onHeight,
   onKey,
+  onWaiting,
 }: {
   call: Call
   title: string
@@ -190,6 +194,7 @@ export function CallFrame({
   onAnswered?: () => void
   onHeight?: (height: number) => void
   onKey?: (key: CallKey) => void
+  onWaiting?: (waiting: boolean) => void
 }) {
   const convex = useConvex()
   const frame = useRef<HTMLIFrameElement>(null)
@@ -210,6 +215,8 @@ export function CallFrame({
   hushed.current = quiet
   const keyed = useRef(onKey)
   keyed.current = onKey
+  const waits = useRef(onWaiting)
+  waits.current = onWaiting
   /** When the small page last came into view while the browser said the person had just acted. */
   const cameInView = useRef(0)
   const limit = most ?? CALL_FRAME.maxHeight
@@ -304,9 +311,13 @@ export function CallFrame({
         return refuse(err instanceof Error ? err.message.slice(0, 500) : 'That cannot be sent.')
       }
       const made = backendNow()
-      // Said by the site, not the page: whether the person was at the small page when it sent this
-      const send = (attended: boolean): Promise<Outcome> =>
-        convex
+      // Said by the site, not the page: whether the person was at the small page when it sent this.
+      // Sent while It cannot be reached, it waits for It in this tab, and the view says so
+      const send = (attended: boolean): Promise<Outcome> => {
+        const down = !convex.connectionState().isWebSocketConnected
+        if (down) waits.current?.(true)
+        const done = () => down && live && waits.current?.(false)
+        return convex
           .mutation(api.attention.answer, {
             call: call.id,
             displayKey: displayKey(),
@@ -316,11 +327,16 @@ export function CallFrame({
           })
           .then(
             ({ actionId }) => {
+              done()
               if (live) answered.current?.()
               return { ok: true as const, actionId }
             },
-            (err) => ({ ok: false as const, error: (refusal(err) as { closed?: boolean }).closed ? CALL_CLOSED : refusal(err).message }),
+            (err) => {
+              done()
+              return { ok: false as const, error: (refusal(err) as { closed?: boolean }).closed ? CALL_CLOSED : refusal(err).message }
+            },
           )
+      }
       // So soon after a press elsewhere that it cannot yet be told whose this is: sent once it can,
       // and only while the small page is still the one in front of the person
       const outcome: Promise<Outcome> =
@@ -459,12 +475,17 @@ export const ANSWERED_ELSEWHERE = 'This screen shows the question. A browser pai
 export function CallCard({ call, shows = true, most, className }: { call: Call; shows?: boolean; most?: number; className?: string }) {
   const now = useNow(30_000)
   const [answered, setAnswered] = useState(false)
+  /** Whether its answer was sent while It could not be reached, and waits for It. */
+  const [waiting, setWaiting] = useState(false)
   /** How tall its small page last said it is, which changes the card's size as it is drawn. */
   const [tall, setTall] = useState(0)
   const box = useRef<HTMLElement>(null)
   // Another call in this one's place is a new one, not yet answered
   // biome-ignore lint/correctness/useExhaustiveDependencies: the call's id is what it is reset for
-  useEffect(() => setAnswered(false), [call.id])
+  useEffect(() => {
+    setAnswered(false)
+    setWaiting(false)
+  }, [call.id])
   /** Whether it has only just come onto the screen, or moved or changed its size there, while which its small page takes no press. */
   // A height its small page says is applied and covered in one step, so that no frame is drawn in
   // which the card has its new size and no cover yet
@@ -480,11 +501,14 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
       <div className="call-head">
         <i className="call-dot" aria-hidden="true" />
         <span className="call-sentence">{call.sentence}</span>
-        <span className="call-since">{answered ? 'Sent' : ageSaid(call.at, now)}</span>
+        {/* The head of a card is narrow: an answer that waits says so in two words, and whole to the pointer */}
+        <span className="call-since" title={!answered && waiting ? CALL_WAITS : undefined}>
+          {answered ? 'Sent' : waiting ? 'Waiting for It' : ageSaid(call.at, now)}
+        </span>
       </div>
       {call.framed &&
         (shows ? (
-          <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} />
+          <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} onWaiting={setWaiting} />
         ) : (
           // Said to a screen, which may itself be a phone: where it is answered, and not that it is answered on a phone
           <p className="call-elsewhere">{ANSWERED_ELSEWHERE}</p>
