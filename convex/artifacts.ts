@@ -490,14 +490,17 @@ export const STOPS_KEPT = 40
  * Stops the agent that It reopened for a page: the machine running it is told, and ends it.
  * What was waiting for that conversation by now is not reopened for either, so that stopping
  * stops, and the next thing done on the page reopens it as before. Any browser that can use the
- * page can stop it, since stopping asks less of an agent than a click does. A machine cannot,
- * so no agent stops another.
+ * page can stop it, since stopping asks less of an agent than a click does, except where the
+ * page's conversation is a workspace's: that agent is stopped only from the owner's own
+ * browsers, here as in the workspace itself. A machine cannot, so no agent stops another.
  */
 export const stop = mutation({
   args: { artifactId: v.id('artifacts'), expectedRun: v.optional(v.string()), expectedSession: v.optional(v.string()) },
   handler: async (ctx, { artifactId, expectedRun, expectedSession }) => {
-    const { user } = await requireBrowser(ctx, expectedSession)
+    const { user, session } = await requireBrowser(ctx, expectedSession)
     const a = await ownArtifact(ctx, user._id, artifactId)
+    if (session.role !== 'owner' && (await workspaceOfPage(ctx, a)) !== null)
+      fail('forbidden', 'Only a browser paired with `it site` can stop a workspace’s agent.')
     const machine = a.machineId ? await ctx.db.get(a.machineId) : null
     const run = running(machine, a)
     if (!machine || !run) return { stopping: false }

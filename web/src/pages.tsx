@@ -509,6 +509,9 @@ export function PageView({
   }, [page])
   // A display locked to this page keeps to it: there is no way back from it while it is locked
   const lockedHere = display?.lockedTo?.slug === slug
+  // A workspace's agent is stopped from the owner's own browsers alone: a screen is not offered
+  // Stop above a page of a workspace's conversation, which It would refuse it
+  const workspaceOnly = !owner && (page as { workspace?: string | null } | undefined)?.workspace != null
   // Offered only where the backend has the lock: one whose functions are older has none
   const takesLock = useBackendTakes(TAKES.displayLock)
   // Escape goes back, from wherever on the site's own part of the screen the keyboard is. With
@@ -586,6 +589,7 @@ export function PageView({
               machine={page.machine}
               machineSeenAt={page.machineSeenAt}
               agent={agentName(page.agent)}
+              mayStop={!workspaceOnly}
             />
           ) : (
             <ActionStatus
@@ -1245,6 +1249,7 @@ function Working({
   machine,
   machineSeenAt,
   agent,
+  mayStop = true,
 }: {
   artifactId: Id<'artifacts'>
   stopping: boolean
@@ -1255,6 +1260,8 @@ function Working({
   machine: string | null
   machineSeenAt: number | null
   agent: string | null
+  /** Whether this browser may stop it: a screen may not stop a workspace's agent, and is told that it works and no more. */
+  mayStop?: boolean
 }) {
   const stop = useMutation(api.artifacts.stop)
   // A stop is It's to keep, and It has it only once It has answered. Until then it is in this
@@ -1326,7 +1333,7 @@ function Working({
         {reopenedSo}
         {keepOpen}
         {/* It can still be asked to stop: It keeps the asking, and the machine acts on it the moment it is back. Not a second time while one is on its way */}
-        {!ending && !sending && (
+        {mayStop && !ending && !sending && (
           <button type="button" className="working-stop" title="Stop the agent when its machine is back" aria-label="Stop the agent" onClick={askStop}>
             <IconStop />
             Stop
@@ -1342,7 +1349,7 @@ function Working({
         <span className="working-dot" data-ending={ending || undefined} />
         {ending ? 'Stopping' : more ? `Working, ${more} more waiting` : 'Working'}
         {notSent > 0 && `, and ${notSent} not sent yet`}
-        {!ending && !sending && (
+        {mayStop && !ending && !sending && (
           <button
             type="button"
             className="working-stop"

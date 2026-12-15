@@ -3,8 +3,9 @@
 // call, be shown it and answer it; that one is open for a page at a time; how its small page is
 // declared, uploaded and checked before the call opens; that its answer is an action of its page,
 // marked as the call's, and ends it; what a stop, a hand-over and the cleanup do with it; and
-// what an export and an erasing take. The content service is stood in for by a stub that records
-// what the backend asked of it.
+// what an export and an erasing take; and, for every function that acts on a workspace, what a
+// paired screen may do there. The content service is stood in for by a stub that records what the
+// backend asked of it.
 import { ATTENTION, attentionFault, briefClick, type Click, describeClick, LIMITS, MESSAGE, START } from '@it/protocol'
 import { ConvexError } from 'convex/values'
 import { convexTest } from 'convex-test'
@@ -825,5 +826,180 @@ describe('what a call counts for the counts of how It is used', () => {
     await f.framed({ slug: 'plan' })
     await f.owner.mutation(api.workspaces.stop, { key: f.key })
     expect((await ofCalls(f)).map((n) => n.name)).toEqual(['attention.requested', 'attention.requested', 'attention.requested'])
+  })
+})
+
+describe('what a paired screen may do to a workspace', () => {
+  type F = Awaited<ReturnType<typeof fixture>>
+  type As = F['owner']
+  /** What each browser's own display is called, and a grant to send what it saved. */
+  const displayOf = (f: F, as: As) => (as === f.screen ? SCREEN : DISPLAY)
+  const until = async (as: As) => (await as.mutation(api.actions.replayGrant, {})).until
+  const pageId = (f: F, slug: 'plan' | 'bills') => (slug === 'plan' ? f.ids.plan : f.ids.bills)
+  /** The workspace's conversation, `thread-3`, running because It reopened it, which is what Stop above its page stops. */
+  const reopened = async (f: F) => {
+    await f.laptop.mutation(api.machines.runBegan, { for: { harness: 'codex', id: 'thread-3' }, run: 'run-2', modes: ['codex'] })
+    return (await f.owner.query(api.artifacts.get, { slug: 'plan' })).run!.identity
+  }
+  /**
+   * Every public function that a screen's session may call and that acts on a workspace, its
+   * agent, its call, its files or its pages, with what the docs promise a screen there
+   * (what-it-protects.md, "Only your own browsers start an agent"): it may look, and press and
+   * tap on a workspace's page as on any page, and nothing else. `plan` is a page of the
+   * workspace's conversation, and `bills` one of another conversation's, which a screen uses as
+   * it always has. Each refusal is the screen's alone: the owner's browser is let do the same.
+   */
+  const rows: { what: string; screen: 'ok' | 'forbidden'; act: (f: F, as: As) => Promise<unknown> }[] = [
+    { what: 'list the workspaces', screen: 'ok', act: (_, as) => as.query(api.workspaces.list, {}) },
+    { what: 'list the archived ones', screen: 'ok', act: (_, as) => as.query(api.workspaces.archived, {}) },
+    { what: 'look at one', screen: 'ok', act: (f, as) => as.query(api.workspaces.get, { key: f.key }) },
+    {
+      what: 'press on its page',
+      screen: 'ok',
+      act: async (f, as) =>
+        as.mutation(api.actions.submit, {
+          artifactId: f.ids.plan,
+          displayKey: displayOf(f, as),
+          replayUntil: await until(as),
+          envelope: { v: 1, clientActionId: 'pressed-on-plan-1', name: 'pick', payload: '{}', contentVersion: 2, attended: true },
+        }),
+    },
+    {
+      what: 'keep its page’s state',
+      screen: 'ok',
+      act: (f, as) => as.mutation(api.state.store, { artifactId: f.ids.plan, changes: [{ key: 'bed', value: '2' }] }),
+    },
+    {
+      what: 'send files with a press on its page',
+      screen: 'ok',
+      act: async (f, as) =>
+        as.action(api.files.prepare, {
+          artifactId: f.ids.plan,
+          clientActionId: 'pressed-with-a-file',
+          files: [{ name: 'a.png', type: 'image/png', size: 10, sha256: 'd'.repeat(64) }],
+          replayUntil: await until(as),
+        }),
+    },
+    {
+      what: 'be shown the call of its page',
+      screen: 'ok',
+      act: async (f, as) => as.mutation(api.attention.show, { call: (await f.framed({ slug: 'plan' })).call, displayKey: displayOf(f, as) }),
+    },
+    {
+      what: 'answer the call of its page',
+      screen: 'ok',
+      act: async (f, as) => f.answer((await f.framed({ slug: 'plan' })).call, 'move', 'answer-plan-01', as),
+    },
+    { what: 'type above a page of another conversation', screen: 'ok', act: async (f, as) => typeAbove(f, as, 'bills') },
+    {
+      what: 'stop the agent of a page of another conversation',
+      screen: 'ok',
+      act: (f, as) => as.mutation(api.artifacts.stop, { artifactId: f.ids.bills, expectedRun: 'none' }),
+    },
+    {
+      what: 'start one',
+      screen: 'forbidden',
+      act: (f, as) =>
+        as.mutation(api.workspaces.start, {
+          machineId: f.ids.laptop,
+          harness: 'codex',
+          folder: '/home/ana/files',
+          prompt: 'And another',
+          displayKey: displayOf(f, as),
+          clientId: 'start-2-0000',
+        }),
+    },
+    {
+      what: 'type to its agent',
+      screen: 'forbidden',
+      act: async (f, as) =>
+        as.mutation(api.workspaces.message, {
+          key: f.key,
+          text: 'From the TV',
+          displayKey: displayOf(f, as),
+          clientActionId: 'typed-0000001',
+          replayUntil: await until(as),
+        }),
+    },
+    {
+      what: 'send files with what is typed to it',
+      screen: 'forbidden',
+      act: async (f, as) =>
+        as.action(api.files.prepare, {
+          workspace: f.key,
+          clientActionId: 'typed-with-a-file',
+          files: [{ name: 'a.png', type: 'image/png', size: 10, sha256: 'd'.repeat(64) }],
+          replayUntil: await until(as),
+        }),
+    },
+    { what: 'type above its page', screen: 'forbidden', act: async (f, as) => typeAbove(f, as, 'plan') },
+    { what: 'stop it', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.stop, { key: f.key }) },
+    {
+      what: 'stop its agent above its page',
+      screen: 'forbidden',
+      act: async (f, as) => as.mutation(api.artifacts.stop, { artifactId: f.ids.plan, expectedRun: await reopened(f) }),
+    },
+    {
+      what: 'be shown its own call',
+      screen: 'forbidden',
+      act: async (f, as) => as.mutation(api.attention.show, { call: (await f.framed({ key: f.key })).call, displayKey: displayOf(f, as) }),
+    },
+    { what: 'answer its own call', screen: 'forbidden', act: async (f, as) => f.answer((await f.framed({ key: f.key })).call, 'move', 'answer-own-001', as) },
+    {
+      what: 'end its own call by opening it',
+      screen: 'forbidden',
+      act: async (f, as) => as.mutation(api.attention.seen, { call: (await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE })).call }),
+    },
+    { what: 'try again what its page set aside', screen: 'forbidden', act: (f, as) => as.mutation(api.actions.retry, { artifactId: f.ids.plan }) },
+    { what: 'rename it', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.rename, { key: f.key, title: 'Mine now' }) },
+    { what: 'pin it', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.pin, { key: f.key }) },
+    { what: 'unpin it', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.unpin, { key: f.key }) },
+    { what: 'archive it', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.archive, { key: f.key }) },
+    { what: 'bring it back', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.unarchive, { key: f.key }) },
+    { what: 'choose the screen it goes to', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.showOn, { key: f.key, displayId: null }) },
+    {
+      what: 'send its page to a screen',
+      screen: 'forbidden',
+      act: async (f, as) => {
+        const shown = (await f.t.run((ctx) => ctx.db.query('displays').collect())).find((d) => d.sessionId === f.ids.screen)!
+        return as.mutation(api.displays.showOn, { displayId: shown._id, slug: 'plan' })
+      },
+    },
+  ]
+  /** Words typed in the box above a page, as the site sends them. */
+  async function typeAbove(f: F, as: As, slug: 'plan' | 'bills') {
+    return as.mutation(api.actions.message, {
+      artifactId: pageId(f, slug),
+      displayKey: displayOf(f, as),
+      clientActionId: `typed-above-${slug}`,
+      text: 'From the television',
+      replayUntil: await until(as),
+    })
+  }
+
+  test.each(rows)('$what: $screen', async ({ screen, act }) => {
+    const f = await fixture()
+    expect(await code(act(f, f.screen))).toBe(screen)
+    if (screen === 'forbidden') expect(await code(act(f, f.owner))).toBe('ok')
+  })
+
+  test('a screen’s Stop above a workspace’s page changes nothing: the agent works on, its call stays open, and what waits for it is kept', async () => {
+    const f = await fixture()
+    const own = await f.framed({ key: f.key })
+    const { actionId } = await f.owner.mutation(api.workspaces.message, {
+      key: f.key,
+      text: 'And the photos too',
+      displayKey: DISPLAY,
+      clientActionId: 'typed-waits-01',
+      replayUntil: await until(f.owner),
+    })
+    const run = await reopened(f)
+    expect(await code(f.screen.mutation(api.artifacts.stop, { artifactId: f.ids.plan, expectedRun: run }))).toBe('forbidden')
+    expect((await f.owner.query(api.artifacts.get, { slug: 'plan' })).run).toMatchObject({ identity: run, stopping: false })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: own.call })
+    expect((await f.t.run((ctx) => ctx.db.get(actionId as Id<'actions'>)))!.delivery).not.toBe('handed_off')
+    // The owner's own browser stops it there, as in the workspace
+    expect(await f.owner.mutation(api.artifacts.stop, { artifactId: f.ids.plan, expectedRun: run })).toEqual({ stopping: true })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toBeNull()
   })
 })

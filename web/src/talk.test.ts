@@ -317,3 +317,25 @@ describe('what a page’s agent said above the page', () => {
     expect(line()).toBe('Yesterday’s answer.')
   })
 })
+
+describe('above a page of a workspace’s conversation', () => {
+  /** The page drawn for the owner's browser or for a paired screen, with its agent at work. */
+  async function drawnFor(owner: boolean) {
+    page = { ...page, workspace: 'ws-garden', run: { identity: 'run-1', since: NOW, stopping: false } }
+    const { PageView } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(PageView, { slug: 'plan', user: 'user-1', owner })))
+  }
+
+  test('a screen is shown that the agent works, and is not offered Stop', async () => {
+    await drawnFor(false)
+    expect(host.querySelector('.working')?.textContent).toContain('Working')
+    expect(host.querySelector('.working-stop')).toBeNull()
+  })
+
+  test('the owner’s own browser is offered Stop, as above any page', async () => {
+    await drawnFor(true)
+    expect(host.querySelector('.working-stop')).not.toBeNull()
+  })
+})
