@@ -1024,8 +1024,9 @@ function Talk({
   // A new line comes out of the bubble over the page, and goes back into it, with a dot on the
   // bubble, once the person turns to the page: it is not left over the page they are using
   const [tucked, setTucked] = useState(false)
-  // What the person sent last, said under the agent's line until the agent says something newer
-  const [lastSent, setLastSent] = useState<string | null>(null)
+  // What the person sent last, said under the agent's line, and above the line the agent says
+  // next, which answers it: the answer does not stand alone
+  const [lastSent, setLastSent] = useState<{ text: string; answered: boolean } | null>(null)
   const lineAt = line?.at ?? null
   // Whether a call is open now, as a new line comes: it is read there and not passed in, since a new line is what this answers to
   const callingNow = useRef(calling)
@@ -1033,7 +1034,7 @@ function Talk({
   useEffect(() => {
     void lineAt
     setTucked(callingNow.current)
-    setLastSent(null)
+    setLastSent((sent) => sent && { ...sent, answered: true })
   }, [lineAt])
   // A call that opens puts a line that is out back into the bubble
   useEffect(() => {
@@ -1138,7 +1139,7 @@ function Talk({
     try {
       await message(convex, user, artifactId, id.current, typed)
       id.current = fresh()
-      setLastSent(typed)
+      setLastSent({ text: typed, answered: false })
     } catch (err) {
       if (!pendingMessage(user, artifactId)) pendingDraft.current = null
       // Not sent: the words are put back to be mended, where nothing has been typed since
@@ -1148,6 +1149,13 @@ function Talk({
       setSending(false)
     }
   }
+  /** What the person sent, as their own bubble. */
+  const sentBubble = (sent: string) => (
+    <p className="page-talk-mine">
+      <span className="page-talk-text">{sent}</span>
+      <small>Sent</small>
+    </p>
+  )
   // The agent's line, as a bubble from it, with who said it and when over it, and, out of the bubble, the way to put it away
   const bubble = (dismissable: boolean) =>
     line && (
@@ -1236,13 +1244,9 @@ function Talk({
           </button>
         </header>
         <div className="page-talk-thread">
+          {lastSent?.answered && sentBubble(lastSent.text)}
           {bubble(false)}
-          {lastSent !== null && (
-            <p className="page-talk-mine">
-              <span className="page-talk-text">{lastSent}</span>
-              <small>Sent</small>
-            </p>
-          )}
+          {lastSent && !lastSent.answered && sentBubble(lastSent.text)}
           {/* A message kept in this browser until It has it, as the person's own bubble with how it stands */}
           {restored && restored.text !== text && (
             <p className="page-talk-mine page-talk-mine--held">
@@ -1298,7 +1302,7 @@ function Talk({
           {restored && restored.text !== text && <span className="sr-only" role="status">{`Saved message: ${restored.text}`}</span>}
           {/* That it went is said aloud as well as shown, from a region that is there before it */}
           <span className="sr-only" role="status">
-            {lastSent !== null && !restored ? `Sent: ${lastSent}` : ''}
+            {lastSent !== null && !lastSent.answered && !restored ? `Sent: ${lastSent.text}` : ''}
           </span>
           {tooLong && (
             <span className="error" role="alert">

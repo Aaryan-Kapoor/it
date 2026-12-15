@@ -319,6 +319,18 @@ describe('the box a person types to a page’s agent in', () => {
     expect(messageMutation.mock.calls.map((c) => c[1].text)).toEqual([log.slice(-3000)])
   })
 
+  test('what was sent stays above the answer the agent says next, one under the other', async () => {
+    await shown()
+    await act(async () => opener().click())
+    await type('Which column is the total?')
+    await act(async () => send().click())
+    await act(async () => answer!.accept({ actionId: 'a1' }))
+    page = { ...page, said: { text: 'The last one, F.', at: NOW } }
+    await drawnAgain()
+    const thread = [...host.querySelectorAll('.page-talk-thread .page-talk-text')].map((t) => t.textContent)
+    expect(thread).toEqual(['Which column is the total?', 'The last one, F.'])
+  })
+
   test('is not offered on a page that has nothing published', async () => {
     page = { ...page, version: null }
     await shown()
