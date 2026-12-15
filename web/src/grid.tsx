@@ -221,8 +221,8 @@ export function PagesGrid({
     return () => document.removeEventListener('pointermove', moved)
   }, [gap])
 
-  /** Puts the keys on a card, once what was drawn over it has gone. */
-  const backTo = useCallback((key: string) => requestAnimationFrame(() => cardEl(grid.current, key)?.focus()), [])
+  /** Puts the keys on a card, once what was drawn over it has gone, where the grid is scrolled to now. */
+  const backTo = useCallback((key: string) => requestAnimationFrame(() => cardEl(grid.current, key)?.focus({ preventScroll: true })), [])
   // Closed with nothing chosen, a card's menu gives the keys back to its card: what is chosen from it puts them where it needs them
   const closeCardMenu = useCallback(
     (chose: boolean) => {

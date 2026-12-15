@@ -807,6 +807,15 @@ describe('a card’s menu', () => {
     expect(calls('workspaces:unarchive')).toEqual([{ key: LISBON.key }])
   })
 
+  test('closes when the grid under it scrolls, rather than come to lie over another card', async () => {
+    await draw()
+    await ask(card('Three days in Lisbon'))
+    expect(menu()).not.toBeNull()
+    await act(async () => void host.dispatchEvent(new Event('scroll')))
+    expect(menu()).toBeNull()
+    expect(calls('workspaces:archive')).toEqual([])
+  })
+
   test('Escape in the field leaves a workspace’s name as it was', async () => {
     await draw()
     await ask(card('Three days in Lisbon'))

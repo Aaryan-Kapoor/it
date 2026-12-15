@@ -1,6 +1,7 @@
 // A small menu by what opened it, or at the pointer: a few rows, each one thing to choose, large
 // enough to choose comfortably. The arrows move in it, Enter chooses, and Escape closes it, which
-// gives the keyboard back to whoever opened it.
+// gives the keyboard back to whoever opened it. It stays where it opened, and so closes when what
+// is under it scrolls, as a system's own menus do, rather than come to lie over something else.
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react'
 import { Glyph } from './glyphs'
 
@@ -40,9 +41,11 @@ export function Menu({ at, rows, onClose, label }: { at: MenuAt; rows: MenuRow[]
     const left = () => onClose(false)
     document.addEventListener('pointerdown', away, true)
     window.addEventListener('blur', left)
+    document.addEventListener('scroll', left, true)
     return () => {
       document.removeEventListener('pointerdown', away, true)
       window.removeEventListener('blur', left)
+      document.removeEventListener('scroll', left, true)
     }
   }, [onClose])
   const keys = (e: KeyboardEvent) => {
