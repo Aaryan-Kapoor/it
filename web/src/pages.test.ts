@@ -67,6 +67,8 @@ const retriesAsked: { input: { artifactId: string; expectedSession?: string }; a
 const askedToRetry = (input: { artifactId: string; expectedSession?: string }) =>
   new Promise<{ retried: number }>((answer, refuse) => void retriesAsked.push({ input, answer: () => answer({ retried: 1 }), refuse }))
 const queries: { name: string; args: unknown }[] = []
+/** Whether the backend has answered what the page is yet. */
+let pageAnswered = true
 vi.mock('convex/react', () => ({
   useAction: () => async () => ({ revoked: true }),
   useConvex: () => client,
@@ -77,7 +79,15 @@ vi.mock('convex/react', () => ({
     if (name === 'artifacts:get') pageQueries.push(args)
     queries.push({ name, args })
     if (name === 'machines:list' && args !== 'skip') inventoryAsked()
-    return args === 'skip' ? undefined : { 'artifacts:get': PAGE, 'actions:forArtifact': recent, 'machines:list': machines, 'attention:open': openCalls }[name]
+    return args === 'skip'
+      ? undefined
+      : {
+          'artifacts:get': pageAnswered ? PAGE : undefined,
+          'artifacts:list': [{ slug: 'plan', title: 'Plan, as the grid has it' }],
+          'actions:forArtifact': recent,
+          'machines:list': machines,
+          'attention:open': openCalls,
+        }[name]
   },
 }))
 // The frame a page is shown in has tests of its own
@@ -1778,6 +1788,20 @@ describe('the other pages that need the person, in a page’s bar', () => {
     await withCalls([call('other', NOW)], 'screen')
     expect(others()).toBeNull()
   })
+})
+
+test('while It is asked what the page is, the bar is there with the way back and the page’s name as the grid has it', async () => {
+  pageAnswered = false
+  try {
+    history.replaceState(null, '', '/p/plan')
+    await shown()
+    expect(host.querySelector('.page-nav .page-nav-title')?.textContent).toBe('Plan, as the grid has it')
+    expect(host.querySelector('main.page-view')?.getAttribute('aria-busy')).toBe('true')
+    await act(async () => host.querySelector<HTMLButtonElement>('.page-nav .back-btn')!.click())
+    expect(location.pathname).toBe('/')
+  } finally {
+    pageAnswered = true
+  }
 })
 
 describe('Escape on a page', () => {

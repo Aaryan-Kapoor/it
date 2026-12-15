@@ -487,6 +487,8 @@ export function PageView({
 }) {
   const { service } = useSession()
   const page = useQuery(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
+  // The pages as the grid has them, for the name of this one while it is asked for
+  const listed = useQuery(api.artifacts.list, page === undefined ? {} : 'skip') as { slug: string; title: string }[] | undefined
   const now = useNow()
   useEffect(() => {
     if (page) wasShown.set(slug, { id: page.id, title: page.title, user })
@@ -546,32 +548,49 @@ export function PageView({
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [lockedHere])
-  if (!page) return <main className="page-view" role="status" />
+  const way = (
+    <>
+      {!lockedHere && (
+        <button type="button" className="back-btn" aria-label={`Back to your ${NOUN.many}`} title="Back (esc)" onClick={() => navigate('/')}>
+          <IconBack />
+        </button>
+      )}
+      {lockedHere ? (
+        <span className="page-nav-mark">
+          <Mark />
+        </span>
+      ) : (
+        <a
+          className="page-nav-mark"
+          href="/"
+          onClick={(e) => {
+            e.preventDefault()
+            navigate('/')
+          }}
+        >
+          <Mark />
+        </a>
+      )}
+    </>
+  )
+  // Until It has said what the page is, which takes a round trip to it, the bar is there with the
+  // way back and the page's name as the grid has it: the window is never left empty meanwhile
+  if (!page)
+    return (
+      <main className="page-view" role="status" aria-busy="true">
+        <header className="page-bar page-nav">
+          {way}
+          <div className="page-nav-titlewrap">
+            <h1 className="page-title page-nav-title">{listed?.find((p) => p.slug === slug)?.title}</h1>
+          </div>
+        </header>
+      </main>
+    )
   return (
     <main className="page-view">
       <header className="page-bar page-nav">
         {underWay && <span className="page-progress" aria-hidden="true" />}
-        {!lockedHere && (
-          <button type="button" className="back-btn" aria-label={`Back to your ${NOUN.many}`} title="Back (esc)" onClick={() => navigate('/')}>
-            <IconBack />
-          </button>
-        )}
-        {lockedHere ? (
-          <span className="page-nav-mark">
-            <Mark />
-          </span>
-        ) : (
-          <a
-            className="page-nav-mark"
-            href="/"
-            onClick={(e) => {
-              e.preventDefault()
-              navigate('/')
-            }}
-          >
-            <Mark />
-          </a>
-        )}
+        {way}
         <div className="page-nav-titlewrap">
           <h1 className="page-title page-nav-title">{page.title}</h1>
           <div className="page-meta page-nav-meta">
