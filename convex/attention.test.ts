@@ -581,12 +581,96 @@ describe('what a call is held to', () => {
   })
 })
 
+describe('a call whose workspace or machine is put away', () => {
+  test('ends when its workspace is archived, for the workspace and for the page it shows, and is not brought back with it', async () => {
+    const f = await fixture()
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan })
+    })
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'A word first' })
+    await f.framed({ slug: 'plan' }, 'The plan is ready')
+    expect(await f.owner.query(api.attention.open, {})).toHaveLength(2)
+    await f.owner.mutation(api.workspaces.archive, { key: f.key })
+    expect(await f.calls()).toEqual([])
+    expect(await f.owner.query(api.attention.open, {})).toEqual([])
+    // What told the person of them is put away with them
+    expect(await f.owner.query(api.notifications.list, { key: DISPLAY })).toEqual([])
+    // While it is archived its agent is told the person put it away, and calls for neither
+    expect(await code(f.laptop.action(api.attention.call, { key: f.key, sentence: 'Still there?' }))).toBe('conflict')
+    expect(await code(f.laptop.action(api.attention.call, { slug: 'plan', sentence: 'Still there?' }))).toBe('conflict')
+    // Brought back, it has none, and its agent may call again
+    await f.owner.mutation(api.workspaces.unarchive, { key: f.key })
+    expect(await f.owner.query(api.workspaces.get, { key: f.key })).toMatchObject({ call: null, waitsOn: null })
+    expect(await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Back again?' })).toMatchObject({ open: true })
+  })
+
+  test('that an It from before left open on an archived workspace, or on a removed machine, is counted nowhere', async () => {
+    const f = await fixture()
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'A word first' })
+    await f.laptop.action(api.attention.call, { slug: 'bills', sentence: 'The bills are sorted' })
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { archivedAt: Date.now() })
+    })
+    expect((await f.owner.query(api.attention.open, {})).map((c) => c.sentence)).toEqual(['The bills are sorted'])
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toBeNull()
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { revoked: true }))
+    expect(await f.owner.query(api.attention.open, {})).toEqual([])
+  })
+
+  test('ends when its machine is removed, and stays where the same computer joined again in its place', async () => {
+    const f = await fixture()
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'A word first' })
+    await f.laptop.action(api.attention.call, { slug: 'bills', sentence: 'The bills are sorted' })
+    await f.studio.action(api.attention.call, { slug: 'bills', sentence: 'Not mine' }).catch(() => {})
+    await f.owner.mutation(api.machines.revoke, { machineId: f.ids.laptop })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(await f.calls()).toEqual([])
+    expect(await f.owner.query(api.attention.open, {})).toEqual([])
+    expect(await f.owner.query(api.workspaces.get, { key: f.key })).toMatchObject({ call: null, status: 'failed', failure: 'machine_gone' })
+    // The same computer, joined again in its place, has its pages and its workspace, and their calls with them
+    const g = await fixture()
+    const kept = await g.laptop.action(api.attention.call, { key: g.key, sentence: 'A word first' })
+    await g.t.run(async (ctx) => {
+      const was = (await ctx.db.get(g.ids.laptop))!
+      await ctx.db.insert('machines', { ...was, _id: undefined, _creationTime: undefined, name: 'laptop again', replaces: g.ids.laptop } as never)
+    })
+    await g.owner.mutation(api.machines.revoke, { machineId: g.ids.laptop })
+    await g.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect((await g.calls()).map((c) => c.key)).toEqual([kept.call])
+  })
+
+  test('stays when its agent’s run fails, and is said with the failure: it can still be answered', async () => {
+    const f = await fixture()
+    const made = await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Which week suits you?' })
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { ended: { at: Date.now() + 1, outcome: 'failed', failure: 'exited', code: 1 } })
+    })
+    expect(await f.owner.query(api.workspaces.get, { key: f.key })).toMatchObject({ status: 'failed', call: { id: made.call }, waitsOn: 'call' })
+    expect(await f.owner.query(api.attention.open, {})).toHaveLength(1)
+  })
+
+  test('made again as it stands is the call that is open: nothing is replaced, and the person is not told twice', async () => {
+    const f = await fixture()
+    const first = await f.framed({ key: f.key })
+    const again = await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE, html: HTML })
+    expect(again).toEqual({ call: first.call, open: true, replaced: false, workspace: f.key })
+    expect((await f.calls()).map((c) => c.key)).toEqual([first.call])
+    expect(await f.owner.query(api.notifications.list, { key: DISPLAY })).toHaveLength(1)
+    // Its sentence alone, or another small page, is another call, which takes its place
+    expect(await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE })).toMatchObject({ open: true, replaced: true })
+  })
+})
+
 describe('a workspace that goes', () => {
   test('to make room for another takes its own call with it, and the folder its small page is kept in', async () => {
     const f = await fixture()
     await f.framed({ key: f.key })
     const own = await f.ownRecord()
     await f.owner.mutation(api.workspaces.archive, { key: f.key })
+    // Archived, its call is put away already, its small page's folder with it
     await f.t.run(async (ctx) => {
       const [ws] = await ctx.db.query('workspaces').collect()
       for (let i = 0; i < LIMITS.workspaces - 1; i++)
@@ -611,7 +695,7 @@ describe('a workspace that goes', () => {
     await f.t.finishAllScheduledFunctions(vi.runAllTimers)
     expect(await f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect()).some((w) => w.key === f.key))).toBe(false)
     expect(await f.calls()).toEqual([])
-    expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${own}/`)
+    expect(content.calls.filter((c) => c.op === 'delete').some((c) => String(c.body.prefix).startsWith(`u/${f.ids.user}/${own}/`))).toBe(true)
   })
 })
 

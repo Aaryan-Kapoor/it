@@ -113,9 +113,12 @@ async function setNow(ctx: MutationCtx, ws: Doc<'workspaces'>, now: Doc<'workspa
 }
 /**
  * The call a workspace shows: the one its agent made for the workspace itself, or else the one it
- * made for the page the workspace shows.
+ * made for the page the workspace shows. None for one that is archived, or whose machine was
+ * removed: such a call ends with that (`archive`, `revokeMachine`), and one an It from before left
+ * open is not shown.
  */
-async function callOf(ctx: QueryCtx, ws: Doc<'workspaces'>, face: Doc<'artifacts'> | null): Promise<AttentionCall | null> {
+async function callOf(ctx: QueryCtx, ws: Doc<'workspaces'>, face: Doc<'artifacts'> | null, machine: Doc<'machines'> | null): Promise<AttentionCall | null> {
+  if (ws.archivedAt !== undefined || !machine || machine.revoked) return null
   const c = (await openCall(ctx, ws.page)) ?? (face ? await openCall(ctx, face._id) : null)
   return c ? callSaid(c) : null
 }
@@ -175,10 +178,10 @@ async function faceOf(ctx: QueryCtx, ws: Doc<'workspaces'>): Promise<Doc<'artifa
 
 /**
  * What a workspace waits on the person for (`WorkspaceWaitsOn`): a call its agent made that is
- * open, unless the workspace failed; or, with no call open and its agent between turns, the
- * agent having answered since the person last typed to it or answered it, on the page it shows
- * where it has one and nothing done on that page waits for the agent, and in its words where it
- * has none.
+ * open, whatever became of its run, since the call can still be answered; or, with no call open
+ * and its agent between turns that it ended, the agent having answered since the person last
+ * typed to it or answered it, on the page it shows where it has one and nothing done on that page
+ * waits for the agent, and in its words where it has none.
  */
 async function waitsOnOf(
   ctx: QueryCtx,
@@ -188,7 +191,7 @@ async function waitsOnOf(
   status: string,
   call: AttentionCall | null,
 ): Promise<WorkspaceWaitsOn | null> {
-  if (call && status !== 'failed') return 'call'
+  if (call) return 'call'
   if (status !== 'idle') return null
   const heard = now?.heardAt ?? ws.createdAt
   if (!face) return (now?.said?.at ?? 0) > heard ? 'words' : null
@@ -208,7 +211,7 @@ async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
   const { status, failure, stopping } = workspaceStatus(facts, Date.now())
   const now = await nowOf(ctx, ws._id)
   const face = await faceOf(ctx, ws)
-  const call = await callOf(ctx, ws, face)
+  const call = await callOf(ctx, ws, face, machine)
   const waitsOn = await waitsOnOf(ctx, ws, now, face, status, call)
   return {
     key: ws.key,
@@ -986,14 +989,23 @@ export const rename = mutation({
   },
 })
 
-/** The person puts a workspace away from Pages, or brings it back. Nothing about its agent changes. */
+/**
+ * The person puts a workspace away from Pages, or brings it back. Nothing about its agent's run
+ * changes. A call its agent had open, for the workspace or for the page it shows, is put away with
+ * it, unanswered, and is not brought back with it: the person put the question away. Its agent
+ * calls for it no more until it is brought back (`attention.call`).
+ */
 export const archive = mutation({
   args: { key: v.string(), expectedSession: v.optional(v.string()) },
   handler: async (ctx, { key, expectedSession }) => {
     const { user } = await requireOwner(ctx, expectedSession)
     const ws = await ownWorkspace(ctx, user._id, key)
     await rateLimit(ctx, 'workspaceEdit', user._id)
-    if (ws.archivedAt === undefined) await ctx.db.patch(ws._id, { archivedAt: Date.now() })
+    if (ws.archivedAt !== undefined) return null
+    await ctx.db.patch(ws._id, { archivedAt: Date.now() })
+    await endCallOn(ctx, ws.page, 'archived')
+    const face = await faceOf(ctx, ws)
+    if (face) await endCallOn(ctx, face._id, 'archived')
     return null
   },
 })

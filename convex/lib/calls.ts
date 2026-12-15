@@ -39,14 +39,15 @@ async function untell(ctx: MutationCtx, c: Doc<'calls'>): Promise<void> {
 
 /**
  * A call goes: answered, taken back, replaced by another, stopped, seen where it was its sentence
- * alone, or never opened because its small page did not arrive. Its record goes, the
+ * alone, never opened because its small page did not arrive, put away with its workspace when the
+ * person archives it, or gone with its machine when the person removes that. Its record goes, the
  * notification that told of it is put away, and its small page's bytes are removed by the
  * content service, a second time later where a grant to upload them may still be good.
  */
 export async function endCall(
   ctx: MutationCtx,
   c: Doc<'calls'>,
-  why: 'answered' | 'off' | 'replaced' | 'stopped' | 'seen' | 'handed' | 'unsent',
+  why: 'answered' | 'off' | 'replaced' | 'stopped' | 'seen' | 'handed' | 'unsent' | 'archived' | 'removed',
 ): Promise<void> {
   await ctx.db.delete(c._id)
   await untell(ctx, c)

@@ -1239,9 +1239,9 @@ export interface AttentionCall {
 /**
  * What a workspace waits on the person for, where it waits on them:
  * - `call`: its agent called for them with `it attention`, for the workspace or for the page it
- *   shows, the call is still open, and the workspace has not failed. The call is the
- *   workspace's `call`.
- * - `page`: no call is open, its agent is between turns, it has a page it shows, the agent
+ *   shows, and the call is still open, whatever became of the agent's run since: it can still be
+ *   answered. The call is the workspace's `call`.
+ * - `page`: no call is open, its agent is between turns that it ended, it has a page it shows, the agent
  *   has answered (said something, published or changed that page's state) since the person last
  *   typed to it or answered it, and nothing the person did on that page waits for the agent.
  *   The choice is on the page.

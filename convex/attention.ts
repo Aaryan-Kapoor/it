@@ -90,6 +90,17 @@ async function calledFor(
   return { page: (await ctx.db.get(ws.page)) ?? fail('not_found', 'No such workspace.'), ws }
 }
 
+/**
+ * The workspace a call would be shown in, where the person has archived it: a workspace's own
+ * call, or one for the page an archived workspace shows. The person put it away, and is not
+ * called for it until they bring it back.
+ */
+async function archivedFor(ctx: QueryCtx, page: Doc<'artifacts'>, ws: Doc<'workspaces'> | null): Promise<Doc<'workspaces'> | null> {
+  if (ws) return ws.archivedAt !== undefined ? ws : null
+  const of = page.machineId && page.session ? await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id) : null
+  return of && of.face === page._id && of.archivedAt !== undefined ? of : null
+}
+
 /** A call of the person's by its id, or nothing. */
 async function byKey(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<Doc<'calls'> | null> {
   return ctx.db
@@ -164,8 +175,17 @@ export const _call = internalMutation({
     const { page, ws } = await calledFor(ctx, user._id, machine, said)
     const fault = attentionFault(sentence, html?.size)
     if (fault) fail(html && html.size > LIMITS.attentionBytes ? 'limit' : 'invalid', fault)
+    if (await archivedFor(ctx, page, ws))
+      fail('conflict', 'The person archived this workspace, so It calls them for it no more. Ask in your own words, or leave it until they bring it back.', {
+        archived: true,
+      })
     if (html && !/^[0-9a-f]{64}$/.test(html.sha256)) fail('invalid', 'That is not a file’s checksum.')
     await rateLimit(ctx, 'attentionCall', page._id)
+    // The same call made again, as a command retried does, is the call that is open: the person
+    // may be typing into its small page, which a fresh copy would empty, and is not told twice
+    const open = await openCall(ctx, page._id)
+    if (open && open.sentence === sentence.trim() && open.html?.sha256 === html?.sha256 && open.html?.size === html?.size)
+      return { key: open.key, open: true, replaced: false, prefix: '', ...(ws ? { workspace: ws.key } : { id: page.slug }) }
     // One that was made before and whose small page has not arrived is let go of: this one stands in its place
     const waiting = await ctx.db
       .query('calls')
@@ -344,16 +364,25 @@ export const open = query({
       .withIndex('by_user_open', (q) => q.eq('userId', user._id).eq('open', true))
       .take(MOST_OPEN)
     const out = []
+    // A call of a page whose machine was removed reaches no agent, and one of an archived
+    // workspace was put away with it: each ends then, and one an It from before left open is not counted
+    const machines = new Map<string, boolean>()
+    const removed = async (machineId: Id<'machines'> | undefined): Promise<boolean> => {
+      if (machineId === undefined) return false
+      if (!machines.has(machineId)) machines.set(machineId, (await ctx.db.get(machineId))?.revoked !== false)
+      return machines.get(machineId)!
+    }
     for (const c of calls) {
       const page = await ctx.db.get(c.artifactId)
-      if (!page) continue
+      if (!page || (await removed(page.machineId))) continue
       if (page.workspace === undefined) {
         const of = page.machineId && page.session ? await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id) : null
+        if (of && of.face === page._id && of.archivedAt !== undefined) continue
         out.push({ ...callSaid(c), name: page.title, page: { slug: page.slug, title: page.title }, workspace: of && of.face === page._id ? of.key : null })
         continue
       }
       const ws = await ctx.db.get(page.workspace)
-      if (!ws || ws.held) continue
+      if (!ws || ws.held || ws.archivedAt !== undefined) continue
       const face = ws.face ? await ctx.db.get(ws.face) : null
       out.push({
         ...callSaid(c),
