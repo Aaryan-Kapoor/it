@@ -12,7 +12,7 @@
 import { NOUN, TAKES } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { copy, IconLink, IconMore, IconPin, IconX } from './brand'
+import { copy, IconLink, IconMore, IconPin } from './brand'
 import { noteStayed, stayKept } from './composer-data'
 import { Glyph } from './glyphs'
 import {
@@ -510,7 +510,7 @@ export function PagesGrid({
                                 closeTray(from)
                               }}
                             >
-                              <IconX />
+                              <IconBin />
                             </button>
                           )}
                         </>
@@ -576,6 +576,23 @@ const IconArchive = () => (
   >
     <rect x="3" y="4" width="18" height="5" rx="1.5" />
     <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" />
+  </svg>
+)
+
+/** Deleting: a bin, and not the cross that closes what it sits on, which a tray opened by a tap would be taken to have. */
+const IconBin = () => (
+  <svg
+    viewBox="0 0 24 24"
+    width="14"
+    height="14"
+    aria-hidden="true"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+  >
+    <path d="M4 7h16M10 3h4M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M10 11v6M14 11v6" />
   </svg>
 )
 
