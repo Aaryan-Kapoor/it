@@ -11,7 +11,7 @@ import { About } from './about'
 import { useChoices } from './composer-choices'
 import { keepStay, stayKept } from './composer-data'
 import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid } from './composer-menus'
-import { breakable, Dialog, Why } from './dialog'
+import { breakable, Dialog, useAsk, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { keepLiveFirst, liveFirstNow } from './grid-data'
 import {
@@ -120,6 +120,7 @@ function DisplayItem({
   pages?: Lockable[]
 }) {
   const [error, act] = useAct()
+  const [ask, asking] = useAsk()
   const refused = useRef<HTMLParagraphElement>(null)
   useEffect(() => {
     if (error) refused.current?.scrollIntoView?.({ block: 'nearest' })
@@ -197,18 +198,17 @@ function DisplayItem({
             type="button"
             className="link danger"
             aria-label={`Forget ${d.name}`}
-            onClick={() =>
-              confirm(
-                [
-                  here
-                    ? 'Forget this display? This browser is signed out, and has to be paired again before it can be used.'
-                    : `Forget “${d.name}”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used.`,
-                  along,
-                ]
-                  .filter(Boolean)
-                  .join(' '),
-              ) && act(forget({ displayId: d.id as Id<'displays'> }))
-            }
+            onClick={async () => {
+              const said = [
+                here
+                  ? 'This browser is signed out, and has to be paired again before it can be used.'
+                  : 'It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used.',
+                along,
+              ]
+              const title = here ? 'Forget this display?' : `Forget “${d.name}”?`
+              if (await ask({ title, said: said.filter(Boolean).join(' '), act: 'Forget', danger: true }))
+                void act(forget({ displayId: d.id as Id<'displays'> }))
+            }}
           >
             Forget
           </button>
@@ -286,6 +286,7 @@ function DisplayItem({
           </label>
         )}
       </div>
+      {asking}
     </li>
   )
 }

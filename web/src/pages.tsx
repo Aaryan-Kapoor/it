@@ -21,6 +21,7 @@ import {
 } from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
+import { useAsk } from './dialog'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
@@ -118,6 +119,7 @@ export function Grid({
   const [menu, setMenu] = useState<string | null>(null)
   const organize = useMutation(api.artifacts.organize)
   const remove = useMutation(api.artifacts.remove)
+  const [ask, asking] = useAsk()
   // The agent apps that made these pages, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set((pages ?? []).map((p) => p.agent).filter((a): a is string => a !== null))].sort(), [pages])
   // A card names the machine its page came from only where the pages come from more than one: the same name on every card says nothing
@@ -251,9 +253,10 @@ export function Grid({
                     className="card-action card-action--danger"
                     title="Delete"
                     aria-label="Delete"
-                    onClick={(e) => {
+                    onClick={async (e) => {
                       const from = e.currentTarget
-                      if (confirm(`Delete “${p.title}”? It will leave every display.`)) act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
+                      if (await ask({ title: `Delete “${p.title}”?`, said: 'It will leave every display.', act: 'Delete', danger: true }))
+                        act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
                       else close(from)
                     }}
                   >
@@ -323,6 +326,7 @@ export function Grid({
           </li>
         ))}
       </ul>
+      {asking}
     </main>
   )
 }
@@ -1463,6 +1467,7 @@ export function ActionStatus({
   const convex = useConvex()
   const setWake = useMutation(api.machines.wake)
   const retry = useMutation(api.actions.retry)
+  const [ask, asking] = useAsk()
   const recent = useQuery(api.actions.forArtifact, { artifactId })
   // Asking for what was set aside to be tried again is It's to keep once It has answered, and is
   // said to be on its way until then, as a stop is, once it has been for a moment
@@ -1713,8 +1718,8 @@ export function ActionStatus({
   // once it is back, the bar says what it says of anything waiting, Wake included, where that
   // is what would get it there. (While a run It reopened is working, the bar is about that run,
   // with Stop: a run of the conversation gives back what was set aside for it by itself)
-  const askRetry = () => {
-    if (!confirm(retryAsked(agent ?? 'your agent', machine ?? 'its machine', workspace))) return
+  const askRetry = async () => {
+    if (!(await ask({ ...retryAsked(agent ?? 'your agent', machine ?? 'its machine', workspace), act: 'Try again' }))) return
     setRetrying(true)
     const release = holdPending(user)
     retry({ artifactId, expectedSession: thisSession() })
@@ -1736,10 +1741,11 @@ export function ActionStatus({
       )}
       {/* Not a second time while one is on its way */}
       {!retrying && (
-        <button type="button" className="link" title="Try it again now, without waiting for its conversation to run" onClick={askRetry}>
+        <button type="button" className="link" title="Try it again now, without waiting for its conversation to run" onClick={() => void askRetry()}>
           Retry
         </button>
       )}
+      {asking}
     </>
   )
   // Its machine will not start its conversation for it, and says why, with what to do: as for a
@@ -1825,14 +1831,15 @@ export function ActionStatus({
           type="button"
           className="link"
           title="Its conversation may be closed. Reopen it for this click, and from now on."
-          onClick={() =>
-            confirm(wakeAsked(agent ?? 'your agent', machine ?? 'its machine')) &&
-            setWake({ machineId: wakes.machineId as Id<'machines'>, harness: wakes.harness, on: true }).catch((err) => say(refusal(err).message, 'error'))
-          }
+          onClick={async () => {
+            if (await ask({ ...wakeAsked(agent ?? 'your agent', machine ?? 'its machine'), act: 'Turn on Auto-wake' }))
+              setWake({ machineId: wakes.machineId as Id<'machines'>, harness: wakes.harness, on: true }).catch((err) => say(refusal(err).message, 'error'))
+          }}
         >
           Wake it
         </button>
       )}
+      {asking}
     </>
   )
 }
@@ -1862,8 +1869,12 @@ const WAKE_OFFER_MS = 3_000
 /** How long It has not been reachable before the page says so: longer than a connection takes to come back by itself. */
 const DOWN_MS = 5_000
 /** What the person is asked before what was set aside on a page is tried again, which may reopen its conversation with nobody there. */
-export const retryAsked = (agent: string, machine: string, workspace = false): string =>
-  `Try again to hand this to ${agent}? ${machine} tries it as it would anything just done here, which reopens its conversation, with nobody watching${workspace ? '' : ', where Auto-wake is on'}.`
+export const retryAsked = (agent: string, machine: string, workspace = false): { title: string; said: string } => ({
+  title: `Try again to hand this to ${agent}?`,
+  said: `${machine} tries it as it would anything just done here, which reopens its conversation, with nobody watching${workspace ? '' : ', where Auto-wake is on'}.`,
+})
 /** What the person is asked before closed conversations of an agent app may be reopened on a machine, where they switch it on from a page. */
-export const wakeAsked = (agent: string, machine: string): string =>
-  `Turn on Auto-wake for ${agent} on ${machine}? It then runs ${agent} there, with nobody watching, when you use a page whose conversation is closed. You can turn it off under Machines.`
+export const wakeAsked = (agent: string, machine: string): { title: string; said: string } => ({
+  title: `Turn on Auto-wake for ${agent} on ${machine}?`,
+  said: `It then runs ${agent} there, with nobody watching, when you use a page whose conversation is closed. You can turn it off under Machines.`,
+})

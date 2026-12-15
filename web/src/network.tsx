@@ -6,7 +6,7 @@
 // `it network off` is run.
 import { useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { Copyable } from './dialog'
+import { Copyable, useAsk } from './dialog'
 import { api, pairingAddress, refusal, useNow } from './lib'
 
 export interface Where {
@@ -148,7 +148,7 @@ export function useNetwork() {
   }, [givenUp])
   const waiting = mine !== null
   const ask = useCallback(
-    (to: Way) => {
+    async (to: Way, first: (loses: string) => Promise<boolean> = async () => true) => {
       if (!said || waiting) return
       // What a browser that came over the network loses with the way it came by is said before it is done: with the
       // network off, kept to the tailnet, and, where It answers the internet too, kept to the network the machine is on
@@ -159,7 +159,7 @@ export function useNetwork() {
             : to === 'tailscale'
               ? 'Kept to your tailnet, It answers this browser only if it reached It over the tailnet.'
               : 'Kept to the network the machine It runs on is on, It answers this browser only if it reached It there, and not over the internet. If it did not, it loses It, and the internet is opened to again only at that machine.'
-        if (!confirm(`${loses} Go on?`)) return
+        if (!(await first(loses))) return
       }
       setFailed('')
       const at = Date.now()
@@ -226,6 +226,13 @@ export function PhoneNote({ className = 'modal-sub' }: { className?: string }) {
  */
 export function NetworkSwitch() {
   const net = useNetwork()
+  // What a browser that came over the network loses is asked about first, in a question named for each choice
+  const [askFirst, asking] = useAsk()
+  const question: Record<Way, { title: string; act: string }> = {
+    off: { title: 'Turn the network off?', act: 'Turn it off' },
+    on: { title: 'Keep It to this network?', act: 'Keep It to this network' },
+    tailscale: { title: 'Keep It to your tailnet?', act: 'Keep It to your tailnet' },
+  }
   // A name of its own for each place the choice is shown. Under one name, the choice in "Add a
   // display" and the one on the page behind it were one group to the browser, which lets only
   // one of a group be chosen: the one in the dialog stood with nothing chosen.
@@ -273,7 +280,7 @@ export function NetworkSwitch() {
               name={group}
               checked={shown === to}
               disabled={to === 'tailscale' && !net.canTailnet}
-              onChange={() => net.ask(to)}
+              onChange={() => void net.ask(to, (loses) => askFirst({ ...question[to], said: loses, danger: to === 'off' }))}
             />
             <span>
               <b>{label[to]}</b>
@@ -296,6 +303,7 @@ export function NetworkSwitch() {
           {net.failed}
         </p>
       )}
+      {asking}
     </div>
   )
 }

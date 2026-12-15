@@ -55,6 +55,17 @@ const networkIs = async (said: { on: boolean; addresses: string[] } | undefined)
 }
 const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label)
 const press = (label: string) => act(async () => button(label)!.click())
+/** The site's own question before a step that cannot be taken back, as it reads, title and words, where one is open. */
+const question = () => {
+  const box = document.querySelector('.modal-panel.asking')
+  return box && `${box.querySelector('.modal-title')!.textContent} ${box.querySelector('.modal-lede')!.textContent}`
+}
+/** Its answer: the button named for the step, or Cancel, which has the keyboard. */
+const answer = (yes: boolean) =>
+  act(async () => {
+    expect(document.activeElement?.textContent).toBe('Cancel')
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal-panel.asking .modal-actions button')].find((b) => (b.textContent === 'Cancel') !== yes)!.click()
+  })
 const choose = (address: string) =>
   act(async () => {
     const select = host.querySelector('select')!
@@ -529,21 +540,18 @@ describe('giving a machine another name', () => {
 
 describe('revoking a machine', () => {
   test('the owner is asked first, and told how a machine that joined is used again: by leaving and being added again', async () => {
-    const asked: string[] = []
-    vi.stubGlobal('confirm', (words: string) => {
-      asked.push(words)
-      return asked.length > 1
-    })
     watched['machines:list'] = [{ id: 'machine-1', name: 'the desk', lastSeenAt: Date.now(), connectorVersion: '0.1.0', harnesses: [], wanted: [], wakes: [] }]
     const { Machines } = await import('./machines')
     await show(createElement(Machines))
     await press('Revoke')
-    expect(asked).toEqual([
+    expect(question()).toBe(
       'Revoke “the desk”? Its agents can ask nothing more of It from this moment, though an upload already begun may still finish. To use it again, run it logout on it and add it again with “Add a machine”.',
-    ])
+    )
     // Not confirmed, nothing is asked of the backend
+    await answer(false)
     expect(calls).toEqual([])
     await press('Revoke')
+    await answer(true)
     expect(calls).toEqual(['machines:revoke'])
   })
 })
@@ -808,13 +816,11 @@ describe('the network as a switch', () => {
 
   test('on a machine the internet reaches, "on" is still the network the machine is on, and is turned on with nothing asked first', async () => {
     watched['network:get'] = stands({ exposed: 'has a public address (203.0.113.7)' })
-    const asking = vi.fn((_: string) => false)
-    vi.stubGlobal('confirm', asking)
     await panel()
     expect(host.textContent).toContain('Anyone on this network')
     expect(host.textContent).not.toContain('the internet included')
     await pick(1)
-    expect(asking).not.toHaveBeenCalled()
+    expect(question()).toBeNull()
     expect(asked).toEqual([{ to: 'on' }])
   })
 
@@ -856,46 +862,42 @@ describe('the network as a switch', () => {
       'It answers the internet too, over plain http, because it network internet was run on the machine It runs on, and that machine has a public address (203.0.113.7). Choosing one of these stops that.',
     )
     // On the machine It runs on there is nothing to lose, and nothing is asked
-    const asking = vi.fn((_: string) => false)
-    vi.stubGlobal('confirm', asking)
     await pick(1)
-    expect(asking).not.toHaveBeenCalled()
+    expect(question()).toBeNull()
     expect(asked).toEqual([{ to: 'on' }])
   })
 
   test('where It answers the internet too, a browser that came from elsewhere is told before It is kept to the network the machine is on, and nothing is done on a no', async () => {
     browser.reconfigure({ url: 'http://[2001:db8::20]:4700/displays' })
     watched['network:get'] = stands({ on: true, internet: true, addresses: [LAN] })
-    const asking = vi.fn((_: string) => false)
-    vi.stubGlobal('confirm', asking)
     await panel()
     await pick(1)
-    expect(asking.mock.calls[0]![0]).toContain(
-      'Kept to the network the machine It runs on is on, It answers this browser only if it reached It there, and not over the internet.',
+    expect(question()).toBe(
+      'Keep It to this network? Kept to the network the machine It runs on is on, It answers this browser only if it reached It there, and not over the internet. If it did not, it loses It, and the internet is opened to again only at that machine.',
     )
+    await answer(false)
     expect(calls).toEqual([])
-    asking.mockReturnValue(true)
     await pick(1)
+    await answer(true)
     expect(asked).toEqual([{ to: 'on' }])
   })
 
   test('a browser that came over the network is told what it loses before the network is turned off from it', async () => {
     browser.reconfigure({ url: `${LAN}/displays` })
     watched['network:get'] = stands({ on: true, addresses: [LAN] })
-    const asking = vi.fn((_: string) => false)
-    vi.stubGlobal('confirm', asking)
     await panel()
     await pick(0)
-    expect(asking.mock.calls[0]![0]).toContain('This browser reaches It over the network. With the network off it loses It')
+    expect(question()).toContain('Turn the network off? This browser reaches It over the network. With the network off it loses It')
+    expect(document.querySelector('.modal-panel.asking .danger')?.textContent).toBe('Turn it off')
+    await answer(false)
     expect(calls).toEqual([])
     // On the machine It runs on there is nothing to lose, and nothing is asked
     browser.reconfigure({ url: HOME })
-    asking.mockClear()
     await act(async () => root.unmount())
     host.remove()
     await panel()
     await pick(0)
-    expect(asking).not.toHaveBeenCalled()
+    expect(question()).toBeNull()
     expect(asked).toEqual([{ to: 'off' }])
   })
 

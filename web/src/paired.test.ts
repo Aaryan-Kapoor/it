@@ -72,7 +72,16 @@ const show = async (what: React.ReactElement) => {
 const rows = () => [...host.querySelectorAll('li')]
 const button = (label: string, within: Element = host) =>
   [...within.querySelectorAll('button')].find((b) => b.textContent === label) as HTMLButtonElement | undefined
-const press = (b: HTMLButtonElement | undefined) => act(async () => b!.click())
+/** Presses a button, and answers the site's own question where it asks one, as the test says, noting what it said: its title and its words. */
+const press = async (b: HTMLButtonElement | undefined) => {
+  await act(async () => b!.click())
+  const box = document.querySelector('.modal-panel.asking')
+  if (!box) return
+  asked.push(`${box.querySelector('.modal-title')!.textContent} ${box.querySelector('.modal-lede')!.textContent}`)
+  // Cancel has the keyboard, and the other is named for the step
+  expect(document.activeElement?.textContent).toBe('Cancel')
+  await act(async () => [...box.querySelectorAll<HTMLButtonElement>('.modal-actions button')].find((x) => (x.textContent === 'Cancel') !== agree)!.click())
+}
 
 beforeEach(() => {
   calls.length = 0
@@ -80,10 +89,6 @@ beforeEach(() => {
   watched = { 'sessions:list': SESSIONS }
   asked = []
   agree = true
-  vi.stubGlobal('confirm', (text: string) => {
-    asked.push(text)
-    return agree
-  })
 })
 afterEach(async () => {
   await act(async () => root.unmount())
@@ -168,7 +173,7 @@ describe('the paired browsers on the Displays page', () => {
     )
     // One that is displays is named by them
     await press(button('End', rows()[1]))
-    expect(asked[1]).toMatch(/^End “Kitchen TV, Safari on iPad”\? It is signed out at once/)
+    expect(asked.at(-1)).toMatch(/^End “Kitchen TV, Safari on iPad”\? It is signed out at once/)
     await press(button('End all others'))
     expect(asked[2]).toBe(
       'End all others? The 2 paired browsers besides this one are signed out at once, and each has to be paired again before it can be used. 2 machines that came from them are ended with them. This browser came from one of them, and stays paired.',

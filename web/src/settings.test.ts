@@ -57,6 +57,18 @@ const show = async (what: React.ReactElement) => {
 }
 const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label)
 const press = (label: string) => act(async () => button(label)!.click())
+/** The site's own question before a step that cannot be taken back, as it reads, title and words, where one is open. */
+const question = () => {
+  const box = document.querySelector('.modal-panel.asking')
+  return box && `${box.querySelector('.modal-title')!.textContent} ${box.querySelector('.modal-lede')!.textContent}`
+}
+/** Answers it as the person does: by the button named for the step, or by Cancel, which has the keyboard. */
+const answer = (yes: boolean) =>
+  act(async () => {
+    const box = document.querySelector('.modal-panel.asking')!
+    expect(document.activeElement?.textContent).toBe('Cancel')
+    ;[...box.querySelectorAll<HTMLButtonElement>('.modal-actions button')].find((b) => (b.textContent === 'Cancel') !== yes)!.click()
+  })
 const type = (input: HTMLInputElement, value: string) =>
   act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
@@ -89,28 +101,25 @@ describe('what each kind of session is offered', () => {
   const mine = DISPLAYS[0]!
 
   test.each(['sessions:list', 'sessions:leftBehind'])('does not offer Forget before %s has answered', async (delayed) => {
-    const confirm = vi.fn(() => false)
-    vi.stubGlobal('confirm', confirm)
     watched[delayed] = undefined
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     expect(button('Forget')).toBeUndefined()
-    expect(confirm).not.toHaveBeenCalled()
+    expect(question()).toBeNull()
     watched['sessions:list'] = []
     watched['sessions:leftBehind'] = [{ display: 'display-2', along: { browsers: ['browser-child'], machines: ['machine-child'] } }]
     await act(async () => root.render(createElement(Displays, { thisDisplay: 'display-1' })))
     const row = [...host.querySelectorAll('li')].find((li) => li.textContent?.includes('Kitchen TV'))!
     await act(async () => [...row.querySelectorAll('button')].find((b) => b.textContent === 'Forget')!.click())
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('1 paired browser and 1 machine'))
+    expect(question()).toContain('1 paired browser and 1 machine')
+    await answer(false)
     expect(calls).toEqual([])
   })
 
-  test('the owner may name and forget every display', async () => {
-    vi.stubGlobal('confirm', () => true)
+  test('the owner may name and forget every display, each named for whoever hears it, and is asked in the site’s own dialog first', async () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     const rows = [...host.querySelectorAll('li')].map((li) => [...li.querySelectorAll('button')].map((b) => [b.textContent, b.getAttribute('aria-label')]))
-    // Each named, for whoever hears it, with its display's name
     expect(rows).toEqual([
       [
         ['Rename', 'Rename Chrome on Linux'],
@@ -121,8 +130,19 @@ describe('what each kind of session is offered', () => {
         ['Forget', 'Forget Kitchen TV'],
       ],
     ])
-    await act(async () => [...host.querySelectorAll('li')][1]!.querySelectorAll('button')[1]!.click())
+    const forget = [...host.querySelectorAll('li')][1]!.querySelectorAll('button')[1]!
+    // Pressed, as a person presses it, which gives it the keyboard
+    await act(async () => {
+      forget.focus()
+      forget.click()
+    })
+    expect(question()).toMatch(/^Forget “Kitchen TV”\? It is signed out/)
+    expect([...document.querySelectorAll('.modal-panel.asking .modal-actions button')].map((b) => b.textContent)).toEqual(['Forget', 'Cancel'])
+    await answer(true)
+    expect(question()).toBeNull()
     expect(calls).toEqual([{ fn: 'displays:forget', args: { displayId: 'display-2' } }])
+    // And the keyboard is back where it was
+    expect(document.activeElement).toBe(forget)
   })
 
   test('however the field for a display’s name is left, by Escape, by Cancel or by saving, the keyboard is back on Rename', async () => {
@@ -172,11 +192,7 @@ describe('what each kind of session is offered', () => {
   })
 
   test('before a display is forgotten, the owner is told what goes with the pairing of the browser it is', async () => {
-    const asked: string[] = []
-    vi.stubGlobal('confirm', (text: string) => {
-      asked.push(text)
-      return false
-    })
+    const asked: (string | null)[] = []
     const row = { role: 'owner', pairedAt: 0, lastSeenAt: 0, invitedBy: null }
     // The kitchen's browser paired a screen and added a machine, from which the browser being read on was paired
     watched['sessions:list'] = [
@@ -191,8 +207,11 @@ describe('what each kind of session is offered', () => {
     ]
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
-    const forget = (row: number) =>
-      act(async () => [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')][row]!.querySelectorAll('button')[1]!.click())
+    const forget = async (row: number) => {
+      await act(async () => [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')][row]!.querySelectorAll('button')[1]!.click())
+      asked.push(question())
+      await answer(false)
+    }
     await forget(1)
     await forget(0)
     expect(asked).toEqual([
@@ -203,11 +222,6 @@ describe('what each kind of session is offered', () => {
   })
 
   test('and what a browser that signed itself out let in, which goes when the display it was is forgotten', async () => {
-    const asked: string[] = []
-    vi.stubGlobal('confirm', (text: string) => {
-      asked.push(text)
-      return false
-    })
     watched['displays:list'] = [
       { ...DISPLAYS[0]!, paired: true },
       { ...DISPLAYS[1]!, paired: false, push: false },
@@ -228,9 +242,10 @@ describe('what each kind of session is offered', () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     await act(async () => [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')][1]!.querySelectorAll('button')[1]!.click())
-    expect(asked).toEqual([
+    expect(question()).toBe(
       'Forget “Kitchen TV”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used. 1 paired browser and 1 machine came from it, and are ended with it.',
-    ])
+    )
+    await answer(false)
     expect(calls).toEqual([])
   })
 
@@ -397,6 +412,24 @@ describe('notifications that this browser blocks for It', () => {
     pushAnswer = 'Could not turn on notifications'
     await act(async () => notify().click())
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('Could not turn on notifications.')
+  })
+})
+
+describe('the pages a display can be locked to', () => {
+  test('are each told apart where two share a title, by their app, machine and age, and by title alone otherwise', async () => {
+    const { lockChoices } = await import('./settings')
+    const now = Date.UTC(2026, 11, 1, 12)
+    const page = (id: string, title: string, agent: string, machine: string, ago: number) => ({ id, title, version: 1, agent, machine, updatedAt: now - ago })
+    expect(
+      lockChoices(
+        [
+          page('p1', 'Pricing', 'codex', 'the laptop', 5 * 60_000),
+          page('p2', 'Pricing', 'claude-code', 'the studio', 2 * 86_400_000),
+          page('p3', 'Bills', 'codex', 'the laptop', 60_000),
+        ],
+        now,
+      ).map((c) => c.said),
+    ).toEqual(['Pricing · Codex · the laptop · 5 min ago', 'Pricing · Claude Code · the studio · 2 d ago', 'Bills'])
   })
 })
 
@@ -676,35 +709,7 @@ describe('Settings where agents are not started from Pages', () => {
   })
 })
 
-describe('the pages a display can be locked to', () => {
-  test('are each told apart where two share a title, by their app, machine and age, and by title alone otherwise', async () => {
-    const { lockChoices } = await import('./settings')
-    const now = Date.UTC(2026, 11, 1, 12)
-    const page = (id: string, title: string, agent: string, machine: string, ago: number) => ({ id, title, version: 1, agent, machine, updatedAt: now - ago })
-    expect(
-      lockChoices(
-        [
-          page('p1', 'Pricing', 'codex', 'the laptop', 5 * 60_000),
-          page('p2', 'Pricing', 'claude-code', 'the studio', 2 * 86_400_000),
-          page('p3', 'Bills', 'codex', 'the laptop', 60_000),
-        ],
-        now,
-      ).map((c) => c.said),
-    ).toEqual(['Pricing · Codex · the laptop · 5 min ago', 'Pricing · Claude Code · the studio · 2 d ago', 'Bills'])
-  })
-})
-
 describe('the Displays page', () => {
-  test('lists the display it is read on first, wherever it stands among the rest', async () => {
-    watched['displays:list'] = [DISPLAYS[1], DISPLAYS[0]]
-    const { Displays } = await import('./settings')
-    await show(createElement(Displays, { thisDisplay: 'display-1' }))
-    expect([...host.querySelectorAll('ul.rows')[0]!.querySelectorAll(':scope > li .row-name')].map((n) => n.firstChild!.textContent)).toEqual([
-      'Chrome on Linux',
-      'Kitchen TV',
-    ])
-  })
-
   test('is headed Displays, with Add a display at the heading’s right', async () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))

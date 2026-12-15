@@ -415,15 +415,23 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { machineSeenAt: NOW, agent: 'pi', pending: 1 })
     recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null, parked: true, expiresAt: NOW - 60_000 + MONTH }]
     functions = 'current'
-    const asking = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    /** The site's own question, as it reads, and its answer: the button named for the step, or Cancel. */
+    const question = () => document.querySelector('.modal-panel.asking')?.textContent ?? null
+    const answer = (yes: boolean) =>
+      act(async () =>
+        [...document.querySelectorAll<HTMLButtonElement>('.modal-panel.asking .modal-actions button')]
+          .find((b) => (b.textContent === 'Cancel') !== yes)!
+          .click(),
+      )
     try {
       await shown()
       // Not asked of It until the person says yes
       await act(async () => buttons('Retry')[0]!.click())
-      expect(asking).toHaveBeenCalledWith(expect.stringMatching(/^Try again to hand this to Pi\? the laptop tries it/))
+      expect(question()).toMatch(/Try again to hand this to Pi\?the laptop tries it/)
+      await answer(false)
       expect(retriesAsked).toHaveLength(0)
-      asking.mockReturnValue(true)
       await act(async () => buttons('Retry')[0]!.click())
+      await answer(true)
       expect(retriesAsked.map((r) => r.input)).toEqual([{ artifactId: 'page-1', expectedSession: 'session-1' }])
       expect(buttons('Retry')).toHaveLength(0)
       // For the moment an answer usually takes, nothing more is said

@@ -64,6 +64,16 @@ const enter = (el: HTMLElement) =>
     el.focus()
     el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }))
   })
+/** The site's own question before a step that cannot be taken back, as it reads, where one is open. */
+const question = () => {
+  const box = document.querySelector('.modal-panel.asking')
+  return box && `${box.querySelector('.modal-title')!.textContent} ${box.querySelector('.modal-lede')!.textContent}`
+}
+/** Its answer, from the keyboard, which starts on Cancel: Enter there, or on the button named for the step. */
+const answer = async (yes: boolean) => {
+  expect(document.activeElement?.textContent).toBe('Cancel')
+  await enter([...document.querySelectorAll<HTMLButtonElement>('.modal-panel.asking .modal-actions button')].find((b) => (b.textContent === 'Cancel') !== yes)!)
+}
 
 beforeEach(() => {
   vi.spyOn(Date, 'now').mockReturnValue(NOW)
@@ -143,10 +153,11 @@ describe('the actions it opens', () => {
   test.each(['Copy link', 'Pin', 'Delete'])(
     'pressed from the keyboard, %s gives the focus back to the button that opened them, which they hide on closing',
     async (name) => {
-      vi.spyOn(window, 'confirm').mockReturnValue(false)
       await grid()
       await openFromKeyboard('Plan')
       await enter(action('Plan', name))
+      // Delete asks first, and is answered no
+      if (name === 'Delete') await answer(false)
       expect(open('Plan')).toBe(false)
       expect(document.activeElement).toBe(more('Plan'))
     },
@@ -172,17 +183,18 @@ describe('the actions it opens', () => {
     expect(open('List')).toBe(false)
   })
 
-  test('delete a page only once the person has said yes to the same question the desktop asks, and close either way', async () => {
+  test('delete a page only once the person has said yes to the same question the desktop asks, in the site’s own dialog, and close either way', async () => {
     await grid()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     await press(more('Plan'))
     await press(action('Plan', 'Delete'))
-    expect(confirm).toHaveBeenCalledWith('Delete “Plan”? It will leave every display.')
+    expect(question()).toBe('Delete “Plan”? It will leave every display.')
+    await answer(false)
     expect(asked).toEqual([])
     expect(open('Plan')).toBe(false)
-    confirm.mockReturnValue(true)
     await press(more('Plan'))
     await press(action('Plan', 'Delete'))
+    await answer(true)
+    expect(question()).toBeNull()
     expect(asked).toEqual([{ name: 'artifacts:remove', args: { artifactId: 'plan' } }])
     expect(open('Plan')).toBe(false)
   })
