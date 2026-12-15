@@ -237,6 +237,22 @@ describe('the first screen, where no agent app is connected', () => {
     expect(button('Skip the tour')).toBeDefined()
   })
 
+  test('the bar’s way into the tour says the same: how to connect one, and not a sentence for an agent that is not there', async () => {
+    machines = [{ harnesses: [], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    const { TourDialog } = await import('./welcome')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(TourDialog, { owner: true, onClose: () => {} })))
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)!.textContent).toBe('Connect an agent app first')
+    expect(dialog.querySelector('.copyable-text')!.textContent).toBe('it setup')
+    expect(dialog.textContent).not.toContain('Give me the It tour.')
+    // With one connected, it is the sentence, as ever
+    machines = [{ harnesses: [{ id: 'claude-code', addon: 'connected' }], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    await act(async () => root.render(createElement(TourDialog, { owner: true, onClose: () => {} })))
+    expect(document.querySelector('[role="dialog"] .copyable-text')!.textContent).toBe('Give me the It tour.')
+  })
+
   test('where one that It can connect is too old or held back, it is spoken of as where none was found', async () => {
     machines = [
       {

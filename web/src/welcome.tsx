@@ -316,9 +316,20 @@ export function TourAsk({ tour, quiet = false }: { tour: ReturnType<typeof useTo
   )
 }
 
-/** The dialog the bar's button opens: the same way into the tour, from anywhere on the site. */
-export function TourDialog({ onClose }: { onClose: () => void }) {
+/**
+ * The dialog the bar's button opens: the same way into the tour, from anywhere on the site. Where
+ * no agent app is connected, which nothing said to an agent can change, it says how to connect one,
+ * as the first screen does, and not what to say to an agent that is not there.
+ */
+export function TourDialog({ onClose, owner = false }: { onClose: () => void; owner?: boolean }) {
   const tour = useTour()
+  const apps = useApps(owner)
+  if (apps && noAgent(apps, tour))
+    return (
+      <Dialog title="Connect an agent app first" onClose={onClose}>
+        <NoAgent apps={apps} then="ask it for the tour." lede="hello-hint" />
+      </Dialog>
+    )
   return (
     <Dialog title={tour.waiting || tour.coming ? 'Your agent gives the tour' : 'Ask your agent for the tour'} onClose={onClose}>
       {/* What the tour teaches, drawn, over what to say to have it */}
@@ -593,7 +604,7 @@ export function Starters({ owner, notice }: { owner: boolean; notice?: ReactNode
           ))}
         </ul>
       </div>
-      {tour && <TourDialog onClose={() => setTour(false)} />}
+      {tour && <TourDialog owner={owner} onClose={() => setTour(false)} />}
     </main>
   )
 }
@@ -685,6 +696,12 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
   const hold = useCallback((on: boolean) => playing.current?.hold(on), [])
 
   const none = noAgent(apps, tour)
+  // Whether It can be reached, which the bar's dot says too: while it cannot, nothing is ready to show pages
+  const convex = useConvex()
+  const live = useSyncExternalStore(
+    useCallback((fn: () => void) => convex.subscribeToConnectionState(fn), [convex]),
+    () => convex.connectionState().isWebSocketConnected,
+  )
   return (
     // Stilled, the film stands still and so does everything else on the screen that moves
     <main className="hello" data-playing={things.length ? '' : undefined} data-still={still || undefined}>
@@ -696,12 +713,6 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
         <h2 className="hello-h" aria-label="It can be anything your agent needs">
           <span aria-hidden="true">
             <span ref={first}>It can be</span>
-  // Whether It can be reached, which the bar's dot says too: while it cannot, nothing is ready to show pages
-  const convex = useConvex()
-  const live = useSyncExternalStore(
-    useCallback((fn: () => void) => convex.subscribeToConnectionState(fn), [convex]),
-    () => convex.connectionState().isWebSocketConnected,
-  )
             <br />
             <span ref={second}>anything</span>
             <i className="hello-dot" />
