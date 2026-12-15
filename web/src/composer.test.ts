@@ -1252,6 +1252,20 @@ describe('what goes with it', () => {
     expect(chips()).toEqual([])
   })
 
+  test('a start with files is seen to be under way from the moment it is pressed, before any of them has gone', async () => {
+    let make = () => {}
+    answer = async (name) => (name === 'workspaces:start' ? new Promise((ok) => (make = () => ok({ key: 'wabcdefghijklmnop' }))) : undefined)
+    await shown()
+    await drop([new File(['x'.repeat(4096)], 'video.bin')])
+    await type('Cut the video')
+    await key(area(), 'Enter')
+    // The files are read, and the start asked for, with nothing sent yet
+    expect(host.querySelector('.cp-att')!.hasAttribute('data-sending')).toBe(true)
+    expect(host.querySelector('.cp-att-bar')!.hasAttribute('data-reading')).toBe(true)
+    await act(async () => make())
+    await settle()
+  })
+
   test('a file larger than a message may carry, or one too many, is said at once, and the rest stay', async () => {
     await shown()
     await drop([sized('film.mov', 3 * 1024 ** 3, 'video/quicktime')])

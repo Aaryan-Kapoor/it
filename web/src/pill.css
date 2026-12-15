@@ -385,6 +385,11 @@
   height: 2px;
   background: var(--fg);
 }
+/* Before any of it has gone, a short bar, which moves where motion is welcome: the start is under way */
+.cp-att-bar[data-reading] {
+  width: 30%;
+  opacity: 0.5;
+}
 /* The words give up room before anything else where the window is too short for all of the
    composer, and scroll: what is under them stays in reach */
 .cp-words {
@@ -1254,6 +1259,14 @@
   }
   .pop--sheet {
     animation: sheet-in 0.2s var(--ease-out) both;
+  }
+  .cp-att-bar[data-reading] {
+    animation: cp-reading 0.9s var(--ease-swift) infinite alternate;
+  }
+}
+@keyframes cp-reading {
+  to {
+    left: 70%;
   }
 }
 /* Where stillness is asked for the site makes every transition all but instant, which would still

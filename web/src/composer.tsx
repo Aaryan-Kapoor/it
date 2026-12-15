@@ -406,7 +406,14 @@ export function Composer({
                   <Glyph name="x" size={12} />
                 </button>
               )}
-              {sent !== undefined && <i className="cp-att-bar" style={{ width: `${Math.round(Math.min(1, sent) * 100)}%` }} />}
+              {/* Before any of it has gone, while the files are read and the start is asked for, the bar moves */}
+              {sent !== undefined && (
+                <i
+                  className="cp-att-bar"
+                  data-reading={sent === 0 ? '' : undefined}
+                  style={sent === 0 ? undefined : { width: `${Math.round(Math.min(1, sent) * 100)}%` }}
+                />
+              )}
             </span>
           ))}
       </div>
