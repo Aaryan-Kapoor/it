@@ -352,7 +352,7 @@ export const NEWS: News[] = [
   {
     id: 'speed',
     headline: 'Smoother scrolling',
-    sentence: 'Glide through your pages with lightweight previews.',
+    sentence: 'Cards show a still picture of a page once you have opened it; a page drawn by its scripts gets one only where It runs on Linux.',
     picture: GridPicture,
   },
   {
