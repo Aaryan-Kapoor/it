@@ -69,6 +69,12 @@ interface Machine {
   modes?: string[]
 }
 
+/** A mode as its choice says it: by its name, with whether it is the one an app starts in and whether It recommends it. */
+export function modeSaid(c: { id: string; label: string; recommended?: boolean }, starting: string): string {
+  const marks = [c.id === starting ? 'default' : null, c.recommended ? 'recommended' : null].filter(Boolean)
+  return marks.length ? `${c.label} (${marks.join(', ')})` : c.label
+}
+
 /**
  * How one agent app on a machine stands, in a word or two, and whether that is something the
  * person has to act on. That its add-on is installed is not the same as a click reaching a
@@ -639,18 +645,22 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                             <select
                               id={`wake-mode-${machineId}-${h.id}`}
                               className="grid-sort wake-mode-pick"
-                              // Nothing chosen shows the starting value as that, and choosing the same mode makes it a choice of the person's own
+                              // Nothing chosen shows the starting value as that, and choosing the same mode makes it a
+                              // choice of the person's own. What shows it is kept out of the list, where it read as
+                              // another mode of the same name beside the mode itself, which the list marks as the default
                               value={chosenHere ? (mode ?? '') : ''}
                               onChange={(e) => {
                                 if (e.target.value) act(chooseMode({ machineId, harness: h.id, mode: e.target.value }))
                               }}
                             >
                               {!chosenHere && (
-                                <option value="">{`${modes.choices.find((c) => c.id === modes.default)?.label ?? modes.default} (default)`}</option>
+                                <option value="" hidden>
+                                  {modeSaid(modes.choices.find((c) => c.id === modes.default) ?? { id: modes.default, label: modes.default }, modes.default)}
+                                </option>
                               )}
                               {modes.choices.map((c) => (
                                 <option key={c.id} value={c.id}>
-                                  {c.recommended ? `${c.label} (recommended)` : c.label}
+                                  {modeSaid(c, modes.default)}
                                 </option>
                               ))}
                             </select>
