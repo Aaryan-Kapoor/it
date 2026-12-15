@@ -29,7 +29,16 @@ vi.mock('convex/react', () => ({
   useMutation: () => async () => null,
   useQuery: (fn: unknown) => ({ 'artifacts:get': page, 'actions:forArtifact': [] })[getFunctionName(fn as never)],
 }))
-vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null, typedIn: () => '' }))
+/** What the page's showing was last told to call when the person types in the page. */
+const frame = vi.hoisted(() => ({ typed: undefined as (() => void) | undefined }))
+vi.mock('./mount', () => ({
+  Mount: () => null,
+  Mounts: (props: { onTyped?: () => void }) => {
+    frame.typed = props.onTyped
+    return null
+  },
+  typedIn: () => '',
+}))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root
@@ -404,6 +413,15 @@ describe('what a page’s agent said above the page', () => {
     } finally {
       frame.remove()
     }
+  })
+
+  test('goes back into the bubble once the person types in the page, where the page held the keyboard already as it came and no blur is to come', async () => {
+    page = { ...page, said: { text: 'Bigger now.', at: NOW - 60_000 } }
+    await shown()
+    expect(line()).toBe('Bigger now.')
+    await act(async () => frame.typed?.())
+    expect(line()).toBeNull()
+    expect(host.querySelector('.page-talk--tucked')).not.toBeNull()
   })
 
   test('is not brought up by itself long after, and is there for whoever opens the box', async () => {

@@ -234,6 +234,7 @@ export function Mount({
   madeBy,
   progress,
   onFault,
+  onTyped,
   seat,
   version,
   behind = false,
@@ -277,6 +278,8 @@ export function Mount({
   /** Told what the page's own script failed with, each time it says so. */
   /** The page's own script failed, with what it failed with; and again once its agent has been told. */
   onFault?: (message: string, agentTold: boolean) => void
+  /** Told each time the person has just typed or chosen something in the page, as its script says (`it:carry` unasked). */
+  onTyped?: () => void
   /**
    * Where the page is shown in its workspace, which draws the seat of its agent over it: the
    * page's channel says the site draws a seat, the page is told whether it is shown, and where
@@ -308,6 +311,8 @@ export function Mount({
   /** Whoever is told of the page's faults now: kept apart from the channel, which is set up once for a showing. */
   const told = useRef(onFault)
   told.current = onFault
+  const typedHere = useRef(onTyped)
+  typedHere.current = onTyped
   /** Who made the page, as it is now: kept apart from the channel, as `told` is. */
   const maker = useRef(madeBy)
   maker.current = madeBy
@@ -975,6 +980,7 @@ export function Mount({
           kept.delete(k)
           if (carry !== null) kept.set(k, { from: mount.mountId, carry })
           for (const old of kept.keys()) if (kept.size > KEPT_MOST) kept.delete(old)
+          typedHere.current?.()
         }
         return
       }

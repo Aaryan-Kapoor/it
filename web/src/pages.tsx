@@ -500,6 +500,15 @@ export function PageView({
   // A line of the agent's tucked into the bubble, waiting to be read: said in the bubble's name and drawn as a dot on it
   const [talkWaiting, setTalkWaiting] = useState(false)
   const talkButton = useRef<HTMLButtonElement>(null)
+  // Who hears that the person has just typed in the page: the agent's line, which then goes back into the bubble
+  const typers = useRef(new Set<() => void>())
+  const typed = useCallback(() => {
+    for (const fn of typers.current) fn()
+  }, [])
+  const hearTyping = useCallback((fn: () => void) => {
+    typers.current.add(fn)
+    return () => void typers.current.delete(fn)
+  }, [])
   // A call its agent made for this page: one that is its sentence alone ends as the owner opens the page, and is kept in sight here
   const call = (page as { call?: Call | null } | null | undefined)?.call ?? null
   const seen = useSeen(call, owner)
@@ -708,6 +717,7 @@ export function PageView({
             onOpen={() => setTalking(true)}
             onAway={() => talkButton.current?.focus()}
             onWaiting={setTalkWaiting}
+            hearTyping={hearTyping}
             calling={call !== null}
             // Closed from the box, with Escape: the keyboard goes back to the button that opened it
             onClose={() => {
@@ -737,6 +747,7 @@ export function PageView({
           progress={progressSaid}
           // Said of the version that failed, and of no other: a new version is a new page
           onFault={(message, agentTold) => setFault({ of: `${page.id}:${page.version}`, message, agentTold })}
+          onTyped={typed}
         />
       )}
     </main>
@@ -949,6 +960,7 @@ function Talk({
   onClose,
   onAway,
   onWaiting,
+  hearTyping,
   calling = false,
 }: {
   user: string
@@ -964,6 +976,8 @@ function Talk({
   calling?: boolean
   /** Told whether a line is tucked into the bubble, waiting to be read, so that the bubble can say so */
   onWaiting: (waiting: boolean) => void
+  /** Hears each time the person has just typed or chosen something in the page itself. */
+  hearTyping?: (fn: () => void) => () => void
 }) {
   const convex = useConvex()
   const now = useNow()
@@ -1032,6 +1046,8 @@ function Talk({
       if (document.activeElement?.tagName === 'IFRAME') setTucked(true)
     }
     window.addEventListener('blur', turned)
+    // The page may hold the keyboard already as the line comes, when no blur is to come: what is typed or chosen in it says the same
+    const unhear = hearTyping?.(() => setTucked(true))
     // On a screen a finger is used on, a tap in the page need not move the focus, so the line
     // goes back into the bubble by itself after a while
     const touch = typeof matchMedia === 'function' && matchMedia('(hover: none)').matches
@@ -1045,12 +1061,13 @@ function Talk({
     card?.addEventListener('focusin', hold)
     const later = touch ? setTimeout(() => !held.now && !card?.contains(document.activeElement) && setTucked(true), TUCK_MS) : undefined
     return () => {
+      unhear?.()
       window.removeEventListener('blur', turned)
       card?.removeEventListener('pointerdown', hold)
       card?.removeEventListener('focusin', hold)
       clearTimeout(later)
     }
-  }, [open, lineAt])
+  }, [open, lineAt, hearTyping])
   const waiting = !open && tucked && lineAt !== null
   useEffect(() => onWaiting(waiting), [waiting, onWaiting])
   // Escape from anywhere on the site's part puts a line that is out back into the bubble, as it does from within it, and the page stays
