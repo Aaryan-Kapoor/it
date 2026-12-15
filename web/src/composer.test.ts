@@ -1155,6 +1155,26 @@ describe('what is remembered', () => {
     expect(control('machine')!.textContent).toBe('studio')
     expect(control('folder')!.textContent).toBe('/srv/site')
   })
+
+  test('a choice made in another tab of this browser is the one here, where nothing was chosen here', async () => {
+    await shown()
+    await open()
+    expect(control('folder')!.textContent).toBe('~/code/it-site')
+    // The other tab keeps it, and the browser tells this one
+    await act(async () => {
+      localStorage.setItem('it.start.choices', JSON.stringify({ folder: { m1: '/srv/elsewhere' } }))
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.start.choices' }))
+    })
+    expect(control('folder')!.textContent).toBe('/srv/elsewhere')
+    // One chosen here stays this tab's own
+    await click(control('folder'))
+    await key(await field('/srv/mine'), 'Enter')
+    await act(async () => {
+      localStorage.setItem('it.start.choices', JSON.stringify({ folder: { m1: '/srv/other' } }))
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.start.choices' }))
+    })
+    expect(control('folder')!.textContent).toBe('/srv/mine')
+  })
 })
 
 describe('what goes with it', () => {

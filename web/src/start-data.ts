@@ -351,7 +351,8 @@ export const modelShort = (label: string): string => label.replace(/^Claude /, '
 
 // ---------- what this browser remembers ----------
 
-const CHOICES = 'it.start.choices'
+/** Where this browser keeps the choices. */
+export const CHOICES = 'it.start.choices'
 
 /** The choices the person last made here: the machine, the app on each machine, the folder on each machine, the mode of each app, and the model and effort of each way of starting one. */
 export interface Remembered {
