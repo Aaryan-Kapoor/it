@@ -275,6 +275,24 @@ describe('the cards', () => {
     expect(opened).toEqual(['outage', 'brief'])
   })
 
+  test('a card pressed with Ctrl, ⌘ or Shift is left to the browser, which opens its link in a new tab or window', async () => {
+    const opened: string[] = []
+    await draw((p) => opened.push(p.slug))
+    const press = (el: Element, how: MouseEventInit) => {
+      const e = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...how })
+      act(() => void el.dispatchEvent(e))
+      return e.defaultPrevented
+    }
+    expect([
+      press(card('Outage note to customers'), { ctrlKey: true }),
+      press(card('Outage note to customers'), { metaKey: true }),
+      press(titleOf(card('Outage note to customers'))!, { shiftKey: true }),
+    ]).toEqual([false, false, false])
+    expect([opened, went]).toEqual([[], []])
+    expect(press(card('Outage note to customers'), {})).toBe(true)
+    expect(went).toEqual(['/p/outage'])
+  })
+
   test('every workspace and every page that is no workspace’s face is one card, which opens it, the pinned first', async () => {
     await draw()
     expect(names()).toEqual([
@@ -487,12 +505,14 @@ describe('a card’s tray', () => {
 
   test('a card archived or deleted with the pointer leaves its place empty until the pointer moves, so that the next card’s tray does not come under it', async () => {
     await draw()
-    const items = () => [...host.querySelectorAll('.grid > li')].map((li) => (li.classList.contains('grid-gap') ? 'gap' : li.querySelector('.card-title')?.textContent))
+    const items = () =>
+      [...host.querySelectorAll('.grid > li')].map((li) => (li.classList.contains('grid-gap') ? 'gap' : li.querySelector('.card-title')?.textContent))
     const before = items()
     const at = before.indexOf('Three days in Lisbon')
     const press = (el: Element, x: number, y: number) =>
       act(async () => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y })))
-    const point = (x: number, y: number) => act(async () => void document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: y })))
+    const point = (x: number, y: number) =>
+      act(async () => void document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: y })))
     await press(action('Three days in Lisbon', 'Archive'), 300, 200)
     expect(calls('workspaces:archive')).toEqual([{ key: LISBON.key }])
     data['workspaces:list'] = [NOTES, PR, RUNS]
