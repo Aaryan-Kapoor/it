@@ -434,3 +434,22 @@ describe('renaming the workspace from its seat', () => {
     expect(renamed).toEqual(['Mine'])
   })
 })
+
+describe('the seat’s menu', () => {
+  const view = { width: 1280, height: 800 }
+  test('opens the other way where a page placed the seat with no room for it the way it was laid, and stays within the window', async () => {
+    const { menuFit } = await import('./workspace-seat')
+    // A seat placed at the page's top: the menu laid upward would be above the window
+    expect(menuFit({ top: -329, left: 60, width: 284, height: 339 }, { top: 16, bottom: 156 }, view)).toEqual({ flip: 'down', most: null, dx: 0 })
+    // At the bottom, as the seat floats, it opens upward as it is laid
+    expect(menuFit({ top: 300, left: 900, width: 284, height: 339 }, { top: 647, bottom: 784 }, view)).toEqual({ flip: null, most: null, dx: 0 })
+    // In a short window with no room either way, it keeps the side with more and scrolls there
+    expect(menuFit({ top: -200, left: 900, width: 284, height: 339 }, { top: 150, bottom: 290 }, { width: 1280, height: 420 })).toEqual({
+      flip: null,
+      most: 134,
+      dx: 0,
+    })
+    // Hanging past the window's left edge from a seat placed against it, it is moved in
+    expect(menuFit({ top: 200, left: -20, width: 284, height: 339 }, { top: 560, bottom: 680 }, view)).toEqual({ flip: null, most: null, dx: 28 })
+  })
+})

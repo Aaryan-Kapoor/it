@@ -1255,6 +1255,12 @@
   bottom: auto;
   right: -40px;
 }
+/* In the placed seat it hangs from the seat itself, outside the room the page gave it */
+.ws-seat--placed > .ws-menu {
+  right: 0;
+  bottom: calc(100% + 8px);
+  top: auto;
+}
 .ws-cap .ws-more .ws-menu {
   top: auto;
   right: -48px;
@@ -1264,11 +1270,6 @@
   max-height: calc(100vh - 150px);
   overflow-y: auto;
   scrollbar-width: thin;
-}
-.ws-dockbox .ws-more .ws-menu {
-  right: 0;
-  bottom: calc(100% + 8px);
-  top: auto;
 }
 .ws-mi {
   display: grid;

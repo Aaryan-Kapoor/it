@@ -5,7 +5,7 @@
 
 import { TAKES } from '@it/protocol'
 import { useAction, useMutation, useQuery } from 'convex/react'
-import { type CSSProperties, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, useAttach, useDraft } from './attach'
 import { copy, Mark } from './brand'
@@ -371,11 +371,13 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode }) {
           <button type="button" className="ws-b ws-b--sm" title="Open" aria-label="Open the conversation" onClick={() => p.onOpen(true)}>
             {I.expand(13)}
           </button>
-          <MoreButton menu={p.menu} small />
+          <MoreButton menu={p.menu} small apart />
         </div>
         {last && <p className="ws-dockbox-said">{last.text}</p>}
         {p.allowed.type && <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} compact />}
       </div>
+      {/* Its menu hangs from the seat, outside the room the page gave it, which would cut it off */}
+      <SeatMenu {...p.menu} />
     </section>
   )
 }
@@ -852,8 +854,8 @@ export interface MenuProps {
 /** What is in view beside a menu already, which the menu does not repeat. */
 type InView = { goTo?: boolean; title?: boolean }
 
-/** The three dots, and the menu they open. */
-function MoreButton({ menu, small = false, inView }: { menu: MenuProps; small?: boolean; inView?: InView }) {
+/** The three dots, and the menu they open, which hangs from them or, `apart`, from where the seat draws it. */
+function MoreButton({ menu, small = false, inView, apart = false }: { menu: MenuProps; small?: boolean; inView?: InView; apart?: boolean }) {
   return (
     <span className="ws-more">
       <button
@@ -867,7 +869,7 @@ function MoreButton({ menu, small = false, inView }: { menu: MenuProps; small?: 
       >
         {I.more()}
       </button>
-      <SeatMenu {...menu} inView={inView} />
+      {!apart && <SeatMenu {...menu} inView={inView} />}
     </span>
   )
 }
@@ -907,6 +909,27 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
       document.removeEventListener('keydown', key, true)
     }
   }, [open, onOpen])
+  // It opens the way the seat's look lays it, or the other way where the window has room for it
+  // only there (`menuFit`), and is laid again as what is in it changes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: laid again as what is in it changes
+  useLayoutEffect(() => {
+    const b = box.current
+    const from = b?.offsetParent ?? b?.parentElement
+    if (!open || !b || !from) return
+    Object.assign(b.style, { top: '', bottom: '', maxHeight: '', overflowY: '', translate: '' })
+    if (!b.offsetWidth) return
+    // Measured by its own size, which the way it pops in does not change
+    const r = b.getBoundingClientRect()
+    const left = (r.left + r.right - b.offsetWidth) / 2
+    const fit = menuFit({ top: r.top, left, width: b.offsetWidth, height: b.offsetHeight }, from.getBoundingClientRect(), {
+      width: window.innerWidth,
+      height: window.innerHeight,
+    })
+    if (fit.flip === 'down') Object.assign(b.style, { top: `calc(100% + ${MENU_GAP}px)`, bottom: 'auto' })
+    if (fit.flip === 'up') Object.assign(b.style, { top: 'auto', bottom: `calc(100% + ${MENU_GAP}px)` })
+    if (fit.most !== null) Object.assign(b.style, { maxHeight: `${fit.most}px`, overflowY: 'auto' })
+    if (fit.dx) b.style.translate = `${fit.dx}px 0`
+  }, [open, sub, screens])
   if (!m.open) return null
   const others = (screens ?? []).filter((d) => d.paired && !d.here)
   const groups = menuFor(
@@ -1142,6 +1165,34 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
       ))}
     </div>
   )
+}
+
+/** How far a menu is laid from what it hangs from, and from the window's edges. */
+const MENU_GAP = 8
+
+/**
+ * Where a menu that hangs from a seat goes, given where its look laid it, what it hangs from and
+ * the window: the other way up where it does not fit the way it was laid and there is more room
+ * the other way, as over a seat that a page placed at its top; no taller than the room on its
+ * side, scrolling where it is longer; and moved from side to side to be within the window.
+ */
+export function menuFit(
+  menu: { top: number; left: number; width: number; height: number },
+  from: { top: number; bottom: number },
+  view: { width: number; height: number },
+): { flip: 'up' | 'down' | null; most: number | null; dx: number } {
+  const up = menu.top < from.top
+  const above = from.top - 2 * MENU_GAP
+  const below = view.height - from.bottom - 2 * MENU_GAP
+  const [here, there] = up ? [above, below] : [below, above]
+  const flip = menu.height > here && there > here
+  const room = flip ? there : here
+  const right = menu.left + menu.width
+  return {
+    flip: flip ? (up ? 'down' : 'up') : null,
+    most: menu.height > room ? Math.max(room, 120) : null,
+    dx: menu.left < MENU_GAP ? MENU_GAP - menu.left : right > view.width - MENU_GAP ? view.width - MENU_GAP - right : 0,
+  }
 }
 
 /** One of the person's screens, as the menu shows it. */
