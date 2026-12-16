@@ -303,14 +303,13 @@ describe('the cards', () => {
       'Outage note to customers',
       'Three days in Lisbon',
     ])
-    // A card with no picture yet shows its cover: the name of its page, which a workspace's is of the page it shows, and
-    // which its link says to a screen reader, as the line under it does
-    expect(card('Outage note to customers').querySelector('.card-cover-name')?.textContent).toBe('Outage note to customers')
-    expect(card('Pull request 557').querySelector('.card-cover-name')?.textContent).toBe('Review changes')
+    // A card with no picture yet shows the shape of a page, and never its name alone, which its link and the line under it say
     for (const name of ['Pull request 557', 'Outage note to customers']) {
-      expect([name, card(name).querySelector('.card-cover')?.getAttribute('aria-hidden')]).toEqual([name, 'true'])
+      const body = card(name).querySelector('.card-fallback')
+      expect([name, body?.querySelector('.card-fallback-page') !== null, body?.textContent?.includes(name)]).toEqual([name, true, false])
       expect(card(name).getAttribute('aria-label')).toContain(name)
     }
+    expect(card('Pull request 557').querySelector('.card-fallback')?.textContent).not.toContain('Review changes')
     expect(host.querySelector('iframe')).toBeNull()
     expect(card('Pull request 557').getAttribute('href')).toBe(`/w/${PR.key}`)
     expect(card('Outage note to customers').getAttribute('href')).toBe('/p/outage')
@@ -359,32 +358,15 @@ describe('the cards', () => {
     expect(item('Pull request 557').querySelector('.card-badge')!.textContent).toBe('1 waiting')
   })
 
-  test('a page with nothing to show yet has its cover, its name on a colour of its own with its agent app’s mark, and keeps its colour on every drawing', async () => {
+  test('a page with nothing to show yet has the coloured stand-in, with its agent app’s name, and keeps its hue on every drawing', async () => {
     data['artifacts:list'] = [...PAGES, page('draft', 'A draft', { version: null })]
     await draw()
-    const cover = item('A draft').querySelector('.card-cover') as HTMLElement
-    expect(cover.querySelector('.card-cover-name')!.textContent).toBe('A draft')
-    expect(cover.querySelector('.card-cover-mark')!.getAttribute('title')).toBe('Codex')
-    expect(cover.querySelector('.card-cover-mark svg')).not.toBeNull()
-    const ground = cover.style.getPropertyValue('--cover-ground-light')
-    expect(ground).toMatch(/^oklch\(/)
+    const stand = item('A draft').querySelector('.card-fallback') as HTMLElement
+    expect(stand.querySelector('.card-fallback-kind')!.textContent).toBe('Codex')
+    const hue = stand.style.getPropertyValue('--seed-h')
+    expect(Number(hue)).toBeGreaterThanOrEqual(0)
     await draw()
-    expect((item('A draft').querySelector('.card-cover') as HTMLElement).style.getPropertyValue('--cover-ground-light')).toBe(ground)
-  })
-
-  test('two pages of one name have covers of different colours, each kept on every drawing', async () => {
-    // Two whose ids give them the same colour of their own
-    data['artifacts:list'] = [...PAGES, page('notes-a', 'Meeting notes'), page('notes-1', 'Meeting notes')]
-    await draw()
-    const grounds = () =>
-      [...host.querySelectorAll<HTMLElement>('.card-cover')]
-        .filter((c) => c.querySelector('.card-cover-name')!.textContent === 'Meeting notes')
-        .map((c) => c.style.getPropertyValue('--cover-ground-light'))
-    const first = grounds()
-    expect(first).toHaveLength(2)
-    expect(first[0]).not.toBe(first[1])
-    await draw()
-    expect(grounds()).toEqual(first)
+    expect((item('A draft').querySelector('.card-fallback') as HTMLElement).style.getPropertyValue('--seed-h')).toBe(hue)
   })
 
   test('a card that needs the person has an amber edge and the call’s own sentence, and the tray every card has', async () => {

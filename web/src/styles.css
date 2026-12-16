@@ -1471,100 +1471,63 @@ a.card-preview {
   transform: translateY(-1px) scale(0.997);
 }
 
-/* A card's cover, until there is a picture of its page and where there will be none: the page's
-   name, large, on a colour of the page's own, with its agent app's mark (cover.ts). Set as the
-   cover of a book is: the name from the top, under the room the "live" mark takes, and the mark
-   at the foot, where what the agent is doing covers it */
-.card-cover {
-  --cover-ground: var(--cover-ground-dark);
-  --cover-ink: var(--cover-ink-dark);
+.card-fallback {
   position: absolute;
   inset: 0;
   z-index: 1;
   overflow: hidden;
+  background: radial-gradient(150% 110% at -5% -25%, color-mix(in oklab, hsl(var(--seed-h, 220) 62% 52%) 10%, transparent), transparent 72%), var(--surface);
+  color: var(--fg);
   display: flex;
+  align-items: center;
+  justify-content: center;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 6px;
-  padding: max(36px, 12.5cqw) 8cqw 7cqw;
-  background: var(--cover-ground);
-  color: var(--cover-ink);
+  gap: 8px;
+  padding: 0 12%;
+  text-align: center;
 }
-@media (prefers-color-scheme: light) {
-  .card-cover {
-    --cover-ground: var(--cover-ground-light);
-    --cover-ink: var(--cover-ink-light);
-  }
-}
-.card-cover-name {
-  /* Never squeezed to part of a line: as many whole lines as the cover has room for, which the widths below say */
-  flex: none;
+.card-fallback-title {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   overflow: hidden;
-  text-align: start;
   font-family: var(--font-display);
+  font-size: clamp(14px, 6cqw, 22px);
   font-weight: 600;
-  line-height: 1.08;
-  letter-spacing: -0.022em;
-  /* A name of one long word breaks where it must, and nowhere else */
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--fg);
   overflow-wrap: anywhere;
-  text-wrap: pretty;
-  /* Room under its last line for what reaches below it, which the lines it leaves out do not take */
-  padding-bottom: 0.14em;
 }
-.card-cover-name[data-tall] {
-  line-height: 1.36;
+/* The shape of a page, in the page's own colour: a heading, a line, three panels and a block */
+.card-fallback-page {
+  position: absolute;
+  inset: 0;
+  --ink: color-mix(in oklab, hsl(var(--seed-h, 220) 55% 60%) 26%, transparent);
+  --ink-soft: color-mix(in oklab, hsl(var(--seed-h, 220) 55% 60%) 14%, transparent);
+  background:
+    linear-gradient(var(--ink) 0 0) 8% 12% / 38% 8% no-repeat,
+    linear-gradient(var(--ink-soft) 0 0) 8% 26% / 24% 4% no-repeat,
+    linear-gradient(var(--ink-soft) 0 0) 8% 46% / 26% 24% no-repeat,
+    linear-gradient(var(--ink-soft) 0 0) 50% 46% / 26% 24% no-repeat,
+    linear-gradient(var(--ink-soft) 0 0) 92% 46% / 26% 24% no-repeat,
+    linear-gradient(var(--ink-soft) 0 0) 8% 80% / 84% 10% no-repeat;
 }
-/* The shorter the name, the larger it is set */
-.card-cover-name[data-size="xl"] {
-  font-size: clamp(22px, 15cqw, 64px);
-  letter-spacing: -0.03em;
-}
-.card-cover-name[data-size="l"] {
-  font-size: clamp(18px, 10cqw, 46px);
-  letter-spacing: -0.026em;
-}
-.card-cover-name[data-size="m"] {
-  font-size: clamp(16px, 8cqw, 36px);
-}
-.card-cover-name[data-size="s"] {
-  font-size: clamp(14px, 6.6cqw, 30px);
-}
-.card-cover-name[data-size="xs"] {
-  -webkit-line-clamp: 4;
-  font-size: clamp(13px, 5.4cqw, 24px);
-  line-height: 1.12;
-}
-.card-cover-mark {
-  flex: none;
-  display: flex;
-  opacity: 0.78;
-}
-.card-cover-mark > svg {
-  width: clamp(15px, 6.4cqw, 22px);
-  height: auto;
-}
-/* What the agent is doing, or its call, is said at the cover's foot, where the mark gives it the room */
-.card-preview:has(.card-state) .card-cover-mark {
-  visibility: hidden;
+.card-fallback-kind {
+  position: absolute;
+  left: 8%;
+  bottom: 5%;
+  font-size: clamp(10px, 3.6cqw, 12px);
+  font-weight: 500;
+  color: var(--fg-faint);
 }
 
-/* A narrower cover has room for fewer lines of a name set large */
-@container (width < 260px) {
-  .card-cover-name[data-size="xl"],
-  .card-cover-name[data-size="l"],
-  .card-cover-name[data-tall] {
-    -webkit-line-clamp: 2;
-  }
-}
 @container (width < 220px) {
-  .card-cover {
-    padding-top: 34px;
-  }
-  .card-cover-name[data-size] {
+  .card-fallback-title {
     -webkit-line-clamp: 2;
+  }
+  .card-preview:has(.card-state) .card-fallback-kind {
+    display: none;
   }
 }
 
@@ -6878,16 +6841,39 @@ fieldset.media-bar {
   height: 100%;
   pointer-events: none;
   user-select: none;
-  /* Seen once it is drawn, and its cover until then */
+  /* Seen once it is drawn, and the cover until then */
   opacity: 0;
 }
 .card-still[data-drawn] {
   opacity: 1;
 }
-/* Its first picture comes over the cover as the cover fades under it, in place, so that a card
-   goes from its name to its page with nothing in between and nothing moving */
-@media (prefers-reduced-motion: no-preference) {
-  .card-still {
-    transition: opacity 0.32s var(--ease-out);
+/* A page's picture on its way: the shape of a page, over its cover, until the picture is drawn */
+.card-still-wait {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background:
+    linear-gradient(color-mix(in oklab, var(--fg) 10%, transparent) 0 0) 8% 12% / 34% 7% no-repeat,
+    linear-gradient(color-mix(in oklab, var(--fg) 6%, transparent) 0 0) 8% 26% / 22% 4% no-repeat,
+    linear-gradient(color-mix(in oklab, var(--fg) 7%, transparent) 0 0) 8% 44% / 26% 22% no-repeat,
+    linear-gradient(color-mix(in oklab, var(--fg) 7%, transparent) 0 0) 50% 44% / 26% 22% no-repeat,
+    linear-gradient(color-mix(in oklab, var(--fg) 7%, transparent) 0 0) 92% 44% / 26% 22% no-repeat,
+    linear-gradient(color-mix(in oklab, var(--fg) 5%, transparent) 0 0) 8% 84% / 84% 14% no-repeat,
+    var(--surface);
+  /* A few times and then still: a picture slow to come is not shown as coming for ever */
+  animation: card-still-wait 1.6s ease-in-out 8 alternate;
+}
+@keyframes card-still-wait {
+  from {
+    opacity: 0.7;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-still-wait {
+    animation: none;
   }
 }

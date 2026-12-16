@@ -157,8 +157,7 @@ describe('a card’s still picture', () => {
     )
     return {
       canvas: () => host.querySelector('canvas'),
-      /** Whether the card's cover shows through, its canvas not yet drawn on: nothing of the site's own is drawn over it meanwhile */
-      waiting: () => host.querySelector('canvas.card-still:not([data-drawn])') !== null && host.querySelector('.card-still-wait') === null,
+      waiting: () => host.querySelector('.card-still-wait') !== null,
       /** The backend says of another picture of the page, as when a newer one was drawn. */
       show: (file: string) =>
         act(async () =>
@@ -194,7 +193,7 @@ describe('a card’s still picture', () => {
     expect(asked).toEqual([])
     // The card as a whole is watched, against the panel it scrolls in, a screen ahead above and below
     expect(seen.map((s) => [s.el === c.host, s.options?.root === c.panel, s.options?.rootMargin])).toEqual([[true, true, '100% 0px']])
-    // Until its picture is drawn, its cover shows, with nothing over it
+    // Until its picture is drawn, it shows the shape of a page over its cover
     expect(c.waiting()).toBe(true)
     await inView(true)
     await settle()

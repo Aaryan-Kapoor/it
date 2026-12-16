@@ -240,8 +240,14 @@ export function StillPicture({ artifactId }: { artifactId: string }) {
     }
   }, [file, blob, across])
   if (!kept) return null
-  // While the picture comes, the card shows its cover, under the canvas, which comes over it once it is drawn
-  return <canvas ref={canvas} className="card-still" data-drawn={drawn !== null || undefined} />
+  const shown = drawn !== null
+  return (
+    <>
+      {/* While the picture comes, the card shows the shape of a page and not only its name, which its link still says */}
+      {!shown && <span className="card-still-wait" aria-hidden="true" />}
+      <canvas ref={canvas} className="card-still" data-drawn={shown || undefined} />
+    </>
+  )
 }
 
 // ---------- drawing ----------

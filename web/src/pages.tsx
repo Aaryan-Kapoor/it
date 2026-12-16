@@ -3,7 +3,6 @@
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { AppMark } from './appmark'
 import { draftOf, tooLongSaid, useDraft } from './attach'
 import {
   copy,
@@ -23,7 +22,6 @@ import {
 } from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
-import { coverColours, coverHues, coverSize, coverTall } from './cover'
 import { useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
@@ -70,23 +68,26 @@ export interface Card {
 
 export { agentName }
 
-/** Both grids can draw a page from its listing without asking for its files: its picture where there is one, and its cover until there is. */
-export function PageCover({ page, agent, hue }: { page: Pick<Card, 'id' | 'title'>; agent: string | null; hue?: number }) {
+/** Both grids can draw a page from its listing without asking for its files: its picture where there is one, and the shape of a page in its own colour until there is. */
+export function PageCover({ page, agent }: { page: Pick<Card, 'id' | 'title'>; agent: string | null }) {
   return (
     <>
-      {/* Until there is a picture, and where there will be none, the page's name on a colour of its own, with its agent app's mark (cover.ts). The card's link names it to a screen reader */}
-      <span className="card-cover" style={coverColours(page.id, hue) as CSSProperties} aria-hidden="true">
-        <span className="card-cover-name" data-size={coverSize(page.title)} data-tall={coverTall(page.title) || undefined} dir="auto">
-          {page.title}
-        </span>
-        <span className="card-cover-mark" title={agentName(agent) ?? undefined}>
-          <AppMark harness={agent} size={16} />
-        </span>
+      {/* Until there is a picture, the shape of a page in its own colour: never its name alone, which is under the card and in its link */}
+      <span className="card-fallback" style={{ '--seed-h': hueOf(page.id) } as CSSProperties}>
+        <span className="card-fallback-page" aria-hidden="true" />
+        <span className="card-fallback-kind">{agentName(agent) ?? NOUN.One}</span>
       </span>
-      {/* The page's still picture, where there is one (stills.tsx), over its cover */}
+      {/* The page's still picture, where there is one of it as it is now (stills.tsx), over its cover */}
       <StillPicture artifactId={page.id} />
     </>
   )
+}
+
+/** A hue for a page, from its id: the same page has the same one on every display, and two neighbours seldom share one. */
+export function hueOf(id: string): number {
+  let h = 2166136261
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619)
+  return (h >>> 0) % 360
 }
 
 type Sort = 'newest' | 'oldest' | 'az' | 'za'
@@ -128,8 +129,6 @@ export function Grid({
       return name ? { ...p, title: name } : p
     })
   }, [listed, workspaces])
-  // Pages of one name have covers of different colours, whatever is searched for
-  const hues = useMemo(() => coverHues(pages ?? []), [pages])
   const [sort, setSort] = useState<Sort>('newest')
   const [by, setBy] = useState<string | null>(null)
   // The card whose actions are open, on a screen that cannot hover to show them
@@ -274,7 +273,7 @@ export function Grid({
                   navigate(`/p/${p.slug}`)
                 }}
               >
-                <PageCover page={p} agent={p.agent} hue={hues.get(p.id)} />
+                <PageCover page={p} agent={p.agent} />
                 {now - p.updatedAt < LIVE_MS && <span className="card-live">live</span>}
                 {p.pending > 0 && (
                   <span className="badge card-badge" title="Waiting for your agent">
