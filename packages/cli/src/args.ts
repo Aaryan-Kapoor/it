@@ -57,6 +57,9 @@ export const VALUED = new Set([
   'after',
   'state-file',
   'session',
+  'area',
+  'by',
+  'ack',
 ])
 export interface Args {
   _: string[]
@@ -75,7 +78,7 @@ export const OPTIONS: Record<string, readonly string[]> = {
   delete: ['status'],
   rollback: [],
   set: ['if-revision', 'file'],
-  patch: ['replace', 'if-revision', 'file'],
+  patch: ['replace', 'if-revision', 'file', 'ack'],
   state: [],
   say: [],
   doing: [],
@@ -84,6 +87,8 @@ export const OPTIONS: Record<string, readonly string[]> = {
   open: ['on', 'on-id', 'everywhere'],
   notify: ['id', 'on', 'on-id', 'everywhere', 'sticky', 'button'],
   displays: [],
+  look: ['id', 'on', 'on-id'],
+  view: ['id', 'on', 'on-id', 'area', 'by'],
   wait: ['id', 'follow', 'timeout'],
   actions: ['id', 'all', 'follow', 'after'],
   action: [],
@@ -131,6 +136,7 @@ const PARTS: Record<string, readonly string[]> = {
   telemetry: ['on', 'off', 'status'],
   updates: ['on', 'off'],
   runs: ['clear'],
+  view: ['zoom', 'scroll', 'point', 'reset', 'home', 'reload'],
   tour: ['show', 'answer', 'next', 'clear'],
 }
 /** Whether a word is one that asks for the help where it stands before a command's first value: `-h`, `--help`, or `--help=` with a yes or a no. */

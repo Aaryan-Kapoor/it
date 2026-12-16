@@ -199,6 +199,7 @@ import { finishInstallationRemoval, installationFile, removeInstallationFiles, s
 import { fetchNewer, keepBase, latest, watch, watched, withCurrentProgram } from './upgrade'
 import { addonsSaid, afterUpgrade, RELOAD_OPEN, restartLine } from './upgraded'
 import * as usage from './usage'
+import { askDisplay, asking, LOOK_USAGE } from './view'
 import { type Listed, printed, wait } from './wait'
 import { codexMode } from './wake'
 import { listActions, watchActions } from './watch-actions'
@@ -586,6 +587,16 @@ function notTaken(
       )
     : new Problem(`${which} is not paired any more, and takes nothing until its browser is paired again. ${nothing}`, 'not_paired', instead)
 }
+/** Says that an action is handled, and how it went. */
+async function ack(id: string, outcome: 'succeeded' | 'failed') {
+  const done = await call<{ already: boolean; at: number; harness: string | null } | null>('mutation', api.delivery.handedOff, { id, route: 'manual' })
+  // Nothing had delivered it: the agent came and took it from what was waiting
+  if (done && !done.already)
+    usage.record('answer.delivered', { path: 'waited', after: usage.timeBand(Date.now() - done.at), agent: usage.agentOf(done.harness) })
+  await call('mutation', api.delivery.settle, { id, outcome })
+  return { id, outcome }
+}
+
 async function onDisplay<T extends object>(
   a: Args,
   run: (where: Where) => Promise<T>,
@@ -600,7 +611,13 @@ async function onDisplay<T extends object>(
   } catch (err) {
     if (!(err instanceof Problem)) throw err
     const which = whichDisplay(target)
-    if (err.code === 'agents_off' || err.code === 'not_paired') throw notTaken(target, err.code, 'sent')
+    if (err.code === 'agents_off' || err.code === 'not_paired' || err.code === 'locked') throw notTaken(target, err.code, 'sent')
+    if (err.code === 'not_open')
+      throw new Problem(
+        `It is not open in front of anyone on ${target.display || target.displayId ? which : 'any display'} now. Nothing was sent.`,
+        'not_open',
+        'Ask the user to open It there. `it open <id>` shows the page as soon as they do.',
+      )
     if (err.code === 'shared_name') {
       const ids = await call<{ id: string; name: string }[]>('query', api.displays.list).then(
         (all) => all.filter((d) => d.name.toLowerCase() === (target.display ?? '').trim().toLowerCase()).map((d) => `${named(d.name)} (${d.id})`),
@@ -777,7 +794,7 @@ function notified(sent: { id: string } & Partial<Shown>): {
 }
 
 const LOGIN = 'login --url <address> --code <invite> [--name <name>] [--no-setup]'
-const PATCH_USAGE = "patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>]"
+const PATCH_USAGE = "patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>] [--ack <action-id>]"
 const SET_USAGE = 'set <id> <key> (<value> | --file <path>) [--if-revision <n>]'
 // How many words each command takes besides its switches, and how it is written. `set` and
 // `notify` are not here: they read all their last words together as one text.
@@ -810,6 +827,7 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   state: [1, 'state <id>'],
   open: [1, 'open <id> [--on "<display>" | --on-id <display-id> | --everywhere]'],
   displays: [0, 'displays'],
+  look: [0, LOOK_USAGE],
   wait: [0, 'wait [--id <id>] [--follow] [--timeout <seconds>]'],
   actions: [0, 'actions [--id <id> [--after <cursor>] [--follow]]'],
   action: [1, 'action <action-id>'],
@@ -3830,9 +3848,10 @@ Pages
 State
   it set <id> <key> (<value> | --file <path>) [--if-revision <n>]
                                  A key may be dotted, and a value that parses as JSON is JSON.
-  it patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>]
+  it patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>] [--ack <action-id>]
                                  --if-revision changes the state only while it is still at
-                                 that revision, which \`it state\` prints. --file, and
+                                 that revision, which \`it state\` prints. --ack marks the
+                                 action the change answers as handled, as \`it ack\` does. --file, and
                                  --state-file on create, read the JSON from a file, which
                                  reads the same in every shell: Windows PowerShell 5.1 takes
                                  the double quotes out of the JSON in an argument.
@@ -3874,6 +3893,20 @@ Displays
                                  A display the person locked to a page shows no other page; only
                                  they unlock it, on that display or under Displays.
   it displays                    List each display with its name and its id.
+  it look [--id <${NOUN.one}>] [--on "<display>" | --on-id <display-id>]
+                                 Say what a display shows now: the page, how far it is scrolled
+                                 and zoomed, and what is on it by name, each with where it is
+                                 and a ref that names it. With --id, that page is shown there
+                                 first. Never says what a person has typed in a field.
+  it view zoom ["<thing>"] [--area x,y,width,height] [--by <times>]
+  it view scroll ("<thing>" | up | down | left | right | top | bottom) [--by <windows>]
+  it view point "<thing>"
+  it view reset | home | reload  Move what a display shows: bring a part of the page closer,
+                                 scroll it, mark something on it for a moment, show the whole
+                                 page again, go to the pages, or load the page afresh. A thing
+                                 is its name, any words on it, a ref from \`it look\`, or a CSS
+                                 selector. Each takes --id, --on and --on-id, as \`it look\` does,
+                                 and prints what the display shows then.
 
 What the person did
   it wait [--id <id>] [--follow] [--timeout <seconds>]
@@ -4684,14 +4717,15 @@ async function main(given: string[]): Promise<void> {
         'A patch',
       )
       const base = text(a, 'if-revision')
-      return out(
-        await call('mutation', api.state.patch, {
-          slug,
-          patch: JSON.stringify(body),
-          ...(a.flags.replace ? { replace: true } : {}),
-          ...(base === undefined ? {} : { baseRevision: Number(base) }),
-        }),
-      )
+      const patched = await call<Record<string, unknown>>('mutation', api.state.patch, {
+        slug,
+        patch: JSON.stringify(body),
+        ...(a.flags.replace ? { replace: true } : {}),
+        ...(base === undefined ? {} : { baseRevision: Number(base) }),
+      })
+      // The change is the answer to an action: said to be handled only once the page has it
+      const answers = text(a, 'ack')
+      return out(answers === undefined ? patched : { ...patched, acked: await ack(answers, 'succeeded') })
     }
     case 'say': {
       const slug = need(a._[0], `which ${NOUN.one}, or your words for your workspace`, 'say [<id>] "<text>"')
@@ -4798,6 +4832,12 @@ async function main(given: string[]): Promise<void> {
       ])
     }
 
+    case 'look':
+    case 'view': {
+      const ask = asking(cmd, a)
+      // One display, so there is no --everywhere, and one that cannot be asked is refused as a notification to it is
+      return out(await onDisplay(a, (where) => askDisplay(ask, where)))
+    }
     case 'wait':
       return wait(a, counted)
     case 'actions': {
@@ -4920,12 +4960,7 @@ async function main(given: string[]): Promise<void> {
     }
     case 'ack': {
       const id = need(a._[0], 'which action', 'ack <action-id> [--failed]')
-      const done = await call<{ already: boolean; at: number; harness: string | null } | null>('mutation', api.delivery.handedOff, { id, route: 'manual' })
-      // Nothing had delivered it: the agent came and took it from what was waiting
-      if (done && !done.already)
-        usage.record('answer.delivered', { path: 'waited', after: usage.timeBand(Date.now() - done.at), agent: usage.agentOf(done.harness) })
-      await call('mutation', api.delivery.settle, { id, outcome: a.flags.failed ? 'failed' : 'succeeded' })
-      return out({ id, outcome: a.flags.failed ? 'failed' : 'succeeded' })
+      return out(await ack(id, a.flags.failed ? 'failed' : 'succeeded'))
     }
     default:
       throw noSuchCommand(cmd)
