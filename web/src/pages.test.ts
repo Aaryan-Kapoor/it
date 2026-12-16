@@ -1,7 +1,7 @@
 // What a page's bar says of the last thing the person did, in a stand-in browser with a stand-in
 // backend. What it must get right: it speaks of the click just made the moment it is made, and
 // never goes on saying what became of the one before.
-import { CODEX_INTERRUPTED, T3_CHECKING } from '@it/protocol'
+import { CODEX_INTERRUPTED, T3_CHECKING, TAKES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { act, createElement } from 'react'
@@ -23,6 +23,8 @@ let recent: {
   expiresAt?: number | null
   madeAt?: number
   heldBack?: string | null
+  sequence?: number | null
+  stoppedSequence?: number | null
 }[]
 /** The person's machines as the backend gives them to the owner's browser, with the agent apps chosen on each. */
 let machines: { id: string; name?: string; wanted: string[]; harnesses?: { id: string; addon: string; version?: string }[] }[] | undefined
@@ -31,7 +33,10 @@ const inventoryAsked = vi.fn()
 let connected: boolean
 let functions: 'current' | 'retained' | undefined
 const pageQueries: unknown[] = []
-vi.mock('./session', () => ({ useSession: () => ({ service: functions ? { functions } : undefined }) }))
+/** The calls the backend says are open, where a test has any, and whose browser this is. */
+let openCalls: unknown[] | undefined
+let role: 'owner' | 'screen' | undefined
+vi.mock('./session', () => ({ useSession: () => ({ service: functions ? { functions } : undefined, role }) }))
 const told = new Set<() => void>()
 /** What the backend answers each click with, in the order they were sent: nothing, until the test lets it. */
 const answers: ((said: { actionId: string }) => void)[] = []
@@ -72,7 +77,7 @@ vi.mock('convex/react', () => ({
     if (name === 'artifacts:get') pageQueries.push(args)
     queries.push({ name, args })
     if (name === 'machines:list' && args !== 'skip') inventoryAsked()
-    return args === 'skip' ? undefined : { 'artifacts:get': PAGE, 'actions:forArtifact': recent, 'machines:list': machines }[name]
+    return args === 'skip' ? undefined : { 'artifacts:get': PAGE, 'actions:forArtifact': recent, 'machines:list': machines, 'attention:open': openCalls }[name]
   },
 }))
 // The frame a page is shown in has tests of its own
@@ -80,14 +85,22 @@ vi.mock('convex/react', () => ({
 const mounted = vi.hoisted(() => ({
   progress: undefined as string | null | undefined,
   onFault: undefined as ((message: string, agentTold: boolean) => void) | undefined,
+  /** The version the page's showings were last told is the newest, and how many times they were made anew. */
+  version: undefined as number | null | undefined,
+  made: 0,
 }))
-vi.mock('./mount', () => ({
-  Mount: (props: { progress?: string | null; onFault?: (message: string, agentTold: boolean) => void }) => {
-    mounted.progress = props.progress
-    mounted.onFault = props.onFault
-    return null
-  },
-}))
+vi.mock('./mount', async () => {
+  const { useState } = await import('react')
+  return {
+    Mounts: (props: { version?: number | null; progress?: string | null; onFault?: (message: string, agentTold: boolean) => void }) => {
+      useState(() => mounted.made++)
+      mounted.progress = props.progress
+      mounted.onFault = props.onFault
+      mounted.version = props.version
+      return null
+    },
+  }
+})
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root
@@ -772,6 +785,42 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { wake: null, pending: 0 })
   })
 
+  test('on a workspace’s page, what is done reopens its conversation whatever Auto-wake is set to, and nothing is said of Auto-wake', async () => {
+    const { ActionStatus, retryAsked } = await import('./pages')
+    recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null }]
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () =>
+      root.render(
+        createElement(ActionStatus, {
+          artifactId: 'artifact-1' as never,
+          user: 'user-1',
+          machine: 'the laptop',
+          machineSeenAt: NOW,
+          machineGone: false,
+          machinePaused: null,
+          addonRuntime: null,
+          pending: 1,
+          wakes: { machineId: 'machine-1', harness: 'claude-code', on: false },
+          mayWake: true,
+          mayRetry: false,
+          harness: 'claude-code',
+          agent: 'Claude Code',
+          stoppedAt: null,
+          stoppedSequence: null,
+          wakeFailed: null,
+          answeredAt: null,
+          turn: null,
+          slug: 'plan',
+          workspace: true,
+        }),
+      ),
+    )
+    expect(said()).toBe('Sent. It reopens Claude Code’s conversation for this, as it does for what you type')
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Wake it')).toBe(false)
+    expect(retryAsked('Claude Code', 'the laptop', true)).not.toContain('Auto-wake')
+  })
+
   test('a click for an agent app that is not connected on its machine is said to wait for that, and to wake it is not offered: reopening its conversation would not hand the click over', async () => {
     Object.assign(PAGE, { agent: 'pi', wake: { machineId: 'machine-1', harness: 'pi', on: false }, pending: 1 })
     recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null }]
@@ -984,6 +1033,49 @@ describe('what the page’s bar says of the last thing the person did', () => {
     await shown()
     expect(said()).toBe('Stopped, with 1 more that was waiting')
     Object.assign(PAGE, { stoppedAt: null })
+  })
+
+  test('what was done after a stop is not said to be stopped though the clock puts it before the stop, and a stop counts what went with it by its place', async () => {
+    // Stopped at place 10 in the order the person's clicks and stops were written in. Done after
+    // that, at place 11, with the backend's clock set back an hour in between
+    Object.assign(PAGE, { stoppedAt: NOW - 1000, stoppedSequence: 10, answeredAt: 0, machineSeenAt: NOW })
+    recent = [{ at: NOW - 3_600_000, delivery: 'pending', outcome: null, sequence: 11 }]
+    await shown()
+    expect(said()).not.toContain('Stopped')
+    await act(async () => root.unmount())
+    host.remove()
+    // Handed over since, with a turn of the conversation that its machine says is running: said as that turn, and not held back as one from before the stop
+    const { turnFor, beforeStop } = await import('./pages')
+    const handed = { at: NOW - 3_600_000, delivery: 'handed_off', outcome: 'running', route: 'addon', handedAt: NOW - 3_599_000, sequence: 11 }
+    const work = { turn: { since: NOW - 500, endedAt: null }, machineSeenAt: NOW, stoppedAt: NOW - 1000 }
+    expect(turnFor(handed, { ...work, stoppedSequence: 10 }, NOW)).toBe('running')
+    expect(turnFor({ ...handed, sequence: 9 }, { ...work, stoppedSequence: 10 }, NOW)).toBeNull()
+    // Functions from before either had a place say neither, and the clock is all there is to go by
+    expect(turnFor({ ...handed, sequence: undefined }, work, NOW)).toBeNull()
+    expect(beforeStop({ at: NOW }, work)).toBe(false)
+    // A click from before clicks had a place is before a stop that has one, and a click that has one is after a stop that has none
+    expect(beforeStop({ at: NOW }, { stoppedAt: NOW - 1000, stoppedSequence: 10 })).toBe(true)
+    expect(beforeStop({ at: NOW - 5000, sequence: 3 }, { stoppedAt: NOW - 1000 })).toBe(false)
+    // Two that went with this stop, whatever the clock says of them, and one an earlier stop dropped
+    const dropped = (at: number, sequence: number, stoppedSequence: number) => ({
+      at,
+      delivery: 'handed_off',
+      outcome: 'failed',
+      route: 'stopped',
+      handedAt: NOW,
+      sequence,
+      stoppedSequence,
+    })
+    recent = [dropped(NOW + 60_000, 9, 10), dropped(NOW - 5000, 8, 10), dropped(NOW - 9000, 3, 4)]
+    await shown()
+    expect(said()).toBe('Stopped, with 1 more that was waiting')
+    await act(async () => root.unmount())
+    host.remove()
+    // One a browser held from before the stop arrives after it, and goes with it as it arrives: it is the last thing done, and is counted with the rest
+    recent = [dropped(NOW + 90_000, 11, 10), dropped(NOW + 60_000, 9, 10), dropped(NOW - 5000, 8, 10), dropped(NOW - 9000, 3, 4)]
+    await shown()
+    expect(said()).toBe('Stopped, with 2 more that were waiting')
+    Object.assign(PAGE, { stoppedAt: null, stoppedSequence: null })
   })
 
   test('what a stop dropped is said to be stopped, and never to be something the agent could not do, also once the page says no more when it was stopped', async () => {
@@ -1613,6 +1705,55 @@ test.each([undefined, 'retained', 'current'] as const)('the page uses only argum
   expect(pageQueries.at(-1)).toEqual(state === 'current' ? { slug: 'plan', history: false } : { slug: 'plan' })
 })
 
+describe('the other pages that need the person, in a page’s bar', () => {
+  const call = (slug: string, at: number, workspace: string | null = null) => ({
+    id: `call-${slug}`,
+    sentence: `The sentence of ${slug}.`,
+    at,
+    framed: true,
+    name: slug,
+    page: { slug, title: slug },
+    workspace,
+  })
+  const others = () => host.querySelector<HTMLButtonElement>('.page-nav .need-others')
+  async function withCalls(calls: unknown[], who: 'owner' | 'screen' = 'owner') {
+    const { learnTakes } = await import('./lib')
+    learnTakes([TAKES.attention])
+    openCalls = calls
+    role = who
+    await shown(who === 'owner')
+  }
+  afterEach(() => {
+    openCalls = undefined
+    role = undefined
+    history.replaceState(null, '', '/')
+  })
+
+  test('are counted before the bar’s own buttons, and the count leads to the one that has waited longest', async () => {
+    await withCalls([call('later', NOW - 1000), call('first', NOW - 9000, 'wkey0000')])
+    expect(others()!.getAttribute('aria-label')).toBe('2 need you')
+    expect(others()!.nextElementSibling!.className).toBe('page-nav-actions')
+    await act(async () => others()!.click())
+    expect(location.pathname).toBe('/w/wkey0000')
+  })
+
+  test('are counted as more on a page that has a call itself, which is not counted', async () => {
+    await withCalls([call('plan', NOW - 9000), call('other', NOW - 1000)])
+    expect(others()!.getAttribute('aria-label')).toBe('1 more needs you')
+    await act(async () => others()!.click())
+    expect(location.pathname).toBe('/p/other')
+  })
+
+  test('are not said where this page alone needs the person, or to a screen', async () => {
+    await withCalls([call('plan', NOW)])
+    expect(others()).toBeNull()
+    act(() => root.unmount())
+    host.remove()
+    await withCalls([call('other', NOW)], 'screen')
+    expect(others()).toBeNull()
+  })
+})
+
 describe('Escape on a page', () => {
   const pressed = () => act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
   afterEach(() => history.replaceState(null, '', '/'))
@@ -1780,5 +1921,21 @@ describe('what the page’s bar says of clicks that were refused', () => {
   ])('what is said of %o', async (refused, words) => {
     const { refusedSaid } = await import('./pages')
     expect(refusedSaid(refused)).toBe(words)
+  })
+})
+
+describe('a page that is published again while it is on the screen', () => {
+  afterEach(() => void Object.assign(PAGE, { version: 1 }))
+  test('its showings are told of the new version, and are not made anew for it, forwards or back', async () => {
+    mounted.made = 0
+    await shown()
+    expect([mounted.made, mounted.version]).toEqual([1, 1])
+    Object.assign(PAGE, { version: 2 })
+    await drawnAgain()
+    expect([mounted.made, mounted.version]).toEqual([1, 2])
+    // An earlier version put back is said in the same way: what is done about it is the showings' own business
+    Object.assign(PAGE, { version: 1 })
+    await drawnAgain()
+    expect([mounted.made, mounted.version]).toEqual([1, 1])
   })
 })

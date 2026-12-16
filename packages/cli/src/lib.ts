@@ -23,7 +23,7 @@ import { mkdir, open, rm } from 'node:fs/promises'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { type Harness, PORTS } from '@it/protocol'
+import { type Harness, PORTS, TOKEN_WAIT_MS, WORKSPACE_ID } from '@it/protocol'
 import { ConvexClient, ConvexHttpClient } from 'convex/browser'
 import { anyApi } from 'convex/server'
 import { ConvexError } from 'convex/values'
@@ -35,13 +35,19 @@ import { keepToOwner, keepToOwnerAsync } from './owner'
 import { keepOriginal, putAbsent, removeOriginal, restoreAbsent } from './preserve'
 import { added, shellEnv } from './shell-env'
 
-export const VERSION = '0.1.45'
+export const VERSION = '0.1.47'
 export const api: any = anyApi
 
 /** A failure the person or agent can act on. `hint` says what to do next. */
 export class Problem extends Error {
   /** Set by `translate` on a refusal the backend says is of what was asked, with nothing under way or made by it. */
   settled?: boolean
+  /**
+   * Set by `token` where It itself said, asked for a token, that this machine is not one of its
+   * machines: that it was revoked, or that It holds no record of it, as after everything was
+   * erased. No other refusal carries it, whatever its code.
+   */
+  gone?: boolean
   constructor(
     message: string,
     readonly code = 'error',
@@ -1519,6 +1525,13 @@ export const notKnown = (m: Pick<Machine, 'at'>) =>
  * the one the backend signs under, which on the machine It runs on is where it is reached.
  * Tokens are kept until just before they run out, so a burst of commands shares one.
  *
+ * A refusal is told by the reason It gives with it. Only `revoked` and `unknown` are It's word
+ * that this machine is not one of its machines any more, and fail as `notKnown`, marked `gone`.
+ * A proof that does not verify under the address It signs under now fails as unauthenticated
+ * too, for the key, and is not marked. Every other refusal is trouble that says nothing of the
+ * machine: a clock that is wrong, a proof that was unlucky, a door that could not be asked
+ * which address It signs under, and a refusal with no reason this program knows.
+ *
  * `ending` is a signal of whatever the token is for. Once it is aborted nothing more is asked
  * and nothing more is waited for, and this fails with what the signal was aborted with.
  */
@@ -1544,7 +1557,7 @@ export async function token(
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ machine: m.id, proof }),
-    signal: within(15_000, ending),
+    signal: within(TOKEN_WAIT_MS, ending),
   }).catch(async (err) => {
     ending?.throwIfAborted()
     // Given up on after waiting, which a connection that was refused never is: something took it and did not answer
@@ -1552,7 +1565,7 @@ export async function token(
     throw (await keptFromIt(err)) ? shutIn() : unreachable(b.site)
   })
   if (r.status === 401) {
-    const why = (await r.json().catch(() => ({}))) as { reason?: string; now?: number }
+    const why = ((await r.json().catch(() => null)) ?? {}) as { reason?: unknown; now?: unknown }
     // A proof made at the wrong time looks like being revoked unless the two are told apart
     if (why.reason === 'clock') {
       const off = typeof why.now === 'number' ? Math.round(Date.now() / 1000 - why.now) : null
@@ -1564,7 +1577,7 @@ export async function token(
     }
     // A proof that was merely unlucky (it took too long on its way, or its number was taken)
     // says nothing about the machine: another is made, once, and after that it is trouble, not
-    // being turned away. Anything else is the backend not knowing this machine's key any more.
+    // being turned away.
     if (why.reason === 'proof') {
       if (!tried.proof) return token(true, ending, { ...tried, proof: true })
       throw new Problem('It would not take this machine’s proof just now. Try again in a moment.', 'unavailable')
@@ -1575,10 +1588,21 @@ export async function token(
     // proof made out to the old one for no proof of this machine's. So the address is read
     // again at the door, and where it is another one, it is kept and the proof made again, once.
     if (why.reason === 'signature') {
-      const signsUnder = m.issuer === undefined || tried.issuer ? undefined : await issuerAt(b.site, ending)
-      if (signsUnder !== undefined && signsUnder !== m.issuer) {
-        keepMachine({ ...m, issuer: signsUnder })
-        return token(true, ending, { ...tried, issuer: true })
+      if (m.issuer !== undefined && !tried.issuer) {
+        const signsUnder = await issuerAt(b.site, ending)
+        ending?.throwIfAborted()
+        // The door could not be asked, so whether It signs under another address now is not
+        // known: the proof may only have been made out to the old one, which says nothing of
+        // this machine's key. That is trouble to be asked about again, and no refusal of the machine.
+        if (signsUnder === undefined)
+          throw new Problem(
+            'It did not take this machine’s proof of who it is, and could not be asked which address it signs under now. Try again in a moment.',
+            'unavailable',
+          )
+        if (signsUnder !== m.issuer) {
+          keepMachine({ ...m, issuer: signsUnder })
+          return token(true, ending, { ...tried, issuer: true })
+        }
       }
       throw new Problem(
         'It did not take this machine’s proof of who it is: the key this machine holds is not the one It has for it.',
@@ -1586,7 +1610,17 @@ export async function token(
         m.at ? 'Run `it logout --force`, then join again with `it login`.' : 'Run `it setup` to enrol it again.',
       )
     }
-    throw notKnown(m)
+    // It's own word that this machine is not one of its machines: it was revoked, or It holds
+    // no record of it, as after everything was erased. Only this is taken for that, and marked so.
+    if (why.reason === 'revoked' || why.reason === 'unknown') {
+      const gone = notKnown(m)
+      gone.gone = true
+      throw gone
+    }
+    // Refused with nothing that can be read, with no reason, or with one this program does not
+    // know, as something between this machine and It may answer, or a later It: that says
+    // nothing of whether the machine was revoked, and is not taken for it
+    throw new Problem('It refused this machine’s proof of who it is, and did not say why in words this program knows. Try again in a moment.', 'refused')
   }
   if (r.status === 429) throw new Problem('Too many requests from this machine. Try again shortly.', 'rate_limited')
   // Trouble on the backend's side, not a refusal: a burst of commands all asking for a token at
@@ -1714,15 +1748,16 @@ export async function call<T = any>(kind: 'query' | 'mutation' | 'action', fn: u
 }
 
 /**
- * A live connection, for watching. The caller closes it. `onNotKnown` is called if It turns out
- * not to know the machine any more; anything else that goes wrong fetching a token (no network
- * yet, a busy backend) is waited out here, because the connection gives up for good if it is
- * ever told there is no token.
+ * A live connection, for watching. The caller closes it. `onNotKnown` is called if It refuses
+ * this machine as nobody, with the refusal, which says whether that was It's own word that the
+ * machine is not one of its machines any more (`gone`); anything else that goes wrong fetching
+ * a token (no network yet, a busy backend, a refusal that gives no reason) is waited out here,
+ * because the connection gives up for good if it is ever told there is no token.
  *
  * Closing the connection ends all of that with it: a token that is being asked for is given up
  * on, a wait before the next try is over, and nothing is asked again.
  */
-export function live(onNotKnown?: () => void, onTrouble?: (err: unknown) => void): ConvexClient {
+export function live(onNotKnown?: (why: Problem) => void, onTrouble?: (err: unknown) => void): ConvexClient {
   // What the backend's functions write down is theirs to keep: a backend may send it along
   // with each answer, and it is not printed here
   const client = new ConvexClient(backend().api, { logger: false, webSocketConstructor: directWebSocket() })
@@ -1734,7 +1769,7 @@ export function live(onNotKnown?: () => void, onTrouble?: (err: unknown) => void
       } catch (err) {
         if (closed.signal.aborted) break
         if (err instanceof Problem && err.code === 'unauthenticated') {
-          onNotKnown?.()
+          onNotKnown?.(err)
           return null
         }
         onTrouble?.(err)
@@ -1791,10 +1826,46 @@ export function proxiedForClaude(env: NodeJS.ProcessEnv): boolean {
 
 export function harnessEnv(): NodeJS.ProcessEnv {
   const keep = new Set<string>(PROFILE_VARS)
-  const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => keep.has(k) || !/^(CLAUDE|CODEX_|IT_SESSION$|IT_HARNESS$)/.test(k)))
+  const own = Object.fromEntries(Object.entries(process.env).filter(([k]) => keep.has(k) || !/^(CLAUDE|CODEX_)/.test(k)))
   // And what the person's shell has that this program was not started with, where it was asked.
-  // An app this program starts, as a conversation It reopens, runs `it` by its name alone.
-  return itFirst({ ...own, ...fromShell })
+  // An app this program starts, as a conversation It reopens, runs `it` by its name alone. What
+  // marks a conversation is taken out of both: a shell started from inside an agent's
+  // conversation has that conversation's marks as well.
+  return itFirst(withoutMarks({ ...own, ...fromShell }))
+}
+
+/**
+ * What says, in a command's environment, which conversation the command runs in, or which run or
+ * workspace of It's it belongs to: each agent app's own mark (`OWN_MARKS`), the pair It's add-ons
+ * write, Pi's add-on's note, Hermes's word that it answers one question and ends, a reopened run's
+ * name, and the three that bind a workspace It started (`WORKSPACE_VARS`). This program may itself
+ * be running inside a conversation, or inside a run It started, and an app it starts is a
+ * conversation of its own: with any of these in its environment, the `it` its agent runs would
+ * act for the conversation this program was started from, or bind a workspace to the wrong one.
+ * And Electron's switch that has a program of its run as Node, which T3 Code's server is started
+ * with, and which would have any Electron app an agent starts do the same.
+ */
+export const SESSION_MARKS: readonly string[] = [
+  'CODEX_THREAD_ID',
+  'OPENCLAW_SESSION_ID',
+  'HERMES_SESSION_ID',
+  'HERMES_SINGLE_QUERY_SESSION',
+  'OPENCODE_SESSION_ID',
+  'PI_SESSION_ID',
+  'CLAUDE_CODE_SESSION_ID',
+  'IT_HARNESS',
+  'IT_SESSION',
+  'IT_PI_SESSION',
+  'IT_RUN',
+  'IT_WORKSPACE',
+  'IT_WORKSPACE_FOR',
+  'IT_WORKSPACE_SESSION',
+  'ELECTRON_RUN_AS_NODE',
+]
+/** An environment without any of `SESSION_MARKS`, however its names are written on Windows, where a variable's name is the same in any capitals. */
+export function withoutMarks(env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  const marks = new Set(SESSION_MARKS)
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !marks.has(platform === 'win32' ? k.toUpperCase() : k)))
 }
 
 /**
@@ -1965,6 +2036,53 @@ export function sessionAsked(
   return as(nearest, true)
 }
 
+/** The pattern of a workspace's id, as the backend makes one. */
+export { WORKSPACE_ID }
+/**
+ * The variables an agent app that It starts for a workspace is given: the workspace's id, the app
+ * It started, and, where It chose the conversation's id itself (Claude Code's), that id. The `it`
+ * command the agent runs reads them (`workspaceAsked`), and binds the workspace to its own
+ * conversation only where they say that this conversation is the one It started.
+ */
+export const WORKSPACE_VARS = { id: 'IT_WORKSPACE', app: 'IT_WORKSPACE_FOR', session: 'IT_WORKSPACE_SESSION' } as const
+
+/** A workspace It started, and the conversation an `it` command runs in, which the command tells It is the workspace's. */
+export interface Binding {
+  workspace: string
+  conversation: { harness: string; id: string }
+}
+
+/**
+ * The workspace this command's conversation was started for, with the conversation, or nothing.
+ * An app It starts for a workspace hands the variables It gave it to everything it starts, so
+ * they reach commands of other conversations too: of a helper the agent starts, and of another
+ * agent app started from inside this one, which runs a conversation of its own and must not take
+ * the workspace. So the workspace is given with the conversation only where all of this holds:
+ *
+ * - its id has the shape a workspace's id has, and the app It started is named;
+ * - the conversation the command runs in is known (`sessionAsked`), and is not a choice among
+ *   the marks of several apps;
+ * - it is a conversation of the app It started: a different app started from inside it is not;
+ * - and where It chose the conversation's id itself, it is that very conversation: a second
+ *   conversation of the same app, started from inside the first, has an id of its own.
+ *
+ * Where It could not choose the id (every app but Claude Code), a second conversation of the
+ * same app started inside the first one can still be taken for it, if it runs `it` before the
+ * first one ever does: the backend binds a workspace once, to the first conversation that says it
+ * is the workspace's, and refuses every other.
+ */
+export function workspaceAsked(e: NodeJS.ProcessEnv = process.env, ...given: [asked?: Asking | undefined]): Binding | undefined {
+  const workspace = e[WORKSPACE_VARS.id]
+  const app = e[WORKSPACE_VARS.app]
+  if (!workspace || !WORKSPACE_ID.test(workspace) || !app) return undefined
+  // Which conversation this is, asked only of a command that names a workspace: every command asks this, and most name none
+  const asked = given.length ? given[0] : sessionAsked(e)
+  if (!asked || asked.unsettled.length > 0 || asked.session.harness !== app) return undefined
+  const chosen = e[WORKSPACE_VARS.session]
+  if (chosen && chosen !== asked.session.id) return undefined
+  return { workspace, conversation: { harness: asked.session.harness, id: asked.session.id } }
+}
+
 /**
  * Whether Codex may be the agent app that ran this command: the app whose conversation it was
  * taken to be in, or one whose mark was on it too where which app ran it could not be told.
@@ -2063,4 +2181,33 @@ export function joinLine(pasted: string): { url: string; code: string } | undefi
     /--url[\s=]+["']?(https?:\/\/[^\s"']+)["']?/.exec(pasted)?.[1] ?? /(?:^|\s)["']?(https?:\/\/(?!itcan\.do|github\.com\/)[^\s"']+)["']?/.exec(pasted)?.[1]
   const code = /--code[\s=]+["']?([A-Za-z0-9_-]{6,64})["']?/.exec(pasted)?.[1] ?? /(?:^|\s)([A-Za-z0-9]{16,64})\s*$/.exec(pasted.trim())?.[1]
   return url && code ? { url, code } : undefined
+}
+
+/** How long a step of a start may take before it is written in the log, by its name and how many milliseconds it took. */
+export const SLOW_MS = 3000
+/**
+ * Writes in the log how long a step took, where it took longer than `SLOW_MS`: its name and a
+ * count of milliseconds, and nothing else. A machine whose start is slow then says where the
+ * time went, as on a Windows runner, which nobody working on It can watch.
+ */
+export function tookSaid(say: (line: string) => void, name: string, since: number): void {
+  const ms = Math.round(performance.now() - since)
+  if (ms > SLOW_MS) say(`timing: ${name} ${ms}ms`)
+}
+/**
+ * Writes in the log each time this program could do nothing for longer than `SLOW_MS`, as where
+ * something it ran held it up without letting anything else run, with how many milliseconds:
+ * nothing it answers, a connector's add-ons and `it status` among them, is answered meanwhile.
+ * Stopped with what it returns.
+ */
+export function stallsSaid(say: (line: string) => void, name: string): () => void {
+  let last = performance.now()
+  const timer = setInterval(() => {
+    const now = performance.now()
+    const late = Math.round(now - last - 1000)
+    if (late > SLOW_MS) say(`timing: ${name}_held ${late}ms`)
+    last = now
+  }, 1000)
+  timer.unref?.()
+  return () => clearInterval(timer)
 }

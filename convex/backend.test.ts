@@ -55,6 +55,8 @@ let content: {
   /** How many deletions it is next to answer as one that got nowhere: there is more, and nothing was removed. */
   stuckNext: number
   garbleNext: number
+  /** What it answers when asked to move a showing on. Left out, it moves it, and no `<style>` differs. */
+  advances?: (body: any) => unknown
 }
 /**
  * Stands in for the service where it sends notifications for the backend. It records what it
@@ -104,6 +106,10 @@ beforeEach(() => {
         return new Response('{"removed": 10, "mo', { status: 200 })
       }
       if (op === 'read') return new Response(JSON.stringify({ html: 'x'.repeat(100), bytes: 100, sha256: sha }))
+      if (op === 'advance') {
+        const said = content.advances ? content.advances(body) : { moved: true, styles: [] }
+        return said instanceof Response ? said : new Response(JSON.stringify(said))
+      }
       if (op === 'verify') return new Response(JSON.stringify({ ok: content.verifyOk, missing: content.verifyOk ? [] : ['index.html'] }))
       if (op === 'delete' && content.stuckNext > 0) {
         content.stuckNext--
@@ -2720,9 +2726,16 @@ describe('clicks and their delivery', () => {
     await m.as.mutation(api.delivery.claim, { ids: [first] })
     const later = await t.run(async (ctx) => {
       const { _id, _creationTime, ...base } = (await ctx.db.get(first))!
-      await ctx.db.patch(base.artifactId, { stoppedThrough: Date.now() })
+      // A stop written after all of these and before the last, as a stop is that has its place among the person's clicks
+      await ctx.db.patch(base.artifactId, { stoppedThrough: Date.now(), stoppedSequence: base.sequence! + 1 })
       for (let i = 1; i < 64; i++) await ctx.db.insert('actions', { ...base, clientActionId: `stopped-${i}` })
-      return ctx.db.insert('actions', { ...base, clientActionId: 'after-stop', createdAt: Date.now() + 1, madeAt: Date.now() + 1 })
+      return ctx.db.insert('actions', {
+        ...base,
+        clientActionId: 'after-stop',
+        createdAt: Date.now() + 1,
+        madeAt: Date.now() + 1,
+        sequence: base.sequence! + 2,
+      })
     })
     expect(await m.as.mutation(api.delivery.giveBackBatch, {})).toMatchObject({ back: [], done: false })
     expect(await t.run((ctx) => ctx.db.get(first))).toMatchObject({ delivery: 'handed_off', route: 'stopped' })
@@ -4145,6 +4158,27 @@ describe('showing a page', () => {
     expect(await code(open('f'.repeat(32)))).toBe('conflict')
   })
 
+  test('opening from a card gives one signed ticket for the right page and display', async () => {
+    const { t, alice, p, open } = await showing()
+    const args = { artifactId: p.artifactId, displayKey: displayKey('alice') }
+    const made = await alice.browser.action(api.mounts.openPage, args)
+    expect(Object.keys(made).sort()).toEqual(['mountId', 'ticket', 'version'])
+    const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
+    const { payload } = await jwtVerify(made.ticket, jwks, { issuer: SITE, audience: 'it-content' })
+    expect(payload).toMatchObject({ sub: made.mountId, m: made.mountId, a: p.artifactId, v: '1', d: alice.display.id, e: 0 })
+    expect(payload.exp! - payload.iat!).toBe(60)
+    expect(await code(open(made.mountId))).toBe('conflict')
+    const bob = await person(t, 'bob')
+    expect(await code(bob.browser.action(api.mounts.openPage, { ...args, displayKey: displayKey('bob') }))).toBe('not_found')
+    expect(await code(t.action(api.mounts.openPage, args))).toBe('unauthenticated')
+  })
+
+  test('the combined request uses the ordinary limit for opening a page', async () => {
+    const { alice, p, show } = await showing()
+    for (let i = 0; i < 60; i++) await show()
+    expect(await code(alice.browser.action(api.mounts.openPage, { artifactId: p.artifactId, displayKey: displayKey('alice') }))).toBe('rate_limited')
+  })
+
   test('showings asked for at the same moment are each given a mount of their own', async () => {
     const { show } = await showing()
     const made = await Promise.all(Array.from({ length: 6 }, () => show()))
@@ -4236,6 +4270,245 @@ describe('showing a page', () => {
     await vi.advanceTimersByTimeAsync(2 * 3_600_000)
     await t.mutation(internal.retention.sweepRecords, {})
     expect((await t.run((ctx) => ctx.db.query('mounts').collect())).map((r) => r.mountId)).toEqual([later.mountId])
+  })
+
+  describe('an open showing, when its page is published again', () => {
+    const shaOf = (n: number) => n.toString(16).padStart(64, '0')
+    const files = (over: Record<string, number> = {}) =>
+      Object.entries({ 'index.html': 1, 'style.css': 2, ...over }).map(([path, n]) => ({ path, size: 100, sha256: shaOf(n) }))
+    /** Alice with a page of two files open on her display, its ticket given, and a way to publish it again. */
+    async function open(first: Record<string, unknown> = {}) {
+      const t = backend()
+      const alice = await person(t, 'alice')
+      const m = await machineOf(t, 'alice')
+      const p = await publish(m, 'plan', { files: files(), ...first })
+      const mount = await alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: displayKey('alice') })
+      await alice.browser.action(api.mounts.ticket, { mountId: mount.mountId })
+      const again = (over: Record<string, number> = {}, extra: Record<string, unknown> = {}) => publish(m, 'plan', { files: files(over), ...first, ...extra })
+      const advance = () => alice.browser.action(api.mounts.advance, { mountId: mount.mountId })
+      const row = () => t.run(async (ctx) => (await ctx.db.query('mounts').collect()).find((r) => r.mountId === mount.mountId)!)
+      /** The showing is of the newest version, as after it was moved on, or shown afresh, which leaves the same behind. */
+      const advanced = () =>
+        t.run(async (ctx) => {
+          const shown = (await ctx.db.query('mounts').collect()).find((r) => r.mountId === mount.mountId)!
+          await ctx.db.patch(shown._id, { version: (await ctx.db.get(shown.artifactId))!.currentVersion! })
+        })
+      /** Another showing of the page on the same display, of the version that is newest by then. */
+      const next = () => alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: displayKey('alice') })
+      const handsOn = (to: string) => alice.browser.query(api.mounts.handsOn, { from: mount.mountId, to })
+      return { t, alice, m, p, mount, again, advance, advanced, row, next, handsOn }
+    }
+
+    test('where only its styles may have changed the content service is asked to move it on, and it is of the new version once that has', async () => {
+      const { t, alice, p, mount, again, advance, row } = await open()
+      await again({ 'index.html': 3, 'style.css': 4 })
+      content.advances = () => ({ moved: true, styles: [['a{color:red}', 'a{color:blue}']] })
+      const before = content.calls.length
+      const moved = await advance()
+      expect(moved).toEqual({ version: 2, changed: expect.anything(), styles: [['a{color:red}', 'a{color:blue}']] })
+      if ('fresh' in moved) throw new Error(moved.fresh)
+      expect(moved.changed.sort()).toEqual(['index.html', 'style.css'])
+      // Asked of the content service, signed as everything asked of it is, and naming the showing, whose it is, both versions and the document that differs
+      const asked = content.calls.slice(before)
+      expect(asked.map((c) => c.op)).toEqual(['advance'])
+      const ask = asked[0]!.body
+      expect(ask).toEqual({
+        mount: mount.mountId,
+        userId: alice.user,
+        displayId: alice.display.id,
+        epoch: 0,
+        from: expect.stringMatching(/^u\/[^/]+\/[^/]+\/1\/$/),
+        prefix: expect.stringMatching(/^u\/[^/]+\/[^/]+\/2\/$/),
+        h: 'index.html',
+      })
+      expect(ask.from.split('/').slice(0, 3)).toEqual(ask.prefix.split('/').slice(0, 3))
+      expect(ask.prefix).toContain(p.artifactId)
+      const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
+      const { payload } = await jwtVerify(asked[0]!.token, jwks, { issuer: SITE, audience: 'it-control' })
+      expect(payload.sub).toBe('advance')
+      // The showing is of the new version from then on, and is not asked about again
+      expect((await row()).version).toBe(2)
+      expect(await advance()).toEqual({ fresh: 'this showing cannot be moved on' })
+      expect(content.calls.length).toBe(before + 1)
+      // With a stylesheet alone, no document is named: there is none to compare
+      await again({ 'index.html': 3, 'style.css': 5 })
+      content.advances = undefined
+      expect(await advance()).toEqual({ version: 3, changed: ['style.css'], styles: [] })
+      expect(content.calls.at(-1)!.body.h).toBeUndefined()
+      expect((await row()).version).toBe(3)
+    })
+
+    test('where the content service does not move it on, it is shown afresh and stays of the version it was', async () => {
+      const cases: [string, (body: unknown) => unknown, RegExp][] = [
+        ['the document differs in more than its styles', () => ({ moved: false, why: 'more_than_styles' }), /more than the page’s styles/],
+        ['a style that differs had the same words as another', () => ({ moved: false, why: 'styles_alike' }), /same words as another/],
+        ['more of its styles differ than are handed to a page', () => ({ moved: false, why: 'styles_too_long' }), /more of the page’s styles changed/],
+        ['the showing is not the one it knows', () => ({ moved: false, why: 'not_that_showing' }), /could not be moved on/],
+        ['it refuses what it was asked', () => new Response(null, { status: 400 }), /could not be moved on/],
+        ['it cannot be reached', () => new Response(null, { status: 503 }), /could not be moved on/],
+        ['it answers with something else', () => ({ ok: true }), /could not be moved on/],
+        ['it answers with styles that are none', () => ({ moved: true, styles: [['a', 1]] }), /could not be moved on/],
+        ['it answers with what cannot be read', () => new Response('{"moved": tr'), /could not be moved on/],
+      ]
+      for (const [what, answers, why] of cases) {
+        const s = await open()
+        await s.again({ 'index.html': 3 })
+        content.advances = answers
+        expect([what, await s.advance()]).toEqual([what, { fresh: expect.stringMatching(why) }])
+        expect([what, (await s.row()).version]).toEqual([what, 1])
+      }
+    })
+
+    test('it is to be shown afresh where more than its styles changed, and the content service is not asked', async () => {
+      const cases: [string, (s: Awaited<ReturnType<typeof open>>) => Promise<unknown>, RegExp][] = [
+        ['published again as it is', (s) => s.again(), /as it is/],
+        ['a script of the page changed', (s) => s.again({ 'app.js': 5 }), /more than the page’s styles/],
+        [
+          'a picture changed',
+          (s) =>
+            s
+              .again({ 'logo.svg': 5 })
+              .then(s.advanced)
+              .then(() => s.again({ 'logo.svg': 6 })),
+          /more than the page’s styles/,
+        ],
+        ['a stylesheet was added', (s) => s.again({ 'more.css': 5 }), /more than the page’s styles/],
+        ['a file was taken away', (s) => s.again({}, { files: files().filter((f) => f.path !== 'style.css') }), /more than the page’s styles/],
+        [
+          'two documents changed',
+          (s) =>
+            s
+              .again({ 'more.html': 5 })
+              .then(s.advanced)
+              .then(() => s.again({ 'index.html': 6, 'more.html': 7 })),
+          /more than the page’s styles/,
+        ],
+        ['it was published twice since', (s) => s.again({ 'style.css': 5 }).then(() => s.again({ 'style.css': 6 })), /more than once/],
+      ]
+      for (const [what, publishIt, why] of cases) {
+        const s = await open()
+        await publishIt(s)
+        const moved = await s.advance()
+        expect([what, moved]).toEqual([what, { fresh: expect.stringMatching(why) }])
+        expect([what, content.calls.filter((c) => c.op === 'advance')]).toEqual([what, []])
+      }
+      // An earlier version put back
+      const back = await open()
+      await back.again({ 'index.html': 3 })
+      await back.advanced()
+      await back.m.as.mutation(api.artifacts.rollback, { slug: 'plan', version: 1 })
+      expect(await back.advance()).toEqual({ fresh: expect.stringMatching(/earlier version/) })
+      expect((await back.row()).version).toBe(2)
+    })
+
+    test('where another may have published it, it is shown afresh, and nothing of the old document may be handed to the new', async () => {
+      const mine = { harness: 'claude-code', id: 'session-1' }
+      const cases: [string, (s: Awaited<ReturnType<typeof open>>) => Promise<unknown>][] = [
+        ['another conversation published it', (s) => s.again({ 'style.css': 3 }, { session: { harness: 'claude-code', id: 'session-2' }, take: true })],
+        ['another agent published it', (s) => s.again({ 'style.css': 3 }, { agent: 'someone-else' })],
+        [
+          'another agent published it twice',
+          (s) => s.again({ 'style.css': 3 }, { agent: 'someone-else' }).then(() => s.again({ 'style.css': 4 }, { agent: 'someone-else' })),
+        ],
+      ]
+      for (const [what, publishIt] of cases) {
+        const s = await open({ session: mine })
+        await publishIt(s)
+        expect([what, await s.advance()]).toEqual([what, { fresh: 'it was published by another' }])
+        expect([what, (await s.row()).version]).toEqual([what, 1])
+        expect([what, content.calls.filter((c) => c.op === 'advance')]).toEqual([what, []])
+        expect([what, await s.handsOn((await s.next()).mountId)]).toEqual([what, false])
+      }
+      // Another machine's publish
+      const s = await open()
+      const other = await machineOf(s.t, 'alice', 'server')
+      await publish(other, 'plan', { files: files({ 'style.css': 3 }) })
+      expect(await s.advance()).toEqual({ fresh: 'it was published by another' })
+      expect(await s.handsOn((await s.next()).mountId)).toBe(false)
+    })
+
+    test('what was typed into one showing is handed to another only of the same page, person and display, and from the same publisher', async () => {
+      const s = await open({ session: { harness: 'claude-code', id: 'session-1' } })
+      const { t, alice, mount, again, handsOn, next } = s
+      // The same version, as when a showing is made again for itself
+      expect(await handsOn((await next()).mountId)).toBe(true)
+      // A later version from the same conversation, however much of the page it changed, and an earlier one put back
+      await again({ 'app.js': 5 })
+      await again({ 'app.js': 6 })
+      const third = await next()
+      expect(await handsOn(third.mountId)).toBe(true)
+      expect(await alice.browser.query(api.mounts.handsOn, { from: third.mountId, to: mount.mountId })).toBe(false)
+      // No showing at all, a card's preview, and one on another display of hers
+      expect(await handsOn('f'.repeat(32))).toBe(false)
+      const preview = await alice.browser.mutation(api.mounts.create, { artifactId: s.p.artifactId, displayKey: displayKey('alice'), picture: true })
+      expect(await handsOn(preview.mountId)).toBe(false)
+      const tv = await paired(t, 'alice', 'screen', 'alice-tv-display-key-01')
+      const onTv = await tv.browser.mutation(api.mounts.create, { artifactId: s.p.artifactId, displayKey: 'alice-tv-display-key-01' })
+      expect(await handsOn(onTv.mountId)).toBe(false)
+      expect(await tv.browser.query(api.mounts.handsOn, { from: mount.mountId, to: onTv.mountId })).toBe(false)
+      // Another page of hers
+      const m = await machineOf(t, 'alice')
+      const elsewhere = await publish(m, 'other', { files: files() })
+      const there = await alice.browser.mutation(api.mounts.create, { artifactId: elsewhere.artifactId, displayKey: displayKey('alice') })
+      expect(await handsOn(there.mountId)).toBe(false)
+      // Another person, and nobody
+      const bob = await person(t, 'bob')
+      expect(await bob.browser.query(api.mounts.handsOn, { from: mount.mountId, to: third.mountId })).toBe(false)
+      expect(await code(t.query(api.mounts.handsOn, { from: mount.mountId, to: third.mountId }))).toBe('unauthenticated')
+      // Once another conversation has taken the page over, nothing is handed to its version
+      await again({ 'app.js': 7 }, { session: { harness: 'claude-code', id: 'session-2' }, take: true })
+      expect(await handsOn((await next()).mountId)).toBe(false)
+      expect(await handsOn(third.mountId)).toBe(true)
+      // Signed out since: nothing is handed on from what was shown before
+      await alice.browser.mutation(api.displays.signOut, { key: displayKey('alice') })
+      await settle(t)
+      expect(await handsOn(third.mountId)).toBe(false)
+    })
+
+    test('only the showing’s own person and display move it on, and only while it is theirs to show', async () => {
+      const { t, alice, p, mount, again, advance, row } = await open()
+      const no = { fresh: 'this showing cannot be moved on' }
+      // Of the newest version already
+      expect(await advance()).toEqual(no)
+      await again({ 'style.css': 3 })
+      expect(await alice.browser.action(api.mounts.advance, { mountId: 'f'.repeat(32) })).toEqual(no)
+      // Another person, another display of hers, and a machine: each is told the same, and no more
+      const bob = await person(t, 'bob')
+      expect(await bob.browser.action(api.mounts.advance, { mountId: mount.mountId })).toEqual(no)
+      const tv = await paired(t, 'alice', 'screen', 'alice-tv-display-key-01')
+      expect(await tv.browser.action(api.mounts.advance, { mountId: mount.mountId })).toEqual(no)
+      expect(await code(t.action(api.mounts.advance, { mountId: mount.mountId }))).toBe('unauthenticated')
+      // A showing whose ticket was never given
+      const unopened = await alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: displayKey('alice') })
+      expect(await alice.browser.action(api.mounts.advance, { mountId: unopened.mountId })).toEqual(no)
+      // For none of them was the content service asked, or the showing moved
+      expect(content.calls.filter((c) => c.op === 'advance')).toEqual([])
+      expect((await row()).version).toBe(1)
+      // No function a browser can call says a showing has moved on: it is noted by the backend alone, once the content service has moved it
+      const mounts = (await modules['./mounts.ts']!()) as Record<string, { isPublic?: boolean }>
+      expect(
+        Object.keys(mounts)
+          .filter((name) => mounts[name]?.isPublic === true)
+          .sort(),
+      ).toEqual(['advance', 'create', 'handsOn', 'openPage', 'ticket'])
+      expect(await advance()).toMatchObject({ version: 2 })
+      // Signed out since: nothing is moved on for what was shown before
+      await again({ 'style.css': 4 })
+      await alice.browser.mutation(api.displays.signOut, { key: displayKey('alice') })
+      await settle(t)
+      expect(await advance()).toEqual(no)
+      expect((await row()).version).toBe(2)
+    })
+
+    test('asking is counted, whatever the answer, and apart from opening a page: a page published many times over leaves opening one alone', async () => {
+      const { alice, p, advance } = await open()
+      // Asked of a showing that is not to be moved on at all, it is counted the same
+      let refused = 0
+      for (let i = 0; i < 130; i++) if ((await code(advance())) === 'rate_limited') refused++
+      expect(refused).toBeGreaterThan(0)
+      dropWhatAFailedCallScheduled()
+      expect(await code(alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: displayKey('alice') }))).toBe('ok')
+    })
   })
 
   test('a mount left too long gives no ticket', async () => {
@@ -4340,6 +4613,188 @@ describe('showing a page', () => {
     expect((await m.as.mutation(api.displays.show, { slug: 'plan', display: 'kitchen' })).displays).toEqual(['Kitchen'])
     expect((await alice.browser.query(api.displays.mine, { key: displayKey('alice') }))?.showing?.slug).toBe('plan')
     expect(await code(m.as.mutation(api.displays.show, { slug: 'plan', display: 'Garage' }))).toBe('not_found')
+  })
+})
+
+describe('still pictures of pages', () => {
+  // The first bytes of a PNG, which is all the backend reads of a picture
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]).buffer
+  async function opened() {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    const p = await publish(m, 'plan')
+    const key = displayKey('alice')
+    const { mountId } = await alice.browser.action(api.mounts.openPage, { artifactId: p.artifactId, displayKey: key })
+    const index = () => alice.browser.query(api.pictures.index, { displayKey: key })
+    const keep = (extra: Record<string, unknown> = {}) =>
+      alice.browser.mutation(api.pictures.keep, { mountId, version: 1, revision: 0, scheme: 'dark' as const, bytes: PNG, ...extra })
+    const revision = async () => (await m.as.query(api.state.get, { slug: 'plan' })).revision
+    return { t, alice, m, p, key, mountId, index, keep, revision }
+  }
+
+  test('a still copy is given only under a page opened on this display, as a still copy of the newest version', async () => {
+    const { t, alice, m, p, key, mountId } = await opened()
+    const { ticket, version } = await alice.browser.action(api.pictures.still, { mountId })
+    expect(version).toBe(1)
+    const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
+    const { payload } = await jwtVerify(ticket, jwks, { issuer: SITE, audience: 'it-content' })
+    expect(payload).toMatchObject({ k: 'still', a: p.artifactId, v: '1', d: alice.display.id, e: 0 })
+    // A showing of its own, which is not the page that is open
+    expect(payload.m).toMatch(/^[0-9a-f]{32}$/)
+    expect([payload.sub === payload.m, payload.m === mountId]).toEqual([true, false])
+    expect(payload.exp! - payload.iat!).toBe(60)
+    // Of the newest version, whatever the open showing is of
+    await publish(m, 'plan')
+    expect((await alice.browser.action(api.pictures.still, { mountId })).version).toBe(2)
+    // Nothing that is not a page opened here: a showing with no ticket given, a card's preview, someone else's, no one's
+    const made = await alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: key })
+    expect(await code(alice.browser.action(api.pictures.still, { mountId: made.mountId }))).toBe('conflict')
+    const preview = await alice.browser.mutation(api.mounts.create, { artifactId: p.artifactId, displayKey: key, picture: true })
+    await alice.browser.action(api.mounts.ticket, { mountId: preview.mountId })
+    expect(await code(alice.browser.action(api.pictures.still, { mountId: preview.mountId }))).toBe('conflict')
+    expect(await code(alice.browser.action(api.pictures.still, { mountId: 'f'.repeat(32) }))).toBe('conflict')
+    const bob = await person(t, 'bob')
+    expect(await code(bob.browser.action(api.pictures.still, { mountId }))).toBe('conflict')
+    expect(await code(t.action(api.pictures.still, { mountId }))).toBe('unauthenticated')
+    expect(await code(m.as.action(api.pictures.still, { mountId }))).toBe('forbidden')
+  })
+
+  test('a picture is kept only of the page as it is now, and a screen is told of it only while the page is so', async () => {
+    const { alice, m, key, index, keep, revision } = await opened()
+    expect(await index()).toEqual([])
+    expect(await keep()).toEqual({ kept: true })
+    const [one] = (await index())!
+    expect(one).toMatchObject({ scheme: 'dark', type: 'image/png' })
+    // The same page and state drawn again, as by another display, is passed over
+    expect(await keep()).toEqual({ kept: false })
+    // A change of the page's state: the picture is of the page no more, and one drawn before the change comes too late
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":2}' })
+    expect(await index()).toEqual([])
+    expect(await keep()).toEqual({ kept: false })
+    expect(await keep({ revision: await revision() })).toEqual({ kept: true })
+    expect(await index()).toHaveLength(1)
+    // Another version
+    await publish(m, 'plan')
+    expect(await index()).toEqual([])
+    expect(await keep({ revision: await revision() })).toEqual({ kept: false })
+    expect(await keep({ version: 2, revision: await revision() })).toEqual({ kept: true })
+    // One of each scheme, the newest taking the place of the one before, file and all
+    expect(await keep({ version: 2, revision: await revision(), scheme: 'light' })).toEqual({ kept: true })
+    const kept = (await index())!
+    expect(kept.map((k) => k.scheme).sort()).toEqual(['dark', 'light'])
+    const files = await alice.browser.query(api.pictures.files, { displayKey: key, files: kept.map((k) => k.file) })
+    expect(files.map((f) => new Uint8Array(f.bytes)[0])).toEqual([0x89, 0x89])
+    expect(await alice.browser.query(api.pictures.files, { displayKey: key, files: [one!.file] })).toEqual([])
+  })
+
+  test('what is no picture, or too large a one, is refused', async () => {
+    const { keep } = await opened()
+    expect(await code(keep({ bytes: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]).buffer }))).toBe('invalid')
+    const large = new Uint8Array(300 * 1024 + 1)
+    large.set(new Uint8Array(PNG))
+    expect(await code(keep({ bytes: large.buffer }))).toBe('invalid')
+  })
+
+  test('a display locked or signed out since draws no picture, and a locked one is shown none', async () => {
+    const { t, alice, p, index, keep } = await opened()
+    expect(await keep()).toEqual({ kept: true })
+    await alice.browser.action(api.displays.lock, { displayId: alice.display.id, artifactId: p.artifactId })
+    expect(await index()).toBeNull()
+    expect(await code(keep({ scheme: 'light' }))).toBe('conflict')
+    await alice.browser.mutation(api.displays.unlock, { displayId: alice.display.id })
+    // A lock raises the display's sign-out number: what was opened before it draws nothing after
+    expect(await code(keep({ scheme: 'light' }))).toBe('conflict')
+    await t.run(async (ctx) => {
+      const d = (await ctx.db.query('displays').collect()).find((x) => x._id === alice.display.id)!
+      expect(d.lockedTo).toBeUndefined()
+    })
+    expect(await index()).toHaveLength(1)
+  })
+
+  test('the pictures of a page go with it', async () => {
+    const { t, m, index, keep } = await opened()
+    expect(await keep()).toEqual({ kept: true })
+    await m.as.mutation(api.artifacts.remove, { slug: 'plan' })
+    expect(await index()).toEqual([])
+    await settle(t)
+    expect(await t.run(async (ctx) => [(await ctx.db.query('pictures').collect()).length, (await ctx.db.query('pictureFiles').collect()).length])).toEqual([
+      0, 0,
+    ])
+  })
+
+  test('the service is told of the pages with no picture of them as they are now, with their state, and keeps what it draws only of the page as it is', async () => {
+    const { t, m, p, keep, revision } = await opened()
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":5}' })
+    const { wanted } = await t.query(internal.pictures._offlineWanted, { most: 3 })
+    expect(wanted).toEqual([
+      { artifactId: p.artifactId, version: 1, revision: await revision(), prefix: expect.stringMatching(/\/1\/$/), state: '{"total":5}' },
+    ])
+    // What it has tried it says, and is not given again
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3, skip: [`${p.artifactId}:1:${await revision()}`] })).wanted).toEqual([])
+    // Drawn before the page changed: not kept. Drawn of it as it is: kept, and the page is wanted no more
+    const offline = (extra: Record<string, unknown> = {}) =>
+      t.mutation(internal.pictures._keepOffline, { artifactId: p.artifactId, version: 1, revision: 0, scheme: 'dark' as const, bytes: PNG, ...extra })
+    expect(await offline()).toEqual({ kept: false })
+    expect(await offline({ version: 2, revision: await revision() })).toEqual({ kept: false })
+    expect(await offline({ revision: await revision() })).toEqual({ kept: true })
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
+    // One a browser drew in the other scheme is kept beside it, as any is
+    expect(await keep({ revision: await revision(), scheme: 'light' })).toEqual({ kept: true })
+    // A page deleted since: nothing is kept, and nothing is wanted
+    await m.as.mutation(api.artifacts.remove, { slug: 'plan' })
+    expect(await offline({ revision: await revision().catch(() => 0) })).toEqual({ kept: false })
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
+  })
+
+  test('every page comes to the service in turn, the oldest too, a few at each asking, and again from the newest once all have', async () => {
+    const t = backend()
+    await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    // Forty pages, each published: one as a person's agent publishes it, and the rest as copies of its record, oldest first
+    const first = await publish(m, 'page-0')
+    const made: string[] = [first.artifactId]
+    await t.run(async (ctx) => {
+      const { _id, _creationTime, ...page } = (await ctx.db.get(first.artifactId as Id<'artifacts'>))!
+      for (let i = 1; i < 40; i++) made.push(await ctx.db.insert('artifacts', { ...page, slug: `page-${i}`, updatedAt: page.updatedAt + i }))
+    })
+    // The service goes on from where each answer says, as it does while there are more
+    const given: string[] = []
+    let cursor: string | null = null
+    let askings = 0
+    do {
+      const said: { wanted: { artifactId: string }[]; cursor: string | null } = await t.query(internal.pictures._offlineWanted, {
+        most: 4,
+        skip: given.map((id) => `${id}:1:0`),
+        cursor,
+      })
+      expect(said.wanted.length).toBeLessThanOrEqual(4 + 12)
+      given.push(...said.wanted.map((w) => w.artifactId))
+      cursor = said.cursor
+      askings += 1
+    } while (cursor !== null && askings < 20)
+    // Every page, each once, the first made among them, in a few askings
+    expect([...given].sort()).toEqual([...made].sort())
+    expect(askings).toBeLessThanOrEqual(5)
+    // Once every page has been come to, the next asking begins with the newest again
+    const again = await t.query(internal.pictures._offlineWanted, { most: 4, cursor: null })
+    expect(again.wanted[0]?.artifactId).toBe(made.at(-1))
+  })
+
+  test('only the service reaches what is drawn on its machine: a browser and a machine have the rest', async () => {
+    const pictures = (await import('./pictures')) as unknown as Record<string, { isPublic?: boolean }>
+    expect(
+      Object.keys(pictures)
+        .filter((name) => pictures[name]?.isPublic === true)
+        .sort(),
+    ).toEqual(['files', 'index', 'keep', 'still'])
+    expect([pictures._offlineWanted?.isPublic, pictures._keepOffline?.isPublic]).toEqual([undefined, undefined])
+  })
+
+  test('a display draws only so many copies a minute', async () => {
+    const { alice, mountId } = await opened()
+    for (let i = 0; i < 12; i++) await alice.browser.action(api.pictures.still, { mountId })
+    expect(await code(alice.browser.action(api.pictures.still, { mountId }))).toBe('rate_limited')
   })
 })
 
@@ -4504,6 +4959,8 @@ describe('displays and machines', () => {
         'actions.madeAt',
         'delivery.inboxPage.held',
         'mounts.picture',
+        'mounts.openPage',
+        'pictures.still',
         'displays.show.displayId',
         'notifications.send.displayId',
         'displays.report',
@@ -4518,6 +4975,18 @@ describe('displays and machines', () => {
         'artifacts.take.unowned',
         'turns.say',
         'machines.notLoaded',
+        'workspaces.start',
+        'workspaces.pin',
+        'attention.call',
+        'displays.screens',
+        'displays.showOn',
+        'workspaces.archived',
+        'workspaces.prompt',
+        'workspaces.showOn',
+        'workspaces.files',
+        'mounts.advance',
+        'delivery.receipts',
+        'displays.used',
       ],
       now: expect.any(Number),
     })
@@ -5326,6 +5795,36 @@ describe('whether a turn of a page’s conversation is running, as its machine s
     // A screen that shows the page is told as the owner's browser is
     const screen = await paired(t, 'alice', 'screen', 'alice-screen-key-001')
     expect((await screen.browser.query(api.artifacts.get, { slug: 'plan' })).turn).toEqual({ since: began + 26_000, endedAt: null })
+  })
+
+  test('the list of pages says the same of each page’s turn as the page does, with when its machine was heard from, so that a card can say its agent is at work', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    await publish(m, 'plan', { session: SESSION })
+    await publish(m, 'second', { session: SESSION })
+    await publish(m, 'other', { session: { harness: 'claude-code', id: 'sess-2' } })
+    await publish(m, 'nobodys')
+    const work = async () => Object.fromEntries((await alice.browser.query(api.artifacts.list, {})).map((p) => [p.slug, p.work]))
+    expect(Object.values(await work()).map((w) => w.turn)).toEqual([null, null, null, null])
+    const began = Date.now()
+    await m.as.mutation(api.turns.say, { for: SESSION, running: true })
+    const running = await work()
+    // Every page of that conversation, and of no other
+    expect([running.plan?.turn, running.second?.turn, running.other?.turn, running.nobodys?.turn]).toEqual([
+      { since: began, endedAt: null },
+      { since: began, endedAt: null },
+      null,
+      null,
+    ])
+    expect(running.plan).toEqual(
+      (({ turn, machineSeenAt, stoppedAt }) => ({ turn, machineSeenAt, stoppedAt }))(await alice.browser.query(api.artifacts.get, { slug: 'plan' })),
+    )
+    await vi.advanceTimersByTimeAsync(4000)
+    await m.as.mutation(api.turns.say, { for: SESSION, running: false })
+    expect((await work()).plan?.turn).toEqual({ since: began, endedAt: began + 4000 })
+    // What its agent said above a page is told with when, since that is no change to the page
+    expect((await alice.browser.query(api.artifacts.list, {})).find((p) => p.slug === 'plan')?.saidAt).toBeNull()
   })
 
   test('a turn said to have ended that was never said to be running is nothing to keep', async () => {
@@ -8384,35 +8883,263 @@ describe('more cases at the edges', () => {
 })
 
 describe('a step of publishing that the backend gave up on because another touched the same record', () => {
-  test('is asked again by the action itself, a few times, and nothing else is', async () => {
-    const { overClashes, clashed } = await import('./lib/clash')
-    vi.useRealTimers()
+  test('is asked again by the action itself until it is let through, for a minute at most or the time its caller gives, as is one turned away, and nothing else is', async () => {
+    const { overClashes, askingUntil, clashed, CLASH_MS } = await import('./lib/clash')
     const clash = () =>
       new Error('Documents read from or written to the "tallies" table changed while this mutation was being run and on every subsequent retry.')
+    // The time is the test's own: it passes while a step is waited for, and while one runs
+    let now = 0
+    const pauses: number[] = []
+    const clock = {
+      now: () => now,
+      pause: async (ms: number) => {
+        pauses.push(ms)
+        now += ms
+      },
+    }
     let asked = 0
     expect(
       await overClashes(async () => {
         if (++asked < 3) throw clash()
         return 'done'
-      }),
+      }, clock),
     ).toBe('done')
     expect(asked).toBe(3)
+    expect(pauses).toHaveLength(2)
+    // One the backend turned away, having more to run or to write down than it could get to in time, is asked again in the same way
     asked = 0
+    const turnedAway = [
+      'Too many concurrent requests in a short period of time. Spread out your requests out over time or throttle them to avoid errors.',
+      'Too many concurrent commits in a short period of time. Spread your writes out over time or throttle them to avoid errors.',
+    ]
+    expect(
+      await overClashes(async () => {
+        if (++asked < 3) throw new Error(turnedAway[asked - 1])
+        return 'done'
+      }, clock),
+    ).toBe('done')
+    expect(asked).toBe(3)
+    // One that keeps being given up on is asked for as long as CLASH_MS says, each asking taking
+    // the half second it takes on a machine with little to spare, and is then given up on with
+    // the clash as the reason. No asking begins once that time is up.
+    now = 0
+    pauses.length = 0
+    const began: number[] = []
     await expect(
       overClashes(async () => {
-        asked++
+        began.push(now)
+        now += 500
         throw clash()
-      }),
+      }, clock),
     ).rejects.toSatisfy(clashed)
-    expect(asked).toBe(4)
+    expect(began.every((at) => at < CLASH_MS)).toBe(true)
+    // Given up on when the next asking would have begun too late, which is within one wait of that time
+    expect(now + 1050).toBeGreaterThanOrEqual(CLASH_MS)
+    // Far more often than the few times the backend asks by itself, and with a wait before each asking but the first
+    expect(began.length).toBeGreaterThan(10)
+    expect(pauses).toHaveLength(began.length - 1)
+    // Each wait is its own, between a twentieth of a second and what the asking's number allows, which is never much more than a second
+    expect(pauses.every((ms, i) => ms >= 50 && ms <= 50 + Math.min(150 * (i + 1), 1000))).toBe(true)
+    expect(new Set(pauses).size).toBe(pauses.length)
+    const longest = vi.spyOn(Math, 'random').mockReturnValue(1)
+    try {
+      now = 0
+      pauses.length = 0
+      await expect(
+        overClashes(async () => {
+          throw clash()
+        }, clock),
+      ).rejects.toSatisfy(clashed)
+      expect(pauses.slice(0, 8)).toEqual([200, 350, 500, 650, 800, 950, 1050, 1050])
+    } finally {
+      longest.mockRestore()
+    }
+    // A caller that waits less gives a shorter time, which is kept to in the same way
+    now = 0
+    began.length = 0
+    const until = askingUntil(4000, clock.now)
+    await expect(
+      overClashes(
+        async () => {
+          began.push(now)
+          now += 500
+          throw clash()
+        },
+        { ...clock, until },
+      ),
+    ).rejects.toSatisfy(clashed)
+    expect(began.length).toBeGreaterThan(2)
+    expect(began.every((at) => at < 4000)).toBe(true)
+    expect(now + 1050).toBeGreaterThanOrEqual(4000)
+    // A step that comes after it in the same action or route has the same time, and not a new
+    // one: begun with less than an asking left, it is asked once
     asked = 0
+    await expect(
+      overClashes(
+        async () => {
+          asked++
+          now += 1050
+          throw clash()
+        },
+        { ...clock, until },
+      ),
+    ).rejects.toSatisfy(clashed)
+    expect(asked).toBe(1)
+    // A wait that ends later than it was asked to, as one does on a machine that slept through it, is followed by no asking
+    now = 0
+    asked = 0
+    await expect(
+      overClashes(
+        async () => {
+          asked++
+          throw clash()
+        },
+        {
+          now: () => now,
+          pause: async () => {
+            now += CLASH_MS + 1000
+          },
+        },
+      ),
+    ).rejects.toSatisfy(clashed)
+    expect(asked).toBe(1)
+    // Anything else is not asked again: it may have been done, or is a refusal that says why
+    asked = 0
+    pauses.length = 0
     await expect(
       overClashes(async () => {
         asked++
         throw new ConvexError({ code: 'limit', message: 'no' })
-      }),
+      }, clock),
     ).rejects.toBeInstanceOf(ConvexError)
-    expect(asked).toBe(1)
+    expect([asked, pauses]).toEqual([1, []])
+  })
+
+  test('a check of a version’s files is waited for as long as their size asks for, and never as long as the command waits', async () => {
+    const { checkMs, CHECK_MS } = await import('./content')
+    const { FINISH_MS } = await import('./publish')
+    expect([checkMs([{ size: 2_000_000 }]), checkMs([{ size: 3_000_000_000 }, { size: 2_000_000_000 }])]).toEqual([25_040, 80_000])
+    // Ten seconds less than the minute and a half the command waits, which is also how long a publish is gone on with
+    expect([CHECK_MS, FINISH_MS]).toEqual([80_000, 80_000])
+  })
+})
+
+describe('a publish that is finished on a machine with little to spare, where every step is let through late', () => {
+  const put: (() => void)[] = []
+  afterEach(() => {
+    for (const back of put.splice(0)) back()
+  })
+  /**
+   * A publish begun, with `finish` still to be asked for, on a backend where time passes as
+   * `takes` says: before the first step, before the check is started, before the key is read
+   * that what the check asks is signed with, while the content service checks the files, and
+   * before the last step, as it does for each of them that waits to be let through. How long
+   * the backend waits for the content service is counted on the same clock, and `checks` has
+   * how long that was each time the content service was asked.
+   */
+  async function slowPublish() {
+    const t = backend()
+    await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    const begun = await m.as.action(api.publish.begin, { slug: 'plan', title: 'Plan', files: page })
+    const takes = { gate: 0, starting: 0, signing: 0, check: 0, publishing: 0 }
+    const late = (fn: unknown, ms: () => number) => {
+      const held = fn as { _handler: (...all: unknown[]) => unknown }
+      const real = held._handler
+      held._handler = (...all) => {
+        vi.setSystemTime(Date.now() + ms())
+        return real(...all)
+      }
+      put.push(() => {
+        held._handler = real
+      })
+    }
+    const publishing = await import('./publish')
+    late(publishing._gate, () => takes.gate)
+    late((await import('./content')).verify, () => takes.starting)
+    late((await import('./keys')).current, () => takes.signing)
+    late(publishing._finish, () => takes.publishing)
+    const waited: number[] = []
+    const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms: number) => {
+      waited.push(ms)
+      const ending = new AbortController()
+      setTimeout(() => ending.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms)
+      return ending.signal
+    })
+    put.push(() => timeout.mockRestore())
+    const checks: number[] = []
+    const answers = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (...asked) => {
+      if (String(asked[0]).endsWith('/control/verify')) {
+        checks.push(waited.at(-1)!)
+        // A second at a time, and for no longer than the backend waits for the answer
+        for (let passed = 0; passed < takes.check; passed += 1000) {
+          await vi.advanceTimersByTimeAsync(1000)
+          asked[1]?.signal?.throwIfAborted()
+        }
+      }
+      return answers(...asked)
+    })
+    return {
+      takes,
+      checks,
+      as: m.as,
+      version: { artifactId: begun.artifactId, version: begun.version },
+      /** Asks for the publish to be finished, as the command does: how it was answered, and how long after it was asked. */
+      finish: async () => {
+        const asked = Date.now()
+        const answer = await code(m.as.action(api.publish.finish, { artifactId: begun.artifactId, version: begun.version }))
+        return [answer, Date.now() - asked]
+      },
+      /** Whether the version is the page yet, and whether an outcome is recorded for it. */
+      stands: () =>
+        t.run(async (ctx) => [
+          (await ctx.db.query('versions').collect()).map((v) => v.status),
+          (await ctx.db.query('publications').collect()).filter((p) => p.result !== undefined).length,
+        ]),
+    }
+  }
+
+  test('a check is waited for only what is left of the eighty seconds when it can be asked, one cut short publishes nothing, and the command, answered in time, asks again', async () => {
+    const p = await slowPublish()
+    // The first step is let through after most of a minute. Starting the check and reading the
+    // key take twelve seconds more, and the check itself would take twenty: it would end, and
+    // the page be published, a second after the command had stopped waiting.
+    Object.assign(p.takes, { gate: 59_000, starting: 7_000, signing: 5_000, check: 20_000 })
+    // The check is waited for the nine seconds that are left of eighty, and the command is told to ask again
+    expect(await p.finish()).toEqual(['unavailable', 80_000])
+    expect([p.checks, await p.stands()]).toEqual([[9_000], [['staging'], 0]])
+    // Asked again once the machine has time to spare, the check is given what its files' size asks for, and the page is published
+    Object.assign(p.takes, { gate: 0, starting: 0, signing: 0, check: 3_000 })
+    expect(await p.finish()).toEqual(['ok', 3_000])
+    expect([p.checks, await p.stands()]).toEqual([
+      [9_000, 25_001],
+      [['live'], 1],
+    ])
+  })
+
+  test('a last step whose transaction begins after the eighty seconds publishes nothing, nor does a check for which no time is left when it can be asked, and an outcome that is recorded is given however late', async () => {
+    const p = await slowPublish()
+    // The check ends a second before the eighty seconds are up, and the transaction of the step that publishes begins two seconds later
+    Object.assign(p.takes, { gate: 59_000, check: 20_000, publishing: 2_000 })
+    expect(await p.finish()).toEqual(['unavailable', 81_000])
+    expect([p.checks, await p.stands()]).toEqual([[21_000], [['staging'], 0]])
+    // The time is gone while what the check asks is signed: the content service is asked nothing
+    Object.assign(p.takes, { gate: 70_000, starting: 6_000, signing: 6_000, check: 0, publishing: 0 })
+    expect(await p.finish()).toEqual(['unavailable', 82_000])
+    // And where the first step alone was let through after all of it
+    Object.assign(p.takes, { gate: 81_000, starting: 0, signing: 0 })
+    expect(await p.finish()).toEqual(['unavailable', 81_000])
+    expect([p.checks, await p.stands()]).toEqual([[21_000], [['staging'], 0]])
+    // Published in time, with a second to spare at the last step
+    Object.assign(p.takes, { gate: 59_000, check: 20_000 })
+    expect(await p.finish()).toEqual(['ok', 79_000])
+    expect(await p.stands()).toEqual([['live'], 1])
+    // What was recorded is given to a command that asks again, and to an asking of before that reaches its last step late: neither publishes anything
+    Object.assign(p.takes, { gate: 85_000, check: 0 })
+    expect(await p.finish()).toEqual(['ok', 85_000])
+    expect(await p.as.mutation(internal.publish._finish, { ...p.version, by: Date.now() - 1 })).toMatchObject({ slug: 'plan', version: 1 })
+    expect(p.checks).toEqual([21_000, 21_000])
   })
 })
 
@@ -8615,6 +9342,9 @@ describe('what is written down', () => {
       // (The backend's own key is made the first time it is needed, which is said once.)
       await t.fetch('/.well-known/jwks.json')
       const lines = out.raw.length
+      // A machine It holds no record of is told that in so many words, as one is after everything was erased: a machine goes by that word, and by `revoked`, and by no other
+      const nobodys = await t.fetch('/bridge/token', { method: 'POST', body: JSON.stringify({ machine: 'made-up-by-the-caller', proof: 'x.y.z' }) })
+      expect([nobodys.status, ((await nobodys.json()) as { reason?: string }).reason]).toEqual([401, 'unknown'])
       for (let i = 0; i < 20; i++) {
         expect((await t.fetch('/bridge/token', { method: 'POST', body: JSON.stringify({ machine: 'made-up-by-the-caller', proof: 'x.y.z' }) })).status).toBe(
           401,

@@ -12,8 +12,8 @@ import { KNOWN, older } from './setup'
 export interface Arrives {
   /** True where it arrives by itself, false where it does not, and `unknown` where It cannot tell. */
   byItself: boolean | 'unknown'
-  /** The way it arrives, where it does: the conversation's own add-on, or its thread of T3 Code. */
-  via?: 'addon' | 't3'
+  /** The way it arrives, where it does: the conversation's own add-on, its thread of T3 Code, or It reopening a workspace's conversation. */
+  via?: 'addon' | 't3' | 'reopen'
   /** What the agent is to do, in a sentence or two. */
   next: string
 }
@@ -102,6 +102,17 @@ export const t3ClaudeLine = (running: string | undefined): string =>
     : 'What you do on It’s pages already reaches this thread through T3 Code. Type /reload-plugins here too, so it also reaches me in the middle of a reply.'
 
 /**
+ * What a person in a Claude Code conversation that has not loaded It's add-on is told where T3
+ * Code is on the machine and It cannot tell whether one of its threads holds the conversation:
+ * what is so in each case. Outside a thread nothing reaches the conversation until the add-on is
+ * loaded, and in a thread it reaches it already, through T3 Code.
+ */
+export const reloadOrT3Line = (running: string | undefined): string =>
+  tooOldToReload(running)
+    ? 'Start a new Claude Code chat to use It: this Claude Code is too old to load It’s add-on into this one. In a T3 Code thread there’s no need: what you do on It’s pages reaches the thread through T3 Code.'
+    : 'Type /reload-plugins in this chat, so that what you do on It’s pages reaches me without you telling me. If I’m still replying, it takes effect when I’m done. In a T3 Code thread it reaches me already, and typing it lets it reach me in the middle of a reply too.'
+
+/**
  * What the person is told, in so many words, so that a Pi conversation that was already open
  * when It's add-on was installed loads it: Pi reads its extensions as a conversation starts, and
  * `/reload` reads them again in the one that is open.
@@ -118,6 +129,17 @@ export const OPENCODE_RESTART = 'Quit OpenCode and start it again, then open thi
 
 /** How an agent is told to pass on what the person is to be told: in its next message, and word for word. */
 export const tellWordForWord = (line: string): string => `Tell the person this in your next message, word for word: “${line}”`
+
+/**
+ * What an agent that led setup is told where macOS would not load It's background service, in
+ * place of being told to run `it serve`: that the reason is the person's to act on, and is
+ * among the words it is given to pass on, and that it is not to start `it serve` itself as the
+ * way to keep It going. An agent that is told to run `it serve` starts it from its own shell,
+ * where It stops when the app ends that command or the conversation, and the person is left
+ * with an It that works for a while and then goes quiet, with nothing that says why.
+ */
+export const refusedForAgent = (): string =>
+  'For the agent that ran this: only the person can turn the background service on, so pass on what setup said of it above, which is given again below among the words to tell them. Do not start `it serve` yourself as the way to keep It going: started from your shell, It stops when the app ends that command or this conversation.'
 
 /**
  * How It's program is named in a command that an agent is told to run. In Windows PowerShell 5.1 a
@@ -174,6 +196,8 @@ export interface Facts {
    * (`unanswered`), or because the It this machine joined is older and refused (`older`).
    */
   unclaimedLeft?: 'unanswered' | 'older'
+  /** The workspace the conversation was started for from It's site, where it was (`workspaceAsked`). */
+  workspace?: string
 }
 
 /**
@@ -278,6 +302,15 @@ function arrivesAsIs(f: Facts): Arrives {
     return end('addon')
   }
   if (f.route.thread === 'held') return end('t3')
+  // A conversation It started from the person's workspace is reopened for what they type to it
+  // there, and for what they do on its pages, whatever else is so, since they are at It and not at
+  // this conversation. What a page sends by itself still waits for Auto-wake
+  if (f.workspace && f.route.runtime !== 'incompatible')
+    return {
+      byItself: true,
+      via: 'reopen',
+      next: `End your turn. It started this conversation from the person’s workspace, and reopens it with what they type to you there and with what they do on ${on}, as a message that begins [It]. What ${f.slug ? 'the page' : 'a page'} sends by itself, with nobody at it, reaches you that way only where Auto-wake is on for ${app} on this machine, and otherwise waits until you are next reopened, when \`${itForAgent()} actions\` lists it. Do not run \`${itForAgent()} wait\`.`,
+    }
   if (f.route.thread === 'unknown')
     return unknown(
       'T3 Code is running here and has not said whether one of its threads holds this conversation, so It cannot tell whether what the person does arrives here through it.',
@@ -333,7 +366,9 @@ export function claudeReloadLine(e: NodeJS.ProcessEnv = process.env): string | u
  * the add-on loads it with `/reload-plugins`; in Pi, that one which has not loaded it loads it
  * with `/reload`; in Codex, that Codex is to be started again so that it runs It's hooks. In a
  * thread of T3 Code, what is so there instead: what the person does reaches the thread through
- * T3 Code, and nothing is asked for that T3 Code would never show. Nothing where nothing is left
+ * T3 Code, and nothing is asked for that T3 Code would never show. Where T3 Code is on the
+ * machine and It cannot tell whether a thread holds the conversation, what is so in each case,
+ * in Claude Code as in Codex. Nothing where nothing is left
  * to do in this conversation, and nothing in Hermes or OpenCode, which do not let It tell whether
  * the conversation has loaded the add-on: there the app's own note is what the person is told.
  */
@@ -353,7 +388,8 @@ export function setupLine(f: {
 }): string | undefined {
   if (!f.connected || !f.session) return undefined
   const held = f.route?.thread === 'held'
-  if (f.session.harness === 'claude-code' && f.addonHere === false) return held ? t3ClaudeLine(f.claude) : reloadLine(f.claude)
+  if (f.session.harness === 'claude-code' && f.addonHere === false)
+    return held ? t3ClaudeLine(f.claude) : heldNowhere(f.route, f.t3) ? reloadLine(f.claude) : reloadOrT3Line(f.claude)
   if (f.session.harness === 'codex' && f.codexPending) return held ? T3_CODEX : heldNowhere(f.route, f.t3) ? CODEX_RESTART : CODEX_RESTART_OR_T3
   // Pi has no thread of T3 Code to take what the person does there another way
   if (f.session.harness === 'pi' && f.addonHere === false) return PI_RELOAD

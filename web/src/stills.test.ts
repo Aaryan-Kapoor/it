@@ -1,0 +1,243 @@
+// The still copy the site frames to draw a page's picture (stills.tsx): taken away, with its
+// channel and everything it was heard by, as soon as it is no longer wanted or has had its time,
+// and nothing it says is taken from then on.
+import { PICTURE } from '@it/protocol'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { StillFiles } from './still-files'
+import { drawStill, StillPicture, StillsContext } from './stills'
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const STATE = { type: 'it:state', state: { total: 1 }, revision: 4 } as const
+const copies = () => document.querySelectorAll('iframe[name="it-still"]')
+
+afterEach(() => {
+  vi.useRealTimers()
+  for (const f of copies()) f.remove()
+})
+
+describe('a still copy', () => {
+  test('is framed out of sight, in a sandbox that lets its own script run and nothing more', async () => {
+    const stop = new AbortController()
+    const drawn = drawStill('about:blank', STATE, stop.signal)
+    const [frame] = copies() as unknown as HTMLIFrameElement[]
+    expect([frame?.getAttribute('sandbox'), frame?.getAttribute('aria-hidden'), frame?.tabIndex, frame?.style.opacity]).toEqual([
+      'allow-scripts',
+      'true',
+      -1,
+      '0',
+    ])
+    stop.abort()
+    await drawn
+  })
+
+  test('is taken away at once when it is no longer wanted, and what is heard after is passed over', async () => {
+    const stop = new AbortController()
+    const listening = vi.spyOn(window, 'removeEventListener')
+    const drawn = drawStill('about:blank', STATE, stop.signal)
+    expect(copies()).toHaveLength(1)
+    stop.abort()
+    expect(await drawn).toEqual({ why: 'stopped' })
+    expect(copies()).toHaveLength(0)
+    expect(listening.mock.calls.some(([type]) => type === 'message')).toBe(true)
+    listening.mockRestore()
+  })
+
+  test('one asked for after it was no longer wanted is never framed', async () => {
+    const stop = new AbortController()
+    stop.abort()
+    expect(await drawStill('about:blank', STATE, stop.signal)).toEqual({ why: 'stopped' })
+    expect(copies()).toHaveLength(0)
+  })
+
+  test('one that does not load and say hello in time is taken away', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const drawn = drawStill('about:blank', STATE, new AbortController().signal)
+    expect(copies()).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(PICTURE.loadMs + 1)
+    expect(await drawn).toEqual({ why: 'slow' })
+    expect(copies()).toHaveLength(0)
+  })
+
+  test('a hello from any other window is not answered', async () => {
+    const stop = new AbortController()
+    const drawn = drawStill('about:blank', STATE, stop.signal)
+    const other = document.createElement('iframe')
+    document.body.appendChild(other)
+    const posted = vi.spyOn(other.contentWindow as Window, 'postMessage')
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:hello', v: 1, doc: 'x' }, source: other.contentWindow }))
+    expect(posted).not.toHaveBeenCalled()
+    other.remove()
+    stop.abort()
+    await drawn
+  })
+})
+
+// ---------- a card's picture ----------
+
+describe('a card’s still picture', () => {
+  /** The cards a stand-in for the browser says are on the screen or near it, and how to say so of them. */
+  let seen: { el: Element; hear: (entries: { isIntersecting: boolean }[]) => void; options?: IntersectionObserverInit }[] = []
+  const inView = (on: boolean) =>
+    act(async () => {
+      for (const s of seen) s.hear([{ isIntersecting: on }])
+    })
+  let decoded: { resolve: () => void }[] = []
+  let drawnOn = 0
+  let asked: (number | undefined)[][] = []
+  let cardWidth = 320
+  let resized: (() => void)[] = []
+  const frame = () => act(() => new Promise((r) => requestAnimationFrame(() => r(undefined))))
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 0)))
+  function setUp() {
+    seen = []
+    decoded = []
+    drawnOn = 0
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(
+          private hear: (entries: { isIntersecting: boolean }[]) => void,
+          private options?: IntersectionObserverInit,
+        ) {}
+        observe(el: Element) {
+          seen.push({ el, hear: this.hear, options: this.options })
+        }
+        disconnect() {
+          seen = seen.filter((s) => s.hear !== this.hear)
+        }
+      },
+    )
+    // Decoding a picture takes as long as the test says, and is asked for at a size
+    asked = []
+    vi.stubGlobal('createImageBitmap', (_: Blob, options?: { resizeWidth?: number; resizeHeight?: number }) => {
+      asked.push([options?.resizeWidth, options?.resizeHeight])
+      return new Promise((resolve) => decoded.push({ resolve: () => resolve({ close() {} }) }))
+    })
+    // A card as wide as the test says, on a screen as dense as it says
+    cardWidth = 320
+    vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockImplementation(() => ({ width: cardWidth, height: cardWidth * 0.625 }) as DOMRect)
+    vi.stubGlobal('devicePixelRatio', 1)
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private hear: () => void) {
+          resized.push(hear)
+        }
+        observe() {}
+        disconnect() {
+          resized = resized.filter((h) => h !== this.hear)
+        }
+      },
+    )
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+      () =>
+        ({
+          drawImage: () => {
+            drawnOn += 1
+          },
+        }) as never,
+    )
+  }
+  async function card(fetch: (ids: string[]) => Promise<{ file: string; bytes: ArrayBuffer }[]>) {
+    const files = new StillFiles(fetch, 8)
+    const index = new Map([['p1', [{ artifactId: 'p1', scheme: 'dark', file: 'f1', type: 'image/webp' }]]]) as never
+    // A card in a grid that scrolls in a panel of its own, as the site's does
+    const panel = document.body.appendChild(document.createElement('div'))
+    panel.style.overflowY = 'auto'
+    const host = panel.appendChild(document.createElement('li'))
+    host.className = 'page-card'
+    const root = createRoot(host)
+    // Drawn once, and never again by anything above it
+    await act(async () =>
+      root.render(createElement(StillsContext.Provider, { value: { mode: 'on', index, files } }, createElement(StillPicture, { artifactId: 'p1' }))),
+    )
+    return {
+      canvas: () => host.querySelector('canvas'),
+      waiting: () => host.querySelector('.card-still-wait') !== null,
+      host,
+      panel,
+      done: () => {
+        act(() => root.unmount())
+        panel.remove()
+      },
+    }
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  test('asks for its file only once it is near the screen, and is drawn when the file comes, with nothing above it drawn again', async () => {
+    setUp()
+    let answer: () => void = () => {}
+    const asked: string[][] = []
+    const c = await card(
+      (ids) =>
+        new Promise((resolve) => {
+          asked.push(ids)
+          answer = () => resolve(ids.map((file) => ({ file, bytes: new ArrayBuffer(4) })))
+        }),
+    )
+    await settle()
+    expect(asked).toEqual([])
+    // The card as a whole is watched, against the panel it scrolls in, a screen ahead above and below
+    expect(seen.map((s) => [s.el === c.host, s.options?.root === c.panel, s.options?.rootMargin])).toEqual([[true, true, '100% 0px']])
+    // Until its picture is drawn, it shows the shape of a page over its cover
+    expect(c.waiting()).toBe(true)
+    await inView(true)
+    await settle()
+    expect(asked).toEqual([['f1']])
+    await act(async () => answer())
+    await settle()
+    await frame()
+    await settle()
+    await act(async () => decoded.shift()?.resolve())
+    await settle()
+    expect([c.canvas()?.hasAttribute('data-drawn'), drawnOn, c.waiting()]).toEqual([true, 1, false])
+    c.done()
+  })
+
+  test('one that leaves the screen while its picture is being decoded is not drawn on, and gives back what it was drawn on', async () => {
+    setUp()
+    const c = await card(async (ids) => ids.map((file) => ({ file, bytes: new ArrayBuffer(4) })))
+    await inView(true)
+    await settle()
+    await frame()
+    await settle()
+    expect(decoded).toHaveLength(1)
+    await inView(false)
+    await act(async () => decoded.shift()?.resolve())
+    await settle()
+    expect([c.canvas()?.hasAttribute('data-drawn'), drawnOn, c.canvas()?.width]).toEqual([false, 0, 0])
+    c.done()
+  })
+
+  test('is decoded to as many points as the card has on the screen, never more than the picture, and drawn again when that changes', async () => {
+    setUp()
+    const c = await card(async (ids) => ids.map((file) => ({ file, bytes: new ArrayBuffer(4) })))
+    const drawAgain = async () => {
+      await frame()
+      await settle()
+      await act(async () => decoded.shift()?.resolve())
+      await settle()
+    }
+    await inView(true)
+    await settle()
+    await drawAgain()
+    expect([asked.at(-1), c.canvas()?.width, c.canvas()?.height]).toEqual([[320, 200], 320, 200])
+    // The window made larger: drawn again at its new size, and the picture shown meanwhile is the one before
+    cardWidth = 380
+    for (const hear of resized) hear()
+    await drawAgain()
+    expect([asked.at(-1), c.canvas()?.width, drawnOn]).toEqual([[380, 238], 380, 2])
+    // Moved to a screen three times as dense: as many points as the picture has, and no more
+    vi.stubGlobal('devicePixelRatio', 3)
+    for (const hear of resized) hear()
+    await drawAgain()
+    expect([asked.at(-1), c.canvas()?.width, c.canvas()?.height]).toEqual([[800, 500], 800, 500])
+    c.done()
+  })
+})

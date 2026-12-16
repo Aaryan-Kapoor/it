@@ -25,6 +25,8 @@ import os from 'node:os'
 import path from 'node:path'
 import readline from 'node:readline/promises'
 import {
+  ATTENTION,
+  attentionFault,
   contentPort,
   describeClick,
   firstFile,
@@ -32,6 +34,7 @@ import {
   type Harness,
   httpsPort,
   isSlug,
+  LIMITS,
   NOUN,
   newer,
   PROTOCOL_VERSION,
@@ -39,10 +42,28 @@ import {
   sizeSaid,
   TAKES,
   UPLOAD,
+  wakeModeOf,
   withoutFiles,
 } from '@it/protocol'
 import { MORE, SKILL } from './addons.generated'
-import { type Args, commandLine, fileText, json, loose, need, nested, OPTIONS, optionsFor, outputArgs, parse, setValue, text } from './args'
+import {
+  type Args,
+  askHelp,
+  beforeDashes,
+  commandLine,
+  fileText,
+  helpWord,
+  json,
+  loose,
+  need,
+  nested,
+  OPTIONS,
+  optionsFor,
+  outputArgs,
+  parse,
+  setValue,
+  text,
+} from './args'
 import {
   type Arrives,
   afterSetupForAgent,
@@ -54,6 +75,7 @@ import {
   itForAgent,
   notLoadedHere,
   onWindows,
+  refusedForAgent,
   reloadLine,
   setupLine,
   tellWordForWord,
@@ -61,8 +83,9 @@ import {
 } from './arrives'
 import { runSync } from './child'
 import { CODEX_SAVE_ESCALATE } from './codex-settings'
-import { choices, conversationIds, local, type Route, refusedFor } from './connector'
+import { choices, conversationIds, local, type Route, refusedFor, T3_THREAD_CLAIM } from './connector'
 import { deletePage, deletionStatus } from './delete'
+import * as failing from './failing'
 import { saveAttached } from './files'
 import * as flow from './flow'
 import { hook } from './hooks'
@@ -124,6 +147,7 @@ import {
   windowsPathHas,
   windowsPathRemoval,
   withoutTables,
+  workspaceAsked,
   writePrivate,
   writeRefused,
   written,
@@ -133,9 +157,10 @@ import { newSession, runner, serveMcp, sessionFrom, sessionNamed } from './mcp'
 import { lenientAboutServiceMarks, nodeTooOld, quietAboutItsDatabase } from './node'
 import { failure, foldRepeats, forPerson } from './output'
 import { keepToOwner } from './owner'
-import { conversationFolder, gather, noteConversation, publish, unlinkedNote } from './publish'
+import { conversationFolder, gather, noteConversation, publish, sendSmallPage, unlinkedNote } from './publish'
 import { alone, asAdmin, nothingLeft, standing, startBackend } from './serve/backend'
 import { HTTPS_NAME, noteHttps, noteNetwork, readConfig } from './serve/config'
+import { failure as endedSaying } from './serve/ended'
 import { begin } from './serve/firstrun'
 import { serve } from './serve/index'
 import { onTheInternet, reachable } from './serve/network'
@@ -146,13 +171,11 @@ import {
   AFTER,
   asLoaded,
   CODEX_RULE_FILE,
-  CODEX_SHUT,
   claudeDesktopHere,
   claudeFolders,
   codexHooksPending,
-  codexLetsItOut,
   codexRuleLetsItOut,
-  codexRulesWarning,
+  codexShutSaid,
   detectAll,
   disconnect,
   type HarnessStatus,
@@ -177,6 +200,7 @@ import { fetchNewer, keepBase, latest, watch, watched, withCurrentProgram } from
 import { addonsSaid, afterUpgrade, RELOAD_OPEN, restartLine } from './upgraded'
 import * as usage from './usage'
 import { type Listed, printed, wait } from './wait'
+import { codexMode } from './wake'
 import { listActions, watchActions } from './watch-actions'
 import { recoveredArgs } from './windows-args'
 
@@ -190,10 +214,36 @@ const tell = (lines: (string | undefined)[]): void => written(process.stdout, `$
 
 /** Whether It's add-on is in the app, whatever the app has loaded of it. */
 const inApp = (h: LoadedStatus) => h.addon === 'connected' || h.addon === 'outdated' || h.addon === 'incompatible'
-/** What a person is told where Codex is connected and, as it is set, would keep `it` from reaching It. Null where it would not. */
-function codexShut(found: LoadedStatus[]): string | null {
+/**
+ * What It says of this machine (`machines.me`), as far as it bears on a Codex conversation that
+ * It reopens: the apps it reopens closed conversations of here, and the mode chosen for each.
+ */
+type Reopening = { wakes?: { harness: string }[]; wakeModes?: { harness: string; mode: string }[] } | null | undefined
+/**
+ * The mode a Codex conversation that It reopens on this machine is in fact run in, where
+ * Auto-wake is on for Codex here: the one chosen under Machines, or the next one down where the
+ * Codex found here has no reviewer (`codexMode`). Undefined where Auto-wake is off for Codex, or
+ * It said nothing of this machine.
+ */
+function codexReopenedIn(me: Reopening, found: readonly { id: string; version?: string }[]): string | undefined {
+  if (!me?.wakes?.some((w) => w.harness === 'codex')) return undefined
+  const chosen = wakeModeOf(me.wakeModes, 'codex')
+  return chosen === null ? undefined : codexMode(found.find((h) => h.id === 'codex')?.version, chosen).mode
+}
+/** The same, asked of It now, as a setup that has just chosen the apps asks it. Undefined where It cannot be asked. */
+const codexReopenedNow = (found: readonly { id: string; version?: string }[]): Promise<string | undefined> =>
+  call<Reopening>('query', api.machines.me).then(
+    (me) => codexReopenedIn(me, found),
+    () => undefined,
+  )
+/**
+ * What a person is told where Codex is connected and would keep `it` from reaching It: as it is
+ * set, or in a conversation that It reopens, which runs in the mode chosen for it (`reopened`,
+ * see `codexReopenedIn`) and not with the access Codex has in a window. Null where it would not.
+ */
+function codexShut(found: LoadedStatus[], reopened?: string): string | null {
   if (!found.some((h) => h.id === 'codex' && (inApp(h) || h.addon === 'needs_approval'))) return null
-  return codexLetsItOut() === false ? `Codex: ${CODEX_SHUT}` : codexRulesWarning()
+  return codexShutSaid(reopened)
 }
 /**
  * What a person is told where Claude's desktop app has a Claude Code of its own here and no
@@ -278,7 +328,7 @@ const restartSaid = (outcomes: AddonOutcome[], before: Set<Harness>): string | n
   return lines.length ? lines.join(' ') : null
 }
 
-function appsSaid(found: LoadedStatus[], advise = true, withCodex = true): string[] {
+function appsSaid(found: LoadedStatus[], advise = true, withCodex = true, codexReopened?: string): string[] {
   // Said as long as it is so, as Codex's is: otherwise someone who uses Claude Code in its desktop app alone is told only that no app was found
   const desktop = claudeDesktopOnly(found)
   if (!found.length) return ['No agent app was found on this machine.', ...(desktop ? [desktop] : [])]
@@ -290,7 +340,7 @@ function appsSaid(found: LoadedStatus[], advise = true, withCodex = true): strin
     return `${app} is not connected${h.detail && h.addon !== 'not_connected' ? `: ${h.detail}` : '.'}`
   })
   // Said each time it is asked for as long as it is so: the first thing a Codex user would otherwise learn of it is a page that never appears
-  const shut = withCodex ? codexShut(found) : null
+  const shut = withCodex ? codexShut(found, codexReopened) : null
   if (shut) lines.push(shut)
   if (desktop) lines.push(desktop)
   if (advise && found.some((h) => h.addon === 'not_connected' && supported(h.id))) lines.push('Run `it setup` to choose which agent apps are connected.')
@@ -766,6 +816,17 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   save: [2, 'save <action-id> <file> [--number <n>]'],
   ack: [1, 'ack <action-id> [--failed]'],
 }
+const TOUR_ANSWER_USAGE = "tour answer <action-id> [- | '<json>' | --file <path>] [--wait | --no-wait] [--timeout <seconds>]"
+// The parts of a command that take a number of words of their own, counting the part's name:
+// with one count for the whole command, a word more than `tour clear` takes, given after --,
+// would let it remove the tour's pages. `tour next` refuses any word after it by itself
+const PART_WORDS: Record<string, Record<string, [most: number, usage: string]>> = {
+  tour: {
+    show: [2, 'tour show (<name> | next)'],
+    answer: [3, TOUR_ANSWER_USAGE],
+    clear: [1, 'tour clear'],
+  },
+}
 const RUNNING =
   '`it serve` runs It in this terminal, and `it service install | uninstall | status | logs` registers it to run in the background, takes it away, says how it is, or prints what it wrote down.'
 /**
@@ -800,8 +861,14 @@ const noSuchCommand = (cmd: string): Problem =>
  */
 function noMore(cmd: string, a: Args): void {
   if (!Object.hasOwn(WORDS, cmd)) return
-  const [most, usage] = WORDS[cmd]!
-  if (a._.length <= most) return
+  const parts = Object.hasOwn(PART_WORDS, cmd) ? PART_WORDS[cmd]! : {}
+  const part = a._[0]
+  const [most, usage] = part !== undefined && Object.hasOwn(parts, part) ? parts[part]! : WORDS[cmd]!
+  // A word for help after a value is a word like any other (see `parse`), and none of these
+  // commands takes it as a value. After --, every word is taken as written
+  const stray = beforeDashes(a).findIndex(helpWord)
+  if (a._.length <= most && stray === -1) return
+  const extra = stray !== -1 && stray < most ? stray : most
   // A patch with more words after it, or a page made with --state and more words after its
   // title, is one whose JSON a shell split at a space, as Windows PowerShell 5.1 does to JSON
   // whose quotes were written \" and that has a space in a value
@@ -813,7 +880,36 @@ function noMore(cmd: string, a: Args): void {
         : cmd === 'tour' && a._[0] === 'answer'
           ? ` If your shell split the JSON at a space or at an apostrophe in it: ${PLAIN_ANSWER(a._[1] ?? '<action-id>')}`
           : ''
-  throw new Problem(`It does not know what to do with "${a._[most]}".`, 'invalid', `Usage: it ${usage}${split}`)
+  const word = a._[extra]!
+  const help = extra === stray ? ` To see the help, put ${askHelp(word)} straight after \`it ${cmd}\`.` : ''
+  throw new Problem(`It does not know what to do with "${word}".`, 'invalid', `Usage: it ${usage}${split}${help}`)
+}
+
+/** The commands that take the rest of their words as text or as a value: the index of its first word, its usage, and what it is called. */
+const FREE: Record<string, [from: number, usage: string, as: string]> = {
+  say: [1, 'say <id> "<text>"', 'text'],
+  notify: [0, 'notify "<text>"', 'text'],
+  set: [2, SET_USAGE, 'value'],
+}
+/**
+ * Refuses a word for help that `it say`, `it notify` or `it set` would take as the start of its
+ * text or value. After a word of the text it is text, as in `it say board press -h for help`.
+ * With none before it, as in `it say board -h` or `it notify --on Kitchen -h`, it was most likely
+ * meant as the help, and taken as text it would replace what the page says or send a notification
+ * that says only that. After --, it is taken as written.
+ */
+function noHelpAsText(cmd: string, a: Args): void {
+  if (!Object.hasOwn(FREE, cmd)) return
+  const [from, usage, as] = FREE[cmd]!
+  const word = beforeDashes(a)
+    .slice(0, from + 1)
+    .find(helpWord)
+  if (word === undefined) return
+  throw new Problem(
+    `It does not know what to do with "${word}".`,
+    'invalid',
+    `Usage: it ${usage} To see the help, put ${askHelp(word)} straight after \`it ${cmd}\`. To give ${word} as the ${as}, put -- before it.`,
+  )
 }
 
 function object(value: unknown, what: string): Record<string, unknown> {
@@ -863,7 +959,8 @@ async function create(a: Args) {
       done = await publish({ ...page, take: true, expectedOwner: { machineId: theirs.machineId!, session: theirs.session } })
     else throw anothers(slug, theirs)
   }
-  await published(done, a, done.version === 1)
+  // Brought up as this conversation's page, which it is: a workspace's conversation that opens it has it shown as the workspace's face
+  await published(done, a, done.version === 1, false, false, undefined, sessionAsked()?.session)
 }
 
 /** What is known of a page that a conversation meant to make and that is another's. */
@@ -959,13 +1056,19 @@ async function factsHere(slug?: string, tour = false, unclaimedLeft?: 'unanswere
     codexPending: session.harness === 'codex' && codexHooksPending(),
     t3: t3Here(),
     unclaimedLeft,
+    ...(workspaceAsked() ? { workspace: workspaceAsked()!.workspace } : {}),
   }
 }
 
 /** What the connector says of the way to a conversation (`/route`), or null where it could not be asked or gave no answer that is one. */
 async function routeOf(session: { harness: string; id: string }): Promise<Route | null> {
+  // The thread of T3 Code this command says it runs in, which T3 Code sets for the commands of the Claude Code and Codex it runs:
+  // the connector reads that thread beside the running ones, and notes it only where T3 Code says it runs this conversation
+  const claimed = process.env.T3CODE_THREAD_ID ?? ''
+  const thread =
+    (session.harness === 'claude-code' || session.harness === 'codex') && T3_THREAD_CLAIM.test(claimed) ? `&thread=${encodeURIComponent(claimed)}` : ''
   // The connector gives T3 Code up to eight seconds, the first time a couple of them to issue It a session
-  const asked = await local<Partial<Route>>(`/route?harness=${encodeURIComponent(session.harness)}&session=${encodeURIComponent(session.id)}`, {
+  const asked = await local<Partial<Route>>(`/route?harness=${encodeURIComponent(session.harness)}&session=${encodeURIComponent(session.id)}${thread}`, {
     timeoutMs: 10_000,
   })
   // An answer that is not one is no answer: a connector from before it answered this says nothing of it
@@ -1016,6 +1119,12 @@ async function published(
   updated = false,
   /** What is said of how things arrive, where whoever published the page has worked that out already, and what else to say beside it. */
   worked?: { arrives: Arrives; beside: Record<string, unknown> },
+  /**
+   * The conversation the page is shown for, where it has just made it its own: It then knows the
+   * page was opened by the conversation that has it, and a conversation that a workspace runs in
+   * has the workspace show it.
+   */
+  shownFor?: { harness: string; id: string },
 ): Promise<void> {
   const arrival = worked?.arrives ?? (await arrivalHere(done.slug, tour, done.unclaimedLeft))
   const result = {
@@ -1043,7 +1152,7 @@ async function published(
     }
   else
     try {
-      const where = shownAs(await show(done.slug, a))
+      const where = shownAs(await show(done.slug, a, shownFor ? { session: shownFor } : {}))
       said = { ...result, ...where, ...(where.shownOn.length ? {} : { hint: shownNowhere(done.slug, true, where.hint) }) }
     } catch (err) {
       if (!(err instanceof Problem)) throw err
@@ -1245,7 +1354,7 @@ function pictureFolderFor(c: { session: { harness: string; id: string } | null }
 export const PLAIN_ANSWER = (id: string) =>
   `Give the JSON as one argument in single quotes, on one line, with every apostrophe in its words written as ’ or as \\u0027: \`it tour answer ${id} '{"say":"That’s it."}'\`. In PowerShell, write it the same way, with each apostrophe as two, ’ ‘ “ ” – — ― as \`\\u2019\`, \`\\u2018\`, \`\\u201c\`, \`\\u201d\`, \`\\u2013\`, \`\\u2014\` and \`\\u2015\`, and no \`--%\`: \`it tour answer ${id} '{"say":"That''s it."}'\`. Do not pipe it in there, which turns every letter outside ASCII into a question mark.`
 async function tourAnswer(a: Args, counted: (code?: string) => void) {
-  const USAGE = "tour answer <action-id> [- | '<json>' | --file <path>] [--wait | --no-wait] [--timeout <seconds>]"
+  const USAGE = TOUR_ANSWER_USAGE
   if (a._[0] === 'answer') {
     const id = need(a._[1], 'which action', USAGE)
     if (a.flags.wait === true && a.flags['no-wait'] === true)
@@ -1669,8 +1778,9 @@ async function pathLine(): Promise<string | undefined> {
  * then its line in the shell's profile, and last its folder, with everything it kept. Asked
  * first, in words that say what goes: the pages go with the folder, and nothing brings them back.
  */
-/** PowerShell, given one thing to run, exactly as it is written. What it printed, or nothing where it could not be run or ended as a failure. */
-function inPowerShell(script: string): string | undefined {
+/** PowerShell, given one thing to run, exactly as it is written. What it printed, or why it printed nothing that can be gone by: that it could not be run, or how it ended. */
+function inPowerShell(script: string): { said: string } | { why: string } {
+  const began = Date.now()
   try {
     const ran = runSync(
       'powershell.exe',
@@ -1681,15 +1791,17 @@ function inPowerShell(script: string): string | undefined {
         timeout: 30_000,
       },
     )
-    return ran.status === 0 ? ran.stdout.trim() : undefined
-  } catch {
-    return undefined
+    if (ran.status === 0 && !ran.error) return { said: ran.stdout.trim() }
+    return { why: endedSaying('PowerShell', { ...ran, out: `${ran.stdout ?? ''}${ran.stderr ?? ''}`.trim() }, Date.now() - began, 30_000) }
+  } catch (err) {
+    return { why: `PowerShell could not be started (${(err as NodeJS.ErrnoException).code ?? 'error'})` }
   }
 }
-/** Takes a folder off the PATH Windows keeps for this account. Whether it was on it and is off now, was not on it, or could not be taken off. */
-function offWindowsPath(folder: string): 'off' | 'absent' | undefined {
-  const said = inPowerShell(windowsPathRemoval(folder))
-  return said === 'off' || said === 'absent' ? said : undefined
+/** Takes a folder off the PATH Windows keeps for this account. Whether it was on it and is off now, or was not on it, or else why it could not be taken off. */
+function offWindowsPath(folder: string): 'off' | 'absent' | { why: string } {
+  const asked = inPowerShell(windowsPathRemoval(folder))
+  if ('why' in asked) return asked
+  return asked.said === 'off' || asked.said === 'absent' ? asked.said : { why: 'PowerShell ended well without saying whether the folder was taken off' }
 }
 /** Whether this command has taken It off the machine. Nothing is counted after that: the folder a count is kept in is gone, or holds only what taking an add-on out later needs. */
 let takenOff = false
@@ -1805,14 +1917,17 @@ async function uninstall(a: Args) {
           if (process.platform === 'win32') {
             const taken = offWindowsPath(bin)
             if (taken === 'off') say(`${bin} is off your PATH.`)
-            else if (taken === undefined) left.push(`${bin} is still on your PATH. Take it off under “Edit environment variables for your account”.`)
+            else if (taken !== 'absent')
+              left.push(
+                `${bin} may still be on your PATH: Windows could not be asked to take it off (${taken.why}). Look under “Edit environment variables for your account”, and take it off there if it is.`,
+              )
           }
           // 4. What It's add-ons left in the apps' own folders that the apps do not clear away themselves
           crumbs(folder, say)
           // The file of rules It wrote for Codex went with the add-on. A rule the person wrote, or a
           // file of It's they changed, is theirs, and is not taken out. It is said to be there, since
           // it lets whatever is named `it` out of Codex's sandbox from now on.
-          if (codexRuleLetsItOut())
+          if (codexRuleLetsItOut() === true)
             say(
               `Codex: a rule that lets \`it\` run outside Codex’s sandbox is still in Codex’s rules folder, in a file It did not write or that was changed after It wrote it (\`${CODEX_RULE_FILE}\` is where It keeps its own). Delete the rule now that It is gone.`,
             )
@@ -1916,7 +2031,10 @@ async function profileLines(bin: string, active = false, unresolved: () => void 
  * folder is on the PATH Windows keeps for the account.
  */
 async function onPathLater(bin: string): Promise<boolean> {
-  if (process.platform === 'win32') return inPowerShell(windowsPathHas(bin))?.trim() === 'on'
+  if (process.platform === 'win32') {
+    const asked = inPowerShell(windowsPathHas(bin))
+    return 'said' in asked && asked.said === 'on'
+  }
   for (const [file, line] of await profileLines(bin, true)) {
     try {
       if (readFileSync(file, 'utf8').split('\n').includes(line)) return true
@@ -2429,7 +2547,7 @@ async function settingUpLed(a: Args, begunAlready = false) {
     const gone = choice ? disconnectedSaid(found, after, wanted) : null
     if (gone) left.push(gone)
     // What decides whether Codex's first page appears at all is said by itself, and first
-    const shut = codexShut(after)
+    const shut = codexShut(after, woken.includes('codex') ? await codexReopenedNow(after) : undefined)
     if (shut) left.push(shut)
     // An app whose add-on was brought up to date goes on with the one it loaded until it is restarted
     const restart = restartSaid(outcomes, connectedBefore)
@@ -2837,7 +2955,17 @@ async function settingUp(a: Args, joined: boolean) {
     // there to have asked, as when an upgrade runs setup by itself
     const byPerson = sessionAsked() === undefined && process.stdin.isTTY === true
     // and only the apps it names: one that `--only` or `--without` leaves as it is stays turned off
-    const outcomes = await reconcile(wanted, say, false, byPerson ? (choice?.named ?? wanted) : [])
+    // What connecting the apps says is said as it happens, and kept, so that nothing it said is said again below
+    const saidConnecting = new Set<string>()
+    const outcomes = await reconcile(
+      wanted,
+      (line) => {
+        saidConnecting.add(line)
+        say(line)
+      },
+      false,
+      byPerson ? (choice?.named ?? wanted) : [],
+    )
     woken ??= await chosen(wanted)
     const after = await detectAll()
     // The site is told what was found, and no more than that. Whether this machine can hear a
@@ -2850,12 +2978,15 @@ async function settingUp(a: Args, joined: boolean) {
       begun?.background ?? (leaves && !a.flags['no-service'] ? service.status() : { registered: false, state: 'not installed' })
     // Why It is not running in the background, when it was wanted there
     let trouble = begun?.trouble
+    // Whether that is macOS refusing to load the service, which only the person can put right
+    let refused = begun?.refused === true
     if (inBackground) {
       if (!begun) {
         try {
           background = service.install()
         } catch (err) {
           trouble = `It could not be registered as a background service: ${(err as Error).message}`
+          refused = err instanceof service.LaunchdRefused
         }
       }
       // Registered is not yet running. The connector itself is asked, and given a little while to answer.
@@ -2875,7 +3006,11 @@ async function settingUp(a: Args, joined: boolean) {
                 ? 'It is running now, from the background service that was registered before, as the version that service started.'
                 : 'It is running now, but whether the background service registered before or an `it serve` started by hand runs it could not be told.',
           )
-        } else say(`Until It runs on this machine, nothing done on a page reaches an agent here. Run \`${itForAgent()} serve\` yourself to keep it going.`)
+        } else if (refused && sessionAsked())
+          // An agent is not told to run `it serve` where macOS refused the service: see `refusedForAgent`
+          say('Until It runs on this machine, nothing done on a page reaches an agent here.')
+        else say(`Until It runs on this machine, nothing done on a page reaches an agent here. Run \`${itForAgent()} serve\` yourself to keep it going.`)
+        if (refused && sessionAsked()) say(refusedForAgent())
       }
       // What the system would not do for the service is said here as well, where a person at a terminal reads it: that It stops when they log out, say
       if ('note' in background && background.note) say(background.note)
@@ -2887,10 +3022,12 @@ async function settingUp(a: Args, joined: boolean) {
     // Each is kept as well, with the app it is of, for the agent to pass on whole
     const notes: { id?: Harness; line: string }[] = []
     const note = (line: string, id?: Harness) => {
-      say(`\n${line}`)
+      if (!saidConnecting.has(line)) say(`\n${line}`)
       notes.push({ id, line })
     }
-    const shut = codexShut(after)
+    // Why macOS refused the service is the person's to act on, and was said above: it is kept with what is left for them to do, which an agent that led setup passes on whole
+    if (trouble && refused) notes.push({ line: trouble })
+    const shut = codexShut(after, woken.includes('codex') ? await codexReopenedNow(after) : undefined)
     if (shut) note(shut)
     const restart = restartSaid(outcomes, before)
     if (restart) note(restart)
@@ -2911,8 +3048,8 @@ async function settingUp(a: Args, joined: boolean) {
     if (!a.flags.none || begun?.enrolled || joined) {
       const add = await pathLine()
       if (add) say(`\n\`it\` is not on your PATH yet, so an agent that runs it by name will not find it. ${add}`)
-      // Run from here only for as long as setup took, It stops with it
-      if (begun?.own)
+      // Run from here only for as long as setup took, It stops with it. An agent that led a setup macOS refused the service of has been told what to do in its place
+      if (begun?.own && !(refused && sessionAsked()))
         say(`\nIt is not running in the background. Run \`${itForAgent()} serve\`, in a terminal or under a supervisor of your own, to keep it going.`)
       // On a machine that has just joined, nothing of It runs until its service does, which here is what gets a click to an agent
       if (joined && !inBackground)
@@ -3439,11 +3576,17 @@ async function status(a: Args) {
   const reload = unloaded
     ? `${unloaded === 1 ? 'A Claude Code conversation that is open here has' : `${unloaded} Claude Code conversations that are open here have`} not loaded It’s add-on, so what is done on ${unloaded === 1 ? 'its pages does not reach it' : 'their pages does not reach them'}. Type /reload-plugins in ${unloaded === 1 ? 'it' : 'each of them'}.`
     : undefined
+  // What It says of the folders this machine's conversations ran in is for the site's composer, and too long to say here
+  const { folders: _folders, ...machineSaid } = (machine ?? {}) as Record<string, unknown>
+  // The workspace this command's conversation was started for, where it was one It started from the site
+  const workspace = workspaceAsked()?.workspace
+  const starts = Array.isArray(machine?.starts) ? (machine.starts as unknown[]).filter((s): s is string => typeof s === 'string') : []
   const stands = {
     ...(blocked ? { blocked: true, hint } : {}),
     running: blocked ? null : running,
     enrolled,
-    machine,
+    machine: machine ? machineSaid : machine,
+    ...(workspace ? { workspace } : {}),
     site: siteAddress() ?? null,
     network: await networkAsItStands(running && !blocked, !blocked),
     ...(database ? { database } : {}),
@@ -3498,7 +3641,11 @@ async function status(a: Args) {
               : network.internet
                 ? `The network is on, for every address this machine has, the internet’s included. Whoever can reach one opens the site at ${first}.${others.length ? ` This machine’s other addresses are ${others.join(' and ')}.` : ''}`
                 : `The network is on, for anyone on this network. Devices on it open the site at ${first}.${others.length ? ` This machine’s other addresses are ${others.join(' and ')}.` : ''}`,
-    ...appsSaid(stands.harnesses),
+    ...appsSaid(stands.harnesses, true, true, codexReopenedIn(machine as Reopening, stands.harnesses)),
+    // What the person can start on this machine from It's site
+    starts.length
+      ? `From It’s site, the person can start ${andJoined(starts.map((r) => (r.startsWith('t3:') ? `${appName(r.slice(3))} in T3 Code` : appName(r))))} here.`
+      : undefined,
     ...(stands.harnesses.some((h) => 'proxied' in h) ? [PROXIED] : []),
     reload,
     ...serviceSaid(stands.background, stands.connector, running && enrolled),
@@ -3562,8 +3709,18 @@ async function keepRunning(a: Args, named: string, command: string, run: (line: 
     line(
       `stopped: ${what}: ${plainWord(e?.name) ? e.name : 'error'}${plainWord(e?.code) ? ` ${e.code}` : ''}${where ? ` at ${path.basename(where[1] ?? where[2] ?? '')}` : ''}`,
     )
-    void end(1)
+    // Counted once, with its kind and where in It's own source it was thrown, before the program ends: nothing else will be there to count it
+    if (ending) return
+    ending = true
+    void failing
+      .serviceCrashed(err)
+      .catch(() => {})
+      .then(() => {
+        failing.endRun()
+        return end(1)
+      })
   }
+  let ending = false
   process.on('uncaughtException', fatal('an error nothing caught'))
   process.on('unhandledRejection', fatal('an error nothing caught'))
   try {
@@ -3684,6 +3841,25 @@ State
                                  looking: an answer that has no place on the ${NOUN.one} itself.
                                  With no text, what was said before is taken away.
 
+Workspaces (a conversation the person started from It's site)
+  it say "<text>"                Your words to the person, shown in your workspace and kept
+                                 among its messages.
+  it doing "<text>"              A few words of what you are doing now, shown in your workspace
+                                 while you work. With no text, it is taken away.
+  it title "<text>"              A name for your workspace, where the person has given it none.
+                                 Each answers not_found in a conversation that is no workspace.
+
+Calling for the person
+  it attention "<what it is, in one sentence>" [--id <id>] [--html "<…>" | --file f]
+                                 Call for the person, for one of your ${NOUN.many}, or with no --id
+                                 for the workspace this conversation is. It shows them the sentence
+                                 and notifies them with it. --html or --file gives the call a small
+                                 ${NOUN.one} of your own, at most ${LIMITS.attentionBytes / 1024} KB, shown as you wrote it: the first
+                                 It.action it sends reaches you as an action of that ${NOUN.one}, and
+                                 ends the call. A choice your ${NOUN.one} carries is made there, never
+                                 here as well. \`it attention --help\` says how.
+  it attention --off [--id <id>] Take back the call that is open for that ${NOUN.one}, or for your workspace.
+
 Displays
   it open <id> [--on "<display>" | --on-id <display-id> | --everywhere]
                                  Bring a ${NOUN.one} up on the display in use: of the displays with
@@ -3787,13 +3963,186 @@ This machine
                                  or turn that on or off. It looks until it is turned off.
   it version | it help
   it help <part>                 Print one part of what an agent may need that the agent skill
-                                 leaves for then: showing, page, waiting or actions.
+                                 leaves for then: showing, page, waiting, actions, workspace or
+                                 attention.
 
 Run at a terminal, it setup, it site, it network, it status, it service status, it list,
 it displays, it whoami, it upgrade, it updates and it uninstall say how things stand in a
 few sentences. With --json, wherever a program reads what they print, and for an agent,
 they print JSON.
 `
+
+/** The commands that talk to It for a conversation, before each of which a conversation It started from a workspace binds the workspace to itself. */
+const BINDS = new Set([
+  'create',
+  'update',
+  'list',
+  'read',
+  'delete',
+  'rollback',
+  'set',
+  'patch',
+  'state',
+  'say',
+  'doing',
+  'title',
+  'attention',
+  'open',
+  'notify',
+  'displays',
+  'wait',
+  'actions',
+  'action',
+  'save',
+  'ack',
+  'status',
+])
+
+/**
+ * Where this command runs in a conversation that It started for a workspace (`workspaceAsked`),
+ * tells It which conversation that is, so that It binds the workspace to it, and tells the
+ * connector on this machine that the workspace's agent was heard from, which keeps its run from
+ * being taken for one that is stuck. Both quietly: a backend that refuses the binding, as one
+ * that has bound the workspace to this conversation already does by answering that it has, or
+ * an It too old to know workspaces, changes nothing about the command, which goes on as it would.
+ */
+async function bindHere(): Promise<void> {
+  const binding = workspaceAsked()
+  if (!binding) return
+  const { workspace, conversation } = binding
+  await Promise.all([
+    call('mutation', api.workspaces.bind, { key: workspace, harness: conversation.harness, conversation: conversation.id }).catch(() => {}),
+    local('/heard', { method: 'POST', body: { workspace, harness: conversation.harness, session: conversation.id }, timeoutMs: 1500 }).catch(() => null),
+  ])
+}
+
+const ATTENTION_USAGE = 'attention "<what it is, in one sentence>" [--id <id>] [--html "<…>" | --file <path>]'
+/** Who this command calls for: the page it names, or with none named the workspace this conversation is. */
+function whomCalled(a: Args): { args: Record<string, unknown>; none: () => Problem } {
+  const binding = workspaceAsked()
+  const conversation = binding?.conversation ?? sessionAsked()?.session
+  const none = () =>
+    new Problem(
+      'This conversation is not one that It started from a workspace, so there is no workspace to call for.',
+      'not_found',
+      `Call for one of your ${NOUN.many}: \`it attention "<what it is>" --id <id>\`.`,
+    )
+  const id = text(a, 'id')
+  if (id !== undefined) return { args: { slug: id, ...(conversation ? { conversation } : {}) }, none }
+  if (!conversation) throw none()
+  return { args: { ...(binding ? { key: binding.workspace } : {}), conversation }, none }
+}
+
+/**
+ * `it attention`: calls for the person, or with `--off` takes the open call back. The sentence
+ * and the small page are checked as It checks them before anything is sent. A small page is
+ * declared with the call, uploaded under the grant It answers with, and the call is open once It
+ * has said that the page arrived whole.
+ */
+async function attention(a: Args): Promise<Record<string, unknown>> {
+  const usage = `Usage: it ${ATTENTION_USAGE}`
+  const html = text(a, 'html')
+  const file = text(a, 'file')
+  if (a.flags.off) {
+    if (a._.length || html !== undefined || file !== undefined)
+      throw new Problem('`it attention --off` takes back the open call, and takes nothing but --id.', 'invalid', usage)
+  } else if (html !== undefined && file !== undefined)
+    throw new Problem('The small page of a call is given once, with --html or with --file, and this command was given both.', 'invalid', usage)
+  // An It that does not take calls is told so in a sentence, where it says so at its door
+  if ((await backendTakes(TAKES.attention)) === false)
+    throw new Problem(
+      'The It this machine asks is of an earlier version than this command, and takes no calls.',
+      'invalid',
+      `Ask on your ${NOUN.one} instead, or update that It with \`it upgrade\` on the machine it runs on.`,
+    )
+  const whom = whomCalled(a)
+  /** In a conversation that is no workspace, a call with no page named has nowhere to go: said as that, and not as It says it. */
+  const asked = async <T>(work: () => Promise<T>): Promise<T> => {
+    try {
+      return await work()
+    } catch (err) {
+      const unknown = (err instanceof Problem && err.code === 'not_found') || /could not find/i.test(String((err as Error)?.message ?? err))
+      if (unknown && !('slug' in whom.args)) throw whom.none()
+      throw err
+    }
+  }
+  if (a.flags.off) return asked(() => call<Record<string, unknown>>('mutation', api.attention.off, whom.args))
+  const sentence = need(a._.join(' ') || undefined, 'what the call is, in one sentence', ATTENTION_USAGE)
+  // A file is looked at before it is read: one too large to be a call's small page is never read
+  if (file !== undefined) {
+    const stat = existsSync(file) ? statSync(file) : null
+    if (!stat?.isFile()) throw new Problem(`No such file: ${file}`, 'invalid')
+    const fault = attentionFault(sentence, stat.size)
+    if (fault) throw new Problem(fault, stat.size > LIMITS.attentionBytes ? 'limit' : 'invalid', usage)
+  }
+  const small = html !== undefined ? gather({ html })[0] : file !== undefined ? gather({ file })[0] : undefined
+  const fault = attentionFault(sentence, small?.entry.size)
+  if (fault) throw new Problem(fault, small && small.entry.size > LIMITS.attentionBytes ? 'limit' : 'invalid', usage)
+  type Begun = { call: string; open: boolean; replaced: boolean; id?: string; workspace?: string; upload?: { url: string; grant: string } }
+  const begun = await asked(() =>
+    call<Begun>('action', api.attention.call, { ...whom.args, sentence, ...(small ? { html: { size: small.entry.size, sha256: small.entry.sha256 } } : {}) }),
+  )
+  let { replaced } = begun
+  if (small && begun.upload) {
+    await sendSmallPage(begun.upload.url, begun.upload.grant, { ...small, entry: { ...small.entry, path: ATTENTION.file } })
+    // The call may have opened even if the door lost the reply. Finishing the same call again
+    // leaves it open without notifying twice. Never repeat the start or the upload.
+    const finish = () => call<{ replaced: boolean }>('action', api.attention.finish, { call: begun.call })
+    const confirmed = await finish().catch((err) => {
+      if (err instanceof Problem && err.code === 'unavailable') return finish()
+      throw err
+    })
+    replaced = confirmed.replaced
+  }
+  return {
+    call: begun.call,
+    ...(begun.id !== undefined ? { id: begun.id } : {}),
+    ...(begun.workspace !== undefined ? { workspace: begun.workspace } : {}),
+    replaced,
+    next: small
+      ? 'What they choose on its small page reaches this conversation as a message that begins [It], and ends the call. End your turn, and do not wait for it.'
+      : `The call is its sentence, and ends when they open the ${NOUN.one}. End your turn, and do not wait for it.`,
+  }
+}
+
+/** What a workspace's agent may say of it: its words to the person, its line of what it is doing now, and the name it gives the workspace. */
+type Spoken = 'say' | 'doing' | 'title'
+/**
+ * Says something for the workspace this command's conversation is bound to, or was started for:
+ * the agent's words (`it say "<text>"`), its line of what it is doing (`it doing`, which empty
+ * takes away) or a name for the workspace (`it title`). In a conversation that is no workspace
+ * It started, `not_found`, with a sentence that says so and what to do instead.
+ */
+async function workspaceSpeaks(kind: Spoken, words: string): Promise<Record<string, unknown>> {
+  const binding = workspaceAsked()
+  const conversation = binding?.conversation ?? sessionAsked()?.session
+  const none = () =>
+    new Problem(
+      kind === 'say'
+        ? 'This conversation is not one that It started from a workspace, so there is no workspace to say that in.'
+        : kind === 'doing'
+          ? 'This conversation is not one that It started from a workspace, so there is no workspace to say what you are doing in.'
+          : 'This conversation is not one that It started from a workspace, so there is no workspace to name.',
+      'not_found',
+      kind === 'say' ? `To say something above a ${NOUN.one}, name it: \`it say <id> "<text>"\`.` : undefined,
+    )
+  if (!conversation) throw none()
+  const args = {
+    ...(binding ? { key: binding.workspace } : {}),
+    conversation,
+    ...(kind === 'title' ? { title: words } : { text: words }),
+  }
+  const fn = { say: api.workspaces.say, doing: api.workspaces.doing, title: api.workspaces.title }[kind]
+  try {
+    const said = await call<Record<string, unknown>>('mutation', fn, args)
+    return { ...(binding ? { workspace: binding.workspace } : {}), ...said }
+  } catch (err) {
+    // An It too old to know workspaces has no such function, and knows of none
+    if (err instanceof Problem && err.code === 'not_found') throw none()
+    if (/could not find/i.test(String((err as Error)?.message ?? err))) throw none()
+    throw err
+  }
+}
 
 async function main(given: string[]): Promise<void> {
   // On Windows, JSON that Windows PowerShell 5.1 spoilt on its way in is read whole from the command line, before anything is done with it
@@ -3829,7 +4178,7 @@ async function main(given: string[]): Promise<void> {
     throw new Problem('`it action` only reads actions. Use `it save <action-id> <file> [--number <n>]` to save a file.', 'invalid')
   if ((cmd === 'action' || cmd === 'save') && rest.includes('--'))
     throw new Problem('`it action` and `it save` do not take --. Use `it save <action-id> <file> [--number <n>]` to save a file.', 'invalid')
-  const a = parse(rest)
+  const a = parse(rest, cmd)
   optionsFor(cmd, a)
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h' || a.flags.help) {
     // An explicit opt-out must reach the background service even when this command only prints help.
@@ -3837,13 +4186,16 @@ async function main(given: string[]): Promise<void> {
     // `it help <word>` prints one of the parts the agent skill leaves for when it is needed.
     // Any other word after it, a command's name among them, prints the whole help as before
     const more = cmd === 'help' && a._[0] !== undefined && Object.hasOwn(MORE, a._[0]) ? MORE[a._[0]] : undefined
-    written(process.stdout, more ?? HELP)
+    // How to call for the person, for `it attention --help`, which the note a started agent is given points to: the part `it help attention` prints
+    const calling = cmd === 'attention' ? MORE.attention : undefined
+    written(process.stdout, more ?? calling ?? HELP)
     return
   }
   // A word that names no command is refused before anything is written, the files that count usage among them
   // The table also names a command with its subcommand, as `tour show`, which is no word a command line can name
   if (!Object.hasOwn(OPTIONS, cmd) || cmd.includes(' ')) throw noSuchCommand(cmd)
   noMore(cmd, a)
+  noHelpAsText(cmd, a)
   if (cmd === 'setup' || cmd === 'login') checkInstallationFolder(home())
   // A rejected command changes no reporting setting either.
   usage.heed()
@@ -3852,6 +4204,8 @@ async function main(given: string[]): Promise<void> {
   // nor by `it telemetry`, which is how a person turns it off before it has begun. The service
   // begins it for itself as it starts.
   if (!['serve', 'service', 'version', '--version', '-v', 'skill', 'telemetry'].includes(cmd)) usage.begin()
+  // A conversation It started from a workspace says so first, once, and is the workspace's from then on
+  if (BINDS.has(cmd)) await bindHere()
   switch (cmd) {
     case 'version':
     case '--version':
@@ -3877,8 +4231,23 @@ async function main(given: string[]): Promise<void> {
               : `This is the newest It there is (${VERSION}).`,
         ])
       }
-      const done = await fetchNewer({ say })
-      if (!done) return forPerson(a) ? tell([`This is the newest It there is (${VERSION}).`]) : out({ version: VERSION, upgraded: false })
+      // Counted as asked for, and then by how it went, each under the reporting id there was
+      // when it was asked for: what happened under one id is never counted under one made since
+      const counting = usage.generation()
+      const from = usage.three(VERSION)
+      usage.recordUnder(counting, 'upgrade.requested', { by: 'command', from })
+      let done: Awaited<ReturnType<typeof fetchNewer>>
+      try {
+        done = await fetchNewer({ say })
+      } catch (err) {
+        // Nothing was put in place: why, in a few words and never the error's own
+        usage.recordUnder(counting, 'upgrade.failed', { by: 'command', from, reason: usage.upgradeFailureOf(err) })
+        throw err
+      }
+      if (!done) {
+        usage.recordUnder(counting, 'upgrade.current', { by: 'command', version: from })
+        return forPerson(a) ? tell([`This is the newest It there is (${VERSION}).`]) : out({ version: VERSION, upgraded: false })
+      }
       // The program is in place. What runs is still the one that was started: the service is
       // started again by the new program, which also writes the service's definition as its
       // version has it and brings the add-ons in the agent apps up to it. It is given what the
@@ -3900,8 +4269,14 @@ async function main(given: string[]): Promise<void> {
       // or that an add-on could not be brought up to date, is said too, and by how this ends:
       // whoever asked for the upgrade from a script goes by that
       if (started === 'failed' || failedAddons.length) process.exitCode = 1
-      // Counted: from which version to which, and whether It runs as the new one
-      usage.record('upgrade.done', { from: usage.three(done.from), to: usage.three(done.to), by: 'command', result: started === 'failed' ? 'failed' : 'ok' })
+      // Counted: from which version to which, now installed, and whether starting It again as it
+      // failed. That It then runs as the new version is said by its next `service.started`
+      usage.recordUnder(counting, 'upgrade.done', {
+        from: usage.three(done.from),
+        to: usage.three(done.to),
+        by: 'command',
+        result: started === 'failed' ? 'failed' : 'ok',
+      })
       // Where Claude Code has It's add-on here, what becomes of its conversations that were open is said
       const claude = claudeFolders().length > 0
       // And what whoever reads this is to do: start It again where it was started by hand and runs the old version still
@@ -3909,6 +4284,10 @@ async function main(given: string[]): Promise<void> {
         started === 'by hand' && after.running ? 'It is still running as the old version: stop `it serve` where it is running, and start it again.' : undefined
       const reload = claude ? RELOAD_OPEN : undefined
       const hint = [byHand, reload].filter(Boolean).join(' ')
+      // Where T3 Code is on this machine the connector is asked of the way to the conversation this ran in, since in a thread
+      // of T3 Code what is so there is said instead. Where it is not, no thread can hold it, and nothing is waited for
+      const inClaude = claude && sessionAsked()?.session.harness === 'claude-code'
+      const here = !inClaude ? undefined : t3Here() ? await lineHere((harness) => harness === 'claude-code') : claudeReloadLine()
       const result = {
         upgraded: true,
         from: done.from,
@@ -3920,7 +4299,7 @@ async function main(given: string[]): Promise<void> {
         ...(hint ? { hint } : {}),
         // An agent that upgraded It from a Claude Code conversation that never loaded the add-on tells the person, word for word.
         // One that loaded it goes on with it, as every open conversation does, and has nothing to tell
-        ...(claude && sessionAsked()?.session.harness === 'claude-code' && claudeReloadLine() ? { tell: tellWordForWord(claudeReloadLine()!) } : {}),
+        ...(here ? { tell: tellWordForWord(here) } : {}),
       }
       if (!forPerson(a)) return out(result)
       return tell([
@@ -4124,7 +4503,7 @@ async function main(given: string[]): Promise<void> {
       }
       // Only the service this folder set up: another folder's is not this one's to remove
       try {
-        if (service.installedHere()) service.uninstall()
+        if (service.definedFor() === 'this folder') service.uninstall()
       } catch (err) {
         say(`The background service could not be removed (${String((err as Error).message).slice(0, 200)}). Run \`it service uninstall\` to try again.`)
       }
@@ -4222,7 +4601,7 @@ async function main(given: string[]): Promise<void> {
           pages.map((p) => [
             `  ${String(p.id)}`,
             String(p.title ?? ''),
-            [appName(p.agent), p.machine].filter(Boolean).join(' on '),
+            [appName(p.agent), p.machine].filter(Boolean).join(' on ') + (p.workspace ? ', in a workspace' : ''),
             ago(p.updatedAt),
             Number(p.pending) > 0 ? `${p.pending} waiting` : '',
           ]),
@@ -4315,11 +4694,27 @@ async function main(given: string[]): Promise<void> {
       )
     }
     case 'say': {
-      const slug = need(a._[0], `which ${NOUN.one}`, 'say <id> "<text>"')
+      const slug = need(a._[0], `which ${NOUN.one}, or your words for your workspace`, 'say [<id>] "<text>"')
+      // Words with no page before them, which no id could be, are said to the workspace this conversation is
+      if (a._.length === 1 && !isSlug(slug)) return out(await workspaceSpeaks('say', slug))
       // Everything after the id is what is said, as `it set` reads its value. With nothing after
       // it, what was said before is taken away
-      return out({ id: slug, ...(await call('mutation', api.artifacts.say, { slug, text: a._.slice(1).join(' ') })) })
+      try {
+        return out({ id: slug, ...(await call('mutation', api.artifacts.say, { slug, text: a._.slice(1).join(' ') })) })
+      } catch (err) {
+        // One word that is no page's id, said in a workspace's conversation, is said to the workspace
+        if (a._.length === 1 && err instanceof Problem && err.code === 'not_found' && (workspaceAsked() || sessionAsked()))
+          return out(await workspaceSpeaks('say', slug).catch(() => Promise.reject(err)))
+        throw err
+      }
     }
+    case 'doing':
+      // Everything after the command is the line, and with nothing it is taken away
+      return out(await workspaceSpeaks('doing', a._.join(' ')))
+    case 'title':
+      return out(await workspaceSpeaks('title', need(a._.join(' ') || undefined, 'the name to give your workspace', 'title "<text>"')))
+    case 'attention':
+      return out(await attention(a))
     case 'state': {
       const slug = need(a._[0], `which ${NOUN.one}`, 'state <id>')
       const s = await call<{ json: string; revision: number }>('query', api.state.get, { slug })
@@ -4488,6 +4883,8 @@ async function main(given: string[]): Promise<void> {
         ...(c.stateRevision === undefined ? {} : { stateRevision: c.stateRevision }),
         ...(c.nowStateRevision === undefined ? {} : { nowStateRevision: c.nowStateRevision }),
         ...(c.files?.length ? { files: c.files } : {}),
+        ...(c.workspace ? { workspace: c.workspace } : {}),
+        ...(c.call ? { call: { sentence: c.call.sentence } } : {}),
       }
       const all = { ...printed(c), delivery: c.delivery, route: c.route, outcome: c.outcome, text: describeClick(click, Number.MAX_SAFE_INTEGER) }
       // In Codex, how to save what it carried with one approval, said where there is something to save
@@ -4569,6 +4966,19 @@ function counted(code?: string): void {
     usage.record('command.run', { command: usage.commandOf(cmd), by, result: usage.resultOf(code), took: usage.timeBand(Date.now() - began) })
   } catch {}
 }
+/**
+ * Counts where a command was ended by an error that is no problem of It's own, or by a problem
+ * It has no word for: the kind of error and the place in It's own source, and never its words.
+ * The service counts its own, and what `counted` leaves out is left out here.
+ */
+function crashed(err: unknown): void {
+  try {
+    const cmd = words[0]
+    if (cmd === 'hook' || cmd === 'shell-env' || cmd === 'shell-profile' || cmd === 'serve' || takenOff) return
+    if (err instanceof Problem ? err.code !== 'error' : writeRefused(err)) return
+    failing.commandCrashed(cmd, err)
+  } catch {}
+}
 main(words).then(
   () => {
     clearInterval(whileItRuns)
@@ -4583,6 +4993,7 @@ main(words).then(
     // A write into It's folder that the system refused is a sandbox's doing, and is said as that, never in the system's own words
     const p = err instanceof Problem ? err : writeRefused(err) ? readOnlyHere() : new Problem(String((err as Error)?.message ?? err))
     counted(p.code)
+    crashed(err)
     failure(p, outputArgs(words.slice(1)))
     return end(p.code === 'invalid' ? 2 : 1)
   },

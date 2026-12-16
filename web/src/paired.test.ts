@@ -179,7 +179,7 @@ describe('the paired browsers on the Displays page', () => {
     host.remove()
     watched = { 'sessions:list': [SESSIONS[0]] }
     await show(createElement(PairedBrowsers))
-    expect(button('End all others')!.disabled).toBe(true)
+    expect(button('End all others')).toBeUndefined()
   })
 
   test('what the backend refuses is said where it was asked', async () => {
