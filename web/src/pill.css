@@ -1586,6 +1586,35 @@
   outline: 2px solid var(--fg);
   outline-offset: 2px;
 }
+/* Where the window is short, or a phone's, the note is one line, so that the first step of the
+   first screen is in view over it. What's new is in the bar's menu there. */
+@media (max-height: 800px), (max-width: 520px) {
+  .pl-hint {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: max-content;
+    max-width: calc(100% - 28px);
+    padding: 6px 6px 6px 16px;
+    border-radius: 22px;
+  }
+  .pl-hint p {
+    margin: 0;
+  }
+  .pl-hint-rest,
+  .pl-hint-more {
+    display: none;
+  }
+  .pl-hint-row {
+    gap: 4px;
+  }
+  .pl-hint-x {
+    position: static;
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+  }
+}
 
 /* Where a finger types, a field's words are the size a phone does not zoom into */
 @media (pointer: coarse) {

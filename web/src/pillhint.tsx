@@ -72,7 +72,7 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => v
       }}
     >
       <p>
-        <b className="pl-hint-new">New</b> Start an agent from here. When one needs you, it shows up here too.
+        <b className="pl-hint-new">New</b> Start an agent from here.<span className="pl-hint-rest"> When one needs you, it shows up here too.</span>
       </p>
       <span className="pl-hint-row">
         <button
