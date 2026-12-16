@@ -68,6 +68,9 @@ const RULES = {
   notify: { perMinute: 30, burst: 15 },
   show: { perMinute: 60, burst: 30 },
   registerDisplay: { perMinute: 10, burst: 10 },
+  // An agent asking a display what it shows, or to zoom, scroll or point, counted by person, and what a display answers
+  control: { perMinute: 120, burst: 40 },
+  controlAnswer: { perMinute: 240, burst: 80 },
   // What each tab of a display says of itself, counted by display
   reportDisplay: { perMinute: 120, burst: 60 },
   /** A display saying one of the site's own controls was used, for the counts of how It is used, by display: the site says each word once in ten minutes at most. */

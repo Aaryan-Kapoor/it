@@ -15,6 +15,7 @@ import type * as attention from "../attention.js";
 import type * as bridge from "../bridge.js";
 import type * as config from "../config.js";
 import type * as content from "../content.js";
+import type * as control from "../control.js";
 import type * as counted from "../counted.js";
 import type * as crons from "../crons.js";
 import type * as deletions from "../deletions.js";
@@ -65,6 +66,7 @@ declare const fullApi: ApiFromModules<{
   bridge: typeof bridge;
   config: typeof config;
   content: typeof content;
+  control: typeof control;
   counted: typeof counted;
   crons: typeof crons;
   deletions: typeof deletions;
