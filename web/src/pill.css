@@ -792,6 +792,10 @@
   color: var(--fg);
   font: inherit;
 }
+/* Two words, which the narrow head of a phone keeps on one line */
+.cw-away {
+  white-space: nowrap;
+}
 /* Under the head, the small page of the call in view, on its agent's own ground, which comes in
    as the page draws it: nothing of the site's is painted under it first. The others that are
    framed lie under it, out of sight and out of reach, so that the window knows the tallest. They

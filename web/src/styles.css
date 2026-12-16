@@ -2757,6 +2757,27 @@ input.card-title::selection {
   background: var(--panel-2);
   color: var(--fg);
 }
+/* On a call that is open, in its head, as tall as the head's line so that the head keeps its height */
+.call-head .call-put-away {
+  align-self: center;
+  margin: -6px -7px -6px -2px;
+}
+.call-put-away[aria-disabled] {
+  cursor: default;
+}
+/* A finger's size where a finger presses it, with the head as tall as before */
+@media (pointer: coarse) {
+  .call-head .call-put-away {
+    width: 40px;
+    height: 40px;
+    margin: -13px -13px -13px -8px;
+  }
+}
+/* Put away here, until It says it is over: its small page takes no more presses */
+.call[data-away] .call-frame {
+  opacity: 0.5;
+  pointer-events: none;
+}
 /* In the bar of an opened page: how many other pages need the person, which leads to the first */
 .need-others {
   flex: none;

@@ -4,8 +4,9 @@
 // none in a workspace, the workspace's own, kept on the workspace's own record as what it is
 // sent is. It is one sentence, and may carry a small page of the agent's own HTML. One call is
 // open for a page at a time: another takes its place, `it attention --off` takes it back, a
-// stop ends it, and so does the first action its small page sends. A call that was made with a
-// small page which has not arrived ends in each of those ways too, and is then never opened.
+// stop ends it, and so does the first action its small page sends. The person may also put it
+// away without answering it (`putAway`). A call that was made with a small page which has not
+// arrived ends in each of those ways too, and is then never opened.
 //
 // The small page is an agent's document, and is kept and served by what keeps and serves a page.
 // The machine declares it here (`call`), with its size and checksum; it is declared to the
@@ -147,6 +148,8 @@ async function makeOpen(ctx: MutationCtx, c: Doc<'calls'>, page: Doc<'artifacts'
   if (before) await endCall(ctx, before, 'replaced')
   const at = Date.now()
   await ctx.db.patch(c._id, { open: true, at })
+  // A call the person put away before is no news to an agent that calls again
+  if (page.callAway) await ctx.db.patch(page._id, { callAway: undefined })
   const told = await tell(ctx, c, page)
   if (told) await ctx.db.patch(c._id, { notificationId: told })
   // A workspace that was last active when its agent called is listed by that, as by its words
@@ -329,7 +332,8 @@ export const finish = action({
 /**
  * The agent takes back the call of a page, or of its workspace (`it attention --off`): the one
  * that is open, and one whose small page has not arrived, which is then never opened. Answers
- * whether there was one.
+ * whether there was one, and, where there was none because the person put it away unanswered and
+ * the agent has not been told so yet, that too: it is told then, and not again.
  */
 export const off = mutation({
   args: whom,
@@ -340,6 +344,10 @@ export const off = mutation({
       .query('calls')
       .withIndex('by_artifact', (q) => q.eq('artifactId', page._id))
       .take(10)
+    if (!calls.length && page.callAway) {
+      await ctx.db.patch(page._id, { callAway: undefined })
+      return { withdrawn: false, putAway: true }
+    }
     if (!calls.length) return { withdrawn: false }
     await rateLimit(ctx, 'attentionCall', page._id)
     for (const c of calls) await endCall(ctx, c, 'off')
@@ -499,6 +507,32 @@ export const answer = mutation({
     // Counted: that something was sent from a page, and from what kind of screen. Never its name or what it carried
     await counted(ctx, 'answer.sent', { screen: display?.screen ?? 'computer', from: 'page' })
     return { actionId }
+  },
+})
+
+/**
+ * The person puts a call away without answering it: the call ends, as one its agent took back
+ * does, and nothing is sent to the agent now, which may be closed and is not reopened for it. Its
+ * agent is told that the person put it away, in its own sentence, with the first thing the person
+ * does or types for it after this (`actions.record`), or when it takes the call back itself. It is
+ * put away from the browsers that may answer it: a page's from any paired browser, as the page is
+ * acted on, and a workspace's own only from the owner's own browsers. A call that is no longer
+ * open, answered or put away in another browser meanwhile, taken back or replaced by its agent,
+ * is refused (`conflict`, with `closed`), and one made in its place is left as it is.
+ */
+export const putAway = mutation({
+  args: { call: v.string(), expectedSession: v.optional(v.string()) },
+  handler: async (ctx, { call: key, expectedSession }) => {
+    const c = await requireBrowser(ctx, expectedSession)
+    const kept = await byKey(ctx, c.user._id, key)
+    const page = kept?.open ? await ctx.db.get(kept.artifactId) : null
+    if (!kept || !page)
+      fail('conflict', 'That call is no longer open: its agent made another or took it back, or it was answered or put away already.', { closed: true })
+    if (page.workspace !== undefined && c.session.role !== 'owner') fail('forbidden', 'Only a browser paired with `it site` puts away a workspace’s call.')
+    await rateLimit(ctx, 'attentionAnswer', c.user._id)
+    await endCall(ctx, kept, 'away')
+    await ctx.db.patch(page._id, { callAway: { sentence: kept.sentence, at: Date.now() } })
+    return { putAway: true }
   },
 })
 

@@ -686,6 +686,9 @@ const asClick = (c: Offered): Click => ({
   ...(c.workspace ? { workspace: c.workspace } : {}),
   // Sent by the small page of a call the agent made, which the agent is told in the words for that
   ...(c.call ? { call: { sentence: c.call.sentence } } : {}),
+  // Of the agent's calls: one the person put away unanswered before this, and one still open as they typed this
+  ...(c.callPutAway ? { callPutAway: { sentence: c.callPutAway.sentence } } : {}),
+  ...(c.callOpen ? { callOpen: { sentence: c.callOpen.sentence, ...(c.callOpen.id ? { id: c.callOpen.id } : {}) } } : {}),
 })
 const asDelivered = (c: Offered): Delivered => ({ ...asClick(c), text: describeClick(asClick(c)), brief: briefClick(asClick(c)) })
 

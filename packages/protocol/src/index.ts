@@ -109,6 +109,11 @@ export const TAKES = {
    */
   attention: 'attention.call',
   /**
+   * The person putting a call away without answering it (`attention.putAway`), which its agent is
+   * told with what they next do or type for it. The site offers Put away only where it is named.
+   */
+  putAway: 'attention.putAway',
+  /**
    * What each display shows now, how large its window is, and whether it is awake, for the
    * site's list of screens (`displays.screens`), and a display's tabs saying how large their window is
    * (`viewport` on `displays.report`). The site sends the size, and asks for the screens, only
@@ -1405,6 +1410,15 @@ export interface Click {
    * (`it attention`). It is an action of the call's page all the same, and closed the call.
    */
   call?: { sentence: string }
+  /**
+   * Where the person typed this (`MESSAGE`) while a call of the agent's was open, for the page or
+   * the workspace it was typed to: its sentence, and the page's id where it is a page's and not the
+   * workspace's own, by which the agent takes it back. What is typed leaves a call open, and the
+   * agent is told so, and how to take it back if this answers it. Read as it is delivered.
+   */
+  callOpen?: { sentence: string; id?: string }
+  /** The call the agent made that the person put away without answering it, just before this, in the agent's own sentence. It is closed, and nothing was chosen in it. */
+  callPutAway?: { sentence: string }
 }
 
 /** A file an action carried, as It knows it: the name the page gave it, its kind, and its size. */
@@ -1616,6 +1630,21 @@ const faultOf = (payload: unknown): string => {
  * sentence of It's own.
  */
 const titled = (title: string): string => JSON.stringify(title)
+/**
+ * What is said with a click of the calls of its agent's: that the person put one away unanswered
+ * just before, and that one is still open while they type, with how to take it back. Said where
+ * the sentences of calls are said, and without them where what a click carried is left out.
+ */
+function callsSaid(c: Click, max: number): string {
+  const sentence = (s: string) => (max <= 0 ? '' : ` ${JSON.stringify(s.slice(0, max))}`)
+  const away = c.callPutAway
+    ? ` Before this, they put away your call${sentence(c.callPutAway.sentence)} without answering it: it is closed, and nothing was chosen in it, so do not take this for its answer.`
+    : ''
+  const open = c.callOpen
+    ? ` Your call${sentence(c.callOpen.sentence)} is still open, as what they type leaves it: if this answers it, take it back with \`it attention --off${c.callOpen.id ? ` --id ${c.callOpen.id}` : ''}\`.`
+    : ''
+  return away + open
+}
 export function describeClick(c: Click, max = CLICK_TEXT_BYTES): string {
   // The start of a workspace is no click: the agent it reaches was started with it, and is told so
   if (c.name === START) {
@@ -1656,7 +1685,7 @@ export function describeClick(c: Click, max = CLICK_TEXT_BYTES): string {
     const what = words
       ? `The user typed this to you in It, in the workspace this conversation is. It is their message, as one typed in this conversation is.${said}${files.length ? ` They sent ${filesCounted(files)} with it${listing}` : ''}`
       : `The user sent you ${filesCounted(files)} in It, in the workspace this conversation is, with nothing typed${listing}`
-    return `[It] ${what} They are looking at It and not at this conversation, so answer there: on your ${NOUN.one}, or with \`it say "…"\`. [action ${c.id}]`
+    return `[It] ${what}${callsSaid(c, max)} They are looking at It and not at this conversation, so answer there: on your ${NOUN.one}, or with \`it say "…"\`. [action ${c.id}]`
   }
   // Not something anyone did: the page's own script failed where it was being shown. Said as
   // that, with what to do, since an agent that reads it as a press would answer a press.
@@ -1680,7 +1709,7 @@ export function describeClick(c: Click, max = CLICK_TEXT_BYTES): string {
         : text.length > max
           ? ` ${JSON.stringify(text.slice(0, max))}… (cut short: run \`it action ${c.id}\` to read all of it)`
           : ` ${JSON.stringify(text)}`
-    return `[It] The user typed this to you in the box above the ${NOUN.one} ${named}, at a display of theirs. It is their message, as one typed in this conversation is.${said} They are looking at that ${NOUN.one} and not at this conversation, so answer there: change the ${NOUN.one}, or say it above the ${NOUN.one} with \`it say ${c.artifact} "…"\`. [action ${c.id}]`
+    return `[It] The user typed this to you in the box above the ${NOUN.one} ${named}, at a display of theirs. It is their message, as one typed in this conversation is.${said}${callsSaid(c, max)} They are looking at that ${NOUN.one} and not at this conversation, so answer there: change the ${NOUN.one}, or say it above the ${NOUN.one} with \`it say ${c.artifact} "…"\`. [action ${c.id}]`
   }
   // A picture written out as text is no use to read, and a drawing is hundreds of lines of it
   const { payload, left } = withoutFiles(c.payload)
@@ -1717,7 +1746,7 @@ export function describeClick(c: Click, max = CLICK_TEXT_BYTES): string {
       return `[It] The small ${NOUN.one} of your call in It, in the workspace this conversation is, ${sent}: ${c.name}${data}${attached(c, max)} ${was} They are looking at It and not at this conversation, so answer there: on your ${NOUN.one}, or with \`it say "…"\`. [action ${c.id}]`
     return `[It] The small ${NOUN.one} of your call for the ${NOUN.one} ${named} ${sent}: ${c.name}${data}${attached(c, max)} ${was} [action ${c.id}]`
   }
-  return `[It] ${who}${stale}: ${c.name}${data}${attached(c, max)} [action ${c.id}]`
+  return `[It] ${who}${stale}: ${c.name}${data}${attached(c, max)}${callsSaid(c, max)} [action ${c.id}]`
 }
 /**
  * What is said of the files an action carried beside its data: how many, and where its text may
@@ -1770,21 +1799,23 @@ export function briefClick(c: Click, typed = true): string {
   const sent = c.files?.length ? `, with ${filesCounted(c.files)}` : ''
   if (c.name === START) return `[It] started from It${sent}: read what the user asked with \`it action ${c.id}\` [action ${c.id}]`
   // Typed to the workspace, where no page is named: the same as above a page, said of It itself
+  // Of its agent's calls, before what was typed, so that it is never read as part of it
+  const calls = callsBrief(c)
   if (c.name === MESSAGE && c.workspace) {
     const whole = typedOf(c.payload)
     if (!whole && sent)
-      return `[It] sent you ${filesCounted(c.files!)} in It: read what ${c.files!.length > 1 ? 'they are' : 'it is'} with \`it action ${c.id}\` [action ${c.id}]`
-    if (!typed) return `[It] typed to you in It${sent}: read it with \`it action ${c.id}\` [action ${c.id}]`
+      return `[It] sent you ${filesCounted(c.files!)} in It${calls}: read what ${c.files!.length > 1 ? 'they are' : 'it is'} with \`it action ${c.id}\` [action ${c.id}]`
+    if (!typed) return `[It] typed to you in It${sent}${calls}: read it with \`it action ${c.id}\` [action ${c.id}]`
     const text = whole.replace(/\s+/g, ' ').trim()
     const shown = text.length > BRIEF_TYPED ? `${text.slice(0, BRIEF_TYPED)}…` : text
     const altered = shown !== whole.trim() ? ` (not as typed: read it with \`it action ${c.id}\`)` : ''
     const files = sent ? ` (${filesCounted(c.files!)} with it: \`it action ${c.id}\` says what ${c.files!.length > 1 ? 'they are' : 'it is'})` : ''
-    return `[It] typed to you in It: ${shown}${altered}${files} [action ${c.id}]`
+    return `[It] typed to you in It${calls}: ${shown}${altered}${files} [action ${c.id}]`
   }
   // What a person typed above the page is theirs, and stands here as it was typed: it is the one
   // thing an action carries that the page did not choose. A long one is cut, and read with `it action`
   if (c.name === MESSAGE) {
-    if (!typed) return `[It] ${named}, typed above it: read it with \`it action ${c.id}\` [action ${c.id}]`
+    if (!typed) return `[It] ${named}, typed above it${calls}: read it with \`it action ${c.id}\` [action ${c.id}]`
     // On one line, as the line is. Where that changed what they typed (a line break in it, a
     // run of spaces that meant something, as in code or a table) or cut it short, the line
     // says so and where the whole is read: an agent is not left to act on words that were altered
@@ -1792,7 +1823,7 @@ export function briefClick(c: Click, typed = true): string {
     const text = whole.replace(/\s+/g, ' ').trim()
     const shown = text.length > BRIEF_TYPED ? `${text.slice(0, BRIEF_TYPED)}…` : text
     const altered = shown !== whole.trim() ? ` (not as typed: read it with \`it action ${c.id}\`)` : ''
-    return `[It] ${named}, typed above it: ${shown}${altered} [action ${c.id}]`
+    return `[It] ${named}, typed above it${calls}: ${shown}${altered} [action ${c.id}]`
   }
   const said = full !== '' && full !== '{}'
   const files = c.files?.length ?? 0
@@ -1806,7 +1837,13 @@ export function briefClick(c: Click, typed = true): string {
       : ''
   // The answer to a call the agent made: an action of the call's page, sent by its small page
   if (c.call) return `[It] ${c.workspace ? 'answer to your call in It' : `${named}, answer to your call`}: ${c.name}${details}${alone} [action ${c.id}]`
-  return `[It] ${named}: ${c.name}${details}${alone}${since} [action ${c.id}]`
+  return `[It] ${named}: ${c.name}${details}${alone}${since}${calls} [action ${c.id}]`
+}
+/** What the short line says of its agent's calls, in a few words: one put away unanswered before it, and one still open, with how to take it back. */
+function callsBrief(c: Click): string {
+  const away = c.callPutAway ? ', after the user put your call away unanswered' : ''
+  const open = c.callOpen ? `, with your call still open (\`it attention --off${c.callOpen.id ? ` --id ${c.callOpen.id}` : ''}\` if this answers it)` : ''
+  return away + open
 }
 /**
  * What stands in a conversation for something done on a page, where the agent app lets the

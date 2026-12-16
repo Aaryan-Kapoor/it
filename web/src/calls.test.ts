@@ -28,7 +28,8 @@ const client = {
   mutation: vi.fn(async (fn: unknown, args: Record<string, any>) => {
     const name = getFunctionName(fn as never)
     asked.push({ fn: name, args })
-    if (name === 'attention:answer' && !online) await new Promise<void>((r) => (through = r))
+    if ((name === 'attention:answer' || name === 'attention:putAway') && !online) await new Promise<void>((r) => (through = r))
+    if (name === 'attention:putAway') return { putAway: true }
     if (name === 'attention:answer') return { actionId: 'action-1' }
     return { mountId: `mount-of-${args.call}`, version: 3 }
   }),
@@ -51,11 +52,14 @@ vi.mock('convex/react', () => ({
 }))
 const went: string[] = []
 let takes = true
+/** Whether the backend puts a call away, which an older one does not, though it takes calls. */
+let putsAway = true
+const taken = (form: string) => takes && (form !== 'attention.putAway' || putsAway)
 vi.mock('./lib', async (original) => ({
   ...(await original<typeof import('./lib')>()),
   displayKey: () => 'a-display-key-000001',
-  useBackendTakes: () => takes,
-  backendTakes: () => takes,
+  useBackendTakes: taken,
+  backendTakes: taken,
   navigate: (to: string) => void went.push(to),
 }))
 let role: 'owner' | 'screen' = 'owner'
@@ -113,7 +117,8 @@ const count = () => host.querySelector<HTMLButtonElement>('.pl-need')
 const win = () => host.querySelector<HTMLElement>('.cw')
 const name = () => win()?.querySelector('.cw-name')?.textContent ?? null
 const place = () => win()?.querySelector('.cw-place')?.textContent ?? null
-const later = () => win()?.querySelector<HTMLButtonElement>('.cw-later') ?? null
+const later = () => win()?.querySelector<HTMLButtonElement>('.cw-later:not(.cw-away)') ?? null
+const away = () => win()?.querySelector<HTMLButtonElement>('.cw-away') ?? null
 const arrows = () => [...(win()?.querySelectorAll<HTMLButtonElement>('.cw-pager button') ?? [])]
 const body = () => win()!.querySelector('.cw-body') as HTMLElement
 /** The frames of the window, by the call each is of, as its showing was asked for. */
@@ -172,6 +177,7 @@ beforeEach(() => {
   went.length = 0
   calls = THREE()
   takes = true
+  putsAway = true
   online = true
   through = null
   role = 'owner'
@@ -565,6 +571,52 @@ describe('a call that ends from elsewhere', () => {
     await nowOpen([...THREE(), call('d', NOW)])
     expect([name(), place()]).toEqual(['Page a', '1 of 4'])
     await arrived(() => frameOf('d') !== null)
+  })
+})
+
+describe('Put away', () => {
+  test('beside Later, ends the call for every browser: It is asked to put it away, the head says so for most of a second as it says Sent, and the next call comes', async () => {
+    await drawn()
+    await opened()
+    expect([later()!.textContent, away()!.textContent]).toEqual(['Later', 'Put away'])
+    // The two say how they differ, to the pointer and to a screen reader
+    expect(later()!.title).toBe('Show it after the others, in this browser. It still needs you')
+    expect(away()!.getAttribute('aria-description')).toBe('Close it unanswered. Its agent is told you put it away')
+    await act(async () => away()!.click())
+    expect(asked.filter((a) => a.fn === 'attention:putAway').map((a) => a.args.call)).toEqual(['a'])
+    await arrived(() => win()?.dataset.sent === 'true')
+    expect(win()!.querySelector('.cw-sent')!.textContent).toBe('Put away')
+    expect(win()!.querySelector('[role="status"]')!.textContent).toBe('Put away')
+    expect([later(), away()]).toEqual([null, null])
+    // Nothing is kept of it in this browser, as Later keeps what it put off
+    expect(localStorage.getItem('it.calls.later')).toBeNull()
+    await nowOpen(THREE().filter((c) => c.id !== 'a'))
+    await after(900)
+    expect([name(), place()]).toEqual(['Page b', '1 of 2'])
+    expect(away()).not.toBeNull()
+  })
+
+  test('pressed while It cannot be reached, says so in the head and to a screen reader until It is, keeps the call in view, and then says Put away', async () => {
+    const { PUT_AWAY_WAITS } = await import('./call')
+    await drawn()
+    await opened()
+    online = false
+    await act(async () => away()!.click())
+    expect(win()!.querySelector('.cw-wait')!.textContent).toBe(PUT_AWAY_WAITS)
+    expect(win()!.querySelector('[role="status"]')!.textContent).toBe(PUT_AWAY_WAITS)
+    expect([name(), win()!.dataset.sent, away()]).toEqual(['Page a', undefined, null])
+    online = true
+    await act(async () => through?.())
+    await arrived(() => win()?.dataset.sent === 'true')
+    expect(win()!.querySelector('.cw-wait')).toBeNull()
+    expect(win()!.querySelector('.cw-sent')!.textContent).toBe('Put away')
+  })
+
+  test('is not offered by a backend that puts no call away, where Later is as it was', async () => {
+    putsAway = false
+    await drawn()
+    await opened()
+    expect([later()!.textContent, away()]).toEqual(['Later', null])
   })
 })
 
