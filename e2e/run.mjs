@@ -6489,10 +6489,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // The page's name, as its link says it
   const coverName = (await cover.getAttribute('aria-label'))?.split(', ')[0] ?? ''
   check(
-    'a cover names its page without running it, and shows the shape of a page or its picture and never its name alone',
+    'a cover names its page without running it: its name on a colour of its own, until its picture comes over it',
     Boolean(coverName) &&
-      !(await cover.locator('.card-fallback').innerText()).includes(coverName) &&
-      (await cover.locator('.card-fallback-page, canvas.card-still').count()) > 0 &&
+      (await cover.locator('.card-cover-name').innerText()) === coverName &&
+      (await cover.locator('.card-cover-mark svg').count()) === 1 &&
       (await page.locator('a.cover iframe').count()) === 0,
   )
   await it(A, ['delete', slug])

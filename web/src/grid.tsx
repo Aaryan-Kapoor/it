@@ -14,6 +14,7 @@ import { useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { copy, IconLink, IconMore, IconPin } from './brand'
 import { noteStayed, stayKept } from './composer-data'
+import { coverHues } from './cover'
 import { Glyph } from './glyphs'
 import {
   arranged,
@@ -119,6 +120,8 @@ export function PagesGrid({
   const ready = pages !== undefined && list !== undefined
   const all = useMemo(() => (ready ? cardsOf(pages, list, screens, now, seen) : []), [ready, pages, list, screens, now, seen])
   const machineCount = useMemo(() => new Set(all.map((c) => c.machine).filter(Boolean)).size, [all])
+  // Pages of one name have covers of different colours, whatever filter or search is showing
+  const hues = useMemo(() => coverHues(all.flatMap((c) => (c.picture ? [c.picture] : []))), [all])
   const filter: Filter = showing === 'archived' ? 'all' : showing
   // The agent apps that made these cards, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set(all.map((c) => c.agent).filter((a): a is string => a !== null))].sort(), [all])
@@ -442,6 +445,7 @@ export function PagesGrid({
                     now={now}
                     onOpen={onOpen}
                     machines={machineCount}
+                    hue={c.picture ? hues.get(c.picture.id) : undefined}
                     renaming={renaming === c.key}
                     onRenamed={() => {
                       setRenaming(null)
@@ -629,6 +633,7 @@ function Card({
   tray,
   bringBack,
   machines = 2,
+  hue,
 }: {
   c: GridCard
   now: number
@@ -643,6 +648,8 @@ function Card({
   bringBack?: () => void
   /** How many machines the cards come from: a card names its machine only where there are more than one, since the same name on every card says nothing. */
   machines?: number
+  /** The hue of its cover where another page of the grid has the same name (`coverHues`), and else its own. */
+  hue?: number
 }) {
   const hold = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const held = useRef(false)
@@ -713,7 +720,7 @@ function Card({
           onPointerCancel={() => clearTimeout(hold.current)}
         >
           {c.picture ? (
-            <PageCover page={c.picture} agent={c.agent} />
+            <PageCover page={c.picture} agent={c.agent} hue={hue} />
           ) : (
             <span className="card-words" data-live={c.state === 'working' ? '' : undefined}>
               {c.words.map((line, i) => (
