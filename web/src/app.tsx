@@ -9,6 +9,7 @@ import {
   type ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -1028,6 +1029,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     if (owners && path === '/pages') navigate('/', true)
   }, [owners, path])
+  // The page a workspace shows is at the workspace's address, in the owner's browser on a display that is not locked
+  const holding = useOneAddress(path, pages, owner && display !== undefined && lockedTo === undefined, workspaces)
   // An address with a slash at its end, as some apps add to a link they pass on, is the address without it
   useEffect(() => {
     if (path.length > 1 && path.endsWith('/')) navigate(path.replace(/\/+$/, '') || '/', true)
@@ -1125,6 +1128,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             <Guard key={path} shown={slug}>
               {workspace && isWorkspaceId(workspace) ? (
                 <WorkspaceView workspaceKey={workspace} />
+              ) : slug && holding ? (
+                // Not drawn as a page until it is known whether it is a workspace's, which is shown as that
+                <main className="page-view" role="status" aria-busy="true" />
               ) : slug ? (
                 <PageView opening={takeOpening} slug={slug} user={user} owner={owner} display={display ?? null} />
               ) : null}
@@ -1467,6 +1473,42 @@ function Reminders({ display }: { display: DisplayView }) {
       )}
     </div>
   )
+}
+
+/**
+ * The page a workspace shows has one address in a browser paired as the owner's: the workspace's.
+ * Come to at its own address, by the link its agent gave or any other way, it is shown at the
+ * workspace's in its place, with no step of its own in the history, so that what is typed to the
+ * agent and what it answers are in the one conversation. That is decided once, as the address is
+ * come to and as soon as the pages are known, and the page is not drawn before: a page that a
+ * workspace comes to show while it is open at its own address stays as it is, with what was typed
+ * in it. What was typed to the page's agent in its bar and not sent is the workspace's then
+ * (workspace.tsx). A display locked to the page keeps to it, a screen opens the page as
+ * itself, and so does a backend that does not say which page a workspace shows; a page the
+ * workspace has moved on from is its own. Says whether the view waits for that to be decided.
+ */
+function useOneAddress(
+  path: string,
+  pages: readonly { id: string; slug: string; workspace?: string | null; face?: boolean }[] | undefined,
+  on: boolean,
+  workspaces: boolean,
+): boolean {
+  const decided = useRef<string | null>(null)
+  const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
+  const asked = on && slug !== undefined && decided.current !== path
+  const page = asked ? pages?.find((p) => p.slug === slug) : undefined
+  const face = page?.face && page.workspace && isWorkspaceId(page.workspace) ? page.workspace : null
+  // A backend that says which page a workspace shows has workspaces, which the site may not have
+  // heard yet: the workspace is shown once it has
+  const waits = asked && (pages === undefined || (face !== null && !workspaces))
+  const to = asked && !waits ? face : null
+  useLayoutEffect(() => {
+    if (slug === undefined) decided.current = null
+    if (!asked || waits) return
+    decided.current = path
+    if (to) navigate(`/w/${to}`, true)
+  })
+  return waits || to !== null
 }
 
 /** The owner's pages and the views beside them: a page an agent brings up for something the person started and stayed on Pages for does not take them away from any of these. */
