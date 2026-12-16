@@ -1,0 +1,381 @@
+// What the site says of a newer It: one bar over the grid on Pages, with the button that puts it in
+// place, and, wherever that bar is not, one filled button among the top bar's own. Put off with
+// Later, the bar goes and the button stays, so that a person who is busy is left alone and one who
+// is ready finds it. Both are drawn only in the owner's browser, which alone may ask for an update.
+// Where an update stands is worked out here once, for these and for the note on the Machines page.
+import { ALIVE, newer, UPGRADE_MS } from '@it/protocol'
+import { useMutation, useQuery } from 'convex/react'
+import { Component, type ReactNode, useRef, useSyncExternalStore } from 'react'
+import { version } from '../package.json'
+import { Glyph } from './glyphs'
+import { api, type Id, navigate, refusal, useNow } from './lib'
+import { STAR_URL } from './star'
+import { used, useShown } from './used'
+import { openWhatsNew } from './whatsnew'
+
+/** What of a machine an update is told from, as `machines.list` gives it. */
+export interface Updatable {
+  id: string
+  name: string
+  lastSeenAt: number
+  connectorVersion: string | null
+  off?: boolean
+  runsIt?: boolean
+  latest?: string | null
+  upgrade?: { at: number; state: 'asked' | 'working' | 'restarting' | 'failed' | 'installed' | 'done'; why?: string; version?: string } | null
+  /** The conversations It is running there now, which end when It is started again. */
+  runs?: unknown[]
+}
+
+/**
+ * Where an update of one machine stands:
+ * - `out`: a newer version is out. `first`: it is, and the machine It runs on has to have it first.
+ * - `working`, `restarting`: it was asked for and is under way.
+ * - `failed`, `cut-short`, `not-heard`: it did not finish, as the machine said, or as nothing was
+ *   heard of it for as long as one takes, before or after the machine was to start again.
+ * - `installed`: it is in place, and the person has to start It again there.
+ * - `done`: it is over, and the new version runs.
+ * - `behind`: the machine is older than the one It runs on, and knows of no release to go to.
+ */
+export type Standing = 'out' | 'first' | 'working' | 'restarting' | 'failed' | 'cut-short' | 'not-heard' | 'installed' | 'done' | 'behind'
+
+/** How long an update that is over is spoken of on the Machines page, and on Pages, from when it was asked for. */
+const DONE_SAID_MS = 6 * 60 * 60_000
+const DONE_OVER_GRID_MS = 30 * 60_000
+
+/** Whether a machine's connector is there to be asked now. */
+export const isOnline = (m: Updatable, now: number): boolean => !m.off && now - m.lastSeenAt < ALIVE.onlineMs && m.connectorVersion !== null
+
+/**
+ * Where an update of a machine stands and the version it is to, or null where there is nothing to
+ * say. `host` is the version of the machine It runs on, which goes first: another at a newer version
+ * would ask for what the backend there does not have yet. `now` is by the backend's clock, which is
+ * the one the asking was timed by.
+ */
+export function updateOf(m: Updatable, host: string | null, now: number): { is: Standing; to: string } | null {
+  const out = newer(m.latest, m.connectorVersion) ? (m.latest as string) : null
+  const state = m.upgrade?.state
+  const since = now - (m.upgrade?.at ?? 0)
+  if (state === 'installed') return { is: 'installed', to: m.upgrade?.version ?? '' }
+  const behind = !m.runsIt && newer(host, m.connectorVersion)
+  if (state === 'done' && since < DONE_SAID_MS && !out && !behind) return { is: 'done', to: m.upgrade?.version ?? m.connectorVersion ?? '' }
+  if (!out || (behind && newer(host, out))) return behind ? { is: 'behind', to: host as string } : null
+  // At work for as long as an upgrade takes, and no longer: one that has said nothing since was cut
+  // short. A machine that was starting again as the new program and has not reported it since did
+  // not start as it: its launcher goes on trying, and what it met is in the service's log there.
+  if (state === 'asked' || state === 'working' || state === 'restarting') {
+    const restarting = state === 'restarting'
+    if (since <= UPGRADE_MS) return { is: restarting ? 'restarting' : 'working', to: out }
+    return { is: restarting ? 'not-heard' : 'cut-short', to: out }
+  }
+  if (state === 'failed') return { is: 'failed', to: out }
+  return { is: !m.runsIt && newer(out, host) ? 'first' : 'out', to: out }
+}
+
+/** A sentence from a machine, with what it puts in backticks, a command to run there, shown as code. */
+export const withCode = (said: string) => {
+  const parts = said.split('`')
+  // Where the backticks do not pair up, the sentence is shown as it is
+  if (parts.length % 2 === 0) return said
+  // Every other part is between backticks, and each is known by where it begins in the sentence
+  let at = 0
+  let inside = true
+  return parts.map((part) => {
+    const from = at
+    at += part.length + 1
+    inside = !inside
+    return inside ? <code key={from}>{part}</code> : part
+  })
+}
+
+// ---------- what was put off ----------
+
+/** Where this browser keeps what was put off, and when. */
+const LATER = 'it.updateLater'
+/** How long Later holds. A version newer than the one put off is said at once. */
+export const LATER_MS = 3 * 86_400_000
+
+/** What was put off last, as `<version> <when>`, and why the last press of Update was refused. */
+let later = ''
+let refused = ''
+const hearers = new Set<() => void>()
+const tell = () => {
+  for (const fn of hearers) fn()
+}
+/** What was put off, as this browser keeps it, or as this tab does where the browser keeps nothing. */
+const readLater = (): string => {
+  try {
+    return localStorage.getItem(LATER) ?? ''
+  } catch {
+    return later
+  }
+}
+function putOff(what: string): void {
+  later = what
+  // A refusal that was read and put off is not said again
+  if (what) refused = ''
+  try {
+    if (what) localStorage.setItem(LATER, what)
+    else localStorage.removeItem(LATER)
+  } catch {
+    // Where nothing can be kept, it is put off for as long as the tab is open
+  }
+  tell()
+}
+const listen = (fn: () => void) => {
+  hearers.add(fn)
+  // Put off in another tab of this browser: this one lets it go too
+  window.addEventListener('storage', fn)
+  return () => {
+    hearers.delete(fn)
+    window.removeEventListener('storage', fn)
+  }
+}
+/** Whether this was put off a short while ago. A clock set back leaves a time ahead of now, which is taken as long ago. */
+function isLater(kept: string, what: string): boolean {
+  const [was, at] = kept.split(' ')
+  const since = Date.now() - Number(at)
+  return was === what && since >= 0 && since < LATER_MS
+}
+
+// ---------- the one machine that is spoken of ----------
+
+/** What the bar and the button speak of, at a moment: one machine, and where its update stands. */
+interface Offer {
+  m: Updatable
+  is: Standing
+  to: string
+  /** What Later is kept under: an offer by its version, and the word that it is over by itself. */
+  key: string
+}
+
+/**
+ * The machine It runs on, where there is something to say of it, and else the first that joined it,
+ * is there to be asked and has something to press or to wait for. The others follow, each in its
+ * turn, and all of them are on the Machines page.
+ */
+export function offerOf(machines: readonly Updatable[], now: number): Offer | null {
+  const here = machines.find((m) => m.runsIt)
+  const host = here?.connectorVersion ?? null
+  for (const m of here ? [here, ...machines.filter((x) => x !== here)] : machines) {
+    const said = updateOf(m, host, now)
+    if (!said || said.is === 'behind' || said.is === 'first') continue
+    if (said.is === 'done' && now - (m.upgrade?.at ?? 0) > DONE_OVER_GRID_MS) continue
+    if (m !== here && (said.is === 'done' || (!isOnline(m, now) && said.is !== 'working' && said.is !== 'restarting'))) continue
+    return { m, ...said, key: `${said.is === 'done' ? 'done-' : ''}${said.to}` }
+  }
+  return null
+}
+
+/** Where an update stands when there is a button to ask for it. */
+const PRESSED: ReadonlySet<Standing> = new Set(['out', 'failed', 'cut-short', 'not-heard'])
+
+function useOffer() {
+  const machines = useQuery(api.machines.list, {}) as Updatable[] | undefined
+  const now = useNow(15_000)
+  const upgrade = useMutation(api.machines.upgrade)
+  const kept = useSyncExternalStore(listen, readLater, () => '')
+  const refusedNow = useSyncExternalStore(
+    listen,
+    () => refused,
+    () => '',
+  )
+  const offer = machines ? offerOf(machines, now) : null
+  // A refusal is of the press before it, and says nothing of an update that has got under way since
+  const problem = offer && PRESSED.has(offer.is) ? refusedNow : ''
+  return {
+    offer,
+    now,
+    problem,
+    /** Whether the bar is put off. Only an offer and the word that it is over can be: what is under way, and what went wrong, is said. */
+    putOff: offer !== null && (offer.is === 'out' || offer.is === 'done') && !problem && isLater(kept, offer.key),
+    press: (m: Updatable) => {
+      used('upgrade_pressed')
+      refused = ''
+      tell()
+      upgrade({ machineId: m.id as Id<'machines'> }).catch((err: unknown) => {
+        refused = refusal(err).message
+        tell()
+      })
+    },
+  }
+}
+
+const SAID_ID = 'it-update'
+/** Brings the bar up over Pages, with the keys on it. */
+function toBar() {
+  putOff('')
+  navigate('/')
+  setTimeout(() => document.getElementById(SAID_ID)?.focus(), 0)
+}
+
+// ---------- the bar over the grid ----------
+
+/** What the bar says: a few words that stand out, and a sentence after them. */
+function wordsOf({ m, is, to }: Offer): [string, string] {
+  const on = m.runsIt ? '' : ` on ${m.name}`
+  const runs = m.runs?.length ?? 0
+  switch (is) {
+    case 'out':
+      return [
+        m.runsIt ? 'A new version of It is out' : `${m.name} can update to It ${to}`,
+        runs > 0
+          ? // It is started again as the new version, which ends what it runs. An agent the person started in an app of their own goes on
+            `Updating now stops ${runs === 1 ? 'an agent' : `${runs} agents`} that It started.`
+          : `${m.runsIt ? `${m.connectorVersion} to ${to}` : `It has ${m.connectorVersion}`}. Your pages stay as they are.`,
+      ]
+    case 'working':
+    case 'restarting':
+      return [`Updating It${on} to ${to}…`, 'You can leave this page.']
+    case 'installed':
+      return [`It ${to} is installed${on}`, `Restart It on ${m.name} to finish.`]
+    case 'done':
+      // A tab that was open through the update still has the site of the version before
+      return [`It is updated to ${to}`, newer(to, version) ? 'Reload this tab to use it.' : '']
+    case 'not-heard':
+      return [`It ${to} is installed and has not started`, `Run \`it service logs\` on ${m.name} to see why.`]
+    default:
+      return ['The update did not finish', `${m.name} still runs ${m.connectorVersion}. ${(is === 'failed' && m.upgrade?.why) || ''}`.trim()]
+  }
+}
+
+function Bar() {
+  const { offer, now, problem, putOff: hidden, press } = useOffer()
+  const bar = useRef<HTMLElement>(null)
+  // Counted once a day at most, however often it is drawn (used.ts)
+  useShown('upgrade_banner', offer?.is === 'out' && !hidden)
+  if (!offer || hidden) return null
+  const { m, is, to, key } = offer
+  const [lead, rest] = wordsOf(offer)
+  const bad = problem !== '' || is === 'failed' || is === 'cut-short' || is === 'not-heard'
+  const pressable = PRESSED.has(is)
+  // This tab still has the site of the version before
+  const stale = is === 'done' && newer(to, version)
+  const on = isOnline(m, now)
+  return (
+    <section
+      className="update-bar"
+      id={SAID_ID}
+      ref={bar}
+      tabIndex={-1}
+      aria-label="Update of It"
+      data-is={is}
+      data-more={bad || (is === 'out' && m.runs?.length) ? '' : undefined}
+    >
+      {(is === 'working' || is === 'restarting' || bad) && (
+        <span className="update-sign" aria-hidden="true">
+          <i className={bad ? 'update-dot' : 'update-turn'} />
+        </span>
+      )}
+      {/* Polite, so that a reader hears it go from updating to done without being interrupted */}
+      <p aria-live="polite">
+        <b>{lead}</b> {(problem || rest) && <span className="update-rest">{withCode(problem || rest)} </span>}
+        {is === 'out' && (
+          <a className="update-link" href={`${STAR_URL}/releases/tag/v${to}`} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
+            What’s new
+          </a>
+        )}
+        {is === 'done' && !stale && (
+          <button type="button" className="update-link" onClick={openWhatsNew}>
+            What’s new
+          </button>
+        )}
+      </p>
+      {(is === 'out' || (is === 'done' && !stale)) && (
+        <button type="button" className="update-later" onClick={() => putOff(`${key} ${Date.now()}`)}>
+          {is === 'done' ? 'Done' : 'Later'}
+        </button>
+      )}
+      {pressable && (
+        <button
+          type="button"
+          className="update-go"
+          disabled={!on}
+          title={on ? undefined : `${m.name} is off`}
+          onClick={() => {
+            press(m)
+            // The button goes as the update begins, and the keys stay on the bar that says so
+            bar.current?.focus()
+          }}
+        >
+          {is !== 'out' ? 'Try again' : m.runs?.length ? 'Update anyway' : 'Update'}
+        </button>
+      )}
+      {is === 'installed' && (
+        <button type="button" className="update-go" onClick={() => navigate('/machines')}>
+          Show how
+        </button>
+      )}
+      {stale && (
+        <button type="button" className="update-go" onClick={() => location.reload()}>
+          Reload
+        </button>
+      )}
+    </section>
+  )
+}
+
+// ---------- the button in the top bar ----------
+
+function TopButton({ barHere }: { barHere: boolean }) {
+  const { offer, putOff: hidden, now, press } = useOffer()
+  const drawn = offer !== null && offer.is !== 'done' && (!barHere || hidden)
+  useShown('upgrade_banner', drawn && offer?.is === 'out')
+  if (!offer || !drawn) return null
+  const { m, is } = offer
+  const working = is === 'working' || is === 'restarting'
+  const word = is === 'out' ? 'Update' : working ? 'Updating…' : is === 'installed' ? 'Finish update' : 'Update failed'
+  return (
+    <button
+      type="button"
+      className="update-top"
+      data-is={working ? 'working' : undefined}
+      title={wordsOf(offer).join('. ').replaceAll('`', '')}
+      onClick={() => {
+        // Straight away where it costs nothing. Where it would stop an agent, and where there is more to say than fits here, the bar says so first
+        if (is === 'out' && !m.runs?.length && isOnline(m, now)) press(m)
+        else toBar()
+      }}
+    >
+      {working ? <i className="update-turn" aria-hidden="true" /> : <Glyph name="up" size={14} />}
+      {word}
+    </button>
+  )
+}
+
+/**
+ * Around the bar and the button: where the backend refuses the machines for a moment, they are left
+ * out and asked for again half a minute on, and nothing else on the site is taken down with them.
+ * A refusal as from nobody is passed on, to be answered as the site answers it anywhere.
+ */
+class Quietly extends Component<{ children: ReactNode }, { error: unknown }> {
+  override state = { error: null as unknown }
+  private timer: ReturnType<typeof setTimeout> | undefined
+  static getDerivedStateFromError(error: unknown) {
+    return { error }
+  }
+  override componentDidCatch() {
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => this.setState({ error: null }), 30_000)
+  }
+  override componentWillUnmount() {
+    clearTimeout(this.timer)
+  }
+  override render() {
+    if (this.state.error && refusal(this.state.error).code === 'unauthenticated') throw this.state.error
+    return this.state.error ? null : this.props.children
+  }
+}
+
+/** The bar that says a newer It is out, over the grid on Pages. */
+export const UpdateBar = () => (
+  <Quietly>
+    <Bar />
+  </Quietly>
+)
+/** The button for it in the top bar, where the bar over the grid is not: on Pages once it was put off, and on the site's other parts but Machines, which has its own beside each machine. */
+export const UpdateTop = (where: { barHere: boolean }) => (
+  <Quietly>
+    <TopButton {...where} />
+  </Quietly>
+)

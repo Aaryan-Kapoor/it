@@ -72,6 +72,7 @@ import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { StillsProvider } from './stills'
+import { UpdateBar, UpdateTop } from './update'
 import { pageTiming, useUsedSender } from './used'
 import { TourDialog, useTourOpens } from './welcome'
 import { openWhatsNew, useWhatsNew, WhatsNew } from './whatsnew'
@@ -1041,6 +1042,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       )}
     </Guard>
   )
+  // Over the grid, once there are pages on it: the first screen of someone with none has one thing to say
+  const barHere = owner && onPages && lockedTo === undefined && (listed?.length ?? 0) > 0
   const notices = (
     <>
       <ServiceNotice />
@@ -1082,8 +1085,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
                   : null
               }
               onTour={() => setTour(true)}
+              barHere={barHere}
             />
             {!showing && notices}
+            {!showing && barHere && <UpdateBar />}
             {view}
           </Site>
         </Activity>
@@ -1129,6 +1134,7 @@ function TopBar({
   search,
   onSignOut,
   onTour,
+  barHere,
 }: {
   display: DisplayView | null
   owner: boolean
@@ -1138,6 +1144,8 @@ function TopBar({
   search: Search | null
   onSignOut: () => void
   onTour: () => void
+  /** Whether the bar that says a newer It is out has its place over the grid below. */
+  barHere: boolean
 }) {
   const convex = useConvex()
   const path = usePath()
@@ -1228,6 +1236,7 @@ function TopBar({
         </span>
       </div>
       <div className="grid-actions">
+        {owner && !locked && path !== '/machines' && <UpdateTop barHere={barHere} />}
         <Bell />
         {/* The tour, which is worth taking, by its name where the bar has room for it */}
         {!locked && (
