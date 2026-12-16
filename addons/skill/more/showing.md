@@ -7,3 +7,15 @@ One case lies between a command that worked and one that failed: `it create` or 
 Each display has `paired`, which is `false` for one whose browser's pairing was ended: it shows nothing until that browser is paired again. `it displays` lists them.
 
 `it notify "<text>" [--id <id>] [--on "<display>"]` sends a short message outside any page, to the display the user is on unless you name one, and `sentTo` says where. With `--everywhere` it goes to every display there is now, and to none paired later. A display named that cannot take it, or none that can, is refused with the code `agents_off`, `not_paired` or `nowhere`, and nothing is sent. A name two displays share is refused: send it by `--on-id`. A display with the site open shows it at once. One without gets it as a notification only where its browser can show one, the user has allowed that there, and nobody has yet seen the message on another display.
+
+## Moving what a display shows
+
+When the user talks about what is on a screen ("zoom in on the chart", "go down a bit", "which one do you mean?"), move the screen and do not publish the page again. Each of these takes `--id <page>` to show that page there first, and `--on` or `--on-id` as `it open` does, with the display in use where you name none.
+
+- `it view zoom "<thing>"` brings a part of the page closer, for everyone looking at that display. Name the thing as the user did: a heading, a button, or any words on the page, and the card or section they are in fills the screen. `--by 2` is twice as close, `it view zoom --by 0.5` goes back out by half, and `it view reset` shows the whole page again.
+- `it view scroll "<thing>"` goes to it, and `it view scroll up`, `down`, `left`, `right`, `top` and `bottom` go that way.
+- `it view point "<thing>"` marks it on the screen for a few seconds.
+- `it view home` goes to the user's pages, and `it view reload` loads the page afresh.
+- `it look` says what the display shows now: the page, how far it is scrolled and zoomed, and the things on it by name, each with a `ref` that names it exactly. Use it when a name is not enough. It never says what the user has typed in a field.
+
+Each prints what the display shows then, so you know it was done. `not_found` means that nothing on the page goes by that name: `it look` says what does. `not_open` means that It is open in front of nobody on that display, and nothing can be moved there until it is. Nothing here presses a button or types for the user. A display that shows something for a whole room, or that the user is reading, is moved only when they ask.

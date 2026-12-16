@@ -105,12 +105,13 @@ Run no command that is not here or in `it help`: there are no others.
 | `it update <id> (--file …)` | Publish a new version of a page |
 | `it set <id> <key> <value>` · `it patch <id> '<json>' [--if-revision <n>]` · `it state <id>` | Change or read a page's state. Keys may be dotted (`steps.build`), and `null` in a patch deletes |
 | `it say <id> "<text>"` | A line of your own words above the page |
-| `it open <id> [--on "<display>"]` | Bring a page up on the display in use, or one the user named |
-| `it notify "<text>" [--id <id>] [--button "Label=action"]` | A short message, which a closed display may get as a notification |
-| `it wait [--id <id>] [--follow] [--timeout <seconds>]` | Block until the user acts, then print the action |
+| `it open <id> [--on "<display>"]` | Bring a page up on the display in use, or one named |
+| `it notify "<text>" [--id <id>] [--button "Label=action"]` | A short message |
+| `it wait [--id <id>] [--follow] [--timeout <seconds>]` | Wait until the user acts, then print the action |
 | `it save <action-id> <file> [--number <n>]` | Save a file the action carried |
-| `it actions [--id <id>]` · `it action <action-id>` · `it ack <action-id> [--failed]` | List what waits on your pages, print one, and mark one as handled |
-| `it list` · `it read <id>` · `it delete <id>` · `it displays` · `it site` · `it status` | The pages, one page, removing one, the displays, pairing this machine's browser, and how It stands |
+| `it actions [--id <id>]` · `it action <action-id>` · `it ack <action-id> [--failed]` | List what waits, print one, and mark one as handled |
+| `it look` · `it view zoom "<thing>"` | See and move a display's view: `it help showing` |
+| `it list` · `it read <id>` · `it delete <id>` · `it displays` · `it site` · `it status` | The pages, one page, removing one, the displays, pairing a browser, and how It stands |
 | `it attention "<sentence>" [--id <id>]` | Call the user when you need them: `it help attention` |
 | `it doing "<text>"` · `it say "<text>"` · `it title "<text>"` | In a workspace: what you are doing now, your words, and its name |
 | `it help <topic>` | More, when you need it: `showing`, `page`, `waiting`, `actions`, `workspace`, `attention` |
