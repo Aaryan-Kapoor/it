@@ -5101,6 +5101,7 @@ describe('displays and machines', () => {
         'workspaces.start',
         'workspaces.pin',
         'attention.call',
+        'attention.putAway',
         'displays.screens',
         'displays.showOn',
         'workspaces.archived',

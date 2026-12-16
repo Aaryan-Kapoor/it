@@ -12,6 +12,7 @@ import {
   LEASE_MS,
   LIMITS,
   LISTENING_MOST,
+  MESSAGE,
   NOUN,
   placeCursor,
   QUEUES,
@@ -27,6 +28,7 @@ import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, mutation, type QueryCtx, query } from './_generated/server'
 import { destination, dropStopped, madeBefore, madeOf, noLongerWaiting, stoppedSince } from './actions'
 import { artifactBySlug, requireMachine } from './lib/authz'
+import { openCall } from './lib/calls'
 import { fail } from './lib/errors'
 import { log } from './lib/log'
 import { byPerson, keyOfPage, UNBOUND } from './lib/workspace'
@@ -37,8 +39,35 @@ const WORKSPACES_AT_ONCE = 8
 import { session } from './schema'
 import { revisionNow } from './state'
 
+/**
+ * The call of its agent's that is open where the person typed something, as it is now: the
+ * call of the page it was typed above, or, typed to a workspace, the workspace's own call or else
+ * that of the page the workspace shows, which its seat shows. With the page's id where the call
+ * is a page's, by which the agent takes it back. `known` keeps what was read, for the clicks after.
+ */
+async function openWhileTyped(
+  ctx: QueryCtx,
+  page: Doc<'artifacts'>,
+  known: Map<string, { callOpen?: { sentence: string; id?: string } }>,
+): Promise<{ callOpen?: { sentence: string; id?: string } }> {
+  const was = known.get(page._id)
+  if (was) return was
+  let found: { callOpen?: { sentence: string; id?: string } } = {}
+  const own = await openCall(ctx, page._id)
+  if (own) found = { callOpen: { sentence: own.sentence, ...(page.workspace === undefined ? { id: page.slug } : {}) } }
+  else if (page.workspace !== undefined) {
+    const face = (await ctx.db.get(page.workspace))?.face
+    const shown = face ? await openCall(ctx, face) : null
+    const of = shown ? await ctx.db.get(face!) : null
+    if (shown && of) found = { callOpen: { sentence: shown.sentence, id: of.slug } }
+  }
+  known.set(page._id, found)
+  return found
+}
+
 async function asClicks(ctx: QueryCtx, rows: Doc<'actions'>[]) {
   const pages = new Map<string, Doc<'artifacts'> | null>()
+  const calls = new Map<string, { callOpen?: { sentence: string; id?: string } }>()
   // Which revision each page's state is at now: a small record of its own, never the state
   const revisions = new Map<string, number>()
   const workspaces = new Map<string, Doc<'workspaces'> | null>()
@@ -78,6 +107,10 @@ async function asClicks(ctx: QueryCtx, rows: Doc<'actions'>[]) {
       ...(keyOfPage(a) !== null ? { workspace: keyOfPage(a)! } : {}),
       // Sent by the small page of a call, which it answered and closed, in the agent's own sentence
       ...(x.call ? { call: { sentence: x.call.sentence } } : {}),
+      // Done after the person put a call of the agent's away unanswered, which the agent is told with it
+      ...(x.callPutAway ? { callPutAway: { sentence: x.callPutAway.sentence } } : {}),
+      // Typed while a call of the agent's is open, which what is typed leaves open: as it stands now
+      ...(x.name === MESSAGE ? await openWhileTyped(ctx, a, calls) : {}),
       // Done by the person on a page of that workspace's: for the connector, which reopens the
       // workspace's conversation for it whether or not Auto-wake is on, and never for the agent
       ...(inWorkspace !== null ? { inWorkspace } : {}),

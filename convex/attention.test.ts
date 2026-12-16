@@ -512,6 +512,176 @@ describe('a call for a page', () => {
   })
 })
 
+describe('a call the person puts away', () => {
+  /** What reaches the workspace's agent of what was typed to it, as its machine is offered it, in full and in short. */
+  const told = async (f: Awaited<ReturnType<typeof fixture>>, id: string) => {
+    const click = (await f.inbox()).clicks.find((c) => c.id === id)!
+    const as = { ...click, payload: JSON.parse(click.payload) } as Click
+    return { click, full: describeClick(as), brief: briefClick(as), hidden: describeClick(as, 0) }
+  }
+  const type = async (f: Awaited<ReturnType<typeof fixture>>, text: string, id: string) => {
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    return (await f.owner.mutation(api.workspaces.message, { key: f.key, text, displayKey: DISPLAY, clientActionId: id, replayUntil: until })).actionId
+  }
+
+  test('ends for every browser, sends nothing to its agent then, which may be closed, and tells it with the next thing typed to it, once', async () => {
+    const f = await fixture()
+    const call = await f.framed({ key: f.key })
+    const waitingBefore = await f.t.run(async (ctx) => (await ctx.db.query('actions').collect()).length)
+    expect(await f.owner.mutation(api.attention.putAway, { call: call.call })).toEqual({ putAway: true })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toBeNull()
+    expect(await f.owner.query(api.attention.open, {})).toEqual([])
+    expect(await f.calls()).toEqual([])
+    // Nothing is recorded for its agent, so nothing reopens it or waits on the workspace's card
+    expect(await f.t.run(async (ctx) => (await ctx.db.query('actions').collect()).length)).toBe(waitingBefore)
+    expect((await f.inbox()).clicks).toEqual([])
+    // Its small page is removed, as for a call taken back, and it cannot be answered or put away again
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${await f.ownRecord()}/c${call.call}/`)
+    expect(await code(f.answer(call.call))).toBe('conflict')
+    expect(await code(f.owner.mutation(api.attention.putAway, { call: call.call }))).toBe('conflict')
+    // The next thing typed to it says so, and is no answer
+    const first = await told(f, await type(f, 'Never mind, do the photos first', 'typed-after-01'))
+    expect(first.click.call).toBeUndefined()
+    expect(first.full).toContain(
+      `Before this, they put away your call ${JSON.stringify(SENTENCE)} without answering it: it is closed, and nothing was chosen in it, so do not take this for its answer.`,
+    )
+    expect(first.hidden).not.toContain('312 files')
+    expect(first.hidden).toContain('Before this, they put away your call without answering it')
+    expect(first.brief).toBe(
+      `[It] typed to you in It, after the user put your call away unanswered: Never mind, do the photos first [action ${first.click.id}]`,
+    )
+    // And the next after it does not
+    const second = await told(f, await type(f, 'And the music', 'typed-after-02'))
+    expect([second.full.includes('put away'), second.brief.includes('put your call away')]).toEqual([false, false])
+  })
+
+  test('its agent is told by `it attention --off`, where nothing was done for it since, and calling again is no news', async () => {
+    const f = await fixture()
+    const call = await f.framed({ key: f.key })
+    await f.owner.mutation(api.attention.putAway, { call: call.call })
+    expect(await f.laptop.mutation(api.attention.off, { key: f.key })).toEqual({ withdrawn: false, putAway: true })
+    expect(await f.laptop.mutation(api.attention.off, { key: f.key })).toEqual({ withdrawn: false })
+    // Put away, and called for again: what is typed then says nothing of the first
+    const again = await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Which folder?' })
+    await f.owner.mutation(api.attention.putAway, { call: again.call })
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Which folder, then?' })
+    const { full } = await told(f, await type(f, 'The big one', 'typed-after-03'))
+    expect(full).not.toContain('put away your call')
+    expect(full).toContain('Your call "Which folder, then?" is still open')
+  })
+
+  test('of a page, from any paired browser, as it is answered; of a workspace, from the owner’s own alone; and one replaced meanwhile leaves the new one open', async () => {
+    const f = await fixture()
+    const own = await f.framed({ key: f.key })
+    expect(await code(f.screen.mutation(api.attention.putAway, { call: own.call }))).toBe('forbidden')
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: own.call })
+    const bills = await f.laptop.action(api.attention.call, { slug: 'bills', conversation: { harness: 'codex', id: 'thread-9' }, sentence: 'Two bills' })
+    expect(await f.screen.mutation(api.attention.putAway, { call: bills.call })).toEqual({ putAway: true })
+    expect((await f.owner.query(api.artifacts.get, { slug: 'bills' })).call).toBeNull()
+    // Another call takes the place of the one in view before the press lands: the press finds it gone, and the new one stays
+    const second = await f.framed({ key: f.key }, 'Which folder?')
+    expect(await code(f.owner.mutation(api.attention.putAway, { call: own.call }))).toBe('conflict')
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: second.call })
+    // Two browsers at once: the first puts it away, the second finds it gone; an answer after it too
+    expect(await f.owner.mutation(api.attention.putAway, { call: second.call })).toEqual({ putAway: true })
+    expect(await code(f.owner.mutation(api.attention.putAway, { call: second.call }))).toBe('conflict')
+    expect(await code(f.answer(second.call))).toBe('conflict')
+  })
+
+  test('of a page is told with the next thing done or typed above that page, and with what is typed to the workspace that shows it', async () => {
+    const f = await fixture()
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan })
+    })
+    const call = await f.framed({ slug: 'plan' }, 'The plan is ready')
+    await f.owner.mutation(api.attention.putAway, { call: call.call })
+    const { full, brief } = await told(f, await type(f, 'Looks good', 'typed-after-04'))
+    expect(full).toContain('Before this, they put away your call "The plan is ready" without answering it')
+    expect(brief).toContain('after the user put your call away unanswered')
+    // Bills' call is another conversation's, put away from above its page: told with what is done there
+    const bills = await f.laptop.action(api.attention.call, { slug: 'bills', conversation: { harness: 'codex', id: 'thread-9' }, sentence: 'Two bills' })
+    await f.owner.mutation(api.attention.putAway, { call: bills.call })
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    const { actionId } = await f.owner.mutation(api.actions.message, {
+      artifactId: f.ids.bills,
+      displayKey: DISPLAY,
+      clientActionId: 'typed-above-b1',
+      text: 'Pay the first',
+      replayUntil: until,
+    })
+    const [click] = (await f.laptop.query(api.delivery.allWaiting, {})).filter((c) => c.id === actionId)
+    expect(briefClick({ ...click!, payload: JSON.parse(click!.payload) } as Click)).toBe(
+      `[It] "Bills" (bills), typed above it, after the user put your call away unanswered: Pay the first [action ${actionId}]`,
+    )
+  })
+
+  test('is never told with what the page sent by itself or its own script’s error', async () => {
+    const f = await fixture()
+    const call = await f.laptop.action(api.attention.call, { slug: 'bills', conversation: { harness: 'codex', id: 'thread-9' }, sentence: 'Two bills' })
+    await f.owner.mutation(api.attention.putAway, { call: call.call })
+    const page = await f.t.run((ctx) => ctx.db.get(f.ids.bills))
+    expect(page!.callAway).toMatchObject({ sentence: 'Two bills' })
+    const { actionId } = await f.owner.mutation(api.actions.submit, {
+      artifactId: f.ids.bills,
+      displayKey: DISPLAY,
+      replayUntil: (await f.owner.mutation(api.actions.replayGrant, {})).until,
+      envelope: { v: 1, clientActionId: 'tick-00000001', name: 'tick', payload: '{}', contentVersion: 2, attended: false },
+    })
+    expect((await f.t.run((ctx) => ctx.db.get(actionId as Id<'actions'>)))!.callPutAway).toBeUndefined()
+    expect((await f.t.run((ctx) => ctx.db.get(f.ids.bills)))!.callAway).toMatchObject({ sentence: 'Two bills' })
+  })
+})
+
+describe('what is typed while a call is open', () => {
+  test('leaves it open, and tells the agent so, with how to take it back: the workspace’s own, or the page’s by its id, as it stands when it is delivered', async () => {
+    const f = await fixture()
+    const own = await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE })
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    const { actionId } = await f.owner.mutation(api.workspaces.message, {
+      key: f.key,
+      text: 'Move them',
+      displayKey: DISPLAY,
+      clientActionId: 'typed-open-01',
+      replayUntil: until,
+    })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: own.call })
+    const offered = (await f.inbox()).clicks.find((c) => c.id === actionId)!
+    expect(offered.callOpen).toEqual({ sentence: SENTENCE })
+    const as = { ...offered, payload: JSON.parse(offered.payload) } as Click
+    expect(describeClick(as)).toContain(
+      `Your call ${JSON.stringify(SENTENCE)} is still open, as what they type leaves it: if this answers it, take it back with \`it attention --off\`.`,
+    )
+    expect(describeClick(as, 0)).toContain('Your call is still open')
+    expect(describeClick(as, 0)).not.toContain('312 files')
+    expect(briefClick(as)).toBe(
+      `[It] typed to you in It, with your call still open (\`it attention --off\` if this answers it): Move them [action ${actionId}]`,
+    )
+    // Taken back before it is delivered: nothing is said of it
+    await f.laptop.mutation(api.attention.off, { key: f.key })
+    expect((await f.inbox()).clicks.find((c) => c.id === actionId)!.callOpen).toBeUndefined()
+    // The page the workspace shows has a call open: named by its id
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan })
+    })
+    await f.laptop.action(api.attention.call, { slug: 'plan', conversation: f.conversation, sentence: 'The plan is ready' })
+    expect((await f.inbox()).clicks.find((c) => c.id === actionId)!.callOpen).toEqual({ sentence: 'The plan is ready', id: 'plan' })
+    // Done on a page, and not typed, it says nothing of a call
+    const bills = await f.laptop.action(api.attention.call, { slug: 'bills', conversation: { harness: 'codex', id: 'thread-9' }, sentence: 'Two bills' })
+    expect(bills.open).toBe(true)
+    const pressed = await f.owner.mutation(api.actions.submit, {
+      artifactId: f.ids.bills,
+      displayKey: DISPLAY,
+      replayUntil: (await f.owner.mutation(api.actions.replayGrant, {})).until,
+      envelope: { v: 1, clientActionId: 'press-00000001', name: 'pay', payload: '{}', contentVersion: 2, attended: true },
+    })
+    const [click] = (await f.laptop.query(api.delivery.allWaiting, {})).filter((c) => c.id === pressed.actionId)
+    expect(click!.callOpen).toBeUndefined()
+  })
+})
+
 describe('every call that is open', () => {
   test('is listed for the owner and said on its page’s card, however many pages have one', async () => {
     const f = await fixture()

@@ -443,6 +443,13 @@ export default defineSchema({
     stoppedThrough: v.optional(v.number()),
     /** Where that stop stands in the order the person's clicks and stops are written in, which is what tells what was done up to it. A page stopped before stops had a place has none. */
     stoppedSequence: v.optional(v.number()),
+    /**
+     * The call of this page's, or of the workspace this record is, that the person put away without
+     * answering it, in its agent's sentence, and when: its agent is told so with the next thing the
+     * person does or types for it (`actions.record`), and it is let go of then, or when its agent
+     * calls again or takes its call back.
+     */
+    callAway: v.optional(v.object({ sentence: v.string(), at: v.number() })),
     /** What the page's agent last said above the page, in its own words, and when. */
     said: v.optional(v.object({ text: v.string(), at: v.number() })),
     /**
@@ -704,6 +711,8 @@ export default defineSchema({
     workspaceId: v.optional(v.id('workspaces')),
     /** The call it answered, where the small page of a call sent it (attention.ts): the call's id, and its agent's sentence, kept with the action since the call is closed by it. */
     call: v.optional(v.object({ id: v.string(), sentence: v.string() })),
+    /** The call its agent made that the person put away without answering it, before they did this, in its agent's sentence: the agent is told it with this (`artifacts.callAway`). */
+    callPutAway: v.optional(v.object({ sentence: v.string() })),
     /**
      * Its place in the one order all of the person's clicks and stops are written in, on whatever
      * page (`seq` is its number on its own page): taken in the step that records it, so that a

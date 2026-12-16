@@ -1366,11 +1366,7 @@ test.each([
   answers['mounts:ticket'] = () => ({ ticket: 'ticket-1' })
   await start()
   const cover = host.querySelector<HTMLAnchorElement>('.card-preview')!
-  expect([
-    cover.querySelector('.card-fallback-page') !== null,
-    cover.querySelector('.card-fallback')?.textContent?.includes(page.title),
-    cover.getAttribute('aria-label')?.includes(page.title),
-  ]).toEqual([true, false, true])
+  expect([cover.querySelector('.card-cover-name')?.textContent, cover.getAttribute('aria-label')?.includes(page.title)]).toEqual([page.title, true])
   await act(async () => {
     cover.focus()
     cover.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))
