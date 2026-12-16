@@ -153,7 +153,8 @@ import {
   written,
 } from './lib'
 import { joinedBefore, login, runsItsOwn } from './login'
-import { newSession, runner, serveMcp, sessionFrom, sessionNamed } from './mcp'
+import { MCP_HARNESS, newSession, runner, serveMcp, sessionFrom, sessionNamed } from './mcp'
+import { Events } from './mcp-events'
 import { lenientAboutServiceMarks, nodeTooOld, quietAboutItsDatabase } from './node'
 import { failure, foldRepeats, forPerson } from './output'
 import { keepToOwner } from './owner'
@@ -4440,14 +4441,27 @@ async function main(given: string[]): Promise<void> {
       // Standard output is the protocol's alone from here on: every tool is a command of its own, which prints to the server and never to the client
       // Where the person named none, it is the name the client gives for itself, so that an agent app's pages are its own the next time it starts the server, and a new one for each start where the client gives none
       let session = named
+      const current = () => (session ??= newSession())
+      const runs = runner(current)
+      const events = new Events({
+        ...runs,
+        session: () => ({ harness: MCP_HARNESS, id: current() }),
+        file: () => inHome('mcp', `${current()}.json`),
+        // To the client's own log: an id, a status and how long it took, and nothing of what was sent or where
+        note: (what) => written(process.stderr, `${JSON.stringify({ it: 'events', ...what })}\n`),
+      })
+      // A server that was told its conversation goes on sending from its first moment. One that takes its client's name goes on once it has it
+      if (named !== undefined) events.load()
       return new Promise<void>((done) => {
         const served = serveMcp({
           input: process.stdin,
           output: process.stdout,
           version: VERSION,
-          ...runner(() => (session ??= newSession())),
+          run: runs.run,
+          events,
           client: (name) => {
             session ??= sessionFrom(name)
+            events.load()
           },
           done,
         })

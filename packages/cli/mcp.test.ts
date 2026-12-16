@@ -117,7 +117,15 @@ const CALLS: [string, Json, string[], string?][] = [
   ['it_say', { id: 'plan', text: '' }, ['say', '--', 'plan']],
   ['it_open', { id: 'plan', on: 'Kitchen' }, ['open', '--on=Kitchen', '--', 'plan']],
   ['it_open', { id: 'plan', take: true }, ['open', '--', 'plan']],
+  ['it_patch', { id: 'plan', patch: { a: 1 }, ack: 'a1' }, ['patch', '--ack=a1', '--', 'plan'], '{"a":1}'],
   ['it_displays', {}, ['displays']],
+  ['it_look', {}, ['look']],
+  ['it_look', { on: 'Kitchen' }, ['look', '--on=Kitchen']],
+  ['it_view', { do: 'zoom', target: '--sales', by: 2, onId: 'd1' }, ['view', '--on-id=d1', '--by=2', '--', 'zoom', '--sales']],
+  ['it_view', { do: 'zoom', area: { x: -5, y: 0, width: 10, height: 20 }, id: 'plan' }, ['view', '--id=plan', '--area=-5,0,10,20', '--', 'zoom']],
+  ['it_view', { do: 'scroll', to: 'down' }, ['view', '--', 'scroll', 'down']],
+  ['it_view', { do: 'home' }, ['view', '--', 'home']],
+  ['it_notify', { text: 'Ready', id: 'plan', on: 'Kitchen' }, ['notify', '--id=plan', '--on=Kitchen', '--', 'Ready']],
   ['it_list', {}, ['list']],
   ['it_read', { id: 'plan' }, ['read', '--', 'plan']],
   ['it_source', { id: 'plan' }, ['read-source', '--', 'plan']],
@@ -190,6 +198,9 @@ describe('the MCP server', () => {
       'it_say',
       'it_open',
       'it_displays',
+      'it_look',
+      'it_view',
+      'it_notify',
       'it_list',
       'it_read',
       'it_source',
@@ -207,7 +218,17 @@ describe('the MCP server', () => {
     }
     const hints = (name: string) => tools.find((t: Json) => t.name === name).annotations
     expect(tools.filter((t: Json) => t.annotations.readOnlyHint).map((t: Json) => t.name)).toEqual(TOOLS.filter((t) => t.reads).map((t) => t.name))
-    expect(TOOLS.filter((t) => !t.reads).map((t) => t.name)).toEqual(['it_create', 'it_update', 'it_patch', 'it_say', 'it_open', 'it_wait', 'it_ack'])
+    expect(TOOLS.filter((t) => !t.reads).map((t) => t.name)).toEqual([
+      'it_create',
+      'it_update',
+      'it_patch',
+      'it_say',
+      'it_open',
+      'it_view',
+      'it_notify',
+      'it_wait',
+      'it_ack',
+    ])
     // A page's state has no earlier versions, so changing it is the one thing here that puts something out of reach
     expect(tools.filter((t: Json) => t.annotations.destructiveHint).map((t: Json) => t.name)).toEqual(['it_patch'])
     expect([hints('it_ack').idempotentHint, hints('it_wait').idempotentHint, hints('it_create').idempotentHint]).toEqual([true, false, false])
