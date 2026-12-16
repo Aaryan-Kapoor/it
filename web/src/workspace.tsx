@@ -9,7 +9,7 @@ import { TAKES } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
-import { FilesSent } from './attach'
+import { changeDraft, draftOf, FilesSent } from './attach'
 import { copy, Mark } from './brand'
 import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
@@ -157,6 +157,23 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const [renaming, setRenaming] = useState(false)
   const [seatShown, setSeatShown] = useState(false)
   const [focusDock, setFocusDock] = useState(0)
+  // What was typed to the agent in the bar of the page it shows, at the page's own address, and not
+  // sent, is the workspace's, as the page is: it goes into the workspace's box, after anything
+  // typed there, and the seat opens with it
+  const pageId = page?.id
+  useEffect(() => {
+    if (!pageId || !allowed.type) return
+    const was = `page ${user} ${pageId}`
+    const typed = draftOf(was)
+    if (!typed.text.trim() && !typed.files.length && !typed.failed) return
+    changeDraft(wkey, (d) => ({
+      text: [d.text, typed.text].filter((t) => t.trim()).join('\n\n'),
+      files: [...d.files, ...typed.files],
+      failed: d.failed ?? typed.failed,
+    }))
+    changeDraft(was, () => ({ text: '', files: [], failed: null }))
+    setSeatOpen(true)
+  }, [pageId, user, wkey, allowed.type])
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
 

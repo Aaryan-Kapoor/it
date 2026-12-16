@@ -362,16 +362,21 @@ export function CallWindow({
 
 // ── On an opened page ───────────────────────────────────────────────────────────────────────────
 
+/** How many other pages need the person, said, and the first of them, in the owner's own browser: `mine` picks the calls of what is open. Nothing where none does. */
+export function useOthersNeed(mine: (c: OpenCall) => boolean): ReturnType<typeof othersNeed> {
+  const { role } = useSession()
+  const open = useOpenCalls(role === 'owner')
+  const [later] = useLater()
+  return open ? othersNeed(open, mine, later) : null
+}
+
 /**
  * In the bar of an opened page or workspace: how many other pages need the person, which leads
  * to the first of them. `mine` picks the calls of the page that is open. On a phone it is the
  * dot and the number.
  */
 export function OthersNeed({ mine, className }: { mine: (c: OpenCall) => boolean; className?: string }) {
-  const { role } = useSession()
-  const open = useOpenCalls(role === 'owner')
-  const [later] = useLater()
-  const others = open ? othersNeed(open, mine, later) : null
+  const others = useOthersNeed(mine)
   if (!others) return null
   const [n, ...words] = others.said.split(' ')
   return (

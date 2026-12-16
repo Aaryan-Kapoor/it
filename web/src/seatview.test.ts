@@ -761,3 +761,139 @@ test('a message says the day it was sent where that was not today', async () => 
   expect(timeOf(at(11, 15), now)).toBe(`${new Date(at(11, 15)).toLocaleDateString(undefined, { weekday: 'short' })}, ${time(15)}`)
   expect(timeOf(at(1, 15), now)).toBe(`${new Date(at(1, 15)).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, ${time(15)}`)
 })
+
+describe('on a phone', () => {
+  /** The window as a phone's: its media queries match. */
+  const phone = (on: boolean) => {
+    if (on) window.matchMedia = ((query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {} })) as never
+    else delete (window as { matchMedia?: unknown }).matchMedia
+  }
+  beforeEach(() => {
+    phone(true)
+    localStorage.removeItem('it.seatCorner')
+  })
+  afterEach(() => phone(false))
+  const rest = () => host.querySelector('.ws-rest-b') as HTMLButtonElement
+  const said = () => document.getElementById(rest().getAttribute('aria-describedby')!)?.textContent
+  const idle = { w: { ...W, call: null, waitsOn: null }, line: { kind: 'idle', text: 'Here is the plan' }, tone: 'idle' }
+
+  test('the seat at rest is a round button in the bottom right corner, named for what it opens and described by how the agent stands, which opens the seat', async () => {
+    const opened: boolean[] = []
+    await seat({ ...idle, working: true, line: { kind: 'working', text: 'Reading the files' }, tone: 'working', onOpen: (o: boolean) => void opened.push(o) })
+    expect(host.querySelector('.ws-seat--cap')).toBeNull()
+    expect(host.querySelector('.ws-seat--button')!.getAttribute('data-corner')).toBe('br')
+    expect(rest().getAttribute('aria-label')).toBe('Open the conversation with Claude Code')
+    expect(rest().getAttribute('data-s')).toBe('working')
+    expect(said()).toBe('Reading the files')
+    // Stop and the way to Pages are in the seat it opens, and not over the page
+    expect(host.querySelector('.ws-stopx, .ws-cap-home')).toBeNull()
+    await act(async () => rest().click())
+    expect(opened).toEqual([true])
+    await seat({ ...idle, open: true, working: true, line: { kind: 'working', text: 'Reading the files' } })
+    expect(host.querySelector('.ws-seat--open .ws-stopb')).not.toBeNull()
+    expect(host.querySelector('.ws-seat--open .ws-p-home')).not.toBeNull()
+  })
+
+  test('a page that says where the seat goes has it there, as on a computer', async () => {
+    await seat({ ...idle, placement: { placed: true, style: {} } })
+    expect(host.querySelector('.ws-seat--placed')).not.toBeNull()
+    expect(rest()).toBeNull()
+  })
+
+  test('a call with a small page is shown whole beside the button, under the shield while the seat settles, and one that is its sentence says it there', async () => {
+    await seat({ settling: true })
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))))
+    const section = host.querySelector('.ws-seat--button')!
+    expect(section.querySelector('.call .call-sentence')!.textContent).toBe(CALL.sentence)
+    expect(section.querySelector('.call iframe')).not.toBeNull()
+    expect(section.querySelector('.ws-shield')).not.toBeNull()
+    expect(rest().getAttribute('data-s')).toBe('needs')
+    expect(said()).toBe(`Needs you. ${CALL.sentence}`)
+    // Its sentence alone, beside the button, which opens the seat
+    const opened: boolean[] = []
+    await seat({ w: { ...W, call: { ...CALL, framed: false } }, onOpen: (o: boolean) => void opened.push(o) })
+    expect(host.querySelector('.ws-rest-sentence')!.textContent).toBe(CALL.sentence)
+    expect(host.querySelector('.ws-rest-away')).toBeNull()
+    await act(async () => (host.querySelector('.ws-rest-sentence') as HTMLButtonElement).click())
+    expect(opened).toEqual([true])
+    // One that ended as the view was opened stays beside it until it is put away
+    let put = 0
+    await seat({ ...idle, seenCall: { ...CALL, framed: false }, onPutAway: () => void put++ })
+    expect(host.querySelector('.ws-rest-sentence')!.textContent).toBe(CALL.sentence)
+    await act(async () => (host.querySelector('.ws-rest-away') as HTMLButtonElement).click())
+    expect(put).toBe(1)
+  })
+
+  test('a finger moves the button to the corner it lets go of it nearest, which this browser keeps, and the move opens nothing', async () => {
+    const opened: boolean[] = []
+    host.className = 'ws'
+    host.getBoundingClientRect = () => ({ left: 0, top: 0, width: 390, height: 844, right: 390, bottom: 844, x: 0, y: 0, toJSON: () => ({}) })
+    const props = { ...idle, onOpen: (o: boolean) => void opened.push(o) }
+    await seat(props)
+    const finger = (type: string, x: number, y: number) =>
+      act(async () => void rest().dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y })))
+    // A finger that hardly moves presses it
+    await finger('pointerdown', 350, 730)
+    await finger('pointermove', 354, 733)
+    await finger('pointerup', 354, 733)
+    await act(async () => rest().click())
+    expect(opened).toEqual([true])
+    await finger('pointerdown', 350, 730)
+    await finger('pointermove', 200, 400)
+    expect(host.querySelector<HTMLElement>('.ws-seat--button')!.style.translate).toBe('-150px -330px')
+    await finger('pointermove', 40, 120)
+    await finger('pointerup', 40, 120)
+    await act(async () => rest().click())
+    expect(opened).toEqual([true])
+    expect(host.querySelector<HTMLElement>('.ws-seat--button')!.style.translate).toBe('')
+    expect(host.querySelector('.ws-seat--button')!.getAttribute('data-corner')).toBe('tl')
+    expect(localStorage.getItem('it.seatCorner')).toBe('tl')
+    // Drawn afresh, it is where it was left
+    act(() => root.unmount())
+    root = createRoot(host)
+    await seat(props)
+    expect(host.querySelector('.ws-seat--button')!.getAttribute('data-corner')).toBe('tl')
+  })
+
+  test('steps aside while the person types in the page with the keyboard up, unless a call is to be answered there', async () => {
+    const face = document.body.appendChild(document.createElement('div'))
+    face.className = 'ws-face'
+    const frame = face.appendChild(document.createElement('iframe'))
+    const tall = window.innerHeight
+    const resize = (h: number) =>
+      act(async () => {
+        for (const on of [window, globalThis]) Object.defineProperty(on, 'innerHeight', { value: h, configurable: true })
+        window.dispatchEvent(new Event('resize'))
+      })
+    try {
+      await seat(idle)
+      frame.focus()
+      await resize(tall)
+      expect(rest()).not.toBeNull()
+      // The keyboard comes up over the page's own field
+      await resize(Math.round(tall * 0.55))
+      expect(rest()).toBeNull()
+      // What the agent says is still said aloud meanwhile
+      expect(host.querySelector('.ws-seat--button [role="status"]')!.textContent).toBe('Here is the plan')
+      // A call to be answered is shown all the same
+      await seat({ w: W })
+      expect(host.querySelector('.ws-seat--button .call')).not.toBeNull()
+      expect(rest()).not.toBeNull()
+      // The keyboard goes, and the button is back
+      await seat(idle)
+      await resize(tall)
+      expect(rest()).not.toBeNull()
+    } finally {
+      for (const on of [window, globalThis]) Object.defineProperty(on, 'innerHeight', { value: tall, configurable: true })
+      face.remove()
+    }
+  })
+
+  test('the corner a point is nearest', async () => {
+    const { nearestCorner } = await import('./workspace-seat')
+    expect(nearestCorner(380, 800, 390, 844)).toBe('br')
+    expect(nearestCorner(10, 800, 390, 844)).toBe('bl')
+    expect(nearestCorner(380, 10, 390, 844)).toBe('tr')
+    expect(nearestCorner(10, 10, 390, 844)).toBe('tl')
+  })
+})

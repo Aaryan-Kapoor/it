@@ -1191,15 +1191,122 @@ describe('the owner, where It has workspaces', () => {
     // Another of a workspace's pages, which it does not show, is shown as itself
     await shows('notes-draft', 7)
     expect(location.pathname).toBe('/p/notes-draft')
-    // The page a workspace shows, already in front at its own address, stays where it is: what is typed in it is not lost to a workspace opened afresh
+    // A page that came to be the one a workspace shows while it was in front at its own address
+    // stays where it is when its agent brings it up: what is typed in it is not lost to a workspace opened afresh
     const { navigate } = await import('./lib')
     await act(async () => {
-      navigate('/p/notes')
+      navigate('/p/notes-draft')
       await tick()
     })
+    const list = watched['artifacts:list'] as Record<string, unknown>[]
+    watched['artifacts:list'] = list.map((p) => (p.slug === 'notes-draft' ? { ...p, face: true } : p.slug === 'notes' ? { ...p, face: undefined } : p))
     const steps = history.length
-    await shows('notes', 8)
-    expect([location.pathname, history.length]).toEqual(['/p/notes', steps])
+    await shows('notes-draft', 8)
+    expect([location.pathname, history.length]).toEqual(['/p/notes-draft', steps])
+  })
+
+  describe('the page a workspace shows', () => {
+    const LIST = [
+      { ...PAGES[1]!, slug: 'notes', title: 'Release notes', workspace: 'wotheraaaaaaaaaaaaa', face: true },
+      { ...PAGES[1]!, id: 'page-3', slug: 'notes-draft', title: 'Release notes, a draft', workspace: 'wotheraaaaaaaaaaaaa' },
+    ]
+    const drawn = async () => {
+      const react = await import('react')
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(react.createElement(App))
+        await tick()
+      })
+    }
+    const go = async (path: string) => {
+      const { navigate } = await import('./lib')
+      await act(async () => {
+        navigate(path)
+        await tick()
+      })
+    }
+
+    test('opened at its own address in the owner’s browser, is the workspace at the workspace’s address, in its place in the history, and is never drawn as a page meanwhile', async () => {
+      cookie = CODES.ownercode00000000001!
+      // The link its agent gave, opened before the pages are known
+      watched['artifacts:list'] = undefined
+      await start('/p/notes')
+      const steps = history.length
+      expect(location.pathname).toBe('/p/notes')
+      expect(host.querySelector('.page-view[aria-busy="true"]')).not.toBeNull()
+      expect(host.querySelector('.page-bar, .page-nav')).toBeNull()
+      watched['artifacts:list'] = LIST
+      await drawn()
+      expect([location.pathname, history.length]).toEqual(['/w/wotheraaaaaaaaaaaaa', steps])
+      expect(host.querySelector('.page-bar, .page-nav')).toBeNull()
+      // Come to from within the site, with the pages known, it is gone to at once, with no step of its own
+      await go('/')
+      const before = history.length
+      await go('/p/notes')
+      expect([location.pathname, history.length]).toEqual(['/w/wotheraaaaaaaaaaaaa', before + 1])
+    })
+
+    test('is decided on as it is come to: a page the workspace has moved on from is itself, and one that comes to be shown by it while it is open stays, until it is next come to', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      await start('/p/notes-draft')
+      expect(location.pathname).toBe('/p/notes-draft')
+      expect(host.querySelector('.page-nav')).not.toBeNull()
+      watched['artifacts:list'] = LIST.map((p) => ({ ...p, face: p.slug === 'notes-draft' ? true : undefined }))
+      await drawn()
+      expect(location.pathname).toBe('/p/notes-draft')
+      await go('/')
+      await go('/p/notes-draft')
+      expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
+    })
+
+    test('takes what was typed to its agent in the page’s bar there, and not sent, into the workspace’s box, which opens with it', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = {
+        id: 'page-2',
+        slug: 'notes',
+        title: 'Release notes',
+        version: 1,
+        agent: 'codex',
+        machine: 'here',
+        machineSeenAt: Date.now(),
+        said: null,
+      }
+      watched['workspaces:get'] = {
+        ...workspace('wotheraaaaaaaaaaaaa', 'Release notes', { face: { slug: 'notes', title: 'Release notes', version: 1 } }),
+        mode: null,
+        waitsOn: null,
+        messages: [],
+        milestones: { asked: Date.now(), claimed: Date.now(), began: Date.now(), bound: Date.now(), heard: Date.now(), ended: null },
+        bound: true,
+        conversation: null,
+        startedOn: null,
+        stoppedAt: null,
+      }
+      await start('/')
+      const { changeDraft, draftOf } = await import('./attach')
+      changeDraft('page user-1 page-2', () => ({ text: 'No fish, please', files: [], failed: null }))
+      await go('/p/notes')
+      await settle()
+      expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
+      expect(host.querySelector<HTMLTextAreaElement>('.ws-seat--open textarea')?.value).toBe('No fish, please')
+      expect(draftOf('page user-1 page-2').text).toBe('')
+    })
+
+    test.each([
+      ['a display locked to it', 'owner', true, true],
+      ['a paired screen', 'screen', false, true],
+      ['an older backend, which does not say which page a workspace shows', 'owner', false, false],
+    ] as const)('is the page itself on %s', async (_, as, locked, faces) => {
+      cookie = as === 'owner' ? CODES.ownercode00000000001! : CODES.screencode0000000002!
+      watched['artifacts:list'] = faces ? LIST : LIST.map((p) => ({ ...p, face: undefined }))
+      if (locked) watched['displays:mine'] = { ...DISPLAY, lockedTo: { id: 'page-2', slug: 'notes', title: 'Release notes' }, lockEnded: false }
+      await start('/p/notes')
+      await drawn()
+      expect(location.pathname).toBe('/p/notes')
+      expect(host.querySelector('.page-nav')).not.toBeNull()
+    })
   })
 
   test('a page asked onto a screen while its site was closed comes up when the site is next opened there, and one it took up before does not', async () => {
