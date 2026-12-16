@@ -5,12 +5,22 @@
 
 import { LIMITS, TAKES } from '@it/protocol'
 import { useAction, useMutation, useQuery } from 'convex/react'
-import { type CSSProperties, type KeyboardEvent as KeyEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type CSSProperties,
+  type KeyboardEvent as KeyEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, tooLongSaid, useAttach, useDraft } from './attach'
 import { copy, Mark } from './brand'
 import { type Call, CallCard, SeenCall } from './call'
-import { OthersNeed } from './calls'
+import { OthersNeed, useOthersNeed } from './calls'
 import { FIND_KEY } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { ageSaid, api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
@@ -296,6 +306,7 @@ const Shield = ({ on }: { on: boolean }) => (on ? <div className="ws-shield" ari
 /** The seat, in whichever look the state and the page call for. */
 export function Seat(p: SeatProps) {
   const app = appName(p.w.harness)
+  const button = useRestsAsButton()
   // Closed with the keyboard, the open seat gives the keyboard to the button that opens it again,
   // where it would otherwise fall to the page's foot, so that the person keeps their place
   const opener = useRef<HTMLButtonElement>(null)
@@ -312,6 +323,7 @@ export function Seat(p: SeatProps) {
   if (p.open) return <SeatPanel {...p} app={app} media={media} />
   // A call that carries a small page is shown with it, which the page's own place for the seat has no room for
   if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} media={media} opener={opener} />
+  if (button) return <SeatButton {...p} app={app} media={media} opener={opener} />
   return <SeatCapsule {...p} app={app} media={media} opener={opener} />
 }
 
@@ -365,6 +377,204 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode; opener: Ref
         </button>
         {kind === 'working' && <span className="ws-prog" aria-hidden="true" />}
       </div>
+    </section>
+  )
+}
+
+// ══ On a phone ══
+
+/**
+ * Where the seat rests as a round button rather than as the capsule: a phone's window, held
+ * upright or on its side. A computer's and a tablet's have the capsule, which on a phone would lie
+ * across the whole foot of the page, over what a page made for a phone keeps there.
+ */
+const RESTS_AS_BUTTON = '(max-width: 760px), (pointer: coarse) and (max-height: 500px)'
+const restsAsButton = (): boolean => typeof matchMedia === 'function' && matchMedia(RESTS_AS_BUTTON).matches
+function useRestsAsButton(): boolean {
+  return useSyncExternalStore((fn) => {
+    if (typeof matchMedia !== 'function') return () => {}
+    const q = matchMedia(RESTS_AS_BUTTON)
+    q.addEventListener?.('change', fn)
+    return () => q.removeEventListener?.('change', fn)
+  }, restsAsButton)
+}
+
+/** A corner of the page the seat's button rests in: at the foot or the top, on the right or the left. */
+export type Corner = 'br' | 'bl' | 'tr' | 'tl'
+/** The corner the button was last moved to in this browser, which is that device's. */
+const CORNER_KEPT = 'it.seatCorner'
+function cornerKept(): Corner {
+  try {
+    const kept = localStorage.getItem(CORNER_KEPT)
+    return kept === 'bl' || kept === 'tr' || kept === 'tl' ? kept : 'br'
+  } catch {
+    return 'br'
+  }
+}
+/** The corner of a box of that size that a point is nearest. */
+export const nearestCorner = (x: number, y: number, width: number, height: number): Corner =>
+  `${y < height / 2 ? 't' : 'b'}${x < width / 2 ? 'l' : 'r'}` as Corner
+/** How far a finger moves the button before it is taken to be moving it, and not pressing it. */
+const MOVES_AFTER = 10
+/** How long after a move ends a press is taken to be the one it ended with. */
+const MOVE_ENDS_MS = 400
+
+/**
+ * Whether the person is typing in the page with a phone's keyboard up: the page's frame has the
+ * keyboard, and what is in view of the window is a quarter shorter than it was at its tallest at
+ * this width, as a keyboard makes it whether it makes the window smaller or lies over it. Turning
+ * the phone starts it afresh.
+ */
+function useTypingInPage(): boolean {
+  const [typing, setTyping] = useState(false)
+  useEffect(() => {
+    const view = window.visualViewport
+    let width = innerWidth
+    let tallest = 0
+    const look = () => {
+      const height = view?.height ?? innerHeight
+      if (innerWidth !== width) {
+        width = innerWidth
+        tallest = 0
+      }
+      tallest = Math.max(tallest, height)
+      setTyping(document.activeElement?.closest('.ws-face') != null && height < tallest * 0.75)
+    }
+    // The window is left for the page's frame before the frame has the keyboard
+    const soon = () => setTimeout(look)
+    look()
+    view?.addEventListener('resize', look)
+    window.addEventListener('resize', look)
+    window.addEventListener('blur', soon)
+    window.addEventListener('focus', soon)
+    return () => {
+      view?.removeEventListener('resize', look)
+      window.removeEventListener('resize', look)
+      window.removeEventListener('blur', soon)
+      window.removeEventListener('focus', soon)
+    }
+  }, [])
+  return typing
+}
+
+/**
+ * The seat at rest on a phone: a round button in a corner of the page, which opens the seat when
+ * it is tapped, where Stop and the way back to Pages are. It shows the agent's app with the dot of
+ * its state, a ring that turns while it works, and how many other pages need the person. A call is
+ * never only a colour on it: one with a small page is shown whole beside it, to be answered there,
+ * and one that is its sentence says it beside it. It rests in the bottom right corner until it is
+ * moved to another by a finger, which this browser keeps; while the person types in the page with
+ * the keyboard up it steps aside, unless a call is to be answered.
+ */
+function SeatButton(p: SeatProps & { app: string; media: ReactNode; opener: RefObject<HTMLButtonElement | null> }) {
+  const { line, w } = p
+  const others = useOthersNeed((c) => c.workspace === w.key)
+  const typing = useTypingInPage()
+  const [corner, setCorner] = useState(cornerKept)
+  /** Where a finger that is on the button began, and how far it has moved it. */
+  const finger = useRef<{ id: number; x: number; y: number; moving: boolean } | null>(null)
+  const [moved, setMoved] = useState<{ x: number; y: number } | null>(null)
+  /** When a move last ended: the press it ends with, where the browser makes one of it, opens nothing. */
+  const movedAt = useRef(-Infinity)
+  const framed = w.call?.framed ? w.call : null
+  // A call that is its sentence alone says it beside the button, and so does one that ended as
+  // the view was opened, until it is put away
+  const sentence = w.call && !w.call.framed ? w.call.sentence : (p.seenCall?.sentence ?? null)
+  const aside = typing && !framed
+  const said = [line.text, line.after].filter(Boolean).join(' · ')
+  const describedBy = `ws-rest-said-${w.key}`
+  const state = line.kind === 'call' ? 'needs' : line.kind === 'working' ? 'working' : line.kind === 'failed' ? 'failed' : null
+  return (
+    <section
+      ref={p.box}
+      className={`ws-seat ws-seat--button${p.appearing ? ' is-appearing' : ''}`}
+      data-corner={corner}
+      aria-label={`${p.app}, in this workspace`}
+      style={moved ? { translate: `${moved.x}px ${moved.y}px` } : undefined}
+      {...shielded(p.settling)}
+    >
+      <Shield on={p.settling} />
+      {p.media}
+      {framed && <CallCard call={framed} shows={p.allowed.answer} most={Math.round(Math.min(360, innerHeight * 0.4))} className="ws-cap-call" />}
+      {/* What the agent is doing and says is said aloud as it changes, as the capsule says it, and how it stands is what the button is described by */}
+      <span className="sr-only" id={describedBy} role="status" aria-live="polite">
+        {framed ? `Needs you. ${framed.sentence}` : said}
+        {others ? `. ${others.said}` : ''}
+        {p.alert ? `. ${p.alert}` : ''}
+      </span>
+      {!aside && (
+        <div className="ws-rest">
+          {sentence && (
+            <span className="ws-rest-said">
+              <button type="button" className="ws-rest-sentence" dir="auto" onClick={() => p.onOpen(true)}>
+                <i className="call-dot" aria-hidden="true" />
+                <span>{sentence}</span>
+              </button>
+              {!w.call && (
+                <button type="button" className="ws-rest-away" aria-label="Put this away" onClick={p.onPutAway}>
+                  {I.x(11)}
+                </button>
+              )}
+            </span>
+          )}
+          <button
+            ref={p.opener}
+            type="button"
+            className="ws-rest-b"
+            data-s={state ?? undefined}
+            data-alert={p.alert ? true : undefined}
+            aria-label={`Open the conversation with ${p.app}`}
+            aria-describedby={describedBy}
+            aria-expanded={false}
+            title={p.alert ?? undefined}
+            onPointerDown={(e) => {
+              if (e.button !== 0) return
+              finger.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moving: false }
+              e.currentTarget.setPointerCapture?.(e.pointerId)
+            }}
+            onPointerMove={(e) => {
+              const f = finger.current
+              if (!f || f.id !== e.pointerId) return
+              const x = e.clientX - f.x
+              const y = e.clientY - f.y
+              if (!f.moving && Math.hypot(x, y) < MOVES_AFTER) return
+              f.moving = true
+              setMoved({ x, y })
+            }}
+            onPointerUp={(e) => {
+              const f = finger.current
+              finger.current = null
+              if (!f?.moving) return
+              setMoved(null)
+              movedAt.current = performance.now()
+              // It goes to the corner of the page that the finger let go of it nearest
+              const holder = e.currentTarget.closest('.ws')?.getBoundingClientRect()
+              if (!holder) return
+              const to = nearestCorner(e.clientX - holder.left, e.clientY - holder.top, holder.width, holder.height)
+              setCorner(to)
+              try {
+                localStorage.setItem(CORNER_KEPT, to)
+              } catch {
+                // A browser that keeps nothing for the site has it there until the seat is drawn afresh
+              }
+            }}
+            onPointerCancel={() => {
+              finger.current = null
+              setMoved(null)
+            }}
+            onClick={() => {
+              if (performance.now() - movedAt.current > MOVE_ENDS_MS) p.onOpen(true)
+            }}
+          >
+            <Who w={w} tone={p.tone} size={22} />
+            {others && (
+              <span className="ws-rest-count" aria-hidden="true">
+                {others.n}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
     </section>
   )
 }

@@ -1501,6 +1501,183 @@
   -webkit-box-orient: vertical;
 }
 
+/* ══ The seat at rest on a phone: a round button in a corner of the page, the bottom right one
+   or another it was moved to, inside the screen's safe area. It keeps out of the band at the foot
+   and at the top where a page made for a phone keeps its own bar, its chat box or its round
+   button. A call is shown whole beside it ══ */
+.ws-seat--button {
+  --ws-edge: 12px;
+  --ws-band: 84px;
+  left: auto;
+  right: auto;
+  top: auto;
+  bottom: auto;
+}
+.ws-seat--button[data-corner$="r"] {
+  right: calc(var(--ws-edge) + env(safe-area-inset-right));
+  align-items: flex-end;
+}
+.ws-seat--button[data-corner$="l"] {
+  left: calc(var(--ws-edge) + env(safe-area-inset-left));
+  align-items: flex-start;
+}
+.ws-seat--button[data-corner^="b"] {
+  bottom: max(var(--ws-band), calc(var(--ws-edge) + env(safe-area-inset-bottom)));
+}
+/* At the top, what goes with it hangs under it */
+.ws-seat--button[data-corner^="t"] {
+  top: max(var(--ws-band), calc(var(--ws-edge) + env(safe-area-inset-top)));
+  flex-direction: column-reverse;
+}
+.ws-seat--button .ws-cap-call {
+  width: min(440px, calc(100vw - 2 * var(--ws-edge) - env(safe-area-inset-left) - env(safe-area-inset-right)));
+}
+.ws-rest {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.ws-seat--button[data-corner$="l"] .ws-rest {
+  flex-direction: row-reverse;
+}
+.ws-seat--button[data-corner^="t"] .ws-rest {
+  align-items: flex-start;
+}
+.ws-rest-b {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 50px;
+  height: 50px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--overlay);
+  box-shadow:
+    var(--shadow-pop),
+    var(--shadow-lift),
+    inset 0 0 0 1px var(--line-strong);
+  /* A finger on it moves it, and does not scroll or select */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  animation: pop-in 0.3s var(--ease-out) both;
+}
+.ws-seat.is-appearing .ws-rest-b {
+  animation: ws-pop-up 0.3s var(--ease-out) both;
+}
+/* A ring that turns while the agent works */
+.ws-rest-b[data-s="working"]::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0 50%, var(--ok));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
+  animation: ws-ring 1.1s linear infinite;
+  pointer-events: none;
+}
+@keyframes ws-ring {
+  to {
+    rotate: 1turn;
+  }
+}
+.ws-rest-b[data-s="needs"] {
+  box-shadow:
+    var(--shadow-pop),
+    var(--shadow-lift),
+    inset 0 0 0 2px var(--wait);
+  animation: badge-pop 0.36s var(--ease-out) both;
+}
+.ws-rest-b[data-s="failed"],
+.ws-rest-b[data-alert] {
+  box-shadow:
+    var(--shadow-pop),
+    var(--shadow-lift),
+    inset 0 0 0 2px color-mix(in srgb, var(--danger) 70%, var(--line));
+}
+/* How many other pages need the person, on the side of the button away from the screen's edges */
+.ws-rest-count {
+  position: absolute;
+  top: -5px;
+  left: -5px;
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--wait);
+  color: var(--bg);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 2px var(--overlay);
+}
+[data-corner$="l"] .ws-rest-count {
+  left: auto;
+  right: -5px;
+}
+[data-corner^="t"] .ws-rest-count {
+  top: auto;
+  bottom: -5px;
+}
+/* A call that is its sentence alone, beside the button */
+.ws-rest-said {
+  display: flex;
+  align-items: stretch;
+  max-width: min(300px, calc(100vw - 2 * var(--ws-edge) - 58px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  margin-bottom: 4px;
+  border-radius: 14px;
+  background: var(--overlay);
+  box-shadow:
+    var(--shadow-pop),
+    inset 0 0 0 1.5px color-mix(in srgb, var(--wait) 70%, var(--line));
+  animation: pop-in 0.3s var(--ease-out) both;
+}
+[data-corner^="t"] .ws-rest-said {
+  margin: 4px 0 0;
+}
+.ws-rest-sentence {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.35;
+  text-align: start;
+  color: var(--fg);
+}
+.ws-rest-sentence span {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.ws-rest-away {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  flex: none;
+  margin-left: -8px;
+  color: var(--fg-muted);
+}
+/* Where it rests at the top of the page, a notice rises from the foot instead, and does not cover it */
+.shell:has(.ws-seat--button[data-corner^="t"]) .toast-stack {
+  top: auto;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-rest-b[data-s="working"]::before {
+    animation: none;
+    background: color-mix(in srgb, var(--ok) 60%, transparent);
+  }
+}
+
 /* ══ A phone ══ */
 @media (max-width: 760px) {
   .ws-corner {
@@ -1547,35 +1724,6 @@
   .ws-dock-say {
     display: none;
   }
-  .ws-seat {
-    left: 10px;
-    right: 10px;
-    bottom: calc(10px + env(safe-area-inset-bottom));
-    align-items: stretch;
-  }
-  .ws-cap {
-    max-width: none;
-  }
-  /* On a phone the capsule keeps to the agent's line and its controls: the menu is in the open seat */
-  .ws-cap .ws-more {
-    display: none;
-  }
-  .ws-seat--cap.is-call .ws-cap {
-    max-width: none;
-    height: auto;
-    min-height: 50px;
-    flex-wrap: wrap;
-    padding: 6px;
-  }
-  .ws-seat--cap.is-call .ws-sepv {
-    display: none;
-  }
-  .ws-seat--cap.is-call .ws-cap-line {
-    white-space: normal;
-    line-height: 1.35;
-    padding: 4px 0;
-    flex: 1 1 0;
-  }
   .ws-p-hint {
     display: none;
   }
@@ -1583,6 +1731,7 @@
     left: 0;
     right: 0;
     bottom: 0;
+    align-items: stretch;
   }
   .ws-panel {
     width: auto;
@@ -1819,13 +1968,6 @@
 /* Where there are no keys, as on a phone or a tablet, no key is named beside a choice */
 @media (hover: none) and (pointer: coarse) {
   .ws-mi-k .kbd {
-    display: none;
-  }
-}
-
-/* On the narrowest phones the closed seat keeps its room for what the agent is doing, before its clock */
-@media (max-width: 359px) {
-  .ws-cap .ws-clock {
     display: none;
   }
 }
