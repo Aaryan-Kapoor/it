@@ -478,6 +478,10 @@ function removeNotes(): boolean {
   const publications = inHome('publication-pending')
   any ||= existsSync(publications)
   rmSync(publications, { recursive: true, force: true })
+  // What was done on a page and had yet to be sent to an agent that subscribed to it, with the subscriptions
+  const subscribed = inHome('mcp')
+  any ||= existsSync(subscribed)
+  rmSync(subscribed, { recursive: true, force: true })
   return any
 }
 /** Its presence means conversation notes still need removing after the connector has stopped. It names nobody. */

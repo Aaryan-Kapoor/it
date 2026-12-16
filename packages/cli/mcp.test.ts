@@ -15,6 +15,7 @@ import {
   MCP_REVISIONS,
   PRINTED_MOST,
   plainEnv,
+  published,
   type Ran,
   RUNNING_MOST,
   type Run,
@@ -136,6 +137,23 @@ const CALLS: [string, Json, string[], string?][] = [
   ['it_action', { action: 'a1' }, ['action', 'a1']],
   ['it_ack', { action: 'a1', failed: true }, ['ack', '--failed', '--', 'a1']],
 ]
+
+describe('what publishing a page says', () => {
+  const ran = { code: 0, stdout: JSON.stringify({ id: 'plan', url: 'http://x', arrives: { byItself: false, next: 'run `it wait`' } }), stderr: '' }
+  const arrives = (subscribed: boolean, can: boolean) => JSON.parse(published(ran, subscribed, can).stdout).arrives
+  it('tells this agent how what is done on it arrives here, and leaves a failure as it is', () => {
+    expect(arrives(true, true)).toEqual({ byItself: true, next: expect.stringContaining('End your turn') })
+    expect(arrives(false, true)).toEqual({ byItself: false, next: expect.stringMatching(/subscribe now to `it.action`.*`it_wait`/) })
+    expect(arrives(false, false).next).toMatch(/^Call `it_wait`/)
+    expect(JSON.parse(published(ran, true, true).stdout)).toMatchObject({ id: 'plan', url: 'http://x' })
+    for (const other of [
+      { code: 1, stdout: ran.stdout, stderr: '' },
+      { code: 0, stdout: 'not json', stderr: '' },
+      { code: 0, stdout: '{"id":"plan"}', stderr: '' },
+    ])
+      expect(published(other, true, true)).toEqual(other)
+  })
+})
 
 describe('the MCP server', () => {
   it('answers a client that begins with the revision it asked for, or the newest it has', async () => {

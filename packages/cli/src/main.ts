@@ -4441,7 +4441,8 @@ async function main(given: string[]): Promise<void> {
       // Standard output is the protocol's alone from here on: every tool is a command of its own, which prints to the server and never to the client
       // Where the person named none, it is the name the client gives for itself, so that an agent app's pages are its own the next time it starts the server, and a new one for each start where the client gives none
       let session = named
-      const current = () => (session ??= newSession())
+      const unnamed = newSession()
+      const current = () => (session ??= unnamed)
       const runs = runner(current)
       const events = new Events({
         ...runs,
@@ -4458,6 +4459,7 @@ async function main(given: string[]): Promise<void> {
           output: process.stdout,
           version: VERSION,
           run: runs.run,
+          agent: () => (session === unnamed ? undefined : session),
           events,
           client: (name) => {
             session ??= sessionFrom(name)

@@ -534,6 +534,27 @@ export function result(ran: Ran, says?: (printed: string) => string): Json {
   }
 }
 
+/**
+ * What publishing a page said, with how what is done on it reaches this agent: the command tells
+ * of add-ons and of `it wait`, and neither is this agent's.
+ */
+export function published(ran: Ran, subscribed: boolean, canSubscribe: boolean): Ran {
+  if (ran.code !== 0) return ran
+  try {
+    const said = JSON.parse(ran.stdout) as Json
+    if (!said.arrives) return ran
+    said.arrives = subscribed
+      ? { byItself: true, next: 'You are subscribed, so what the person does on this page wakes you. End your turn.' }
+      : {
+          byItself: false,
+          next: `${canSubscribe ? 'If your app can subscribe to this server’s events, subscribe now to `it.action` with no `page`: then what the person does on any page of yours wakes you. If it cannot, call' : 'Call'} \`it_wait\` with this page’s \`id\`, or nothing the person does here reaches you.`,
+        }
+    return { ...ran, stdout: JSON.stringify(said, null, 2) }
+  } catch {
+    return ran
+  }
+}
+
 /** The page an action that a command printed was done on, where it printed one action. */
 function actionOn(printed: string): { page?: string } | undefined {
   try {
@@ -554,6 +575,8 @@ export interface McpOptions {
   version: string
   /** Told the name the client gives for itself, each time it gives one. */
   client?: (name: string) => void
+  /** The name the site shows for the agent that made a page, where the person or the client gave one. */
+  agent?: () => string | undefined
   /** What sends the client what a person does, where it subscribes to that. */
   events?: Events
   /** Called when the client has gone and everything started here has been stopped. */
@@ -621,8 +644,15 @@ export function serveMcp(opts: McpOptions): { stop: () => void } {
             structuredContent: { subscribed: true },
           })
       }
-      const ran = await run(asked.words, { stdin: asked.stdin, signal: stopping.signal, ms: asked.ms ?? COMMAND_MS, ...(asked.plain ? { plain: true } : {}) })
-      if (!stopping.signal.aborted) return ok(result(ran, tool.says))
+      const publishes = tool.name === 'it_create' || tool.name === 'it_update'
+      // Another conversation's page goes on being shown as that one's, unless this one takes it
+      const label = tool.name === 'it_create' || (publishes && (given as Json).take === true) ? opts.agent?.() : undefined
+      const words = label ? [asked.words[0]!, `--agent=${label}`, ...asked.words.slice(1)] : asked.words
+      const ran = await run(words, { stdin: asked.stdin, signal: stopping.signal, ms: asked.ms ?? COMMAND_MS, ...(asked.plain ? { plain: true } : {}) })
+      if (!stopping.signal.aborted)
+        return ok(
+          result(publishes ? published(ran, (await opts.events?.covers(String((given as Json).id))) === true, opts.events !== undefined) : ran, tool.says),
+        )
       // A call the client gave up is not answered. What the command had taken by then is kept for the next call
       const took = tool.kept && ran.code === 0 ? actionOn(ran.stdout) : undefined
       if (took) kept.push({ ran, ...took })
