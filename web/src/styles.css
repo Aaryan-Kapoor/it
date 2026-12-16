@@ -2788,6 +2788,41 @@ iframe.page-frame.is-loaded {
   inset: 0;
   z-index: 1;
 }
+/* A part of the page brought closer: the frame is drawn larger and moved, so the page itself is laid out as it was (view.ts) */
+.mounts {
+  overflow: hidden;
+}
+.mounts > .mount {
+  transform-origin: 0 0;
+  transition: transform 520ms cubic-bezier(0.22, 0.8, 0.28, 1);
+}
+.mounts[data-closer] > .mount {
+  transform: scale(var(--view-scale)) translate(var(--view-left), var(--view-top));
+}
+@media (prefers-reduced-motion: reduce) {
+  .mounts > .mount {
+    transition: none;
+  }
+}
+.view-back {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  padding: 9px 16px;
+  border: 1px solid rgb(255 255 255 / 0.22);
+  border-radius: 999px;
+  background: rgb(12 12 14 / 0.86);
+  color: #fff;
+  font: inherit;
+  font-size: var(--t-base);
+  cursor: pointer;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 0.35);
+}
+.view-back:hover {
+  background: rgb(32 32 36 / 0.94);
+}
 .mounts > .mount[data-behind] {
   z-index: 0;
 }
