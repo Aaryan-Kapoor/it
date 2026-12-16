@@ -112,6 +112,8 @@ const readLater = (): string => {
 }
 function putOff(what: string): void {
   later = what
+  // A refusal that was read and put off is not said again
+  if (what) refused = ''
   try {
     if (what) localStorage.setItem(LATER, what)
     else localStorage.removeItem(LATER)
@@ -165,17 +167,22 @@ export function offerOf(machines: readonly Updatable[], now: number): Offer | nu
   return null
 }
 
+/** Where an update stands when there is a button to ask for it. */
+const PRESSED: ReadonlySet<Standing> = new Set(['out', 'failed', 'cut-short', 'not-heard'])
+
 function useOffer() {
   const machines = useQuery(api.machines.list, {}) as Updatable[] | undefined
   const now = useNow(15_000)
   const upgrade = useMutation(api.machines.upgrade)
   const kept = useSyncExternalStore(listen, readLater, () => '')
-  const problem = useSyncExternalStore(
+  const refusedNow = useSyncExternalStore(
     listen,
     () => refused,
     () => '',
   )
   const offer = machines ? offerOf(machines, now) : null
+  // A refusal is of the press before it, and says nothing of an update that has got under way since
+  const problem = offer && PRESSED.has(offer.is) ? refusedNow : ''
   return {
     offer,
     now,
@@ -241,7 +248,7 @@ function Bar() {
   const { m, is, to, key } = offer
   const [lead, rest] = wordsOf(offer)
   const bad = problem !== '' || is === 'failed' || is === 'cut-short' || is === 'not-heard'
-  const pressable = is === 'out' || is === 'failed' || is === 'cut-short' || is === 'not-heard'
+  const pressable = PRESSED.has(is)
   // This tab still has the site of the version before
   const stale = is === 'done' && newer(to, version)
   const on = isOnline(m, now)

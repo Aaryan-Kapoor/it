@@ -185,6 +185,12 @@ describe('the bar over the grid', () => {
     refuses = new ConvexError({ code: 'conflict', message: 'Update the machine It runs on first.' }) as Error
     await act(async () => top()!.click())
     expect(said()).toContain('Update the machine It runs on first.')
+    // Later puts the refusal away with the bar
+    await press('Later')
+    expect(bar()).toBeNull()
+    await act(async () => top()!.click())
+    expect(said()).toContain('Update the machine It runs on first.')
+    // Pressed again and taken, nothing is said of the refusal any more
     refuses = null
     await press('Update')
     expect(said()).toBeUndefined()
