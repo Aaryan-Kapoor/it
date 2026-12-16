@@ -4980,6 +4980,7 @@ describe('displays and machines', () => {
         'attention.call',
         'displays.screens',
         'displays.showOn',
+        'control.ask',
         'workspaces.archived',
         'workspaces.prompt',
         'workspaces.showOn',
