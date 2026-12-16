@@ -6,7 +6,7 @@ An agent drives It with the `it` command, and that is how every agent app with a
 it mcp --session desk
 ```
 
-The server speaks MCP on its standard input and output, so the agent app starts it and nothing listens on the network. It opens no port, needs no account, and reaches nothing but the It this machine already uses.
+The server speaks MCP on its standard input and output, so the agent app starts it and nothing listens on the network. It opens no port and needs no account. It reaches the It this machine already uses, and, only where the agent app subscribes to what you do, [the address that app gives](#waking-an-agent-with-a-click).
 
 ## What an agent gets
 
@@ -17,9 +17,11 @@ Each tool is one `it` command.
 | `it_guide` | `it skill`, and `it help <topic>`: how to write a page and read what comes back, with what is different for an agent that has tools said first |
 | `it_status` | `it status` |
 | `it_create` · `it_update` | `it create` and `it update`, with the page given as one HTML document |
-| `it_state` · `it_patch` | `it state` and `it patch`, with `ifRevision` to change the state only where it is still at a revision |
+| `it_state` · `it_patch` | `it state` and `it patch`, with `ifRevision` to change the state only where it is still at a revision, and `ack` to mark the action it answers as handled |
 | `it_say` | `it say` |
 | `it_open` · `it_displays` | `it open` and `it displays`, with a display named or given by its id |
+| `it_look` · `it_view` | `it look` and `it view`: what a display shows, and zooming, scrolling and pointing there |
+| `it_notify` | `it notify`, with its text and the page it is about |
 | `it_list` · `it_read` | `it list` and `it read` |
 | `it_source` | `it read-source`: the HTML of a page's current version, where it is 65536 bytes or fewer |
 | `it_wait` | `it wait`, for 50 seconds at most in one call |
@@ -31,7 +33,7 @@ Three things are not as the command has them.
 
 - **A tool takes a page as text only.** It takes no file and no folder from the agent, and saves no file an action carried. A page's starting state is held to 24,000 characters, and a larger one is given with `it_patch` once the page is published.
 - **`it_open` shows a page and leaves it whose it was.** The command makes a page the conversation's that shows it. The tool does that only where the agent gives `take`, so an agent asked to put another agent's page on a screen does not take what you do on it away from the agent that made it.
-- **There is no tool for `it notify`, `it save`, `it delete`, `it site` or the tour.**
+- **There is no tool for `it save`, `it delete`, `it site` or the tour.**
 
 ## Which conversation the pages belong to
 
@@ -41,7 +43,7 @@ One server is one conversation, however many chats the agent app has open. Two c
 
 ## Hearing what you do on a page
 
-The agent calls `it_wait` after it publishes, and calls it again when the time is up. Nothing you do on a page arrives by itself.
+An agent app that takes MCP Events, as ChatGPT does, can subscribe to what you do, and a click then wakes the agent by itself: [below](#waking-an-agent-with-a-click) says how. In any other app nothing you do on a page arrives by itself. The agent calls `it_wait` after it publishes, and calls it again when the time is up.
 
 An action is handed over once. If the agent app gives a call up just as you act, the server keeps the action and hands it to the next `it_wait`, so it is not lost with the call. `it_actions` lists what waits and takes nothing.
 
@@ -116,4 +118,16 @@ ChatGPT and Grok run on their makers' computers, and neither can start a command
 
 Grok's connectors reach an MCP server only at a public HTTPS address. `it mcp` serves no such address: It answers this machine alone until you turn the network on, and nothing of It is on the internet. Grok cannot use It through `it mcp` as it is.
 
-ChatGPT reaches an MCP server at a public HTTPS address, or through OpenAI's Secure MCP Tunnel, whose client runs on your machine and starts a command there. `it mcp` has not been run behind that tunnel. Behind it, each page an agent publishes and each thing you do on a page that the agent reads would pass through OpenAI's service on its way to ChatGPT. ChatGPT is told of an event by a call to an address of its own, and `it mcp` makes no such call, so behind the tunnel an agent would hear what you do only by asking.
+ChatGPT reaches an MCP server at a public HTTPS address, or through OpenAI's [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels), whose client runs on your machine and starts a command there. The command is `it mcp --session dot`, with the name given so that the server goes on from where it was when it is started again. Behind the tunnel, each page the agent publishes, each page and state it reads and each thing you do on its pages passes through OpenAI's service on its way to ChatGPT. After the server has changed, "Refresh tools" in the plugin's settings has ChatGPT read its tools again.
+
+## Waking an agent with a click
+
+The server has one event, `it.action`: you did something on a page of the agent's. An agent app that takes MCP Events subscribes to it with an address of its own and a secret. From then on the server sends each thing you do on this conversation's pages to that address, and the app starts a turn with it. The agent asks for one page, or, with no page named, for every page it has and will have.
+
+- **What is sent** is the action as `it wait` prints it, with the page's state as it is then, so that the agent can answer at once. It is signed with the secret the app gave, as Standard Webhooks says.
+- **Where it is sent** is an https address of a named host on the public internet, and only once that address has said back a challenge the server sent it. An address on your own network or machine is refused.
+- **For how long**: a day at most, unless the app renews the subscription. An app can end one at any time.
+- **Where it is not taken**, it is sent again five times over about five minutes. What has yet to be taken, and the subscriptions with their secrets, are kept in `mcp/` in It's folder, in a file only you can read, so that the server goes on when it is started again.
+- **While nobody runs the server, nothing is sent.** A click waits in the inbox, and goes as soon as the server is started again.
+
+A click on a page that another agent made goes to that agent, and to no subscription here.

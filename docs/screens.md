@@ -67,6 +67,12 @@ When an agent shows a page without naming a display, it goes to the display you 
 
 Each display has a switch, "Open to agents": on the Displays page, for every display, in a browser paired as yours, and under Settings on the display itself, which can switch itself and no other. A display closed to agents is never chosen, is left out of every display, and is refused when an agent names it, which tells the agent why. Nothing is pushed to it, and it is shown no notification sent to every display. The switch keeps agents from bringing pages up there and from sending it notifications. A page that is already open there stays open, and its agent still hears what you do on it and can still change it.
 
+## Letting an agent move what you are looking at
+
+You can talk to an agent about what is on a screen: "zoom in on the sales chart", "scroll down", "show me which button you mean". The agent names the part of the page as you did, and the display brings it closer, goes to it, or marks it for a few seconds. A part that was brought closer fills the screen, and everything in it still works as it did. "Show the whole page", at the bottom of the screen, puts it back, and so does opening another page. An agent can also take the display back to your pages, or load the page afresh.
+
+This works on a display that has It open in front of you and is open to agents. An agent cannot press or type anything on the page this way.
+
 ## Locking a display to a page
 
 A display can be locked to one page, to keep it there: a display in the gym kept on the workout page, say, so that no agent puts a code review over it. On the page, the lock button in the bar above it locks the display it is shown on, and the owner's browser can also lock any display to a page under Displays, with "Locked to". While a display is locked:
