@@ -1042,8 +1042,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       )}
     </Guard>
   )
-  // Over the grid, once there are pages on it: the first screen of someone with none has one thing to say
-  const barHere = owner && onPages && lockedTo === undefined && (listed?.length ?? 0) > 0
+  const barHere = owner && onPages && lockedTo === undefined
   const notices = (
     <>
       <ServiceNotice />
@@ -1088,7 +1087,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               barHere={barHere}
             />
             {!showing && notices}
-            {!showing && barHere && <UpdateBar />}
+            {!showing && barHere && <UpdateBar empty={!listed?.length} />}
             {view}
           </Site>
         </Activity>
@@ -1236,7 +1235,7 @@ function TopBar({
         </span>
       </div>
       <div className="grid-actions">
-        {owner && !locked && path !== '/machines' && <UpdateTop barHere={barHere} />}
+        {owner && !locked && path !== '/machines' && <UpdateTop barHere={barHere} empty={!count} />}
         <Bell />
         {/* The tour, which is worth taking, by its name where the bar has room for it */}
         {!locked && (

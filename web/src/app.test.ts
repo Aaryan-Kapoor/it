@@ -427,6 +427,29 @@ describe('a newer It', () => {
     expect(drawn()).toEqual([false, true])
   })
 
+  test.each(['installed', 'failed'])('an empty Pages shows the details of an update (%s)', async (state) => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = []
+    Object.assign((watched['machines:list'] as object[])[0]!, { upgrade: { state, at: Date.now(), version: '99.0.0' } })
+    await start()
+    expect(drawn()).toEqual([true, false])
+    expect(host.querySelector('.update-bar')?.textContent).toContain(state === 'installed' ? 'Show how' : 'Try again')
+    expect(asked.some((a) => a.what === 'machines:upgrade')).toBe(false)
+  })
+
+  test.each(['/settings', '/'])('a refusal from the top button at %s is visible even with no pages', async (path) => {
+    const { ConvexError } = await import('convex/values')
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = []
+    answers['machines:upgrade'] = () => {
+      throw new ConvexError({ code: 'conflict', message: 'Update refused.' })
+    }
+    await start(path)
+    await press('Update')
+    expect(host.querySelector('.update-bar')?.textContent).toContain('Update refused.')
+    await press('Later')
+  })
+
   test('is not said on a screen, which may not update It and is not asked what machines there are', async () => {
     cookie = CODES.screencode0000000002!
     watched['artifacts:list'] = [PAGE]

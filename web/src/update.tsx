@@ -92,31 +92,35 @@ export const withCode = (said: string) => {
 
 /** Where this browser keeps what was put off, and when. */
 const LATER = 'it.updateLater'
+// Acknowledging the host is independent of putting off a joined machine at the same version.
+const DONE = 'it.updateDone'
 /** How long Later holds. A version newer than the one put off is said at once. */
 export const LATER_MS = 3 * 86_400_000
 
 /** What was put off last, as `<version> <when>`, and why the last press of Update was refused. */
-let later = ''
+const last = { [LATER]: '', [DONE]: '' }
 let refused = ''
 const hearers = new Set<() => void>()
 const tell = () => {
   for (const fn of hearers) fn()
 }
 /** What was put off, as this browser keeps it, or as this tab does where the browser keeps nothing. */
-const readLater = (): string => {
+function read(key: keyof typeof last): string {
   try {
-    return localStorage.getItem(LATER) ?? ''
+    return localStorage.getItem(key) ?? ''
   } catch {
-    return later
+    return last[key]
   }
 }
-function putOff(what: string): void {
-  later = what
+const readLater = () => read(LATER)
+const readDone = () => read(DONE)
+function putOff(what: string, key: keyof typeof last = LATER): void {
+  last[key] = what
   // A refusal that was read and put off is not said again
   if (what) refused = ''
   try {
-    if (what) localStorage.setItem(LATER, what)
-    else localStorage.removeItem(LATER)
+    if (what) localStorage.setItem(key, what)
+    else localStorage.removeItem(key)
   } catch {
     // Where nothing can be kept, it is put off for as long as the tab is open
   }
@@ -145,8 +149,6 @@ interface Offer {
   m: Updatable
   is: Standing
   to: string
-  /** What Later is kept under: an offer by its version, and the word that it is over by itself. */
-  key: string
 }
 
 /**
@@ -154,15 +156,17 @@ interface Offer {
  * is there to be asked and has something to press or to wait for. The others follow, each in its
  * turn, and all of them are on the Machines page.
  */
-export function offerOf(machines: readonly Updatable[], now: number): Offer | null {
+export function offerOf(machines: readonly Updatable[], now: number, done = ''): Offer | null {
   const here = machines.find((m) => m.runsIt)
   const host = here?.connectorVersion ?? null
   for (const m of here ? [here, ...machines.filter((x) => x !== here)] : machines) {
     const said = updateOf(m, host, now)
     if (!said || said.is === 'behind' || said.is === 'first') continue
-    if (said.is === 'done' && now - (m.upgrade?.at ?? 0) > DONE_OVER_GRID_MS) continue
+    // A failed attempt may now be offering a newer release than the host can accept.
+    if (!m.runsIt && PRESSED.has(said.is) && newer(said.to, host)) continue
+    if (said.is === 'done' && (now - (m.upgrade?.at ?? 0) > DONE_OVER_GRID_MS || isLater(done, said.to))) continue
     if (m !== here && (said.is === 'done' || (!isOnline(m, now) && said.is !== 'working' && said.is !== 'restarting'))) continue
-    return { m, ...said, key: `${said.is === 'done' ? 'done-' : ''}${said.to}` }
+    return { m, ...said }
   }
   return null
 }
@@ -170,32 +174,37 @@ export function offerOf(machines: readonly Updatable[], now: number): Offer | nu
 /** Where an update stands when there is a button to ask for it. */
 const PRESSED: ReadonlySet<Standing> = new Set(['out', 'failed', 'cut-short', 'not-heard'])
 
-function useOffer() {
+function useOffer(empty = false) {
   const machines = useQuery(api.machines.list, {}) as Updatable[] | undefined
   const now = useNow(15_000)
   const upgrade = useMutation(api.machines.upgrade)
   const kept = useSyncExternalStore(listen, readLater, () => '')
+  const done = useSyncExternalStore(listen, readDone, () => '')
   const refusedNow = useSyncExternalStore(
     listen,
     () => refused,
     () => '',
   )
-  const offer = machines ? offerOf(machines, now) : null
+  const offer = machines ? offerOf(machines, now, done) : null
   // A refusal is of the press before it, and says nothing of an update that has got under way since
   const problem = offer && PRESSED.has(offer.is) ? refusedNow : ''
   return {
     offer,
     now,
+    // Keep a first visit quiet, except where the button needs details or a warning.
+    compact: empty && offer?.is === 'out' && !problem && !offer.m.runs?.length,
     problem,
-    /** Whether the bar is put off. Only an offer and the word that it is over can be: what is under way, and what went wrong, is said. */
-    putOff: offer !== null && (offer.is === 'out' || offer.is === 'done') && !problem && isLater(kept, offer.key),
+    /** Whether the bar is put off. Updates in progress and failures stay visible. */
+    putOff: offer?.is === 'out' && !problem && isLater(kept, offer.to),
     press: (m: Updatable) => {
       used('upgrade_pressed')
       refused = ''
       tell()
+      const path = location.pathname
       upgrade({ machineId: m.id as Id<'machines'> }).catch((err: unknown) => {
         refused = refusal(err).message
         tell()
+        if (path === location.pathname && path !== '/' && path !== '/pages') toBar()
       })
     },
   }
@@ -211,18 +220,19 @@ function toBar() {
 
 // ---------- the bar over the grid ----------
 
+export function stopWarning(m: Updatable): string {
+  const runs = m.runs?.length ?? 0
+  return runs ? `Updating now stops ${runs === 1 ? 'an agent' : `${runs} agents`} that It started.` : ''
+}
+
 /** What the bar says: a few words that stand out, and a sentence after them. */
 function wordsOf({ m, is, to }: Offer): [string, string] {
   const on = m.runsIt ? '' : ` on ${m.name}`
-  const runs = m.runs?.length ?? 0
   switch (is) {
     case 'out':
       return [
         m.runsIt ? 'A new version of It is out' : `${m.name} can update to It ${to}`,
-        runs > 0
-          ? // It is started again as the new version, which ends what it runs. An agent the person started in an app of their own goes on
-            `Updating now stops ${runs === 1 ? 'an agent' : `${runs} agents`} that It started.`
-          : `${m.runsIt ? `${m.connectorVersion} to ${to}` : `It has ${m.connectorVersion}`}. Your pages stay as they are.`,
+        m.runs?.length ? '' : `${m.runsIt ? `${m.connectorVersion} to ${to}` : `It has ${m.connectorVersion}`}. Your pages stay as they are.`,
       ]
     case 'working':
     case 'restarting':
@@ -239,29 +249,23 @@ function wordsOf({ m, is, to }: Offer): [string, string] {
   }
 }
 
-function Bar() {
-  const { offer, now, problem, putOff: hidden, press } = useOffer()
+function Bar({ empty }: { empty?: boolean }) {
+  const { offer, now, problem, putOff: hidden, compact, press } = useOffer(empty)
   const bar = useRef<HTMLElement>(null)
   // Counted once a day at most, however often it is drawn (used.ts)
-  useShown('upgrade_banner', offer?.is === 'out' && !hidden)
-  if (!offer || hidden) return null
-  const { m, is, to, key } = offer
+  useShown('upgrade_banner', offer?.is === 'out' && !hidden && !compact)
+  if (!offer || hidden || compact) return null
+  const { m, is, to } = offer
   const [lead, rest] = wordsOf(offer)
   const bad = problem !== '' || is === 'failed' || is === 'cut-short' || is === 'not-heard'
   const pressable = PRESSED.has(is)
+  const warning = pressable ? stopWarning(m) : ''
+  const detail = [problem || rest, warning].filter(Boolean).join(' ')
   // This tab still has the site of the version before
   const stale = is === 'done' && newer(to, version)
   const on = isOnline(m, now)
   return (
-    <section
-      className="update-bar"
-      id={SAID_ID}
-      ref={bar}
-      tabIndex={-1}
-      aria-label="Update of It"
-      data-is={is}
-      data-more={bad || (is === 'out' && m.runs?.length) ? '' : undefined}
-    >
+    <section className="update-bar" id={SAID_ID} ref={bar} tabIndex={-1} aria-label="Update of It" data-is={is} data-more={bad || warning ? '' : undefined}>
       {(is === 'working' || is === 'restarting' || bad) && (
         <span className="update-sign" aria-hidden="true">
           <i className={bad ? 'update-dot' : 'update-turn'} />
@@ -269,7 +273,7 @@ function Bar() {
       )}
       {/* Polite, so that a reader hears it go from updating to done without being interrupted */}
       <p aria-live="polite">
-        <b>{lead}</b> {(problem || rest) && <span className="update-rest">{withCode(problem || rest)} </span>}
+        <b>{lead}</b> {detail && <span className="update-rest">{withCode(detail)} </span>}
         {is === 'out' && (
           <a className="update-link" href={`${STAR_URL}/releases/tag/v${to}`} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
             What’s new
@@ -282,7 +286,7 @@ function Bar() {
         )}
       </p>
       {(is === 'out' || (is === 'done' && !stale)) && (
-        <button type="button" className="update-later" onClick={() => putOff(`${key} ${Date.now()}`)}>
+        <button type="button" className="update-later" onClick={() => putOff(`${to} ${Date.now()}`, is === 'done' ? DONE : LATER)}>
           {is === 'done' ? 'Done' : 'Later'}
         </button>
       )}
@@ -298,7 +302,7 @@ function Bar() {
             bar.current?.focus()
           }}
         >
-          {is !== 'out' ? 'Try again' : m.runs?.length ? 'Update anyway' : 'Update'}
+          {warning ? 'Update anyway' : is !== 'out' ? 'Try again' : 'Update'}
         </button>
       )}
       {is === 'installed' && (
@@ -317,9 +321,9 @@ function Bar() {
 
 // ---------- the button in the top bar ----------
 
-function TopButton({ barHere }: { barHere: boolean }) {
-  const { offer, putOff: hidden, now, press } = useOffer()
-  const drawn = offer !== null && offer.is !== 'done' && (!barHere || hidden)
+function TopButton({ barHere, empty }: { barHere: boolean; empty?: boolean }) {
+  const { offer, putOff: hidden, compact, now, press } = useOffer(empty)
+  const drawn = offer !== null && offer.is !== 'done' && (!barHere || hidden || compact)
   useShown('upgrade_banner', drawn && offer?.is === 'out')
   if (!offer || !drawn) return null
   const { m, is } = offer
@@ -330,7 +334,7 @@ function TopButton({ barHere }: { barHere: boolean }) {
       type="button"
       className="update-top"
       data-is={working ? 'working' : undefined}
-      title={wordsOf(offer).join('. ').replaceAll('`', '')}
+      title={[...wordsOf(offer), PRESSED.has(is) && stopWarning(m)].filter(Boolean).join(' ').replaceAll('`', '')}
       onClick={() => {
         // Straight away where it costs nothing. Where it would stop an agent, and where there is more to say than fits here, the bar says so first
         if (is === 'out' && !m.runs?.length && isOnline(m, now)) press(m)
@@ -368,13 +372,13 @@ class Quietly extends Component<{ children: ReactNode }, { error: unknown }> {
 }
 
 /** The bar that says a newer It is out, over the grid on Pages. */
-export const UpdateBar = () => (
+export const UpdateBar = (where: { empty?: boolean }) => (
   <Quietly>
-    <Bar />
+    <Bar {...where} />
   </Quietly>
 )
 /** The button for it in the top bar, where the bar over the grid is not: on Pages once it was put off, and on the site's other parts but Machines, which has its own beside each machine. */
-export const UpdateTop = (where: { barHere: boolean }) => (
+export const UpdateTop = (where: { barHere: boolean; empty?: boolean }) => (
   <Quietly>
     <TopButton {...where} />
   </Quietly>

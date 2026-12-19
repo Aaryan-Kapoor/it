@@ -96,6 +96,11 @@ describe('where an update of a machine stands', () => {
     expect(updateOf(m, '9.1.41', NOW)).toEqual(stands)
   })
 
+  test('a failed update cannot offer a joined machine a newer version than its host', () => {
+    const failed = laptop({ upgrade: { state: 'failed', at: NOW } })
+    expect(offerOf([desk({ latest: null }), failed], NOW)).toBeNull()
+  })
+
   test('the machine It runs on is spoken of first, and then one that joined it, where it is there to be asked', () => {
     expect(offerOf([laptop(), desk()], NOW)?.m.id).toBe('desk')
     const now = desk({ connectorVersion: '9.1.44' })
@@ -176,6 +181,42 @@ describe('the bar over the grid', () => {
     expect(said()).toBe(`It is updated to ${version} What’s new`)
     await press('Done')
     expect([bar(), top()]).toEqual([null, null])
+  })
+
+  test('Done on the host reveals the next machine, even after putting that machine off and returning', async () => {
+    machines = [
+      desk({ connectorVersion: version, latest: version, upgrade: { at: NOW, state: 'done', version } }),
+      laptop({ connectorVersion: '0.1.0', latest: version, runs: [{}] }),
+    ]
+    await shown()
+    await press('Done')
+    expect(said()).toContain('the laptop')
+    await press('Later')
+    await shown()
+    expect(bar()).toBeNull()
+    await press('Update')
+    expect(said()).toContain('Updating now stops an agent')
+    await press('Update anyway')
+    expect(asked).toEqual([{ name: 'machines:upgrade', args: { machineId: 'laptop' } }])
+  })
+
+  test.each(['failed', 'working', 'restarting'] as const)('warns before a retry that would stop work (%s)', async (state) => {
+    machines = [desk({ runs: [{}], upgrade: { state, at: NOW - 86400000, why: 'No room.' } })]
+    await shown()
+    expect(said()).toContain('Updating now stops an agent that It started.')
+    expect(asked).toEqual([])
+    await press('Update anyway')
+    expect(asked).toHaveLength(1)
+  })
+
+  test('a refusal leaves the warning about running agents beside the reason', async () => {
+    const { ConvexError } = await import('convex/values')
+    machines = [desk({ runs: [{}] })]
+    refuses = new ConvexError({ code: 'conflict', message: 'Update refused.' }) as Error
+    await shown()
+    await press('Update anyway')
+    expect(said()).toContain('Update refused. Updating now stops an agent that It started.')
+    await press('Later')
   })
 
   test('a refused update is said in it, also where it was put off', async () => {

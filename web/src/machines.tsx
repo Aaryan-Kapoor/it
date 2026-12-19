@@ -21,7 +21,7 @@ import { Copyable, Dialog, Why } from './dialog'
 import { ago, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
 import { NoAddress, OtherAddresses, useWhere } from './network'
 import { RevokeMachine } from './paired'
-import { updateOf, withCode } from './update'
+import { stopWarning, updateOf, withCode } from './update'
 import { used, useShown } from './used'
 
 const LABEL: Record<string, string> = {
@@ -55,6 +55,7 @@ interface Machine {
   off?: boolean
   /** It runs on this machine, where every other joined it. */
   runsIt?: boolean
+  runs?: unknown[]
   /** The newest version of It this machine has learned is out, where it looks for one. */
   latest?: string | null
   /** An upgrade of this machine that was asked for here, and how far it has got. */
@@ -363,28 +364,31 @@ function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; o
       {first ? (
         'Update the machine It runs on first.'
       ) : (
-        <UpdateButton online={online} again={again} onUpdate={() => void act(upgrade({ machineId: m.id as Id<'machines'> }))} />
+        <UpdateButton online={online} warning={stopWarning(m)} again={again} onUpdate={() => void act(upgrade({ machineId: m.id as Id<'machines'> }))} />
       )}
     </p>
   )
 }
 
 /** The button that has a machine update to a newer It. That it was offered, and taken, is counted (used.ts). */
-function UpdateButton({ online, again, onUpdate }: { online: boolean; again: boolean; onUpdate: () => void }) {
+function UpdateButton({ online, again, warning, onUpdate }: { online: boolean; warning: string; again: boolean; onUpdate: () => void }) {
   useShown('upgrade_banner')
   return (
-    <button
-      type="button"
-      className="primary"
-      disabled={!online}
-      title={online ? undefined : 'This machine is off'}
-      onClick={() => {
-        used('upgrade_pressed')
-        onUpdate()
-      }}
-    >
-      {again ? 'Try again' : 'Update'}
-    </button>
+    <>
+      {warning && `${warning} `}
+      <button
+        type="button"
+        className="primary"
+        disabled={!online}
+        title={online ? undefined : 'This machine is off'}
+        onClick={() => {
+          used('upgrade_pressed')
+          onUpdate()
+        }}
+      >
+        {warning ? 'Update anyway' : again ? 'Try again' : 'Update'}
+      </button>
+    </>
   )
 }
 
