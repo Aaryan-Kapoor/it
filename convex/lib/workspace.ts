@@ -21,6 +21,13 @@ export const pageSlugOf = (key: string): string => `.${key}`
 /** The workspace's id, from its own record. */
 export const keyOfPage = (page: Doc<'artifacts'>): string | null => (page.workspace !== undefined && page.slug.startsWith('.') ? page.slug.slice(1) : null)
 
+/** The page a workspace shows, where its conversation has opened one and still has it. */
+export async function faceOf(ctx: QueryCtx, ws: Doc<'workspaces'>): Promise<Doc<'artifacts'> | null> {
+  const face = ws.face ? await ctx.db.get(ws.face) : null
+  if (!face || face.currentVersion === undefined || face.machineId !== ws.machineId) return null
+  return face.session?.harness === ws.harness && face.session.id === ws.conversation ? face : null
+}
+
 /** The workspace a conversation on a machine is bound to, where it is one's. */
 export async function workspaceOf(ctx: QueryCtx, machineId: Id<'machines'>, harness: string, conversation: string): Promise<Doc<'workspaces'> | null> {
   return ctx.db
