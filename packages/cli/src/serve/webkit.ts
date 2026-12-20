@@ -71,22 +71,49 @@ view.appearance = $.NSAppearance.appearanceNamed($.NSAppearanceNameDarkAqua)
 view.loadRequest($.NSURLRequest.requestWithURL($.NSURL.URLWithString('it-page://local/index.html')))
 wait(8, () => !view.loading)
 wait(1, () => false)
-const shot = $.WKSnapshotConfiguration.alloc.init
-shot.snapshotWidth = $(800)
-let finished = false
-view.takeSnapshotWithConfigurationCompletionHandler(shot, function(image, error) {
-  if (image && !image.isNil()) {
-    const rep = $.NSBitmapImageRep.imageRepWithData(image.TIFFRepresentation)
-    const jpg = rep.representationUsingTypeProperties($.NSBitmapImageFileTypeJPEG, $({NSImageCompressionFactor: 0.78}))
-    write('!' + ObjC.unwrap(jpg.base64EncodedStringWithOptions(0)))
+// snapshotWidth is in points. Measure the bitmap itself before accepting its size.
+function snapshot(points) {
+  const shot = $.WKSnapshotConfiguration.alloc.init
+  shot.snapshotWidth = $(points)
+  let rep
+  view.takeSnapshotWithConfigurationCompletionHandler(shot, function(image, error) {
+    if (image && !image.isNil()) rep = $.NSBitmapImageRep.imageRepWithData(image.TIFFRepresentation)
+  })
+  wait(4, () => !!rep)
+  if (!rep) throw Error('No snapshot')
+  return rep
+}
+let scale = 1
+function sized(width) {
+  let rep = snapshot(width / scale)
+  if (rep.pixelsWide !== width) {
+    scale *= rep.pixelsWide / width
+    rep = snapshot(width / scale)
   }
-  finished = true
-})
-wait(5, () => finished)
+  return rep
+}
+for (let attempt = 0; attempt < 2; attempt++) {
+  const rep = sized(800)
+  const png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}))
+  write('?' + ObjC.unwrap(png.base64EncodedStringWithOptions(0)))
+  if (!read()) {
+    if (attempt === 0) wait(1.8, () => false)
+    continue
+  }
+  let jpg = rep.representationUsingTypeProperties($.NSBitmapImageFileTypeJPEG, $({NSImageCompressionFactor: 0.78}))
+  if (jpg.length > 300 * 1024) jpg = sized(640).representationUsingTypeProperties($.NSBitmapImageFileTypeJPEG, $({NSImageCompressionFactor: 0.6}))
+  write('!' + ObjC.unwrap(jpg.base64EncodedStringWithOptions(0)))
+  break
+}
+write('!')
 void 0
 `
 
-export function webkit(file: (url: string) => Promise<{ type: string; bytes: Uint8Array } | null>, signal: AbortSignal): Promise<Buffer> {
+export function webkit(
+  file: (url: string) => Promise<{ type: string; bytes: Uint8Array } | null>,
+  signal: AbortSignal,
+  visible: (png: Buffer) => boolean,
+): Promise<Buffer> {
   const child = spawn('/usr/bin/osascript', ['-l', 'JavaScript', '-e', helper], { signal, killSignal: 'SIGKILL' })
   return new Promise((resolve, reject) => {
     const fail = () => {
@@ -98,6 +125,10 @@ export function webkit(file: (url: string) => Promise<{ type: string; bytes: Uin
     child.stderr.resume()
     const lines = createInterface({ input: child.stdout })
     lines.on('line', (line) => {
+      if (line.startsWith('?')) {
+        child.stdin.write(`${visible(Buffer.from(line.slice(1), 'base64'))}\n`)
+        return
+      }
       if (line.startsWith('!')) {
         resolve(Buffer.from(line.slice(1), 'base64'))
         child.kill('SIGKILL')

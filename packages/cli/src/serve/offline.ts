@@ -560,19 +560,24 @@ function stateScript(state: unknown, revision: number): string {
 
 async function drawWebKit(page: PageToDraw, signal: AbortSignal) {
   let given = 0
-  const picture = await webkit(async (url) => {
-    const at = new URL(url)
-    if (at.protocol !== 'it-page:' || at.host !== 'local') return null
-    const file = decodeURIComponent(at.pathname.slice(1))
-    if (file === '__it/runtime.js') return { type: 'text/javascript', bytes: Buffer.from(RUNTIME) }
-    if (file === '__it/state.js') return { type: 'text/javascript', bytes: Buffer.from(stateScript(page.state, page.revision)) }
-    if (!isSafePath(file)) return null
-    const bytes = await page.read(file, Math.min(FILE_BYTES, PAGE_BYTES - given))
-    if (!bytes) return null
-    given += bytes.byteLength
-    const type = contentType(file).split(';')[0]!
-    return { type, bytes: type === 'text/html' ? await withIt(bytes, page.version, true) : bytes }
-  }, signal)
+  const picture = await webkit(
+    async (url) => {
+      const at = new URL(url)
+      if (at.protocol !== 'it-page:' || at.host !== 'local') return null
+      const file = decodeURIComponent(at.pathname.slice(1))
+      if (file === '__it/runtime.js') return { type: 'text/javascript', bytes: Buffer.from(RUNTIME) }
+      if (file === '__it/state.js') return { type: 'text/javascript', bytes: Buffer.from(stateScript(page.state, page.revision)) }
+      if (!isSafePath(file)) return null
+      const bytes = await page.read(file, Math.min(FILE_BYTES, PAGE_BYTES - given))
+      if (!bytes) return null
+      given += bytes.byteLength
+      const type = contentType(file).split(';')[0]!
+      return { type, bytes: type === 'text/html' ? await withIt(bytes, page.version, true) : bytes }
+    },
+    signal,
+    (png) => differing(png) >= SHOWN_POINTS,
+  )
+  if (picture.length === 0) return { why: 'blank' }
   return picture.length <= PICTURE_BYTES && picture[0] === 255 && picture[1] === 216 ? { picture } : { why: 'picture' }
 }
 
