@@ -82,7 +82,11 @@ The extra picture drawn while you have a page open uses a different copy. It rea
 
 ### Pictures drawn on the machine
 
-On Linux, where the browser starts inside bubblewrap, it has a network of its own with no way out, no home of yours and only the system’s programs and fonts and the browser’s files to read. The browser’s own sandbox stays on. Where bubblewrap is missing or cannot run the browser, and for a snap, only the browser’s own sandbox is used. The same is true on Windows. It starts a separate browser with a new profile, speaks to it over pipes and opens each page in a context of its own. It gives the browser the page’s files, It’s script and the saved state, and refuses other requests it sees. On a Mac, It uses the system’s WebKit in a new process for each picture, with a private address for the page’s files and a store that does not last. No browser opened for pictures needs a listening port.
+When It uses Chrome or a browser like it, It starts a separate browser with a new profile, speaks to it over pipes and opens each page in a context of its own. It gives the browser the page’s files, It’s script and the saved state, and refuses other requests it sees.
+
+On Linux, where the browser starts inside bubblewrap, it has a network of its own with no way out, no home of yours and only the system’s programs and fonts and the browser’s files to read. The browser’s own sandbox stays on. Where bubblewrap is missing or cannot run the browser, and for a snap, only the browser’s own sandbox is used. The same is true on Windows and when a Mac uses a browser like Chrome.
+
+On a Mac, It first tries the system’s WebKit in a new process for each picture, with a private address for the page’s files and a store that does not last. No browser opened for pictures needs a listening port.
 
 **Only bubblewrap cuts off the network altogether.** On the other paths, including the browser showing Pages, It relies on browser rules to block requests. Those rules do not cover every way to reach a network. A copy could send information out, including something in its saved state. A page can use memory and processor time while it draws and can slow your browser or use your phone’s battery. It gives a page on the machine twenty seconds to draw. A busy page in your own browser can hold it up even past the time It meant to allow.
 

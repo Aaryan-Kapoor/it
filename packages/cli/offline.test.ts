@@ -509,7 +509,7 @@ describe.skipIf(!drawsHere)('a page drawn on this machine', () => {
         // What the page shows is its saved state, drawn by its script
         'draw.js': `It.onState((s) => {
           const c = document.querySelector('canvas').getContext('2d')
-          c.fillStyle = s.colour; c.fillRect(0, 0, 1280, 400)
+          c.fillStyle = new Function('state', 'return state.colour')(s); c.fillRect(0, 0, 1280, 400)
           document.getElementById('said').textContent = s.words
         })`,
       }),

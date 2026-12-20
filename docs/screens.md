@@ -55,15 +55,15 @@ It draws the top of a fresh copy, as wide as a computer’s screen, with the sta
 
 The machine It runs on looks for missing pictures in the background, even when nobody has the site open. It looks through all the pages in turn, including the oldest, and at those changed last each time. Once it has come to them all it looks again every half a minute. If the browser cannot start, It waits a minute before trying again, then longer, up to half an hour.
 
-- A Mac uses WebKit, the part of Safari that draws pages. It works the same if you also have Chrome or Firefox.
+- A Mac uses WebKit, the part of Safari that draws pages. It uses WebKit even if you also have Chrome or Firefox. If WebKit fails twice, It looks for Chrome, Edge, Chromium, Brave or Vivaldi.
 - Windows looks for Edge, then Chrome, Brave, Chromium and Vivaldi.
 - Linux looks for Chrome, Chromium, Edge, Brave and Vivaldi, and for Chromium installed as a snap. It tries bubblewrap first where it can. Without it, with a snap, or where the browser cannot start inside it, It uses the browser’s own protection alone.
 
-It installs and downloads nothing to do this. The service’s log says what it found. Set `IT_OFFLINE_BROWSER` when starting `it serve` to name a Chrome or Chromium browser yourself, or `IT_OFFLINE_PICTURES=0` to turn off drawing on the machine. Neither setting turns off drawing in your browser.
+It installs and downloads nothing to do this. The service’s log says which way it draws. Set `IT_OFFLINE_BROWSER` when starting `it serve` to name a Chrome or Chromium browser yourself, even on a Mac in place of WebKit, or `IT_OFFLINE_PICTURES=0` to turn off drawing on the machine. Neither setting turns off drawing in your browser.
 
 If a card still has no picture after six seconds on or near the screen, the browser showing Pages can draw it. For a new page this can happen before the machine next looks. This is how a phone or another computer gets pictures even when the machine It runs on has no browser, or only one It cannot start. You need not open each page. While you can see the grid, the browser draws one copy at a time, including cards up to a screen above and below. It gives up the copy when you scroll away, hide the tab, sign out or lock the display. Drawing does not mark the page as opened. [What It protects](what-it-protects.md#what-a-copy-can-do) says what running the copy means.
 
-While you have a page open in front, your browser can also draw a picture in its own light or dark colours without running the page’s scripts again. It fills in the saved values where the page says with `data-it-bind` and `data-it-show`. It tries a few seconds after the page opens or changes, at most once every fifteen seconds. This simpler copy skips pages such as games that need their scripts to draw.
+The machine draws in dark colours. While you have a page open in front, your browser can also draw a picture in its own light or dark colours without running the page’s scripts again. It fills in the saved values where the page says with `data-it-bind` and `data-it-show`. It tries a few seconds after the page opens or changes, at most once every fifteen seconds. This simpler copy skips pages such as games that need their scripts to draw.
 
 Until a picture comes, the cover stays. It can stay for a page whose first file is larger than 2 MB, one that stays blank or takes too long to draw, or one whose picture is too large to keep. A video, map or something the page gets from another site can be missing. A picture made while the page changes is passed over. If a copy draws a blank picture, the grid waits for the page or its saved values to change before trying again while the card stays up.
 

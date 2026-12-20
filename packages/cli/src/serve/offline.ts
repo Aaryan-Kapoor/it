@@ -86,6 +86,10 @@ export type Renderer = Installed | { webkit: true } | { why: string }
 export function findRenderer(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Renderer {
   if (env.IT_OFFLINE_PICTURES === '0') return { why: 'turned_off' }
   if (platform === 'darwin' && !env.IT_OFFLINE_BROWSER && existsSync('/usr/bin/osascript')) return { webkit: true }
+  return findChromium(env, platform)
+}
+
+function findChromium(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): Installed | { why: string } {
   const bwrap = platform === 'linux' && ['/usr/bin/bwrap', '/bin/bwrap'].find((p) => existsSync(p))
   for (const named of candidates(platform, env)) {
     try {
@@ -219,6 +223,7 @@ class Browser {
     private readonly out: Writable | null,
     input: Readable | null,
     private readonly cleaned: Promise<void>,
+    readonly inBubblewrap = false,
   ) {
     this.ended = new Promise((resolve) => {
       this.gone = resolve
@@ -352,7 +357,7 @@ export async function launch(renderer: Installed): Promise<Browser> {
   child.stderr?.on('error', () => {})
   const browser = windows
     ? new Browser(child, child.stdin, child.stdout, cleaned)
-    : new Browser(child, (child.stdio[3] as Writable | undefined) ?? null, (child.stdio[4] as Readable | undefined) ?? null, cleaned)
+    : new Browser(child, (child.stdio[3] as Writable | undefined) ?? null, (child.stdio[4] as Readable | undefined) ?? null, cleaned, !!bwrap)
   let waited: NodeJS.Timeout | undefined
   const up = await Promise.race([
     browser.send('Browser.getVersion').then(
@@ -421,7 +426,8 @@ export async function draw(browser: Browser, page: PageToDraw, most: number = PI
           responseHeaders: [
             { name: 'content-type', value: type },
             { name: 'cache-control', value: 'no-store' },
-            { name: 'content-security-policy', value: `script-src 'self' 'unsafe-inline'; ${STILL_POLICY}` },
+            // Inside a network namespace keep supporting local workers and compiled templates.
+            ...(browser.inBubblewrap ? [] : [{ name: 'content-security-policy', value: `script-src 'self' 'unsafe-inline'; ${STILL_POLICY}` }]),
             { name: 'x-dns-prefetch-control', value: 'off' },
           ],
           body: Buffer.from(body).toString('base64'),
@@ -729,6 +735,24 @@ export function startOffline({
       } catch {
         came = { why: 'browser' }
         await endBrowser()
+      }
+      // A Mac with no window session may be unable to start WebKit. Do not start a failing
+      // helper once per page in a large library. Try a local browser or wait before trying again.
+      if (!installed && !stopped) {
+        if ('why' in came && (came.why === 'browser' || came.why === 'slow')) {
+          if (++notStarted >= 2) {
+            const other = findChromium({}, 'darwin')
+            if ('browser' in other) {
+              installed = other
+              notStarted = 0
+              say('pictures: WebKit could not draw, trying an installed browser')
+            } else {
+              startAt = Date.now() + RETRY_MS[Math.min(notStarted - 2, RETRY_MS.length - 1)]!
+              say('pictures: WebKit could not draw, waiting before trying again')
+            }
+            return false
+          }
+        } else notStarted = 0
       }
       // Handed to the backend: kept, or not kept as no longer the page as it is; or null, not handed over at all
       let kept: boolean | null = false
