@@ -12,7 +12,7 @@ const pages = [
     slug: 'reading',
     title: 'Reading list',
     html: `<!doctype html><body style="margin:0;background:#ffe3a2;color:#422b17;font:64px Georgia">
-      <div style="padding:150px 80px 0">Reading list<hr>01 &nbsp; The Odyssey<br>02 &nbsp; Middlemarch<br>03 &nbsp; Persuasion</div>`,
+      <div style="padding:245px 80px 0">Reading list<hr>01 &nbsp; The Odyssey<br>02 &nbsp; Middlemarch<br>03 &nbsp; Persuasion</div>`,
     colour: [255, 227, 162],
     at: [0.85, 0.8],
   },
@@ -24,7 +24,7 @@ const pages = [
         const pen = document.querySelector('canvas').getContext('2d')
         pen.fillStyle = 'white'
         pen.font = 'bold 72px sans-serif'
-        pen.fillText('This week', 80, 185)
+        pen.fillText('This week', 460, 185)
         pen.fillStyle = s.ink
         s.values.forEach((n,i) => pen.fillRect(80+i*164,720-n,130,n))
       })</script>`,
