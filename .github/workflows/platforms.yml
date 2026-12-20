@@ -225,7 +225,6 @@ jobs:
           path: ${{ runner.temp }}/it-programs
       # This browser only looks at the grid after the service has drawn both pages.
       - name: Prepare a browser to check the pictures
-        if: runner.os != 'Linux'
         run: |
           npm ci --ignore-scripts
           npx playwright install chromium --only-shell
@@ -239,7 +238,7 @@ jobs:
           IT_BIN="$RUNNER_TEMP/it-programs/$PROGRAM" node e2e/service.mjs
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
-        if: runner.os != 'Linux' && !cancelled()
+        if: ${{ !cancelled() }}
         with:
           name: pictures-${{ matrix.os }}
           path: ${{ runner.temp }}/pictures/*.png

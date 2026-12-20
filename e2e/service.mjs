@@ -287,7 +287,7 @@ try {
     const none = windows ? { IT_OFFLINE_BROWSER: path.join(home, 'absent.exe') } : { IT_OFFLINE_PICTURES: '0' }
     const child = spawn(program, ['serve'], { env: { ...env, ...none }, stdio: 'ignore' })
     const ended = new Promise((resolve) => child.once('close', resolve))
-    const name = `a phone-sized ${windows ? 'Chromium' : 'WebKit'} grid fills in both missing pictures without drawing on the service`
+    const name = `a phone-sized ${macDefinition ? 'WebKit' : 'Chromium'} grid fills in both missing pictures without drawing on the service`
     try {
       if (!(await until(answers, 60000))) throw new Error('the service did not start')
       await pictures({ it, log: () => '', folder: process.env.IT_E2E_PICTURES, phone: true })

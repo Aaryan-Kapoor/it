@@ -20,14 +20,14 @@ const pages = [
     slug: 'week',
     title: 'This week',
     html: `<!doctype html><body style="margin:0;background:#113733"><canvas width="1280" height="800"></canvas>
-      <script>It.onState(s => {
+      <script>It.onState(s => requestAnimationFrame(() => {
         const pen = document.querySelector('canvas').getContext('2d')
         pen.fillStyle = 'white'
         pen.font = 'bold 72px sans-serif'
         pen.fillText('This week', 460, 185)
         pen.fillStyle = s.ink
         s.values.forEach((n,i) => pen.fillRect(80+i*164,720-n,130,n))
-      })</script>`,
+      }))</script>`,
     state: { ink: '#54e4ba', values: [150, 340, 230, 490, 240, 375, 320] },
     colour: [84, 228, 186],
     at: [0.5, 0.5],
@@ -58,6 +58,7 @@ async function checkCards({ it, log, folder, phone, url }) {
     const html = `${p.html}<script>
       fetch('${url}').catch(()=>{})
       new Image().src = '${url}'
+      try { new WebSocket('${url.replace('http:', 'ws:')}') } catch {}
       It.store.set('copy', true).catch(()=>{})
       It.action('draw').catch(()=>{})
     </script>`
