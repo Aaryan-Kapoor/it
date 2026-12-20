@@ -418,7 +418,7 @@ export const requestIdIn = (words) => /\[Request ID: ([0-9a-f]+)\]/.exec(String(
 export const notificationsRanOutOfTime = (site, { times, because, failed }) => ({
   says: /^Error: \[CONVEX Q\(notifications:list\)\] \[Request ID: [0-9a-f]+\] Server Error\b/,
   of: under(`${site}/assets/`),
-  byScript: true,
+  written: true,
   proven: (problem) => {
     const id = requestIdIn(problem.says)
     return Boolean(id) && failed.some((run) => run.ran === 'notifications:list' && run.requestId === id && /^Function execution timed out\b/.test(run.error))
@@ -446,9 +446,9 @@ export function expectations({ linger = 3000 } = {}) {
    * requests were seen to be made. A browser is taken to be sure to say it at least once, so
    * that one that was never said is found out at the end as an excuse nothing needed; `may`
    * marks what a browser says only when the moment falls so. `because` says what provoked it,
-   * for whoever reads that it was never said. `byScript` marks words that a script of the site
-   * writes rather than the browser by itself: nothing else a script writes or throws is ever
-   * foreseen, so each such excuse is named for what it is and held to its own words.
+   * for whoever reads that it was never said. `written` marks what a script of the site writes
+   * and not the browser: only that, and only as often as `times` says, which for it is to be
+   * what the run saw provoke it, so that nothing a script writes is excused that was not provoked.
    *
    * `proven` is for words that do not by themselves say what happened: given what was said, it
    * answers whether something outside the browser shows that it is what was foreseen, and what
@@ -456,7 +456,7 @@ export function expectations({ linger = 3000 } = {}) {
    * putting itself right: each time it is said, the tab it was said in has to be seen to have
    * come back from it afterwards (`backAgain`), or it is not excused either.
    */
-  function foresee(who, { says, of, showing, times = 1, may = false, byScript = false, proven, comesBack = false, because }) {
+  function foresee(who, { says, of, showing, times = 1, may = false, written = false, proven, comesBack = false, because }) {
     if (!who?.problems) throw new Error('what is foreseen is foreseen of one browser, and none was named')
     const one = {
       who,
@@ -465,7 +465,7 @@ export function expectations({ linger = 3000 } = {}) {
       showing,
       times,
       may,
-      byScript,
+      written,
       proven,
       comesBack,
       because,
@@ -489,7 +489,7 @@ export function expectations({ linger = 3000 } = {}) {
   }
   /** Whether what a browser said reads as what was foreseen of it: by the same speaker, in those words, about that address and that showing. */
   const reads = (f, problem) =>
-    f.byScript === !problem.own && f.says.test(problem.says) && (!f.of || f.of.test(problem.of)) && (f.showing === undefined || f.showing === problem.showing)
+    problem.own !== f.written && f.says.test(problem.says) && (!f.of || f.of.test(problem.of)) && (f.showing === undefined || f.showing === problem.showing)
   /** Whether what a browser said is what was foreseen of it: it reads so, and is shown to be so where that is asked. */
   const fits = (f, problem) => reads(f, problem) && (!f.proven || f.proven(problem) === true)
   /** Whether the tab that said a thing was seen to have come back from it afterwards, where that is asked of what was foreseen. */
@@ -584,9 +584,9 @@ export function expectations({ linger = 3000 } = {}) {
    * that time, in those words, about that address and that showing, and no oftener than was
    * foreseen. Gives every error that is a browser's own (`own`), each as a sentence, once,
    * with how often it was said: what a browser said by itself that nothing foresaw or that was
-   * said more often than foreseen, and everything a script wrote or threw that was not foreseen
-   * in its words as a script's, with what was foreseen to be shown or come back from that was
-   * not. And gives what was foreseen for sure and never said (`neverSaid`), each by what
+   * said more often than foreseen, and everything a script wrote or threw but what was foreseen
+   * as `written`, as often as it was provoked, with what was foreseen to be shown or come back
+   * from that was not. And gives what was foreseen for sure and never said (`neverSaid`), each by what
    * was to provoke it.
    */
   function heldToAccount(browsers) {
@@ -750,8 +750,11 @@ export async function machineCommand(owner) {
   try {
     await tab.goto(`${APP}/machines`)
     // The dialog has answered once it shows something to copy: the command, or the one that turns the network on
-    // The dialog shows two commands: the line that installs It and joins, and the joining alone, which is the one read here
-    await pressedForACode(tab, 'Add a machine', tab.locator('.pair-command.join .copyable'))
+    await pressedForACode(tab, 'Add a machine', tab.locator('.pairing .pair-command .copyable').first())
+    // It shows the line that installs It and joins under its first way, and the joining alone, which is the one
+    // read here, under the way for a computer that has It already, as a person chooses it
+    const joinOnly = tab.locator('.pairing').getByRole('tab', { name: 'Has It', exact: true })
+    if (await joinOnly.isVisible()) await joinOnly.click()
     await tab.locator('.pair-command.join .copyable').waitFor({ timeout: 15_000 })
     const command = await tab
       .locator('.pair-command.join code')

@@ -11,6 +11,36 @@ This is the one to check first, and it takes a minute. What you did is kept mean
 3. **Run `it status` on the computer the agent runs on.** It says whether It is running there and whether that agent app is connected, and what to do where either is not so.
 4. **Ask the agent to take it.** Say "check It for what I did" in its conversation. The agent reads what is waiting for it with `it actions`, and that works in every agent app, connected or not.
 
+## A start that came to nothing
+
+A workspace whose agent app could not be started, or ended before its agent joined, says so in the workspace, by one of these codes, and its card on Pages says that it could not start. The service's log says the same code for the start, by the workspace's id, and `it service logs` on that machine prints it. It shows nothing of what an agent app prints, so where the app itself went wrong, the reason is in the app: start it yourself in that folder, at a terminal on that machine, and it says why.
+
+| Code | What it means | What to do |
+|---|---|---|
+| `unsupported` | That machine cannot start that agent app that way | Update It on that machine. OpenClaw is not started from It at all |
+| `invalid` | What the start carried is not one the machine can make, as where the folder is not a whole path, such as `notes` or `~/notes` | Give the folder as a whole path, such as `/home/ana/notes`, or `C:\Users\Ana\notes` on Windows |
+| `too_long` | What the agent was to be given is longer than It gives one | Ask in fewer words, and put the rest in a file in the folder for the agent to read |
+| `folder_gone` | Something that is not a folder is at that path on that machine, or the folder was not there and could not be made | Choose another folder, or one that your user on that machine may make |
+| `not_found` | The agent app's program was not found on that machine, where It looks for it as it does for a conversation it reopens | Check the app on the Machines page, and that it starts at a terminal there |
+| `too_old` | The agent app is older than the oldest It starts | Update the agent app on that machine |
+| `t3_unreachable` | T3 Code's server on that machine could not be reached, or speaks another version of its protocol than It does | Open T3 Code there, or update it, and try again |
+| `t3_no_project` | The folder is not a project of T3 Code's, nor a thread's worktree in one, and T3 Code would not make it one | Add the folder as a project in T3 Code, or choose one that is |
+| `t3_no_model` | T3 Code has no model chosen for that agent app yet | Start a thread of that app in T3 Code once, which chooses one |
+| `t3_mode` | T3 Code has no mode that allows as little as the one chosen | Choose a mode that allows more |
+| `t3_refused` | T3 Code refused to launch the thread, as where it runs no conversation of that agent app | Start a thread of that app in T3 Code's own window to see why, or start the app with its own command instead |
+| `exited` | The agent app ended with an error before its agent joined the workspace | Start the app yourself in that folder to see what it says. Its sign-in, its settings and its approvals are the usual causes |
+| `timed_out` | The run went on for longer than It lets one: an hour with nothing heard of it through `it`, or eight hours in all | Look at the conversation in the app's own window to see where it stopped, and try again |
+| `never_joined` | The agent app ended well, and its agent never ran `it` in that conversation | Run `it status` on that machine. An agent that could not reach It, as in Codex's sandbox without It's rule, or that did not load the agent skill, never joins |
+| `cut_off` | It stopped on that machine after the start was handed over and before the agent app was begun, and for that app It cannot tell whether it ever began. Nothing more is run for it | Start it again. Where the app did begin, its conversation is in the app, and you can open it there |
+| `machine_gone` | The machine was removed from It | Start the workspace on another machine |
+| `unknown` | Anything else | Read the service's log on that machine |
+
+A start for a machine that went off after you asked waits, and the workspace says so, until the machine is back. Try again on another machine where you would rather not wait.
+
+## A started agent that says nothing
+
+A workspace shows what its agent says through `it`, and nothing else, so an agent that is working without saying so looks the same as one that is stuck. Where the workspace says its agent app has started and nothing has come since, look at the conversation itself: open it in the app's own window, or, for one T3 Code holds, in its thread there. An agent that runs commands but never `it` has not loaded the agent skill, or cannot reach It: `it status` on that machine says which. It ends a first run that has said nothing through `it` for an hour, and the workspace then says `timed_out`.
+
 ## Where the log is
 
 The background service writes down what happens in `~/.it/logs/it.log`, which only your user can read, and `it service logs` prints the end of it. The file is kept to its newest few megabytes. A line there names what happened and carries ids, counts and fixed codes. It never carries what was on a page, a name you typed, or a file's path.
@@ -63,6 +93,22 @@ The door is the one part of It that a browser, another screen or a machine on an
 | `push_backend_keys`, `push_service_unreachable` | A notification could not be sent to a browser whose site is closed: the keys to check the request with could not be read, or the browser's push service did not answer | Check that the machine is online. The notification is still shown on every screen that has the site open |
 | `accept_failed` | The system could not hand the door a connection | Once is nothing. Where it goes on, stop It and start it again |
 | `content_failed`, `fault` | Something went wrong inside It while it answered | Where it goes on, report it, with the lines around it in the log: they hold ids and codes, and nothing that was on a page |
+
+## A Mac that would not load the background service
+
+On macOS `it setup` and `it service install` hand It's definition to launchd, and launchd can refuse it. Its own command, `launchctl`, prints the same line for every cause, "Bootstrap failed: 5: Input/output error", so It asks launchd why and says what it found:
+
+- **macOS has It's background service switched off.** launchd has the label `dev.it` disabled for your account, as `launchctl disable` leaves it, and `launchctl print-disabled gui/$(id -u)` lists it as `"dev.it" => disabled`. Turn it on again with `launchctl enable gui/$(id -u)/dev.it`, and then run `it setup` again, which is what loads it. It may also have been switched off under Login Items in System Settings, under General, or by a tool that manages what starts on the Mac, and then it has to be allowed there too. launchd's list is all that It reads. Whether macOS writes into that list what is switched off in System Settings or by such a tool has not been tried on a Mac, so a service that is switched off there alone may be refused with nothing more for It to say than what `launchctl` printed.
+- **The definition cannot be read, or is not a valid property list.** The definition is `~/Library/LaunchAgents/dev.it.plist`, which `it setup` writes from the settings of the terminal it is run in. `plutil -lint` on the file says where it is wrong.
+- **Anything else** is said as `launchctl` printed it, since nothing better is known.
+
+Until it is put right, It is not registered to start by itself, and `it status` says so. That is so as well where it is switched off while It runs, as `launchctl disable` does: launchd lets It run on until you log out, and does not start it at your next login. The definition stays where it is meanwhile, so that there is something to turn on. `it serve` in a terminal of your own runs It until that terminal closes. An agent that ran setup for you is told to pass the reason on to you and not to run `it serve` itself: started from the agent's shell, It stops when the app ends that command or the conversation, and then goes quiet with nothing to say why.
+
+An upgrade made while the label is switched off and It still runs leaves the running It as it is, and then says to stop `it serve` where it is running and start it again. That does not fit this case, because launchd runs It there and no `it serve` of yours does. Turn the label on again with `launchctl enable gui/$(id -u)/dev.it` and run `it setup`, which starts It again as the new version.
+
+A Mac that is reached only over SSH, with no login of yours at its own screen, is another case: nothing can be loaded there at all, the definition is kept, and launchd reads it when you next log in at the screen. It asks launchd all the same whether the label is switched off for your account, and asks it of `user/$(id -u)`, because without a login there is no `gui/$(id -u)` to ask. Where launchd says there that the label is disabled, the definition that is kept is not counted as registered, because launchd would not load it at that login either, and `it status` says so. `it setup` says of it only what it says on any Mac with no login at the screen. That launchd answers for `user/$(id -u)` as it does for `gui/$(id -u)` has not been tried on a Mac: where it does not, the definition is counted as registered, as it is kept.
+
+It believes what launchd plainly says, and nothing else. Where launchd cannot be asked, does not answer in time, or prints its list of switched-off labels in a form It does not know, It goes by the definition alone, and takes the service for registered where the definition is there and names this folder.
 
 ## A port another program has
 

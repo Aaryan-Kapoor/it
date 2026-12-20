@@ -1,0 +1,483 @@
+// The still pictures of pages that their cards on the grid show, and the drawing of them.
+//
+// A card runs nothing. It shows the picture of its page where the backend has one of the page as
+// it is now, at its newest version and the revision of its state, and its cover where it has none
+// (pictures.ts). Every screen of the person's that shows a grid is told of the same pictures, and
+// asks for the files of those its cards on the screen or near it show (still-files.ts).
+//
+// A picture is drawn here, in a browser where the person has the page open, and only while it is
+// open, in front and in view: never from the grid, never from a card under the pointer, and never
+// ahead of the page being opened. It is drawn by a still copy, which is It's own document and not
+// the page: it reads the page's first document as text, takes out of it everything that could run,
+// load from elsewhere or lead anywhere, puts in the page's kept state where the page says, and
+// draws what is left (packages/runtime/src/still.ts). None of the page's scripts run in it. It is
+// framed out of sight, given the kept state once, and taken away once it has drawn the picture,
+// said why it could not, had its time, or is no longer wanted: the page closed or put behind, the
+// tab hidden, the display locked, the pairing ended, or another showing of the page in its place.
+import { CHANNEL_VERSION, type PageToSite, PICTURE, type SiteToPage, STILL_SANDBOX, TAKES } from '@it/protocol'
+import { useConvex, useQuery } from 'convex/react'
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { api, displayKey, type Id, note, useBackendTakes } from './lib'
+import type { LiveState } from './live'
+import { StillFiles } from './still-files'
+
+type Scheme = 'light' | 'dark'
+interface Kept {
+  artifactId: Id<'artifacts'>
+  scheme: Scheme
+  file: Id<'pictureFiles'>
+  type: string
+}
+/**
+ * Where this display stands with pictures: it shows and makes them (`on`), it shows and makes none,
+ * being locked or with a backend from before them (`off`), or what there is is being asked for
+ * again, as when the connection came back (`loading`), while the pictures known last are shown.
+ */
+type Mode = 'on' | 'off' | 'loading'
+
+const LIGHT = '(prefers-color-scheme: light)'
+const schemeNow = (): Scheme => (window.matchMedia?.(LIGHT).matches ? 'light' : 'dark')
+const hearScheme = (hear: () => void) => {
+  const query = window.matchMedia?.(LIGHT)
+  // A browser that cannot say when the scheme changes is asked again whenever the card is drawn
+  if (typeof query?.addEventListener !== 'function') return () => {}
+  query.addEventListener('change', hear)
+  return () => query.removeEventListener('change', hear)
+}
+/** Whether this screen shows pages as light or as dark, as it is now and as it changes. */
+const useScheme = (): Scheme => useSyncExternalStore(hearScheme, schemeNow)
+const hearVisibility = (hear: () => void) => {
+  document.addEventListener('visibilitychange', hear)
+  return () => document.removeEventListener('visibilitychange', hear)
+}
+const useVisible = (): boolean => useSyncExternalStore(hearVisibility, () => document.visibilityState === 'visible')
+
+/** Of a page's pictures, the one drawn in the scheme this screen shows, or else the one there is, to be shown meanwhile. */
+const pick = (kept: Kept[] | undefined, scheme: Scheme): Kept | undefined => kept?.find((k) => k.scheme === scheme) ?? kept?.[0]
+
+interface Stills {
+  mode: Mode
+  /** The pictures known last, by page. */
+  index: ReadonlyMap<string, Kept[]>
+  files: StillFiles | null
+}
+const NONE: ReadonlyMap<string, Kept[]> = new Map()
+/** Exported for tests, which give a card the pictures they mean it to have. */
+export const StillsContext = createContext<Stills>({ mode: 'off', index: NONE, files: null })
+
+/**
+ * Every screen of the person's that shows a grid is told of the same pictures. Made afresh for
+ * each pairing: everything held goes when the pairing ends, and when the display is locked.
+ */
+export function StillsProvider({ children }: { children: ReactNode }) {
+  const convex = useConvex()
+  const takes = useBackendTakes(TAKES.stills)
+  const said = useQuery(api.pictures.index, takes ? { displayKey: displayKey() } : 'skip') as Kept[] | null | undefined
+  const [files] = useState(
+    () => new StillFiles((ids) => convex.query(api.pictures.files, { displayKey: displayKey(), files: ids as Id<'pictureFiles'>[] }), PICTURE.filesAtOnce),
+  )
+  useEffect(() => () => files.clear(), [files])
+  const known = useRef<ReadonlyMap<string, Kept[]>>(NONE)
+  const mode: Mode = !takes || said === null ? 'off' : said === undefined ? 'loading' : 'on'
+  const index = useMemo(() => {
+    if (mode === 'off') return NONE
+    if (!said) return known.current
+    const by = new Map<string, Kept[]>()
+    for (const k of said) by.set(k.artifactId, [...(by.get(k.artifactId) ?? []), k])
+    return by
+  }, [mode, said])
+  known.current = index
+  // A locked display, or one whose backend says nothing of pictures, holds none. Otherwise what
+  // is no longer of a page as it is now is let go of, once what there is now is known
+  useEffect(() => {
+    if (mode === 'off') files.clear()
+    else if (mode === 'on') files.keepOnly(new Set([...index.values()].flat().map((k) => k.file as string)))
+  }, [mode, index, files])
+  const value = useMemo(() => ({ mode, index, files }), [mode, index, files])
+  return <StillsContext.Provider value={value}>{children}</StillsContext.Provider>
+}
+
+/** The panel a card scrolls in: the nearest element around it that scrolls up and down, or none where the page itself does. */
+export function scrollerOf(el: Element): Element | null {
+  for (let at = el.parentElement; at && at !== document.documentElement && at !== document.body; at = at.parentElement)
+    if (/^(auto|scroll|overlay)$/.test(getComputedStyle(at).overflowY)) return at
+  return null
+}
+
+/**
+ * Whether a card is on the screen or within a screen of it, above or below, as the panel it
+ * scrolls in shows it. The card as a whole is watched, and against that panel, so that its
+ * picture is drawn a screen before it comes into view however the grid is laid out.
+ */
+function useNear(el: { current: Element | null }, on: boolean): boolean {
+  const [near, setNear] = useState(false)
+  useEffect(() => {
+    const at = el.current
+    if (!on || !at || typeof IntersectionObserver !== 'function') {
+      setNear(false)
+      return
+    }
+    const card = at.closest('.page-card') ?? at
+    const seen = new IntersectionObserver(([entry]) => setNear(entry?.isIntersecting === true), { root: scrollerOf(card), rootMargin: '100% 0px' })
+    seen.observe(card)
+    return () => {
+      seen.disconnect()
+      setNear(false)
+    }
+  }, [el, on])
+  return near
+}
+
+/**
+ * How many of the screen's own points wide an element is drawn, and again whenever that changes:
+ * as the card is laid out anew, as the window is made larger or smaller, and as it is moved to a
+ * screen of another density. At most once a frame, and 0 until it is known.
+ */
+function useDeviceWidth(el: { current: Element | null }, on: boolean): number {
+  const [width, setWidth] = useState(0)
+  useEffect(() => {
+    const at = el.current
+    if (!on || !at) return
+    let frame = 0
+    const measure = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => setWidth(Math.round(at.getBoundingClientRect().width * (window.devicePixelRatio || 1))))
+    }
+    measure()
+    const sized = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
+    sized?.observe(at)
+    // A window moved to a screen of another density keeps its size and changes how many points it is
+    let dense: MediaQueryList | undefined
+    const watchDensity = () => {
+      dense?.removeEventListener?.('change', onDensity)
+      dense = window.matchMedia?.(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+      dense?.addEventListener?.('change', onDensity)
+    }
+    const onDensity = () => {
+      watchDensity()
+      measure()
+    }
+    watchDensity()
+    return () => {
+      cancelAnimationFrame(frame)
+      sized?.disconnect()
+      dense?.removeEventListener?.('change', onDensity)
+    }
+  }, [el, on])
+  return width
+}
+
+/**
+ * The still picture of a page as it is now, for its card, drawn on a canvas while the card is on
+ * the screen or near it, and nothing where there is none. Its file is asked for only then, and
+ * the card is drawn the moment it comes, whatever else is drawn again or not. A canvas that leaves
+ * the screen gives back what it was drawn on, and one that has left is not drawn on.
+ */
+export function StillPicture({ artifactId }: { artifactId: string }) {
+  const { index, files } = useContext(StillsContext)
+  const scheme = useScheme()
+  const kept = pick(index.get(artifactId), scheme)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const near = useNear(canvas, kept !== undefined)
+  const file = near && kept ? (kept.file as string) : null
+  const type = kept?.type ?? ''
+  const subscribe = useCallback((hear: () => void) => (files && file ? files.subscribe(file, hear) : () => {}), [files, file])
+  const blob = useSyncExternalStore(subscribe, () => (files && file ? files.get(file) : undefined))
+  useEffect(() => {
+    if (!files || !file) return
+    files.want({ file, type })
+    return () => files.forgo(file)
+  }, [files, file, type])
+  const [drawn, setDrawn] = useState<Blob | null>(null)
+  const across = useDeviceWidth(canvas, blob !== undefined)
+  useEffect(() => {
+    const el = canvas.current
+    if (!el) return
+    if (!blob || across === 0) {
+      el.width = 0
+      el.height = 0
+      setDrawn(null)
+      return
+    }
+    let current = true
+    // Decoded once, straight to as many points as the card has on the screen, and drawn on it as it is:
+    // one resampling, and none by the browser after it. Never larger than a picture is drawn
+    const width = Math.max(1, Math.min(PICTURE.width, across))
+    const height = Math.round((width * PICTURE.height) / PICTURE.width)
+    void (async () => {
+      const bitmap = await createImageBitmap(blob, { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' }).catch(() => null)
+      if (!bitmap) return
+      // Left the screen, another picture or another size since it was asked for: it is not drawn
+      if (!current) return bitmap.close()
+      el.width = width
+      el.height = height
+      el.getContext('2d')?.drawImage(bitmap, 0, 0)
+      bitmap.close()
+      setDrawn(blob)
+    })()
+    return () => {
+      current = false
+    }
+  }, [blob, across])
+  if (!kept) return null
+  const shown = drawn !== null && drawn === blob
+  return (
+    <>
+      {/* While the picture comes, the card shows the shape of a page and not only its name, which its link still says */}
+      {!shown && <span className="card-still-wait" aria-hidden="true" />}
+      <canvas ref={canvas} className="card-still" data-drawn={shown || undefined} />
+    </>
+  )
+}
+
+// ---------- drawing ----------
+
+/** One still copy is drawn at a time in a tab, whatever pages are open in it. */
+let drawing: Promise<unknown> = Promise.resolve()
+
+/** What a still copy came to: the picture as a file, or why it drew none. */
+export type Drawn = { picture: Blob } | { why: string }
+
+/**
+ * Frames a still copy of a page out of sight, gives it the page's kept state, and asks it for the
+ * page's picture. The copy is taken away, its channel closed and nothing more heard of it, once it
+ * has answered, had its time, or `stop` says so, whichever is first.
+ */
+export async function drawStill(address: string, state: SiteToPage, stop: AbortSignal): Promise<Drawn> {
+  if (stop.aborted) return { why: 'stopped' }
+  const frame = document.createElement('iframe')
+  // A sandbox that lets It's script run and nothing more, the same as the content service says
+  // on everything of the copy's, and no feature of the browser's that a page may be allowed
+  frame.setAttribute('sandbox', STILL_SANDBOX)
+  frame.setAttribute('allow', "camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'; autoplay 'none'; clipboard-write 'none'")
+  frame.referrerPolicy = 'no-referrer'
+  frame.tabIndex = -1
+  frame.title = ''
+  // Named, so that whoever looks through a tab's frames can tell the copy from the page that is open
+  frame.name = 'it-still'
+  frame.setAttribute('aria-hidden', 'true')
+  frame.inert = true
+  // Laid out as wide as a computer's screen and as tall as the picture's shape makes it, and
+  // drawn as any frame on the screen is, so that the browser runs it as it runs one in view; but
+  // never seen, never under the pointer, and behind everything
+  Object.assign(frame.style, {
+    position: 'fixed',
+    left: '0',
+    top: '0',
+    width: `${PICTURE.across}px`,
+    height: `${(PICTURE.across * PICTURE.height) / PICTURE.width}px`,
+    border: '0',
+    opacity: '0',
+    pointerEvents: 'none',
+    zIndex: '-1',
+    colorScheme: 'normal',
+  })
+  const channel = new MessageChannel()
+  // Made as a browser makes it over plain http too, where `randomUUID` is not there
+  const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+  let hello = false
+  let loads = 0
+  let over = false
+  let done: (drawn: Drawn) => void = () => {}
+  const result = new Promise<Drawn>((resolve) => {
+    done = (drawn) => {
+      over = true
+      resolve(drawn)
+    }
+  })
+  const timers: number[] = []
+  const shoot = () => {
+    channel.port1.postMessage({ type: 'it:shoot', requestId, width: PICTURE.width, height: PICTURE.height } satisfies SiteToPage)
+    timers.push(window.setTimeout(() => done({ why: 'slow' }), PICTURE.drawMs))
+  }
+  // Only the copy's own window is heard, and of what it says only its hello, once
+  const onMessage = (e: MessageEvent) => {
+    if (over || e.source !== frame.contentWindow || hello || (e.data as { type?: unknown } | null)?.type !== 'it:hello') return
+    hello = true
+    ;(e.source as Window).postMessage({ type: 'it:port', v: CHANNEL_VERSION }, '*', [channel.port2])
+    channel.port1.postMessage(state)
+    if (loads > 0) shoot()
+  }
+  // And over its channel, its answer alone
+  channel.port1.onmessage = (m) => {
+    const said = m.data as PageToSite | null
+    if (over || said?.type !== 'it:shot' || said.requestId !== requestId) return
+    if (!said.ok) return done({ why: typeof said.why === 'string' ? said.why.slice(0, 40) : 'none' })
+    const bitmap = said.picture as unknown as ImageBitmap
+    if (!(bitmap instanceof ImageBitmap) || bitmap.width !== PICTURE.width || bitmap.height !== PICTURE.height) return done({ why: 'shape' })
+    void encoded(bitmap).then(
+      (picture) => done(picture ? { picture } : { why: 'large' }),
+      () => done({ why: 'encode' }),
+    )
+  }
+  // The copy's document loaded. A second load is its frame led elsewhere, which ends it
+  frame.addEventListener('load', () => {
+    loads += 1
+    if (loads > 1) return done({ why: 'moved' })
+    if (hello) shoot()
+  })
+  const stopped = () => done({ why: 'stopped' })
+  stop.addEventListener('abort', stopped)
+  window.addEventListener('message', onMessage)
+  timers.push(window.setTimeout(() => (loads === 0 || !hello) && done({ why: 'slow' }), PICTURE.loadMs))
+  frame.src = address
+  document.body.appendChild(frame)
+  try {
+    return await result
+  } finally {
+    for (const t of timers) clearTimeout(t)
+    stop.removeEventListener('abort', stopped)
+    window.removeEventListener('message', onMessage)
+    channel.port1.onmessage = null
+    channel.port1.close()
+    frame.remove()
+  }
+}
+
+/**
+ * A picture as a file of at most `PICTURE.bytes`: WebP where the browser makes it, and JPEG
+ * otherwise, at the size it was drawn, or at `PICTURE.smaller` where that does not fit.
+ */
+async function encoded(bitmap: ImageBitmap): Promise<Blob | null> {
+  try {
+    for (const { width, height } of [{ width: bitmap.width, height: bitmap.height }, PICTURE.smaller]) {
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const to = canvas.getContext('2d')
+      if (!to) return null
+      to.imageSmoothingQuality = 'high'
+      to.drawImage(bitmap, 0, 0, width, height)
+      const as = (type: string, quality: number) => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality))
+      for (const [type, quality] of [
+        ['image/webp', 0.82],
+        ['image/jpeg', 0.82],
+        ['image/jpeg', 0.6],
+      ] as const) {
+        const blob = await as(type, quality)
+        if (blob && blob.type === type && blob.size <= PICTURE.bytes) return blob
+      }
+    }
+    return null
+  } finally {
+    bitmap.close()
+  }
+}
+
+/** Why a copy drew nothing that says the version itself cannot be drawn so, whatever its state. */
+const OF_THE_VERSION = new Set(['scripted', 'active', 'custom'])
+
+/**
+ * Draws the picture of the page a showing open in front on this display is of, after it was
+ * opened and again after its state or its version changed while it is open, where the backend has
+ * no picture of the page as it is now in this screen's scheme. A change is drawn once it has been
+ * quiet for a moment, a page no oftener than every few seconds, and less often while what is drawn
+ * keeps coming too late to be kept. What could not be drawn is not tried again while it is open,
+ * and a version that cannot be drawn so is not tried again at all here.
+ *
+ * A copy on its way, or waiting for another to finish, is stopped and taken away as soon as it is
+ * no longer wanted: the showing closed, put behind or replaced, the tab hidden, the display
+ * locked, the pairing ended, the scheme changed, or the page changed again.
+ */
+export function useStillMaker({
+  artifactId,
+  version,
+  mountId,
+  pagesAt,
+  live,
+  active,
+}: {
+  artifactId: Id<'artifacts'>
+  /** The page's newest version, as this display knows it. */
+  version: number | undefined
+  /** The open showing, which the backend gives a still copy under. */
+  mountId: string | undefined
+  /** Where pages are shown from. */
+  pagesAt: string
+  live: LiveState
+  /** Whether the showing is in front and its page is there to be seen. */
+  active: boolean
+}): void {
+  const convex = useConvex()
+  const { mode, index } = useContext(StillsContext)
+  const modeNow = useRef(mode)
+  modeNow.current = mode
+  const scheme = useScheme()
+  const visible = useVisible()
+  const [change, setChange] = useState(0)
+  // Each change of the page's state is a reason to draw it again. So is a new version, which comes
+  // as a change of `version`, and as the picture kept of the page being of it no more
+  useEffect(() => live.listen(() => setChange((n) => n + 1)), [live])
+  const tried = useRef(new Set<string>())
+  const cannot = useRef(new Set<number>())
+  const last = useRef(0)
+  const every = useRef<number>(PICTURE.everyMs)
+  // Only a picture in this screen's own scheme keeps it from drawing one: the other is shown meanwhile
+  const has = index.get(artifactId)?.some((k) => k.scheme === scheme) === true
+  const wanted = active && mountId !== undefined && visible && mode !== 'off' && !has
+  // `change` is no value used here: each change of the page's state is a reason to look again
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  useEffect(() => {
+    if (!wanted || !mountId || (version !== undefined && cannot.current.has(version))) return
+    const stop = new AbortController()
+    let timer = 0
+    const attempt = () => {
+      if (stop.signal.aborted) return
+      const wait = last.current + every.current - Date.now()
+      // While what there is is being asked for again, nothing is begun
+      if (wait > 0 || modeNow.current !== 'on') {
+        timer = window.setTimeout(attempt, Math.max(wait, 1000))
+        return
+      }
+      const state = live.whole()
+      if (state?.type !== 'it:state') return
+      const key = `${version ?? ''}:${state.revision}:${scheme}`
+      if (tried.current.has(key)) return
+      tried.current.add(key)
+      last.current = Date.now()
+      // A copy stopped before it came to anything is no try: the page is drawn when it is wanted again
+      const untried = () => {
+        tried.current.delete(key)
+        last.current = 0
+      }
+      drawing = drawing.then(async () => {
+        // Waited for another copy, and is no longer wanted
+        if (stop.signal.aborted) return untried()
+        // Nothing is asked of It while the connection to it is down: the page is drawn once it is back
+        if (convex.connectionState?.().isWebSocketConnected === false) {
+          untried()
+          timer = window.setTimeout(attempt, 2000)
+          return
+        }
+        try {
+          const { ticket, version: drawn } = await convex.action(api.pictures.still, { mountId })
+          if (stop.signal.aborted) return untried()
+          const came = await drawStill(`${pagesAt}/open/${ticket}`, state, stop.signal)
+          if (stop.signal.aborted) return untried()
+          if ('why' in came) {
+            if (OF_THE_VERSION.has(came.why)) cannot.current.add(drawn)
+            return
+          }
+          const bytes = await came.picture.arrayBuffer()
+          if (stop.signal.aborted) return untried()
+          const { kept } = await convex.mutation(api.pictures.keep, { mountId, version: drawn, revision: state.revision, scheme, bytes })
+          // A picture that came too late was of a page that keeps changing: it is drawn less often, up to every two minutes
+          every.current = kept ? PICTURE.everyMs : Math.min(every.current * 2, 120_000)
+        } catch (err) {
+          // Refused or not reached, as where the display has asked for many copies lately: tried
+          // again later, and later still each time, while the page is still wanted
+          note('a picture of a page could not be drawn', err instanceof Error ? err.name : undefined)
+          untried()
+          every.current = Math.min(every.current * 2, 120_000)
+          last.current = Date.now()
+          if (!stop.signal.aborted) timer = window.setTimeout(attempt, every.current)
+        }
+      })
+    }
+    timer = window.setTimeout(attempt, PICTURE.quietMs)
+    return () => {
+      stop.abort()
+      clearTimeout(timer)
+    }
+  }, [wanted, mountId, change, scheme, version, live, convex, artifactId, pagesAt])
+}

@@ -35,6 +35,12 @@
 //    outside the sandbox. The check passes only when Codex sends that to its reviewer, which is
 //    the stand-in here too and allows it, and then runs it. That shows that Codex consulted its
 //    reviewer and acted on the answer, and nothing of what a real reviewer would decide.
+// 4. What setup says of a conversation It reopens. Codex is given full access in its own
+//    settings, and the rules file is replaced by one of the person's own without the rule that
+//    lets `it` out. `it setup` is run again, with Auto-wake on for Codex as it is from the start.
+//    On Windows it says that a conversation It reopens runs in the mode chosen for it, where
+//    `it` reaches It only through that rule, and gives the rules. On Linux and macOS, where the
+//    sandbox of that mode is given what `it` needs, it says nothing of that.
 //
 // It runs on Linux, and on macOS too (where, with Codex 0.160.0 and 0.169.0, the click in step 2
 // was not handed over while Codex's terminal had the conversation open). On Windows, which has
@@ -372,43 +378,6 @@ function ours(which = 'IT_HOME') {
   }
   return found
 }
-// Codex fetches the catalogue of its plugins itself with `git ls-remote` of OpenAI's plugins
-// repository, which ends by itself once GitHub answers, and on Linux It leaves running on purpose
-// what a turn that ended well started. That fetch is no fault of It's, so it alone is let be.
-const CATALOGUE = 'https://github.com/openai/plugins.git'
-/** The process a Linux process says is its parent, or null where that cannot be read. */
-function parentOf(pid) {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-    return Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1])
-  } catch {
-    return null
-  }
-}
-/**
- * Of what `ours` found on Linux, the numbers of Codex's fetch of its plugin catalogue: a `git
- * ls-remote` of that address and of HEAD alone, and the helpers git starts beneath it for that
- * same address. Codex has ended by then, so the fetch is known by its whole command, and each
- * helper by being started by the fetch or by another of its helpers.
- */
-function fetchingCatalogue(list) {
-  const git = (program) => /(^|\/)git$/.test(program ?? '')
-  const fetch = new Set(
-    list.filter(({ command: c }) => git(c[0]) && c.includes('ls-remote') && c.at(-2) === CATALOGUE && c.at(-1) === 'HEAD').map(({ pid }) => pid),
-  )
-  const helper = ({ command: c }) =>
-    (git(c[0]) && c[1] === 'remote-https' && c[2] === CATALOGUE && c[3] === CATALOGUE && c.length === 4) ||
-    (/(^|\/)git-remote-https$/.test(c[0] ?? '') && c[1] === CATALOGUE && c[2] === CATALOGUE && c.length === 3)
-  for (let grew = true; grew; ) {
-    grew = false
-    for (const p of list)
-      if (!fetch.has(p.pid) && helper(p) && fetch.has(parentOf(p.pid))) {
-        fetch.add(p.pid)
-        grew = true
-      }
-  }
-  return fetch
-}
 /** Asks each process to stop, waits up to `ms` for all of them, ends those left outright, and says which were. */
 async function ended(list, ms = 10_000) {
   const alive = (pid) => {
@@ -680,8 +649,15 @@ trust_level = "trusted"
   // ---------------------------------------------------------------------------------------
   // 2. A click comes back into the conversation as a new turn
   check('Codex’s terminal is ready for a prompt', ready, tui.plain().slice(-1500))
+  // Windows's pseudo console can draw the prompt back only after about 700 ms, and an Enter that
+  // comes before it may be taken as part of a paste. There, Enter waits until the run's slug is
+  // shown, for up to ten seconds, and a moment after it.
+  const typedAt = tui.mark()
   tui.type(PROMPT)
-  await sleep(700)
+  if (windows) {
+    await tui.until(new RegExp(slug), 10_000, typedAt)
+    await sleep(300)
+  } else await sleep(700)
   tui.type('\r')
   const first = await model.until((r) => r.newest.trim() === PROMPT, 60_000)
   const thread = first?.thread
@@ -858,6 +834,37 @@ trust_level = "trusted"
     JSON.stringify({ askedOutside: askedOutside?.answered, reviewed: reviewed?.n, ranOutside: ranOutside?.n, written: existsSync(outside) }),
   )
   writeFileSync(path.join(logs, 'runs.txt'), (await it(['runs'])).out)
+
+  // 4. Full access in Codex's own window says nothing of a conversation that It reopens, which
+  // runs in the mode chosen for Codex under Machines: Approve for me where nothing was chosen,
+  // or Ask for approval where this Codex has no reviewer
+  const codexSettings = readFileSync(path.join(codexHome, 'config.toml'), 'utf8')
+  if (!/^sandbox_mode\s*=/m.test(codexSettings))
+    writeFileSync(
+      path.join(codexHome, 'config.toml'),
+      codexSettings.replace('check_for_update_on_startup = false\n', (line) => `${line}sandbox_mode = "danger-full-access"\n`),
+    )
+  // A rules file of the person's own, which setup leaves as it is, without the rule that lets `it` out
+  writeFileSync(path.join(codexHome, 'rules', 'it.rules'), '# My own rules.\nprefix_rule(pattern=["git", "status"], decision="allow")\n')
+  const again = await it(['setup', '--only', 'codex', '--no-service'], { ms: 300_000 })
+  writeFileSync(path.join(logs, 'setup-again.txt'), `${again.out}\n${again.err}`)
+  const reopenedSaid =
+    /Auto-wake is on for Codex, and a conversation that It reopens runs in (Approve for me|Ask for approval), the mode chosen for Codex/.test(again.err)
+  check(
+    windows
+      ? 'with full access in Codex’s own settings and no rule for `it`, setup says that a conversation It reopens on Windows reaches It only through the rule'
+      : 'with full access in Codex’s own settings and no rule for `it`, setup says nothing of a reopened conversation here, where its sandbox is given what `it` needs',
+    again.code === 0 &&
+      reopenedSaid === windows &&
+      (windows ? again.err.includes('prefix_rule(pattern=["it"], decision="allow")') : true) &&
+      // Said once, where connecting Codex says it, and not again among what is left to do
+      (again.err.match(/your rules file was left unchanged/g) ?? []).length === 1,
+    again.err || again.out,
+  )
+  // Codex's own commands, which setup runs, leave Codex asking the internet about its plugins for
+  // a while after they have ended. That is waited for, so that the run ends with nothing of its own left
+  for (const until = Date.now() + 60_000; Date.now() < until && ours().some((p) => p.command.some((word) => /ls-remote|remote-https/.test(word))); )
+    await sleep(1000)
 } catch (err) {
   check(`the run finished (${err.message})`, false, err.stack)
 } finally {
@@ -875,27 +882,8 @@ trust_level = "trusted"
   await model.close()
   // Everything the run started has been asked to stop and waited for. Anything still running
   // that was given this run's It folder is a fault: it is said, and ended
-  let left = ours()
-  // Codex's own fetch of its plugin catalogue is given half a minute to end by itself, as it
-  // does once GitHub answers, and is let be if it has not; anything else left is a fault still.
-  // A helper is known by what started it, which can be asked only while that is running. So
-  // what was once found to be of the fetch is remembered as such, and what is left is read
-  // again after every wait: what is weighed is what is running then, and a helper that outlives
-  // the fetch for a moment, or ends during a wait, is not taken for something else left behind.
-  const fetching = new Set()
-  const onlyTheFetch = () => {
-    if (process.platform === 'linux') for (const pid of fetchingCatalogue(left)) fetching.add(pid)
-    return left.length > 0 && left.every(({ pid }) => fetching.has(pid))
-  }
-  for (const end = Date.now() + 30_000; onlyTheFetch() && Date.now() < end; ) {
-    await sleep(500)
-    left = ours()
-  }
-  const letBe = left.filter(({ pid }) => fetching.has(pid))
-  const leftOver = left.filter(({ pid }) => !fetching.has(pid))
-  if (letBe.length && !leftOver.length)
-    console.log(`note  Codex's fetch of its plugin catalogue was still running after half a minute, in ${letBe.length} processes, and is let be`)
-  check('nothing the run started is left running', leftOver.length === 0, JSON.stringify(leftOver))
+  const left = ours()
+  check('nothing the run started is left running', left.length === 0, JSON.stringify(left))
   await ended(left)
   writeFileSync(path.join(logs, 'model.json'), JSON.stringify({ seen: model.seen, others: model.others }, null, 1))
   if (tui) writeFileSync(path.join(logs, 'terminal.txt'), tui.plain())

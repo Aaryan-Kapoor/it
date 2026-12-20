@@ -3,7 +3,8 @@
 // own short words ("Link copied") are shown in the same place, and are kept nowhere.
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { IconBell } from './brand'
+import { IconBell, IconX } from './brand'
+import { useStill } from './call'
 import { ago, api, displayKey, type Id, navigate, refusal, useNow } from './lib'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
@@ -23,10 +24,16 @@ const TOAST_MS = 8_000
 
 // ---------- the site's own words ----------
 
+/** One thing the person can do about what the site said, such as Undo after something was archived. */
+export interface SaidAction {
+  label: string
+  run: () => void
+}
 interface Said {
   id: number
   text: string
   tone: 'info' | 'error'
+  action?: SaidAction
 }
 let said: Said[] = []
 let nextId = 1
@@ -34,18 +41,19 @@ const hearers = new Set<() => void>()
 const tell = () => {
   for (const fn of hearers) fn()
 }
-/** Shows a few words over whatever is on screen, for a moment. */
-export function say(text: string, tone: Said['tone'] = 'info'): void {
-  const id = nextId++
-  said = [...said, { id, text, tone }]
+const unsay = (id: number) => {
+  said = said.filter((s) => s.id !== id)
   tell()
-  setTimeout(
-    () => {
-      said = said.filter((s) => s.id !== id)
-      tell()
-    },
-    tone === 'error' ? 6000 : 2600,
-  )
+}
+/**
+ * Shows a few words over whatever is on screen, for a moment, with one thing to do about them
+ * where there is one. Words with something to do stay long enough to be read and done.
+ */
+export function say(text: string, tone: Said['tone'] = 'info', action?: SaidAction): void {
+  const id = nextId++
+  said = [...said, { id, text, tone, ...(action ? { action } : {}) }]
+  tell()
+  setTimeout(() => unsay(id), action ? 7000 : tone === 'error' ? 6000 : 2600)
 }
 const watchSaid = (fn: () => void) => {
   hearers.add(fn)
@@ -66,11 +74,13 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
       <p className={`note-text ${kind}-text`}>{n.text}</p>
       {n.buttons.length > 0 && (
         <div className="note-buttons toast-actions">
-          {n.buttons.map((b) => (
+          {n.buttons.map((b, i) => (
             <button
               key={b.action}
               type="button"
-              className={`toast-btn${n.answer === b.action ? ' toast-btn--chosen' : ''}`}
+              // The agent's first answer is the one it offers first, and is drawn as the one to press
+              // Once answered, only the answer given stands out
+              className={`toast-btn${i === 0 && n.answer === null ? ' toast-btn--first' : ''}${n.answer === b.action ? ' toast-btn--chosen' : ''}`}
               aria-pressed={n.answer === b.action}
               disabled={n.answer !== null || sending !== null}
               onClick={(e) => {
@@ -118,6 +128,9 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
   )
 }
 
+/** A notification's words cut to a few, to name a button that belongs to it */
+const short = (text: string) => (text.length > 60 ? `${text.slice(0, 57).trimEnd()}…` : text)
+
 /** New notifications, shown over whatever is on screen. */
 export function Toasts() {
   const notes = useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined
@@ -142,41 +155,132 @@ export function Toasts() {
     return () => timers.forEach(clearTimeout)
   }, [passing])
 
-  if (!fresh.length && !own.length) return null
+  // The region is there while nothing is in it, so that what comes into it is said: one made with its words already in it is often not
   return (
     <div className="toasts toast-stack" aria-live="polite">
       {own.map((s) => (
-        <div key={`own-${s.id}`} className={`toast toast--own${s.tone === 'error' ? ' toast--error' : ''}`} role={s.tone === 'error' ? 'alert' : 'status'}>
+        <div
+          key={`own-${s.id}`}
+          className={`toast toast--own${s.tone === 'error' ? ' toast--error' : ''}${s.action ? ' toast--act' : ''}`}
+          role={s.tone === 'error' ? 'alert' : 'status'}
+        >
           <p className="toast-text">{s.text}</p>
+          {s.action && (
+            <button
+              type="button"
+              className="toast-btn toast-own-act"
+              onClick={() => {
+                unsay(s.id)
+                s.action?.run()
+              }}
+            >
+              {s.action.label}
+            </button>
+          )}
         </div>
       ))}
-      {fresh.map((n) => (
-        // biome-ignore lint/a11y/useKeyWithClickEvents: the same notification is reachable from the tray
-        // biome-ignore lint/a11y/noStaticElementInteractions: see above
-        <div
-          key={n.id}
-          className="toast"
-          data-link={Boolean(n.slug)}
-          onClick={() => {
-            if (n.slug) navigate(`/p/${n.slug}`)
-            hide(n.id)
-          }}
-        >
-          <Body n={n} kind="toast" onDone={() => hide(n.id)} />
-          <button
-            type="button"
-            className="icon x toast-close"
-            aria-label="Dismiss"
-            onClick={(e) => {
-              e.stopPropagation()
-              hide(n.id)
-            }}
-          >
-            ×
-          </button>
-        </div>
+      {fresh.map((n, i) => (
+        <Toast key={n.id} n={n} place={placeOf(own.length, fresh, i)} onHide={() => hide(n.id)} />
       ))}
     </div>
+  )
+}
+
+/**
+ * Where a notification is among the others, as what comes before it: when that changes it has
+ * moved, and its cover is put on as the move is drawn, and not a frame after.
+ */
+const placeOf = (before: number, notes: readonly Note[], i: number): string =>
+  `${before} ${notes
+    .slice(0, i)
+    .map((n) => n.id)
+    .join(' ')}`
+
+/**
+ * The site's own cover over a notification that has only just come, or has just moved, as one
+ * does when another comes above it: a press aimed at what was there a moment before lands
+ * nowhere, and never on one of its buttons, which an agent wrote and whose press reaches the
+ * agent as the person's own. It goes once the notification has stayed where it is for a moment.
+ */
+function Settling({ on }: { on: boolean }) {
+  if (!on) return null
+  return (
+    <div
+      className="note-shield"
+      aria-hidden="true"
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
+    />
+  )
+}
+
+/** A new notification, over whatever is on screen: pressed, it opens its page where it has one. */
+function Toast({ n, place, onHide }: { n: Note; place: string; onHide: () => void }) {
+  const box = useRef<HTMLDivElement>(null)
+  const settling = !useStill(box, `${n.id} ${place}`)
+  return (
+    // biome-ignore lint/a11y/useKeyWithClickEvents: the same notification is reachable from the tray
+    // biome-ignore lint/a11y/noStaticElementInteractions: see above
+    <div
+      ref={box}
+      className="toast"
+      data-link={Boolean(n.slug)}
+      onClick={() => {
+        if (n.slug) navigate(`/p/${n.slug}`)
+        onHide()
+      }}
+    >
+      <Settling on={settling} />
+      <Body n={n} kind="toast" onDone={onHide} />
+      <button
+        type="button"
+        className="icon x toast-close"
+        aria-label="Dismiss"
+        onClick={(e) => {
+          e.stopPropagation()
+          onHide()
+        }}
+      >
+        ×
+      </button>
+    </div>
+  )
+}
+
+/** One notification in the tray, with its buttons, when it came, and the ways to its page and to dismiss it. */
+function TrayItem({ n, place, now, onOpen, onDismiss }: { n: Note; place: string; now: number; onOpen: () => void; onDismiss: () => void }) {
+  const box = useRef<HTMLLIElement>(null)
+  const settling = !useStill(box, `${n.id} ${place}`)
+  return (
+    <li ref={box} className={`note notif-item${n.answer !== null ? ' notif-item--done' : ''}`}>
+      <Settling on={settling} />
+      <Body n={n} kind="notif-item" />
+      <div className="note-foot">
+        <span className="notif-item-meta">{ago(n.at, now)}</span>
+        {n.slug && (
+          <button type="button" className="link notif-open" onClick={onOpen}>
+            Open page<span className="sr-only">{`: ${short(n.text)}`}</span>
+          </button>
+        )}
+        {/* An x to put it away, named for what it puts away */}
+        <button
+          type="button"
+          className="notif-x"
+          title="Dismiss"
+          onClick={(e) => {
+            // The keyboard goes on to the next one's x, or the one before's, or the tray, and is not left nowhere as this one goes
+            const item = e.currentTarget.closest('li')
+            const next = (item?.nextElementSibling ?? item?.previousElementSibling)?.querySelector<HTMLButtonElement>('.notif-x')
+            ;(next ?? item?.closest<HTMLElement>('.notif-panel'))?.focus()
+            onDismiss()
+          }}
+        >
+          <IconX />
+          <span className="sr-only">{`Dismiss: ${short(n.text)}`}</span>
+        </button>
+      </div>
+    </li>
   )
 }
 
@@ -225,6 +329,8 @@ export function Bell({ compact = false }: { compact?: boolean }) {
         <IconBell />
         {unseen > 0 && <span className="count notif-badge">{unseen > 9 ? '9+' : unseen}</span>}
       </button>
+      {/* On a phone, where the tray is a sheet, the dimmed screen round it takes the tap that closes it, which goes no further */}
+      {open && <div className="notif-scrim" aria-hidden="true" onClick={() => setOpen(false)} />}
       {open && (
         <div
           ref={panel}
@@ -240,38 +346,36 @@ export function Bell({ compact = false }: { compact?: boolean }) {
               <button
                 type="button"
                 className="link notif-clear"
-                onClick={() => void dismiss({ key: displayKey(), ids: (notes ?? []).map((n) => n.id as Id<'notifications'>) })}
+                onClick={() => {
+                  // What the keyboard was on goes, and the tray it was in stays
+                  panel.current?.focus()
+                  void dismiss({ key: displayKey(), ids: (notes ?? []).map((n) => n.id as Id<'notifications'>) })
+                }}
               >
                 Clear all
               </button>
             )}
+            {/* On a phone the tray is a sheet over the screen, and is closed from its own head as well */}
+            <button type="button" className="notif-close" aria-label="Close" title="Close" onClick={() => setOpen(false)}>
+              <IconX />
+            </button>
           </div>
           {(notes ?? []).length === 0 && <p className="notif-empty">Nothing new.</p>}
           {/* Said where notifications are read, on a screen that cannot be told of one once the site is closed */}
           {notSecure() && <p className="tray-note notif-note">{NOT_SECURE}</p>}
           <ul>
-            {(notes ?? []).map((n) => (
-              <li key={n.id} className={`note notif-item${n.answer !== null ? ' notif-item--done' : ''}`}>
-                <Body n={n} kind="notif-item" />
-                <div className="note-foot">
-                  <span className="notif-item-meta">{ago(n.at, now)}</span>
-                  {n.slug && (
-                    <button
-                      type="button"
-                      className="link notif-clear"
-                      onClick={() => {
-                        setOpen(false)
-                        navigate(`/p/${n.slug}`)
-                      }}
-                    >
-                      Open
-                    </button>
-                  )}
-                  <button type="button" className="link notif-clear" onClick={() => void dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })}>
-                    Dismiss
-                  </button>
-                </div>
-              </li>
+            {(notes ?? []).map((n, i, all) => (
+              <TrayItem
+                place={placeOf(0, all, i)}
+                key={n.id}
+                n={n}
+                now={now}
+                onOpen={() => {
+                  setOpen(false)
+                  navigate(`/p/${n.slug}`)
+                }}
+                onDismiss={() => void dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })}
+              />
             ))}
           </ul>
         </div>

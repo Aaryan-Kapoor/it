@@ -4,7 +4,7 @@
 // channel and no more, and what the site says about whether the person was at the page is the
 // site's own judgement, never the page's.
 
-import { CHANNEL_VERSION, LIMITS, WHO_MS } from '@it/protocol'
+import { CHANNEL_VERSION, LIMITS, TAKES, WHO_MS } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { act, createElement } from 'react'
@@ -597,7 +597,7 @@ describe('the frame around a page', () => {
     expect(opened.length).toBe(5)
     // Nobody clicked in the page: once the site's click has worn off the browser says nobody has just acted, and nothing is opened
     active = false
-    await passes(1100)
+    await passes(1600)
     expect(opened.length).toBe(5)
     // The person really does click in the page a moment after a click on the site: the browser is
     // still reporting that once the site's has worn off, and the address is opened then
@@ -606,7 +606,7 @@ describe('the frame around a page', () => {
     await asks('https://elsewhere.test/g')
     await passes(4000)
     expect(opened.length).toBe(5)
-    await passes(1100)
+    await passes(1600)
     expect(opened.at(-1)).toEqual(['https://elsewhere.test/g', '_blank', 'noopener,noreferrer'])
     // Another click on the site meanwhile makes it impossible to tell, and nothing is opened
     await passes(6000)
@@ -614,10 +614,10 @@ describe('the frame around a page', () => {
     await asks('https://elsewhere.test/h')
     await passes(2000)
     window.dispatchEvent(new Event('pointerdown'))
-    await passes(3100)
+    await passes(4100)
     expect(opened.length).toBe(6)
     // Long after any click on the site, a click in the page opens the address at once
-    await passes(6000)
+    await passes(7000)
     await asks('https://elsewhere.test/i')
     expect(opened.at(-1)).toEqual(['https://elsewhere.test/i', '_blank', 'noopener,noreferrer'])
     // Nor while the frame does not have the keyboard, however the browser says the person has just acted
@@ -1002,7 +1002,7 @@ describe('fullscreen, which a page asks the site for', () => {
     window.dispatchEvent(new Event('pointerdown'))
     expect(page.ask({ type: 'it:fullscreen', requestId: 'f-1', on: true })).toEqual([])
     // The browser stops saying so of the site's click within a few seconds, and goes on saying it of a later click in the page
-    later += 5100
+    later += 5600
     expect(page.ask({ type: 'it:fullscreen', requestId: 'f-2', on: true })).toEqual(['enter'])
     await act(() => tick())
     expect(page.heard.filter((m) => m.type === 'it:result')).toEqual([
@@ -3675,5 +3675,213 @@ describe('what is open or asked for a page, when the page changes hands or is ta
       await act(async () => root.render(createElement('p')))
       expect(tracks.map((t) => t.stopped)).toEqual([true])
     })
+  })
+})
+
+describe('the seat of a workspace’s agent, over a page shown in its workspace', () => {
+  /** Shows the page as its workspace does, with a seat whose frames the test runs, and gives back the seat with the frame. */
+  async function inWorkspace() {
+    const { Mount } = await import('./mount')
+    const { SeatSpot } = await import('./seat')
+    const { outboxBelongsTo } = await import('./outbox')
+    outboxBelongsTo('alice')
+    const frames: (() => void)[] = []
+    const measured = { frame: { left: 0, top: 0, width: 1000, height: 700 }, scaleX: 1, scaleY: 1, holder: { width: 1000, height: 700 } }
+    const seat = new SeatSpot({ measure: () => measured, frames: { next: (fn) => frames.push(fn), cancel: () => {} } })
+    const draw = () => {
+      for (const fn of frames.splice(0)) fn()
+    }
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => {
+      root.render(createElement(Mount, { artifactId: 'page1' as never, title: 'Plan', user: 'alice', seat }))
+      await tick()
+    })
+    return { page: framed(), seat, draw }
+  }
+  const seatSaid = (heard: any[]) => heard.filter((m) => m.type === 'it:seat')
+
+  test('the page’s channel says the site draws a seat, and the page is told at once that it is shown', async () => {
+    const { page } = await inWorkspace()
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(page.posted.find((p) => p.data.type === 'it:port')?.data).toMatchObject({ type: 'it:port', seat: true })
+    const heard = await page.send(page.ports()[0]!, { type: 'it:seat', rect: null })
+    expect(seatSaid(heard)).toEqual([{ type: 'it:seat', shown: true }])
+  })
+
+  test('where the page wants the seat reaches the seat over the page’s own channel, and from no other', async () => {
+    const { page, seat, draw } = await inWorkspace()
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    await page.send(page.ports()[0]!, { type: 'it:seat', rect: { x: 10, y: 20, width: 300, height: 140 } })
+    draw()
+    expect(seat.place()).toMatchObject({ placed: true, style: { transform: 'translate(10px, 20px)', width: 300, height: 140 } })
+    // Said on the window rather than the channel, it is nothing
+    await page.fromFrame({ type: 'it:seat', rect: { x: 500, y: 500, width: 300, height: 140 } })
+    draw()
+    expect(seat.place().style.transform).toBe('translate(10px, 20px)')
+  })
+
+  test('the seat floats once the document that said where it goes is gone, until the next says', async () => {
+    const { page, seat, draw } = await inWorkspace()
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    await page.send(page.ports()[0]!, { type: 'it:seat', rect: { x: 10, y: 20, width: 300, height: 140 } })
+    draw()
+    expect(seat.place().placed).toBe(true)
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-2' })
+    draw()
+    expect(seat.place().placed).toBe(false)
+    // What the old document's channel says now is not heard
+    await page.send(page.ports()[0]!, { type: 'it:seat', rect: { x: 10, y: 20, width: 300, height: 140 } })
+    draw()
+    expect(seat.place().placed).toBe(false)
+    await page.send(page.ports()[1]!, { type: 'it:seat', rect: { x: 40, y: 20, width: 300, height: 140 } })
+    draw()
+    expect(seat.place()).toMatchObject({ placed: true, style: { transform: 'translate(40px, 20px)' } })
+  })
+
+  test('the page is told when the view stops drawing the seat, and when it draws it again', async () => {
+    const { page, seat } = await inWorkspace()
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    const port = page.ports()[0]!
+    const heard: any[] = []
+    port.onmessage = (m) => heard.push(m.data)
+    await act(async () => {
+      seat.show(false)
+      seat.show(true)
+      await pause(40)
+    })
+    expect(seatSaid(heard)).toEqual([
+      { type: 'it:seat', shown: true },
+      { type: 'it:seat', shown: false },
+      { type: 'it:seat', shown: true },
+    ])
+  })
+
+  test('a page shown by itself is told nothing of a seat, and what it says of one goes nowhere', async () => {
+    const page = await show()
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(page.posted.find((p) => p.data.type === 'it:port')?.data).not.toHaveProperty('seat')
+    const heard = await page.send(page.ports()[0]!, { type: 'it:seat', rect: { x: 10, y: 20, width: 300, height: 140 } })
+    expect(seatSaid(heard)).toEqual([])
+    expect(heard.filter((m) => m.type === 'it:result')).toEqual([])
+  })
+})
+
+describe('how long the first page in a tab took, for the counts of how It is used', () => {
+  /** The machine's clock that only goes forward, as the test sets it. */
+  let clock = 0
+  let seen: DocumentVisibilityState = 'visible'
+  const bands = () => calls.filter((c) => c.fn === 'displays:used').map((c) => c.args)
+  beforeEach(async () => {
+    const used = await import('./used')
+    used.resetUsed()
+    sessionStorage.clear()
+    ;(await import('./lib')).learnTakes([TAKES.siteUsed])
+    clock = 0
+    seen = 'visible'
+    vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => seen })
+  })
+  afterEach(async () => {
+    ;(await import('./lib')).learnTakes([])
+    Reflect.deleteProperty(document, 'visibilityState')
+  })
+  /** A page shown on a display that was told counts are sent under `generation`, as the shell tells it. */
+  async function counted(generation: number | null = 0, artifactId = 'page1') {
+    const { Mount } = await import('./mount')
+    const { useUsedSender } = await import('./used')
+    const { outboxBelongsTo } = await import('./outbox')
+    outboxBelongsTo('alice')
+    function Counted({ at, page }: { at: number | null; page: string }) {
+      useUsedSender(client as never, at)
+      return createElement(Mount, { artifactId: page as never, title: 'Plan', user: 'alice' })
+    }
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const draw = (at: number | null, page = artifactId) =>
+      act(async () => {
+        root.render(createElement(Counted, { at, page }))
+        await tick()
+      })
+    await draw(generation)
+    // A showing that got no ticket has no frame
+    const page = host.querySelector('iframe') ? framed() : null
+    return { page: page!, draw }
+  }
+  const away = async () => {
+    await act(async () => root.unmount())
+    host.remove()
+  }
+
+  test('is said as a band, from the asking to the first hello given a channel, once for the tab', async () => {
+    const { page } = await counted(0)
+    clock = 1500
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(bands()).toEqual([{ key: 'a-display-key-000001', feature: 'page_1s_to_3s', generation: 0 }])
+    clock = 9000
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-2' })
+    await away()
+    // Another page in the same tab
+    const next = await counted(0, 'page2')
+    clock = 9100
+    await next.page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(bands()).toHaveLength(1)
+  })
+
+  test('a hello that is not the page’s script, or from another window, does not end it, and nothing the page says is sent', async () => {
+    const { page } = await counted(0)
+    clock = 100
+    await page.fromFrame({ type: 'it:hello' })
+    const other = document.body.appendChild(document.createElement('iframe'))
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1' }, 'null', other.contentWindow as Window)
+    other.remove()
+    expect(bands()).toEqual([])
+    clock = 4000
+    await page.fromFrame({ type: 'it:hello', doc: 'doc-1', live: true, ms: 1 })
+    expect(bands()).toEqual([{ key: 'a-display-key-000001', feature: 'page_over_3s', generation: 0 }])
+  })
+
+  test('not for a tab out of view as the page was asked for, or put away before its hello; the next page in view is then counted', async () => {
+    seen = 'hidden'
+    let shown = await counted(0)
+    seen = 'visible'
+    await shown.page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    await away()
+    shown = await counted(0)
+    seen = 'hidden'
+    document.dispatchEvent(new Event('visibilitychange'))
+    seen = 'visible'
+    document.dispatchEvent(new Event('visibilitychange'))
+    await shown.page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    await away()
+    expect(bands()).toEqual([])
+    shown = await counted(0)
+    clock = 200
+    await shown.page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(bands().map((b) => b.feature)).toEqual(['page_under_250ms'])
+  })
+
+  test('not while counts are off, nor where they were turned off and on before the hello', async () => {
+    let shown = await counted(null)
+    await shown.page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    await away()
+    shown = await counted(0)
+    await shown.draw(1)
+    await shown.page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(bands()).toEqual([])
+  })
+
+  test('not for a showing that had to be begun afresh', async () => {
+    refuseTicket = true
+    await counted(0)
+    expect(host.querySelector('.mount-why')).not.toBeNull()
+    refuseTicket = false
+    await act(async () => {
+      ;[...host.querySelectorAll('button')].find((b) => b.textContent === 'Try again now')!.click()
+      await tick()
+    })
+    await framed().fromFrame({ type: 'it:hello', doc: 'doc-1' })
+    expect(asked('mounts:create').length).toBeGreaterThan(1)
+    expect(bands()).toEqual([])
   })
 })

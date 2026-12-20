@@ -580,6 +580,164 @@ const unitPath = () => {
 }
 const plistPath = () => path.join(os.homedir(), 'Library', 'LaunchAgents', `${LABEL}.plist`)
 const launchdDomain = () => `gui/${process.getuid?.() ?? 501}`
+/** The domain launchd has for the person themselves, which is there with no login at the screen: it is asked what a label is switched off for, which holds across logins. */
+const launchdOwnDomain = () => `user/${process.getuid?.() ?? 501}`
+const launchdTarget = () => `${launchdDomain()}/${LABEL}`
+
+// What launchd is asked, and how what it answers is read. `launchctl` says of its newer
+// subcommands that what they print may change from one release to the next, so each answer is
+// read for the least that tells it from another. What launchd plainly says is believed, and an
+// answer that is not known is no answer: the service is then taken for registered or not by
+// the definition's file alone, as it is where launchd cannot be asked at all. The forms below
+// are the ones macOS 15.7 and macOS 26.7 print.
+
+/**
+ * Whether launchd said that the person has no domain to hold an agent in. The domain is made
+ * when they log in at the Mac's own screen, and is not there for an account that is only
+ * reached over SSH: asked of it then, `launchctl` ends with 112, "Could not find domain for
+ * user gui: 502", or with 125, "Domain does not support specified action", whatever it was asked.
+ */
+const noDomain = (asked: Ran): boolean =>
+  !asked.ok && (asked.status === 112 || asked.status === 125 || /Could not find domain|Domain does not support specified action/.test(asked.out))
+
+/**
+ * Whether what `launchctl print-disabled` printed has a label switched off, or nothing where
+ * that is not known. Under `disabled services = {`, each label that was ever switched on or off
+ * has a line, `"dev.it" => disabled` or `"dev.it" => enabled`, which earlier releases wrote as
+ * `=> true` and `=> false`. A label with no line was never switched off.
+ *
+ * Not known are a list with no such heading or no end, a word that is none of those four, lines
+ * for the label that disagree, and a line that names the label and is not written as an entry
+ * is: skipped, that line would read as the label having none. A line written another way that
+ * names another label says nothing of this one.
+ */
+export function launchdDisabled(printed: string, label: string = LABEL): boolean | undefined {
+  const lines = printed.split(/\r?\n/)
+  const from = lines.findIndex((line) => /^\s*disabled services\s*=\s*\{\s*$/.test(line))
+  // The list ends at its own closing brace: what follows it is of something else
+  const to = from < 0 ? -1 : lines.findIndex((line, at) => at > from && /^\s*\}\s*$/.test(line))
+  if (from < 0 || to < 0) return undefined
+  // The label as one whole name, and not as the beginning or the end of a longer one
+  const named = new RegExp(`(?<![\\w.-])${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w.-])`)
+  // A label can have more than one line, as some have in the system's own list: they are believed where they agree
+  const said = new Set<boolean | undefined>()
+  for (const line of lines.slice(from + 1, to)) {
+    const entry = /^\s*"((?:[^"\\]|\\.)*)"\s*=>\s*([A-Za-z]+);?\s*$/.exec(line)
+    if (!entry) {
+      if (named.test(line)) said.add(undefined)
+      continue
+    }
+    if (entry[1] !== label) continue
+    said.add(entry[2] === 'disabled' || entry[2] === 'true' ? true : entry[2] === 'enabled' || entry[2] === 'false' ? false : undefined)
+  }
+  return said.size === 0 ? false : said.size === 1 ? [...said][0] : undefined
+}
+
+/**
+ * Whether launchd has It's label switched off, asked of one of the person's domains, or nothing
+ * where that is not known: the question failed or was not answered in time, or what was
+ * printed is not known.
+ */
+function launchdOff(domain: string = launchdDomain()): boolean | undefined {
+  const asked = run('launchctl', ['print-disabled', domain], ASKED_MS)
+  return asked.ok ? launchdDisabled(asked.out) : undefined
+}
+
+/**
+ * How launchd stands to It's agent, as far as it says:
+ *   `loaded`      it holds the agent, running or not, and `state` is what it says of it. Where
+ *                 nothing is known of the label, the agent it holds is what there is to go by
+ *   `no login`    the person has no login at the Mac's own screen, so nothing could be loaded,
+ *                 and the label is not said to be switched off: launchd reads the definition's
+ *                 file when they next log in there
+ *   `disabled`    the label is switched off, so that launchd will not load the agent at the
+ *                 next login, whether or not it holds it now, and whether or not there is a
+ *                 login now: `launchctl disable` leaves a loaded agent running until it is
+ *                 taken out or the person logs out, and what it switched off stays so
+ *   `not loaded`  it has the person's domain, does not hold the agent, and says that the label
+ *                 is not switched off: it refused the definition, or someone took the agent
+ *                 out by hand
+ *   `unknown`     it could not be asked, or what it answered is not known: of the agent, or,
+ *                 where it holds none, of the label
+ * A question that failed is not an answer: only launchd saying that it has no such service,
+ * which it ends with 113 for, is taken for the agent not being there, and only a list of the
+ * switched-off labels that is read whole says whether the label is among them.
+ *
+ * With no login at the screen there is no `gui/<uid>` to ask anything of, so the label is
+ * asked after in `user/<uid>`, the domain launchd has for the person whether or not they are
+ * logged in. That it answers there as `gui/<uid>` does was not seen on a Mac: where it does
+ * not, the answer is one that is not known, and the definition waits for the next login.
+ */
+export function launchdHas(): { has: 'loaded' | 'no login' | 'disabled' | 'not loaded' | 'unknown'; state?: string } {
+  const seen = run('launchctl', ['print', launchdTarget()], ASKED_MS)
+  if (noDomain(seen)) return { has: launchdOff(launchdOwnDomain()) === true ? 'disabled' : 'no login' }
+  if (!seen.ok && seen.status !== 113) return { has: 'unknown' }
+  const off = launchdOff()
+  if (off === true) return { has: 'disabled' }
+  if (seen.ok) return { has: 'loaded', state: /state = (\w+)/.exec(seen.out)?.[1] ?? 'loaded' }
+  return { has: off === false ? 'not loaded' : 'unknown' }
+}
+
+/**
+ * Whether launchd starts the agent by itself: it holds it, or it will read the definition at
+ * the person's next login at the screen, where there is none now. Where launchd could not be
+ * asked, or what it answered is not known, the definition's file is what there is to go by.
+ */
+const launchdStarts = (has: ReturnType<typeof launchdHas>['has'] = launchdHas().has): boolean => has === 'loaded' || has === 'no login' || has === 'unknown'
+
+/**
+ * A load that launchd refused, with why where that could be told. `launchctl bootstrap` prints
+ * one line, "Bootstrap failed: 5: Input/output error", for an agent that is loaded already, a
+ * label that is switched off, a file that is no property list and a file that others may write,
+ * so launchd is asked which it was. What this says is for a person to read: it names the
+ * definition's file, and is never written to a log.
+ */
+export class LaunchdRefused extends Error {
+  constructor(
+    message: string,
+    /** `disabled`, `unreadable`, `invalid`, or `unknown` where only what `launchctl` printed is known. */
+    readonly why: 'disabled' | 'unreadable' | 'invalid' | 'unknown',
+  ) {
+    super(message)
+    this.name = 'LaunchdRefused'
+  }
+}
+
+/** Why launchd would not load the definition it was just given, asked of launchd and of the file. */
+function launchdRefusal(loading: Ran): Error {
+  const printed = `loading the agent failed: ${loading.out || loading.why}`
+  // No login at the screen is no refusal: nothing could be loaded, and the definition waits for one
+  if (noDomain(loading)) return new Error(printed)
+  // Only a label that launchd plainly says is switched off is said to be: anything else it answers goes on to the file, and then to what `launchctl` printed
+  if (launchdOff() === true)
+    return new LaunchdRefused(
+      `macOS has It’s background service switched off for your account, so launchd would not load it. Turn it on again in System Settings, under General and then Login Items, or with \`launchctl enable ${launchdTarget()}\`, and run \`it setup\` again. If another tool manages what starts on this Mac, It has to be allowed there.`,
+      'disabled',
+    )
+  try {
+    readFileSync(plistPath())
+  } catch (err) {
+    return new LaunchdRefused(
+      `launchd would not load its definition, ${plistPath()}, and It cannot read that file itself (${(err as NodeJS.ErrnoException).code ?? 'it could not be opened'}). Make the file yours to read, or move it away, and run \`it setup\` again.`,
+      'unreadable',
+    )
+  }
+  // `plutil -lint` ends well and says OK of a property list, and otherwise says what is wrong with it after the file's name
+  const lint = run('plutil', ['-lint', plistPath()], ASKED_MS)
+  if (lint.status === 1 && lint.out) {
+    const wrong = lint.out
+      .split('\n')[0]!
+      .replace(plistPath(), '')
+      .replace(/^:\s*/, '')
+      .replace(/^\((.*)\)$/, '$1')
+      .trim()
+    return new LaunchdRefused(
+      `launchd would not load its definition, ${plistPath()}, which is not a valid property list${wrong ? ` (${wrong})` : ''}. \`plutil -lint\` on the file says where it is wrong. \`it setup\` writes the file from the settings of the terminal it is run in, its PATH among them, so the fault is in one of those: put it right and run \`it setup\` again.`,
+      'invalid',
+    )
+  }
+  return new LaunchdRefused(printed, 'unknown')
+}
 
 /** A failed question is not proof of absence. launchctl returns 113 when the job is gone. */
 export function waitForLaunchdUnload(forMs = STOP_MS): void {
@@ -603,7 +761,25 @@ export function waitForLaunchdUnload(forMs = STOP_MS): void {
 // names the folder it is started in: a launcher left in a folder says only that the folder once
 // registered the task, and another folder may have registered it since. Where Windows could not
 // be asked, that is thrown, with why: see `installedHereOr` for a caller that can go on without.
+//
+// On macOS the definition naming this folder is not yet the service being registered: launchd
+// is asked as well. A definition that launchd refused starts nothing, and one whose label is
+// switched off is not loaded at the next login, though an agent loaded before may run on until
+// then: neither is a registration. One that launchd has had no chance
+// to load, because the person has no login at the Mac's own screen, as over SSH, is read at
+// their next login there, and is one, unless launchd says that its label is switched off,
+// which it stays across logins. Whatever launchd answers that is not known leaves the
+// definition to say, as it does where launchd cannot be asked.
 export function installedHere(): boolean {
+  return definedHere() && (process.platform !== 'darwin' || launchdStarts())
+}
+
+/**
+ * Whether the service this machine has a definition of is this folder's, whatever the system
+ * makes of the definition: see `definedFor`. On Windows the task is asked, and where it could
+ * not be asked that is thrown.
+ */
+function definedHere(): boolean {
   if (process.platform === 'win32') {
     const registered = windowsRegisteredFor()
     return registered !== null && sameWindowsFolder(registered, home())
@@ -680,8 +856,13 @@ export function given(definition: string, platform: NodeJS.Platform = process.pl
 export function kept(): Record<string, string> {
   const file =
     process.platform === 'linux' ? unitPath() : process.platform === 'darwin' ? plistPath() : process.platform === 'win32' ? windowsLauncherFile() : null
-  // Where Windows cannot be asked whose the task is, this folder's own launcher is what there is to go by
-  if (!file || !installedHereOr(true)) return {}
+  // Where Windows cannot be asked whose the task is, this folder's own launcher is what there is to go by.
+  // A definition the system would not take holds what this folder's service was given all the same
+  let here = true
+  try {
+    here = definedHere()
+  } catch {}
+  if (!file || !here) return {}
   try {
     const { PATH: _path, ...rest } = given(readFileSync(file, 'utf8'))
     return rest
@@ -712,7 +893,7 @@ export function definedFor(): 'this folder' | 'another folder' | 'none' {
   }
   const definition = process.platform === 'linux' ? unitPath() : process.platform === 'darwin' ? plistPath() : null
   if (!definition || !existsSync(definition)) return 'none'
-  return installedHere() ? 'this folder' : 'another folder'
+  return definedHere() ? 'this folder' : 'another folder'
 }
 
 /**
@@ -737,7 +918,7 @@ const enabled = (): boolean => {
   const asked = run('systemctl', ['--user', 'is-enabled', `${NAME}.service`], ASKED_MS)
   return asked.ok && asked.out.split('\n')[0] === 'enabled'
 }
-/** How long what systemd said of the service is gone by before it is asked again. */
+/** How long what systemd or launchd said of the service is gone by before it is asked again. */
 const ENABLED_FOR_MS = 60_000
 let enabledWhen: { file: string; at: number; enabled: boolean } | undefined
 
@@ -745,12 +926,13 @@ let enabledWhen: { file: string; at: number; enabled: boolean } | undefined
  * Whether It is registered with the system to start by itself from this folder, as the running
  * service says it of itself.
  *
- * The definition on the disk says which folder the service is for. On macOS it is also what
- * makes the system start the service when the person logs in. On Linux it is not: systemd
- * starts what was enabled, so systemd is asked. The service asks often, and asking starts a
- * program, so what systemd said is gone by for a minute, and only for as long as the
- * definition's file is the one it was said of: whatever registers the service or takes it
- * away writes or removes that file.
+ * The definition on the disk says which folder the service is for. It is not what makes the
+ * system start the service: systemd starts what was enabled, and launchd what it holds or will
+ * read at the next login, and neither a definition it refused nor one whose label is switched
+ * off. So the system is asked. The service asks often, and asking starts a program, so what
+ * the system said is gone by for a minute, and only for as long as the definition's file is
+ * the one it was said of: whatever registers the service or takes it away writes or removes
+ * that file.
  *
  * On Windows only the task can say, and asking it starts a PowerShell. Nothing registers or
  * removes the task there without first asking this folder's service to stop, so there it is
@@ -762,16 +944,18 @@ export function startsByItself(): boolean {
     registeredOnWindows ??= installedHereOr(undefined)
     return registeredOnWindows ?? false
   }
-  if (!installedHere()) return false
-  if (process.platform !== 'linux') return true
+  if (!definedHere()) return false
+  if (process.platform !== 'linux' && process.platform !== 'darwin') return true
+  const linux = process.platform === 'linux'
   let file = ''
   try {
-    const seen = statSync(unitPath())
+    const seen = statSync(linux ? unitPath() : plistPath())
     file = `${seen.ino}:${seen.size}:${seen.mtimeMs}`
   } catch {
     return false
   }
-  if (enabledWhen?.file !== file || Date.now() - enabledWhen.at >= ENABLED_FOR_MS) enabledWhen = { file, at: Date.now(), enabled: enabled() }
+  if (enabledWhen?.file !== file || Date.now() - enabledWhen.at >= ENABLED_FOR_MS)
+    enabledWhen = { file, at: Date.now(), enabled: linux ? enabled() : launchdStarts() }
   return enabledWhen.enabled
 }
 let registeredOnWindows: boolean | undefined
@@ -931,16 +1115,23 @@ export function install(): ServiceStatus {
     try {
       waitForLaunchdUnload()
       absent = true
-      must('launchctl', ['bootstrap', launchdDomain(), plistPath()], 'loading the agent')
+      const loading = run('launchctl', ['bootstrap', launchdDomain(), plistPath()])
+      // launchd prints one line for every cause, so it is asked why, while the definition it
+      // refused is still the one on the disk
+      if (!loading.ok) throw launchdRefusal(loading)
     } catch (err) {
       // A failed replacement gives the earlier definition back to launchd. Where no agent
-      // was loaded, as over SSH, the definition is only kept for the next login.
+      // was loaded, as over SSH, the definition is only kept for the next login. One that
+      // launchd refused is kept too, where there was none before it: with its label switched
+      // off, it is what the person turns on again, and `installedHere` asks launchd, so that
+      // the file alone never passes for a registration.
       if (before !== null) {
         try {
           writeDefinition(plistPath(), before)
           if (unloaded && absent) must('launchctl', ['bootstrap', launchdDomain(), plistPath()], 'restoring the earlier agent')
         } catch (recovery) {
-          throw new Error(`${(err as Error).message}; ${(recovery as Error).message}`)
+          const both = `${(err as Error).message}${/[.!?]$/.test((err as Error).message) ? ' And' : ';'} ${(recovery as Error).message}`
+          throw err instanceof LaunchdRefused ? new LaunchdRefused(both, err.why) : new Error(both)
         }
       }
       throw err
@@ -1012,8 +1203,13 @@ export function uninstall(patience = STOP_MS): void {
  * How the system has the service: whether it is registered there to be started by itself, and
  * what state the system says it is in. On Linux the service is registered when systemd says it
  * is enabled, and not by its definition's file alone, which is there from before systemd was
- * asked to take it. On macOS the definition's file is the registration: the system loads it
- * when the person next logs in, whatever it says of it now.
+ * asked to take it. On macOS it is registered when launchd holds the agent, or has had no login
+ * of the person's at the screen to load it in and reads the definition at the next one: a
+ * definition that launchd refused is none, and nor is one whose label is switched off, even
+ * where launchd holds it still and it runs, or where there is no login for it to be loaded in:
+ * `state` then says `disabled`, which is why. Where what launchd answered is not known, the
+ * definition's file is the registration, and `state` says `not loaded` unless launchd holds
+ * the agent.
  */
 export function status(): ServiceStatus {
   const system = systemStatus()
@@ -1037,8 +1233,8 @@ function systemStatus(): ServiceStatus {
     return { registered, state: r.out.split('\n')[0] || 'unknown', where: unitPath() }
   }
   if (process.platform === 'darwin') {
-    const r = run('launchctl', ['print', `${launchdDomain()}/${LABEL}`], ASKED_MS)
-    return { registered: existsSync(plistPath()), state: r.ok ? (/state = (\w+)/.exec(r.out)?.[1] ?? 'loaded') : 'not loaded', where: plistPath() }
+    const { has, state } = launchdHas()
+    return { registered: existsSync(plistPath()) && launchdStarts(has), state: state ?? (has === 'disabled' ? 'disabled' : 'not loaded'), where: plistPath() }
   }
   if (process.platform === 'win32') return windowsStatus()
   return { registered: false, state: 'unsupported', where: home() }

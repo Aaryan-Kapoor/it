@@ -1,0 +1,161 @@
+// What a workspace offers for a start that failed, in a stand-in browser with a stand-in backend:
+// Try again starts it again at once with the whole of what was asked and says its files are not
+// sent again, "Start it with … instead" opens the composer filled in and starts nothing,
+// and Try again pressed twice, or again after a lost answer, is one start until it is refused for
+// good.
+import { TAKES } from '@it/protocol'
+import { getFunctionName } from 'convex/server'
+import { act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+
+const NOW = Date.now()
+const MIN = 60_000
+const asked: { name: string; args: Record<string, unknown> }[] = []
+let data: Record<string, unknown> = {}
+let answers: Record<string, unknown> = {}
+vi.mock('convex/react', () => ({
+  useConvex: () => ({ query: async (fn: unknown) => data[getFunctionName(fn as never)] ?? {} }),
+  useMutation: (fn: unknown) => async (args: Record<string, unknown>) => {
+    const name = getFunctionName(fn as never)
+    asked.push({ name, args })
+    const a = answers[name]
+    return typeof a === 'function' ? (a as (x: unknown) => unknown)(args) : a
+  },
+  useQuery: (fn: unknown, args: unknown) => (args === 'skip' ? undefined : data[getFunctionName(fn as never)]),
+}))
+const went: { to: string; state: unknown }[] = []
+vi.mock('./lib', async (original) => ({
+  ...(await original<typeof import('./lib')>()),
+  navigate: (to: string, _replace?: boolean, state: unknown = null) => void went.push({ to, state }),
+  displayKey: () => 'display-key-0000000000',
+}))
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const WHOLE = 'Translate the onboarding pages into Spanish, keeping the product names in English, and show me each page beside the English one'
+const FAILED = {
+  key: 'wfailaaaaaaaaaaaaaaa',
+  title: 'Onboarding, in Spanish',
+  harness: 'claude-code',
+  via: null,
+  machine: { id: 'm1', name: 'studio' },
+  folder: 'it-site',
+  folderPath: '~/code/it-site',
+  mode: 'auto',
+  failure: 'exited' as const,
+  milestones: {
+    asked: NOW - 26 * MIN,
+    claimed: NOW - 26 * MIN + 300,
+    began: NOW - 26 * MIN + 1400,
+    bound: null,
+    heard: null,
+    ended: { at: NOW - 26 * MIN + 2400, outcome: 'failed', failure: 'exited', code: 1 },
+  },
+}
+const TWO_APPS = {
+  id: 'm1',
+  name: 'studio',
+  lastSeenAt: NOW,
+  connectorVersion: '0.2.0',
+  runsIt: true,
+  harnesses: [
+    { id: 'claude-code', version: '2.1.4', addon: 'connected' },
+    { id: 'codex', version: '0.167.0', addon: 'connected' },
+  ],
+  wanted: ['claude-code', 'codex'],
+  starts: ['claude-code', 'codex'],
+  folders: [{ path: '~/code/it-site', name: 'it-site', at: NOW }],
+}
+
+let root: Root
+let host: HTMLElement
+/** The remedies of a failed start, drawn as plainly as a test needs them: what happened, what to do, and a button for each. */
+async function shown() {
+  const { learnTakes } = await import('./lib')
+  learnTakes([TAKES.workspaces, TAKES.startPrompt])
+  const { useRemedies } = await import('./workspace-data')
+  const { failureOf } = await import('./workspace-words')
+  function Failed() {
+    const words = failureOf(FAILED)
+    const r = useRemedies(FAILED, 'exited', words, [TWO_APPS], NOW, true)
+    return createElement(
+      'div',
+      null,
+      createElement('p', { className: 'happened' }, words.happened),
+      createElement('p', { className: 'todo' }, `${words.todo}${r.filesNote ? ` ${r.filesNote}` : ''}`),
+      ...r.list.map((x) => createElement('button', { key: x.r, type: 'button', disabled: r.busy, onClick: () => void r.run(x.r).catch(() => {}) }, x.label)),
+    )
+  }
+  host = document.body.appendChild(document.createElement('div'))
+  root = createRoot(host)
+  await act(async () => root.render(createElement(Failed)))
+}
+const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label) as HTMLButtonElement
+const starts = () => asked.filter((a) => a.name === 'workspaces:start')
+
+beforeEach(() => {
+  asked.length = 0
+  went.length = 0
+  answers = {}
+  data = { 'workspaces:prompt': { prompt: WHOLE, files: [] } }
+  history.replaceState(null, '', `/w/${FAILED.key}`)
+})
+afterEach(() => {
+  act(() => root.unmount())
+  host.remove()
+})
+
+describe('a failed start, as its workspace offers to put it right', () => {
+  test('says what happened in It’s own words, starts again with the whole of what was asked, and says its files are not sent again', async () => {
+    data['workspaces:prompt'] = { prompt: WHOLE, files: [{ name: 'sketch.png', type: 'image/png', size: 4000 }] }
+    answers['workspaces:start'] = { key: 'wagainaaaaaaaaaaaaaa' }
+    await shown()
+    expect(host.querySelector('.happened')!.textContent).toBe(
+      'Claude Code started on studio and stopped with code 1 a second later, before it said anything through It.',
+    )
+    expect(host.querySelector('.todo')!.textContent).toContain('The file sent with the first try, sketch.png, cannot be sent again.')
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Try again', 'Start it with Codex instead', 'Change the folder'])
+    await act(async () => button('Try again').click())
+    expect(starts()[0]!.args).toMatchObject({ prompt: WHOLE, harness: 'claude-code', folder: '~/code/it-site', mode: 'auto' })
+    expect(asked.find((a) => a.name === 'workspaces:archive')!.args).toEqual({ key: 'wfailaaaaaaaaaaaaaaa' })
+    expect(went.map((w) => w.to)).toEqual(['/w/wagainaaaaaaaaaaaaaa'])
+  })
+
+  test('“Start it with … instead” opens the composer filled in with what was asked, and starts nothing', async () => {
+    await shown()
+    await act(async () => button('Start it with Codex instead').click())
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(went).toHaveLength(1)
+    expect(went[0]!.to).toBe('/')
+    expect((went[0]!.state as { itStart: unknown }).itStart).toMatchObject({ prompt: WHOLE, harness: 'codex', machineId: 'm1', folder: '~/code/it-site' })
+    expect(starts()).toHaveLength(0)
+  })
+
+  test('Try again pressed twice makes one start, and pressed again after a lost answer is the same start, until it is refused for good', async () => {
+    const { ConvexError } = await import('convex/values')
+    let answer!: { ok: (v: unknown) => void; no: (e: unknown) => void }
+    answers['workspaces:start'] = () =>
+      new Promise((ok, no) => {
+        answer = { ok, no }
+      })
+    await shown()
+    // Two presses before the first is answered
+    await act(async () => {
+      button('Try again').click()
+      button('Try again').click()
+    })
+    expect(starts()).toHaveLength(1)
+    expect(button('Try again').disabled).toBe(true)
+    // The answer is lost on the way: pressed again, it is the same start
+    await act(async () => answer.no(new Error('The connection was lost.')))
+    await act(async () => button('Try again').click())
+    expect(starts()).toHaveLength(2)
+    expect(starts()[1]!.args.clientId).toBe(starts()[0]!.args.clientId)
+    // Refused for good: what is pressed next is another start
+    await act(async () => answer.no(new ConvexError({ code: 'invalid', message: 'No.' })))
+    await act(async () => button('Try again').click())
+    expect(starts()[2]!.args.clientId).not.toBe(starts()[0]!.args.clientId)
+    await act(async () => answer.ok({ key: 'wagainaaaaaaaaaaaaaa' }))
+    expect(went.map((w) => w.to)).toEqual(['/w/wagainaaaaaaaaaaaaaa'])
+  })
+})

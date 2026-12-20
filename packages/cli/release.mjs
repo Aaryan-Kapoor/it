@@ -97,21 +97,39 @@ for (const target of TARGETS) {
   // in It's own folder by an account kept out of it, it then looked for It in the wrong place
   // and said to run `it setup`. A `bunfig.toml` there is not read either: the program would
   // run any script that file names to be loaded first, from whatever folder `it` is run in.
+  //
+  // The program carries a map from its own code back to the source it was built from, so that
+  // an error names the file of the source and the line it was thrown at: that is what the log
+  // says of an error nothing caught, and what is counted of one. The source's files are named
+  // from the folder Bun is run in, so it is run at the top of the repository, where they are
+  // `packages/cli/src/...`. Bun also writes the map to a file beside the program, which is
+  // looked at for that and then removed: it is no part of a release.
   execFileSync(
     'bun',
     [
       'build',
-      path.join(here, 'src/main.ts'),
+      'packages/cli/src/main.ts',
       '--compile',
       '--no-compile-autoload-dotenv',
       '--no-compile-autoload-bunfig',
       '--minify',
+      '--sourcemap=linked',
       `--target=${compileTarget}`,
       '--outfile',
       path.join(out, name),
     ],
-    { stdio: ['ignore', 'ignore', 'inherit'] },
+    { cwd: top, stdio: ['ignore', 'ignore', 'inherit'] },
   )
+  const map = path.join(out, 'main.js.map')
+  let named
+  try {
+    named = JSON.parse(readFileSync(map, 'utf8')).sources
+  } catch {}
+  if (!Array.isArray(named) || !named.includes('packages/cli/src/main.ts')) {
+    console.error(`${name} would not name the files of its source as they are in the repository, so an error in it could not be found there`)
+    process.exit(1)
+  }
+  rmSync(map, { force: true })
   // Bun leaves on the program for an Intel Mac the signature that its own runtime for that
   // system came with, although it has written the bundle into bytes the signature holds hashes
   // of, and a Mac can be expected to end a program whose signature is not its own as it starts.

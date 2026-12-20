@@ -83,17 +83,20 @@ function inside(el: Element): { box: Edges; round: number } {
   return { box: { left, top, right: left + el.clientWidth * sx, bottom: top + el.clientHeight * sy }, round }
 }
 
+/** The window, without its scroll bars, in the page's own pixels. In a document with no doctype the root is as tall as what it holds. */
+export function windowEdges(): Edges {
+  const root = document.documentElement
+  const standards = document.compatMode !== 'BackCompat'
+  return { left: 0, top: 0, right: standards ? root.clientWidth : innerWidth, bottom: standards ? root.clientHeight : innerHeight }
+}
+
 /**
- * Where an element is, as the site is told it: its inside in the page's own pixels, what cuts it
- * off, and whether any of it is to be seen. What cuts it off is the window, and each element
+ * What an element is shown within, on the screen now: the window, and the inside of each element
  * that holds it and clips what it holds, up to the first that stays where it is on the screen.
  */
-function placement(el: Element): Placed {
-  const { box, round } = inside(el)
+export function shownWithin(el: Element): Edges[] {
   const root = document.documentElement
-  // The window, without its scroll bars. In a document with no doctype the root is as tall as what it holds
-  const standards = document.compatMode !== 'BackCompat'
-  const within: Edges[] = [{ left: 0, top: 0, right: standards ? root.clientWidth : innerWidth, bottom: standards ? root.clientHeight : innerHeight }]
+  const within: Edges[] = [windowEdges()]
   for (let p = el.parentElement; p && p !== document.body && p !== root; p = p.parentElement) {
     const style = getComputedStyle(p)
     const acrossClips = style.overflowX !== 'visible'
@@ -115,7 +118,16 @@ function placement(el: Element): Placed {
     }
     if (style.position === 'fixed') break
   }
-  const cut = cutOff(box, within)
+  return within
+}
+
+/**
+ * Where an element is, as the site is told it: its inside in the page's own pixels, what cuts it
+ * off, and whether any of it is to be seen. What cuts it off is what it is shown within.
+ */
+function placement(el: Element): Placed {
+  const { box, round } = inside(el)
+  const cut = cutOff(box, shownWithin(el))
   const visible =
     typeof el.checkVisibility === 'function'
       ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true })

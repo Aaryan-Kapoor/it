@@ -5,10 +5,15 @@ import { TAKES } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import qrcode from 'qrcode-generator'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { version } from '../package.json'
 import { About } from './about'
-import { Dialog } from './dialog'
+import { useChoices } from './composer-choices'
+import { keepStay, stayKept } from './composer-data'
+import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid } from './composer-menus'
+import { breakable, Dialog, Why } from './dialog'
+import { Glyph } from './glyphs'
+import { keepLiveFirst, liveFirstNow } from './grid-data'
 import {
   ago,
   api,
@@ -31,8 +36,9 @@ import { thisPairing } from './outbox'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
 import { pushSupport, turnOffPush, turnOnPush } from './push'
 import { MediaGrants } from './recording'
+import type { MachineRow } from './start-data'
+import './pill.css'
 import { current, signOut as endSession, recheck, spaced } from './session'
-import { choosePreviews, PREVIEW_CHOICES, type PreviewChoice, usePreviewChoice } from './slots'
 
 interface DisplayRow {
   id: string
@@ -84,7 +90,7 @@ function DisplayItem({
   const renaming = useOpener<HTMLButtonElement>(name !== null)
   const support = pushSupport()
   return (
-    <li className="row">
+    <li className="row row--display">
       {name !== null ? (
         <form
           className="inline row-main"
@@ -134,9 +140,41 @@ function DisplayItem({
         </span>
       )}
       <span className="row-actions">
+        {(owner || here) && name === null && (
+          <button ref={renaming} type="button" className="link" onClick={() => setName(d.named ? d.name : '')}>
+            Rename
+          </button>
+        )}
+        {owner && (
+          <button
+            type="button"
+            className="link danger"
+            onClick={() =>
+              confirm(
+                [
+                  here
+                    ? 'Forget this display? This browser is signed out, and has to be paired again before it can be used.'
+                    : `Forget “${d.name}”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used.`,
+                  along,
+                ]
+                  .filter(Boolean)
+                  .join(' '),
+              ) && act(forget({ displayId: d.id as Id<'displays'> }))
+            }
+          >
+            Forget
+          </button>
+        )}
+      </span>
+      {/* What can be set for the display, a line each under its name */}
+      <div className="row-settings">
         {here && support !== 'unsupported' && (
-          <label className="switch" title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : undefined}>
-            <span>Notifications</span>
+          <label className="switch">
+            {/* What has to be done first is said where it can be read: an iPhone has no pointer to rest on a title */}
+            <span className="switch-text">
+              Notifications
+              {support === 'needs-install' && <small className="switch-sub">On an iPhone or iPad, add this site to the Home Screen first</small>}
+            </span>
             <input
               type="checkbox"
               role="switch"
@@ -192,32 +230,7 @@ function DisplayItem({
             </select>
           </label>
         )}
-        {(owner || here) && name === null && (
-          <button ref={renaming} type="button" className="link" onClick={() => setName(d.named ? d.name : '')}>
-            Rename
-          </button>
-        )}
-        {owner && (
-          <button
-            type="button"
-            className="link danger"
-            onClick={() =>
-              confirm(
-                [
-                  here
-                    ? 'Forget this display? This browser is signed out, and has to be paired again before it can be used.'
-                    : `Forget “${d.name}”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used.`,
-                  along,
-                ]
-                  .filter(Boolean)
-                  .join(' '),
-              ) && act(forget({ displayId: d.id as Id<'displays'> }))
-            }
-          >
-            Forget
-          </button>
-        )}
-      </span>
+      </div>
     </li>
   )
 }
@@ -340,13 +353,13 @@ function Links() {
   if (!said?.links) return null
   return (
     <section>
-      <div className="section-head">
+      <div className="section-head section-head--why">
         <h3>Links agents give</h3>
+        <Why about="Links agents give">
+          The address in the link an agent gives you for a page. A browser is paired for one address, so open the link in a browser that was paired at it.
+        </Why>
       </div>
       <div className="panel panel-pad">
-        <p className="panel-said">
-          The address in the link an agent gives you for a page. A browser is paired for one address, so open the link in a browser that was paired at it.
-        </p>
         <LinkChoice />
       </div>
     </section>
@@ -388,7 +401,7 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
   const ranOut = made !== null && made.expiresAt <= now
   const address = made && where.address ? `${where.address}/pair#${encodeURIComponent(made.code)}` : null
   return (
-    <Dialog eyebrow="Displays" title="Add a display" onClose={onClose} className="pairing">
+    <Dialog title="Add a display" onClose={onClose} className="pairing">
       {ranOut ? (
         <>
           <p className="modal-lede">That code has run out.</p>
@@ -397,15 +410,22 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
           </button>
         </>
       ) : !made ? (
-        !error && <p className="modal-lede">Making a code…</p>
+        // Refused, it can be asked for again from here, and the dialog is not left with nothing to do in it
+        error ? (
+          <button type="button" className="primary" onClick={() => void add()}>
+            Try again
+          </button>
+        ) : (
+          <p className="modal-lede">Making a code…</p>
+        )
       ) : address ? (
         <>
           <p className="modal-lede">Scan this on the other screen, or open the address there.</p>
           <Qr text={address} />
-          <p className="mono pair-address">{address}</p>
+          <p className="mono pair-address">{breakable(address)}</p>
           <OtherAddresses where={where} />
           <p className="pair-or">
-            Or open <span className="mono">{where.address}</span> and type
+            Or open <span className="mono">{breakable(where.address ?? '')}</span> and type
           </p>
           <p className="mono pair-code">{spaced(made.code)}</p>
           <PhoneNote />
@@ -426,9 +446,13 @@ function AddDisplay({ onClose }: { onClose: () => void }) {
       )}
       <div className="modal-actions">
         <button type="button" onClick={onClose}>
-          Done
+          {made ? 'Done' : 'Close'}
         </button>
-        {made && !ranOut && <span className="modal-sub">One screen, once, for ten minutes. It can open and answer every page, so pair only your own.</span>}
+        {made && !ranOut && (
+          <span className="modal-sub">
+            This code pairs one screen, once, within ten minutes. That screen can open and answer every page, so pair only your own.
+          </span>
+        )}
       </div>
     </Dialog>
   )
@@ -461,46 +485,159 @@ function Qr({ text }: { text: string }) {
   )
 }
 
-/**
- * How many cards on the grid show their page running, on this screen. It is the screen's own
- * setting, kept in this browser: a television and a laptop of the same person differ in what
- * they can bear.
- */
-function LivePreviews() {
-  const choice = usePreviewChoice()
-  const named = useBackendTakes(TAKES.pictures)
+/** One switch on a line of its own, by its name. */
+function SwitchRow({ name, on, onChange, title }: { name: string; on: boolean; onChange: () => void; title?: string }) {
   return (
     <li className="row">
-      <span className="row-main">
-        <span className="row-name">Live previews</span>
-        <span className="row-sub">
-          {named
-            ? 'How many cards on this screen show their page running. The rest show a picture. Each live preview takes some of this device’s memory.'
-            : 'How many cards on this screen show their page running. It’s backend functions are older, so at most nine do.'}
-        </span>
-      </span>
-      <span className="row-actions">
-        <select
-          className="grid-sort"
-          aria-label="Live previews on this screen"
-          value={choice}
-          onChange={(e) => choosePreviews(e.target.value as PreviewChoice)}
-        >
-          {PREVIEW_CHOICES.map((c) => (
-            <option key={c.value} value={c.value}>
-              {c.label}
-            </option>
-          ))}
-        </select>
-      </span>
+      <label className="switch switch--row" title={title}>
+        <span className="row-name">{name}</span>
+        <input type="checkbox" role="switch" aria-checked={on} checked={on} onChange={onChange} />
+      </label>
     </li>
+  )
+}
+
+/**
+ * What the person chose for Pages, at the top of the owner's Settings: whether the cards whose
+ * agent is at work and the cards that need the person come before the rest, whether the person
+ * stays on Pages when something starts, and whether this browser is notified when a page needs
+ * them. The first two are kept in this browser, and read by Pages when it is next drawn; in a
+ * browser that keeps nothing they hold for as long as Settings is open. The third is this
+ * display's notifications, as its row under This browser and on the Displays page have them.
+ */
+function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: Promise<unknown>) => Promise<void> }) {
+  const convex = useConvex()
+  const [first, setFirst] = useState(() => liveFirstNow())
+  const [stay, setStay] = useState(() => stayKept())
+  const support = pushSupport()
+  return (
+    <ul className="rows panel">
+      <SwitchRow
+        name="Working and Needs you first"
+        on={first}
+        onChange={() => {
+          keepLiveFirst(!first)
+          setFirst(!first)
+        }}
+      />
+      <SwitchRow
+        name="Stay on Pages when something starts"
+        on={stay}
+        onChange={() => {
+          keepStay(!stay)
+          setStay(!stay)
+        }}
+      />
+      {display && support !== 'unsupported' && (
+        <SwitchRow
+          name="Notify when a page needs you"
+          on={display.push}
+          title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : undefined}
+          onChange={() => {
+            // Turned off for the session that asked, and for no later one
+            const began = thisPairing()
+            void act(
+              display.push
+                ? turnOffPush(convex, () => thisPairing() === began)
+                : turnOnPush(convex).then((r) => (r === 'on' ? undefined : Promise.reject(new Error(r)))),
+            )
+          }}
+        />
+      )}
+    </ul>
+  )
+}
+
+/**
+ * What new pages start with, at the top of the owner's Settings: the composer's own controls for
+ * what is remembered from one start to the next, which are the model with its effort, how it
+ * asks, the machine and the folder. They change the same remembered choices the composer does.
+ */
+function StartsWith() {
+  const machines = useQuery(api.machines.list, {}) as MachineRow[] | undefined
+  const now = useNow(5_000)
+  if (!machines?.length) return null
+  return <StartsRow machines={machines} now={now} />
+}
+function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
+  const c = useChoices(machines, now)
+  const [menu, setMenu] = useState<MenuName | null>(null)
+  const anchors = useRef<Partial<Record<MenuName, HTMLElement | null>>>({})
+  const close = (refocus: boolean) => {
+    const was = menu
+    setMenu(null)
+    if (refocus && was) anchors.current[was]?.focus()
+  }
+  const control = (name: MenuName, className: string, label: string, inner: ReactNode, more: { lit?: boolean; danger?: boolean } = {}) => (
+    <button
+      type="button"
+      className={className}
+      ref={(el) => {
+        anchors.current[name] = el
+      }}
+      data-menu={name}
+      aria-haspopup="menu"
+      aria-expanded={menu === name}
+      aria-label={label}
+      data-lit={more.lit ? '' : undefined}
+      data-danger={more.danger ? '' : undefined}
+      onClick={() => setMenu((was) => (was === name ? null : name))}
+    >
+      {inner}
+      <Glyph name="down" size={15} className="cp-down" />
+    </button>
+  )
+  const props = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, below: true, onClose: close }
+  return (
+    <section className="starts">
+      <p className="starts-name">New pages start with</p>
+      <div className="starts-row">
+        {control('model', 'cp-b', 'Model', <ModelSaid c={c} />, { lit: c.lit === 'model' })}
+        {c.asking && control('asks', 'cp-b cp-asks', 'How it asks', <span>{c.asking.name}</span>, { danger: c.asking.never })}
+        {c.notice && (
+          <span className="cp-note" role="status">
+            <span>{c.notice.text}</span>
+            <button type="button" onClick={c.notice.undo}>
+              Undo
+            </button>
+          </span>
+        )}
+        <span className="cp-grow" />
+        {control('machine', 'cp-w', 'Machine', machineSaid(c, now), { lit: c.lit === 'machine' })}
+        {control(
+          'folder',
+          'cp-w cp-w--path',
+          'Folder',
+          <span className="cp-path" title={c.folder || undefined}>
+            <bdi>{c.folder || 'no folder'}</bdi>
+          </span>,
+        )}
+      </div>
+      {menu === 'model' && <ModelMenu {...props} />}
+      {menu === 'asks' && <AsksMenu {...props} />}
+      {menu === 'machine' && <MachineMenu {...props} />}
+      {menu === 'folder' && <FolderMenu {...props} />}
+    </section>
   )
 }
 
 /** What the person types to confirm, which is also the word the backend asks for with a request of that weight. */
 const PHRASE = 'erase everything'
 
-export function Settings({ user, owner, display, onSignOut }: { user: string; owner: boolean; display: DisplayRow | null; onSignOut: () => void }) {
+export function Settings({
+  user,
+  owner,
+  display,
+  onSignOut,
+  starting = false,
+}: {
+  user: string
+  owner: boolean
+  display: DisplayRow | null
+  onSignOut: () => void
+  /** Whether the owner starts agents from Pages here, which has settings of its own at the top. */
+  starting?: boolean
+}) {
   const requestDeletion = useMutation(api.account.requestDeletion)
   const now = useNow()
   const [rowError, act] = useAct()
@@ -588,6 +725,8 @@ export function Settings({ user, owner, display, onSignOut }: { user: string; ow
       <header className="list-head">
         <h2>Settings</h2>
       </header>
+      {starting && owner && <StartsWith />}
+      {starting && <PagesChoices display={display} act={act} />}
       {/* A display locked to a page leads back to it from here, and to nowhere else, and is unlocked here */}
       {display?.lockedTo && <LockedHere display={display} lockedTo={display.lockedTo} act={act} />}
       {rowError && (
@@ -599,12 +738,20 @@ export function Settings({ user, owner, display, onSignOut }: { user: string; ow
         <h3>This browser</h3>
         <ul className="rows panel">
           {display && <DisplayItem d={display} here owner={false} now={now} act={act} />}
-          <LivePreviews />
           <li className="row">
-            <span className="row-main">
-              <span className="row-name">{owner ? 'Paired as yours' : 'Paired as a screen'}</span>
-              <span className="row-sub">{owner ? 'Everything on the site can be done from here.' : 'It can open every page and answer on it.'}</span>
-            </span>
+            {/* What a screen may do is said where it can be read: what a browser paired as one can do is not to be looked for */}
+            {owner ? (
+              <span className="row-main row-main--why">
+                <Why about="Paired as yours" tail={<span className="row-name">Paired as yours</span>}>
+                  Everything on the site can be done from here.
+                </Why>
+              </span>
+            ) : (
+              <span className="row-main">
+                <span className="row-name">Paired as a screen</span>
+                <span className="row-sub">It can open every page and answer on it.</span>
+              </span>
+            )}
             <span className="row-actions">
               <button type="button" onClick={onSignOut}>
                 Sign out
@@ -662,17 +809,38 @@ export function Settings({ user, owner, display, onSignOut }: { user: string; ow
         </a>
       </p>
       {erasing && (
-        <Dialog eyebrow="Settings" title="Erase everything" onClose={closeErase}>
+        <Dialog title="Erase everything" onClose={closeErase}>
           <p className="modal-lede">
             This removes every page, its files and every record of them, and signs out every display and machine. It cannot be undone. Afterwards, run{' '}
             <code>it setup</code> to use It again.
           </p>
-          <div className="inline">
-            <input autoFocus aria-label={`Type ${PHRASE} to confirm`} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={PHRASE} />
-            <button type="button" className="danger solid" disabled={busy || typed.trim().toLowerCase() !== PHRASE} onClick={() => void erase()}>
+          {/* What to type, where it stays in sight while it is typed */}
+          <p className="modal-sub erase-type" aria-hidden="true">
+            Type <b>{PHRASE}</b> to confirm.
+          </p>
+          {/* Enter erases once the words are right, so that a phone's keyboard need not be put away to reach the button */}
+          <form
+            className="inline erase-confirm"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!busy && typed.trim().toLowerCase() === PHRASE) void erase()
+            }}
+          >
+            <input
+              autoFocus
+              aria-label={`Type ${PHRASE} to confirm`}
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              enterKeyHint="done"
+              autoCapitalize="none"
+              autoCorrect="off"
+              autoComplete="off"
+              spellCheck={false}
+            />
+            <button type="submit" className="danger solid" disabled={busy || typed.trim().toLowerCase() !== PHRASE}>
               Erase everything
             </button>
-          </div>
+          </form>
           {error && (
             <p className="error" role="alert">
               {error}

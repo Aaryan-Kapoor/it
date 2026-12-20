@@ -15,6 +15,7 @@ import {
   NOUN,
   placeCursor,
   QUEUES,
+  START,
   WAKE_BACK_MS,
   WAKE_MOST,
   WAKES,
@@ -24,10 +25,15 @@ import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, mutation, type QueryCtx, query } from './_generated/server'
-import { destination, dropStopped, madeOf, noLongerWaiting, stoppedSince } from './actions'
+import { destination, dropStopped, madeBefore, madeOf, noLongerWaiting, stoppedSince } from './actions'
 import { artifactBySlug, requireMachine } from './lib/authz'
 import { fail } from './lib/errors'
 import { log } from './lib/log'
+import { byPerson, keyOfPage, UNBOUND } from './lib/workspace'
+
+/** How many workspaces one asking for the inbox looks at. */
+const WORKSPACES_AT_ONCE = 8
+
 import { session } from './schema'
 import { revisionNow } from './state'
 
@@ -35,11 +41,20 @@ async function asClicks(ctx: QueryCtx, rows: Doc<'actions'>[]) {
   const pages = new Map<string, Doc<'artifacts'> | null>()
   // Which revision each page's state is at now: a small record of its own, never the state
   const revisions = new Map<string, number>()
+  const workspaces = new Map<string, Doc<'workspaces'> | null>()
   const out = []
   for (const x of rows) {
     if (!pages.has(x.artifactId)) pages.set(x.artifactId, await ctx.db.get(x.artifactId))
     const a = pages.get(x.artifactId)
     if (!a) continue
+    // Done by the person on a page of a workspace's conversation, which is still the conversation
+    // it is addressed to: its conversation is reopened for it as for what is typed to the workspace
+    let ws: Doc<'workspaces'> | null = null
+    if (x.workspaceId !== undefined && a.workspace === undefined && byPerson(x)) {
+      if (!workspaces.has(x.workspaceId)) workspaces.set(x.workspaceId, await ctx.db.get(x.workspaceId))
+      ws = workspaces.get(x.workspaceId) ?? null
+    }
+    const inWorkspace = ws && ws.machineId === x.machineId && ws.harness === x.harness && ws.conversation === x.sessionId ? ws.key : null
     // What the person acted on may have been replaced since: a click made while a display was
     // out of reach arrives later, and an agent that has published again, or changed the page's
     // state, in between must be told which version and which state it answers. The title is the
@@ -58,7 +73,14 @@ async function asClicks(ctx: QueryCtx, rows: Doc<'actions'>[]) {
       // When the person made it, which for a click that waited in a browser is before It received it
       at: madeOf(x),
       attended: x.attended ?? null,
-      session: x.harness && x.sessionId ? { harness: x.harness, id: x.sessionId } : null,
+      session: x.harness && x.sessionId && x.harness !== UNBOUND ? { harness: x.harness, id: x.sessionId } : null,
+      // A workspace's start, or what the person typed to it, by the workspace's id: done in It and not on a page
+      ...(keyOfPage(a) !== null ? { workspace: keyOfPage(a)! } : {}),
+      // Sent by the small page of a call, which it answered and closed, in the agent's own sentence
+      ...(x.call ? { call: { sentence: x.call.sentence } } : {}),
+      // Done by the person on a page of that workspace's: for the connector, which reopens the
+      // workspace's conversation for it whether or not Auto-wake is on, and never for the agent
+      ...(inWorkspace !== null ? { inWorkspace } : {}),
       version: x.contentVersion,
       ...(x.baseStateRevision === undefined ? {} : { stateRevision: x.baseStateRevision }),
       // Only when it is another version, or another revision: what the person acted on has changed since
@@ -93,9 +115,17 @@ const READ_MOST = 12 * 1024 * 1024
  */
 const CLICK_BESIDE = 2048
 const CLICK_MOST = LIMITS.actionPayloadBytes + CLICK_BESIDE
-/** What a click's record came to, as what it carried, the list of its files, and the most of everything else. */
+/**
+ * What a click's record came to, as what it carried, the list of its files, the receipts of its
+ * earlier takings where it keeps any, and the most of everything else. Those receipts are at
+ * most thirty-two short strings (`EARLIER_MOST`), a little over two kilobytes where each is as
+ * long as a receipt may be, and are counted once the click is read, out of what is left over.
+ */
 const carried = (bytes: TextEncoder, x: Doc<'actions'>) =>
-  bytes.encode(x.payload).length + (x.files ? bytes.encode(JSON.stringify(x.files)).length : 0) + CLICK_BESIDE
+  bytes.encode(x.payload).length +
+  (x.files ? bytes.encode(JSON.stringify(x.files)).length : 0) +
+  (x.claim?.earlier ? bytes.encode(JSON.stringify(x.claim.earlier)).length : 0) +
+  CLICK_BESIDE
 
 async function listeningRows(
   ctx: QueryCtx,
@@ -191,6 +221,149 @@ const madeAfter = (ctx: QueryCtx, machineId: Id<'machines'>, harness: string, se
   })
 
 /**
+ * Which clicks of a conversation that may be reopened are still to be offered, after its last
+ * stop on this machine: those the stop did not take (`madeBefore`). What a stop takes it drops in
+ * steps, and what a step has not come to yet is offered to nobody. It is told by the stop's place
+ * in the order the person's clicks and stops are written in, and never read around by the stop's
+ * time: a click made after a stop, with the backend's clock set back in between, carries an
+ * earlier time than the stop and is to be offered all the same. So what is read is read from
+ * Auto-wake's own moment on, and what the stop took is left out of it and read on past
+ * (`offeredOf`).
+ */
+const afterStop = (machine: Doc<'machines'>, harness: string, sessionId: string) => {
+  const stop = (machine.stops ?? []).find((s) => s.harness === harness && s.sessionId === sessionId)
+  return (x: Doc<'actions'>) => !stop || !madeBefore(x, stop)
+}
+
+/** How many clicks one reading takes on its way past what a stop took. */
+const PAST_AT_ONCE = 100
+
+/** Where a reading of waiting clicks by when each was made has come to: the last click read, by when it was made and when its record was. */
+type ReadTo = { made: number; at: number }
+
+/**
+ * The first `want` clicks that are to be offered of what waits in one way, oldest first by when
+ * each was made: those that `kept` keeps. `rows` reads so many of them, from the start or from
+ * after the last one read.
+ *
+ * What a stop took is waiting until a step of that stop drops it, and is not to be offered. It
+ * is never left out and the reading ended there: any number of such clicks would then stand in
+ * front of what was made since, at every asking, for as long as they wait. The reading goes on
+ * past them, a batch at a time from where the last one ended, until it has as many as are
+ * wanted, has come to the end of what waits, or may read no more at this asking (`more`). Every
+ * click read is counted against what an asking may read, so what one asking reads is bounded
+ * whatever waits. Where nothing is left out, as for a conversation that was not stopped, the
+ * first reading is the only one.
+ */
+async function offeredOf(
+  rows: (n: number, after?: ReadTo) => Promise<Doc<'actions'>[]>,
+  kept: (x: Doc<'actions'>) => boolean,
+  want: number,
+  /** How many clicks may still be read at this asking, asked before each reading after the first. */
+  more: () => number,
+): Promise<Doc<'actions'>[]> {
+  const offered: Doc<'actions'>[] = []
+  let after: ReadTo | undefined
+  for (let n = want; n > 0; n = Math.min(PAST_AT_ONCE, more())) {
+    const batch = await rows(n, after)
+    for (const x of batch) if (offered.length < want && kept(x)) offered.push(x)
+    const last = batch.at(-1)
+    // Enough, or all there is. (A click with no word of when it was made is read only where nothing is left out.)
+    if (offered.length >= want || batch.length < n || last?.madeAt === undefined) break
+    after = { made: last.madeAt, at: last._creationTime }
+  }
+  return offered
+}
+
+/**
+ * How `offeredOf` reads what waits for one conversation on a machine, made after `since`
+ * (`madeAfter`): from the start, or from after the last click read, which is first the clicks
+ * made in the same moment whose records came later, and then those made later.
+ */
+const routeRows =
+  (ctx: QueryCtx, read: (rows: Doc<'actions'>[]) => Doc<'actions'>[], machineId: Id<'machines'>, harness: string, sessionId: string, since: number) =>
+  async (n: number, after?: ReadTo): Promise<Doc<'actions'>[]> => {
+    if (!after) return read(await madeAfter(ctx, machineId, harness, sessionId, since).take(n))
+    const same = read(
+      await ctx.db
+        .query('actions')
+        .withIndex('by_route_made', (q) =>
+          q
+            .eq('machineId', machineId)
+            .eq('delivery', 'pending')
+            .eq('harness', harness)
+            .eq('sessionId', sessionId)
+            .eq('madeAt', after.made)
+            .gt('_creationTime', after.at),
+        )
+        .take(n),
+    )
+    if (same.length === n) return same
+    const later = read(
+      await ctx.db
+        .query('actions')
+        .withIndex('by_route_made', (q) =>
+          q.eq('machineId', machineId).eq('delivery', 'pending').eq('harness', harness).eq('sessionId', sessionId).gt('madeAt', after.made),
+        )
+        .take(n - same.length),
+    )
+    return [...same, ...later]
+  }
+
+/** The same for the clicks of one conversation that say in one way whether the person was there: said so (`true`), or as an earlier site kept it, not said at all. */
+const attendedRows =
+  (
+    ctx: QueryCtx,
+    read: (rows: Doc<'actions'>[]) => Doc<'actions'>[],
+    machineId: Id<'machines'>,
+    harness: string,
+    sessionId: string,
+    present: true | undefined,
+    since: number,
+  ) =>
+  async (n: number, after?: ReadTo): Promise<Doc<'actions'>[]> => {
+    const clicks = () => ctx.db.query('actions')
+    if (!after)
+      return read(
+        await clicks()
+          .withIndex('by_attended_route_made', (q) => {
+            const all = q.eq('machineId', machineId).eq('delivery', 'pending').eq('harness', harness).eq('sessionId', sessionId).eq('attended', present)
+            return since > 0 ? all.gt('madeAt', since) : all
+          })
+          .take(n),
+      )
+    const same = read(
+      await clicks()
+        .withIndex('by_attended_route_made', (q) =>
+          q
+            .eq('machineId', machineId)
+            .eq('delivery', 'pending')
+            .eq('harness', harness)
+            .eq('sessionId', sessionId)
+            .eq('attended', present)
+            .eq('madeAt', after.made)
+            .gt('_creationTime', after.at),
+        )
+        .take(n),
+    )
+    if (same.length === n) return same
+    const later = read(
+      await clicks()
+        .withIndex('by_attended_route_made', (q) =>
+          q
+            .eq('machineId', machineId)
+            .eq('delivery', 'pending')
+            .eq('harness', harness)
+            .eq('sessionId', sessionId)
+            .eq('attended', present)
+            .gt('madeAt', after.made),
+        )
+        .take(n - same.length),
+    )
+    return [...same, ...later]
+  }
+
+/**
  * The array inbox for connectors without paging. Listening conversations have reserved
  * places; queues use fixed samples. The paged inbox below advances through every name.
  */
@@ -223,9 +396,9 @@ export const inbox = query({
     // things more. It is read only where the person has switched that on for it on this
     // machine, whatever the connector asks. Only what was done from about then on is read:
     // what had waited longer is not reopened for, and read with the rest, the oldest few of a
-    // conversation, it would stand in front of every later click for good. The same holds for
-    // what was waiting when the person stopped a conversation. And more of each conversation
-    // is read, since one reopening carries all that is waiting for it.
+    // conversation, it would stand in front of every later click for good. What was waiting
+    // when the person stopped a conversation is not reopened for either (`afterStop`). And more
+    // of each conversation is read, since one reopening carries all that is waiting for it.
     //
     // Where what may still be read is short, each queue yet to be read has the same share of
     // it, so that none goes unread behind another, and spends it on what has waited longest
@@ -241,7 +414,6 @@ export const inbox = query({
         from = on.since - WAKE_BACK_MS
       }
       const each = reopened ? WAKE_MOST : 2
-      const stoppedAt = (sessionId: string) => (reopened ? ((machine.stops ?? []).find((s) => s.harness === harness && s.sessionId === sessionId)?.at ?? 0) : 0)
       const found: string[] = []
       // How many clicks this queue may read now, of the `n` wanted, each taken to be as large as a click can be
       const until = left - left / (asked.length - nth)
@@ -278,11 +450,12 @@ export const inbox = query({
       for (const [foundAt, sessionId] of found.entries()) {
         if (rows.length >= BUDGET) break
         const want = Math.min(each, BUDGET - rows.length)
-        const since = Math.max(from - 1, stoppedAt(sessionId))
+        const since = from - 1
+        const kept = reopened ? afterStop(machine, harness, sessionId) : () => true
         // What was read of the queue's oldest holds this conversation's own oldest, in their
         // order. Where that is all the queue has, or as many as are wanted, it is what reading
         // the conversation would give, and the conversation is not read.
-        const known = oldest.filter((x) => x.sessionId === sessionId && madeOf(x) > since)
+        const known = oldest.filter((x) => x.sessionId === sessionId && madeOf(x) > since && kept(x))
         if (all || known.length >= want) {
           rows.push(...known.slice(0, want))
           continue
@@ -297,7 +470,10 @@ export const inbox = query({
           rows.push(...known)
           continue
         }
-        rows.push(...read(await madeAfter(ctx, machine._id, harness, sessionId, since).take(now)))
+        // What a stop took of it is read on past, as far as this queue's share reaches with a
+        // click's room kept for each conversation still to come
+        const rest = found.length - foundAt - 1
+        rows.push(...(await offeredOf(routeRows(ctx, read, machine._id, harness, sessionId, since), kept, now, () => may(PAST_AT_ONCE, rest))))
       }
     }
     const seen = new Set<string>()
@@ -330,8 +506,18 @@ export const inboxPage = query({
      * one refuses it.
      */
     held: v.optional(v.array(v.object({ harness: v.string(), id: v.string(), since: v.number() }))),
+    /**
+     * Asked by a connector that starts workspaces, where the backend names `TAKES.workspaces`:
+     * the starts this machine is to make, and what the person typed to a workspace begun here,
+     * answered in it, or did on one of its pages, whether or not its conversation is open and
+     * whether or not Auto-wake is on, since the person is working in it in It. What a page of it,
+     * or the small page of one of its calls, sent with no sign of anyone at it is not among these
+     * (`offeredUnder`). `after` is the id of the last workspace the previous asking came to, or
+     * empty to begin at the first, and the answer says where this one ended.
+     */
+    workspaces: v.optional(v.object({ after: v.string() })),
   },
-  handler: async (ctx, { listening, queues, after, held }) => {
+  handler: async (ctx, { listening, queues, after, held, workspaces }) => {
     const { user, machine } = await requireMachine(ctx)
     let left = READ_MOST
     const bytes = new TextEncoder()
@@ -343,6 +529,40 @@ export const inboxPage = query({
     const here = new Set(listening.map((s) => `${s.harness}:${s.id}`))
     const named = [...listening, ...(held ?? []).filter((s) => !here.has(`${s.harness}:${s.id}`))]
     const rows = await listeningRows(ctx, user, machine, named, read)
+    // A few workspaces at each asking, and the next few at the next, each with as much as one
+    // reopening carries. A start goes by itself, before anything typed to its workspace. What
+    // was typed before It knew the workspace's conversation waits for that, and is not offered.
+    let workspacesAfter = ''
+    if (workspaces) {
+      let cursor = workspaces.after
+      for (let n = 0; n < WORKSPACES_AT_ONCE; n++) {
+        if (rows.length + WAKE_MOST > 150 || left < 2 * (WAKE_MOST + 1) * CLICK_MOST) break
+        const head = await ctx.db
+          .query('actions')
+          .withIndex('by_machine_workspace', (q) =>
+            q
+              .eq('machineId', machine._id)
+              .eq('delivery', 'pending')
+              .gt('workspaceId', cursor as Id<'workspaces'>),
+          )
+          .first()
+        if (!head?.workspaceId) {
+          cursor = ''
+          break
+        }
+        read([head])
+        cursor = head.workspaceId
+        const its = read(
+          await ctx.db
+            .query('actions')
+            .withIndex('by_machine_workspace', (q) => q.eq('machineId', machine._id).eq('delivery', 'pending').eq('workspaceId', head.workspaceId))
+            .take(WAKE_MOST),
+        )
+        if (its[0]?.name === START) rows.push(its[0])
+        else rows.push(...its.filter((x) => x.harness !== UNBOUND && x.name !== START))
+      }
+      workspacesAfter = cursor
+    }
     const next: { harness: string; id: string }[] = []
     const asked = [...new Set(queues ?? [])].filter((h) => ([...QUEUES, ...WAKES] as readonly string[]).includes(h)).slice(0, 8)
     for (const [nth, harness] of asked.entries()) {
@@ -383,23 +603,20 @@ export const inboxPage = query({
       next.push({ harness, id: cursor })
       for (const [n, sessionId] of found.entries()) {
         const rest = found.length - n - 1
-        const stopped = reopened ? ((machine.stops ?? []).find((s) => s.harness === harness && s.sessionId === sessionId)?.at ?? 0) : 0
-        const since = Math.max(from - 1, stopped)
+        const since = from - 1
+        const kept = reopened ? afterStop(machine, harness, sessionId) : () => true
         // Leave four reads and two response places for each later conversation, and two
         // reads for this conversation's attended lookup. Extra places carry its oldest work.
+        // What a stop took of it is read on past, with the same reads left for what is still to
+        // be looked at, here and in each later conversation
         const want = Math.min(each, places - 2 * rest, may() - 4 * rest - 2)
-        const batch = read(await madeAfter(ctx, machine._id, harness, sessionId, since).take(want))
+        const batch = await offeredOf(routeRows(ctx, read, machine._id, harness, sessionId, since), kept, want, () => may() - 4 * rest - 2)
         if (batch.length && batch.every((c) => c.attended === false)) {
           const attended: Doc<'actions'>[] = []
-          for (const present of [true, undefined]) {
-            const first = await ctx.db
-              .query('actions')
-              .withIndex('by_attended_route_made', (q) => {
-                const all = q.eq('machineId', machine._id).eq('delivery', 'pending').eq('harness', harness).eq('sessionId', sessionId).eq('attended', present)
-                return since > 0 ? all.gt('madeAt', since) : all
-              })
-              .first()
-            if (first) attended.push(...read([first]))
+          for (const present of [true, undefined] as const) {
+            // The oldest in each form that the stop did not take, with a read left for the other form
+            const rows = attendedRows(ctx, read, machine._id, harness, sessionId, present, since)
+            attended.push(...(await offeredOf(rows, kept, 1, () => may() - 4 * rest - (present ? 1 : 0))))
           }
           attended.sort((a, b) => madeOf(a) - madeOf(b) || a._creationTime - b._creationTime)
           if (attended[0]) {
@@ -420,6 +637,7 @@ export const inboxPage = query({
         rows.filter((x) => !seen.has(x._id) && seen.add(x._id)),
       ),
       after: next,
+      ...(workspaces ? { workspaces: { after: workspacesAfter } } : {}),
     }
   },
 })
@@ -653,17 +871,100 @@ export const get = query({
 })
 
 /**
+ * A receipt: what one taking of a click to hand it over is known by. The machine that takes the
+ * click makes it, before it asks, so that a taking whose answer was lost on its way can be asked
+ * for again under the same one. Every later word of that hand-over names it: keeping the hold,
+ * giving the click back, setting it aside, and saying that it was handed over. A word that names
+ * another receipt, or none, says nothing of this taking. The click's id alone cannot tell two
+ * takings apart: a machine that lost its hold and took the click again has taken the same click.
+ */
+const receiptOf = v.string()
+const RECEIPT = /^[A-Za-z0-9_-]{16,64}$/
+/** The receipts of the clicks a list names, each beside the click's id. */
+const receipts = v.optional(v.array(v.object({ id: v.id('actions'), receipt: receiptOf })))
+const receiptFor = (named: { id: Id<'actions'>; receipt: string }[] | undefined, id: Id<'actions'>) => named?.find((r) => r.id === id)?.receipt
+/**
+ * Whether a click's last taking was made with no receipt: by a machine whose It is from before
+ * receipts, or before takings were kept at all. Such a machine goes on as it did. What it says
+ * without a receipt is taken of a click that was last taken without one, and of no other: a
+ * click taken with a receipt is not kept, given back, set aside or said to be handed over by
+ * anything that does not name that receipt, but for an agent's or a person's own `it ack`.
+ */
+const unreceipted = (x: Doc<'actions'>) => x.claim?.receipt === undefined
+/** Whether this machine's taking of a click that the receipt names is still the click's last. */
+const holds = (x: Doc<'actions'>, receipt: string, machine: Doc<'machines'>) => x.claim?.receipt === receipt && x.claim.machineId === machine._id
+/** Whether what a machine says of a click, by a receipt or by none, is said of the click's last taking. */
+const lastTaking = (x: Doc<'actions'>, receipt: string | undefined, machine: Doc<'machines'>) =>
+  receipt === undefined ? unreceipted(x) : holds(x, receipt, machine)
+/**
+ * How many receipts of a click's earlier takings are kept with it. A machine gives up on a click
+ * after a handful of takings, and takes it again only once its conversation is heard from again
+ * or the person asks, so this is many times what comes between an asking and the same asking
+ * arriving late. Past it the oldest is let go of, so that a click's record stays small however
+ * often the click is taken.
+ */
+const EARLIER_MOST = 32
+/**
+ * Whether a receipt is spent on a click: an earlier taking of the click was made under it, and
+ * another taking has been made since. Such a receipt is never taken for a new one, however late
+ * an asking under it arrives: taken afresh under it, the click would be held by a taking whose
+ * every word, also the ones said before the takings between, counted again as the last one's.
+ */
+const spent = (x: Doc<'actions'>, receipt: string) => x.claim?.earlier?.includes(receipt) === true
+/**
+ * The receipts of a click's earlier takings as they stand once another taking is made: those
+ * kept so far and the one of the taking that was the last until now, where it had one, the
+ * newest of them last and no more than `EARLIER_MOST`. A click kept before these were has none yet.
+ */
+function earlierOnce(x: Doc<'actions'>): string[] {
+  const was = x.claim?.receipt
+  const kept = x.claim?.earlier ?? []
+  return was === undefined || kept.includes(was) ? kept : [...kept, was].slice(-EARLIER_MOST)
+}
+
+/** The record of when a conversation was last heard from again on a machine, where there is one. */
+const returnOf = (ctx: QueryCtx, machineId: Id<'machines'>, harness: string, sessionId: string) =>
+  ctx.db
+    .query('deliveryReturns')
+    .withIndex('by_machine_session', (q) => q.eq('machineId', machineId).eq('harness', harness).eq('sessionId', sessionId))
+    .unique()
+/**
+ * Which time of a conversation being heard from again on a machine was the last, as the machine
+ * numbers them: nothing where it never has been, or not for a month.
+ */
+async function generationOf(ctx: QueryCtx, machineId: Id<'machines'>, harness: string | undefined, sessionId: string | undefined): Promise<number> {
+  if (harness === undefined || sessionId === undefined) return 0
+  return (await returnOf(ctx, machineId, harness, sessionId))?.generation ?? 0
+}
+
+/**
  * Leases clicks for delivery. Returns the ones this caller now holds. A connector that is about
  * to deliver into a conversation says which (`for`): a click that has since been addressed to
  * another conversation or another machine, because its page changed hands, is then left alone.
+ *
+ * The taking is known by the receipt the caller made for it. Asked again under the same
+ * receipt, as after an answer that was lost, a click that taking still holds is held still. One
+ * it no longer holds is not taken afresh under it: what was done under that receipt is over.
+ * That holds once another taking has been made since as well, and has itself come to an end:
+ * the click keeps the receipts of its earlier takings (`spent`), and an asking under one of
+ * them, which may arrive long after it was made, takes nothing.
  */
 export const claim = mutation({
-  args: { ids: v.array(v.id('actions')), for: v.optional(session) },
-  handler: async (ctx, { ids, for: expected }) => {
+  args: { ids: v.array(v.id('actions')), for: v.optional(session), receipt: v.optional(receiptOf) },
+  handler: async (ctx, { ids, for: expected, receipt }) => {
     const { user, machine } = await requireMachine(ctx)
+    if (receipt !== undefined && !RECEIPT.test(receipt)) fail('invalid', 'That is not a receipt.')
     const now = Date.now()
     const held = []
     const adopted = new Set<string>()
+    // Which time of its conversation being heard from again each taking is made under: a
+    // setting aside it ends in counts only where that is still the last (`park`)
+    const generations = new Map<string, number>()
+    const generation = async (harness: string | undefined, sessionId: string | undefined) => {
+      const key = `${harness}:${sessionId}`
+      if (!generations.has(key)) generations.set(key, await generationOf(ctx, machine._id, harness, sessionId))
+      return generations.get(key)!
+    }
     for (const id of ids.slice(0, 50)) {
       const x = await ctx.db.get(id)
       if (!x || x.userId !== user._id) continue
@@ -672,9 +973,24 @@ export const claim = mutation({
         // with when it was made: a page can change hands a moment before its waiting clicks
         // are addressed afresh. A page whose machine is gone may be taken by any of the
         // person's machines, for the conversation it belongs to.
-        const to = await destination(ctx, x.artifactId)
+        const to = await destination(ctx, x)
         if ((to.machineId !== undefined && to.machineId !== machine._id) || to.harness !== expected.harness || to.sessionId !== expected.id) continue
       }
+      if (receipt !== undefined && holds(x, receipt, machine)) {
+        // The same taking asked for again: held still where its hold has not run out, and otherwise over
+        if (x.delivery !== 'leased' || (x.leaseExpiresAt ?? 0) < now) continue
+        // Unless its conversation was stopped since it was taken, and the stop's steps have not
+        // come to it yet: it goes with the stop now, and is given out no more
+        if (await stoppedSince(ctx, x)) {
+          await dropStopped(ctx, x)
+          continue
+        }
+        held.push(id)
+        continue
+      }
+      // A receipt that an earlier taking of this click was made under, asked under again after
+      // a later taking: that taking is over, and the click is not taken under its receipt again
+      if (receipt !== undefined && spent(x, receipt)) continue
       const free = x.delivery === 'pending' || (x.delivery === 'leased' && (x.leaseExpiresAt ?? 0) < now)
       if (!free) continue
       // Stopped with its conversation, and not yet marked so: it is marked now, and not given out
@@ -682,8 +998,27 @@ export const claim = mutation({
         await dropStopped(ctx, x)
         continue
       }
-      await ctx.db.patch(id, { delivery: 'leased', leaseMachineId: machine._id, leaseExpiresAt: now + LEASE_MS })
+      const earlier = earlierOnce(x)
+      await ctx.db.patch(id, {
+        delivery: 'leased',
+        leaseMachineId: machine._id,
+        leaseExpiresAt: now + LEASE_MS,
+        // This taking, in the place of whichever was the click's last: what is said by an earlier one's receipt is said of it no more
+        claim: {
+          ...(receipt === undefined ? {} : { receipt }),
+          session: expected ?? null,
+          machineId: machine._id,
+          generation: await generation(expected?.harness ?? x.harness, expected?.id ?? x.sessionId),
+          // And the receipts of the takings before this one, by which an asking under one of them that arrives late is known
+          ...(earlier.length ? { earlier } : {}),
+        },
+      })
       held.push(id)
+      // A workspace's start taken by its machine for the first time: one of the steps the workspace shows, with its time
+      if (x.name === START && x.workspaceId) {
+        const ws = await ctx.db.get(x.workspaceId)
+        if (ws && ws.claimedAt === undefined) await ctx.db.patch(ws._id, { claimedAt: now })
+      }
       // A page whose machine is gone, taken for the conversation it belongs to, is this
       // machine's from now on: its conversation is here. Left with the machine that is gone, it
       // would be heard only while that conversation happened to be open, and could never be
@@ -703,16 +1038,27 @@ export const claim = mutation({
   },
 })
 
-/** Keeps hold of clicks this machine has leased and is still waiting to hand over. Returns the ones it still holds. */
+/**
+ * Keeps hold of clicks this machine has leased and is still waiting to hand over, each by the
+ * receipt of the taking that holds it. Returns the ones it still holds: a click this machine
+ * has taken again since, under another receipt, is not kept by the earlier one.
+ */
 export const renew = mutation({
-  args: { ids: v.array(v.id('actions')) },
-  handler: async (ctx, { ids }) => {
+  args: { ids: v.array(v.id('actions')), receipts },
+  handler: async (ctx, { ids, receipts: named }) => {
     const { user, machine } = await requireMachine(ctx)
     const now = Date.now()
     const held = []
     for (const id of ids.slice(0, 50)) {
       const x = await ctx.db.get(id)
       if (!x || x.userId !== user._id || x.delivery !== 'leased' || x.leaseMachineId !== machine._id || (x.leaseExpiresAt ?? 0) < now) continue
+      if (!lastTaking(x, receiptFor(named, id), machine)) continue
+      // Stopped with its conversation while this machine held it, and the stop's steps have not
+      // come to it yet: it goes with the stop, and the machine, told it holds it no more, gives it out no more
+      if (await stoppedSince(ctx, x)) {
+        await dropStopped(ctx, x)
+        continue
+      }
       await ctx.db.patch(id, { leaseExpiresAt: now + LEASE_MS })
       held.push(id)
     }
@@ -723,24 +1069,28 @@ export const renew = mutation({
 /**
  * Of clicks a machine was holding and no longer holds, the ones that are somebody else's to
  * deliver by now, or have been delivered by somebody else: waiting again, held by another
- * machine, held by this one past the time it had them for, or handed over by another machine
+ * machine, held by this one past the time it had them for or under a later taking than the one
+ * the receipt names, or handed over by another machine
  * (to an agent that was waiting for it there). A click that this machine itself said was handed
  * over (as an agent on it does with `it ack`), that was stopped, or that is gone, is nobody
  * else's, and is not among them. A machine that is running something for a click asks this to
  * tell a click it has lost from one that is simply done with.
  */
 export const lost = query({
-  args: { ids: v.array(v.id('actions')) },
-  handler: async (ctx, { ids }) => {
+  args: { ids: v.array(v.id('actions')), receipts },
+  handler: async (ctx, { ids, receipts: named }) => {
     const { user, machine } = await requireMachine(ctx)
     const now = Date.now()
     const theirs = []
     for (const id of ids.slice(0, 50)) {
       const x = await ctx.db.get(id)
       if (!x || x.userId !== user._id) continue
+      // Held under another taking than the one asked about, also one of this machine's own
+      const receipt = receiptFor(named, id)
+      const another = receipt !== undefined && !holds(x, receipt, machine)
       if (
         x.delivery === 'pending' ||
-        (x.delivery === 'leased' && (x.leaseMachineId !== machine._id || (x.leaseExpiresAt ?? 0) < now)) ||
+        (x.delivery === 'leased' && (x.leaseMachineId !== machine._id || (x.leaseExpiresAt ?? 0) < now || another)) ||
         (x.delivery === 'handed_off' && x.route !== 'stopped' && x.handedBy !== undefined && x.handedBy !== machine._id)
       )
         theirs.push(id)
@@ -755,7 +1105,7 @@ export const lost = query({
  * hands since.
  */
 async function backToWaiting(ctx: QueryCtx, x: Doc<'actions'>) {
-  const to = await destination(ctx, x.artifactId)
+  const to = await destination(ctx, x)
   const stillAside = x.parkedBy !== undefined && to.machineId === x.parkedBy && to.harness === x.harness && to.sessionId === x.sessionId
   return {
     delivery: 'pending' as const,
@@ -777,13 +1127,26 @@ async function mine(ctx: QueryCtx, id: Doc<'actions'>['_id']) {
  * The click reached the agent. `route` says how: an add-on, the harness's own queue, a waiting CLI.
  * The answer says whether it had already been handed over, with when the click was made and
  * which harness it was for: what a machine needs to count a delivery once, and nothing of the click.
+ *
+ * A hand-over is said by the receipt of the taking that made it, and counts only while that
+ * taking is the click's last. Said late, once the click has been taken again, on the same
+ * machine or another, it says nothing of the later taking and is refused. It counts where the
+ * hold itself has run out or was given back meanwhile and nothing has taken the click since, as
+ * when the connector that handed it over was started again: the agent has the click, and what
+ * was given back only waits to be told so. `manual` is an agent or a person saying with `it ack`
+ * that they have it, which is no machine's word about a taking and needs no receipt.
  */
 export const handedOff = mutation({
-  args: { id: v.id('actions'), route: v.string() },
-  handler: async (ctx, { id, route }) => {
+  args: { id: v.id('actions'), route: v.string(), receipt: v.optional(receiptOf) },
+  handler: async (ctx, { id, route, receipt }) => {
     const { x, machine } = await mine(ctx, id)
     const said = (already: boolean) => ({ already, at: x.createdAt, harness: x.harness ?? null })
-    if (x.delivery === 'handed_off') return said(true)
+    const manual = route === 'manual'
+    if (x.delivery === 'handed_off') {
+      // The same hand-over said again, an `it ack`, or a click a stop took: there is nothing more to do
+      if (manual || x.route === 'stopped' || lastTaking(x, receipt, machine)) return said(true)
+      fail('conflict', 'That is said of another hand-over of this click than the one it was handed over by.')
+    }
     if (x.delivery === 'leased' && x.leaseMachineId !== machine._id && (x.leaseExpiresAt ?? 0) > Date.now())
       fail('conflict', 'Another machine is delivering this.')
     // Stopped with its conversation while it was on its way: it counts as stopped, and not as
@@ -792,6 +1155,15 @@ export const handedOff = mutation({
       await dropStopped(ctx, x)
       return said(true)
     }
+    // Said of a taking that is not the click's last: by an earlier receipt, once the click was
+    // taken again, or by none, of a click taken with one. The later taking has handed nothing over
+    if (!manual && !lastTaking(x, receipt, machine))
+      fail(
+        'conflict',
+        receipt === undefined
+          ? 'This click was taken with a receipt, and this word of it has none. Update It on this machine.'
+          : 'That receipt is of a hand-over that no longer holds this click.',
+      )
     await ctx.db.patch(id, {
       delivery: 'handed_off',
       leaseMachineId: undefined,
@@ -817,13 +1189,13 @@ export const settle = mutation({
   },
 })
 
-/** Gives a leased click back, when it could not be delivered after all. */
+/** Gives a leased click back, when it could not be delivered after all: only the taking its receipt names, while that holds the click. */
 export const release = mutation({
-  args: { id: v.id('actions') },
-  handler: async (ctx, { id }) => {
+  args: { id: v.id('actions'), receipt: v.optional(receiptOf) },
+  handler: async (ctx, { id, receipt }) => {
     const { x, machine } = await mine(ctx, id)
     // Back in the queue, addressed to whoever owns the page now: it may have changed hands meanwhile
-    if (x.delivery === 'leased' && x.leaseMachineId === machine._id) {
+    if (x.delivery === 'leased' && x.leaseMachineId === machine._id && lastTaking(x, receipt, machine)) {
       // Stopped with its conversation while this machine had it: it goes back to nobody
       if (await stoppedSince(ctx, x)) await dropStopped(ctx, x)
       else await ctx.db.patch(id, await backToWaiting(ctx, x))
@@ -852,7 +1224,7 @@ export const recover = query({
         rows.push({ id, click: null })
         continue
       }
-      const to = await destination(ctx, x.artifactId)
+      const to = await destination(ctx, x)
       const [click] = to.machineId !== undefined && to.machineId !== machine._id ? [] : await asClicks(ctx, [{ ...x, ...to }])
       rows.push({ id, click: click ?? null })
     }
@@ -897,13 +1269,24 @@ export const giveBackBatch = mutation({
 export const park = mutation({
   args: {
     id: v.id('actions'),
+    /** The receipt of the taking that gave up on it. Another taking since, also on this machine, has not given up on it. */
+    receipt: v.optional(receiptOf),
     /** The conversation the machine was trying to deliver it into. If the click is for another by now, it is left as it is. */
     for: v.optional(session),
     /** The conversation takes nothing at all (its thread is gone): everything else waiting for it is set aside with this click. */
     all: v.optional(v.boolean()),
   },
-  /** True once the click has stopped being this machine's to deliver: set aside, gone elsewhere, or handed over. False when another machine holds it now, and the asking has to be repeated. */
-  handler: async (ctx, { id, for: tried, all }): Promise<boolean> => {
+  /**
+   * True once the click has stopped being this machine's to deliver: set aside, gone elsewhere,
+   * or handed over. False when another machine holds it now, and the asking has to be repeated.
+   * `again` where it was not set aside and is to be tried afresh: the taking that gave up on it
+   * is no longer its last, or its conversation has been heard from again since that taking was
+   * made, so that what stood in the way may be over, or that taking gave up on it once before
+   * and the click has come back since. Only a machine that names a receipt is
+   * answered `again`: one from before receipts reads every answer but `false` as set aside, and
+   * what it asks is done as it always was.
+   */
+  handler: async (ctx, { id, for: tried, all, receipt }): Promise<boolean | 'again'> => {
     const { x, machine } = await mine(ctx, id)
     if (x.delivery === 'handed_off' || x.machineId !== machine._id) return true
     // Addressed to another conversation since this machine tried it (its page changed hands on
@@ -912,26 +1295,56 @@ export const park = mutation({
     // Another machine may have taken it meanwhile (this one's lease ran out while its command
     // was still running). What that machine holds is left exactly as it is.
     if (x.delivery === 'leased' && x.leaseMachineId !== machine._id && (x.leaseExpiresAt ?? 0) > Date.now()) return false
+    // And so is a click whose last taking is not the one that gave up on it, whether that later
+    // taking still holds it or its hold has run out or been given back: the later one has had
+    // its tries or is having them. Said by an earlier receipt, the click is to be tried afresh.
+    // Said by none, of a click taken with one, it is not the asker's to set aside at all.
+    if (!lastTaking(x, receipt, machine)) return receipt === undefined ? true : 'again'
     // Stopped with its conversation while this machine was trying: it is marked so, and not
     // set aside or sent on under another address, where the stop would not be found again
     if (await stoppedSince(ctx, x)) {
       await dropStopped(ctx, x)
       return true
     }
+    // The taking has given up on this click once already, and the click is back since: the
+    // person asked for it to be tried again, or its page came back to this conversation. The
+    // same word, said again and arrived late, is not a second giving up, and sets nothing aside
+    if (receipt !== undefined && x.claim?.gaveUp) return 'again'
+    // The conversation has been heard from again since the taking that gave up was made: it
+    // came back while that delivery was ending. What stood in the way may well be over, so the
+    // click is not set aside, and goes back to waiting to be tried afresh. A machine from before
+    // receipts cannot be told so, and its click is set aside as it asks, under the number of the
+    // last time, so that the next time the conversation is heard from gives it back.
+    const current = await generationOf(ctx, machine._id, x.harness, x.sessionId)
+    if (receipt !== undefined && (x.claim?.generation ?? 0) !== current) {
+      if (x.delivery === 'leased' && x.leaseMachineId === machine._id) await ctx.db.patch(id, await backToWaiting(ctx, x))
+      return 'again'
+    }
     // The page may have changed hands while this machine was trying. Then the click is not
     // set aside at all: it goes to whoever owns the page now, who has not tried it yet.
-    const to = await destination(ctx, x.artifactId)
+    const to = await destination(ctx, x)
     const moved = to.machineId !== machine._id || to.harness !== x.harness || to.sessionId !== x.sessionId
     await ctx.db.patch(id, {
-      ...(moved ? { ...to, parkedBy: undefined } : { machineId: undefined, parkedBy: machine._id }),
+      ...(moved
+        ? { ...to, parkedBy: undefined, parkedGeneration: undefined }
+        : { machineId: undefined, parkedBy: machine._id, parkedGeneration: current, workspaceId: to.workspaceId }),
       delivery: 'pending',
       leaseMachineId: undefined,
       leaseExpiresAt: undefined,
+      // Kept with the taking that it has given up, so that this is done once for it. A taking with no receipt cannot be told from the next one
+      ...(receipt !== undefined && x.claim ? { claim: { ...x.claim, gaveUp: true } } : {}),
     })
     // The rest are set aside by what was decided now: one the person asks to have tried again
-    // after this, before the rest is reached, is tried again and not set aside by it
+    // after this, before the rest is reached, is tried again and not set aside by it. And only
+    // for as long as the conversation is not heard from again: a step that comes after that sets nothing aside
     if (all && !moved && x.harness && x.sessionId)
-      await ctx.scheduler.runAfter(0, internal.delivery.parkRest, { machineId: machine._id, harness: x.harness, sessionId: x.sessionId, decidedAt: Date.now() })
+      await ctx.scheduler.runAfter(0, internal.delivery.parkRest, {
+        machineId: machine._id,
+        harness: x.harness,
+        sessionId: x.sessionId,
+        decidedAt: Date.now(),
+        generation: current,
+      })
     return true
   },
 })
@@ -973,48 +1386,87 @@ export const holdBack = mutation({
  * front of clicks that can be delivered. What stood in the way is often over an hour later, and
  * the sign of that is the conversation itself: open again and asking for its clicks. Left
  * aside then, they would wait until the person told the agent to go and look.
+ *
+ * Each such time is numbered, by the machine's own count of them, and the number is kept for
+ * the conversation. A delivery that was still ending as the conversation came back may set its
+ * click aside, or schedule the rest to be set aside, after this has looked and found nothing:
+ * so every taking of a click is made under the number that was the last by then, and a setting
+ * aside that was decided under an earlier number than the last sets nothing aside (`park`,
+ * `parkRest`). What is given back is what was set aside before this time, and what a later
+ * setting aside puts there stays.
  */
 export const unpark = mutation({
   args: { for: session },
   handler: async (ctx, { for: s }): Promise<number> => {
     const { user, machine } = await requireMachine(ctx)
-    const aside = await ctx.db
-      .query('actions')
-      .withIndex('by_user_route', (q) =>
-        q
-          .eq('userId', user._id)
-          .eq('delivery', 'pending')
-          .eq('harness', s.harness)
-          .eq('sessionId', s.id)
-          .eq('machineId', undefined)
-          .eq('parkedBy', machine._id),
-      )
-      .take(50)
-    // This machine's again, as they were before it set them aside
-    for (const x of aside) await ctx.db.patch(x._id, { machineId: machine._id, parkedBy: undefined })
+    const generation = (machine.returns ?? 0) + 1
+    await ctx.db.patch(machine._id, { returns: generation })
+    const was = await returnOf(ctx, machine._id, s.harness, s.id)
+    if (was) await ctx.db.patch(was._id, { generation, at: Date.now() })
+    else await ctx.db.insert('deliveryReturns', { userId: user._id, machineId: machine._id, harness: s.harness, sessionId: s.id, generation, at: Date.now() })
+    const given = await giveBackAside(ctx, user._id, machine._id, s, generation)
     // However many there are: the rest follow a batch at a time, by themselves
-    if (aside.length === 50) await ctx.scheduler.runAfter(0, internal.delivery.unparkRest, { userId: user._id, machineId: machine._id, for: s })
-    return aside.length
+    if (given === 50) await ctx.scheduler.runAfter(0, internal.delivery.unparkRest, { userId: user._id, machineId: machine._id, for: s, generation })
+    return given
   },
 })
 
-/** The rest of what a machine had set aside for a conversation that is back, a batch at a time. */
+/**
+ * Gives back one batch of what a machine set aside for a conversation before the time of its
+ * being heard from again that `generation` numbers: this machine's again, as they were before
+ * it set them aside. What was set aside since that time stays. With no time named, as a step
+ * that was scheduled before they were numbered asks, everything that was set aside is given back.
+ */
+async function giveBackAside(
+  ctx: Parameters<typeof dropStopped>[0],
+  userId: Id<'users'>,
+  machineId: Id<'machines'>,
+  s: { harness: string; id: string },
+  generation: number | undefined,
+): Promise<number> {
+  const aside = await ctx.db
+    .query('actions')
+    .withIndex('by_user_parked', (q) => {
+      const of = q
+        .eq('userId', userId)
+        .eq('delivery', 'pending')
+        .eq('harness', s.harness)
+        .eq('sessionId', s.id)
+        .eq('machineId', undefined)
+        .eq('parkedBy', machineId)
+      // What was set aside before these times were numbered carries no number, and stands before every number
+      return generation === undefined ? of : of.lt('parkedGeneration', generation)
+    })
+    .take(50)
+  for (const x of aside) {
+    // What a stop took meanwhile is not given back to be delivered
+    if (await stoppedSince(ctx, x)) await dropStopped(ctx, x)
+    else await ctx.db.patch(x._id, { machineId, parkedBy: undefined, parkedGeneration: undefined })
+  }
+  return aside.length
+}
+
+/**
+ * The rest of what a machine had set aside for a conversation that is back, a batch at a time.
+ * Once the conversation has been heard from yet again, that later time gives back all that this
+ * one would and goes on by itself, and this one stops.
+ */
 export const unparkRest = internalMutation({
-  args: { userId: v.id('users'), machineId: v.id('machines'), for: session },
-  handler: async (ctx, { userId, machineId, for: s }) => {
-    const aside = await ctx.db
-      .query('actions')
-      .withIndex('by_user_route', (q) =>
-        q.eq('userId', userId).eq('delivery', 'pending').eq('harness', s.harness).eq('sessionId', s.id).eq('machineId', undefined).eq('parkedBy', machineId),
-      )
-      .take(50)
-    for (const x of aside) await ctx.db.patch(x._id, { machineId, parkedBy: undefined })
-    if (aside.length === 50) await ctx.scheduler.runAfter(0, internal.delivery.unparkRest, { userId, machineId, for: s })
+  args: { userId: v.id('users'), machineId: v.id('machines'), for: session, generation: v.optional(v.number()) },
+  handler: async (ctx, { userId, machineId, for: s, generation }) => {
+    if (generation !== undefined && (await generationOf(ctx, machineId, s.harness, s.id)) !== generation) return null
+    if ((await giveBackAside(ctx, userId, machineId, s, generation)) === 50)
+      await ctx.scheduler.runAfter(0, internal.delivery.unparkRest, { userId, machineId, for: s, generation })
     return null
   },
 })
 
-/** Sets aside everything else waiting for a conversation that takes nothing, a batch at a time, however much there is. */
+/**
+ * Sets aside everything else waiting for a conversation that takes nothing, a batch at a time,
+ * however much there is, and only for as long as the conversation has not been heard from again
+ * since the click that took nothing was set aside. A step that comes after it has been sets
+ * nothing aside, and what is waiting is tried afresh.
+ */
 export const parkRest = internalMutation({
   args: {
     machineId: v.id('machines'),
@@ -1022,13 +1474,17 @@ export const parkRest = internalMutation({
     sessionId: v.string(),
     /** When the machine found that the conversation takes nothing. Absent from what was scheduled before this was carried. */
     decidedAt: v.optional(v.number()),
+    /** Which time of the conversation being heard from again was the last when that was found. Absent from what was scheduled before these were numbered, which goes on as it was scheduled. */
+    generation: v.optional(v.number()),
     /**
      * Where the last batch stopped, by when its last click was made and when its record was:
      * what is passed over below stays in the list, and the next batch starts after it.
      */
     after: v.optional(v.object({ made: v.number(), at: v.number() })),
   },
-  handler: async (ctx, { machineId, harness, sessionId, decidedAt, after }) => {
+  handler: async (ctx, { machineId, harness, sessionId, decidedAt, generation, after }) => {
+    // The conversation was heard from again since: what is waiting for it is tried, and not set aside by a decision from before that
+    if (generation !== undefined && (await generationOf(ctx, machineId, harness, sessionId)) !== generation) return null
     // Those made at the same moment as the last one read, after it, and then those made later
     const rest = after
       ? await ctx.db
@@ -1064,10 +1520,10 @@ export const parkRest = internalMutation({
       if (decidedAt !== undefined && other.retriedAt !== undefined && other.retriedAt >= decidedAt) continue
       // Only what is still for that conversation on that machine: a page that has changed
       // hands since has had its clicks addressed afresh, and they are gone from this list
-      const to = await destination(ctx, other.artifactId)
+      const to = await destination(ctx, other)
       if (to.machineId === machineId && to.harness === harness && to.sessionId === sessionId)
-        await ctx.db.patch(other._id, { machineId: undefined, parkedBy: machineId })
-      else await ctx.db.patch(other._id, { ...to, parkedBy: undefined })
+        await ctx.db.patch(other._id, { machineId: undefined, parkedBy: machineId, parkedGeneration: generation, workspaceId: to.workspaceId })
+      else await ctx.db.patch(other._id, { ...to, parkedBy: undefined, parkedGeneration: undefined })
     }
     const last = rest.at(-1)
     if (last && rest.length === 50)
@@ -1076,6 +1532,7 @@ export const parkRest = internalMutation({
         harness,
         sessionId,
         decidedAt,
+        generation,
         after: { made: last.createdAt, at: last._creationTime },
       })
     return null
@@ -1103,8 +1560,28 @@ export const orphan = internalMutation({
     if (!batch.isDone) await ctx.scheduler.runAfter(0, internal.delivery.orphan, { machineId })
     // What the machine had set aside is addressed to no machine, and is not among the above: it
     // is found by the pages the machine owned, whose waiting clicks are each addressed afresh,
-    // which lets go of what a machine that is gone had set aside
-    else await ctx.scheduler.runAfter(0, internal.delivery.orphanPages, { machineId })
+    // which lets go of what a machine that is gone had set aside. When the machine heard each
+    // of its conversations from again is of no more use either.
+    else {
+      await ctx.scheduler.runAfter(0, internal.delivery.orphanPages, { machineId })
+      await ctx.scheduler.runAfter(0, internal.delivery.forgetReturns, { machineId })
+    }
+    return null
+  },
+})
+
+/** Lets go of when a machine that is gone heard each of its conversations from again, a batch at a time. */
+export const forgetReturns = internalMutation({
+  args: { machineId: v.id('machines') },
+  handler: async (ctx, { machineId }) => {
+    const machine = await ctx.db.get(machineId)
+    if (machine && !machine.revoked) return null
+    const rows = await ctx.db
+      .query('deliveryReturns')
+      .withIndex('by_machine_session', (q) => q.eq('machineId', machineId))
+      .take(100)
+    for (const r of rows) await ctx.db.delete(r._id)
+    if (rows.length === 100) await ctx.scheduler.runAfter(0, internal.delivery.forgetReturns, { machineId })
     return null
   },
 })

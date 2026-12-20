@@ -1,4 +1,4 @@
-import { AUDIENCE, LIMITS, parseJson, QUOTA, TAKES } from '@it/protocol'
+import { AUDIENCE, LIMITS, parseJson, QUOTA, SITE_FEATURES, screenShape, TAKES } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
@@ -6,7 +6,7 @@ import { action, internalMutation, type MutationCtx, mutation, type QueryCtx, qu
 import { takePage } from './artifacts'
 import { site } from './config'
 import { revokeLater } from './content'
-import { aim, nameOf, seenOf, stillPaired, targetOf } from './lib/aim'
+import { aim, nameOf, OPEN_MS, openNow, seenOf, stillPaired, targetOf } from './lib/aim'
 import {
   artifactBySlug,
   displayByKey,
@@ -25,6 +25,7 @@ import { fail } from './lib/errors'
 import { quota, rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { mint } from './lib/signing'
+import { opened, workspaceOfPage } from './lib/workspace'
 import { linkNow } from './network'
 import { session } from './schema'
 import { endSession, signOutDisplay } from './sessions'
@@ -201,6 +202,44 @@ export const reached = mutation({
   },
 })
 
+const feature = v.union(...SITE_FEATURES.map((f) => v.literal(f)))
+
+/**
+ * The reporting generation the site's own controls are counted under, while counts are being
+ * sent, and null while they are not. A display is told this with itself (`mine`), and says it
+ * back with each use, so that a use said under an earlier generation, as one held while the
+ * browser was offline and sent once it was back, after counts were turned off and on, is dropped.
+ */
+async function countingNow(ctx: QueryCtx): Promise<number | null> {
+  const network = await ctx.db.query('network').first()
+  return network?.usage === true ? (network.usageGeneration ?? 0) : null
+}
+
+/**
+ * A paired browser says that one of the site's own controls was used: one word of a fixed few,
+ * counted as `site.used` with the kind of screen it was on. This is for the counts of how It is
+ * used and for nothing else, and nothing waits for it. It is noted only for the display the
+ * calling browser is, while counts are being sent, under the generation the display was told, and as
+ * often as a display may say it; anything else is answered and nothing is noted.
+ */
+export const used = mutation({
+  args: { key: v.string(), feature, generation: v.number() },
+  handler: async (ctx, { key, feature, generation }) => {
+    const c = await requireBrowser(ctx)
+    const found = KEY.test(key) ? await findDisplay(ctx, c, key) : null
+    // The display this browser is, and no other: the owner's browser may act for every display, and says only what it used itself
+    const display = found?.sessionId === c.session._id ? found : null
+    if (!display || (await countingNow(ctx)) !== generation) return null
+    try {
+      await rateLimit(ctx, 'siteUsed', display._id)
+    } catch {
+      return null
+    }
+    await counted(ctx, 'site.used', { screen: display.screen ?? 'computer', feature })
+    return null
+  },
+})
+
 /**
  * Whether the person told It to forget this display. A display whose record is gone asks this
  * to tell that apart from having been let go to make room, which it recovers from by itself.
@@ -239,13 +278,16 @@ export const mine = query({
     if (!d) return null
     const shown = d.showing ? await ctx.db.get(d.showing.artifactId) : null
     // The revocation number goes along, so that the site knows when the sign-out token it
-    // keeps for this display has been used up and fetches another
+    // keeps for this display has been used up and fetches another. What it was asked to show
+    // says the workspace the page is the face of, where it is one's, so that it is opened there
     return {
       ...view(d),
       epoch: d.epoch,
-      showing: d.showing && shown ? { slug: shown.slug, at: d.showing.at } : null,
+      showing: d.showing && shown ? { slug: shown.slug, at: d.showing.at, workspace: await workspaceOfPage(ctx, shown) } : null,
       lockedTo: await lockOf(ctx, d),
       lockEnded: d.lockEnded !== undefined,
+      // Where counts are being sent, the generation the site's own controls are counted under (`used`)
+      counting: await countingNow(ctx),
     }
   },
 })
@@ -265,6 +307,98 @@ export const list = query({
     const out = []
     for (const d of all) out.push({ ...view(d), paired: await stillPaired(ctx, d), lockedTo: await lockOf(ctx, d) })
     return out
+  },
+})
+
+/** A page as the list of screens says it: its id, its title and version, and the workspace it belongs to, where it is one's. */
+async function pageOf(ctx: QueryCtx, id: Id<'artifacts'> | undefined, version?: number) {
+  const page = id ? await ctx.db.get(id) : null
+  if (!page || page.workspace !== undefined || page.currentVersion === undefined) return null
+  return { slug: page.slug, title: page.title, version: version ?? page.currentVersion, workspace: await workspaceOfPage(ctx, page) }
+}
+
+/** The page an agent, or the person, last asked onto a display, with when, where it is still there. */
+async function askedOf(ctx: QueryCtx, d: Doc<'displays'>) {
+  const page = d.showing ? await pageOf(ctx, d.showing.artifactId) : null
+  return page && d.showing ? { ...page, at: d.showing.at } : null
+}
+
+/**
+ * Every display the person has, as the site lists the person's screens, for the owner's browser alone: its
+ * name and id, whether it is the display `key` names (the browser asking, which passes its own),
+ * what kind of screen it is drawn as (`screenShape`, null where its site never said how large its
+ * window is) with that size, whether its browser is paired still and agents may use it, when it was
+ * last seen and last used, until when it counts as awake (open and visible) by what it last said,
+ * or null where it is not, the page it shows now, the page an agent last asked onto it, and the
+ * page it is locked to. Each page is named by its slug, title and version, with the workspace it
+ * belongs to.
+ *
+ * What it shows now is what its tabs last said they show, of the newest that are still standing:
+ * a visible tab's before a hidden one's. A tab on Pages, or one that shows nothing, shows no page.
+ */
+export const screens = query({
+  args: { key: v.optional(v.string()) },
+  handler: async (ctx, { key }) => {
+    const { user } = await requireOwner(ctx)
+    const all = await ctx.db
+      .query('displays')
+      .withIndex('by_user', (q) => q.eq('userId', user._id))
+      .take(QUOTA.displays)
+    const now = Date.now()
+    const out = []
+    for (const d of all) {
+      const kept = await ctx.db
+        .query('presence')
+        .withIndex('by_display', (q) => q.eq('displayId', d._id))
+        .unique()
+      const seen = await seenOf(ctx, d)
+      const fresh = seen.reports.filter((r) => r.epoch === d.epoch && now - r.at < OPEN_MS && r.at <= now).sort((a, b) => b.at - a.at)
+      const open = openNow(d, seen, now)
+      const visibleAt = fresh.find((r) => r.visible)?.at
+      const shown = fresh.find((r) => r.visible && r.phase !== 'none') ?? (visibleAt === undefined ? fresh.find((r) => r.phase !== 'none') : undefined)
+      const viewport = kept?.viewport ? { width: kept.viewport.width, height: kept.viewport.height } : null
+      out.push({
+        id: d._id,
+        name: nameOf(d),
+        here: key !== undefined && d.key === key,
+        kind: screenShape(viewport),
+        viewport,
+        paired: await stillPaired(ctx, d),
+        agents: d.agentsOff !== true,
+        lastSeenAt: d.lastSeenAt,
+        usedAt: seen.usedAt ?? null,
+        awakeUntil: open ? (visibleAt ?? d.lastSeenAt) + OPEN_MS : null,
+        shows: shown && shown.phase !== 'failed' ? await pageOf(ctx, shown.artifactId, shown.version) : null,
+        asked: await askedOf(ctx, d),
+        lockedTo: d.lockedTo ? await pageOf(ctx, d.lockedTo.artifactId) : null,
+      })
+    }
+    return out
+  },
+})
+
+/**
+ * The owner's browser brings one of the person's pages up on one of their displays, as an agent
+ * does with `it open`: the site there opens it, and a workspace's face is sent to a screen this
+ * way by its slug. Refused for a display whose browser's pairing has ended (`unavailable`, with
+ * `notPaired`), and for one locked to another page (`conflict`, with `locked`): a lock is
+ * changed where the display is. Whether agents may use the display is the person's word about
+ * agents, and is nothing to this. Nobody's conversation takes the page by it, and no workspace's
+ * face changes.
+ */
+export const showOn = mutation({
+  args: { displayId: v.id('displays'), slug: v.string(), expectedSession: v.optional(v.string()) },
+  handler: async (ctx, { displayId, slug, expectedSession }) => {
+    const { user } = await requireOwner(ctx, expectedSession)
+    const d = await ownDisplay(ctx, user._id, displayId)
+    const page = (await artifactBySlug(ctx, user._id, slug)) ?? fail('not_found', 'No such page.')
+    if (page.currentVersion === undefined) fail('not_found', 'That page has nothing published yet.')
+    if (!(await stillPaired(ctx, d))) fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
+    if (d.lockedTo && d.lockedTo.artifactId !== page._id) fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+    await rateLimit(ctx, 'show', user._id)
+    await ctx.db.patch(d._id, { showing: { artifactId: page._id, at: Math.max(Date.now(), (d.showing?.at ?? 0) + 1) } })
+    log('display.shown_by_person', { userId: user._id, displayId: d._id })
+    return { shown: true }
   },
 })
 
@@ -326,6 +460,8 @@ async function dropDisplay(ctx: MutationCtx, displayId: Id<'displays'>): Promise
   await ctx.db.delete(displayId)
 }
 
+/** The most a window may be said to be, either way, in CSS pixels. */
+const VIEWPORT_MOST = 100_000
 /** A tab's own id, made afresh each time the site is loaded there. */
 const TAB = /^[A-Za-z0-9_-]{16,64}$/
 /** How long what a tab last said of itself stands. A visible tab says so again every minute. */
@@ -384,6 +520,8 @@ export const report = mutation({
     used: v.optional(v.boolean()),
     observedAt: v.optional(v.number()),
     usedAt: v.optional(v.number()),
+    /** How large the site's window is there, in CSS pixels, where the backend names `TAKES.screens`. */
+    viewport: v.optional(v.object({ width: v.number(), height: v.number() })),
     expectedSession: v.string(),
   },
   handler: async (ctx, a) => {
@@ -397,6 +535,8 @@ export const report = mutation({
     if (a.observedAt !== undefined && !Number.isFinite(a.observedAt)) fail('invalid', 'That is not what a tab says of itself.')
     if (a.usedAt !== undefined && (!Number.isFinite(a.usedAt) || a.used !== true || a.observedAt === undefined))
       fail('invalid', 'That is not what a tab says of itself.')
+    const size = (n: number) => Number.isSafeInteger(n) && n >= 1 && n <= VIEWPORT_MOST
+    if (a.viewport !== undefined && !(size(a.viewport.width) && size(a.viewport.height))) fail('invalid', 'That is not what a tab says of itself.')
     const now = Date.now()
     if (a.epoch !== d.epoch) return { accepted: false, now }
     // As of when the tab made it, which no clock can make later than now
@@ -448,6 +588,8 @@ export const report = mutation({
     const used = a.visible && a.used === true && timely
     const usedAt = Math.max(at - USED_WITHIN_MS, Math.min(at, a.usedAt ?? at))
     if (used && usedAt > (seen.usedAt ?? 0)) change.usedAt = usedAt
+    // The size of its window, as the newest tab that says so says it: one said as of before the size kept is not taken
+    if (a.viewport && at >= (kept?.viewport?.at ?? 0)) change.viewport = { width: a.viewport.width, height: a.viewport.height, at }
     if (kept) await ctx.db.patch(kept._id, change)
     else await ctx.db.insert('presence', { userId: d.userId, displayId: d._id, ...change })
     return { accepted: true, now, used }
@@ -737,6 +879,14 @@ export const show = mutation({
     // A page changes owner only if at least one requested display can show it. All display
     // changes and ownership changes commit together, including the rate-limit checks.
     const took = mine && aimed.to.length ? (await takePage(ctx, artifact, machine, mine, agent)).took : false
+    // Opened by the conversation that has it, which may be one a workspace runs in: the workspace shows it from now on
+    const now = mine ? await ctx.db.get(artifact._id) : null
+    if (now && mine && now.machineId === machine._id && now.session?.harness === mine.harness && now.session.id === mine.id)
+      await opened(
+        ctx,
+        now,
+        aimed.to.map((d) => d._id),
+      )
     // The page's address, as a publish gives it: the site's on this computer, and the link at
     // the place the owner chose for links where It can be reached there. An agent gives it to the
     // person where no display brought the page up, or where it went to one they may not be at

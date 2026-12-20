@@ -303,6 +303,34 @@ describe('what a run foresees of its browsers', () => {
     })
   })
 
+  test('an error a script wrote is excused only where it was foreseen as written, in those words, and only as often as it was provoked', () => {
+    const { foresee, heldToAccount } = site.expectations()
+    const one = browser()
+    const LOST = '[CONVEX A(pictures:still)] Connection lost while action was in flight'
+    let provoked = 0
+    foresee(one, {
+      says: /^\[CONVEX A\(pictures:still\)\] Connection lost/,
+      written: true,
+      may: true,
+      times: () => provoked,
+      because: 'a connection was made silent',
+    })
+    one.problems.push({ ...says(LOST), own: false })
+    // Provoked by nothing the run saw: not excused
+    expect(heldToAccount([one]).own).toEqual([`browser 1 had a script write or throw: ${LOST}`])
+    provoked = 1
+    expect(heldToAccount([one]).own).toEqual([])
+    // Said again, more often than provoked; other words a script wrote; and the same words said by the browser itself
+    one.problems.push({ ...says(LOST), own: false })
+    one.problems.push({ ...says('[CONVEX A(files:prepare)] Connection lost while action was in flight'), own: false })
+    one.problems.push(says(LOST))
+    expect(heldToAccount([one]).own).toEqual([
+      `browser 1 had a script write or throw: ${LOST}`,
+      'browser 1 had a script write or throw: [CONVEX A(files:prepare)] Connection lost while action was in flight',
+      `browser 1 said: ${LOST}`,
+    ])
+  })
+
   test('what was foreseen for sure and never said is told of by what was to provoke it, and what a browser only may say is not', () => {
     const { foresee, heldToAccount } = site.expectations()
     const one = browser()
