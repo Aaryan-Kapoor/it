@@ -32,6 +32,7 @@ export const TAKES = {
   openPage: 'mounts.openPage',
   /** A still picture of a page drawn from a fresh, read-only copy of it (`pictures.still`): the site makes one only where the backend names this. */
   stills: 'pictures.still',
+  gridPictures: 'pictures.grid',
   /**
    * A page shown on one display named by its id (`--on-id`). An older It refuses the whole call
    * with nothing said of why, so the command asks whether It names this before it sends anything,

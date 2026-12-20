@@ -27,6 +27,7 @@ import { carried, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live
 import { seat } from './seat'
 
 interface Config {
+  picture?: boolean
   app: string
   id: string
   version: number
@@ -772,7 +773,7 @@ function lost(): void {
 // has loaded in it, whether this is the document the channel was made for (`it:who`), and says so
 // when it has taken this document to be gone (`it:gone`).
 window.addEventListener('message', (e) => {
-  if (e.source !== window.parent || e.origin !== config.app) return
+  if (config.picture || e.source !== window.parent || e.origin !== config.app) return
   const type = e.data?.type
   if (type === 'it:who') {
     if (typeof e.data.nonce === 'string') window.parent.postMessage({ type: 'it:here', nonce: e.data.nonce.slice(0, 64), doc } satisfies PageToSite, config.app)
@@ -2628,4 +2629,7 @@ const api = {
 
 Object.defineProperty(window, 'It', { value: api, writable: false })
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyBindings)
-hello()
+// A picture has no site channel. Its one input is the state supplied with the copy.
+if (config.picture) {
+  window.addEventListener('it:picture', (event) => receive((event as CustomEvent).detail), { once: true })
+} else hello()

@@ -15,10 +15,13 @@
 // for its state, a canvas, a video, a frame, an embedded object, or an element that only a
 // script defines, and one with nothing left in it to see. Of such a page no picture is drawn,
 // and its card keeps its cover.
+import { PICTURE } from '@it/protocol'
 import { snapdom } from '@zumer/snapdom'
 import { build, type StillNode } from './inert'
 
+const grid = (document.currentScript as HTMLScriptElement | null)?.dataset.grid
 const config = (() => {
+  if (grid) return { app: grid, ...PICTURE }
   try {
     return JSON.parse(document.documentElement.dataset.it ?? '') as { app: string; width: number; height: number; across: number }
   } catch {
@@ -33,7 +36,7 @@ const within = <T>(p: Promise<T>, ms: number): Promise<T | undefined> => Promise
 
 /** Lays the prepared page out in this document, and draws its top as a screen first shows it, `width` by `height`. */
 async function draw(root: Element, width: number, height: number, across: number): Promise<ImageBitmap> {
-  document.replaceChild(root, document.documentElement)
+  if (!grid) document.replaceChild(root, document.documentElement)
   const sheets = [...document.querySelectorAll('link')].map(
     (link) =>
       new Promise<void>((done) => {
@@ -81,6 +84,13 @@ async function draw(root: Element, width: number, height: number, across: number
   to.fillStyle = behind ?? '#fff'
   to.fillRect(0, 0, width, height)
   to.drawImage(drawn, 0, 0, width, height)
+  if (grid) {
+    const pixels = to.getImageData(0, 0, width, height).data
+    let shown = 0
+    for (let i = 0; i < pixels.length && shown < 40; i += 16)
+      if (Math.abs(pixels[i]! - pixels[0]!) + Math.abs(pixels[i + 1]! - pixels[1]!) + Math.abs(pixels[i + 2]! - pixels[2]!) > 24) shown++
+    if (shown < 40) throw new Error('blank')
+  }
   return createImageBitmap(canvas)
 }
 
@@ -95,6 +105,12 @@ async function shoot(requestId: string): Promise<void> {
   if (!config || asked) return none('again')
   asked = true
   try {
+    if (grid) {
+      await new Promise((done) => setTimeout(done, 900))
+      const picture = await draw(document.documentElement, config.width, config.height, config.across)
+      to?.postMessage({ type: 'it:shot', requestId, ok: true, picture }, [picture])
+      return
+    }
     // The page as the content service read it, with everything that could run, load from elsewhere or lead anywhere taken out
     const page = await fetch(new URL('../../__it/still', location.href).href, { cache: 'no-store' })
     if (!page.ok) return none('unread')
@@ -108,7 +124,18 @@ async function shoot(requestId: string): Promise<void> {
     none('failed')
   }
 }
-if (config) {
+if (grid) {
+  // Give the site a return address before any page script runs. Only this document holds the
+  // other end, even if the frame later moves elsewhere. The runtime gets only the saved state.
+  const channel = new MessageChannel()
+  port = channel.port1
+  port.onmessage = ({ data }) => {
+    if (data?.type === 'it:state') {
+      window.dispatchEvent(new CustomEvent('it:picture', { detail: data }))
+    } else if (data?.type === 'it:shoot') void shoot(data.requestId)
+  }
+  window.parent.postMessage({ type: 'it:grid' }, grid, [channel.port2])
+} else if (config) {
   window.addEventListener('message', (e) => {
     if (e.source !== window.parent || e.origin !== config.app) return
     if (e.data?.type !== 'it:port' || !e.ports[0] || port) return

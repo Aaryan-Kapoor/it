@@ -44,13 +44,25 @@ const config = $.WKWebViewConfiguration.alloc.init
 config.websiteDataStore = $.WKWebsiteDataStore.nonPersistentDataStore
 config.mediaTypesRequiringUserActionForPlayback = $.WKAudiovisualMediaTypeAll
 config.setURLSchemeHandlerForURLScheme($.ItFiles.alloc.init, $('it-page'))
-const view = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0,0,1280,800),config)
-view.appearance = $.NSAppearance.appearanceNamed($.NSAppearanceNameDarkAqua)
 const loop = $.NSRunLoop.currentRunLoop
 function wait(seconds, done) {
   const end = Date.now() + seconds * 1000
   while (!done() && Date.now() < end) loop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.05))
 }
+// Block loads to ordinary sites, including a navigation, before loading any page.
+let blocked = false
+const rules = JSON.stringify([{trigger:{'url-filter':'^(https?|wss?|ftp|file):'},action:{type:'block'}}])
+$.WKContentRuleListStore.defaultStore.compileContentRuleListForIdentifierEncodedContentRuleListCompletionHandler(
+  $('dev.it.pictures'), $(rules), function(list, error) {
+    if (list && !list.isNil()) {
+      config.userContentController.addContentRuleList(list)
+      blocked = true
+    }
+  })
+wait(3, () => blocked)
+if (!blocked) throw Error('No content rules')
+const view = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0,0,1280,800),config)
+view.appearance = $.NSAppearance.appearanceNamed($.NSAppearanceNameDarkAqua)
 view.loadRequest($.NSURLRequest.requestWithURL($.NSURL.URLWithString('it-page://local/index.html')))
 wait(8, () => !view.loading)
 wait(1, () => false)

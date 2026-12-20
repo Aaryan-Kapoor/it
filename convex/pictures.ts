@@ -19,7 +19,7 @@ import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { action, internalMutation, internalQuery, type MutationCtx, mutation, query } from './_generated/server'
 import { prefixOf } from './artifacts'
-import { type Browser, displayByKey, findDisplay, requireBrowser, speaksFor } from './lib/authz'
+import { type Browser, displayByKey, findDisplay, ownArtifact, requireBrowser, speaksFor } from './lib/authz'
 import { askingUntil, overClashes } from './lib/clash'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
@@ -125,6 +125,67 @@ export const keep = mutation({
     const kept = await keepPicture(ctx, artifact, { version, revision, scheme: drawnIn, bytes })
     if (kept) log('picture.kept', { userId: c.user._id, displayId: display._id, artifactId: artifact._id, version, bytes: bytes.byteLength })
     return { kept }
+  },
+})
+
+// A grid gets a short-lived copy of a missing picture's page without opening the page, marking
+// it seen or creating a mount an agent could hear from. Check the pairing and lock again at save.
+const card = { displayKey: v.string(), artifactId: v.id('artifacts') }
+
+async function onGrid(ctx: MutationCtx, key: string, id: Id<'artifacts'>) {
+  const c = await requireBrowser(ctx)
+  const display = await displayByKey(ctx, c, key)
+  if (display.lockedTo) fail('conflict', 'This display has no grid.')
+  await rateLimit(ctx, 'gridPicture', display._id)
+  const artifact = await ownArtifact(ctx, c.user._id, id)
+  return { display, artifact }
+}
+
+export const _grid = internalMutation({
+  args: card,
+  handler: async (ctx, { displayKey, artifactId }) => {
+    const { display, artifact } = await onGrid(ctx, displayKey, artifactId)
+    const version = artifact.currentVersion
+    if (version === undefined) return null
+    const revision = await revisionNow(ctx, artifactId)
+    const kept = await ctx.db
+      .query('pictures')
+      .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
+      .take(4)
+    if (kept.some((p) => p.version === version && p.revision === revision)) return null
+    const { state } = await wholeState(ctx, artifactId)
+    const claims = {
+      m: hex(crypto.getRandomValues(new Uint8Array(16))),
+      a: artifactId as string,
+      s: keyOfPage(artifact) ?? artifact.slug,
+      v: String(version),
+      u: artifact.userId as string,
+      d: display._id as string,
+      e: display.epoch,
+      p: prefixOf(artifact.userId, artifactId, version),
+      k: 'grid',
+    }
+    return { claims, version, revision, state: JSON.stringify(state) }
+  },
+})
+
+export const grid = action({
+  args: card,
+  handler: async (ctx, args): Promise<{ ticket: string; version: number; revision: number; state: string; epoch: number } | null> => {
+    const until = askingUntil()
+    const copy = await overClashes(() => ctx.runMutation(internal.pictures._grid, args), { until })
+    if (!copy) return null
+    const { claims, ...page } = copy
+    return { ...page, epoch: claims.e, ticket: await mint(ctx, AUDIENCE.ticket, claims.m, claims, 60, until) }
+  },
+})
+
+export const keepGrid = mutation({
+  args: { ...card, epoch: v.number(), version: v.number(), revision: v.number(), scheme, bytes: v.bytes() },
+  handler: async (ctx, { displayKey, artifactId, epoch, ...picture }) => {
+    const { display, artifact } = await onGrid(ctx, displayKey, artifactId)
+    if (display.epoch !== epoch) return { kept: false }
+    return { kept: await keepPicture(ctx, artifact, picture) }
   },
 })
 

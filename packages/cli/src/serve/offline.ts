@@ -4,7 +4,7 @@
 // There is no agent or site on the other end of the page's channel.
 import { type ChildProcess, spawn } from 'node:child_process'
 import { existsSync, realpathSync, statSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
@@ -12,6 +12,7 @@ import { inflateSync } from 'node:zlib'
 import { RUNTIME, withTags } from '@it/content'
 import { contentType, isSafePath, PICTURE, STILL_POLICY } from '@it/protocol'
 import { webkit } from './webkit'
+import { windowsPictures } from './windows-pictures'
 
 /** Where a page drawn here is, which is no site's: nothing there is anything but what It gives. */
 export const ORIGIN = 'https://page.invalid'
@@ -310,14 +311,23 @@ export function whyNotStarted(told: string): { line: string; sandbox: boolean } 
 /** Starts the browser in its sandbox, or throws where it does not come up, with the line that says why. */
 export async function launch(renderer: Installed): Promise<Browser> {
   const { browser: program, bwrap } = renderer
-  const profile = bwrap ? '/tmp/profile' : await mkdtemp(path.join(os.tmpdir(), 'it-pictures-'))
+  // A snap's /tmp isn't ours, so make its disposable profile where both can see it.
+  let base = os.tmpdir()
+  if (program === '/snap/bin/chromium') {
+    base = path.join(os.homedir(), 'snap/chromium/common')
+    await mkdir(base, { recursive: true, mode: 0o700 })
+  }
+  const profile = bwrap ? '/tmp/profile' : await mkdtemp(path.join(base, 'it-pictures-'))
   const clean = async () => {
     if (!bwrap) await rm(profile, { recursive: true, force: true, maxRetries: 5 }).catch(() => {})
   }
   const start = bwrap ? [...sandboxArgs(program), '--', program] : []
-  const child = (() => {
+  const windows = process.platform === 'win32' && !bwrap
+  const child: ChildProcess = (() => {
     try {
-      return spawn(bwrap || program, [...start, `--user-data-dir=${profile}`, ...BROWSER_ARGS], {
+      const args = [...start, `--user-data-dir=${profile}`, ...BROWSER_ARGS]
+      if (windows) return windowsPictures(program, args)
+      return spawn(bwrap || program, args, {
         windowsHide: true,
         stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
       })
@@ -333,7 +343,9 @@ export async function launch(renderer: Installed): Promise<Browser> {
     told = (told + chunk.toString('utf8')).slice(-TOLD_BYTES)
   })
   child.stderr?.on('error', () => {})
-  const browser = new Browser(child, (child.stdio[3] as Writable | undefined) ?? null, (child.stdio[4] as Readable | undefined) ?? null)
+  const browser = windows
+    ? new Browser(child, child.stdin, child.stdout)
+    : new Browser(child, (child.stdio[3] as Writable | undefined) ?? null, (child.stdio[4] as Readable | undefined) ?? null)
   let waited: NodeJS.Timeout | undefined
   const up = await Promise.race([
     browser.send('Browser.getVersion').then(
@@ -520,7 +532,7 @@ export function differing(png: Buffer): number {
 
 /** It's script and the page's state, put first in the page as the content service puts It in a page. */
 async function withIt(bytes: Uint8Array, version: number, mac = false): Promise<Uint8Array> {
-  const config = JSON.stringify({ app: ORIGIN, id: 'page', version, keep: '/__it/keep' }).replace(/</g, '\\u003c')
+  const config = JSON.stringify({ picture: true, app: ORIGIN, id: 'page', version, keep: '/__it/keep' }).replace(/</g, '\\u003c')
   const policy = mac
     ? `<meta http-equiv="Content-Security-Policy" content="script-src it-page: 'unsafe-inline'; ${STILL_POLICY.replaceAll("'self'", 'it-page:')}">`
     : ''
@@ -531,14 +543,9 @@ async function withIt(bytes: Uint8Array, version: number, mac = false): Promise<
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
-/** What gives It's script in the page its channel and the page's kept state, once, and takes nothing back. */
+/** Give the copy its state once. Nothing listens to it. */
 function stateScript(state: unknown, revision: number): string {
-  return `(() => {
-  const channel = new MessageChannel()
-  channel.port1.onmessage = () => {}
-  window.dispatchEvent(new MessageEvent('message',{source:window, origin:window.__IT__.app, data:{ type:'it:port', v:2 }, ports:[channel.port2]}))
-  channel.port1.postMessage({ type: 'it:state', state: ${JSON.stringify(state ?? {})}, revision: ${Number(revision) || 0} })
-})()`
+  return `window.dispatchEvent(new CustomEvent('it:picture',{detail:{type:'it:state',state:JSON.parse(${JSON.stringify(JSON.stringify(state ?? {}))}),revision:${Number(revision) || 0}}}))`
 }
 
 async function drawWebKit(page: PageToDraw, signal: AbortSignal) {

@@ -14,12 +14,19 @@
 // framed out of sight, given the kept state once, and taken away once it has drawn the picture,
 // said why it could not, had its time, or is no longer wanted: the page closed or put behind, the
 // tab hidden, the display locked, the pairing ended, or another showing of the page in its place.
-import { CHANNEL_VERSION, type PageToSite, PICTURE, type SiteToPage, STILL_SANDBOX, TAKES } from '@it/protocol'
+import { CHANNEL_VERSION, contentPort, type PageToSite, PICTURE, type SiteToPage, STILL_SANDBOX, TAKES } from '@it/protocol'
 import { useConvex, useQuery } from 'convex/react'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, displayKey, type Id, note, useBackendTakes } from './lib'
 import type { LiveState } from './live'
 import { StillFiles } from './still-files'
+
+/**
+ * Where pages are shown from: the port after the site's own, on the machine the site itself was
+ * reached at and by the same name, so that a page is reached wherever the site is.
+ */
+export const pagesPort = () => contentPort(Number(location.port) || (location.protocol === 'https:' ? 443 : 80))
+export const pages = () => `${location.protocol}//${location.hostname}:${pagesPort()}`
 
 type Scheme = 'light' | 'dark'
 interface Kept {
@@ -60,6 +67,7 @@ interface Stills {
   /** The pictures known last, by page. */
   index: ReadonlyMap<string, Kept[]>
   files: StillFiles | null
+  grid?: boolean
 }
 const NONE: ReadonlyMap<string, Kept[]> = new Map()
 /** Exported for tests, which give a card the pictures they mean it to have. */
@@ -72,6 +80,7 @@ export const StillsContext = createContext<Stills>({ mode: 'off', index: NONE, f
 export function StillsProvider({ children }: { children: ReactNode }) {
   const convex = useConvex()
   const takes = useBackendTakes(TAKES.stills)
+  const grid = useBackendTakes(TAKES.gridPictures)
   const said = useQuery(api.pictures.index, takes ? { displayKey: displayKey() } : 'skip') as Kept[] | null | undefined
   const [files] = useState(
     () => new StillFiles((ids) => convex.query(api.pictures.files, { displayKey: displayKey(), files: ids as Id<'pictureFiles'>[] }), PICTURE.filesAtOnce),
@@ -93,7 +102,7 @@ export function StillsProvider({ children }: { children: ReactNode }) {
     if (mode === 'off') files.clear()
     else if (mode === 'on') files.keepOnly(new Set([...index.values()].flat().map((k) => k.file as string)))
   }, [mode, index, files])
-  const value = useMemo(() => ({ mode, index, files }), [mode, index, files])
+  const value = useMemo(() => ({ mode, index, files, grid }), [mode, index, files, grid])
   return <StillsContext.Provider value={value}>{children}</StillsContext.Provider>
 }
 
@@ -174,7 +183,7 @@ function useDeviceWidth(el: { current: Element | null }, on: boolean): number {
  * the screen gives back what it was drawn on, and one that has left is not drawn on.
  */
 export function StillPicture({ artifactId }: { artifactId: string }) {
-  const { index, files } = useContext(StillsContext)
+  const { index, files, mode, grid } = useContext(StillsContext)
   const scheme = useScheme()
   const kept = pick(index.get(artifactId), scheme)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -219,7 +228,7 @@ export function StillPicture({ artifactId }: { artifactId: string }) {
       current = false
     }
   }, [blob, across])
-  if (!kept) return null
+  if (!kept) return grid && mode === 'on' ? <Missing artifactId={artifactId as Id<'artifacts'>} scheme={scheme} /> : null
   const shown = drawn !== null && drawn === blob
   return (
     <>
@@ -235,6 +244,57 @@ export function StillPicture({ artifactId }: { artifactId: string }) {
 /** One still copy is drawn at a time in a tab, whatever pages are open in it. */
 let drawing: Promise<unknown> = Promise.resolve()
 
+// Give the service time to draw first. Only cards on or near a visible grid get a turn.
+// Space out the copies even when many cards appeared together, and leave the queue free
+// between tries so that opening a page never waits behind a whole grid.
+let nextCopy = 0
+function Missing({ artifactId, scheme }: { artifactId: Id<'artifacts'>; scheme: Scheme }) {
+  const convex = useConvex()
+  const mark = useRef<HTMLSpanElement>(null)
+  const near = useNear(mark, true)
+  const visible = useVisible()
+  useEffect(() => {
+    if (!near || !visible) return
+    const stop = new AbortController()
+    const { signal } = stop
+    let timer = 0
+    const attempt = () => {
+      drawing = drawing.then(async () => {
+        if (signal.aborted) return
+        const delay = nextCopy - Date.now()
+        if (delay > 0) {
+          timer = window.setTimeout(attempt, delay)
+          return
+        }
+        nextCopy = Date.now() + 2200
+        try {
+          const card = { displayKey: displayKey(), artifactId }
+          const copy = await convex.action(api.pictures.grid, card)
+          if (!copy || signal.aborted) return
+          const { ticket, version, revision, state, epoch } = copy
+          const came = await drawStill(`${pages()}/open/${ticket}`, { type: 'it:state', revision, state: JSON.parse(state) }, signal, true)
+          if (signal.aborted) return
+          if ('picture' in came) {
+            const bytes = await came.picture.arrayBuffer()
+            if (signal.aborted) return
+            const { kept } = await convex.mutation(api.pictures.keepGrid, { ...card, epoch, version, revision, scheme, bytes })
+            if (kept) return
+          }
+        } catch {
+          // The connection or the page can change while drawing. Try again if still in view.
+        }
+        if (!signal.aborted) timer = window.setTimeout(attempt, 60000)
+      })
+    }
+    timer = window.setTimeout(attempt, 6000)
+    return () => {
+      stop.abort()
+      clearTimeout(timer)
+    }
+  }, [artifactId, scheme, near, visible, convex])
+  return <span hidden ref={mark} />
+}
+
 /** What a still copy came to: the picture as a file, or why it drew none. */
 export type Drawn = { picture: Blob } | { why: string }
 
@@ -243,7 +303,7 @@ export type Drawn = { picture: Blob } | { why: string }
  * page's picture. The copy is taken away, its channel closed and nothing more heard of it, once it
  * has answered, had its time, or `stop` says so, whichever is first.
  */
-export async function drawStill(address: string, state: SiteToPage, stop: AbortSignal): Promise<Drawn> {
+export async function drawStill(address: string, state: SiteToPage, stop: AbortSignal, grid = false): Promise<Drawn> {
   if (stop.aborted) return { why: 'stopped' }
   const frame = document.createElement('iframe')
   // A sandbox that lets It's script run and nothing more, the same as the content service says
@@ -273,6 +333,7 @@ export async function drawStill(address: string, state: SiteToPage, stop: AbortS
     colorScheme: 'normal',
   })
   const channel = new MessageChannel()
+  let pipe = channel.port1
   // Made as a browser makes it over plain http too, where `randomUUID` is not there
   const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
   let hello = false
@@ -287,19 +348,26 @@ export async function drawStill(address: string, state: SiteToPage, stop: AbortS
   })
   const timers: number[] = []
   const shoot = () => {
-    channel.port1.postMessage({ type: 'it:shoot', requestId, width: PICTURE.width, height: PICTURE.height } satisfies SiteToPage)
+    pipe.postMessage({ type: 'it:shoot', requestId, width: PICTURE.width, height: PICTURE.height } satisfies SiteToPage)
     timers.push(window.setTimeout(() => done({ why: 'slow' }), PICTURE.drawMs))
   }
   // Only the copy's own window is heard, and of what it says only its hello, once
   const onMessage = (e: MessageEvent) => {
-    if (over || e.source !== frame.contentWindow || hello || (e.data as { type?: unknown } | null)?.type !== 'it:hello') return
+    if (over || e.source !== frame.contentWindow || hello) return
+    if (grid) {
+      if (e.data?.type !== 'it:grid' || !e.ports[0]) return
+      pipe = e.ports[0]
+      pipe.onmessage = answer
+    } else {
+      if (e.data?.type !== 'it:hello') return
+      ;(e.source as Window).postMessage({ type: 'it:port', v: CHANNEL_VERSION }, '*', [channel.port2])
+    }
     hello = true
-    ;(e.source as Window).postMessage({ type: 'it:port', v: CHANNEL_VERSION }, '*', [channel.port2])
-    channel.port1.postMessage(state)
+    pipe.postMessage(state)
     if (loads > 0) shoot()
   }
   // And over its channel, its answer alone
-  channel.port1.onmessage = (m) => {
+  const answer = (m: MessageEvent) => {
     const said = m.data as PageToSite | null
     if (over || said?.type !== 'it:shot' || said.requestId !== requestId) return
     if (!said.ok) return done({ why: typeof said.why === 'string' ? said.why.slice(0, 40) : 'none' })
@@ -310,6 +378,7 @@ export async function drawStill(address: string, state: SiteToPage, stop: AbortS
       () => done({ why: 'encode' }),
     )
   }
+  if (!grid) pipe.onmessage = answer
   // The copy's document loaded. A second load is its frame led elsewhere, which ends it
   frame.addEventListener('load', () => {
     loads += 1
@@ -328,8 +397,12 @@ export async function drawStill(address: string, state: SiteToPage, stop: AbortS
     for (const t of timers) clearTimeout(t)
     stop.removeEventListener('abort', stopped)
     window.removeEventListener('message', onMessage)
-    channel.port1.onmessage = null
-    channel.port1.close()
+    pipe.onmessage = null
+    pipe.close()
+    if (grid) {
+      channel.port1.close()
+      channel.port2.close()
+    }
     frame.remove()
   }
 }

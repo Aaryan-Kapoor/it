@@ -4960,6 +4960,7 @@ describe('displays and machines', () => {
         'mounts.picture',
         'mounts.openPage',
         'pictures.still',
+        'pictures.grid',
         'displays.show.displayId',
         'notifications.send.displayId',
         'displays.report',

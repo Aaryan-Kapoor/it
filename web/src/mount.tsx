@@ -15,7 +15,6 @@
 // and sends its bytes as they are.
 import {
   CHANNEL_VERSION,
-  contentPort,
   FAULT,
   isStoreKey,
   jsonText,
@@ -68,7 +67,7 @@ import {
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
-import { useStillMaker } from './stills'
+import { pages, pagesPort, useStillMaker } from './stills'
 import { pageOpened, pageTiming } from './used'
 
 type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string }
@@ -115,12 +114,6 @@ const READY_MS = 20_000
 const SLOW_MS = 8_000
 /** How close together the browser refuses to show another site in a page's frame and the frame loads what it shows instead, the browser's error page, in either order. */
 const REFUSED_LOAD_MS = 2000
-/**
- * Where pages are shown from: the port after the site's own, on the machine the site itself was
- * reached at and by the same name, so that a page is reached wherever the site is.
- */
-const pagesPort = () => contentPort(Number(location.port) || (location.protocol === 'https:' ? 443 : 80))
-const pages = () => `${location.protocol}//${location.hostname}:${pagesPort()}`
 /**
  * Where pages come from, said to a person whose page has not come: the port after the site's own
  * is reached as the site is, and a browser that reaches the site through a port forwarded to it
