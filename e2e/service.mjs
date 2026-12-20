@@ -126,6 +126,24 @@ try {
     `${JSON.stringify(first)}\n${tail()}`,
   )
 
+  if (up && process.env.IT_E2E_PICTURES) {
+    const { pictures } = await import('./pictures.mjs')
+    const name = 'the service draws a reading list and a chart from saved values before the first browser is paired'
+    try {
+      await pictures({ it, log: () => tail(64_000), folder: process.env.IT_E2E_PICTURES })
+      check(name, true)
+    } catch (err) {
+      check(name, false, err.message)
+      console.log(
+        tail(64_000)
+          .split('\n')
+          .filter((line) => line.includes('pictures:'))
+          .slice(-10)
+          .join('\n'),
+      )
+    }
+  }
+
   // ---------- ended from outside, the system starts it again ----------
   // systemd and launchd start it again within seconds. The Task Scheduler is told to try again a minute after a task has failed.
   if (Number.isInteger(first.pid)) {
