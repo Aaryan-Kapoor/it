@@ -2,6 +2,7 @@
 // before even the first browser is paired. Check what the cards show, including a colour only
 // the page's script, given its kept state, could have painted.
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium, webkit } from 'playwright'
@@ -34,11 +35,33 @@ const pages = [
 ]
 
 export async function pictures({ it, log, folder, phone = false }) {
+  let reached = false
+  const outside = createServer((_, response) => {
+    reached = true
+    response.end()
+  })
+  await new Promise((resolve, reject) => outside.once('error', reject).listen(0, '127.0.0.1', resolve))
+  try {
+    const url = `http://127.0.0.1:${outside.address().port}/`
+    await checkCards({ it, log, folder, phone, url })
+    assert.equal(reached, false, 'a picture reached a separate site')
+  } finally {
+    outside.close()
+  }
+}
+
+async function checkCards({ it, log, folder, phone, url }) {
   const cards = pages.map((p) => ({ ...p, slug: phone ? `phone-${p.slug}` : p.slug }))
   const kept = () => log().match(/pictures: drew a page here .*\(kept\)/g)?.length ?? 0
   const before = kept()
   for (const p of cards) {
-    const made = it(['create', p.title, '--id', p.slug, '--html', p.html, '--state', JSON.stringify(p.state ?? {})])
+    const html = `${p.html}<script>
+      fetch('${url}').catch(()=>{})
+      new Image().src = '${url}'
+      It.store.set('copy', true).catch(()=>{})
+      It.action('draw').catch(()=>{})
+    </script>`
+    const made = it(['create', p.title, '--id', p.slug, '--html', html, '--state', JSON.stringify(p.state ?? {})])
     assert.equal(made.code, 0, `could not publish ${p.slug}`)
   }
   if (!phone) {
@@ -99,6 +122,9 @@ export async function pictures({ it, log, folder, phone = false }) {
         p.colour.every((v, i) => Math.abs(v - colour[i]) < 24),
         `${p.slug} showed ${colour}`,
       )
+      assert.deepEqual(it(['state', p.slug]).json?.state, p.state ?? {}, 'a copy changed the saved state')
+      const actions = it(['actions', '--id', p.slug])
+      assert.deepEqual(JSON.parse(actions.said), [], 'a copy sent an action')
       await cover.screenshot({ path: path.join(folder, `${p.slug}.png`), animations: 'disabled' })
     }
   } finally {
