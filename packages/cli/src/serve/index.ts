@@ -865,7 +865,7 @@ async function keptDoor(
   const collector = setInterval(() => void collect(), COLLECT_MS)
   collector.unref()
   void collect()
-  // The pictures of pages a still copy cannot draw, drawn on this machine with no network (offline.ts)
+  // Pictures of pages that have none, drawn here even before they are opened (offline.ts)
   const offline = startOffline({
     read: (prefix, file, most) => content.read(prefix, file, most),
     ask: (name, args) => asAdmin(backend, name, args, ASKED_MS),

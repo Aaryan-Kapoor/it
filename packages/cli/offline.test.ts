@@ -14,11 +14,11 @@ import path from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
-import { differing, draw, findRenderer, launch, NoSandboxInside, sandboxArgs, startOffline, whyNotStarted } from './src/serve/offline'
+import { candidates, differing, draw, findRenderer, launch, NoSandboxInside, sandboxArgs, startOffline, whyNotStarted } from './src/serve/offline'
 
 const renderer = findRenderer({})
-const can = !('why' in renderer)
-if (!can) console.log(`  skip  pages drawn in a browser with no network: ${renderer.why}`)
+const can = 'browser' in renderer && !!renderer.bwrap
+if (!can) console.log('  skip  no browser in bubblewrap')
 /**
  * Where the browser was found, whether it starts in its sandbox. Only a browser refusing to run
  * because its own sandbox cannot be set up there passes over the pages drawn for real, and that
@@ -101,10 +101,13 @@ async function colours(picture: Buffer, points: [number, number][]): Promise<num
 const near = (got: number[] | undefined, want: number[]) => got?.every((v, i) => Math.abs(v - want[i]!) <= 24) === true
 
 describe('what draws pictures on this machine', () => {
-  test('is a browser installed where a system puts it, in bubblewrap, on Linux alone, and none where it is turned off', () => {
+  test('uses installed browsers and respects an explicit choice or turning pictures off', () => {
     expect(findRenderer({ IT_OFFLINE_PICTURES: '0' })).toEqual({ why: 'turned_off' })
-    expect(findRenderer({}, 'darwin')).toEqual({ why: 'not_linux' })
-    expect(findRenderer({}, 'win32')).toEqual({ why: 'not_linux' })
+    expect(candidates('win32', { ProgramFiles: 'C:\\Programs' })[0]).toBe('C:\\Programs\\Microsoft\\Edge\\Application\\msedge.exe')
+    expect(candidates('darwin', {})).toContain('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
+    expect(candidates('linux', {})).toContain('/snap/bin/chromium')
+    expect(candidates('win32', { IT_OFFLINE_BROWSER: 'other' })).toEqual(['other'])
+    expect(findRenderer({}, 'win32')).toEqual({ why: 'no_browser' })
     if (existsSync('/usr/bin/bwrap')) expect(findRenderer({ IT_OFFLINE_BROWSER: '/nowhere/chrome' })).toEqual({ why: 'no_browser' })
   })
 
@@ -416,7 +419,7 @@ describe('a browser that refuses to run without its own sandbox', () => {
       )
       expect(nested.status).not.toBe(0)
       expect(nested.stderr).toMatch(/Operation not permitted|Permission denied/)
-      const { lines, asked, thrown } = await serve(renderer as { bwrap: string; browser: string })
+      const { lines, asked, thrown } = await serve({ bwrap, browser: (renderer as { browser: string }).browser })
       expect(lines.filter((l) => l.includes('no_sandbox_inside'))).toHaveLength(1)
       expect(asked).toEqual(['pictures:_offlineWanted'])
       expect(thrown).toEqual([])
