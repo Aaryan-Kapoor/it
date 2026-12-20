@@ -29,7 +29,7 @@ import { LIMITS, UPLOAD } from '@it/protocol'
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose'
 import { type Browser, type BrowserType, chromium, firefox } from 'playwright'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
-import { type Asked, apartFromStyles, type ContentSettings, createContent as openContent, pagePolicy } from './src/index'
+import { type Asked, apartFromStyles, type ContentSettings, createContent as openContent, pagePolicy, STILL_MARK, stillPolicy } from './src/index'
 import { limit } from './src/limits'
 import { createLog } from './src/log'
 
@@ -82,6 +82,22 @@ const SITE = `http://localhost:${BASE}`
 const SANDBOX = 'sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock'
 /** The policy on an answer to a request sent to `localhost`. */
 const POLICY = `${SANDBOX}; frame-ancestors ${SITE}`
+/** What a still copy may load besides It's own script, word for word. */
+const STILL_POLICY = [
+  "default-src 'none'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data: blob:",
+  "connect-src 'self' data: blob:",
+  "media-src 'none'",
+  "frame-src 'none'",
+  "child-src 'none'",
+  "worker-src 'none'",
+  "manifest-src 'none'",
+  "object-src 'none'",
+  "form-action 'none'",
+  "base-uri 'none'",
+].join('; ')
 /** What a browser says it will take when it opens a document. */
 const DOCUMENT = { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' }
 const now = () => Math.floor(Date.now() / 1000)
@@ -1021,6 +1037,79 @@ describe('bytes', () => {
       expect([r.status, r.buf.length, r.headers.get('content-length')]).toEqual([401, 0, '0'])
     }
     expect((await get(`/s/${'A'.repeat(43)}/v/1/media.bin`, { range: 'bytes=0-9' })).status).toBe(401)
+  })
+
+  test('a still copy opens It’s own document and not the page, which runs only its own script, named for that one answer', async () => {
+    const still = await open({ k: 'still' })
+    const r = await get(`${still.at}/v/1/index.html`, DOCUMENT)
+    expect(r.status).toBe(200)
+    // Nothing of the page, and nothing of It's script for pages
+    expect([r.text.includes('Private page'), r.text.includes('asset.js'), r.text.includes('__IT__'), r.text.includes('runtime.')]).toEqual([
+      false,
+      false,
+      false,
+      false,
+    ])
+    const nonce = r.headers.get(STILL_MARK)!
+    expect(nonce).toMatch(/^[A-Za-z0-9_-]{32}$/)
+    const policy = `sandbox allow-scripts; script-src 'nonce-${nonce}'; ${STILL_POLICY}; frame-ancestors ${SITE}`
+    expect(r.headers.get('content-security-policy')).toBe(policy)
+    expect(stillPolicy(BASE, `localhost:${PAGES}`, false, nonce)).toBe(policy)
+    expect(r.headers.get('x-dns-prefetch-control')).toBe('off')
+    const src = /<script nonce="([^"]+)" src="(\/__it\/still\.[0-9a-f]+\.js)"><\/script>/.exec(r.text)
+    expect(src?.[1]).toBe(nonce)
+    expect(r.text).toContain(`data-it='{"app":"${SITE}","width":800,"height":500,"across":1280}'`)
+    // Made afresh for each answer
+    expect((await get(`${still.at}/v/1/index.html`, DOCUMENT)).headers.get(STILL_MARK)).not.toBe(nonce)
+    const script = await get(src![2]!)
+    expect([script.status, script.headers.get('content-type'), script.buf.length > 1000]).toEqual([200, 'text/javascript; charset=utf-8', true])
+    // The page itself is read as text, as any of its files, under a policy that runs no script at all
+    const text = await get(`${still.at}/v/1/index.html`, { accept: 'text/plain' })
+    expect(text.text).toBe(INDEX)
+    expect([text.headers.get(STILL_MARK), text.headers.get('content-security-policy')]).toEqual([
+      '1',
+      `sandbox allow-scripts; script-src 'none'; ${STILL_POLICY}; frame-ancestors ${SITE}`,
+    ])
+    expect(stillPolicy(BASE, `localhost:${PAGES}`, false, 'no good')).toContain("script-src 'none'")
+    // A page opened as a page is no still copy
+    const page = await get(`${at}/v/1/index.html`, DOCUMENT)
+    expect([page.headers.get('content-security-policy'), page.headers.get(STILL_MARK)]).toEqual([POLICY, null])
+    expect(page.text).toContain('Private page')
+  })
+
+  test('only a still copy is given what of the page it draws, read here', async () => {
+    const still = await open({ k: 'still' })
+    const given = await get(`${still.at}/__it/still`)
+    expect([given.status, given.headers.get('content-type'), given.headers.get(STILL_MARK)]).toEqual([200, 'application/json', '1'])
+    // The page here has a script and no place for its state: its look is its script's, and nothing of it is given
+    expect(given.json()).toEqual({ why: 'scripted' })
+    const prefix = `u/${USER}/page3/1/`
+    await seedFiles(prefix, { 'index.html': '<h1 data-it-bind="t" onclick="go()">Plan</h1><script>go()</script>' })
+    const plain = await open({ k: 'still', p: prefix, a: 'page3', s: 'plain' })
+    expect((await get(`${plain.at}/__it/still`)).json()).toEqual({
+      tree: {
+        t: 'html',
+        a: [],
+        c: [
+          { t: 'head', a: [], c: [] },
+          { t: 'body', a: [], c: [{ t: 'h1', a: [['data-it-bind', 't']], c: ['Plan'] }] },
+        ],
+      },
+    })
+    // A page opened as a page is given nothing of the kind
+    expect((await get(`${at}/__it/still`)).status).toBe(404)
+  })
+
+  test('a still copy is only ever of a version of a page, and lasts no longer than it takes to draw', async () => {
+    // A ticket that says some other kind, or a still copy of the small page of a call, opens nothing
+    expect((await redeem(ticket(newMount(), { k: 'live' }))).status).toBe(401)
+    expect((await redeem(ticket(newMount(), { k: 'still', p: `u/${USER}/page1/cabc/` }))).status).toBe(401)
+    clock.start()
+    const still = await open({ k: 'still' })
+    clock.pass(119)
+    expect((await show(`${still.at}/__it/keep`)).status).toBe(204)
+    clock.pass(2)
+    expect((await show(`${still.at}/v/1/asset.js`)).status).toBe(401)
   })
 
   test('a page opened as a document has It placed first in it, and is told where to keep its showing going', async () => {
@@ -2268,6 +2357,79 @@ describe('files sent with actions', () => {
     expect((await download(theirs)).status).toBe(404)
     // What was kept for another page, of the person whose files these tests read, is still there
     expect((await download(kept)).status).toBe(200)
+  })
+})
+
+describe('the small page of a call', () => {
+  ownService(false)
+  const SMALL = '<p>Move 312 files to the Trash?</p><button onclick="It.action(\'move\')">Move them</button>'
+  const callPrefix = (id: string, page = 'page1') => `u/${USER}/${page}/c${id}/`
+
+  test('is declared as one file under its own name, no larger than a call may carry, and in a folder that names one call', async () => {
+    const prefix = callPrefix('declared')
+    const big = (size: number) => ({ path: 'index.html', size, sha256: sha256('x') })
+    expect((await stage(prefix, [entry('page.html', SMALL)])).status).toBe(400)
+    expect((await stage(prefix, [entry('index.html', SMALL), entry('more.js', 'x')])).status).toBe(400)
+    expect((await stage(prefix, [big(LIMITS.attentionBytes + 1)])).status).toBe(400)
+    expect((await stage(`u/${USER}/page1/c/`, [entry('index.html', SMALL)])).status).toBe(400)
+    expect((await stage(`u/${USER}/page1/cx/y/`, [entry('index.html', SMALL)])).status).toBe(400)
+    expect((await stage(prefix, [big(LIMITS.attentionBytes)])).status).toBe(200)
+    expect((await stage(prefix, [entry('index.html', SMALL)])).status).toBe(200)
+  })
+
+  test('is uploaded under its grant, checked as it arrives, and nothing else is taken into its folder', async () => {
+    const prefix = callPrefix('uploaded')
+    const files = [entry('index.html', SMALL)]
+    await stage(prefix, files)
+    expect((await upload('index.html', `${SMALL}!`, { prefix, sha: sha256(SMALL) })).status).toBe(400)
+    expect((await upload('more.js', 'x', { prefix })).status).toBe(403)
+    // A grant for another call's folder, or for the page's own version, writes nothing here
+    expect((await upload('index.html', SMALL, { prefix, grant: await grantFor(callPrefix('another')) })).status).toBe(403)
+    expect((await control('verify', { prefix, files })).json()).toEqual({ ok: false, missing: ['index.html'] })
+    expect((await upload('index.html', SMALL, { prefix })).status).toBe(200)
+    expect((await control('verify', { prefix, files })).json()).toEqual({ ok: true, missing: [] })
+    // No grant to read a file sent with an action reads it: it is shown, and never handed out
+    const read = await sign('it-download', prefix, { p: prefix })
+    expect((await door('/download/1', { headers: { authorization: `Bearer ${read}` } })).status).toBe(401)
+  })
+
+  test('is shown as a page is: from the pages’ port, under a token of its own, sandboxed, with It placed first and bound to the page the call is for', async () => {
+    const prefix = callPrefix('shown')
+    await seedFiles(prefix, { 'index.html': SMALL })
+    // The page's own version is there beside it, and is no part of this showing
+    await seedFiles(`u/${USER}/page1/7/`, { 'index.html': INDEX, 'asset.js': 'window.loaded = true' })
+    const s = await open({ p: prefix, v: '7' })
+    const r = await show(`${s.at}/v/7/index.html`, { headers: DOCUMENT })
+    expect(r.status).toBe(200)
+    expectConfined('the small page', r)
+    // It is first, before the fragment's own markup, and says the page and the version the call is for
+    expect(r.text.indexOf('window.__IT__=')).toBeLessThan(r.text.indexOf('<p>Move 312 files'))
+    expect(r.text).toContain(`window.__IT__={"app":"${SITE}","id":"plan","version":7,"keep":"${s.at}/__it/keep"}`)
+    expect(r.text).toContain(SMALL)
+    expect((await show(`${s.at}/__it/keep`)).status).toBe(204)
+    // Nothing of the page's version is served under the call's showing, and nothing of the call under the page's
+    expect((await show(`${s.at}/v/7/asset.js`)).status).toBe(404)
+    const page = await open({ p: `u/${USER}/page1/7/`, v: '7' })
+    expect((await show(`${page.at}/v/7/index.html`, { headers: DOCUMENT })).text).toContain('<h1>Private page</h1>')
+    expect(wrote((e) => e.event === 'showing.opened' && e.mount === s.m)).toMatchObject({ call: true, page: 'page1', version: '7' })
+    expect(wrote((e) => e.event === 'showing.opened' && e.mount === page.m)?.call).toBeUndefined()
+  })
+
+  test('ends its showings when the call goes, and goes with its page and with everything of its person’s', async () => {
+    const prefix = callPrefix('ended')
+    await seedFiles(prefix, { 'index.html': SMALL })
+    const s = await open({ p: prefix })
+    expect((await control('delete', { prefix })).json()).toMatchObject({ more: false })
+    expect((await show(`${s.at}/v/1/index.html`, { headers: DOCUMENT })).status).toBe(401)
+    // A ticket made for it before it went opens nothing, and nothing is declared or uploaded under it again
+    expect((await redeem(ticket(newMount(), { p: prefix }))).status).toBe(401)
+    expect((await stage(prefix, [entry('index.html', SMALL)])).status).toBe(409)
+    const onPage = callPrefix('with-page', 'goes')
+    await seedFiles(onPage, { 'index.html': SMALL })
+    const shown = await open({ p: onPage, a: 'goes' })
+    expect((await control('delete', { prefix: `u/${USER}/goes/` })).json().more).toBe(false)
+    expect((await show(`${shown.at}/v/1/index.html`, { headers: DOCUMENT })).status).toBe(401)
+    expect((await control('verify', { prefix: onPage, files: [entry('index.html', SMALL)] })).json()).toEqual({ ok: false, missing: ['index.html'] })
   })
 })
 

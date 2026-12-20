@@ -1,6 +1,6 @@
 {
   "name": "@it/web",
-  "version": "0.1.45",
+  "version": "0.1.47",
   "private": true,
   "license": "SUL-1.0",
   "type": "module",
@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@it/protocol": "*",
-    "convex": "^1.46.0",
+    "convex": "^1.51.2",
     "qrcode-generator": "^2.0.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

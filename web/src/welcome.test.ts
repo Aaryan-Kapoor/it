@@ -116,7 +116,7 @@ describe('the way into the tour, for someone with no pages', () => {
       return host.querySelector('.hello-eyebrow')!.textContent
     }
     expect(await said({})).toBe('It is ready to show pages')
-    expect(host.textContent).toContain('Open your agent to start.')
+    expect(host.textContent).toContain('After the tour, open your agent and ask it for anything.')
     expect(await said({ off: true })).toBe('It is ready to show pages')
     expect(await said({ lastSeenAt: NOW - 10 * 60_000 })).toBe('It is ready to show pages')
     expect(await said({ connectorVersion: null })).toBe('It is ready to show pages')
@@ -162,7 +162,7 @@ describe('the way into the tour, for someone with no pages', () => {
     expect(host.textContent).toContain('Pi needs add-on approval')
   })
 
-  test('says what a setup at a terminal would have asked: the other agent apps found, and another screen', async () => {
+  test('says what a setup at a terminal would have asked: the other agent apps found, in the step that connects them, and another screen', async () => {
     machines = [
       {
         harnesses: [
@@ -174,11 +174,11 @@ describe('the way into the tour, for someone with no pages', () => {
       },
     ]
     await shown()
-    const links = [...host.querySelectorAll('.hello-setup a')].map((a) => [a.textContent, a.getAttribute('href')])
-    expect(links).toEqual([
-      ['Codex and Pi are on this machine too. Connect them', '/machines'],
-      ['Add your phone or another screen', '/displays'],
-    ])
+    const links = (where: string) => [...host.querySelectorAll(`${where} a`)].map((a) => [a.textContent, a.getAttribute('href')])
+    // The first step is done, and says which other apps there are to connect
+    expect(host.querySelector('.hello-step')!.getAttribute('data-state')).toBe('done')
+    expect(links('.hello-steps')).toEqual([['Codex and Pi are on this machine too. Connect them', '/machines']])
+    expect(links('.hello-setup')).toEqual([['Add your phone or another screen', '/displays']])
   })
 
   test('a screen, which is not the owner’s browser, is offered none of that', async () => {
@@ -196,14 +196,15 @@ describe('the first screen, where no agent app is connected', () => {
     machines = [{ harnesses: [], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
     await shown()
     expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('No agent app is connected yet')
-    expect(host.querySelector('.hello-lede')!.textContent).toBe(
+    // The step to do now is connecting one, and it says why
+    expect(host.querySelector('.hello-step[data-state="now"] .hello-step-said')!.textContent).toBe(
       'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes, OpenCode and Pi.',
     )
     expect(host.querySelector('.hello-say .hello-label')!.textContent).toBe('Install one, then run this in a terminal')
     expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')
     expect(host.textContent).toContain('Any other agent can use It too: give it what it skill prints.')
     expect(asksForAnAgent()).toBe(false)
-    expect(host.textContent).not.toContain('Open your agent to start')
+    expect(host.textContent).not.toContain('After the tour, open your agent')
     expect(host.textContent).not.toContain('Or ask for this')
     // Nor is the person sent to the Machines page, where there is nothing to connect
     expect([...host.querySelectorAll('a')].map((a) => a.getAttribute('href'))).not.toContain('/machines')
@@ -241,9 +242,8 @@ describe('the first screen, where no agent app is connected', () => {
     ]
     await shown()
     expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('No agent app is connected yet')
-    expect(host.querySelector('.hello-lede')!.textContent).toBe(
-      'Codex and Pi are on this machine and not connected to It. Connect them, and ask your agent for the tour: it builds a page here, and what you do on the page goes back to it.',
-    )
+    // The step to do now is connecting them, with the one button that names them and connects them
+    expect(host.querySelector('.hello-step[data-state="now"] .hello-step-title')!.textContent).toBe('Connect an agent app')
     const go = host.querySelector('.hello-say a.hello-go')!
     expect([go.textContent, go.getAttribute('href')]).toEqual(['Connect Codex and Pi', '/machines'])
     expect(asksForAnAgent()).toBe(false)
@@ -342,12 +342,11 @@ describe('the first screen, where no agent app is connected', () => {
     tour = { ...NOBODY, doneAt: NOW - 1000 }
     machines = [{ harnesses: [], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
     await shown()
-    expect(host.querySelector('.starters-h')!.textContent).toBe('No agent app is connected yet')
-    const ledes = [...host.querySelectorAll('.starters-lede')].map((p) => p.textContent)
-    expect(ledes).toEqual([
+    expect(host.querySelector('.starters-h')!.textContent).toBe('Connect an agent app to start')
+    expect(host.querySelector('.starters-connect')!.textContent).toContain(
       'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes, OpenCode and Pi.',
-      'Once one is connected, these are a few things to ask it for:',
-    ])
+    )
+    expect(host.querySelector('.starters-label')!.textContent).toBe('Once one is connected, ask it for things like these')
     expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')
     expect(host.textContent).not.toContain('Say what you want in its chat')
     expect(host.textContent).not.toContain('No agent app is connected yet. Connect one')
@@ -356,9 +355,7 @@ describe('the first screen, where no agent app is connected', () => {
     host.remove()
     machines = [{ harnesses: [{ id: 'codex', addon: 'not_connected' }], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
     await shown()
-    expect(host.querySelector('.starters-lede')!.textContent).toBe(
-      'Codex is on this machine and not connected to It. Connect it, and your agent makes a page here when you ask it for something to see or to use.',
-    )
+    // The button says what it connects, and nothing more is needed above it
     const go = host.querySelector('.hello-say a.hello-go')!
     expect([go.textContent, go.getAttribute('href')]).toEqual(['Connect Codex', '/machines'])
     // And with an app connected, the screen is as it was
@@ -385,7 +382,7 @@ describe('once the tour is over, or the person wanted none', () => {
     const { STARTERS } = await import('./welcome')
     expect([...host.querySelectorAll('.starters-list .copyable-text')].map((c) => c.textContent)).toEqual(STARTERS.map((s) => s.say))
     expect(STARTERS.length).toBeGreaterThanOrEqual(4)
-    await act(async () => button('Take the tour again')!.click())
+    await act(async () => button('Take the tour')!.click())
     expect(host.querySelector('[role="dialog"]')!.textContent).toContain('Give me the It tour.')
   })
 
@@ -538,11 +535,11 @@ describe('the film on the first screen', () => {
   test('has a button that stops it and starts it again, which the keyboard reaches, and says which of the two it would do', async () => {
     await shown()
     await act(async () => {})
-    const stops = () => host.querySelector<HTMLButtonElement>('.hello-things button[aria-label$="the film"]')!
-    expect([stops().textContent, stops().getAttribute('aria-label'), stops().tabIndex]).toEqual(['Pause', 'Pause the film', 0])
+    const stops = () => host.querySelector<HTMLButtonElement>('.hello-things button.hello-pause')!
+    expect([stops().textContent, stops().getAttribute('aria-label'), stops().tabIndex]).toEqual(['Pause', 'Pause the film and the moving lights', 0])
     await act(async () => stops().click())
     expect(film.told).toEqual([true])
-    expect([stops().textContent, stops().getAttribute('aria-label')]).toEqual(['Play', 'Play the film'])
+    expect([stops().textContent, stops().getAttribute('aria-label')]).toEqual(['Play', 'Play the film and the moving lights'])
     await act(async () => stops().click())
     expect(film.told).toEqual([true, false])
     // Begun standing still, for less motion, it is the way to have it played all the same

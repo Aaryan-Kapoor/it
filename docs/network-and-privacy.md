@@ -4,7 +4,7 @@ It runs on your own computer and answers that computer alone until you turn the 
 
 ## What leaves the machine
 
-Your pages and what you do on them are kept on the machine It runs on, in `~/.it`. It sends them only to the screens you paired and to your agents on the machines you enrolled, and nothing of them is sent to It's maker.
+Your pages, what you do on them and your workspaces are kept on the machine It runs on, in `~/.it`. It sends them only to the screens you paired and to your agents on the machines you enrolled, and nothing of them is sent to It's maker. An agent app that It starts for a workspace talks to the model it uses, wherever that model runs, as it does when you start it in its own window, and what you asked it and what it reads in your folder go there as they would.
 
 Four things do go out to the internet, and a fifth once you run `it https on`. The next section describes each: the download of the backend program, a look every half hour for a newer It unless you turn that off, counts of how It is used unless you turn them off, which hold nothing of what is on a page, a notification on its way to a browser that asked for them, whose text is sealed so that only that browser can read it, and, with `it https on`, the certificate Tailscale has made for the machine's name, which puts that name and your tailnet's name in public logs. A page an agent wrote is a web page besides, and may load whatever its author put in it. A player or a map that a page embeds from one of the providers on It's list is framed by the site and loaded by the browser from that provider, which is told the address the site was reached at: [What It protects](what-it-protects.md#a-player-or-a-map-in-a-page-is-the-providers) says more.
 
@@ -24,7 +24,9 @@ Nothing It asks of its own backend or its own door goes through a proxy, whateve
 
 ## Usage counts
 
-It reports counts of how it is used, and it does so unless you turn it off. The counts go to `https://itcan.do/api/usage` under a random id for the installation: that the service started and on what kind of machine, which commands were run and how they ended, that a page was published or shown, that an answer reached an agent and by which path, and the like. Each is a name and a few properties, every one of them one of a fixed list of words. It never reports what is on a page, what anyone clicked, or who you are. Counting begins with the installation, and nothing is printed about it in a terminal: the first screen of It's site says it in one line, and the privacy policy at `https://itcan.do/privacy` says what is kept.
+Unless you turn it off, It sends usage counts to `https://itcan.do/api/usage` under a hash of a random installation id. Counting begins at installation. The first screen of It's site links to the [privacy policy](https://itcan.do/privacy), which explains what is kept.
+
+It counts starts and failures, commands and their outcomes, page publications and views, and how answers reach agents. It also counts the use of specific controls on It's own site, workspace starts, messages, Stop requests, calls for attention and updates. It can report that you answered an agent's question and roughly how long that took. It never sends the question, your answer, prompts, attachments, page contents or the names and data of actions on a page.
 
 `it telemetry off` turns it off, and so does `IT_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` wherever an `it` command runs. It is off wherever `CI` is set, as it is on a machine that builds and tests software. `it telemetry` says whether it is on. [Usage reporting](usage-reporting.md) lists every event and every property, what is never sent, and what a request reveals by being sent at all.
 

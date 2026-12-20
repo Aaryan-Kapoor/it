@@ -927,6 +927,18 @@ describe('a display locked to a page', () => {
   const mountOn = (b: { as: any; key: string }, artifactId: Id<'artifacts'>) => b.as.mutation(api.mounts.create, { artifactId, displayKey: b.key })
   const ticketOf = (b: { as: any }, mountId: string) => b.as.action(api.mounts.ticket, { mountId })
 
+  test('opening in one request respects the screen, its lock and the pairing', async () => {
+    const h = await locked()
+    const args = { artifactId: h.workout, displayKey: h.tv.key }
+    expect(await code(h.agent.action(api.mounts.openPage, args))).toBe('forbidden')
+    expect(await code(h.tv.as.action(api.mounts.openPage, { ...args, displayKey: h.laptop.key }))).toBe('not_found')
+    await h.tv.as.action(api.displays.lock, { displayId: h.tv.id, artifactId: h.workout })
+    expect(await code(h.tv.as.action(api.mounts.openPage, { ...args, artifactId: h.review }))).toBe('forbidden')
+    const made = await h.tv.as.action(api.mounts.openPage, args)
+    expect(made.ticket).toBeTruthy()
+    expect(await code(ticketOf(h.tv, made.mountId))).toBe('conflict')
+  })
+
   test('a screen locks itself and unlocks itself; the owner’s browser locks and unlocks any display; an agent does neither', async () => {
     const h = await locked()
     await h.tv.as.action(api.displays.lock, { displayId: h.tv.id, artifactId: h.workout })

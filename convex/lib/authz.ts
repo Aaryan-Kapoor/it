@@ -86,16 +86,20 @@ const others = (userId: Id<'users'>, what: string, record: { _id: string; userId
   if (record && record.userId !== userId) log('access.denied', { userId, what, id: record._id }, 'warn')
 }
 
+// The record a workspace keeps its actions on is no page (see `workspace` on the artifacts in
+// the schema): neither of these finds it, so nothing done to a page by its id or its slug, from a
+// browser or a machine, reaches it. Only the workspaces' own functions use it, by its id.
 export async function ownArtifact(ctx: Ctx, userId: Id<'users'>, id: Id<'artifacts'>): Promise<Doc<'artifacts'>> {
   const a = await ctx.db.get(id)
   others(userId, 'page', a)
-  return a && a.userId === userId ? a : fail('not_found', 'No such page.')
+  return a && a.userId === userId && a.workspace === undefined ? a : fail('not_found', 'No such page.')
 }
 export async function artifactBySlug(ctx: Ctx, userId: Id<'users'>, slug: string): Promise<Doc<'artifacts'> | null> {
-  return ctx.db
+  const a = await ctx.db
     .query('artifacts')
     .withIndex('by_user_slug', (q) => q.eq('userId', userId).eq('slug', slug))
     .unique()
+  return a && a.workspace === undefined ? a : null
 }
 export async function ownDisplay(ctx: Ctx, userId: Id<'users'>, id: Id<'displays'>): Promise<Doc<'displays'>> {
   const d = await ctx.db.get(id)

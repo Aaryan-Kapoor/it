@@ -30,8 +30,6 @@ vi.mock('convex/react', () => ({
 }))
 vi.mock('./session', () => ({ useSession: () => ({ service: undefined }) }))
 vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
-// The picture on a card has tests of its own
-vi.mock('./preview', () => ({ Preview: () => null }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root

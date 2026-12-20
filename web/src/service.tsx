@@ -5,7 +5,7 @@ export function ServiceNotice() {
   const { service, role } = useSession()
   if (service?.functions !== 'retained') return null
   return (
-    <p className="notice" role="status">
+    <p className="notice" data-tone="wait" role="status">
       <span>
         It is using older backend functions. Some pages or controls may not work.
         {role === 'owner' ? (

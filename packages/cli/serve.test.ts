@@ -106,6 +106,21 @@ const until = async (what: () => boolean | Promise<boolean>, ms = 20_000) => {
   return false
 }
 
+/** A line that says only how long a step of a start took, past `SLOW_MS` (lib.ts): `timing: <step> <n>ms`. */
+const TIMING = /^timing: [a-z][a-z_]* \d+ms$/
+/**
+ * A service's log as its lines, each without the moment it was written: what the service did, in
+ * the order it did it. A line that says only how long a step took is left out: a slow or busy
+ * machine writes one wherever a step happened to be slow, and it says nothing of what the
+ * service did. Every other line stays, an unexpected one among them.
+ */
+const logLines = (text: string): string[] =>
+  text
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.replace(/^\S+ /, ''))
+    .filter((line) => !TIMING.test(line))
+
 /**
  * What a command says to do where It is not running and this folder registered no service. The
  * program is run here with a PATH that has no `systemctl`, so on Linux no systemd for the
@@ -808,7 +823,8 @@ describe.skipIf(!program)('the backend program, started by the service', () => {
   const HOOK = 120_000
   let running: Running[]
   let said: string[]
-  const say = (line: string) => void said.push(line)
+  // How long a slow step took is written down where the machine was slow, and is no part of what these tests hold It to
+  const say = (line: string) => void (line.startsWith('timing: ') || said.push(line))
   const start = async (config: ServiceConfig) => {
     const backend = await startBackend(config, say)
     running.push(backend)
@@ -1244,7 +1260,15 @@ describe.skipIf(!program || process.platform === 'win32')('the service, run as t
         // compilation cache elsewhere so the first setup still receives an empty folder.
         BUN_RUNTIME_TRANSPILER_CACHE_PATH: path.join(scratch, 'bun-cache'),
         ...(elsewhere
-          ? { PATH: commands, HOME: elsewhere, IT_HOME: elsewhere, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', IT_SHELL_ENV: 'off', ...env }
+          ? {
+              PATH: commands,
+              HOME: elsewhere,
+              IT_HOME: elsewhere,
+              IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage',
+              IT_SHELL_ENV: 'off',
+              IT_OFFLINE_PICTURES: '0',
+              ...env,
+            }
           : {
               PATH: commands,
               HOME: folder,
@@ -1255,6 +1279,8 @@ describe.skipIf(!program || process.platform === 'win32')('the service, run as t
               IT_HARNESSES: 'none',
               // The shell of whoever runs these tests is not asked what it would give a program
               IT_SHELL_ENV: 'off',
+              // Nor is a browser of the machine's started to draw pictures of pages
+              IT_OFFLINE_PICTURES: '0',
               ...env,
             }),
       },
@@ -1294,11 +1320,7 @@ describe.skipIf(!program || process.platform === 'win32')('the service, run as t
     )
   const kept = (name: string) => JSON.parse(readFileSync(path.join(folder, name), 'utf8'))
   const log = () => (existsSync(path.join(folder, 'service.log')) ? readFileSync(path.join(folder, 'service.log'), 'utf8') : '')
-  const lines = () =>
-    log()
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => line.replace(/^\S+ /, ''))
+  const lines = () => logLines(log())
 
   test('`it serve` on a machine where It was never set up says to run `it setup` with no terminal to say it to, and starts nothing', async () => {
     // Its output is taken as an agent takes it: not to a terminal, where it would be sent back to run `it serve` in one
@@ -2122,6 +2144,37 @@ esac
     expect(existsSync(path.join(folder, 'connector.json'))).toBe(false)
   }, 120_000)
 
+  test('a backend program that ends by itself is counted under the reporting id there was as it ended, and not under one made while the service stops', async () => {
+    const failed: string[] = []
+    const receiver = http.createServer((req, res) => {
+      let body = ''
+      req.on('data', (d) => (body += d))
+      req.on('end', () => {
+        for (const e of JSON.parse(body).events as { name: string }[]) if (e.name === 'service.failed') failed.push(e.name)
+        res.writeHead(204).end()
+      })
+    })
+    await new Promise<void>((resolve) => receiver.listen(0, '127.0.0.1', resolve))
+    const { port } = receiver.address() as { port: number }
+    const reporting = { IT_TELEMETRY_URL: `http://127.0.0.1:${port}/usage` }
+    try {
+      expect(await well(run(['setup', '--yes', '--no-service'], reporting))).toBe(0)
+      expect(usage.counting()).toBe(true)
+      const ran = run(['serve', '--log', path.join(folder, 'service.log')], reporting)
+      expect(await until(() => lines().some((line) => /^connector \S+ started/.test(line)))).toBe(true)
+      process.kill((kept('backend/lock') as { program: number }).program, 'SIGKILL')
+      expect(await until(() => lines().some((line) => line.startsWith('backend: ended by itself')), 20_000)).toBe(true)
+      // While the service stops what else it runs, reporting is turned off and on again, which makes a new id
+      usage.set(false)
+      usage.set(true)
+      expect(await ran.ended).toBe(1)
+      expect(failed).toEqual([])
+    } finally {
+      receiver.closeAllConnections()
+      await new Promise<void>((resolve) => receiver.close(() => resolve()))
+    }
+  }, 120_000)
+
   test('a backend program left running by a service that was killed is asked to stop before another is started on its data', async () => {
     const config = makeConfig()
     const at = backendAt(config.port)
@@ -2140,7 +2193,7 @@ esac
     await first.ended
     expect(alive(left)).toBe(true)
     const said: string[] = []
-    const backend = await startBackend(config, (line) => void said.push(line))
+    const backend = await startBackend(config, (line) => void (line.startsWith('timing: ') || said.push(line)))
     try {
       expect(said[0]).toBe(`backend: one left running by a service that is gone is asked to stop (pid ${left})`)
       expect(alive(left)).toBe(false)
@@ -2222,16 +2275,13 @@ describe.skipIf(process.platform === 'win32')('a service that is the connector a
         IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage',
         IT_HARNESSES: 'none',
         IT_SHELL_ENV: 'off',
+        IT_OFFLINE_PICTURES: '0',
       },
       stdio: 'ignore',
     })
     started.push({ child, it: joined })
     const ended = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)))
-    const lines = () =>
-      (existsSync(path.join(folder, 'service.log')) ? readFileSync(path.join(folder, 'service.log'), 'utf8') : '')
-        .split('\n')
-        .filter(Boolean)
-        .map((line) => line.replace(/^\S+ /, ''))
+    const lines = () => logLines(existsSync(path.join(folder, 'service.log')) ? readFileSync(path.join(folder, 'service.log'), 'utf8') : '')
     return { child, ended, lines, tokens: () => tokens }
   }
   const said = (reason: unknown) => JSON.stringify({ error: 'Refused.', reason })

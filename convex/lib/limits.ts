@@ -1,6 +1,7 @@
 // Rate limits and quotas. A limit is a token bucket kept in a table, taken inside the same
 // transaction as the work it guards, so two requests cannot both spend the last token.
 import { LIMITS } from '@it/protocol'
+import { ConvexError } from 'convex/values'
 import { internal } from '../_generated/api'
 import type { MutationCtx } from '../_generated/server'
 import { fail } from './errors'
@@ -44,6 +45,12 @@ const RULES = {
    * nor what opening a page needs, which counts under `mount`.
    */
   picture: { perMinute: 240, burst: 120 },
+  /**
+   * Still copies of pages drawn for their cards (pictures.ts), by display: its asking for a copy
+   * and its keeping of the picture each count. A display draws a page no oftener than
+   * `PICTURE.everyMs`, so this is reached only by one that asks for more than the site does.
+   */
+  still: { perMinute: 20, burst: 12 },
   publish: { perMinute: 60, burst: 30 },
   finish: { perMinute: 60, burst: 30 },
   patchState: { perMinute: 600, burst: 200 },
@@ -57,11 +64,14 @@ const RULES = {
   /** In kilobytes of the values a page's write changes, which are all that is stored and sent of it. Kept apart, so that a page can use up only its own. */
   storeKilobytesPage: { perMinute: 2048, burst: 8192 },
   storeKilobytes: { perMinute: 4096, burst: 16384 },
+  /** Notifications an agent sends the person, with `it notify` or by calling for them with `it attention`, by person: one allowance for all of their pages and agents. */
   notify: { perMinute: 30, burst: 15 },
   show: { perMinute: 60, burst: 30 },
   registerDisplay: { perMinute: 10, burst: 10 },
   // What each tab of a display says of itself, counted by display
   reportDisplay: { perMinute: 120, burst: 60 },
+  /** A display saying one of the site's own controls was used, for the counts of how It is used, by display: the site says each word once in ten minutes at most. */
+  siteUsed: { perMinute: 6, burst: 20 },
   // Asking for the network to be turned on or off, from the site
   network: { perMinute: 10, burst: 10 },
   enroll: { perMinute: 5, burst: 5 },
@@ -80,6 +90,26 @@ const RULES = {
   take: { perMinute: 120, burst: 60 },
   // A machine saying that a turn of a conversation began or ended: twice for each turn of each of the forty conversations it listens for, under up to three ids each
   turn: { perMinute: 480, burst: 240 },
+  /** Starting an agent from the site, by person: each start runs an agent app on a machine. */
+  start: { perMinute: 6, burst: 10 },
+  /** Stopping, naming, pinning and archiving workspaces, by person. */
+  workspaceEdit: { perMinute: 60, burst: 30 },
+  /** A conversation binding a workspace, by machine: only a binding that changes anything counts, so an agent's every command saying it again costs nothing. */
+  bind: { perMinute: 60, burst: 30 },
+  /** An agent's words, its line of what it is doing and the name it gives, by workspace. */
+  workspaceSay: { perMinute: 120, burst: 60 },
+  /** An agent calling for the person with `it attention`, or taking the call back, by the page it is for: each one calls the person. */
+  attentionCall: { perMinute: 20, burst: 10 },
+  /** Showings of the small page of a call, by display, apart from opening a page and from the grid's previews. */
+  attentionShow: { perMinute: 120, burst: 60 },
+  /** The person answering a call, by person: what its small page sends is counted as a page's action as well. */
+  attentionAnswer: { perMinute: 60, burst: 30 },
+  /** A connector saying that a start's run began or ended, by machine. */
+  workspaceRun: { perMinute: 120, burst: 60 },
+  /** A connector's report of its machine's folders, by machine. */
+  folders: { perMinute: 12, burst: 6 },
+  /** A connector's report of the models and the efforts its machine offers for a start, by machine. */
+  startModels: { perMinute: 12, burst: 6 },
 } as const
 export type Rule = keyof typeof RULES
 
@@ -127,6 +157,20 @@ export async function rateLimit(ctx: MutationCtx, rule: Rule, who: string, cost 
   // The line is asked for by the count's own record, which says whose it is: the backend
   // program keeps what a job was started with for days after it has run, and nobody is named there
   if (say) await ctx.scheduler.runAfter(0, internal.logs.limitReached, { limit })
+}
+
+/**
+ * Takes from a limit as `rateLimit` does, and says whether there was enough, for what is passed
+ * over rather than refused where there is not: nothing is then taken, and nothing else is undone.
+ */
+export async function within(ctx: MutationCtx, rule: Rule, who: string, cost = 1): Promise<boolean> {
+  try {
+    await rateLimit(ctx, rule, who, cost)
+    return true
+  } catch (err) {
+    if (err instanceof ConvexError && (err.data as { code?: unknown } | null)?.code === 'rate_limited') return false
+    throw err
+  }
 }
 
 /**

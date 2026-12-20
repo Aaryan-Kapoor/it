@@ -12,10 +12,11 @@ The `it` program is what a person is given. The service that shows pages is part
 
 | Part | Packages built into it |
 |---|---|
-| The `it` program | `agent-base@7.1.4`, `asn1.js@5.4.1`, `bn.js@4.12.5`, `buffer-equal-constant-time@1.0.1`, `convex@1.46.0`, `debug@4.4.3`, `ecdsa-sig-formatter@1.0.11`, `fflate@0.8.3`, `http_ece@1.2.0`, `https-proxy-agent@7.0.6`, `inherits@2.0.4`, `jose@6.2.12`, `jwa@2.0.1`, `jws@4.0.1`, `minimalistic-assert@1.0.1`, `ms@2.1.3`, `qrcode-generator@2.0.4`, `safe-buffer@5.2.1`, `safer-buffer@2.1.2`, `web-push@3.6.7` |
-| The backend's functions | `convex@1.46.0`, `jose@6.2.12` |
-| The site | `convex@1.46.0`, `qrcode-generator@2.0.4`, `react-dom@19.3.0`, `react@19.3.0`, `scheduler@0.28.0`, `vite@7.3.6` |
+| The `it` program | `agent-base@7.1.4`, `asn1.js@5.4.1`, `bn.js@4.12.5`, `buffer-equal-constant-time@1.0.1`, `convex@1.51.2`, `debug@4.4.3`, `ecdsa-sig-formatter@1.0.11`, `entities@8.1.0`, `fflate@0.8.3`, `http_ece@1.2.0`, `https-proxy-agent@7.0.6`, `inherits@2.0.4`, `jose@6.2.12`, `jwa@2.0.1`, `jws@4.0.1`, `minimalistic-assert@1.0.1`, `ms@2.1.3`, `parse5@8.0.1`, `qrcode-generator@2.0.4`, `safe-buffer@5.2.1`, `safer-buffer@2.1.2`, `web-push@3.6.7` |
+| The backend's functions | `convex@1.51.2`, `jose@6.2.12` |
+| The site | `convex@1.51.2`, `qrcode-generator@2.0.4`, `react-dom@19.3.0`, `react@19.3.0`, `scheduler@0.28.0`, `vite@7.3.8` |
 | The script in every page | None |
+| The script that draws a still picture of a page | `@zumer/snapdom@3.10.0` |
 
 ## The runtime inside the standalone programs: Bun 1.3.11
 
@@ -6939,6 +6940,36 @@ By Steve Matteson, for Google. License: Apache License 2.0. Served as: `mark.wof
 
 ## Packages
 
+### @zumer/snapdom 3.10.0
+
+License: MIT. Built into: the script that draws a still picture of a page. Source: <https://github.com/zumerlab/snapdom>.
+
+`LICENSE`:
+
+```text
+MIT License
+
+Copyright (c) 2025 ZumerLab
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ### agent-base 7.1.4
 
 License: MIT. Built into: the `it` program. Source: <https://github.com/TooTallNate/proxy-agents>.
@@ -7049,9 +7080,9 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### convex 1.46.0
+### convex 1.51.2
 
-License: Apache-2.0. Built into: the `it` program; the backend's functions; the site. Source: <https://github.com/get-convex/convex-backend>.
+License: Apache-2.0. Built into: the `it` program; the backend's functions; the site. Source: <https://github.com/convex/convex-backend>.
 
 `LICENSE`:
 
@@ -7599,7 +7630,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-#### Carried inside convex: ws 8.21.0
+#### Carried inside convex: ws 8.23.1
 
 License: MIT. Built into: the `it` program. Source: <https://github.com/websockets/ws>.
 
@@ -7864,6 +7895,26 @@ Apache License
    limitations under the License.
 ```
 
+### entities 8.1.0
+
+License: BSD-2-Clause. Built into: the `it` program. Source: <https://github.com/fb55/entities>.
+
+`LICENSE`:
+
+```text
+Copyright (c) Felix Böhm
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+THIS IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS,
+EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ### fflate 0.8.3
 
 License: MIT. Built into: the `it` program. Source: <https://github.com/101arrowz/fflate>.
@@ -8113,6 +8164,34 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+### parse5 8.0.1
+
+License: MIT. Built into: the `it` program. Source: <https://github.com/inikulin/parse5>.
+
+`LICENSE`:
+
+```text
+Copyright (c) 2013-2019 Ivan Nikulin (ifaaan@gmail.com, https://github.com/inikulin)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ### qrcode-generator 2.0.4
 
 License: MIT. Built into: the `it` program; the site. Source: <https://github.com/kazuhikoarase/qrcode-generator>.
@@ -8288,7 +8367,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### vite 7.3.6
+### vite 7.3.8
 
 License: MIT. Built into: the site. Source: <https://github.com/vitejs/vite>.
 

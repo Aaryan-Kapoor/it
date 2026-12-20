@@ -34,6 +34,7 @@ export const ROOT_FILES = [
   'aliases.json',
   't3-threads.json',
   't3-asked.json',
+  't3-launched.json',
   'opencode-unclaimed.json',
   'tour-pictures.json',
   'browser-opened.json',
@@ -48,6 +49,7 @@ export const ROOT_FILES = [
   'usage.jsonl',
   'usage.jsonl.taken',
   'telemetry-sending',
+  'running.json',
   'LICENSE.md',
   'THIRD_PARTY_NOTICES.md',
 ]

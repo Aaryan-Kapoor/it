@@ -194,7 +194,7 @@ it tour answer <the action's id> '{"say":"<one sentence about why you could not 
 it tour clear
 ```
 
-**Say:** one thing for them to try today, from what you know of what they are working on, as a sentence they could say to you. If you know nothing of it: "Next time I'm about to make a big change, say 'show me the plan first', and I'll put it on your screen before I touch anything."
+**Say:** offer to make their first real page now, from what you know of what they are working on: one page about that work, which you will keep current as it moves, in a sentence they can answer with yes. If they say yes, build it as the skill says, and keep it current from then on. If you know nothing of their work: "Want me to put what you're working on on your screen, and keep it up to date while we go? Tell me what it is."
 
 ## If they ask to see more
 
@@ -382,7 +382,7 @@ Two buttons are on it. **See another one** arrives as `menu`: show the menu agai
 it tour clear
 ```
 
-**Say:** one thing for them to try today, from what you know of what they are working on, as a sentence they could say to you. If you know nothing of it: "Next time I'm about to make a big change, say 'show me the plan first', and I'll put it on your screen before I touch anything."
+**Say:** offer to make their first real page now, from what you know of what they are working on: one page about that work, which you will keep current as it moves, in a sentence they can answer with yes. If they say yes, build it as the skill says, and keep it current from then on. If you know nothing of their work: "Want me to put what you're working on on your screen, and keep it up to date while we go? Tell me what it is."
 
 ## If they want out
 

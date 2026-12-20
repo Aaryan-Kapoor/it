@@ -29,6 +29,7 @@ import { HARNESSES, type Harness } from '@it/protocol'
 import { build } from 'esbuild'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { ADDONS, SKILL } from './src/addons.generated'
+import { CODEX_RULES_MOST } from './src/codex-rules'
 import { CODEX_RULE_FILE, CODEX_RULES, CODEX_RULES_REL, CODEX_SAVE_RULE, CODEX_SHUT_SAID } from './src/codex-settings'
 import { shutIn, VERSION } from './src/lib'
 import { keepOriginal, ORIGINAL_LIMIT, restoreAbsent } from './src/preserve'
@@ -44,8 +45,12 @@ import {
   claudeDesktopHere,
   codexGivesNetwork,
   codexLetsItOut,
+  codexReopenedLetsItOut,
   codexRuleLetsItOut,
+  codexRulesWarning,
   codexRunsApart,
+  codexShutReopened,
+  codexShutSaid,
   connect,
   detectAll,
   disconnect,
@@ -60,6 +65,7 @@ import {
   turnBackOn,
   unpack,
 } from './src/setup'
+import { carrying } from './src/wake'
 
 const fake = vi.hoisted(() => ({ execFile: vi.fn(), randomBytes: undefined as ((size: number) => Buffer) | undefined }))
 vi.mock('node:child_process', async (original) => ({ ...(await original<typeof import('node:child_process')>()), execFile: fake.execFile }))
@@ -3981,6 +3987,9 @@ describe('whether Codex, as it is set, lets `it` reach It', () => {
       expect(codexRuleLetsItOut(home)).toBe(false)
       // The line a person is told to write, in the file they are told to write it in
       writeFileSync(path.join(home, 'rules', 'it.rules'), `${CODEX_RULE}\n`)
+      // Codex takes the strictest rule a command matches, in whichever file, so the rule that forbids still wins
+      expect(codexRuleLetsItOut(home)).toBe(false)
+      writeFileSync(path.join(home, 'rules', 'more.rules'), '# prefix_rule(pattern=["it"], decision="allow")\n')
       expect(codexRuleLetsItOut(home)).toBe(true)
       // With it, nothing of the settings matters: `it` is let out whatever the sandbox is
       expect(codexLetsItOut(null, true)).toBe(true)
@@ -4011,6 +4020,154 @@ describe('whether Codex, as it is set, lets `it` reach It', () => {
     // What says nothing of the network says the same as before
     expect(codexLetsItOut('[windows]\nsandbox = "elevated"\n', false, 'win32')).toBe(false)
     expect(codexLetsItOut(false, false, 'win32')).toBeUndefined()
+  })
+  // What Codex has in its own window with these settings, as issue #322 gives them: full access, and its elevated sandbox on Windows
+  const fullInWindow = 'sandbox_mode = "danger-full-access"\n[windows]\nsandbox = "elevated"\n'
+  const MODES = ['full-access', 'approve-for-me', 'ask', 'read-only'] as const
+  test('a conversation that It reopens runs in the mode chosen for it, and not with the access Codex has in its own window', () => {
+    expect(codexLetsItOut(fullInWindow, false, 'win32')).toBe(true)
+    // Reopened in Full Access there is no sandbox either, and with the rule `it` is let out of any
+    expect(codexReopenedLetsItOut('full-access', false, 'win32')).toBe(true)
+    for (const mode of MODES) for (const platform of ['win32', 'linux', 'darwin'] as const) expect(codexReopenedLetsItOut(mode, true, platform)).toBe(true)
+    // On Windows the sandbox of every other mode is not given It's folder, so without the rule `it` does not reach It
+    for (const mode of ['approve-for-me', 'ask', 'read-only']) expect(codexReopenedLetsItOut(mode, false, 'win32')).toBe(false)
+    // Elsewhere the sandbox for a workspace is given the network and It's folder, and the read-only one has no network anywhere
+    for (const platform of ['linux', 'darwin'] as const) {
+      expect(codexReopenedLetsItOut('approve-for-me', false, platform)).toBe(true)
+      expect(codexReopenedLetsItOut('ask', false, platform)).toBe(true)
+      expect(codexReopenedLetsItOut('read-only', false, platform)).toBe(false)
+    }
+    // A mode with a name this It does not know is run as the one that allows least
+    expect(codexReopenedLetsItOut('something-newer', false, 'linux')).toBe(false)
+  })
+  test('that is what Auto-wake asks Codex for in each mode: `it` gets out with no sandbox, or with the network and It’s folder to write in', () => {
+    for (const platform of ['win32', 'linux', 'darwin'] as const)
+      for (const mode of MODES) {
+        const run = carrying('codex', 'thread-1', 'what a page sent', { codex: ['codex'], itHome: path.join(tmp, 'it'), platform, wakeMode: mode })
+        if (typeof run === 'string') throw new Error(run)
+        const unsandboxed = run.argv.includes('sandbox_mode="danger-full-access"')
+        const given =
+          run.argv.includes('sandbox_mode="workspace-write"') &&
+          run.argv.includes('sandbox_workspace_write.network_access=true') &&
+          run.argv.some((word) => word.startsWith('sandbox_workspace_write.writable_roots='))
+        expect([platform, mode, codexReopenedLetsItOut(mode, false, platform)]).toEqual([platform, mode, unsandboxed || given])
+      }
+  })
+  test('where Auto-wake is on for Codex, a person is told that a reopened conversation would keep `it` out, though Codex in its window lets it through', () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'it-codex-reopened-'))
+    try {
+      // Auto-wake is off for Codex, or the mode is Full Access: nothing is said, as before
+      expect(codexShutSaid(undefined, fullInWindow, false, 'win32', home)).toBeNull()
+      expect(codexShutSaid('full-access', fullInWindow, false, 'win32', home)).toBeNull()
+      // Reopened in a mode with a sandbox, on Windows, with no rule: said, with the mode by its name, the rules and their file
+      const ask = codexShutSaid('ask', fullInWindow, false, 'win32', home)
+      expect(ask).toBe(`Codex: ${codexShutReopened('ask')}`)
+      expect(ask).toContain('Auto-wake is on for Codex, and a conversation that It reopens runs in Ask for approval,')
+      expect(ask).toContain('`it` is stopped there, with nobody to approve it')
+      expect(ask).toContain(`\n    ${CODEX_RULE}\n`)
+      expect(ask).toContain(CODEX_RULE_FILE)
+      // A reopened conversation is a Codex that has just started, so nothing is said of starting Codex again
+      expect(ask).not.toContain('restart Codex')
+      const reviewed = codexShutSaid('approve-for-me', fullInWindow, false, 'win32', home)
+      expect(reviewed).toContain('runs in Approve for me,')
+      expect(reviewed).toContain('each `it` command there waits on Codex’s reviewer, which may refuse it')
+      // Elsewhere only Read Only keeps it out, whatever the sandbox of Codex's own window has
+      const withNetwork = 'sandbox_mode = "workspace-write"\n[sandbox_workspace_write]\nnetwork_access = true\n'
+      expect(codexShutSaid('ask', withNetwork, false, 'linux', home)).toBeNull()
+      expect(codexShutSaid('read-only', withNetwork, false, 'linux', home)).toContain('runs in Read Only,')
+      // Where Codex as it is set keeps `it` out in its window too, that is what is said, since the same rule answers both
+      expect(codexShutSaid('ask', null, false, 'win32', home)).toBe(`Codex: ${CODEX_SHUT}`)
+      // With the rule, nothing of the mode is said, and a rules file of the person's own is still said to lack what it lacks
+      expect(codexShutSaid('ask', fullInWindow, true, 'win32', home)).toBeNull()
+      mkdirSync(path.join(home, 'rules'))
+      writeFileSync(path.join(home, 'rules', 'it.rules'), `${CODEX_RULE}\n`)
+      expect(codexShutSaid('ask', fullInWindow, codexRuleLetsItOut(home), 'win32', home)).toMatch(/^Codex: your rules file was left unchanged\./)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+  test('the rule is found however Codex lets it be written, and a rules file that cannot be read or followed is said to be one, never taken for the rule or its absence', () => {
+    const home = mkdtempSync(path.join(os.tmpdir(), 'it-codex-unknown-'))
+    const rules = path.join(home, 'rules')
+    const saveRule = `${CODEX_SAVE_RULE}\n`
+    try {
+      mkdirSync(rules)
+      // Issue #322's settings, Auto-wake on Windows in Ask for approval, and the rule written over several lines: a working setup, of which nothing is said
+      writeFileSync(path.join(rules, 'it.rules'), `prefix_rule(\n    pattern=["it"],\n    decision="allow",\n)\n${saveRule}`)
+      expect(codexRuleLetsItOut(home)).toBe(true)
+      expect(codexShutSaid('ask', fullInWindow, codexRuleLetsItOut(home), 'win32', home)).toBeNull()
+      // The same with its arguments the other way round, and in single quotes, in a file of another name
+      writeFileSync(path.join(rules, 'it.rules'), saveRule)
+      writeFileSync(path.join(rules, 'mine.rules'), "prefix_rule(decision='allow', pattern=['it'])  # mine\n")
+      expect(codexShutSaid('ask', fullInWindow, codexRuleLetsItOut(home), 'win32', home)).toBeNull()
+      // And the `it save` rule over several lines is the `it save` rule
+      writeFileSync(path.join(rules, 'it.rules'), 'prefix_rule(\n  pattern=["it", "save"],\n  decision="prompt",\n)\n')
+      expect(codexRulesWarning(home)).toBeNull()
+
+      // A file Codex refuses, an allow line without its closing bracket, though It's own rules are still in it
+      writeFileSync(path.join(rules, 'mine.rules'), 'prefix_rule(pattern=["git"])\n')
+      writeFileSync(path.join(rules, 'it.rules'), `${CODEX_RULES}prefix_rule(pattern=["it"], decision="allow"\n`)
+      const unfollowed = codexRuleLetsItOut(home)
+      expect(unfollowed).toEqual({ unknown: 'unfollowed', file: 'it.rules' })
+      expect(codexLetsItOut(fullInWindow, unfollowed, 'win32')).toBe(true)
+      expect(codexReopenedLetsItOut('ask', unfollowed, 'win32')).toBeUndefined()
+      expect(codexReopenedLetsItOut('full-access', unfollowed, 'win32')).toBe(true)
+      expect(codexReopenedLetsItOut('ask', unfollowed, 'linux')).toBe(true)
+      const saidUnfollowed = codexShutSaid('ask', fullInWindow, unfollowed, 'win32', home)
+      expect(saidUnfollowed).toMatch(
+        /^Codex: It cannot follow how `[^`]*it\.rules` is written, so it cannot tell whether a rule in Codex’s rules folder lets `it` out of Codex’s sandbox,/,
+      )
+      expect(saidUnfollowed).toContain('runs in Ask for approval,')
+      expect(saidUnfollowed).toContain(`\n    ${CODEX_RULE}\n`)
+      expect(saidUnfollowed).not.toContain('has none')
+      // In Codex's own window, with no sandbox that has the network, it is said of the window
+      const shutUnfollowed = codexShutSaid(undefined, null, unfollowed, 'linux', home)
+      expect(shutUnfollowed).toContain('so it cannot tell whether a rule')
+      expect(shutUnfollowed).toContain('Codex runs the commands its agent gives it in a sandbox that cannot reach It on this machine without one')
+      expect(codexLetsItOut(null, unfollowed, 'linux')).toBeUndefined()
+      // Where the rule would change nothing, nothing is said of it, but the file still cannot be said to protect `it save`
+      expect(codexShutSaid('ask', 'sandbox_mode = "workspace-write"\n[sandbox_workspace_write]\nnetwork_access = true\n', unfollowed, 'linux', home)).toMatch(
+        /^Codex: It cannot follow how your rules file `[^`]*` is written, so it cannot tell whether `it save` asks first\./,
+      )
+
+      // A file that cannot be read: here a folder of that name, which no system reads as a file
+      rmSync(path.join(rules, 'it.rules'))
+      mkdirSync(path.join(rules, 'it.rules'))
+      writeFileSync(path.join(rules, 'mine.rules'), `${CODEX_RULE}\n`)
+      const unread = codexRuleLetsItOut(home)
+      expect(unread).toEqual({ unknown: 'unread', file: 'it.rules' })
+      const saidUnread = codexShutSaid('read-only', fullInWindow, unread, 'linux', home)
+      expect(saidUnread).toMatch(
+        /^Codex: It could not read `[^`]*it\.rules`, one of the files Codex takes its rules from, so it cannot tell whether a rule in Codex’s rules folder lets `it` out of Codex’s sandbox,/,
+      )
+      expect(saidUnread).toContain('runs in Read Only,')
+      expect(saidUnread).toContain('Make sure you can read it')
+      expect(codexRulesWarning(home)).toMatch(/^Codex: It could not read your rules file `[^`]*`, so it cannot tell whether `it save` asks first\./)
+      // A file larger than the reader follows is not read at all, though every line of it is the rule
+      rmSync(path.join(rules, 'it.rules'), { recursive: true })
+      writeFileSync(path.join(rules, 'it.rules'), `${CODEX_RULE}\n`.repeat(Math.ceil(CODEX_RULES_MOST / CODEX_RULE.length)))
+      expect(codexRuleLetsItOut(home)).toEqual({ unknown: 'unfollowed', file: 'it.rules' })
+      expect(codexRulesWarning(home)).toMatch(/^Codex: It cannot follow how your rules file `[^`]*` is written/)
+      // And a pipe of that name, which a reader would wait on for ever, is not read either
+      if (process.platform !== 'win32') {
+        rmSync(path.join(rules, 'it.rules'))
+        expect(spawnSync('mkfifo', [path.join(rules, 'it.rules')]).status).toBe(0)
+        expect(codexRuleLetsItOut(home)).toEqual({ unknown: 'unread', file: 'it.rules' })
+        expect(codexRulesWarning(home)).toMatch(/^Codex: It could not read your rules file/)
+      }
+      // A rules folder that cannot be read
+      rmSync(rules, { recursive: true })
+      writeFileSync(rules, '')
+      const folder = codexRuleLetsItOut(home)
+      expect(folder).toEqual({ unknown: 'unread', file: '' })
+      expect(codexShutSaid('ask', fullInWindow, folder, 'win32', home)).toMatch(/^Codex: It could not read Codex’s rules folder, `[^`]*`, so it cannot tell/)
+      // And with no rules folder at all, there is no rule, and that is what is said
+      rmSync(rules)
+      expect(codexRuleLetsItOut(home)).toBe(false)
+      expect(codexShutSaid('ask', fullInWindow, false, 'win32', home)).toBe(`Codex: ${codexShutReopened('ask')}`)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
   test('what a person is told, and what an agent that is stopped there passes on, both carry the rule and the file to keep it in', () => {
     expect(CODEX_RULE).toBe('prefix_rule(pattern=["it"], decision="allow")')
