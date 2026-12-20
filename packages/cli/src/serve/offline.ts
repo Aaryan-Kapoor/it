@@ -218,6 +218,7 @@ class Browser {
     private readonly child: ChildProcess,
     private readonly out: Writable | null,
     input: Readable | null,
+    private readonly cleaned: Promise<void>,
   ) {
     this.ended = new Promise((resolve) => {
       this.gone = resolve
@@ -287,7 +288,7 @@ class Browser {
       await Promise.race([this.ended, new Promise((resolve) => setTimeout(resolve, 2000).unref?.())])
     }
     this.finish(true)
-    await Promise.race([this.ended, new Promise((resolve) => setTimeout(resolve, GONE_MS).unref?.())])
+    await Promise.race([this.cleaned, new Promise((resolve) => setTimeout(resolve, GONE_MS).unref?.())])
   }
 }
 
@@ -341,7 +342,8 @@ export async function launch(renderer: Installed): Promise<Browser> {
       throw err
     }
   })()
-  child.once('close', clean)
+  // Run cleanup on early exits too. A normal stop waits for it before the service exits.
+  const cleaned = new Promise<void>((resolve) => child.once('close', () => resolve(clean())))
   // Read all along, so that it never fills; only the latest is kept
   let told = ''
   child.stderr?.on('data', (chunk: Buffer) => {
@@ -349,8 +351,8 @@ export async function launch(renderer: Installed): Promise<Browser> {
   })
   child.stderr?.on('error', () => {})
   const browser = windows
-    ? new Browser(child, child.stdin, child.stdout)
-    : new Browser(child, (child.stdio[3] as Writable | undefined) ?? null, (child.stdio[4] as Readable | undefined) ?? null)
+    ? new Browser(child, child.stdin, child.stdout, cleaned)
+    : new Browser(child, (child.stdio[3] as Writable | undefined) ?? null, (child.stdio[4] as Readable | undefined) ?? null, cleaned)
   let waited: NodeJS.Timeout | undefined
   const up = await Promise.race([
     browser.send('Browser.getVersion').then(
