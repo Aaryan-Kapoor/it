@@ -1304,6 +1304,22 @@ class OpenedInAGatewayBeforeTheFirstMessage(Case):
         self.assertTrue(until(lambda: self.connector.acks() == [("k1",)]))
         self.assertEqual(hermes.messages, [(TEXT, "user", Gateway.name_of(A))])
 
+    def test_a_gateway_that_serves_several_profiles_listens_from_a_conversations_first_turn_and_not_before(self):
+        # A click by name could reach another conversation there (hermes_cli/profiles.py, profiles_to_serve)
+        for name in ("agent", "agent.secret_scope", "hermes_cli", "hermes_cli.profiles"):
+            self.addCleanup(sys.modules.pop, name, None)
+            sys.modules[name] = types.ModuleType(name)
+        sys.modules["agent.secret_scope"].is_multiplex_active = lambda: True
+        sys.modules["hermes_cli.profiles"].profiles_to_serve = lambda multiplex: [("default", "/h"), ("work", "/h/profiles/work")] if multiplex else [("default", "/h")]
+        hermes = self.gateway()
+        hermes.open(A)
+        self.connector.offer(A, click("k1"))
+        self.a_while()
+        self.assertEqual(self.connector.asked(), [])
+        self.assertEqual(hermes.tried, 0)
+        hermes.turn(A, running=False)
+        self.assertTrue(until(lambda: self.connector.acks() == [("k1",)]))
+
     def test_its_first_turn_goes_on_with_the_same_conversation(self):
         hermes = self.gateway()
         hermes.open(A)

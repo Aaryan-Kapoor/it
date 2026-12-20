@@ -248,6 +248,24 @@ def _has_hook(name):
         return True
 
 
+def _serves_several_profiles():
+    """Whether this Hermes process serves more than one profile, as Hermes counts the profiles its gateway serves. No if it cannot be told.
+
+    A gateway that serves several profiles (hermes_cli/profiles.py, profiles_to_serve, with the
+    process's multiplex flag from agent/secret_scope.py) can hand a click by name to another
+    conversation than the one that made its page, where nothing has been written since it was
+    opened. So there a conversation is asked about from its first turn, as before Hermes said
+    when one is opened.
+    """
+    try:
+        from agent.secret_scope import is_multiplex_active
+        from hermes_cli.profiles import profiles_to_serve
+
+        return len(profiles_to_serve(bool(is_multiplex_active()))) > 1
+    except Exception:
+        return False
+
+
 class _Talk:
     """One conversation in this Hermes process."""
 
@@ -495,7 +513,7 @@ class _Bridge:
         the conversations, from 0.22.3 in the TUI, a saved one is asked about from its next turn.
         """
         key = _session_key()
-        if not key or not isinstance(session_id, str) or not session_id:
+        if not key or not isinstance(session_id, str) or not session_id or _serves_several_profiles():
             return
         with self._lock:
             if session_id in self._helpers:
