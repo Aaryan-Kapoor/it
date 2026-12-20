@@ -281,6 +281,11 @@ class Browser {
 
   /** Ends the browser, and its sandbox with it, at once, and waits until it has gone, or a few seconds at most. */
   async end(): Promise<void> {
+    // Let the Windows bridge see EOF and reap its browser before deleting the profile.
+    if (process.platform === 'win32' && this.child.stdin && !this.over) {
+      this.child.stdin.end()
+      await Promise.race([this.ended, new Promise((resolve) => setTimeout(resolve, 2000).unref?.())])
+    }
     this.finish(true)
     await Promise.race([this.ended, new Promise((resolve) => setTimeout(resolve, GONE_MS).unref?.())])
   }
@@ -292,8 +297,7 @@ const TOLD_BYTES = 16 * 1024
 /**
  * The browser refused to run because its own sandbox cannot be set up inside bubblewrap: so it
  * is wherever a system lets bubblewrap make its namespaces but takes from what it runs the means
- * to make more, as Ubuntu's AppArmor does from 25.04, and nothing on this machine is drawn here.
- * The browser is never run without its own sandbox instead.
+ * to make more. In that case try without bubblewrap, still with the browser's own sandbox.
  */
 export class NoSandboxInside extends Error {}
 
@@ -539,6 +543,9 @@ async function withIt(bytes: Uint8Array, version: number, mac = false): Promise<
   const tags = new TextEncoder().encode(
     `${policy}<script>window.__IT__=${config}</script><script src="/__it/runtime.js"></script><script src="/__it/state.js"></script>`,
   )
+  // A policy in a meta element only counts in the head. Even text before the first tag
+  // would start a body. Put the policy before any page bytes, keeping standards mode.
+  if (mac) return Buffer.concat([Buffer.from('<!doctype html>'), tags, bytes])
   const stream = withTags(new Blob([new Uint8Array(bytes)]).stream(), tags)
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
@@ -680,7 +687,7 @@ export function startOffline({
           }
           notStarted = 0
         } catch (err) {
-          // A machine that does not let the browser's own sandbox run inside bubblewrap draws nothing here, now or later
+          // No way left to run the browser with its own sandbox
           if (err instanceof NoSandboxInside) {
             say(`pictures: not drawn on this machine (no_sandbox_inside: ${err.message})`)
             stopped = true

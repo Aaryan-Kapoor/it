@@ -51,7 +51,12 @@ function wait(seconds, done) {
 }
 // Block loads to ordinary sites, including a navigation, before loading any page.
 let blocked = false
-const rules = JSON.stringify([{trigger:{'url-filter':'^(https?|wss?|ftp|file):'},action:{type:'block'}}])
+const rules = JSON.stringify([
+  ...['http', 'https', 'ws', 'wss', 'ftp', 'file'].map(scheme =>
+    ({trigger:{'url-filter':'^' + scheme + ':'},action:{type:'block'}})),
+  {trigger:{'url-filter':'.*','resource-type':['document']},action:{type:'block'}},
+  {trigger:{'url-filter':'^it-page://local/index\\.html$'},action:{type:'ignore-previous-rules'}}
+])
 $.WKContentRuleListStore.defaultStore.compileContentRuleListForIdentifierEncodedContentRuleListCompletionHandler(
   $('dev.it.pictures'), $(rules), function(list, error) {
     if (list && !list.isNil()) {

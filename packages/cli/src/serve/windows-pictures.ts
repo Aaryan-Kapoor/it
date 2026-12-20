@@ -28,6 +28,7 @@ try {
   $to.Dispose()
   $from.Dispose()
   if (!$browser.HasExited) { $browser.Kill() }
+  [void]$browser.WaitForExit(1500)
 }
 `
 
