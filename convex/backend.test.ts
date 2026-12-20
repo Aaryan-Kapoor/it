@@ -4817,7 +4817,7 @@ describe('still pictures of pages', () => {
       Object.keys(pictures)
         .filter((name) => pictures[name]?.isPublic === true)
         .sort(),
-    ).toEqual(['files', 'index', 'keep', 'still'])
+    ).toEqual(['files', 'grid', 'index', 'keep', 'keepGrid', 'still'])
     expect([pictures._offlineWanted?.isPublic, pictures._keepOffline?.isPublic]).toEqual([undefined, undefined])
   })
 
