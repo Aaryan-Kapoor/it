@@ -106,8 +106,8 @@ async function shoot(requestId: string): Promise<void> {
     if ('why' in made) return none(made.why)
     const picture = await draw(made.root, config.width, config.height, config.across)
     to?.postMessage({ type: 'it:shot', requestId, ok: true, picture }, [picture])
-  } catch (error) {
-    none(grid && error instanceof Error ? (error.message === 'blank' ? 'blank' : error.name) : 'failed')
+  } catch {
+    none('failed')
   }
 }
 if (grid) {
