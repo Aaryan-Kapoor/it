@@ -425,6 +425,34 @@ describe('a browser that refuses to run without its own sandbox', () => {
 
 describe('without bubblewrap', () => {
   test.runIf('browser' in renderer)(
+    'tries the browser directly when the outer sandbox cannot start',
+    async () => {
+      if (!('browser' in renderer)) return
+      const lines: string[] = []
+      let kept = false
+      const service = startOffline({
+        renderer: { browser: renderer.browser, bwrap: path.join(os.tmpdir(), 'missing-bubblewrap'), retryDirect: true },
+        every: 100,
+        read: async () => new TextEncoder().encode('<h1>A reading list</h1>'),
+        ask: async (name) => {
+          if (name === 'pictures:_offlineWanted')
+            return { wanted: kept ? [] : [{ artifactId: 'a', version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null }
+          kept = true
+          return { kept }
+        },
+        say: (line) => lines.push(line),
+      })
+      try {
+        await vi.waitFor(() => expect(kept).toBe(true), { timeout: 30000, interval: 100 })
+        expect(lines.filter((line) => line.includes('trying its own sandbox'))).toHaveLength(1)
+      } finally {
+        await service.stop()
+      }
+    },
+    40000,
+  )
+
+  test.runIf('browser' in renderer)(
     'the installed browser draws saved values and refuses outside requests',
     async () => {
       if (!('browser' in renderer)) return
