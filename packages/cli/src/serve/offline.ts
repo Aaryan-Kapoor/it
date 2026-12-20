@@ -299,7 +299,8 @@ const TOLD_BYTES = 16 * 1024
  * is wherever a system lets bubblewrap make its namespaces but takes from what it runs the means
  * to make more. In that case try without bubblewrap, still with the browser's own sandbox.
  */
-export class NoSandboxInside extends Error {}
+class OuterSandboxUnavailable extends Error {}
+export class NoSandboxInside extends OuterSandboxUnavailable {}
 
 /** Of what the browser wrote as it ended, the line that says why: where its own sandbox could not be set up, that one. */
 export function whyNotStarted(told: string): { line: string; sandbox: boolean } {
@@ -370,7 +371,9 @@ export async function launch(renderer: Installed): Promise<Browser> {
     ])
     const why = whyNotStarted(told)
     const said = `browser did not start${why.line ? `: ${why.line}` : ''}`
-    throw why.sandbox ? new NoSandboxInside(said) : new Error(said)
+    if (why.sandbox) throw new NoSandboxInside(said)
+    if (bwrap && (child.pid === undefined || why.line.startsWith('bwrap:'))) throw new OuterSandboxUnavailable(said)
+    throw new Error(said)
   }
   return browser
 }
@@ -680,7 +683,7 @@ export function startOffline({
           try {
             browser = await launch(installed)
           } catch (err) {
-            if (!installed.retryDirect || stopped) throw err
+            if (!installed.retryDirect || stopped || !(err instanceof OuterSandboxUnavailable)) throw err
             say('pictures: the browser could not start inside bubblewrap, trying its own sandbox alone')
             installed = { browser: installed.browser }
             browser = await launch(installed)
