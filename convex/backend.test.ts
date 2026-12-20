@@ -4632,6 +4632,37 @@ describe('still pictures of pages', () => {
     return { t, alice, m, p, key, mountId, index, keep, revision }
   }
 
+  test('an unlocked grid can draw an unopened page without opening it and only while the picture still belongs there', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    const { artifactId } = await publish(m, 'plan')
+    const card = { artifactId, displayKey: displayKey('alice') }
+    const ask = () => alice.browser.action(api.pictures.grid, card)
+    const first = (await ask())!
+    expect(first).toMatchObject({ version: 1, revision: 0, epoch: 0 })
+    const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
+    const { payload } = await jwtVerify(first.ticket, jwks, { issuer: SITE, audience: 'it-content' })
+    expect(payload).toMatchObject({ k: 'grid', a: artifactId, d: alice.display.id })
+    expect(await t.run((ctx) => ctx.db.query('mounts').collect())).toEqual([])
+    const keep = ({ version, revision, epoch }: typeof first) =>
+      alice.browser.mutation(api.pictures.keepGrid, { ...card, version, revision, epoch, scheme: 'light', bytes: PNG })
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":5}' })
+    expect(await keep(first)).toEqual({ kept: false })
+    const next = (await ask())!
+    expect(JSON.parse(next.state)).toEqual({ total: 5 })
+    const bob = await person(t, 'bob')
+    expect(await code(bob.browser.action(api.pictures.grid, { ...card, displayKey: displayKey('bob') }))).toBe('not_found')
+    expect(await code(t.action(api.pictures.grid, card))).toBe('unauthenticated')
+    await alice.browser.action(api.displays.lock, { displayId: alice.display.id, artifactId })
+    expect(await code(ask())).toBe('conflict')
+    expect(await code(keep(next))).toBe('conflict')
+    await alice.browser.mutation(api.displays.unlock, { displayId: alice.display.id })
+    expect(await keep(next)).toEqual({ kept: false })
+    expect(await keep((await ask())!)).toEqual({ kept: true })
+    expect(await ask()).toBeNull()
+  })
+
   test('a still copy is given only under a page opened on this display, as a still copy of the newest version', async () => {
     const { t, alice, m, p, key, mountId } = await opened()
     const { ticket, version } = await alice.browser.action(api.pictures.still, { mountId })

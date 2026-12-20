@@ -428,6 +428,36 @@ describe('a browser that refuses to run without its own sandbox', () => {
   )
 })
 
+describe('without bubblewrap', () => {
+  test.runIf('browser' in renderer)(
+    'the installed browser draws saved values and refuses outside requests',
+    async () => {
+      if (!('browser' in renderer)) return
+      const browser = await launch({ browser: renderer.browser })
+      reached = []
+      try {
+        const came = await draw(browser, {
+          read: filesOf({
+            'index.html': `<body style="margin:0"><script src="chart.js"></script>`,
+            'chart.js': `fetch('${away}/fetch').catch(()=>{}); new Image().src='${away}/image'
+          It.onState(s=>document.body.innerHTML='<div style="height:400px;background:'+s.ink+'"></div>')`,
+          }),
+          state: { ink: '#00ccff' },
+          version: 1,
+          revision: 2,
+        })
+        if (!('picture' in came)) throw Error(came.why)
+        const [, top] = await colours(came.picture, [[320, 100]])
+        expect(near(top, [0, 204, 255])).toBe(true)
+        expect(reached).toEqual([])
+      } finally {
+        await browser.end()
+      }
+    },
+    60000,
+  )
+})
+
 describe.skipIf(!drawsHere)('a page drawn on this machine', () => {
   let browser: Awaited<ReturnType<typeof launch>>
   beforeAll(async () => {
