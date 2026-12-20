@@ -5,7 +5,8 @@
 // machine notes what each command sends, and the check is that `it patch` and `it set` send the
 // very JSON that was written, and that `it create --state` and `it tour answer` take theirs. Each
 // form the guide gives an agent for Windows (`it help page`) is written here as it gives it, and
-// what the guide says `it set` changes in Windows PowerShell 5.1 is held to that shell.
+// what the guide says `it set` changes in Windows PowerShell 5.1 is held to that shell. A word
+// for help inside a JSON string is part of the JSON in every shell, and never the help.
 //
 // node e2e/windows-json.mjs <the program>. Run on Windows alone, by the main workflow's job that
 // starts the Windows program.
@@ -286,6 +287,22 @@ for (const [name, run] of shells) {
       `${name}: it create --html <p>hi</p> --state-file <path> sends the state in the file`,
       begun?.state === state,
       `sent ${JSON.stringify(begun)}, said ${`${made.stdout}${made.stderr}`.trim().slice(0, 400)}`,
+    )
+  }
+  // A word for help inside a string, after a space after the colon: Windows PowerShell 5.1 hands it
+  // on as a word of its own, which is part of the value and never a request for help. The patch
+  // is either sent as it was written or refused, and never answered with the help and success
+  for (const word of ['-h', '--help']) {
+    const written = `{"note": "press ${word} for help"}`
+    calls.length = 0
+    const done = await run(['patch', 'board', written])
+    const sent = calls.find((c) => c.path === 'state:patch')?.args
+    const taken = done.status === 0 && sent?.patch === JSON.stringify(JSON.parse(written))
+    const refused = done.status !== 0 && calls.length === 0 && /does not know what to do with/.test(done.stderr)
+    check(
+      `${name}: it patch board ${written} is sent as written or refused`,
+      (taken || refused) && !done.stdout.includes('it tour --guide'),
+      `exit ${done.status}, sent ${JSON.stringify(sent)}, printed ${done.stdout.trim().slice(0, 200)}, said ${done.stderr.trim().slice(0, 400)}`,
     )
   }
   calls.length = 0

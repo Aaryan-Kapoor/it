@@ -113,7 +113,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(host.querySelector('.qr path')!.getAttribute('d')).toMatch(/^(M\d+ \d+h1v1h-1z)+$/)
     expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
     expect(host.textContent).toContain(`Or open ${LAN} and type`)
-    expect(host.textContent).toContain('One screen, once, for ten minutes.')
+    expect(host.textContent).toContain('This code pairs one screen, once, within ten minutes.')
     // Nothing of the name this browser reached the site by, which opens nothing on another screen
     expect(host.querySelector('.pairing')!.textContent).not.toContain('localhost')
     // With one address there is nothing to choose
@@ -137,7 +137,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     await press('Add a display')
     expect(host.querySelector('.pair-address')).toBeNull()
     expect(host.querySelector('.qr')).toBeNull()
-    expect(host.textContent).toContain('It answers only its own machine for now. Turn the network on there:')
+    expect(host.textContent).toContain('Only this computer can reach It. Turn the network on there:')
     expect(text('.copyable-text')).toBe('it network on')
     // A second browser on the same machine can be paired with the code meanwhile
     expect(host.textContent).toContain('A browser on this machine can use http://localhost:3000 with')
@@ -161,7 +161,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(text('.pair-address')).toBe(`${LAN}/pair#${CODE}`)
     const first = host.querySelector('.qr path')!.getAttribute('d')
     expect([...host.querySelectorAll('option')].map((o) => o.textContent)).toEqual([LAN, WIRE, SIX])
-    expect(host.textContent).toContain('Cannot open it? Try another address')
+    expect(host.textContent).toContain('Not reachable from there? Try another address')
     await choose(SIX)
     expect(text('.pair-address')).toBe(`${SIX}/pair#${CODE}`)
     expect(host.querySelector('.qr path')!.getAttribute('d')).not.toBe(first)
@@ -258,7 +258,7 @@ describe('what is said of an agent app on a machine', () => {
     expect(notes()).toEqual(['Installed'])
     const note = host.querySelector('.check-note')!
     expect([note.getAttribute('data-tone'), note.getAttribute('title')]).toEqual([null, resting])
-    expect(host.querySelector('.row-detail:not(.wake-row)')).toBeNull()
+    expect(host.querySelector('.row-detail:not(.wake)')).toBeNull()
   })
 
   test('an app that runs an earlier build of its add-on is said to want a restart, with why, and Auto-wake is not said to wait for a repair', async () => {
@@ -554,31 +554,49 @@ describe('adding a machine', () => {
     await show(createElement(Machines))
   }
 
-  test('with the network on, the owner is given one line to run on the other computer that installs It there and joins, and under it the joining alone, each with the machine’s address on the network and a code that works once', async () => {
+  test('with the network on, the owner says what the other computer is and is given only what to run there: one line that installs It and joins on macOS or Linux, the install and then the joining on Windows, and the joining alone where It is there already, each with the machine’s address on the network and a code that works once', async () => {
     watched['network:get'] = { on: true, addresses: [LAN, SIX] }
     await machines()
     expect(calls).toEqual([])
     await press('Add a machine')
     expect(calls).toEqual(['sessions:inviteMachine'])
+    const tab = (name: string) => [...host.querySelectorAll('[role="tab"]')].find((t) => t.textContent === name) as HTMLButtonElement
+    expect([...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['macOS or Linux', 'Windows', 'Has It'])
+    expect(tab('macOS or Linux').getAttribute('aria-selected')).toBe('true')
     // First the line that installs and joins: It installed by itself at a terminal is set up there, and a computer with an It of its own cannot join
     expect(host.querySelector('.pairing .modal-lede')!.textContent).toBe('Run this on the other computer. It installs It there and joins it to this one.')
     expect(text('.pair-command.install code')).toBe(
       `curl -fsSL https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.sh | sh -s -- login --url ${LAN} --code ${CODE}`,
     )
-    // Then the joining alone, which is pasted where the install asks, as on Windows, and run by a computer that has the command already
-    expect(host.querySelector('.pairing p.modal-sub')!.textContent).toBe(
-      'On Windows, install It with irm https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.ps1 | iex. When it asks where your It is, choose “On another computer of mine” and paste the line below. That line is also all that a computer needs that has the it command already.',
+    expect([...host.querySelectorAll('.pair-command')]).toHaveLength(1)
+    expect(host.textContent).toContain('This code works once, on one machine, for ten minutes.')
+    expect(host.querySelector('.pairing')!.textContent).not.toContain('localhost')
+    // On Windows It is installed first, and the joining alone is what is pasted where the install asks
+    await press('Windows')
+    expect(tab('Windows').getAttribute('aria-selected')).toBe('true')
+    expect(text('.pair-command.windows code')).toBe('irm https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.ps1 | iex')
+    expect(host.querySelector('.pairing [role="tabpanel"]')!.textContent).toContain(
+      'When it asks where your It is, choose “On another computer of mine” and paste this line.',
     )
     expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
-    expect([...host.querySelectorAll('.pair-command')]).toHaveLength(2)
-    expect(host.textContent).toContain('One machine, once, for ten minutes.')
-    expect(host.querySelector('.pairing')!.textContent).not.toContain('localhost')
-    // Another of the machine's addresses can be chosen, and one under IPv6 is written so that a shell reads it as one word, in both
+    expect(host.querySelector('.pair-command.install')).toBeNull()
+    // And the joining alone is all that a computer needs that has the command already
+    await press('Has It')
+    expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
+    expect([...host.querySelectorAll('.pair-command')]).toHaveLength(1)
+    // Another of the machine's addresses can be chosen, and one under IPv6 is written so that a shell reads it as one word, in every command
     await choose(SIX)
+    expect(text('.pair-command.join code')).toBe(`it login --url "${SIX}" --code ${CODE}`)
+    await press('macOS or Linux')
     expect(text('.pair-command.install code')).toBe(
       `curl -fsSL https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.sh | sh -s -- login --url "${SIX}" --code ${CODE}`,
     )
-    expect(text('.pair-command.join code')).toBe(`it login --url "${SIX}" --code ${CODE}`)
+    // The arrow keys move along the tabs
+    await act(async () => {
+      tab('macOS or Linux').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    })
+    expect(tab('Has It').getAttribute('aria-selected')).toBe('true')
+    expect(document.activeElement).toBe(tab('Has It'))
   })
 
   test('with the network off, it says to run `it network on` first, since another computer cannot reach It, and the command appears once it is on', async () => {
@@ -587,7 +605,9 @@ describe('adding a machine', () => {
     expect(host.querySelector('.pair-command')).toBeNull()
     expect(text('.pairing .copyable-text')).toBe('it network on')
     await networkIs({ on: true, addresses: [LAN] })
-    expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
+    expect(text('.pair-command.install code')).toBe(
+      `curl -fsSL https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.sh | sh -s -- login --url ${LAN} --code ${CODE}`,
+    )
     expect(calls).toEqual(['sessions:inviteMachine'])
   })
 

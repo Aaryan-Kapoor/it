@@ -28,7 +28,7 @@ import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import type { Duplex } from 'node:stream'
-import { createContent, pagePolicy } from '@it/content'
+import { createContent, pagePolicy, STILL_MARK, stillPolicy } from '@it/content'
 import { contentPort, httpsPort, onThisMachine, UPLOAD, uploadBudgetMs } from '@it/protocol'
 import { direct, inHome, Problem, VERSION } from '../lib'
 import type { Backend } from './backend'
@@ -813,12 +813,17 @@ export function makeDoor(config: ServiceConfig, backend: Backend, say: (line: st
    * the door's own, or a fault. It tells the browser that what it carries is a sandboxed
    * document, which is the whole of what keeps one page from another, and it sets no cookie.
    * Only the site may frame it, at the name the request was sent to when that is one of this
-   * machine's, and nothing may when it is not.
+   * machine's, and nothing may when it is not. An answer the content package marks as a still
+   * copy's (`STILL_MARK`) leaves with a still copy's policy instead, which says all of that and
+   * more (`stillPolicy`), and the mark goes no further.
    */
   const policyFor = (a: Arrival): string => pagePolicy(config.port, named(a) ? a.headers.get('host') : null, secured(a))
   const confined = (a: Arrival, response: Response): Response => {
     const headers = new Headers(response.headers)
-    headers.set('content-security-policy', policyFor(a))
+    // The mark holds the nonce of a still copy's own document, which `stillPolicy` lets its one script run by, and nothing else
+    const still = headers.get(STILL_MARK)
+    headers.delete(STILL_MARK)
+    headers.set('content-security-policy', still !== null ? stillPolicy(config.port, named(a) ? a.headers.get('host') : null, secured(a), still) : policyFor(a))
     headers.delete('set-cookie')
     return new Response(response.body, { status: response.status, headers })
   }

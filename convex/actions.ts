@@ -1,4 +1,4 @@
-import { LIMITS, MESSAGE, PROTOCOL_VERSION, parseJson, QUOTA, RETENTION } from '@it/protocol'
+import { LIMITS, MESSAGE, PROTOCOL_VERSION, parseJson, QUOTA, RETENTION, START } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
@@ -9,7 +9,8 @@ import { counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
-import { bump, tally } from './lib/tally'
+import { bump, nextSequence, tally } from './lib/tally'
+import { byPerson, offeredUnder, workspaceOfPage } from './lib/workspace'
 
 const DAY = 86_400_000
 /**
@@ -58,6 +59,12 @@ export async function record(
     attachment?: Id<'attachments'>
     /** When it was made, where that was before now (see `madeAt`). */
     madeAt?: number
+    /** The workspace whose own record this is recorded on, as only the workspaces' own functions say (workspaces.ts). */
+    workspace?: Id<'workspaces'>
+    /** Typed above a page by a paired screen's browser, and not the owner's: never the person's words to a workspace (`byPerson`). */
+    screenTyped?: boolean
+    /** The call it answers, where the small page of a call sent it, as only the calls' own function says (attention.ts). */
+    call?: { id: string; sentence: string }
   },
 ): Promise<{ actionId: Id<'actions'>; duplicate: boolean }> {
   if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(input.clientActionId)) fail('invalid', 'That is not an action id.')
@@ -66,6 +73,11 @@ export async function record(
   // The name what a person typed above a page is kept under is the site's own. A page that
   // sends an action of that name is refused: its agent would read the page's words as the person's
   if (input.name === MESSAGE && !input.typed) fail('invalid', `A page may not send an action named ${MESSAGE}.`)
+  // So is the name a workspace is begun under, which only the site's composer records
+  if (input.name === START && input.workspace === undefined) fail('invalid', `A page may not send an action named ${START}.`)
+  // A workspace's own record takes what that workspace is sent and nothing else, and what a
+  // workspace is sent goes on its own record alone
+  if (artifact.workspace !== input.workspace) fail('not_found', 'No such page.')
   const bytes = new TextEncoder().encode(input.payload).length
   if (bytes > LIMITS.actionPayloadBytes) fail('limit', `An action carries at most ${LIMITS.actionPayloadBytes / 1024} KB.`)
   if (parseJson(input.payload) === undefined) fail('invalid', 'What an action carries must be JSON.')
@@ -102,7 +114,7 @@ export async function record(
   }
   // It goes to the machine that owns the page, unless that machine has been revoked: then it
   // waits where any of the person's machines can pick it up
-  const to = await destination(ctx, artifact._id)
+  const to = await destination(ctx, { artifactId: artifact._id, attended: input.attended, screenTyped: input.screenTyped })
   // The title the page had at the version the person acted on is kept with the click: by the
   // time it is delivered the page may have another, and that version may be gone
   const title =
@@ -134,12 +146,17 @@ export async function record(
     baseStateRevision: input.baseStateRevision,
     title,
     attended: input.attended,
+    ...(input.screenTyped ? { screenTyped: true } : {}),
     createdAt: now,
     madeAt: Math.min(input.madeAt ?? now, now),
     delivery: 'pending',
     seq,
+    // Its place among all of the person's clicks and stops, taken as it is written: what tells
+    // whether a stop was written before it or after, whatever the clock says of either
+    sequence: await nextSequence(ctx, artifact.userId),
     ...to,
     ...(attachment ? { attachment: attachment._id, files: attachment.files } : {}),
+    ...(input.call ? { call: input.call } : {}),
   })
   if (attachment) await ctx.db.patch(attachment._id, { actionId })
   await ctx.db.patch(artifact._id, { waiting: (artifact.waiting ?? 0) + 1, actionSeq: seq })
@@ -162,10 +179,43 @@ export async function noLongerWaiting(ctx: MutationCtx, x: Doc<'actions'>): Prom
   if (await ctx.db.get(x.userId)) await bump(ctx, x.userId, { waiting: -1 })
 }
 
+/** A stop as it is kept: when, by the backend's clock, and its place in the order the person's clicks and stops are written in, where it has one. */
+export interface Stop {
+  at: number
+  sequence?: number
+}
+
 /**
- * Whether the person stopped the conversation a click is for after the click was made (by
- * `madeOf`, so that a click that waited in a browser is judged by when the person made it). Such a
- * click is delivered by no way at all from that moment, though the step that marks it so may
+ * Whether a click was made before a stop, so that it goes with it.
+ *
+ * What was written before the stop was waiting when the person stopped, and that is told by the
+ * order the two were written in and never by the clock: a click has a place in that order from
+ * the step that recorded it, and a stop from the step that noted it, so a clock that is set back
+ * between them changes nothing. A click with no place was recorded before clicks had one, and is
+ * before every stop that has one. Where neither has a place, both are from that time, and the
+ * clock is all there is to go by, as it was then.
+ *
+ * What was written after the stop the person did knowing the agent was stopped, and it is kept:
+ * but for a click that a browser held while It could not be reached, which arrives after a stop
+ * it was made before. That one is told by the clock, since the browser's word for when is all
+ * that says so, and only where the clock leaves no doubt. The browser said it was made before
+ * it arrived, and no later than the stop's moment (by `madeOf`, the latest it can have been
+ * made), and it arrived no earlier than that moment. A click that arrives after a stop with an
+ * earlier time than the stop's shows that the clock was set back in between: nothing the clock
+ * says of the two can then be gone by, and it is delivered. So is one that arrives in the very
+ * moment of the stop, after it, with no word of having been made earlier.
+ */
+export function madeBefore(x: Pick<Doc<'actions'>, 'sequence' | 'createdAt' | 'madeAt'>, stop: Stop): boolean {
+  const made = x.madeAt ?? x.createdAt
+  if (x.sequence === undefined) return stop.sequence !== undefined || stop.at >= made
+  if (stop.sequence !== undefined && x.sequence < stop.sequence) return true
+  return made < x.createdAt && made <= stop.at && x.createdAt >= stop.at
+}
+
+/**
+ * The stop a click goes with, where the person stopped the conversation it is for and the click
+ * was made before that (`madeBefore`): the earliest of those, where more than one is known. Such
+ * a click is delivered by no way at all from that moment, though the step that marks it so may
  * not have come to it yet: a stop drops what was waiting in steps, and what a step has not
  * reached must not be taken, or moved out of its reach, in between.
  *
@@ -174,24 +224,36 @@ export async function noLongerWaiting(ctx: MutationCtx, x: Doc<'actions'>): Prom
  * now: a page that has changed hands since takes its waiting clicks along a step at a time,
  * and one made before the stop is stopped whichever of the two it is found under.
  */
-export async function stoppedSince(ctx: QueryCtx, x: Doc<'actions'>): Promise<boolean> {
-  const made = madeOf(x)
+export async function stoppedBy(ctx: QueryCtx, x: Doc<'actions'>): Promise<Stop | null> {
+  const found: Stop[] = []
   const noted = async (machineId: Id<'machines'> | undefined, harness: string | undefined, sessionId: string | undefined) => {
-    if (!machineId || !harness || !sessionId) return false
+    if (!machineId || !harness || !sessionId) return
     const machine = await ctx.db.get(machineId)
-    return (machine?.stops ?? []).some((s) => s.harness === harness && s.sessionId === sessionId && s.at >= made)
+    for (const s of machine?.stops ?? []) if (s.harness === harness && s.sessionId === sessionId && madeBefore(x, s)) found.push(s)
   }
   // The page itself keeps when it was last stopped from, which stands whoever it belongs to by now
   const page = await ctx.db.get(x.artifactId)
-  if ((page?.stoppedThrough ?? 0) >= made) return true
-  if (await noted(x.machineId ?? x.parkedBy, x.harness, x.sessionId)) return true
-  return noted(page?.machineId, page?.session?.harness, page?.session?.id)
+  if (page?.stoppedThrough !== undefined) {
+    const stop = { at: page.stoppedThrough, sequence: page.stoppedSequence }
+    if (madeBefore(x, stop)) found.push(stop)
+  }
+  await noted(x.machineId ?? x.parkedBy, x.harness, x.sessionId)
+  await noted(page?.machineId, page?.session?.harness, page?.session?.id)
+  // One with a place in the order is after every one without
+  const first = (a: Stop, b: Stop) => (a.sequence ?? 0) - (b.sequence ?? 0) || a.at - b.at
+  return found.sort(first)[0] ?? null
+}
+/** Whether the person stopped the conversation a click is for after the click was made (see `stoppedBy`). */
+export async function stoppedSince(ctx: QueryCtx, x: Doc<'actions'>): Promise<boolean> {
+  return (await stoppedBy(ctx, x)) !== null
 }
 /** Marks a click as stopped with its conversation, as the stop itself does for what it reaches: handed over to nobody, and waiting no more. */
 export async function dropStopped(ctx: MutationCtx, x: Doc<'actions'>): Promise<void> {
   await ctx.db.patch(x._id, {
     delivery: 'handed_off',
     route: 'stopped',
+    // Which stop it went with, so that the page can count what went with that one
+    stoppedSequence: (await stoppedBy(ctx, x))?.sequence,
     handedAt: Date.now(),
     outcome: 'failed',
     leaseMachineId: undefined,
@@ -200,23 +262,38 @@ export async function dropStopped(ctx: MutationCtx, x: Doc<'actions'>): Promise<
   await noLongerWaiting(ctx, x)
 }
 
-/** Where a click on a page should go now: the machine and conversation that own the page at this moment. */
-export async function destination(ctx: QueryCtx, artifactId: Id<'artifacts'>) {
-  const artifact = await ctx.db.get(artifactId)
+/**
+ * Where a click on a page should go now: the machine and conversation that own the page at this
+ * moment, and the workspace it is offered under for that (`offeredUnder`). This is the one place
+ * a click's address is worked out, so that every way a click is put back to waiting or sent on to
+ * another conversation addresses all of it afresh, the workspace with the rest.
+ */
+export async function destination(ctx: QueryCtx, x: { artifactId: Id<'artifacts'>; attended?: boolean; screenTyped?: boolean }) {
+  const artifact = await ctx.db.get(x.artifactId)
   const owner = artifact?.machineId ? await ctx.db.get(artifact.machineId) : null
-  return { machineId: owner && !owner.revoked ? owner._id : undefined, harness: artifact?.session?.harness, sessionId: artifact?.session?.id }
+  return {
+    machineId: owner && !owner.revoked ? owner._id : undefined,
+    harness: artifact?.session?.harness,
+    sessionId: artifact?.session?.id,
+    workspaceId: await offeredUnder(ctx, artifact, byPerson(x)),
+  }
 }
 
 /**
  * A page changed hands (its machine was revoked, or another conversation took it over). The
  * clicks already waiting on it go where the page went, a batch at a time, so they are offered
  * to the conversation that now owns the page and not left addressed to one that will never ask.
+ * Run too where the conversation a page belongs to came to be a workspace's, or stopped being one,
+ * so that each click is offered under the workspace it now belongs to (`offeredUnder`).
  */
 export const readdress = internalMutation({
   args: { artifactId: v.id('artifacts'), cursor: v.optional(v.union(v.string(), v.null())) },
   handler: async (ctx, { artifactId, cursor }) => {
     if (!(await ctx.db.get(artifactId))) return null
-    const to = await destination(ctx, artifactId)
+    // Where each goes, with the workspace it is offered under: that of the conversation the page
+    // belongs to now for what the person did on it, and none where that conversation is no workspace's
+    const forPerson = await destination(ctx, { artifactId, attended: true })
+    const forPage = await destination(ctx, { artifactId, attended: false })
     // The database's own paging, which never skips a record, however many share a moment.
     // Clicks that are out on a lease are sent on their way when the lease ends (see delivery.ts).
     const batch = await ctx.db
@@ -233,9 +310,11 @@ export const readdress = internalMutation({
       // A click its old machine had set aside is the new owner's to try afresh
       // A click set aside for the very conversation that still owns the page stays so. One set
       // aside for an earlier owner, on another machine or the same one, is the new owner's to try.
+      const to = byPerson(x) ? forPerson : forPage
       const aside = x.parkedBy !== undefined && x.parkedBy === to.machineId && x.harness === to.harness && x.sessionId === to.sessionId
       if (!aside && (x.machineId !== to.machineId || x.harness !== to.harness || x.sessionId !== to.sessionId || x.parkedBy))
         await ctx.db.patch(x._id, { ...to, parkedBy: undefined })
+      else if (x.workspaceId !== to.workspaceId) await ctx.db.patch(x._id, { workspaceId: to.workspaceId })
     }
     if (!batch.isDone) await ctx.scheduler.runAfter(0, internal.actions.readdress, { artifactId, cursor: batch.continueCursor })
     return null
@@ -278,7 +357,10 @@ export const retryRest = internalMutation({
 
 /** Gives one batch of what waits on a page and was set aside back to whoever owns the page, marked with when that was asked. */
 async function bringBack(ctx: MutationCtx, artifactId: Id<'artifacts'>, at: number, cursor: string | null): Promise<number> {
-  const to = await destination(ctx, artifactId)
+  const forPerson = await destination(ctx, { artifactId, attended: true })
+  const forPage = await destination(ctx, { artifactId, attended: false })
+  // Its machine and conversation, which are the same whoever did what waits there
+  const to = forPerson
   const batch = await ctx.db
     .query('actions')
     .withIndex('by_artifact_delivery', (q) => q.eq('artifactId', artifactId).eq('delivery', 'pending'))
@@ -291,7 +373,7 @@ async function bringBack(ctx: MutationCtx, artifactId: Id<'artifacts'>, at: numb
       await dropStopped(ctx, x)
       continue
     }
-    await ctx.db.patch(x._id, { ...to, parkedBy: undefined, retriedAt: at })
+    await ctx.db.patch(x._id, { ...(byPerson(x) ? forPerson : forPage), parkedBy: undefined, retriedAt: at })
     n++
   }
   // Why the page's conversation could not be reopened is the machine's word on the tries that
@@ -407,6 +489,10 @@ export const message = mutation({
   handler: async (ctx, { artifactId, displayKey, clientActionId, text, replayUntil, expectedSession, madeAt: said, madeWithin }) => {
     const c = await requireBrowser(ctx, expectedSession)
     const artifact = await ownArtifact(ctx, c.user._id, artifactId)
+    // Only the owner's own browsers type to a workspace's agent, here as in the workspace itself:
+    // a page of a workspace's conversation, whenever it was made, takes words from no screen
+    const screen = c.session.role !== 'owner'
+    if (screen && (await workspaceOfPage(ctx, artifact)) !== null) fail('forbidden', 'Only a browser paired with `it site` can type to a workspace’s agent.')
     const typed = text.trim()
     if (!typed) fail('invalid', 'There is nothing to send.')
     if (typed.length > LIMITS.messageText) fail('limit', `A message is at most ${LIMITS.messageText} characters.`)
@@ -422,6 +508,7 @@ export const message = mutation({
       // Typed on the site itself, where no page's script can type
       attended: true,
       typed: true,
+      ...(screen ? { screenTyped: true } : {}),
       madeAt: madeAt(c, said, madeWithin),
     })
     // Counted: that something was typed to an agent above a page, and from what kind of screen. Never the words
@@ -436,15 +523,21 @@ export const forArtifact = query({
   handler: async (ctx, args) => {
     const c = await requireCaller(ctx)
     const a = await resolveArtifact(ctx, c.user._id, args)
+    // The last of them by the order they were written in, which a clock that was set back does
+    // not change: those from before clicks had a place in it are the oldest, in the order they came
     const recent = await ctx.db
       .query('actions')
-      .withIndex('by_artifact', (q) => q.eq('artifactId', a._id))
+      .withIndex('by_artifact_sequence', (q) => q.eq('artifactId', a._id))
       .order('desc')
       .take(30)
     return recent.map((x) => ({
       id: x._id,
       name: x.name,
       at: x.createdAt,
+      // Its place among the person's clicks and stops, and the place of the stop it went with,
+      // where each has one: the page tells by them what was done before its last stop
+      sequence: x.sequence ?? null,
+      stoppedSequence: x.stoppedSequence ?? null,
       // When the person made it, which for a click that waited in a browser is before It got it.
       // What Auto-wake would reopen a conversation for is judged by this (see `madeOf`)
       madeAt: madeOf(x),

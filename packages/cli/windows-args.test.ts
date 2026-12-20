@@ -371,6 +371,20 @@ describe('nothing is taken where it is not JSON spoilt on the way, so no command
   })
 })
 
+test('a word for help inside a JSON string that Windows PowerShell 5.1 split at a space arrives as a word of its own, and is read as part of the value, never as a request for help', () => {
+  for (const word of ['-h', '--help']) {
+    const args = ['patch', 'board', `{"note": "press ${word} for help"}`]
+    const line = windowsPowerShell(args)
+    // Not taken whole from the line, since a word in it reads as a switch
+    const words = run(line)
+    expect(words).toEqual(['patch', 'board', '{note: press', word, 'for', 'help}'])
+    const [command, ...rest] = words
+    expect(parse(rest, command)).toEqual({ _: ['board', '{note: press', word, 'for', 'help}'], flags: {}, many: {} })
+    // From any other shell, which hands the JSON on whole, it is the JSON
+    expect(given(escaped(args))).toEqual(args)
+  }
+})
+
 describe('the scan of a JSON value on the line', () => {
   test('ends after the bracket that closes the first, with strings and their escapes passed over', () => {
     const line = '{"a":"x}\\"]","b":[1,{"c":2}]} rest'

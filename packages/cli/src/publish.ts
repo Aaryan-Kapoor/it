@@ -509,6 +509,20 @@ async function send(
   }
 }
 
+/**
+ * Sends the one file of the small page of a call (`it attention`) to the door, at the address
+ * this machine reaches it by, under the grant It signed for that file's folder. What goes wrong is
+ * said of the call, and not of a publication.
+ */
+export async function sendSmallPage(url: string, grant: string, f: Gathered): Promise<void> {
+  try {
+    await put(throughDoor(url) + f.entry.path.split('/').map(encodeURIComponent).join('/'), grant, f, AbortSignal.timeout(uploadBudgetMs(f.entry.size)))
+  } catch (err) {
+    if (!(err instanceof Problem)) throw err
+    throw new Problem(err.message.replace(f.entry.path, 'The small page of the call'), err.code, 'Call again once that is mended.')
+  }
+}
+
 /** Whether a page's own files call It to say what the person did: looked for in its markup and scripts, and nothing of them is kept. */
 function sendsBack(files: Gathered[]): boolean {
   return files.some((f) => f.sends)

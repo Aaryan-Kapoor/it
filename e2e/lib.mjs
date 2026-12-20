@@ -7,7 +7,7 @@ import { accessSync, appendFileSync, constants, copyFileSync, createReadStream, 
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { PORTS } from '../packages/protocol/src/index.ts'
+import { PORTS, SITE_FEATURES } from '../packages/protocol/src/index.ts'
 import { foundNote } from './logs.mjs'
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -317,6 +317,15 @@ const HOW_MANY = ['0', '1', '2 to 5', '6 to 20', '21 to 100', 'over 100']
 const HOW_OLD = ['under 1 day', '1 to 7 days', '8 to 30 days', '31 to 90 days', 'over 90 days']
 const SO_OR_NOT = [true, false]
 const THREE_NUMBERS = /^\d+\.\d+\.\d+$/
+const SERVICE_STEPS = ['settings', 'ports', 'lock', 'program', 'database', 'backend', 'functions', 'door', 'connector', 'running', 'none']
+/** The name of an error's class, which is one word, and never what the error said. */
+const ERROR_KIND = /^[A-Za-z][A-Za-z0-9]{2,39}$/
+/** The system's own code for what went wrong, or that there was none. */
+const SYSTEM_CODE = /^(E[A-Z0-9_]{2,40}|none)$/
+/** A place in It's own source, a position in the program where it runs as one file, or that the place is not It's own code. */
+const A_PLACE =
+  '(?:(?:packages/[a-z]{1,12}/src|convex)/(?:[A-Za-z0-9_-]{1,30}/){0,6}[A-Za-z0-9_-]{1,40}(?:\\.[A-Za-z0-9_-]{1,12}){0,2}\\.tsx?:\\d{1,6}(?::\\d{1,6})?|own:\\d{1,8}:\\d{1,8}|ext)'
+const PLACES_IN_THE_SOURCE = new RegExp(`^(?:none|${A_PLACE}(?:,${A_PLACE}){0,5})$`)
 export const USAGE_MAY_BE = {
   'service.started': {
     version: THREE_NUMBERS,
@@ -394,7 +403,7 @@ export const USAGE_MAY_BE = {
         'runs',
         'updates',
       ],
-      ...['version', 'help', 'other'],
+      ...['version', 'help', 'attention', 'doing', 'title', 'save', 'https', 'other'],
     ],
     by: ['person', 'script', 'claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'pi', 'other'],
     result: [
@@ -415,6 +424,7 @@ export const USAGE_MAY_BE = {
     pictures: SO_OR_NOT,
     shown: SO_OR_NOT,
   },
+  'site.used': { screen: SCREEN_KINDS, feature: SITE_FEATURES },
   'page.shown': { screen: SCREEN_KINDS, by: ['agent', 'person'] },
   'screen.connected': { screen: SCREEN_KINDS, sameMachine: SO_OR_NOT },
   'display.paired': { screen: SCREEN_KINDS, sameMachine: SO_OR_NOT, first: SO_OR_NOT },
@@ -448,6 +458,10 @@ export const USAGE_MAY_BE = {
   'notification.ended': { how: ['answered', 'dismissed'], pushed: SO_OR_NOT },
   'tour.shown': { page: ['start', 'menu', 'whiteboard', 'chess', 'checklist', 'drums', 'button', 'done'], agent: AGENT_APPS },
   'tour.ended': { seen: ['0', '1', '2', '3', '4', '5'] },
+  'upgrade.available': { from: THREE_NUMBERS, to: THREE_NUMBERS },
+  'upgrade.requested': { by: ['command', 'site'], from: THREE_NUMBERS },
+  'upgrade.current': { by: ['command', 'site'], version: THREE_NUMBERS },
+  'upgrade.failed': { by: ['command', 'site'], from: THREE_NUMBERS, reason: ['offline', 'checksum', 'program', 'unsupported', 'other'] },
   'upgrade.done': { from: THREE_NUMBERS, to: THREE_NUMBERS, by: ['command', 'site'], result: ['ok', 'failed'] },
   'service.failed': {
     what: [
@@ -483,9 +497,64 @@ export const USAGE_MAY_BE = {
       'cannot_listen',
       'other',
     ],
+    phase: SERVICE_STEPS,
+    code: SYSTEM_CODE,
+    exit: [
+      ...['none', 'code 0', 'code 1', 'code 2', 'code 101', 'code 134', 'code 137', 'code 139', 'code 143', 'code other'],
+      ...['SIGKILL', 'SIGSEGV', 'SIGABRT', 'SIGBUS', 'SIGILL', 'SIGFPE', 'SIGTERM', 'SIGINT', 'SIGHUP', 'SIGPIPE', 'signal other'],
+    ],
+    uptime: HOW_LONG,
+    tries: ['1', '2 to 5', '6 to 20', '21 to 100', 'over 100'],
+    version: THREE_NUMBERS,
+    os: ['linux', 'macos', 'windows', 'other'],
+    arch: ['x64', 'arm64', 'other'],
+  },
+  'service.crashed': {
+    kind: ERROR_KIND,
+    code: SYSTEM_CODE,
+    frames: PLACES_IN_THE_SOURCE,
+    phase: SERVICE_STEPS,
+    uptime: HOW_LONG,
+    version: THREE_NUMBERS,
+    build: ['script', 'source', 'other'],
+    os: ['linux', 'macos', 'windows', 'other'],
+    arch: ['x64', 'arm64', 'other'],
+  },
+  'service.lost': {
+    phase: SERVICE_STEPS,
+    uptime: HOW_LONG,
+    version: THREE_NUMBERS,
+    os: ['linux', 'macos', 'windows', 'other'],
+    arch: ['x64', 'arm64', 'other'],
+  },
+  'command.crashed': {
+    // Which command, in the words `command.run` has for it: given below, once the list is made
+    command: [],
+    kind: ERROR_KIND,
+    code: SYSTEM_CODE,
+    frames: PLACES_IN_THE_SOURCE,
+    version: THREE_NUMBERS,
+    build: ['script', 'source', 'other'],
+    os: ['linux', 'macos', 'windows', 'other'],
+    arch: ['x64', 'arm64', 'other'],
   },
   'installation.removed': { age: HOW_OLD },
+  'workspace.started': { agent: AGENT_APPS },
+  'workspace.began': { agent: AGENT_APPS, after: HOW_LONG },
+  'workspace.ended': {
+    agent: AGENT_APPS,
+    result: ['ok', 'failed', 'stopped', 'launched'],
+    why: [
+      ...['unsupported', 'invalid', 'too_long', 'folder_gone', 'not_found', 'too_old', 't3_unreachable', 't3_no_project', 't3_no_model'],
+      ...['t3_mode', 't3_refused', 'exited', 'timed_out', 'never_joined', 'machine_gone', 'cut_off', 'unknown', 'none'],
+    ],
+  },
+  'workspace.message': { agent: AGENT_APPS },
+  'workspace.stop_requested': { agent: AGENT_APPS },
+  'attention.requested': { source: ['workspace', 'page'], visual: SO_OR_NOT },
+  'attention.answered': { source: ['workspace', 'page'], after: HOW_LONG },
 }
+USAGE_MAY_BE['command.crashed'].command = USAGE_MAY_BE['command.run'].command
 /** Whether this is an object with fields of its own and nothing behind them: not a list, not nothing, and made by no class. */
 const plain = (v) => typeof v === 'object' && v !== null && !Array.isArray(v) && [Object.prototype, null].includes(Object.getPrototypeOf(v))
 const fields = (v) => Object.keys(v).sort().join()
@@ -582,7 +651,8 @@ const namesOf = (command) => (process.platform === 'win32' ? ['', '.cmd', '.exe'
  * before it answers, and for half a minute at most: a program that asks an app something is
  * kept at that step for as long as a test needs it there.
  */
-const STAND_IN = String.raw`import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+const STAND_IN = String.raw`import { execFileSync } from 'node:child_process'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -593,6 +663,41 @@ const hold = process.env.E2E_APPS_HOLD
 for (let waited = 0; hold && waited < 600 && existsSync(hold); waited++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
 if (app !== 'codex') process.exit(1)
 if (args[0] === '--version') console.log('codex-cli 0.160.0')
+// Started by It for a workspace, where the run says how It's command is run: it does what a
+// started agent is told to. It reads what It told it on its input, keeps that where the run reads
+// it, and then, as the conversation its id makes, says what it is doing, says something to the
+// person, makes its workspace's page and opens it, and calls for the person with a small page
+// of two answers, for what has no place on its page, unless told to ask nothing. Told to take its time, it then works on until it is stopped.
+if (args[0] === 'exec' && args[1] !== 'resume' && process.env.IT_WORKSPACE && process.env.E2E_AGENT_IT) {
+  const workspace = process.env.IT_WORKSPACE
+  const told = readFileSync(0, 'utf8')
+  writeFileSync(path.join(here, 'told-' + workspace + '.txt'), told)
+  const [program, ...before] = JSON.parse(process.env.E2E_AGENT_IT)
+  const env = { ...process.env, CODEX_THREAD_ID: 'thread-' + workspace }
+  const it = (words) => execFileSync(program, [...before, ...words], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  // A file sent with what was asked is written out, as the note says how
+  const sent = /\x60it save (\S+) <file>/.exec(told)
+  if (sent) it(['save', sent[1], 'sent-with-the-start-' + workspace + '.txt'])
+  it(['doing', 'Reading what you asked'])
+  it(['say', 'Here is a first plan'])
+  it(['create', 'The plan', '--id', 'plan-' + workspace.slice(1, 13), '--html', '<main><div data-it-agent></div><h1>A plan</h1><button id="pick" onclick="It.action(\'pick\', { week: \'may\' })">Pick May</button></main>', '--open'])
+  if (!told.includes('ask nothing')) it(['attention', 'Which week suits you?', '--html', '<p>Pick a week.</p><button onclick="It.action(\'may\', { label: \'In May\' })">In May</button> <button onclick="It.action(\'june\', { label: \'In June\' })">In June</button>'])
+  if (told.includes('take your time')) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300_000)
+  process.exit(0)
+}
+// Reopened for a conversation: what it was given is kept, by the conversation's id
+if (args[0] === 'exec' && args[1] === 'resume') {
+  const thread = args[args.length - 2]
+  const given = readFileSync(0, 'utf8')
+  if (/^[A-Za-z0-9_-]+$/.test(thread ?? '')) writeFileSync(path.join(here, 'reopened-' + thread + '.txt'), given)
+  // And a file sent with what was typed is written out, where It's command is there to do it
+  const sent = /\x60it save (\S+) <file>/.exec(given)
+  if (sent && process.env.E2E_AGENT_IT) {
+    const [program, ...before] = JSON.parse(process.env.E2E_AGENT_IT)
+    execFileSync(program, [...before, 'save', sent[1], 'sent-with-a-message-' + sent[1] + '.txt'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  }
+  process.exit(0)
+}
 if (args[0] !== 'plugin') process.exit(0)
 const kept = path.join(process.env.CODEX_HOME ?? here, 'stand-in.json')
 let has = { from: null, added: false }
@@ -606,10 +711,19 @@ const keep = (next) => {
 const [, what, how, where] = args
 if (what === 'marketplace' && how === 'add') keep({ from: where, added: false })
 else if (what === 'marketplace' && how === 'remove') keep({ from: null, added: false })
+else if (what === 'marketplace' && how === 'list') console.log(JSON.stringify({ marketplaces: has.from ? [{ name: 'it', root: has.from }] : [] }))
+// Asked for JSON, as It asks before it changes anything, it says what Codex says: the plugin it has, from where Codex keeps it
+else if (what === 'list' && args.includes('--json'))
+  console.log(
+    JSON.stringify({
+      installed: has.from && has.added ? [{ pluginId: 'it-bridge@it', enabled: true, source: { source: 'local', path: path.join(has.from, 'plugins', 'it-bridge') } }] : [],
+      available: [],
+    }),
+  )
 else if (what === 'add' && !has.from) process.exit(1)
 else if (what === 'add') keep({ ...has, added: true })
 else if (what === 'remove') keep({ ...has, added: false })
-else if (what === 'list') console.log(has.from ? 'it-bridge@it  ' + (has.added ? 'installed, enabled' : 'not installed') + '  0.1.0  ' + has.from : 'No plugins.')
+else if (what === 'list') console.log(has.from ? 'it-bridge@it  ' + (has.added ? 'installed, enabled' : 'not installed') + '  0.1.0  ' + path.join(has.from, 'plugins', 'it-bridge') : 'No plugins.')
 `
 /** The command script npm 7 and later writes for Codex on Windows, as it writes it. */
 const NPM_CODEX_SHIM = [

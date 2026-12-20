@@ -15,6 +15,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gunzipSync, gzipSync } from 'node:zlib'
+import { STILL_MARK, stillPolicy } from '@it/content'
 import { AUDIENCE, contentPort, EMBED_HOSTS, SANDBOX, UPLOAD } from '@it/protocol'
 import { build } from 'esbuild'
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose'
@@ -371,6 +372,7 @@ const contentStandIn: Content = {
   upload: content.as('upload'),
   download: content.as('download'),
   control: content.as('control'),
+  read: async () => null,
   close: async () => {
     content.closed += 1
   },
@@ -2297,6 +2299,41 @@ describe('With a proxy named in the environment', () => {
   )
 })
 
+describe('A still copy of a page', () => {
+  test('An answer the content service marks as a still copy’s leaves with the still policy the door writes, and no other answer does', async () => {
+    const door = await open()
+    try {
+      // Whatever policy the content service put on it, the door writes its own, and the mark goes no further
+      const answering = (headers: Record<string, string>): Content => ({ ...contentStandIn, showing: async () => new Response('x', { headers }) })
+      const asked = async (content: Content) => {
+        const made = makeDoor(config(door.base), backend, () => {}, parts({ content }))
+        const pages = contentPort(door.base)
+        return made.answer({
+          method: 'GET',
+          target: '/s/token/v/1/index.html',
+          headers: new Headers({ host: `localhost:${pages}` }),
+          body: null,
+          port: pages,
+          address: '127.0.0.1',
+        } satisfies Arrival)
+      }
+      const pagesHost = `localhost:${contentPort(door.base)}`
+      const nonce = 'n'.repeat(32)
+      const still = await asked(answering({ 'content-security-policy': 'default-src *', [STILL_MARK]: nonce }))
+      expect([still.headers.get('content-security-policy'), still.headers.has(STILL_MARK)]).toEqual([stillPolicy(door.base, pagesHost, false, nonce), false])
+      expect(still.headers.get('content-security-policy')).toMatch(new RegExp(`^sandbox allow-scripts; script-src 'nonce-${nonce}'; default-src 'none';`))
+      // A mark that holds no nonce lets no script run
+      const files = await asked(answering({ 'content-security-policy': 'default-src *', [STILL_MARK]: "x'; script-src *" }))
+      expect(files.headers.get('content-security-policy')).toBe(stillPolicy(door.base, pagesHost, false, null))
+      expect(files.headers.get('content-security-policy')).toContain("script-src 'none'")
+      const page = await asked(answering({ 'content-security-policy': stillPolicy(door.base, `localhost:${contentPort(door.base)}`) }))
+      expect(page.headers.get('content-security-policy')).toBe(`sandbox ${SANDBOX}; frame-ancestors http://localhost:${door.base}`)
+    } finally {
+      await door.stop()
+    }
+  })
+})
+
 describe('What the door will wait for', () => {
   test('An upload that is refused with none of it read is let go of once it is answered: nothing is kept waiting on it for the time an upload is given', async () => {
     // A content service that refuses an upload as it does one with no grant: at once, and without reading it
@@ -2526,10 +2563,11 @@ describe('What the door will wait for', () => {
   }, 60_000)
 
   test('the upload deadline allows a slow maximum-size file and ends a stalled one', async () => {
+    let received = 0
     const reader = {
       ...contentStandIn,
       upload: async (request: Request) => {
-        await request.arrayBuffer()
+        received = (await request.arrayBuffer()).byteLength
         return new Response('{}')
       },
     }
@@ -2547,9 +2585,12 @@ describe('What the door will wait for', () => {
         )
         req.on('error', reject)
         req.flushHeaders()
-        setTimeout(() => req.end(Buffer.alloc(UPLOAD.requestBytes)), 750)
+        // Let the bytes travel during the simulated upload. Hold back the last byte until the old deadline has passed.
+        req.write(Buffer.alloc(UPLOAD.requestBytes - 1))
+        setTimeout(() => req.end('!'), 750)
       })
       expect(status).toBe(200)
+      expect(received).toBe(UPLOAD.requestBytes)
       const began = Date.now()
       const stalled = await ask(opened.base, { method: 'PUT', path: '/upload/index.html', length: UPLOAD.requestBytes, body: 'five!' })
       expect(stalled.status).toBe(500)

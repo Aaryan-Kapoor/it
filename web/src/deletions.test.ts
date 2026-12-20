@@ -22,7 +22,6 @@ vi.mock('./welcome', () => ({
   Welcome: () => createElement('main', { className: 'hello' }, 'Welcome'),
   Starters: ({ notice }: { notice?: ReactNode }) => createElement('main', { className: 'starters' }, notice, 'Things to ask for'),
 }))
-vi.mock('./preview', () => ({ Preview: () => null }))
 vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 let host: HTMLDivElement

@@ -1,0 +1,361 @@
+// Files and pictures sent with what the person types: to start a workspace from the composer, or
+// to its agent from the conversation's box and the seat's. They are dropped onto the box, pasted
+// into it, or chosen, and each is shown as a chip with its picture or its kind, its size, a way to
+// take it off and, while it is sent, how far it has got. The limits are those of any action
+// (`LIMITS` in the protocol package), checked as each file is added, so that one that cannot go is
+// said at once and the rest stay.
+import { LIMITS, sizeSaid } from '@it/protocol'
+import { type ClipboardEvent, type DragEvent, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Glyph } from './glyphs'
+
+/** A file the person has added. */
+export interface Picked {
+  id: string
+  file: File
+}
+
+/** A file as the conversation shows one that went with a message. */
+export interface FileSaid {
+  name: string
+  type: string
+  size: number
+}
+
+/** A picture's kind, by its media type, as the chips say it: "Picture", "PDF", "Text". */
+export function kindOf(type: string, name = ''): string {
+  if (type.startsWith('image/')) return 'Picture'
+  if (type === 'application/pdf') return 'PDF'
+  if (type.startsWith('video/')) return 'Video'
+  if (type.startsWith('audio/')) return 'Sound'
+  if (type.startsWith('text/') || /json|xml|yaml|markdown/.test(type) || /\.(md|txt|csv|json|ya?ml|ts|js|py)$/i.test(name)) return 'Text'
+  return 'File'
+}
+
+/** The few letters a file without a picture is shown by: its name's ending, as "MD" or "CSV". */
+export function endingOf(name: string): string {
+  const m = /\.([A-Za-z0-9]{1,5})$/.exec(name)
+  return m ? m[1]!.toUpperCase() : 'FILE'
+}
+
+/**
+ * Which of `adding` may join `has`, and in a sentence what was left out and why: too many for one
+ * message, one larger than a file may be, all of them larger than files together may be, or a
+ * folder, whose files are to be added themselves.
+ */
+export function admit<T extends { name: string; size: number; folder?: boolean }>(
+  has: readonly { size: number }[],
+  adding: readonly T[],
+): { taken: T[]; refused: string | null } {
+  const taken: T[] = []
+  const said: string[] = []
+  let total = has.reduce((n, f) => n + f.size, 0)
+  let tooMany = 0
+  for (const f of adding) {
+    if (f.folder) said.push(`“${f.name}” is a folder. Add the files in it instead.`)
+    else if (f.size > LIMITS.actionFileBytes)
+      said.push(`“${f.name}” is ${sizeSaid(f.size)}, and a file that goes with a message is at most ${sizeSaid(LIMITS.actionFileBytes)}.`)
+    else if (has.length + taken.length >= LIMITS.actionFiles) tooMany++
+    else if (total + f.size > LIMITS.actionFilesBytes)
+      said.push(`“${f.name}” would take the files past ${sizeSaid(LIMITS.actionFilesBytes)}, the most that goes with one message.`)
+    else {
+      taken.push(f)
+      total += f.size
+    }
+  }
+  if (tooMany) said.push(`At most ${LIMITS.actionFiles} files go with one message, so ${tooMany === 1 ? 'one was' : `${tooMany} were`} left out.`)
+  return { taken, refused: said.length ? said.join(' ') : null }
+}
+
+// Pictures added in this tab, by name and size, so that a message's thumbnails can be its own
+// pictures for as long as this tab is open, as the start's first words are carried into its
+// workspace. Only so many are kept, the newest.
+const thumbs = new Map<string, Blob>()
+const THUMBS_KEPT = 60
+const thumbKey = (name: string, size: number) => `${size}:${name}`
+function keepThumb(file: File): void {
+  thumbs.delete(thumbKey(file.name, file.size))
+  thumbs.set(thumbKey(file.name, file.size), file)
+  while (thumbs.size > THUMBS_KEPT) thumbs.delete(thumbs.keys().next().value as string)
+}
+/** A picture's own bytes, where this tab still has them. */
+export const thumbFor = (f: FileSaid): Blob | null => (f.type.startsWith('image/') ? (thumbs.get(thumbKey(f.name, f.size)) ?? null) : null)
+
+/** Each picture decoded once, small, however many chips and tiles draw it. */
+const decoded = new WeakMap<Blob, Promise<ImageBitmap>>()
+const THUMB_PX = 160
+
+/**
+ * A picture drawn small, filling its box. It is decoded and drawn on a canvas, since the site's
+ * own rules let no image be loaded from bytes the page holds, and a canvas is drawn from them.
+ */
+export function Thumb({ file, label }: { file: Blob; label: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    if (typeof createImageBitmap !== 'function') return
+    let live = true
+    let got = decoded.get(file)
+    if (!got) {
+      got = createImageBitmap(file, { resizeWidth: THUMB_PX, resizeQuality: 'medium' })
+      decoded.set(file, got)
+    }
+    got.then(
+      (bitmap) => {
+        const c = canvas.current
+        if (!live || !c) return
+        const scale = Math.min(2, globalThis.devicePixelRatio || 1)
+        const w = Math.max(1, Math.round((c.clientWidth || 34) * scale))
+        const h = Math.max(1, Math.round((c.clientHeight || 34) * scale))
+        c.width = w
+        c.height = h
+        const ctx = c.getContext('2d')
+        if (!ctx) return
+        // As a cover: the whole box filled, the picture's middle kept
+        const k = Math.max(w / bitmap.width, h / bitmap.height)
+        ctx.drawImage(bitmap, (w - bitmap.width * k) / 2, (h - bitmap.height * k) / 2, bitmap.width * k, bitmap.height * k)
+      },
+      () => {},
+    )
+    return () => {
+      live = false
+    }
+  }, [file])
+  return <canvas ref={canvas} className="att-canvas" role="img" aria-label={label} />
+}
+
+/** Files held somewhere other than the box's own state, with how they are changed. */
+export type FilesHeld = readonly [Picked[], (change: (was: Picked[]) => Picked[]) => void]
+
+/**
+ * What is being typed to a workspace and what goes with it, held for that workspace above every
+ * way its box is drawn: the conversation's box before its page, and the seat's, placed, floating
+ * or open. So it survives the seat changing how it is drawn, a new version of the page, and the
+ * change from the conversation into the page. Like the box above a page, it is kept in this tab
+ * alone, and a reload begins with an empty box. Words that could not be sent are put back only
+ * into a box that is empty; where the person has typed since, they are kept beside it (`failed`).
+ */
+export interface Draft {
+  text: string
+  files: Picked[]
+  failed: { text: string; files: Picked[] } | null
+}
+const EMPTY_DRAFT: Draft = { text: '', files: [], failed: null }
+const drafts = new Map<string, Draft>()
+const draftHearers = new Set<() => void>()
+const hearDrafts = (fn: () => void) => {
+  draftHearers.add(fn)
+  return () => void draftHearers.delete(fn)
+}
+/** The draft under a name, as it stands. */
+export const draftOf = (key: string): Draft => drafts.get(key) ?? EMPTY_DRAFT
+/** Changes the draft under a name. */
+export function changeDraft(key: string, change: (d: Draft) => Draft): void {
+  const next = change(draftOf(key))
+  if (!next.text && !next.files.length && !next.failed) drafts.delete(key)
+  else drafts.set(key, next)
+  for (const fn of draftHearers) fn()
+}
+/** The draft under a name, and how it is changed, as a box draws it. */
+export function useDraft(key: string): readonly [Draft, (change: (d: Draft) => Draft) => void] {
+  const draft = useSyncExternalStore(hearDrafts, () => draftOf(key))
+  const change = useCallback((fn: (d: Draft) => Draft) => changeDraft(key, fn), [key])
+  return [draft, change] as const
+}
+
+let made = 0
+const isFolder = (item: DataTransferItem | undefined): boolean => {
+  try {
+    return (item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory: boolean } | null })?.webkitGetAsEntry?.()?.isDirectory === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The files a box carries: adding them by dropping, pasting or choosing, taking one off, and
+ * letting them all go once they are sent. `onRefused` hears what could not be added, in a sentence.
+ */
+export function useAttach(onRefused: (why: string | null) => void, held?: FilesHeld) {
+  const own = useState<Picked[]>([])
+  // Held by the box's own state, or by a draft that outlives it
+  const files = held ? held[0] : own[0]
+  // How they are changed, read when a change is made, so that what changes them stays the same function
+  const changer = useRef(held ? held[1] : own[1])
+  changer.current = held ? held[1] : own[1]
+  const setFiles = useCallback((change: (was: Picked[]) => Picked[]) => changer.current(change), [])
+  const [dropping, setDropping] = useState(false)
+  const input = useRef<HTMLInputElement>(null)
+  const depth = useRef(0)
+  const has = useRef(files)
+  has.current = files
+
+  const add = useCallback(
+    (list: readonly (File & { folder?: boolean })[]) => {
+      if (!list.length) return
+      const { taken, refused } = admit(
+        has.current.map((p) => p.file),
+        list,
+      )
+      onRefused(refused)
+      if (!taken.length) return
+      const picked = taken.map((file) => {
+        if (file.type.startsWith('image/')) keepThumb(file)
+        return { id: `f${++made}`, file }
+      })
+      setFiles((was) => [...was, ...picked])
+    },
+    [onRefused, setFiles],
+  )
+  const remove = useCallback((id: string) => setFiles((was) => was.filter((p) => p.id !== id)), [setFiles])
+  const clear = useCallback(() => setFiles(() => []), [setFiles])
+  /** Takes off those that were sent, and leaves any added since. */
+  const drop = useCallback((ids: readonly string[]) => setFiles((was) => was.filter((p) => !ids.includes(p.id))), [setFiles])
+  /** Puts back files that were taken off to be sent, where sending them did not begin. */
+  const restore = useCallback((picked: Picked[]) => setFiles((was) => [...picked, ...was.filter((p) => !picked.some((q) => q.id === p.id))]), [setFiles])
+
+  const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+  const dropProps = {
+    onDragEnter: (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      depth.current++
+      setDropping(true)
+    },
+    onDragOver: (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'copy'
+    },
+    onDragLeave: (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      depth.current = Math.max(0, depth.current - 1)
+      if (depth.current === 0) setDropping(false)
+    },
+    onDrop: (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      depth.current = 0
+      setDropping(false)
+      const items = Array.from(e.dataTransfer.items ?? [])
+      add(
+        Array.from(e.dataTransfer.files).map((f, i) => {
+          if (!isFolder(items[i])) return f
+          const folder = f as File & { folder?: boolean }
+          folder.folder = true
+          return folder
+        }),
+      )
+    },
+  }
+  /** Pasting a picture or a file adds it; pasting words is left to the box. */
+  const onPaste = (e: ClipboardEvent) => {
+    const pasted = Array.from(e.clipboardData?.files ?? [])
+    if (!pasted.length) return
+    e.preventDefault()
+    add(pasted)
+  }
+  const choose = () => input.current?.click()
+  const chooser: ReactNode = (
+    <input
+      ref={input}
+      type="file"
+      multiple
+      hidden
+      tabIndex={-1}
+      aria-hidden="true"
+      onChange={(e) => {
+        add(Array.from(e.target.files ?? []))
+        e.target.value = ''
+      }}
+    />
+  )
+  return { files, add, remove, clear, drop, restore, dropping, dropProps, onPaste, choose, chooser }
+}
+
+/** The button that opens the browser's own way of choosing files. */
+export function AttachButton({ onClick, className, size = 16 }: { onClick: () => void; className: string; size?: number }) {
+  return (
+    <button type="button" className={className} title="Attach files or pictures" aria-label="Attach files or pictures" onClick={onClick}>
+      <Glyph name="clip" size={size} />
+    </button>
+  )
+}
+
+/** What shows over a box while files are dragged over it. */
+export function DropHint({ shown, text }: { shown: boolean; text: string }) {
+  if (!shown) return null
+  return (
+    <div className="att-drop" aria-hidden="true">
+      <Glyph name="drop" size={18} />
+      {text}
+    </div>
+  )
+}
+
+/** One file in a box: its picture or its ending, its name, its kind and size, how far it has got while it is sent, and a way to take it off. */
+export function FileChip({
+  p,
+  onRemove,
+  sent,
+  compact = false,
+}: {
+  p: Picked
+  onRemove?: () => void
+  /** How far it has got while it is sent, from 0 to 1. */
+  sent?: number
+  compact?: boolean
+}) {
+  const kind = kindOf(p.file.type, p.file.name)
+  const going = sent !== undefined
+  return (
+    <span className={`att-chip${compact ? ' att-chip--compact' : ''}${going ? ' is-sending' : ''}`}>
+      <span className="att-th">{p.file.type.startsWith('image/') ? <Thumb file={p.file} label={p.file.name} /> : endingOf(p.file.name)}</span>
+      <span className="att-text">
+        <span className="att-name" title={p.file.name}>
+          {p.file.name}
+        </span>
+        <small>{going ? (sent >= 1 ? 'Sent, waiting for It to take it' : `Sending, ${Math.floor(sent * 100)}%`) : `${kind} · ${sizeSaid(p.file.size)}`}</small>
+      </span>
+      {onRemove && !going && (
+        <button type="button" className="att-x" aria-label={`Take off ${p.file.name}`} title="Take it off" onClick={onRemove}>
+          <Glyph name="x" size={12} />
+        </button>
+      )}
+      {going && (
+        <span className="att-bar" aria-hidden="true">
+          <i style={{ width: `${Math.round(Math.min(1, sent) * 100)}%` }} />
+        </span>
+      )}
+    </span>
+  )
+}
+
+/** The chips of every file a box carries, or nothing while it carries none. */
+export function FileChips({ files, onRemove, sent, compact = false }: { files: Picked[]; onRemove?: (id: string) => void; sent?: number; compact?: boolean }) {
+  // Each is said to be as far as the whole: they go one after another, and the whole is what the person waits for
+  if (!files.length) return null
+  return (
+    <div className={`att-chips${compact ? ' att-chips--compact' : ''}`}>
+      {files.map((p) => (
+        <FileChip key={p.id} p={p} onRemove={onRemove ? () => onRemove(p.id) : undefined} sent={sent} compact={compact} />
+      ))}
+    </div>
+  )
+}
+
+/** The files that went with a message in the conversation: each as a small tile of its own picture, where this tab still has it, or its ending. */
+export function FilesSent({ files, className = '' }: { files: FileSaid[] | null | undefined; className?: string }) {
+  if (!files?.length) return null
+  return (
+    <span className={`att-sent ${className}`}>
+      {files.map((f, i) => {
+        const own = thumbFor(f)
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: two files of one message may share a name
+          <span key={`${i}:${f.name}`} className="att-sent-one" title={`${f.name} · ${kindOf(f.type, f.name)} · ${sizeSaid(f.size)}`}>
+            {own ? <Thumb file={own} label={f.name} /> : <span className="att-ending">{endingOf(f.name)}</span>}
+          </span>
+        )
+      })}
+    </span>
+  )
+}

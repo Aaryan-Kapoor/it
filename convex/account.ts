@@ -4,18 +4,22 @@
 // An export is read a piece at a time (the person's lists, then each page, then each page's
 // history a batch at a time) and streamed to a download by the door, so that no single read
 // has to hold everything at once.
+import { LIMITS } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
-import { mutation, query } from './_generated/server'
+import type { Id } from './_generated/dataModel'
+import { mutation, type QueryCtx, query } from './_generated/server'
 import { revokeLater } from './content'
 import { receipt } from './deletions'
 import { seenOf } from './lib/aim'
 import { ownArtifact, requireOwner } from './lib/authz'
+import { openCall } from './lib/calls'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { endSession, pairedOf } from './sessions'
 import { wholeState } from './state'
+import { answeredOf } from './workspaces'
 
 /** Starts an export: counts it against the limit, and answers with what there is to fetch. */
 export const exportStart = mutation({
@@ -23,20 +27,32 @@ export const exportStart = mutation({
   handler: async (ctx) => {
     const { user } = await requireOwner(ctx)
     await rateLimit(ctx, 'export', user._id)
-    const artifacts = await ctx.db
-      .query('artifacts')
-      .withIndex('by_user_slug', (q) => q.eq('userId', user._id))
-      .take(600)
+    // Every page, and not the records workspaces keep what they are sent on, which are no pages: a workspace is taken away with its messages
+    const artifacts = (
+      await ctx.db
+        .query('artifacts')
+        .withIndex('by_user_slug', (q) => q.eq('userId', user._id))
+        .take(600 + LIMITS.workspaces)
+    ).filter((a) => a.workspace === undefined)
+    // Every workspace but one whose start still waits for the files sent with it, which nobody has seen
+    const workspaces = (
+      await ctx.db
+        .query('workspaces')
+        .withIndex('by_user_archived', (q) => q.eq('userId', user._id))
+        .take(LIMITS.workspaces)
+    ).filter((w) => !w.held)
     const displays = await ctx.db
       .query('displays')
       .withIndex('by_user', (q) => q.eq('userId', user._id))
       .take(100)
-    log('account.export', { userId: user._id, pages: artifacts.length })
+    log('account.export', { userId: user._id, pages: artifacts.length, workspaces: workspaces.length })
     return {
       exportedAt: Date.now(),
       /** Whose export this is. The pieces that belong to no one page are asked for by this, so that an export never mixes two people's. */
       owner: user._id,
       pages: artifacts.map((a) => a._id),
+      /** The workspaces, by their ids: each is asked for with `exportWorkspace`, and its messages with `exportWorkspaceMessages`. */
+      workspaces: workspaces.map((w) => w.key),
       displays: await Promise.all(
         displays.map(async (d) => {
           const { usedAt } = await seenOf(ctx, d)
@@ -71,6 +87,12 @@ export const exportMachines = query({
   },
 })
 
+/** The call that is open for a page, or for a workspace by its own record, as an export says it. */
+async function callExported(ctx: QueryCtx, artifactId: Id<'artifacts'>) {
+  const c = await openCall(ctx, artifactId)
+  return c ? { sentence: c.sentence, at: c.at ?? c.createdAt, ...(c.html ? { html: c.html } : {}) } : null
+}
+
 /** One page of an export: what it is, its state, and its versions with their file lists. */
 export const exportPage = query({
   args: { artifactId: v.id('artifacts') },
@@ -101,6 +123,8 @@ export const exportPage = query({
       /** JSON text. */
       state: JSON.stringify(state),
       versions: versions.map((x) => ({ n: x.n, status: x.status, bytes: x.bytes, files: x.files })),
+      // The call its agent has open for it: its sentence, since when, and its small page by its size and checksum, where it carries one
+      call: await callExported(ctx, a._id),
     }
   },
 })
@@ -125,6 +149,71 @@ export const exportActions = query({
         outcome: x.outcome ?? null,
         // The files it carried, by their names and checksums: a record of them, and not the files
         ...(x.files?.length ? { files: x.files.map((f) => ({ name: f.name, type: f.type, size: f.size, sha256: f.sha256 })) } : {}),
+      })),
+      next: batch.isDone ? null : batch.continueCursor,
+    }
+  },
+})
+
+/** One workspace of an export: where and how it was started, what it is called, how it ended, where it has, whether it is pinned, the last lines its agent gave of what it was doing, and the call it has open for itself. */
+export const exportWorkspace = query({
+  args: { owner: v.string(), key: v.string() },
+  handler: async (ctx, { owner, key }) => {
+    const { user } = await requireOwner(ctx)
+    if (user._id !== owner) fail('not_found', 'That export cannot be carried on from here. Start it again.')
+    const w = await ctx.db
+      .query('workspaces')
+      .withIndex('by_user_key', (q) => q.eq('userId', user._id).eq('key', key))
+      .unique()
+    if (!w || w.held) fail('not_found', 'No such workspace.')
+    const machine = await ctx.db.get(w.machineId)
+    const now = await ctx.db
+      .query('workspaceNow')
+      .withIndex('by_workspace', (q) => q.eq('workspaceId', w._id))
+      .unique()
+    return {
+      key: w.key,
+      title: w.title,
+      harness: w.harness,
+      via: w.via ?? null,
+      machine: machine?.name ?? null,
+      folder: w.folder,
+      mode: w.mode ?? null,
+      createdAt: w.createdAt,
+      updatedAt: w.updatedAt,
+      archivedAt: w.archivedAt ?? null,
+      stoppedAt: w.stoppedAt ?? null,
+      ended: w.ended ?? null,
+      pinned: w.pinned === true,
+      doings: now?.doings ?? (now?.doing ? [now.doing] : []),
+      call: await callExported(ctx, w.page),
+    }
+  },
+})
+
+/** A workspace's messages, oldest first, a batch at a time: what the person typed to it with the files they sent, what the small page of a call sent when they answered there, with the call's sentence, and what its agent said. */
+export const exportWorkspaceMessages = query({
+  args: { owner: v.string(), key: v.string(), cursor: v.union(v.string(), v.null()) },
+  handler: async (ctx, { owner, key, cursor }) => {
+    const { user } = await requireOwner(ctx)
+    if (user._id !== owner) fail('not_found', 'That export cannot be carried on from here. Start it again.')
+    const w = await ctx.db
+      .query('workspaces')
+      .withIndex('by_user_key', (q) => q.eq('userId', user._id).eq('key', key))
+      .unique()
+    if (!w || w.held) fail('not_found', 'No such workspace.')
+    const batch = await ctx.db
+      .query('workspaceMessages')
+      .withIndex('by_workspace', (q) => q.eq('workspaceId', w._id))
+      .paginate({ cursor, numItems: 100 })
+    return {
+      messages: batch.page.map((m) => ({
+        who: m.who,
+        text: m.text,
+        at: m.at,
+        ...(m.answers ? { answers: { call: answeredOf(m.answers)!.sentence } } : {}),
+        // The files sent with it, by their names: a record of them, and not the files
+        ...(m.files?.length ? { files: m.files.map((f) => ({ name: f.name, type: f.type, size: f.size })) } : {}),
       })),
       next: batch.isDone ? null : batch.continueCursor,
     }
