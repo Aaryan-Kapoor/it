@@ -3290,7 +3290,7 @@ describe.skipIf(process.platform === 'win32')('-h after a command', () => {
         const set = await run(m, ['set', 'board', 'note', ...split], b.env)
         expect([set.code, set.out]).toEqual([2, ''])
         expect(error(set).message).toBe(
-          `The value {note: press ${word} for help} begins and ends as JSON does, but is not JSON and has no double quotes, as when a shell takes them out of an argument, which Windows PowerShell 5.1 does. Nothing was changed.`,
+          `The value {note: press ${word} for help} begins and ends as JSON does, but is not JSON and has no double quotes, as when a shell takes them out of an argument. Nothing was changed.`,
         )
         expect(b.asked).toEqual([])
         // Text is taken as it was written: `it say board 'He said "press -h for help"'` and the same with `it notify`
