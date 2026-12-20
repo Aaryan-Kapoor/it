@@ -1,4 +1,4 @@
-// The still picture of each page that its card on the grid shows. A card runs nothing: it shows
+// The still picture of each page that its card on the grid shows. A card shows
 // this picture where there is one of the page as it is now, and the page's cover where there is
 // none.
 //

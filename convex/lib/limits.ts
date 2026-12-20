@@ -50,8 +50,9 @@ const RULES = {
    * and its keeping of the picture each count. A display draws a page no oftener than
    * `PICTURE.everyMs`, so this is reached only by one that asks for more than the site does.
    */
-  gridPicture: { perMinute: 60, burst: 12 },
   still: { perMinute: 20, burst: 12 },
+  // A visible grid can draw a different card every few seconds. Asking and saving each count.
+  gridPicture: { perMinute: 60, burst: 12 },
   publish: { perMinute: 60, burst: 30 },
   finish: { perMinute: 60, burst: 30 },
   patchState: { perMinute: 600, burst: 200 },

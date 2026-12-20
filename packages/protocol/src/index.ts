@@ -332,20 +332,14 @@ export function policyHost(name: string): string {
 export const SANDBOX = 'allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock'
 
 /**
- * The still copy of a page, drawn for its card on the grid (`PICTURE`). It is no showing of the
- * page: it is It's own document, which reads the page's first document as text, takes out of it
- * everything that could run, load from elsewhere or lead anywhere, puts the page's kept state in
- * where the page says, and draws what is left. Its sandbox lets It's script run and nothing more:
- * no forms, dialogs, windows, downloads or pointer lock.
+ * A copy on a paired screen can run scripts but has no forms, dialogs, other windows,
+ * downloads or pointer lock. It has no live connection to the site.
  */
 export const STILL_SANDBOX = 'allow-scripts'
 /**
- * What a still copy may load besides one script, It's own, which its document names with a
- * value made for that one answer (`script-src 'nonce-…'`): the page's own files from the content
- * service, and what It's script makes in the document, and nothing from anywhere else. No other
- * script, frame, worker, media, form or `<base>`. Every request a policy covers is kept on the
- * content service, where the copy's address serves its own version's files and nothing that
- * changes anything.
+ * The loads allowed in either kind of copy. The content service adds the script policy:
+ * only It's drawing script in a copy made while a page is open, and the page's own scripts
+ * as well for a missing picture on the grid. No frames, workers, media, forms or base URL.
  */
 export const STILL_POLICY = [
   "default-src 'none'",

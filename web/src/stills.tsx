@@ -1,6 +1,6 @@
 // The still pictures of pages that their cards on the grid show, and the drawing of them.
 //
-// A card runs nothing. It shows the picture of its page where the backend has one of the page as
+// A card shows the picture of its page where the backend has one of the page as
 // it is now, at its newest version and the revision of its state, and its cover where it has none
 // (pictures.ts). Every screen of the person's that shows a grid is told of the same pictures, and
 // asks for the files of those its cards on the screen or near it show (still-files.ts).
@@ -238,7 +238,7 @@ export function StillPicture({ artifactId }: { artifactId: string }) {
 /** One still copy is drawn at a time in a tab, whatever pages are open in it. */
 let drawing: Promise<unknown> = Promise.resolve()
 
-// Give the service time to draw first. Only cards on or near a visible grid get a turn.
+// Give a drawing already underway in the service time to finish. Only cards on or near a visible grid get a turn.
 // Space out the copies even when many cards appeared together, and leave the queue free
 // between tries so that opening a page never waits behind a whole grid.
 let nextCopy = 0
