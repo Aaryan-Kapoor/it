@@ -65,7 +65,7 @@ export interface Card {
 export { agentName }
 
 /** Both grids can draw a page from its listing without asking for its files: its picture where there is one, and the shape of a page in its own colour until there is. */
-export function PageCover({ page, agent }: { page: Pick<Card, 'id' | 'title'>; agent: string | null }) {
+export function PageCover({ page, agent }: { page: Pick<Card, 'id' | 'title' | 'version'>; agent: string | null }) {
   return (
     <>
       {/* Until there is a picture, the shape of a page in its own colour: never its name alone, which is under the card and in its link */}
@@ -74,7 +74,7 @@ export function PageCover({ page, agent }: { page: Pick<Card, 'id' | 'title'>; a
         <span className="card-fallback-kind">{agentName(agent) ?? NOUN.One}</span>
       </span>
       {/* The page's still picture, where there is one of it as it is now (stills.tsx), over its cover */}
-      <StillPicture artifactId={page.id} />
+      {page.version !== null && <StillPicture key={page.id} artifactId={page.id} />}
     </>
   )
 }

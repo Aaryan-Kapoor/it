@@ -4640,6 +4640,8 @@ describe('still pictures of pages', () => {
     const card = { artifactId, displayKey: displayKey('alice') }
     const ask = () => alice.browser.action(api.pictures.grid, card)
     const first = (await ask())!
+    const drawingOf = () => alice.browser.query(api.pictures.drawingOf, card)
+    expect(await drawingOf()).toBe('1:0')
     expect(first).toMatchObject({ version: 1, revision: 0, epoch: 0 })
     const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
     const { payload } = await jwtVerify(first.ticket, jwks, { issuer: SITE, audience: 'it-content' })
@@ -4649,6 +4651,7 @@ describe('still pictures of pages', () => {
       alice.browser.mutation(api.pictures.keepGrid, { ...card, version, revision, epoch, scheme: 'light', bytes: PNG })
     await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":5}' })
     expect(await keep(first)).toEqual({ kept: false })
+    expect(await drawingOf()).toBe('1:1')
     const next = (await ask())!
     expect(JSON.parse(next.state)).toEqual({ total: 5 })
     const bob = await person(t, 'bob')
@@ -4657,6 +4660,7 @@ describe('still pictures of pages', () => {
     await alice.browser.action(api.displays.lock, { displayId: alice.display.id, artifactId })
     expect(await code(ask())).toBe('conflict')
     expect(await code(keep(next))).toBe('conflict')
+    expect(await drawingOf()).toBeNull()
     await alice.browser.mutation(api.displays.unlock, { displayId: alice.display.id })
     expect(await keep(next)).toEqual({ kept: false })
     expect(await keep((await ask())!)).toEqual({ kept: true })
@@ -4817,7 +4821,7 @@ describe('still pictures of pages', () => {
       Object.keys(pictures)
         .filter((name) => pictures[name]?.isPublic === true)
         .sort(),
-    ).toEqual(['files', 'grid', 'index', 'keep', 'keepGrid', 'still'])
+    ).toEqual(['drawingOf', 'files', 'grid', 'index', 'keep', 'keepGrid', 'still'])
     expect([pictures._offlineWanted?.isPublic, pictures._keepOffline?.isPublic]).toEqual([undefined, undefined])
   })
 

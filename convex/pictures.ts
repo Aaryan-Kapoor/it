@@ -139,6 +139,20 @@ async function onGrid(ctx: MutationCtx, key: string, id: Id<'artifacts'>) {
   return { display, artifact }
 }
 
+// After a copy could not be drawn, wait for a change without getting tickets, page files
+// or saved values again just to find out whether anything changed.
+export const drawingOf = query({
+  args: card,
+  handler: async (ctx, { displayKey, artifactId }) => {
+    const c = await requireBrowser(ctx)
+    const display = await findDisplay(ctx, c, displayKey)
+    if (!display || display.lockedTo) return null
+    const page = await ctx.db.get(artifactId)
+    if (!page || page.userId !== c.user._id || page.currentVersion === undefined) return null
+    return `${page.currentVersion}:${await revisionNow(ctx, artifactId)}`
+  },
+})
+
 export const _grid = internalMutation({
   args: card,
   handler: async (ctx, { displayKey, artifactId }) => {

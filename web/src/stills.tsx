@@ -247,8 +247,11 @@ function Missing({ artifactId, scheme }: { artifactId: Id<'artifacts'>; scheme: 
   const mark = useRef<HTMLSpanElement>(null)
   const near = useNear(mark, true)
   const visible = useVisible()
+  const [failed, setFailed] = useState<string>()
+  const current = useQuery(api.pictures.drawingOf, failed && near && visible ? { displayKey: displayKey(), artifactId } : 'skip')
   useEffect(() => {
-    if (!near || !visible) return
+    if (!near || !visible || (failed && (!current || current === failed))) return
+    let retry = 60_000
     const stop = new AbortController()
     const { signal } = stop
     let timer = 0
@@ -268,6 +271,10 @@ function Missing({ artifactId, scheme }: { artifactId: Id<'artifacts'>; scheme: 
           const { ticket, version, revision, state, epoch } = copy
           const came = await drawStill(`${pages()}/open/${ticket}`, { type: 'it:state', revision, state: JSON.parse(state) }, signal, true)
           if (signal.aborted) return
+          if ('why' in came && !['slow', 'encode'].includes(came.why)) {
+            setFailed(`${version}:${revision}`)
+            return
+          }
           if ('picture' in came) {
             const bytes = await came.picture.arrayBuffer()
             if (signal.aborted) return
@@ -277,7 +284,8 @@ function Missing({ artifactId, scheme }: { artifactId: Id<'artifacts'>; scheme: 
         } catch {
           // The connection or the page can change while drawing. Try again if still in view.
         }
-        if (!signal.aborted) timer = window.setTimeout(attempt, 60000)
+        if (!signal.aborted) timer = window.setTimeout(attempt, retry)
+        retry = Math.min(30 * 60_000, retry * 5)
       })
     }
     timer = window.setTimeout(attempt, 6000)
@@ -285,7 +293,7 @@ function Missing({ artifactId, scheme }: { artifactId: Id<'artifacts'>; scheme: 
       stop.abort()
       clearTimeout(timer)
     }
-  }, [artifactId, scheme, near, visible, convex])
+  }, [artifactId, scheme, near, visible, convex, failed, current])
   return <span hidden ref={mark} />
 }
 
@@ -300,8 +308,7 @@ export type Drawn = { picture: Blob } | { why: string }
 export async function drawStill(address: string, state: SiteToPage, stop: AbortSignal, grid = false): Promise<Drawn> {
   if (stop.aborted) return { why: 'stopped' }
   const frame = document.createElement('iframe')
-  // A sandbox that lets It's script run and nothing more, the same as the content service says
-  // on everything of the copy's, and no feature of the browser's that a page may be allowed
+  // Allow scripts, with the content service restricting which scripts each kind of copy may run.
   frame.setAttribute('sandbox', STILL_SANDBOX)
   frame.setAttribute('allow', "camera 'none'; microphone 'none'; geolocation 'none'; fullscreen 'none'; autoplay 'none'; clipboard-write 'none'")
   frame.referrerPolicy = 'no-referrer'
