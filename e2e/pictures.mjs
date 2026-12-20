@@ -69,7 +69,7 @@ async function checkCards({ it, log, folder, phone, url }) {
     while (kept() < before + pages.length && Date.now() < end) await sleep(500)
     assert.ok(kept() >= before + pages.length, 'the service did not keep both pictures before a browser was paired')
   }
-  const browser = await (phone ? webkit : chromium).launch()
+  const browser = await (phone && process.platform === 'darwin' ? webkit : chromium).launch()
   try {
     const grid = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1120, height: 740 }, deviceScaleFactor: 2 })
     if (phone) {

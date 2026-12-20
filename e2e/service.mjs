@@ -280,13 +280,14 @@ try {
     `${off.said.slice(-600)}\nnow: ${JSON.stringify(stands())}`,
   )
 
-  // Reuse the stopped service's folder, with machine drawing switched off. Only the paired
-  // browser can draw the new cards. A Mac has the WebKit we exercise at a phone's width.
-  if (macDefinition && gone && process.env.IT_E2E_PICTURES) {
+  // Reuse the stopped service's folder. Give Windows no browser it can start and turn
+  // machine drawing off on the Mac. Only the browser showing the grid can draw the new cards.
+  if (gone && process.env.IT_E2E_PICTURES) {
     const { pictures } = await import('./pictures.mjs')
-    const child = spawn(program, ['serve'], { env: { ...env, IT_OFFLINE_PICTURES: '0' }, stdio: 'ignore' })
+    const none = windows ? { IT_OFFLINE_BROWSER: path.join(home, 'absent.exe') } : { IT_OFFLINE_PICTURES: '0' }
+    const child = spawn(program, ['serve'], { env: { ...env, ...none }, stdio: 'ignore' })
     const ended = new Promise((resolve) => child.once('close', resolve))
-    const name = 'a phone-sized WebKit grid fills in both missing pictures without a browser on the service'
+    const name = `a phone-sized ${windows ? 'Chromium' : 'WebKit'} grid fills in both missing pictures without drawing on the service`
     try {
       if (!(await until(answers, 60000))) throw new Error('the service did not start')
       await pictures({ it, log: () => '', folder: process.env.IT_E2E_PICTURES, phone: true })
