@@ -2,12 +2,10 @@
 // this picture where there is one of the page as it is now, and the page's cover where there is
 // none.
 //
-// A picture is drawn in a browser where the person has the page open, and only there: the site
-// asks for a still copy of the page (`still`), which is a fresh document of the page's newest
-// version, served by the content service under a policy that keeps every request it makes on
-// that service, and given the page's kept state once and nothing else. The site takes nothing
-// from that copy but its picture, which it keeps here (`keep`). The page the person has open is
-// never drawn, and nothing typed into it reaches the copy.
+// Three ways of drawing a fresh copy, never of taking a picture of an open page. The
+// service can draw every page (_offlineWanted). An unlocked display can fill a gap on
+// its grid (grid) or draw without scripts while the page is open (still). In each case
+// the copy gets only published files and kept state. No picture opens a real showing.
 //
 // A picture is said to be of one version of its page and one revision of its state, and a screen
 // is told of it only while the page is at both (`index`): a picture of a page published or
@@ -220,11 +218,8 @@ async function keepPicture(
 
 // ---------- pictures drawn on this machine ----------
 //
-// A page whose look its scripts make has no picture a still copy in a browser can draw. The
-// service draws those on the machine It runs on, in a browser of its own that has no network
-// (packages/cli/src/serve/offline.ts), and asks and keeps through these, which only the service
-// reaches, with the backend program's own key. What it is given of a page is what a still copy is:
-// its newest version and its kept state.
+// The service alone asks for pages and keeps pictures through these calls, using the backend
+// program's own key. Each browser gets the same pictures through the index and files below.
 
 /** How many of each person's pages changed last are looked through at each asking, and how many of every page, in turn, from where the last asking left off. */
 const OFFLINE_RECENT = 12

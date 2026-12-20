@@ -1,20 +1,6 @@
-// The still copy of a page: It's own document, which draws the picture a page's card shows on the
-// grid. It is no page, and it runs none of the page's scripts. The content service serves it in
-// the place of the page's first document for a still copy's showing, under a policy that lets this
-// script and no other run, and lets nothing be loaded from anywhere but the page's own files.
-//
-// The content service reads the page and gives this document a plain tree of it, with everything
-// that could run, load from elsewhere or lead anywhere taken out (packages/content/src/still.ts):
-// a browser that read the page itself could fetch what its styles import as it read them, under
-// no policy. The elements are made here, in this document, so that what they load is held to its
-// policy, and the page's kept state is put where the page says, with `data-it-bind` and
-// `data-it-show`, as It's script in a page does (inert.ts). What is left is laid out here, and its
-// top drawn, as a screen first shows it.
-//
-// A page whose look is made by its scripts cannot be drawn so: a page with scripts and no place
-// for its state, a canvas, a video, a frame, an embedded object, or an element that only a
-// script defines, and one with nothing left in it to see. Of such a page no picture is drawn,
-// and its card keeps its cover.
+// Drawing on a paired screen. A grid copy runs the page with its saved state. A still copy
+// made while the page is open instead builds an inert tree (packages/content/src/still.ts).
+// Only the latter replaces the document. Both draw the same area and return a bitmap.
 import { PICTURE } from '@it/protocol'
 import { snapdom } from '@zumer/snapdom'
 import { build, type StillNode } from './inert'

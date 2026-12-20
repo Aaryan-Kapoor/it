@@ -1,10 +1,5 @@
-// Pictures of pages drawn on this machine, in a browser with no network (src/serve/offline.ts).
-// Where the machine has what that takes (Linux, bubblewrap, Chrome or Chromium where a system puts
-// it), a page whose look its script makes is drawn for real, from its own files and its kept
-// state, while a server on this machine notes every request that reaches it. Where bubblewrap runs
-// but takes from what it runs the means to make a sandbox of its own, as Ubuntu's AppArmor does
-// from 25.04, the browser refuses to run without its own: that it is so is shown, and that the
-// service then draws nothing and goes on. Elsewhere only what needs no browser is run.
+// Draw a page in a real browser where one is installed. Check the browser's request
+// restrictions separately from the network namespace bubblewrap supplies on Linux.
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import http from 'node:http'

@@ -109,9 +109,8 @@ interface Showing {
    */
   was?: Set<string>
   /**
-   * A still copy of the page, made only to draw its card's picture: its first document is It's
-   * own (`stillDocument`) and not the page, everything of it is served under `stillPolicy`,
-   * which keeps every request it makes on this service, and it lasts `STILL_S`.
+   * A copy made only to draw its card's picture. The grid copy can run scripts. The one
+   * drawn from an open showing gets It's own document instead. Both last only STILL_S.
    */
   still?: true | 'grid'
   made: number
@@ -243,10 +242,8 @@ export function pagePolicy(basePort: number, host: string | null, secure = false
 /** A value an answer names It's own script by, made afresh for each still copy's document. */
 const NONCE = /^[A-Za-z0-9_-]{22,64}$/
 /**
- * The policy a still copy is served under: a sandbox that lets a script run and no more, the one
- * script It's own document names with `nonce` and no other, and every request it can make kept on
- * this service, as `STILL_POLICY` says. Without a nonce, as for any of its files but its first
- * document, or with one that is not one, no script at all.
+ * A grid document can run the page's scripts. An inert copy runs only the script named
+ * by its nonce. All other files get no script permission when opened as documents.
  */
 export function stillPolicy(basePort: number, host: string | null, secure = false, nonce?: string | null): string {
   const script = nonce === 'grid' ? "'self' 'unsafe-inline'" : nonce && NONCE.test(nonce) ? `'nonce-${nonce}'` : "'none'"
@@ -500,8 +497,7 @@ async function serveBytes(
   }
   // A browser opening a document says that it will take HTML, and that is when It is put in the
   // page. A page that fetches one of its own HTML files is given the file as it was published.
-  // A still copy opens no document of the page's: it is given It's own, which reads the page as
-  // text, under a policy that lets that document's one script run, by a value made for this answer
+  // A grid copy runs the page. For an open showing substitute the inert document below.
   if (html && s.still === 'grid' && (request.headers.get('accept') ?? '').includes('text/html')) {
     if (stored.size > STILL_MOST.bytes) {
       await stored.close()

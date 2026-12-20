@@ -5,15 +5,9 @@
 // (pictures.ts). Every screen of the person's that shows a grid is told of the same pictures, and
 // asks for the files of those its cards on the screen or near it show (still-files.ts).
 //
-// A picture is drawn here, in a browser where the person has the page open, and only while it is
-// open, in front and in view: never from the grid, never from a card under the pointer, and never
-// ahead of the page being opened. It is drawn by a still copy, which is It's own document and not
-// the page: it reads the page's first document as text, takes out of it everything that could run,
-// load from elsewhere or lead anywhere, puts in the page's kept state where the page says, and
-// draws what is left (packages/runtime/src/still.ts). None of the page's scripts run in it. It is
-// framed out of sight, given the kept state once, and taken away once it has drawn the picture,
-// said why it could not, had its time, or is no longer wanted: the page closed or put behind, the
-// tab hidden, the display locked, the pairing ended, or another showing of the page in its place.
+// Missing pictures on a visible grid are drawn from fresh copies that can run the page's
+// scripts. While the page is open we can also draw a simpler copy without running them.
+// Neither copy is made from the open page. They share a queue and get only saved state.
 import { CHANNEL_VERSION, contentPort, type PageToSite, PICTURE, type SiteToPage, STILL_SANDBOX, TAKES } from '@it/protocol'
 import { useConvex, useQuery } from 'convex/react'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
