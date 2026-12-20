@@ -2505,11 +2505,11 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     }
   })
 
-  test('JSON that Windows PowerShell 5.1 took the double quotes out of is refused, never guessed back, and the refusal names the file form', async () => {
+  test('JSON that a shell took the double quotes out of is refused, never guessed back, and the refusal names the file form', async () => {
     const m = machine()
     const b = await backend(m, () => ({ revision: 2 }))
     try {
-      const SHELL = 'as when a shell takes them out of an argument, which Windows PowerShell 5.1 does'
+      const SHELL = 'as when a shell takes them out of an argument'
       for (const [words, said] of [
         // `it patch plan '{"number":4}'`, as PowerShell 5.1 hands it over
         [
@@ -2545,6 +2545,32 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
             code: 'invalid',
             message: 'The patch is not valid JSON.',
             hint: 'Write the JSON to a file and run `it patch plan --file <path>`, which works the same in every shell.',
+          },
+        ],
+        // A Windows path written with single backslashes, which JSON does not read: the refusal says why, and names no file, where it would be as wrong
+        [
+          ['patch', 'plan', String.raw`{"folder":"D:\work"}`],
+          {
+            code: 'invalid',
+            message:
+              'The patch is not valid JSON: a backslash inside a JSON string is written twice, and this arrived with one: write two, or forward slashes, as in "D:/work".',
+          },
+        ],
+        // The same, as Windows PowerShell 5.1 hands it on where It cannot read it back whole, since it is not JSON on the line either
+        [
+          ['patch', 'plan', String.raw`{folder:D:\work}`],
+          {
+            code: 'invalid',
+            message: `The patch is not valid JSON: it has no double quotes, ${SHELL}. Its backslash is wrong too: a backslash inside a JSON string is written twice, and this arrived with one: write two, or forward slashes, as in "D:/work".`,
+            hint: 'Write the JSON to a file and run `it patch plan --file <path>`, which works the same in every shell.',
+          },
+        ],
+        [
+          ['set', 'plan', 'cfg', String.raw`{folder:C:\Users\ana}`],
+          {
+            code: 'invalid',
+            message: String.raw`The value {folder:C:\Users\ana} begins and ends as JSON does, but is not JSON and has no double quotes, ${SHELL}. Its backslash is wrong too: a backslash inside a JSON string is written twice, and this arrived with one: write two, or forward slashes, as in "D:/work". Nothing was changed.`,
+            hint: 'Write the JSON to a file and run `it set plan cfg --file <path>`, which works the same in every shell. To set this very text, write it in the file as a JSON string.',
           },
         ],
         [
@@ -3273,7 +3299,7 @@ describe.skipIf(process.platform === 'win32')('-h after a command', () => {
         const set = await run(m, ['set', 'board', 'note', ...split], b.env)
         expect([set.code, set.out]).toEqual([2, ''])
         expect(error(set).message).toBe(
-          `The value {note: press ${word} for help} begins and ends as JSON does, but is not JSON and has no double quotes, as when a shell takes them out of an argument, which Windows PowerShell 5.1 does. Nothing was changed.`,
+          `The value {note: press ${word} for help} begins and ends as JSON does, but is not JSON and has no double quotes, as when a shell takes them out of an argument. Nothing was changed.`,
         )
         expect(b.asked).toEqual([])
         // Text is taken as it was written: `it say board 'He said "press -h for help"'` and the same with `it notify`
