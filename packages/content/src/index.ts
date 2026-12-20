@@ -246,8 +246,12 @@ const NONCE = /^[A-Za-z0-9_-]{22,64}$/
  * by its nonce. All other files get no script permission when opened as documents.
  */
 export function stillPolicy(basePort: number, host: string | null, secure = false, nonce?: string | null): string {
-  const script = nonce === 'grid' ? "'self' 'unsafe-inline'" : nonce && NONCE.test(nonce) ? `'nonce-${nonce}'` : "'none'"
-  return `sandbox ${STILL_SANDBOX}; script-src ${script}; ${STILL_POLICY}; frame-ancestors ${siteAt(basePort, host, secure, true) ?? "'none'"}`
+  // A sandboxed document has an opaque origin. Also name the exact address of the
+  // content service for browsers that do not match it to 'self' inside the sandbox.
+  const origin = nonce === 'grid' && host && HOST.test(host) ? ` ${secure ? 'https' : 'http'}://${host}` : ''
+  const script = nonce === 'grid' ? `'self'${origin} 'unsafe-inline'` : nonce && NONCE.test(nonce) ? `'nonce-${nonce}'` : "'none'"
+  const policy = origin ? STILL_POLICY.replaceAll("'self'", `'self'${origin}`) : STILL_POLICY
+  return `sandbox ${STILL_SANDBOX}; script-src ${script}; ${policy}; frame-ancestors ${siteAt(basePort, host, secure, true) ?? "'none'"}`
 }
 /**
  * The header that marks an answer as a still copy's, for whoever passes the content service's

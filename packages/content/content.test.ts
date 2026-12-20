@@ -1044,7 +1044,9 @@ describe('bytes', () => {
     const r = await get(`${grid.at}/v/1/index.html`, DOCUMENT)
     expect(r.status).toBe(200)
     expect(r.headers.get(STILL_MARK)).toBe('grid')
-    expect(r.headers.get('content-security-policy')).toBe(`sandbox allow-scripts; script-src 'self' 'unsafe-inline'; ${STILL_POLICY}; frame-ancestors ${SITE}`)
+    expect(r.headers.get('content-security-policy')).toBe(
+      `sandbox allow-scripts; script-src 'self' http://localhost:${PAGES} 'unsafe-inline'; ${STILL_POLICY.replaceAll("'self'", `'self' http://localhost:${PAGES}`)}; frame-ancestors ${SITE}`,
+    )
     expect(r.headers.get('x-dns-prefetch-control')).toBe('off')
     expect(r.text).toContain('"picture":true')
     expect(r.text).toContain(`data-grid="${SITE}"`)

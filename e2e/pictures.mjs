@@ -73,11 +73,15 @@ async function checkCards({ it, log, folder, phone, url }) {
   try {
     const grid = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1120, height: 740 }, deviceScaleFactor: 2 })
     if (phone) {
-      grid.on('pageerror', (e) => console.log('grid error', e.name))
+      grid.on('pageerror', (e) => console.log('grid error', e.name, e.message.replace(/https?:[^ ]+/g, '[address]').slice(0, 90)))
       grid.on('response', (response) => {
         if (response.status() >= 400) console.log('grid response', response.request().resourceType(), response.status())
       })
       await grid.addInitScript(() => {
+        document.addEventListener('securitypolicyviolation', (e) => console.log('grid copy refused', e.effectiveDirective))
+        window.addEventListener('load', () => {
+          if (window !== window.top) console.log('grid copy loaded', typeof window.It, typeof window.__IT__, document.scripts.length)
+        })
         window.addEventListener('message', (e) => {
           if (e.data?.type !== 'it:grid') return
           console.log('grid copy ready')
