@@ -173,7 +173,17 @@ beforeEach(async () => {
       let value: unknown
       switch (name) {
         case 'account:exportStart':
-          value = { owner: 'person', exportedAt: 1_800_000_000_000, displays: [{ name: 'Kitchen' }], pages: ['page'] }
+          value = { owner: 'person', exportedAt: 1_800_000_000_000, displays: [{ name: 'Kitchen' }], pages: ['page'], workspaces: ['wplan0000000000000000'] }
+          break
+        case 'account:exportWorkspace':
+          expect(body.args).toEqual({ owner: 'person', key: 'wplan0000000000000000' })
+          value = { key: 'wplan0000000000000000', title: 'Plan the trip', harness: 'codex', folder: '/work/trip' }
+          break
+        case 'account:exportWorkspaceMessages':
+          value =
+            body.args.cursor === null
+              ? { messages: [{ who: 'person', text: 'Plan the trip', at: 1 }], next: 'more' }
+              : { messages: [{ who: 'agent', text: 'On it', at: 2 }], next: null }
           break
         case 'account:exportMachines':
           value = { machines: [{ name: 'Laptop', revoked: true }], next: null }
@@ -294,6 +304,19 @@ describe('streamed record downloads', () => {
     expect(data.pages[0].actions).toHaveLength(300)
     expect(data.pages[0].actions[299].payload.n).toBe(299)
     expect(data.notifications).toEqual([{ text: 'Done', answer: 'yes' }])
+    // Each workspace, with every one of its messages, batch after batch
+    expect(data.workspaces).toEqual([
+      {
+        key: 'wplan0000000000000000',
+        title: 'Plan the trip',
+        harness: 'codex',
+        folder: '/work/trip',
+        messages: [
+          { who: 'person', text: 'Plan the trip', at: 1 },
+          { who: 'agent', text: 'On it', at: 2 },
+        ],
+      },
+    ])
   })
 
   test('revocation or a failed batch breaks the response without a completion marker', async () => {

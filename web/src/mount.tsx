@@ -27,10 +27,12 @@ import {
   SANDBOX,
   type SiteToPage,
   STORE_EVERY_MS,
+  TAKES,
   WHO_MS,
 } from '@it/protocol'
 import { useConvex } from 'convex/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { attendance, SITE_TOUCH_MS, siteTouchedAt } from './attended'
 import { askTwice } from './backend'
 import { EmbedLayer } from './embeds'
 import {
@@ -43,7 +45,7 @@ import {
   NOT_FULLSCREEN,
   onFullscreenChange,
 } from './fullscreen'
-import { api, displayKey, type Id, note, refusal } from './lib'
+import { api, backendTakes, displayKey, type Id, note, refusal } from './lib'
 import { useLiveState } from './live'
 import {
   allow,
@@ -65,8 +67,31 @@ import {
 } from './media'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
+import type { SeatSpot } from './seat'
+import { useStillMaker } from './stills'
+import { pageOpened, pageTiming } from './used'
 
 type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string }
+/** What the site asks of the document in a frame and is answered, before the request is named. */
+type Asking =
+  | Omit<Extract<SiteToPage, { type: 'it:version' }>, 'requestId'>
+  | Omit<Extract<SiteToPage, { type: 'it:leaving' }>, 'requestId'>
+  | Omit<Extract<SiteToPage, { type: 'it:arrive' }>, 'requestId'>
+/** How long a document has to become a newer version where it stands: it is handed its new styles, and asks for its stylesheets again. */
+const ADVANCE_MS = 6000
+/** How long a document that is leaving has to say what it carries, and one that is arriving to put it back and draw itself. */
+const LEAVING_MS = 400
+const SETTLE_MS = 2500
+const SETTLE_AGAIN_MS = 400
+/** How long the backend has to say whether one showing's document may hand another's what it carries. Past that, nothing is handed. */
+const HANDS_ON_MS = 3000
+/** How often, and for how long at the most, the backend is asked again where it says a showing was asked about too often to be moved on. */
+const ADVANCE_TRIES = 3
+/** The most that is kept of what a document asks of the site while its showing is behind another. */
+const HELD_BEHIND_MOST = 1000
+const ADVANCE_WAIT_MS = 5000
+/** The most a document may hand to the one that takes its place, written out. */
+const CARRIED_MOST = 512 * 1024
 const REMOUNT_EVERY_MS = 10_000
 /** A page that asks for more than this is told to slow down, without the backend hearing of it. */
 const BURST = 20
@@ -84,23 +109,6 @@ const ACTION_PER_SECOND = 15
  */
 const STORE_BURST = 40
 const STORE_PER_SECOND = 2 * (1000 / STORE_EVERY_MS)
-/** How long after the person last did something in a page an action from it still counts as theirs. */
-const ATTENDED_MS = 30_000
-/**
- * How long the browser goes on saying "the person just acted" after a click on the site itself:
- * five seconds, in every browser that says it at all, and a moment more for the clocks to agree.
- */
-const SITE_TOUCH_MS = 5020
-// When the person last clicked, tapped or pressed a key on the site itself. The site sees its
-// own, and never those inside a page's frame, which belong to another origin; a page can cause
-// neither. Noted from the moment the site loads, so that the click which opens a page counts.
-let siteTouchedAt = 0
-const siteTouched = () => {
-  siteTouchedAt = Date.now()
-}
-// A touch counts from when the finger lifts, which is when the browser starts saying so, as
-// well as from when it lands
-for (const kind of ['pointerdown', 'pointerup', 'mouseup', 'touchend', 'click', 'keydown', 'keyup']) window.addEventListener(kind, siteTouched, true)
 /** How long a page has to load and say hello. */
 const READY_MS = 20_000
 /** How long a page may take to say hello before the person is told where pages come from, which a page usually does in a second or two. */
@@ -153,23 +161,100 @@ export interface MadeBy {
   owner: string
 }
 
+/** Each showing needs its own ticket, including a retry after a document failed to load. */
+export function askForPage(convex: ReturnType<typeof useConvex>, artifactId: Id<'artifacts'>, wanted: () => boolean) {
+  let made = false
+  return askTwice(
+    convex,
+    async (calls) => {
+      made = false
+      const m = await calls.mutation(api.mounts.create, { artifactId, displayKey: displayKey() })
+      made = true
+      if (!wanted()) return null
+      const { ticket } = await calls.action(api.mounts.ticket, { mountId: m.mountId })
+      // The ticket is the last part of the frame's address, and is spent the moment the frame asks for it
+      return { address: `${pages()}/open/${ticket}`, mountId: m.mountId, version: m.version }
+    },
+    wanted,
+  ).catch((err) => {
+    if (made) note('no ticket was given for a page', refusal(err).code)
+    throw err
+  })
+}
+
+/** A click on a card asks once where the backend can make the showing and give its ticket together. */
+export function openFromCard(convex: ReturnType<typeof useConvex>, artifactId: Id<'artifacts'>, wanted: () => boolean) {
+  if (!backendTakes(TAKES.openPage)) return askForPage(convex, artifactId, wanted)
+  return askTwice(
+    convex,
+    async (calls) => {
+      const { mountId, version, ticket } = await calls.action(api.mounts.openPage, { artifactId, displayKey: displayKey() })
+      return wanted() ? { address: `${pages()}/open/${ticket}`, mountId, version } : null
+    },
+    wanted,
+  )
+}
+
+export type Opening = (id: Id<'artifacts'>) => { request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | undefined
+
 export function Mount({
   artifactId,
+  opening,
   title,
   user,
   madeBy,
   progress,
   onFault,
+  seat,
+  version,
+  behind = false,
+  leaving,
+  carryFrom,
+  onSettled,
+  onStale,
+  onFailed,
+  handedOver,
+  keyboard,
 }: {
   artifactId: Id<'artifacts'>
+  opening?: Opening
   title: string
   user: string
   madeBy?: MadeBy
+  /**
+   * The page's newest version. Where the showing is of an older one, the document in the frame is
+   * asked to become the newer one where it stands (`it:version`), and `onStale` is told where it
+   * could not. Left out, a showing stays of the version it was opened as.
+   */
+  version?: number | null
+  /** The showing is being made ready behind the one on the screen, to take its place: it says nothing of itself to anyone until it is in front. */
+  behind?: boolean
+  /** Given how to ask the document in this showing what it is carrying, for the showing that takes its place. */
+  leaving?: { current: ((to: string) => Promise<unknown>) | null }
+  /** Asks the showing this one takes the place of what its document was carrying, for this showing, which is named: this one's document is given it once it has said hello. */
+  carryFrom?: (to: string) => Promise<unknown>
+  /** Told once the document, made ready behind another, is as it is to be seen. */
+  onSettled?: () => void
+  /** Told that the document could not become the newest version where it stands, so that it is shown in a showing of its own. */
+  onStale?: () => void
+  /** Told that a showing made ready behind another could not be shown: it is then put in front as it is, so that what it says of why is seen. */
+  onFailed?: () => void
+  /** Set by whoever takes this showing away for another that takes its place: the page is then still shown, and nothing is said of it having gone. */
+  handedOver?: { current: boolean }
+  /** Set by whoever put this showing in front of another whose frame held the keyboard, which this one's is then given. */
+  keyboard?: { current: boolean }
   /** Whether the page's agent is at work and where the things done on the page have got to, as the `it:progress` message for it written out. */
   progress?: string | null
   /** Told what the page's own script failed with, each time it says so. */
   /** The page's own script failed, with what it failed with; and again once its agent has been told. */
   onFault?: (message: string, agentTold: boolean) => void
+  /**
+   * Where the page is shown in its workspace, which draws the seat of its agent over it: the
+   * page's channel says the site draws a seat, the page is told whether it is shown, and where
+   * it wants it goes to the spot (seat.ts). The same spot for the whole of a showing. A page shown
+   * by itself has none, and its channel says nothing of a seat.
+   */
+  seat?: SeatSpot
 }) {
   const convex = useConvex()
   const frame = useRef<HTMLIFrameElement>(null)
@@ -204,17 +289,88 @@ export function Mount({
   const ownerMoved = useRef<((owner: string) => void) | null>(null)
   const titled = useRef(title)
   titled.current = title
+  /** The version the document in the frame shows: the one the showing was opened as, or the one it has become since. */
+  const versionShown = useRef(0)
+  /** Asks the document in the frame something over its channel, and gives its answer, or null where none came in time. */
+  const askPage = useRef<((message: Asking, ms: number) => Promise<PageToSite | null>) | null>(null)
+  const carrying = useRef(carryFrom)
+  carrying.current = carryFrom
+  const whenSettled = useRef(onSettled)
+  whenSettled.current = onSettled
+  const stale = useRef(onStale)
+  stale.current = onStale
+  const wanted = useRef(version ?? null)
+  wanted.current = version ?? null
+  /** Whether the document is being asked to become a newer version, and whether it has been said that it could not. */
+  const advancing = useRef(false)
+  const saidStale = useRef(false)
+  /** Whether the document in the frame said that it can become a newer version where it stands. */
+  const pageLive = useRef(false)
+  /** The showing the frame is of now: what was begun for another is not finished for this one. */
+  const mountNow = useRef<string | null>(null)
+  /** Counted up when the asking ends with the document still behind the page, so that it is asked again. */
+  const [askAgain, setAskAgain] = useState(0)
+  const whenFailed = useRef(onFailed)
+  whenFailed.current = onFailed
+  const isBehind = useRef(behind)
+  if (behind) isBehind.current = true
+  /** Takes up what the document asked of the site while its showing was behind another. */
+  const comeInFront = useRef<(() => void) | null>(null)
+  /** When this showing came in front of another while the browser was still reporting something the person did: it was done in the other. */
+  const cameInFront = useRef(0)
+  const wasBehind = useRef(behind)
+  useEffect(() => {
+    if (behind) return
+    // From here on what the document asks is taken as it comes, after what it asked while behind
+    isBehind.current = false
+    comeInFront.current?.()
+    if (!wasBehind.current) return
+    wasBehind.current = false
+    if ((navigator as { userActivation?: { isActive: boolean } }).userActivation?.isActive) cameInFront.current = Date.now()
+    if (!keyboard?.current) return
+    keyboard.current = false
+    // The document in it puts the keyboard where it was, as its window is given it
+    frame.current?.focus()
+  }, [behind, keyboard])
   /** The version of the page whose agent this showing has told that its script failed: it is told once for a version. */
   const faulted = useRef<number | null>(null)
+  /** The workspace's seat, where the page is shown in one: kept apart from the channel, as `told` is. */
+  const seatNow = useRef(seat)
+  seatNow.current = seat
   const liveState = useLiveState(artifactId)
+  // The picture of the page that its card shows, drawn from a still copy of its own once it is open in front here
+  useStillMaker({
+    artifactId,
+    version: version ?? mount?.version,
+    mountId: mount?.mountId,
+    pagesAt: pages(),
+    live: liveState,
+    active: !behind && phase.is === 'shown',
+  })
+  /**
+   * How long this showing takes to be given to the page's script, for the counts of how It is
+   * used (used.ts `pageOpened`): when it was asked for, and under which generation. Only for a
+   * showing in front and in view from its asking to its first hello, on its first try: anything
+   * else forgets it, and so does the hello that ends it.
+   */
+  const timing = useRef<ReturnType<typeof pageTiming>>(null)
   const again = useCallback(() => setAttempt((n) => n + 1), [])
   // What this tab shows, for what the display says of itself: this page's showing and how far it
   // has got, and nothing once the page is left
   const mountId = mount?.mountId
   useEffect(() => {
-    reportPage(mountId === undefined ? 'none' : phase.is, mountId)
-  }, [phase.is, mountId])
-  useEffect(() => () => reportPage('none'), [])
+    if (!behind) reportPage(mountId === undefined ? 'none' : phase.is, mountId)
+  }, [phase.is, mountId, behind])
+  const inFront = useRef(!behind)
+  inFront.current = !behind
+  const handed = useRef(handedOver)
+  handed.current = handedOver
+  useEffect(() => () => void (inFront.current && !handed.current?.current && reportPage('none')), [])
+  // A showing made ready behind another that cannot be shown is put in front, where what it says of why is seen
+  const hasFailed = phase.is === 'failed'
+  useEffect(() => {
+    if (behind && hasFailed) whenFailed.current?.()
+  }, [behind, hasFailed])
 
   // 1 and 2. a fresh mount for every showing, and its one ticket
   useEffect(() => {
@@ -222,33 +378,27 @@ export function Mount({
     setMount(null)
     setSlow(false)
     setPhase({ is: 'loading' })
-    void attempt
+    const pending = opening?.(artifactId)
+    // A null clock on a card request means it was ineligible. Never restart it here.
+    timing.current = attempt === 0 && inFront.current ? (pending ? pending.timing : pageTiming()) : null
+    // A tab put away while the page opens is not timed: the browser holds back what it does there
+    const away = () => {
+      if (document.visibilityState !== 'visible') timing.current = null
+    }
+    document.addEventListener('visibilitychange', away)
     // A showing that met trouble on the way is begun afresh, once, before the person is told of
     // any: a mount that got no ticket is of no use to anyone, and is left behind
-    let made = false
-    askTwice(
-      convex,
-      async (calls) => {
-        made = false
-        const m = await calls.mutation(api.mounts.create, { artifactId, displayKey: displayKey() })
-        made = true
-        if (!live) return null
-        const { ticket } = await calls.action(api.mounts.ticket, { mountId: m.mountId })
-        // The ticket is the last part of the frame's address, and is spent the moment the frame asks for it
-        return { address: `${pages()}/open/${ticket}`, mountId: m.mountId, version: m.version }
-      },
-      () => live,
-    ).then(
+    const request = pending?.request ?? askForPage(convex, artifactId, () => live)
+    request.then(
       (shown) => live && shown && setMount(shown),
-      (err) => {
-        if (made) note('no ticket was given for a page', refusal(err).code)
-        if (live) setPhase({ is: 'failed', why: refusal(err).message })
-      },
+      (err) => live && setPhase({ is: 'failed', why: refusal(err).message }),
     )
     return () => {
       live = false
+      timing.current = null
+      document.removeEventListener('visibilitychange', away)
     }
-  }, [convex, artifactId, attempt])
+  }, [convex, artifactId, attempt, opening])
 
   // 3 and 4
   useEffect(() => {
@@ -256,6 +406,34 @@ export function Mount({
     let live = true
     let ready = false
     let answered = ''
+    versionShown.current = mount.version
+    saidStale.current = false
+    pageLive.current = false
+    mountNow.current = mount.mountId
+    /** What the document was asked over its channel and has not answered, by the request each is. */
+    const asked = new Map<string, (answer: PageToSite) => void>()
+    /** What the document asked of the site while its showing was behind another, in the order it asked. */
+    const heldBehind: [MessagePort, PageToSite][] = []
+    comeInFront.current = () => {
+      for (const [from, message] of heldBehind.splice(0)) void fromPage(from, message)
+    }
+    askPage.current = (message, ms) =>
+      new Promise((resolve) => {
+        const to = port.current
+        if (!live || !to) return resolve(null)
+        // Made as the frame's other names are: a browser gives `randomUUID` only to a secure site, and It is reached over plain http too
+        const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+        const timer = setTimeout(() => {
+          asked.delete(requestId)
+          resolve(null)
+        }, ms)
+        asked.set(requestId, (answer) => {
+          clearTimeout(timer)
+          asked.delete(requestId)
+          resolve(answer)
+        })
+        toPage(to, { ...message, requestId } as SiteToPage)
+      })
     let tokens = BURST
     let filled = Date.now()
     let actionTokens = ACTION_BURST
@@ -268,56 +446,14 @@ export function Mount({
     /** The framing again that a showing which ran out too soon after the last one is waiting for. */
     let later: ReturnType<typeof setTimeout> | undefined
 
-    // "At the page" means the person did something in it lately. A browser tells this page when
-    // the person has just clicked, tapped or typed anywhere in it, frames included, and a script
-    // cannot make it say so. That is looked at often, and a look that finds it true while the
-    // frame has the keyboard is remembered for a while, since a page may send its action some
-    // seconds after the click that caused it. Where a browser does not tell, the frame having
-    // the keyboard is all there is to go on.
-    //
-    // The browser says the same for a few seconds after a click on the site itself: on the card
-    // that opened this page, say. That is not the person doing something in the page, and a
-    // page could take the keyboard for itself in that moment. So what the browser says within
-    // those few seconds of a click on the site is not counted. A page that sends an action in
-    // that time is asked to wait until they are over, and then it is looked at again: a real
-    // click in the page is still being reported by the browser then, and the site's own is not.
-    let touchedAt = 0
-    const activation = (navigator as { userActivation?: { isActive: boolean } }).userActivation
-    // A page can also be brought up while the browser is still reporting a click made somewhere
-    // else: in the page that was showing before, say, when an agent shows another. That click
-    // was not made in this page either, and is waited out in the same way.
-    const before = activation?.isActive ? Date.now() : 0
-    const lastElsewhere = () => Math.max(siteTouchedAt, before)
-    const inFrame = () => document.visibilityState === 'visible' && document.activeElement === frame.current
-    const look = () => {
-      if (inFrame() && (activation ? activation.isActive && Date.now() - lastElsewhere() > SITE_TOUCH_MS : true)) touchedAt = Date.now()
-    }
-    const looking = setInterval(look, 500)
-    /**
-     * Whether the person was at the page when it sent an action. What matters is how things
-     * stood at that moment, so that is noted at once; where the person goes while the answer
-     * is being waited for (back to the grid, to another tab) changes nothing.
-     */
-    const attended = (): boolean | (() => Promise<boolean>) => {
-      look()
-      const focused = inFrame()
-      if (!focused) return false
-      if (Date.now() - touchedAt < ATTENDED_MS) return true
-      const noted = siteTouchedAt
-      const unsure = lastElsewhere() + SITE_TOUCH_MS - Date.now()
-      if (!activation?.isActive || unsure <= 0) return false
-      // The browser says the person has just acted, but so soon after a click on the site
-      // itself that it cannot yet be told which click it means. Once the site's own has worn
-      // off, a click in the page is still being reported. Another click on the site meanwhile
-      // makes it impossible to tell, and then it is not counted.
-      return async () => {
-        // Looked at the moment the earlier click has stopped being what the browser may be
-        // reporting, and no later: a click made in the page soon after is itself only
-        // reported for so long
-        await new Promise((r) => setTimeout(r, unsure))
-        return siteTouchedAt === noted && activation.isActive
-      }
-    }
+    // Whether the person was at the page when it sent an action (attended.ts): something done in
+    // it lately, as the browser reports it, and not a click on the site or before the page was
+    // shown, nor one in the document this one has since taken the place of, in front of the person
+    const presence = attendance(
+      () => frame.current,
+      () => cameInFront.current,
+    )
+    const { activation, inFrame, lastElsewhere, attended } = presence
     const toPage = (to: MessagePort, message: SiteToPage) => to.postMessage(message)
     // The players and maps of the document the frame shows now, which go when it does
     const embeds = layer.current
@@ -801,7 +937,25 @@ export function Mount({
     const fromPage = async (from: MessagePort, message: PageToSite) => {
       // Only the channel of the document the frame shows now is heard: one whose document is gone was closed, and nothing on it is taken
       if (!message || typeof message !== 'object' || from !== port.current) return
+      if (message.type === 'it:advanced' || message.type === 'it:carry' || message.type === 'it:settled') {
+        if (typeof message.requestId === 'string') asked.get(message.requestId)?.(message)
+        return
+      }
+      // A showing behind another is not the page yet. What its document asks of the site, as it
+      // may the moment it loads, is kept until it is in front: nothing is sent to an agent, no
+      // player is laid over the page and no microphone or camera is opened for a document the
+      // person cannot see, while the one they can see may be doing the same
+      if (isBehind.current && message.type !== 'it:lapsed') {
+        if (heldBehind.length < HELD_BEHIND_MOST) heldBehind.push([from, message])
+        return
+      }
       if (embeds?.take(message)) return
+      // Where the page wants the seat: only noted, and laid on the site's next frame (seat.ts). A
+      // showing with no seat said nothing of one, and what a page says of it anyway goes nowhere
+      if (message.type === 'it:seat') {
+        seatNow.current?.take(message)
+        return
+      }
       if (message.type === 'it:lapsed') {
         // The page's showing is over. Show it again. It is not let go by, since a document says
         // that its showing is over only once, and the page would stay as it is with nothing
@@ -810,7 +964,8 @@ export function Mount({
         return
       }
       if (message.type === 'it:fault') {
-        if (typeof message.message !== 'string') return
+        // A document that is being replaced by a newer version is sent state made for that version, which its script may fail on: that is no fault of the page's
+        if (typeof message.message !== 'string' || saidStale.current) return
         // Only ever shown as text, and no more of it than fits a line
         const text = message.message.replace(/\s+/g, ' ').slice(0, 200)
         // What a browser says of a script from elsewhere that it will not describe, and of a
@@ -820,8 +975,8 @@ export function Mount({
         // And its agent is told, once for each version of the page however many times and
         // places it is opened in: the person can only carry the words over by hand, and an
         // agent that is waiting for an answer waits for one that cannot come
-        if (faulted.current === mount.version) return
-        faulted.current = mount.version
+        if (faulted.current === versionShown.current) return
+        faulted.current = versionShown.current
         try {
           const was = attended()
           await submit(
@@ -830,10 +985,10 @@ export function Mount({
             artifactId,
             {
               v: 1,
-              clientActionId: `it-fault-v${mount.version}`,
+              clientActionId: `it-fault-v${versionShown.current}`,
               name: FAULT,
               payload: JSON.stringify({ message: text }),
-              contentVersion: mount.version,
+              contentVersion: versionShown.current,
               attended: was === true,
             },
             () => live && port.current === from,
@@ -918,9 +1073,9 @@ export function Mount({
             clientActionId: typeof e.clientActionId === 'string' ? e.clientActionId : '',
             name: typeof e.name === 'string' ? e.name : '',
             payload: jsonText(e.payload, LIMITS.actionPayloadBytes, files),
-            // The version this showing is of, as the site knows it: a showing is of one version,
-            // so that is what the person was looking at, whatever the page says
-            contentVersion: mount.version,
+            // The version this showing is of, as the site knows it: a showing is of one version at
+            // a time, so that is what the person was looking at
+            contentVersion: versionShown.current,
             ...(typeof e.baseStateRevision === 'number' ? { baseStateRevision: e.baseStateRevision } : {}),
             attended: was === true,
           }
@@ -1059,6 +1214,9 @@ export function Mount({
       port.current = null
       onItsLoad = false
       embeds?.clear()
+      // The seat floats until the next document says where it goes. A showing behind another has
+      // no say in it yet: the seat is the showing's in front until this one takes its place
+      if (!isBehind.current) seatNow.current?.clear()
       // And what it asked of the microphone and the camera: the next document asks for itself
       docs += 1
       if (question) {
@@ -1110,9 +1268,9 @@ export function Mount({
         // site's for its own. Once the site's has worn off, a click in the page is still being
         // reported, and the address is opened then. Another click on the site meanwhile makes
         // it impossible to tell, and then it is not opened at all.
-        const noted = siteTouchedAt
+        const noted = siteTouchedAt()
         setTimeout(() => {
-          if (live && siteTouchedAt === noted && activation?.isActive && inFrame()) open()
+          if (live && siteTouchedAt() === noted && activation?.isActive && inFrame()) open()
         }, unsure)
         return
       }
@@ -1131,6 +1289,8 @@ export function Mount({
           toPage(to, { type: 'it:result', requestId, ok: false, error })
           toPage(to, fullscreenSaid())
         }
+        // A document made ready behind the one on the screen is not the page yet: the screen is not its to take or to give back
+        if (isBehind.current) return refuse(NOT_FROM_THE_PAGE)
         // Going fullscreen is counted with what else the page asks of the site, as asking again and
         // again would be. Leaving is never refused: it only ever gives the person their screen back
         if (asked.on && !allowed()) return refuse('This page is asking too much at once. Try again in a moment.')
@@ -1142,8 +1302,11 @@ export function Mount({
         // end of fullscreen may be so recent that it could be what the browser means. That is
         // timed from the click or key itself, and not from when the page was framed, which can be
         // seconds later while the browser still reports the click that opened it: a click in the
-        // page after that one has worn off counts. Leaving needs none of this
-        if (asked.on && (!inFrame() || (activation && !activation.isActive) || Date.now() - siteTouchedAt <= SITE_TOUCH_MS || fullscreenJustLeft()))
+        // page after that one has worn off counts. Nor may this showing have been put in front
+        // of another so recently that the click was in the document before it, which is not this
+        // one's to act on. Leaving needs none of this
+        const elsewhere = Math.max(siteTouchedAt(), cameInFront.current)
+        if (asked.on && (!inFrame() || (activation && !activation.isActive) || Date.now() - elsewhere <= SITE_TOUCH_MS || fullscreenJustLeft()))
           return refuse(NOT_FROM_THE_PAGE)
         ;(asked.on ? enterFullscreen() : leaveFullscreen()).then(
           () => toPage(to, { type: 'it:result', requestId, ok: true }),
@@ -1167,6 +1330,8 @@ export function Mount({
         return
       }
       if (type === 'it:hello') {
+        const first = !ready
+        pageLive.current = (e.data as { live?: unknown }).live === true
         if (!ready) {
           // The page's own script is running: the page is there to be seen
           ready = true
@@ -1188,6 +1353,10 @@ export function Mount({
         }
         answered = doc
         documentGone()
+        // The first document of this showing given its channel: how long that took is counted, once a tab, as a band
+        const timed = timing.current
+        timing.current = null
+        if (timed && document.visibilityState === 'visible') pageOpened(performance.now() - timed.from, timed.since)
         const channel = new MessageChannel()
         port.current = channel.port1
         // Its load may have reached the site before its hello did
@@ -1199,7 +1368,16 @@ export function Mount({
         // With what the site does for a page beyond what every site has done: a page's script does none of these where a site does not say so, as one open since before It was updated does not
         // `loaded` says whether the site has counted this document's own load already, as `it:loaded` says later
         ;(e.source as Window).postMessage(
-          { type: 'it:port', v: CHANNEL_VERSION, embeds: embeds !== null, media: true, sound: true, opens: true, loaded: onItsLoad },
+          {
+            type: 'it:port',
+            v: CHANNEL_VERSION,
+            embeds: embeds !== null,
+            media: true,
+            sound: true,
+            opens: true,
+            loaded: onItsLoad,
+            ...(seatNow.current ? { seat: true } : {}),
+          },
           '*',
           [channel.port2],
         )
@@ -1211,6 +1389,30 @@ export function Mount({
         if (asking) askWho(false)
         // And whether It is fullscreen, which also tells the page that the site takes its asking for it
         toPage(channel.port1, fullscreenSaid())
+        // And, in a workspace, whether the seat is drawn over the page
+        if (seatNow.current) toPage(channel.port1, { type: 'it:seat', shown: seatNow.current.shown })
+        // A document made ready behind the one on the screen is given what that one was carrying,
+        // asked for now, at the last moment, so that nothing typed while this one loaded is left
+        // behind. It says when it has put it back and drawn itself, and is then put in front
+        if (first && carrying.current)
+          void (async () => {
+            // What one document hands the next is plain values, and no more of them than this
+            const take = async (): Promise<string | null> => {
+              try {
+                return jsonText((await carrying.current?.(mount.mountId)) ?? null, CARRIED_MOST)
+              } catch {
+                return null
+              }
+            }
+            const carry = await take()
+            await askPage.current?.({ type: 'it:arrive', carry: carry === null ? null : JSON.parse(carry) }, SETTLE_MS)
+            // The document in front was in use all the while this one made itself ready. What it
+            // carries is asked for once more, at the very last, and this one is put in front in
+            // the same breath: its document puts that back as it is seen, and nothing waits on it
+            const since = live ? await take() : null
+            if (live && since !== null && since !== carry) void askPage.current?.({ type: 'it:arrive', carry: JSON.parse(since) }, SETTLE_AGAIN_MS)
+            if (live) whenSettled.current?.()
+          })()
       }
     }
     window.addEventListener('message', onMessage)
@@ -1276,7 +1478,7 @@ export function Mount({
       clearTimeout(slowly)
       clearTimeout(timer)
       clearTimeout(later)
-      clearInterval(looking)
+      presence.stop()
       window.removeEventListener('message', onMessage)
       document.removeEventListener('securitypolicyviolation', frameRefused)
       framed?.removeEventListener('load', loaded)
@@ -1293,10 +1495,100 @@ export function Mount({
       doneAsking()
       unhost?.()
       embeds?.dispose()
+      if (!isBehind.current) seatNow.current?.clear()
       port.current?.close()
       port.current = null
+      askPage.current = null
+      comeInFront.current = null
     }
   }, [convex, artifactId, mount, user, again, liveState])
+
+  // The showing that takes this one's place asks what its document is carrying. It is given
+  // nothing unless the backend says the two are one publisher's: what a person typed into one
+  // agent's page is not handed to a page another published in its place. Nor where it cannot be asked
+  useEffect(() => {
+    if (!leaving) return
+    const ask = async (to: string) => {
+      const from = mountNow.current
+      if (!from || !backendTakes(TAKES.advance)) return null
+      const may = await Promise.race([
+        convex.query(api.mounts.handsOn, { from, to }).catch(() => false),
+        new Promise<false>((done) => setTimeout(() => done(false), HANDS_ON_MS)),
+      ])
+      if (may !== true || mountNow.current !== from) return null
+      const answer = await askPage.current?.({ type: 'it:leaving' }, LEAVING_MS)
+      return answer?.type === 'it:carry' ? answer.carry : null
+    }
+    leaving.current = ask
+    return () => {
+      if (leaving.current === ask) leaving.current = null
+    }
+  }, [leaving, convex])
+
+  // Another version of the page than the one in the frame: the document there is asked to become
+  // it where it stands, so that what the person was doing in it goes on. Where it cannot, or is
+  // not to, whoever shows this is told, and shows that version in a showing of its own
+  const shownMount = mount?.mountId
+  const isShown = phase.is === 'shown'
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `askAgain` is counted up to have this asked once more
+  useEffect(() => {
+    if (!shownMount || !isShown || behind || version === undefined || version === null) return
+    if (advancing.current || saidStale.current || version === versionShown.current) return
+    advancing.current = true
+    const still = () => mountNow.current === shownMount && askPage.current !== null
+    const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
+    const askAdvance = () => convex.action(api.mounts.advance, { mountId: shownMount })
+    /**
+     * Has the document become the newest version, and answers null, or says why it is to be shown
+     * afresh. It is the backend that moves the showing on, and says with what styles: the page
+     * is only handed them, and whatever it answers, nothing it says moves anything.
+     */
+    const moveOn = async (): Promise<string | null> => {
+      if (!backendTakes(TAKES.advance)) return 'this It moves no showing on'
+      if (!pageLive.current) return 'the page’s script takes no change where it stands'
+      let moved: Awaited<ReturnType<typeof askAdvance>> | undefined
+      for (let tries = 0; moved === undefined; tries++) {
+        try {
+          moved = await askAdvance()
+        } catch (err) {
+          const refused = refusal(err) as ReturnType<typeof refusal> & { retryAfterMs?: unknown }
+          // Asked too often, as when a page is published many times over: asked again in a moment, and not shown afresh for that
+          if (refused.code !== 'rate_limited' || tries >= ADVANCE_TRIES || !still()) return refused.code
+          const ms = typeof refused.retryAfterMs === 'number' && refused.retryAfterMs > 0 ? refused.retryAfterMs : 1000
+          // Not all at once, where many screens were told the same
+          await wait(Math.min(ms, ADVANCE_WAIT_MS) + Math.random() * 500)
+        }
+      }
+      if ('fresh' in moved) return String(moved.fresh).slice(0, 120)
+      if (!still()) return null
+      const answer = await askPage.current?.({ type: 'it:version', version: moved.version, styles: moved.styles, changed: moved.changed }, ADVANCE_MS)
+      if (!still()) return null
+      if (answer?.type === 'it:advanced' && answer.ok === true) {
+        versionShown.current = moved.version
+        return null
+      }
+      return answer?.type === 'it:advanced' && typeof answer.why === 'string' ? answer.why.slice(0, 120) : 'nothing answered'
+    }
+    void (async () => {
+      try {
+        while (still() && wanted.current !== null && wanted.current !== versionShown.current) {
+          const fresh = await moveOn()
+          if (fresh === null) continue
+          if (!still()) return
+          // Said where a person who wonders why the page was loaded again can read it, and nowhere else
+          console.info(`[It] the page is shown afresh: ${fresh}`)
+          saidStale.current = true
+          stale.current?.()
+          return
+        }
+      } catch {
+      } finally {
+        advancing.current = false
+        // A showing that took this one's place in the frame meanwhile is asked in its own right
+        if (mountNow.current !== shownMount) setAskAgain((n) => n + 1)
+      }
+    })()
+  }, [convex, shownMount, isShown, behind, version, askAgain])
 
   // State flows down: what changed goes to whatever the frame is showing now
   useEffect(() => liveState.listen((message) => port.current?.postMessage(message)), [liveState])
@@ -1306,6 +1598,19 @@ export function Mount({
   }, [progress])
   // And so does It going fullscreen or leaving it, however that came about
   useEffect(() => onFullscreenChange(() => port.current?.postMessage(fullscreenSaid())), [])
+  // And so does whether the seat is drawn over the page, in a workspace: by the showing in front
+  // alone, which a showing made ready behind it becomes as it takes its place, with what its
+  // document said of the seat meanwhile taken up just before
+  useEffect(
+    () =>
+      behind
+        ? undefined
+        : seat?.attach(
+            () => frame.current,
+            (message) => port.current?.postMessage(message),
+          ),
+    [seat, behind],
+  )
 
   // The page has another owner: what is done for it under the one before is let go
   const owner = madeBy?.owner ?? ''
@@ -1330,7 +1635,8 @@ export function Mount({
   }, [failed, again])
 
   return (
-    <div className="mount">
+    // A showing behind another is not the page yet: nothing in it is reached by the keyboard or read out
+    <div className="mount" data-behind={behind || undefined} inert={behind} aria-hidden={behind || undefined}>
       {mount && phase.is !== 'failed' && (
         <iframe
           ref={frame}
@@ -1348,13 +1654,13 @@ export function Mount({
         />
       )}
       <div className="embeds" ref={layer} />
-      {phase.is === 'loading' && (
+      {phase.is === 'loading' && !behind && (
         <div className="mount-note" role="status">
           Opening…
           {mount && slow && <p>{notReached()}</p>}
         </div>
       )}
-      {phase.is === 'failed' && (
+      {phase.is === 'failed' && !behind && (
         <div className="mount-note" role="alert">
           <p className="mount-why">{phase.why}</p>
           <p className="muted">It will try again by itself.</p>
@@ -1369,6 +1675,74 @@ export function Mount({
           </button>
         </div>
       )}
+    </div>
+  )
+}
+
+/** How long a showing made ready behind another has to be ready, before it is put in front as it is. */
+const BEHIND_MS = 12_000
+
+/**
+ * A page's showings on this screen. There is one, in front. When the page is published again
+ * with nothing but its styles changed, the document in it is given them where it stands, and
+ * nothing else happens. Otherwise a second showing of the new version is made ready behind the
+ * first, which stays on the screen and in use meanwhile. Once the second has loaded, been given
+ * what the first was carrying and drawn itself, the first is taken away from in front of it: the
+ * person never sees the page go and come back.
+ *
+ * A second showing that cannot be shown, or is not ready in time, is put in front as it is. The
+ * person then sees what a page that will not load has always shown them, with why, and its agent
+ * hears of it: an old version is never left on the screen in place of one that failed.
+ */
+export function Mounts(
+  props: Omit<Parameters<typeof Mount>[0], 'behind' | 'leaving' | 'carryFrom' | 'onSettled' | 'onStale' | 'onFailed' | 'handedOver' | 'keyboard'>,
+) {
+  /** The showings, front first, each by a number of its own: a showing changes version without becoming another. */
+  const [layers, setLayers] = useState([0])
+  const made = useRef(1)
+  const root = useRef<HTMLDivElement>(null)
+  /** How the showing in front is asked what its document is carrying. */
+  const leaving = useRef<((to: string) => Promise<unknown>) | null>(null)
+  /** Set while the showing in front is taken away for the one behind it: the page is still shown. */
+  const handedOver = useRef(false)
+  /** Whether the showing taken away held the keyboard, which the one that takes its place is then given. */
+  const keyboard = useRef(false)
+  const waiting = layers.length > 1
+  const isWaiting = useRef(waiting)
+  isWaiting.current = waiting
+  const promote = useCallback(() => {
+    if (!isWaiting.current) return
+    handedOver.current = true
+    const held = document.activeElement
+    keyboard.current = held instanceof HTMLIFrameElement && root.current?.contains(held) === true
+    setLayers((now) => now.slice(-1))
+  }, [])
+  useEffect(() => {
+    handedOver.current = false
+    if (!waiting) return
+    const timer = setTimeout(promote, BEHIND_MS)
+    return () => clearTimeout(timer)
+  }, [waiting, promote])
+  const onStale = useCallback(() => {
+    setLayers((now) => (now.length === 1 ? [now[0] as number, made.current++] : now))
+  }, [])
+  return (
+    <div className="mounts" ref={root}>
+      {layers.map((layer, i) => (
+        <Mount
+          key={layer}
+          {...props}
+          behind={i > 0}
+          keyboard={keyboard}
+          {...(i === 0
+            ? { leaving, handedOver, onStale }
+            : {
+                carryFrom: (to: string) => leaving.current?.(to) ?? Promise.resolve(null),
+                onSettled: promote,
+                onFailed: promote,
+              })}
+        />
+      ))}
     </div>
   )
 }

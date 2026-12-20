@@ -2,7 +2,7 @@
 // browser with a stand-in backend. What it must get right: such an app is said to be turned off
 // and never to be connecting, Turn back on asks the machine with nothing but the app's name, and
 // what the machine answers is said beside it.
-import { WAKE_MODES } from '@it/protocol'
+import { TAKES, WAKE_MODES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -101,7 +101,8 @@ describe('an agent app that has It’s add-on turned off', () => {
     await shown()
     const claude = row('Claude Code')
     expect(claude.textContent).toContain('Turning It’s add-on back on in Claude Code…')
-    expect(claude.querySelectorAll('button')).toHaveLength(0)
+    // Nothing that does anything: the why beside its status only shows words
+    expect(claude.querySelectorAll('button:not(.why)')).toHaveLength(0)
   })
 
   test('says why the machine could not turn it back on, and offers to try again', async () => {
@@ -182,7 +183,7 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     machines = [connected()]
     await shown()
     expect(options('Codex')).toEqual([
-      ['', 'Starting value: Approve for me'],
+      ['', 'Approve for me (default)'],
       ['full-access', 'Full Access (recommended)'],
       ['approve-for-me', 'Approve for me'],
       ['ask', 'Ask for approval'],
@@ -220,7 +221,7 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     machines = [connected()]
     await shown()
     expect(options('Claude Code')).toEqual([
-      ['', 'Starting value: Auto'],
+      ['', 'Auto (default)'],
       ['bypassPermissions', 'Bypass Permissions (recommended)'],
       ['auto', 'Auto'],
       ['acceptEdits', 'Accept edits'],
@@ -292,5 +293,63 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     await shown()
     expect(pick('Codex')).toBeNull()
     expect(pick('Claude Code')).toBeNull()
+  })
+})
+
+describe('the Machines page', () => {
+  test('is headed Machines, with Add a machine at the heading’s right, and says how long ago a machine was last seen', async () => {
+    machines = [machine(), machine({ id: 'm2', name: 'tower', runsIt: false, lastSeenAt: NOW - 4 * 60_000 })]
+    await shown()
+    const head = host.querySelector('.list-view > .list-head') as HTMLElement
+    expect(head.querySelector('h2')!.textContent).toBe('Machines')
+    expect(head.querySelector('button.primary')!.textContent).toBe('Add a machine')
+    expect(host.querySelector('.list-view')!.firstElementChild).toBe(head)
+    expect(host.textContent).toContain('Last seen 4 min ago')
+  })
+})
+
+describe('the offer to update to a newer It, for the counts of how It is used', () => {
+  let sender: Root
+  let senderHost: HTMLElement
+  const said: unknown[] = []
+  beforeEach(async () => {
+    said.length = 0
+    localStorage.clear()
+    ;(await import('./lib')).learnTakes([TAKES.siteUsed])
+    const m = await import('./used')
+    m.resetUsed()
+    const client = {
+      connectionState: () => ({ isWebSocketConnected: true }),
+      mutation: async (_fn: unknown, args: { feature: string }) => void said.push(args.feature),
+    }
+    function Sender() {
+      m.useUsedSender(client as never, 0)
+      return null
+    }
+    senderHost = document.body.appendChild(document.createElement('div'))
+    sender = createRoot(senderHost)
+    await act(async () => sender.render(createElement(Sender)))
+  })
+  afterEach(async () => {
+    act(() => sender.unmount())
+    senderHost.remove()
+    ;(await import('./lib')).learnTakes([])
+  })
+
+  test('is counted as shown once, however often it is drawn, and as taken when Update is pressed', async () => {
+    machines = [machine({ latest: '0.1.40' })]
+    await shown()
+    const update = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Update')!
+    expect(update).toBeDefined()
+    await act(async () => root.render(createElement((await import('./machines')).Machines)))
+    expect(said).toEqual(['upgrade_banner'])
+    await act(async () => update.click())
+    expect(asked.map((a) => a.name)).toContain('machines:upgrade')
+    expect(said).toEqual(['upgrade_banner', 'upgrade_pressed'])
+  })
+
+  test('is not counted where there is nothing newer to offer', async () => {
+    await shown()
+    expect(said).toEqual([])
   })
 })

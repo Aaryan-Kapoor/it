@@ -13,12 +13,13 @@
 // whole: only then is the click itself sent, naming them. Each of those steps may be done
 // again, after a dropped connection, a closed tab or from another tab, and carries on from
 // where it stopped, so the click is still sent once.
-import { type ActionEnvelope, fileName, fileType, LIMITS, MESSAGE, sizeSaid, TAKES, UPLOAD } from '@it/protocol'
+import { type ActionEnvelope, type ClockReading, fileName, fileType, LIMITS, MESSAGE, sizeSaid, TAKES, UPLOAD } from '@it/protocol'
 import type { ConvexReactClient } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import { kept as kept_ } from './kept'
-import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, refusal, timesLetGo, whenLetGo } from './lib'
+import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo } from './lib'
 import { discardPending, hasPending, holdPending, watchPending } from './pending'
+import { heldToken } from './session'
 import { sha256Of } from './sha256'
 
 const PREFIX = 'it.outbox.'
@@ -44,13 +45,17 @@ const BYTES_ALONE_MS = 60_000
 /** What the site sends for a page: the page's envelope with its data as JSON text. */
 export type Sent = Omit<ActionEnvelope, 'payload'> & { payload: string }
 /** What a file a click carries is, as it is kept with the click and as It takes it: its bytes are kept apart. */
-interface Carried {
+export interface Carried {
   name: string
   type: string
   size: number
   sha256: string
 }
-type Operation = { kind: 'message'; text: string } | { kind: 'answer'; id: string; action: string; display: string }
+/**
+ * What is sent that is no click on a page: a message typed to a page's agent, or to a workspace's
+ * agent where `workspace` names the workspace, and an answer to a notification.
+ */
+type Operation = { kind: 'message'; text: string; workspace?: string } | { kind: 'answer'; id: string; action: string; display: string }
 interface Entry {
   operation?: Operation
   /** New entries record their pairing and server deadline before any action is dispatched. */
@@ -323,10 +328,7 @@ async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: (
   const mine = () => stillPairedFor(e.user, began)
   if (!mine()) throw new Error('This browser’s pairing has ended.')
   const expected = e.session ? { expectedSession: e.session } : {}
-  // When the person did it, sent every time it is sent: a click sent again is the same click,
-  // and It keeps what it was first told. Only to a backend that has said it takes it, which an
-  // older one refuses the whole call for; kept here all the same, for when it does
-  const made = e.madeAt === undefined || e.madeWithin === undefined || !backendTakes(TAKES.madeAt) ? {} : { madeAt: e.madeAt, madeWithin: e.madeWithin }
+  const made = madeOf(e)
   if (e.operation?.kind === 'answer')
     return convex.mutation(api.notifications.answer, {
       id: e.operation.id as Id<'notifications'>,
@@ -338,30 +340,33 @@ async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: (
   // A legacy entry is never given a fresh deadline. The backend can confirm its old receipt,
   // but cannot safely treat an unknown old identity as a new click.
   if (e.format === 2 && e.replayUntil === undefined) {
-    const saved = memoryGrants.get(key)
-    if (!saved && localStorage.getItem(key) === null && memoryGrants.size >= MAX)
-      throw new Error('Too many requests could not be saved. Keep this tab open and retry them before sending more.')
-    const grant = saved?.session === session ? saved : await convex.mutation(api.actions.replayGrant, {})
-    if (!mine()) throw new Error('This browser’s pairing has ended.')
-    e.replayUntil = grant.until
-    // Save the grant before dispatch so a retry keeps the same deadline. If storage refuses
-    // the update, leave the original request untouched: nothing has been dispatched yet.
-    // A request that could not be saved at all keeps its grant only in this tab.
-    if (localStorage.getItem(key) === null) memoryGrants.set(key, { session, until: e.replayUntil! })
-    else {
-      try {
-        localStorage.setItem(key, JSON.stringify(e))
-      } catch {
-        throw new Error('This could not be saved. Try again when this browser has room.')
-      }
+    // Asked for already while its page was judging it and held in this tab since, where it was
+    // certainly asked for a short while ago (`askedLately`), or else asked for now: nothing has
+    // been sent under that one, so a tab that may have been frozen past it is given a fresh one
+    const asked = early.get(e)
+    if (asked) await asked.asking
+    if (e.replayUntil === undefined) {
+      const grant = asked && askedLately(asked) ? { until: asked.until! } : grantFor(convex, key)
+      keepGrant(e, key, 'pending' in grant ? { until: (await grant.pending).until, asked: grant.asked } : grant, mine)
     }
   }
   if (!mine()) throw new Error('This browser’s pairing has ended.')
-  const replay = { ...expected, ...(e.replayUntil === undefined ? {} : { replayUntil: e.replayUntil }) }
+  const replay = replayOf(e)
   // Its files first, all of them, under the click's own id: the click is sent only once It has them
   if (e.files?.length) {
     const attachment = await attach(convex, e, key, replay, mine, waiting)
     if (!mine()) throw new Error('This browser’s pairing has ended.')
+    // Typed to a workspace with files: the message names them, as a page's click does
+    if (e.operation?.kind === 'message' && e.operation.workspace !== undefined)
+      return convex.mutation(api.workspaces.message, {
+        key: e.operation.workspace,
+        displayKey: displayKey(),
+        clientActionId: e.envelope.clientActionId,
+        text: e.operation.text,
+        attachment,
+        ...replay,
+        ...made,
+      })
     return convex.mutation(api.actions.submit, {
       artifactId: e.artifactId as Id<'artifacts'>,
       displayKey: displayKey(),
@@ -371,6 +376,16 @@ async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: (
       ...made,
     })
   }
+  // Typed to a workspace: kept with the workspace's messages, and sent on to its conversation as a page's is
+  if (e.operation?.kind === 'message' && e.operation.workspace !== undefined)
+    return convex.mutation(api.workspaces.message, {
+      key: e.operation.workspace,
+      displayKey: displayKey(),
+      clientActionId: e.envelope.clientActionId,
+      text: e.operation.text,
+      ...replay,
+      ...made,
+    })
   return e.operation?.kind === 'message'
     ? convex.mutation(api.actions.message, {
         artifactId: e.artifactId as Id<'artifacts'>,
@@ -381,6 +396,217 @@ async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: (
         ...made,
       })
     : convex.mutation(api.actions.submit, { artifactId: e.artifactId as Id<'artifacts'>, displayKey: displayKey(), envelope: e.envelope, ...replay, ...made })
+}
+
+/**
+ * When the person did it, sent every time a click is sent: a click sent again is the same click,
+ * and It keeps what it was first told. Only to a backend that has said it takes it, which an
+ * older one refuses the whole call for; kept here all the same, for when it does.
+ */
+const madeOf = (e: Entry): { madeAt?: number; madeWithin?: number } =>
+  e.madeAt === undefined || e.madeWithin === undefined || !backendTakes(TAKES.madeAt) ? {} : { madeAt: e.madeAt, madeWithin: e.madeWithin }
+/** The session a click was made under, and the deadline it may be sent again until, as every sending of it says them. */
+const replayOf = (e: Entry): { expectedSession?: string; replayUntil?: number } => ({
+  ...(e.session ? { expectedSession: e.session } : {}),
+  ...(e.replayUntil === undefined ? {} : { replayUntil: e.replayUntil }),
+})
+
+/**
+ * A deadline until which a click may be sent again, and, where this tab asked the backend for it,
+ * both of the tab's clocks as it asked: the backend gave it after that, so it has had no longer
+ * to run since then than those clocks say has passed.
+ */
+type Grant = { until: number; asked?: ClockReading }
+/**
+ * The grant of a deadline until which a click may be sent again: the one this tab keeps in memory
+ * for a click this browser would not store, or a new one being asked of the backend, with both of
+ * the tab's clocks as it was asked.
+ */
+function grantFor(convex: ConvexReactClient, key: string): Grant | { pending: Promise<{ until: number }>; asked: ClockReading } {
+  const saved = memoryGrants.get(key)
+  if (!saved && localStorage.getItem(key) === null && memoryGrants.size >= MAX)
+    throw new Error('Too many requests could not be saved. Keep this tab open and retry them before sending more.')
+  if (saved?.session === session) return { until: saved.until }
+  const asked = readClocks()
+  return { pending: convex.mutation(api.actions.replayGrant, {}), asked }
+}
+/**
+ * Keeps a click's deadline with it immediately before the click is first sent under it, and never
+ * sooner, so that every sending of it, from this tab or another, as the tab closes or when the site
+ * is next opened, goes under that one deadline, and a click that was never sent carries none and is
+ * given a fresh one wherever it is sent from. Saved before it is used: if storage refuses the update,
+ * the click is left as it was, with no deadline, and nothing has been sent under one yet. A request
+ * that could not be saved at all keeps its grant only in this tab. A click given its deadline
+ * meanwhile keeps that one, since it may already have been sent under it.
+ */
+function keepGrant(e: Entry, key: string, grant: Grant, mine: () => boolean): void {
+  if (!mine()) throw new Error('This browser’s pairing has ended.')
+  noteGrant(e, grant)
+  const { until } = grant
+  if (e.replayUntil !== undefined) return
+  if (localStorage.getItem(key) === null) {
+    if (!memoryGrants.has(key) && memoryGrants.size >= MAX)
+      throw new Error('Too many requests could not be saved. Keep this tab open and retry them before sending more.')
+    memoryGrants.set(key, { session, until })
+  } else {
+    try {
+      localStorage.setItem(key, JSON.stringify({ ...e, replayUntil: until }))
+    } catch {
+      throw new Error('This could not be saved. Try again when this browser has room.')
+    }
+  }
+  e.replayUntil = until
+}
+/**
+ * The deadline this tab last asked for and was given under the session it has now. A click that
+ * has none yet as the tab closes may be sent under it, where it was certainly asked for a short
+ * while ago (`askedLately`): it was fixed when it was given, and is never later than one the
+ * backend would give now, so It still keeps whatever it accepts under it for as long as the
+ * deadline lasts.
+ */
+let lastGrant: { session: string | null; until: number; asked: ClockReading } | null = null
+/** Notes a deadline this tab asked for and was given for a click made under the session it has now, as the last where it is. */
+function noteGrant(e: Entry, { until, asked }: Grant): void {
+  if (asked && session === e.session && (lastGrant?.session !== session || lastGrant.asked.mono <= asked.mono)) lastGrant = { session, until, asked }
+}
+/**
+ * The deadline asked for while a click's page judges it: the asking, which the sending after waits
+ * for so as to ask no other, and the deadline once it has come back. It is held in this tab alone,
+ * and goes with the click only as the click is first sent under it (`keepGrant`).
+ */
+const early = new WeakMap<Entry, { asking: Promise<void>; until?: number; asked?: ClockReading }>()
+/** Asks for a click's deadline while its page judges it, so that it has one to be sent under if the tab closes before the judging is done. */
+function grantEarly(convex: ConvexReactClient, e: Entry, key: string, mine: () => boolean): void {
+  if (e.format !== 2 || e.replayUntil !== undefined || early.has(e)) return
+  const asked: { asking: Promise<void>; until?: number; asked?: ClockReading } = { asking: Promise.resolve() }
+  asked.asking = (async () => {
+    const asking = grantFor(convex, key)
+    const grant = 'pending' in asking ? { until: (await asking.pending).until, asked: asking.asked } : asking
+    if (!mine()) return
+    noteGrant(e, grant)
+    asked.until = grant.until
+    asked.asked = grant.asked
+  })().catch(() => {})
+  early.set(e, asked)
+}
+
+/**
+ * What the site sends as the tab is closed may come to this much, of the 64 KiB a browser lets
+ * every request it keeps going after a tab has gone come to at once: the rest is left for the
+ * site's other last words.
+ */
+const AS_IT_CLOSES_BYTES = 48 * 1024
+/**
+ * How recently a deadline held in this tab's memory, and not yet sent under, must have been asked
+ * for, by both of the tab's clocks, for a click to be first sent under it; and how far those two may
+ * disagree on how long ago that was. It refuses a click whose deadline has run out by the time it
+ * arrives, and a deadline it gives has six days at least to run, but a browser may freeze a hidden
+ * tab for days, and the tab's idea of the backend's clock cannot be counted on after that: a
+ * heartbeat answered before the freeze may be taken in after it, and the browser's own clock may
+ * have been set back or on. So a held deadline is trusted only where the clock that only goes
+ * forward and the browser's own both say that little time has passed since it was asked for, as it
+ * was asked for before It gave it, and neither has gone back; in any doubt the tab asks for a fresh
+ * one as it sends the click itself, and leaves the click kept as the tab closes. A deadline a click
+ * has already been sent under is kept whatever it has left.
+ */
+const GRANT_FRESH_MS = 3600_000
+const CLOCKS_AGREE_MS = 60_000
+const askedLately = ({ until, asked }: { until?: number; asked?: ClockReading }): boolean => {
+  if (until === undefined || !asked) return false
+  const now = readClocks()
+  const mono = now.mono - asked.mono
+  const wall = now.wall - asked.wall
+  return mono >= 0 && wall >= 0 && mono <= GRANT_FRESH_MS && wall <= GRANT_FRESH_MS && Math.abs(wall - mono) <= CLOCKS_AGREE_MS
+}
+/**
+ * The clicks this tab has kept and is still judging whether the person was at the page for (see
+ * `submit`), by their names, each with the envelope it is to be sent with, whether it is still
+ * this tab's to send, and what ends the judging at once, as a click its page sent by itself.
+ */
+const judging = new Map<string, { entry: Entry; envelope: Sent; ours: () => boolean; unjudged: (went: Promise<Accepted | null>) => void }>()
+/** What It made of a click it accepted. */
+type Accepted = { actionId: string }
+/**
+ * The tab is being hidden or closed while it still judges some of the clicks it kept. A phone
+ * may end a hidden tab with nothing more said, and a closed tab runs nothing more: a click left
+ * so would wait in this browser until the site was next opened, and only then be sent, as one
+ * the page sent by itself. So each such click is sent now, in a request the browser keeps going
+ * after the tab has gone, to the backend's address for calling a function, with the token this
+ * browser holds now, as the click it would have been sent as had the judging not ended: under its
+ * own id and session, the deadline it was given, which is kept with it just before it goes, and
+ * when it was made, and as one the page sent by itself. Its judging ends with that, and the tab,
+ * if it is still there, waits for the answer to that request before it sends the click itself:
+ * where It accepted it, that is what became of it, and otherwise the tab sends it as the same
+ * click, so that the page is never told it failed while that request may yet be taken. It takes a
+ * click sent again under the same id as the click it already has, and keeps what it was first
+ * told, so the click arrives once, however many times it is sent, and is never said to be the
+ * person's for having been sent twice. Nothing is said of it here: the click is
+ * kept until an answer is heard, by this tab or by the next to open the site, which sends it again
+ * and hears that It has it.
+ *
+ * A click that has no deadline yet that was certainly asked for a short while ago (`askedLately`),
+ * carries files, waits its turn behind clicks It said came too fast, or was made under another
+ * pairing than the one this tab has now is left as it was, with no deadline kept with it, and goes
+ * as it would have gone before; so is one for which there is no room left in the request.
+ */
+function sendAsItCloses(): void {
+  if (!judging.size) return
+  const token = heldToken()
+  if (!token) return
+  let room = AS_IT_CLOSES_BYTES
+  for (const [key, one] of [...judging].sort(([, a], [, b]) => a.entry.at - b.entry.at)) {
+    const e = one.entry
+    if (!one.ours() || e.format !== 2 || e.session !== session || e.files?.length || lanes.has(laneOf(e.user, e.artifactId))) continue
+    // The deadline it was sent under before, or else the one asked for as it was judged, or else
+    // the last this tab asked for under this session, each of these two only where it was certainly asked for a short while ago
+    const until = e.replayUntil ?? [early.get(e), lastGrant?.session === session ? lastGrant : undefined].find((g) => g && askedLately(g))?.until
+    if (until === undefined) continue
+    const body = JSON.stringify({
+      path: 'actions:submit',
+      args: {
+        artifactId: e.artifactId,
+        displayKey: displayKey(),
+        envelope: { ...one.envelope, attended: false },
+        ...replayOf({ ...e, replayUntil: until }),
+        ...madeOf(e),
+      },
+      format: 'json',
+    })
+    const bytes = new TextEncoder().encode(body).length
+    if (bytes > room) continue
+    // Kept with it now that it goes, and only then: one left behind keeps none, and is given a fresh one when it is sent
+    try {
+      keepGrant(e, key, { until }, one.ours)
+    } catch {
+      continue
+    }
+    room -= bytes
+    judging.delete(key)
+    let went: Promise<Accepted | null>
+    try {
+      went = fetch('/api/mutation', {
+        method: 'POST',
+        keepalive: true,
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body,
+      }).then(
+        async (answer) => {
+          const said = (await answer.json().catch(() => null)) as { status?: unknown; value?: { actionId?: unknown } } | null
+          return answer.ok && said?.status === 'success' && typeof said.value?.actionId === 'string' ? { actionId: said.value.actionId } : null
+        },
+        () => null,
+      )
+    } catch {
+      went = Promise.resolve(null)
+    }
+    one.unjudged(went)
+  }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', sendAsItCloses)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') sendAsItCloses()
+  })
 }
 
 /**
@@ -399,6 +625,11 @@ async function attach(
   waiting: () => boolean,
 ): Promise<Id<'attachments'>> {
   const files = e.files ?? []
+  // What the files are sent with: the page the click is on, or the workspace a message is typed to
+  const to =
+    e.operation?.kind === 'message' && e.operation.workspace !== undefined
+      ? { workspace: e.operation.workspace }
+      : { artifactId: e.artifactId as Id<'artifacts'> }
   // How many rounds of uploading have been gone through to their end. One is all it usually
   // takes, as the asking after it finds every file, and a second with a fresh grant where the
   // first ran out on a slow line. A round more, as where the door keeps refusing the grant, is
@@ -409,12 +640,15 @@ async function attach(
   for (let tries = 0; ; tries++) {
     try {
       const taken = await convex.action(api.files.prepare, {
-        artifactId: e.artifactId as Id<'artifacts'>,
+        ...to,
         clientActionId: e.envelope.clientActionId,
         files,
         ...replay,
       })
-      if (taken.stored) return taken.id
+      if (taken.stored) {
+        progress.delete(key)
+        return taken.id
+      }
       if (!mine()) throw new Error('This browser’s pairing has ended.')
       const bytes = inHand.get(key) ?? (await kept_().get(key))
       if (!bytes || bytes.length !== files.length)
@@ -423,7 +657,11 @@ async function attach(
       for (const n of taken.missing ?? files.map((_, i) => i + 1)) {
         if (!mine()) throw new Error('This browser’s pairing has ended.')
         if (!bytes[n - 1] || !files[n - 1]) continue
-        if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!)) === 'again') break
+        const before = files.slice(0, n - 1).reduce((t, f) => t + f.size, 0)
+        const total = files.reduce((t, f) => t + f.size, 0)
+        // How far a message's files have got is shown under it while they go; a page's click shows its own
+        const heard = 'workspace' in to ? (sent: number) => noteProgress(key, before + sent, total) : undefined
+        if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!, heard)) === 'again') break
       }
       if (++rounds > 2) throw new ConvexError({ code: 'unavailable', message: 'The files were not all taken.' })
     } catch (err) {
@@ -441,17 +679,11 @@ async function attach(
  * request carries it, and otherwise in parts. 'again' where the grant has run out and another
  * is to be asked for.
  */
-async function upload(n: number, file: Blob, what: Carried, grant: string): Promise<'done' | 'again'> {
-  if (file.size > UPLOAD.requestBytes) return inParts(n, file, what, grant)
+export async function upload(n: number, file: Blob, what: Carried, grant: string, onSent?: (bytes: number) => void): Promise<'done' | 'again'> {
+  if (file.size > UPLOAD.requestBytes) return inParts(n, file, what, grant, onSent)
   let answered: Response
   try {
-    answered = await fetch(`/upload/${n}`, {
-      method: 'PUT',
-      headers: { authorization: `Bearer ${grant}`, 'x-it-sha256': what.sha256 },
-      body: file,
-      cache: 'no-store',
-      credentials: 'omit',
-    })
+    answered = await putBytes(`/upload/${n}`, { authorization: `Bearer ${grant}`, 'x-it-sha256': what.sha256 }, file, onSent)
   } catch {
     throw cannotSend()
   }
@@ -464,7 +696,7 @@ async function upload(n: number, file: Blob, what: Carried, grant: string): Prom
  * on from wherever the door says the next is to begin. A file whose grant runs out part of the
  * way goes on, under the next, from where it had got to.
  */
-async function inParts(n: number, file: Blob, what: Carried, grant: string): Promise<'done' | 'again'> {
+async function inParts(n: number, file: Blob, what: Carried, grant: string, onSent?: (bytes: number) => void): Promise<'done' | 'again'> {
   const which = `${what.sha256}:${n}`
   // Told to go on from somewhere else, as where a part's answer was lost: so many times in a row and no more
   let elsewhere = 0
@@ -473,13 +705,13 @@ async function inParts(n: number, file: Blob, what: Carried, grant: string): Pro
       const length = Math.min(UPLOAD.partBytes, file.size - offset)
       let answered: Response
       try {
-        answered = await fetch(`/upload/${n}`, {
-          method: 'PUT',
-          headers: { authorization: `Bearer ${grant}`, 'x-it-sha256': what.sha256, 'x-it-offset': String(offset) },
-          body: file.slice(offset, offset + length),
-          cache: 'no-store',
-          credentials: 'omit',
-        })
+        const from = offset
+        answered = await putBytes(
+          `/upload/${n}`,
+          { authorization: `Bearer ${grant}`, 'x-it-sha256': what.sha256, 'x-it-offset': String(offset) },
+          file.slice(offset, offset + length),
+          onSent && ((sent) => onSent(from + sent)),
+        )
       } catch {
         throw cannotSend()
       }
@@ -508,6 +740,47 @@ async function inParts(n: number, file: Blob, what: Carried, grant: string): Pro
 /** How far each file that is being sent in parts has got, by its checksum and number, while it is being sent from this tab. */
 const reached = new Map<string, number>()
 
+/**
+ * Sends bytes to the door. Where something is to hear how far they have got, they go by a request
+ * that says so as they go, which the browser's `fetch` does not; otherwise by `fetch`. Either way
+ * what comes back is read as a response.
+ */
+function putBytes(url: string, headers: Record<string, string>, body: Blob, onSent?: (bytes: number) => void): Promise<Response> {
+  if (!onSent || typeof XMLHttpRequest === 'undefined') return fetch(url, { method: 'PUT', headers, body, cache: 'no-store', credentials: 'omit' })
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest()
+    x.open('PUT', url)
+    x.withCredentials = false
+    for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v)
+    x.upload.onprogress = (e) => onSent(e.loaded)
+    x.onload = () => {
+      onSent(body.size)
+      resolve(new Response(x.responseText || null, { status: x.status < 200 ? 500 : x.status }))
+    }
+    x.onerror = () => reject(new Error('The upload could not be sent.'))
+    x.onabort = () => reject(new Error('The upload was cut off.'))
+    x.send(body)
+  })
+}
+
+/** How far the files of each kept message have got on their way, by its key: what is sent so far, of all of them. */
+const progress = new Map<string, { sent: number; total: number }>()
+let progressSaid = 0
+function noteProgress(key: string, sent: number, total: number): void {
+  progress.set(key, { sent: Math.min(sent, total), total })
+  // Told a few times a second at most, so that whatever shows it is not drawn for every packet
+  const now = Date.now()
+  if (now - progressSaid > 200 || sent >= total) {
+    progressSaid = now
+    changed()
+  }
+}
+/** How far the files of a message on its way from this tab have got, from 0 to 1, or nothing where none are being sent. */
+export function sendingProgress(user: string, artifactId: string, clientActionId: string): number | undefined {
+  const p = progress.get(keyOf(user, artifactId, clientActionId))
+  return p && p.total > 0 ? p.sent / p.total : undefined
+}
+
 const cannotSend = () =>
   new ConvexError({ code: 'unavailable', message: 'The file could not be sent. Check the connection: it is kept, and sent again when it can be.' })
 /** What an upload the door did not take comes to: 'again' where the grant has run out, and otherwise thrown as what the click is told. */
@@ -527,7 +800,7 @@ async function refused(answered: Response): Promise<'again'> {
 }
 
 /** What each file a page gave is, as It is to take it: a name, a kind, a size and a checksum. */
-async function carried(files: Blob[]): Promise<Carried[]> {
+export async function carried(files: Blob[]): Promise<Carried[]> {
   const out: Carried[] = []
   for (const file of files) out.push({ name: nameOf(file), type: fileType(file.type), size: file.size, sha256: await sha256Of(file) })
   return out
@@ -741,6 +1014,7 @@ export function outboxBelongsTo(user: string | null, under: string | null = null
   const replaced = user !== pairedFor || under !== session
   if (replaced) {
     memoryGrants.clear()
+    lastGrant = null
     // Nor what became of clicks sent under another pairing, or another session of the same person's
     finals.clear()
     pairings++
@@ -842,6 +1116,52 @@ export function message(convex: ConvexReactClient, user: string, artifactId: str
     made,
   )
 }
+/**
+ * What a workspace's messages are kept under in this browser, in the place a page's id has for a
+ * click: one name for each workspace, which no page's id can be.
+ */
+export const workspaceOutbox = (key: string): string => `workspace-${key}`
+/**
+ * The person types to a workspace's agent. It is kept here before it is sent, as a click is, and
+ * sent again under the same id after a lost connection or a closed tab, until It has it.
+ */
+export function messageWorkspace(convex: ConvexReactClient, user: string, key: string, clientActionId: string, text: string, files: Blob[] = []) {
+  const made = backendNow()
+  // With files, nothing need be typed
+  if ((!text.trim() && !files.length) || text.length > LIMITS.messageText)
+    return Promise.reject(new Error(`A message is 1 to ${LIMITS.messageText} characters, or files with none.`))
+  const fault = filesFault(files)
+  if (fault) return Promise.reject(new Error(fault))
+  return sendOperation(
+    convex,
+    user,
+    workspaceOutbox(key),
+    { v: 1, clientActionId, name: MESSAGE, payload: JSON.stringify({ text }), contentVersion: 0 },
+    { kind: 'message', text, workspace: key },
+    made,
+    files,
+  )
+}
+/**
+ * Every message typed under this name that this browser still keeps, the oldest first: on its way,
+ * waiting to be sent, or refused for good with why, which is kept until the person sends another.
+ */
+export function pendingMessages(
+  user: string,
+  artifactId: string,
+): { id: string; text: string; at: number; refused?: string; sending: boolean; files?: { name: string; type: string; size: number }[] }[] {
+  return entries(user)
+    .filter(([, e]) => e.artifactId === artifactId && e.operation?.kind === 'message')
+    .map(([key, e]) => ({
+      id: e.envelope.clientActionId,
+      text: e.operation?.kind === 'message' ? e.operation.text : '',
+      at: e.at,
+      ...(e.refused ? { refused: e.refused } : {}),
+      sending: sending.has(key),
+      ...(e.files?.length ? { files: e.files.map((f) => ({ name: f.name, type: f.type, size: f.size })) } : {}),
+    }))
+    .sort((a, b) => a.at - b.at)
+}
 export function answerNotification(convex: ConvexReactClient, id: string, action: string) {
   const made = backendNow()
   if (!pairedFor) return Promise.reject(new Error('This browser’s pairing has ended.'))
@@ -854,13 +1174,21 @@ export function answerNotification(convex: ConvexReactClient, id: string, action
     made,
   )
 }
-async function sendOperation(convex: ConvexReactClient, user: string, artifactId: string, envelope: Sent, operation: Operation, made: Made) {
+async function sendOperation(
+  convex: ConvexReactClient,
+  user: string,
+  artifactId: string,
+  envelope: Sent,
+  operation: Operation,
+  made: Made,
+  files: Blob[] = [],
+) {
   const key = keyOf(user, artifactId, envelope.clientActionId)
   const pairing = thisPairing()
   const release = holdPending(user)
   const work = () => {
     if (!stillPairedFor(user, pairing)) throw new Error('This browser’s pairing has ended.')
-    return sendNow(convex, user, artifactId, envelope, key, made, () => true, undefined, operation)
+    return sendNow(convex, user, artifactId, envelope, key, made, () => true, undefined, operation, files)
   }
   try {
     return await (locks()?.request(key, {}, work) ?? work())
@@ -1024,15 +1352,25 @@ export async function submit(
   }
 }
 
+/**
+ * What is wrong with the files sent with one action, or one message, in a sentence, or null where
+ * nothing is: how many there may be, how large each may be, and how large all of them together.
+ */
+export function filesFault(files: readonly { size: number }[]): string | null {
+  if (files.length > LIMITS.actionFiles) return `An action carries at most ${LIMITS.actionFiles} files.`
+  if (files.some((f) => f.size > LIMITS.actionFileBytes)) return `A file sent with an action is at most ${sizeSaid(LIMITS.actionFileBytes)}.`
+  if (files.reduce((n, f) => n + f.size, 0) > LIMITS.actionFilesBytes)
+    return `The files sent with one action come to at most ${sizeSaid(LIMITS.actionFilesBytes)}.`
+  return null
+}
+
 /** The same rules the site's frame and the backend keep, applied before anything is stored here. */
 function checked(envelope: Sent, files: Blob[]): void {
   if (new TextEncoder().encode(envelope.payload).length > LIMITS.actionPayloadBytes)
     throw new Error(`An action carries at most ${LIMITS.actionPayloadBytes / 1024} KB.`)
   // The same rules the site's frame keeps, kept here too: this is what decides what is stored
-  if (files.length > LIMITS.actionFiles) throw new Error(`An action carries at most ${LIMITS.actionFiles} files.`)
-  if (files.some((f) => f.size > LIMITS.actionFileBytes)) throw new Error(`A file sent with an action is at most ${sizeSaid(LIMITS.actionFileBytes)}.`)
-  if (files.reduce((n, f) => n + f.size, 0) > LIMITS.actionFilesBytes)
-    throw new Error(`The files sent with one action come to at most ${sizeSaid(LIMITS.actionFilesBytes)}.`)
+  const fault = filesFault(files)
+  if (fault) throw new Error(fault)
   // The same rules the backend applies, applied before anything is stored here
   if (!/^[A-Za-z0-9_.:-]{8,128}$/.test(envelope.clientActionId) || !/^[A-Za-z0-9_.:-]{1,64}$/.test(envelope.name))
     throw new Error('That is not an action this page can send.')
@@ -1177,11 +1515,36 @@ async function sendNow(
   let turn: (() => void) | undefined
   try {
     if (judge) {
-      entry.envelope = { ...envelope, attended: await judge() }
+      // Judged while the tab is there. A tab that is hidden or closed meanwhile sends it as it
+      // goes, as one the page sent by itself, and ends the judging so that this sends it as the
+      // same (`sendAsItCloses`): its deadline is asked for now and held in this tab, so that it has
+      // one to go under then
+      let unjudged: (went: Promise<Accepted | null>) => void = () => {}
+      const cut = new Promise<{ went: Promise<Accepted | null> }>((resolve) => {
+        unjudged = (went) => resolve({ went })
+      })
+      judging.set(key, { entry, envelope, ours: () => mine() && !letGo(), unjudged })
+      grantEarly(convex, entry, key, mine)
+      let judged: boolean | { went: Promise<Accepted | null> }
+      try {
+        judged = await Promise.race([judge(), cut])
+      } finally {
+        if (judging.get(key)?.entry === entry) judging.delete(key)
+      }
+      entry.envelope = { ...envelope, attended: judged === true }
       if (kept && !letGo()) {
         try {
           localStorage.setItem(key, JSON.stringify(entry))
         } catch {}
+      }
+      // Sent as the tab was hidden: what It answered that request is waited for. Accepted, it is
+      // done with; anything else, and it is sent from here as it would have been
+      if (typeof judged === 'object') {
+        const took = await judged.went
+        if (took && mine() && !letGo()) {
+          memoryGrants.delete(key)
+          return took
+        }
       }
     }
     for (let attempt = 0; ; attempt++) {
@@ -1230,6 +1593,7 @@ async function sendNow(
     release()
     clearInterval(holding)
     sending.delete(key)
+    progress.delete(key)
     // Kept for later only while what is kept here is still kept: let go of meanwhile, the click went with the rest
     const stays = kept && keep && !letGo() && (mine() || entry.session === null)
     if (kept && !stays && !letGo() && (mine() || entry.session === null)) localStorage.removeItem(key)

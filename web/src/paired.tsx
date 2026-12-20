@@ -87,9 +87,12 @@ export function PairedBrowsers() {
     <section>
       <header className="section-head">
         <h3>Paired browsers</h3>
-        <button type="button" className="link danger" disabled={others === 0} onClick={() => confirm(endingOthers(paired)) && act(endOthers({}))}>
-          End all others
-        </button>
+        {/* Not there at all where there are no others: a faded button looks broken, and says nothing */}
+        {others > 0 && (
+          <button type="button" className="link danger" onClick={() => confirm(endingOthers(paired)) && act(endOthers({}))}>
+            End all others
+          </button>
+        )}
       </header>
       {error && (
         <p className="error" role="alert">

@@ -23,16 +23,36 @@
 // grants, control messages) is signed, and checked here against the backend's public keys.
 import { createHash, randomBytes } from 'node:crypto'
 import { statfs } from 'node:fs/promises'
-import { AUDIENCE, contentPort, contentType, httpsPort, isSafePath, LIMITS, onThisMachine, policyHost, SANDBOX, STORAGE, UPLOAD } from '@it/protocol'
+import {
+  ATTENTION,
+  AUDIENCE,
+  contentPort,
+  contentType,
+  httpsPort,
+  isSafePath,
+  LIMITS,
+  onThisMachine,
+  PICTURE,
+  policyHost,
+  SANDBOX,
+  STILL_POLICY,
+  STILL_SANDBOX,
+  STORAGE,
+  UPLOAD,
+} from '@it/protocol'
 import { createRemoteJWKSet, customFetch, errors, jwtVerify } from 'jose'
 import { createFiles, type Declared, type Files, nameOf } from './files'
 import { createLimits, type Limits } from './limits'
 import { createLog, kind, type Log } from './log'
 import { withTags } from './page'
 import { createRecords, type Records } from './records'
-import { RUNTIME, RUNTIME_VERSION } from './runtime.generated'
+import { RUNTIME, RUNTIME_VERSION, STILL, STILL_VERSION } from './runtime.generated'
+import { type Prepared, prepareStill, STILL_MOST } from './still'
 
 export { removeAbandonedUploads } from './files'
+// What the service draws pictures of pages with, on the machine It runs on: It's script, as it is put in a page
+export { withTags } from './page'
+export { RUNTIME } from './runtime.generated'
 
 export interface ContentSettings {
   /** Where page files are kept. */
@@ -70,7 +90,7 @@ export interface Asked {
   address: string
 }
 
-/** One showing of a page: what its ticket said, and when it was opened and last asked under. */
+/** One showing of a page, or of the small page of a call for one: what its ticket said, and when it was opened and last asked under. */
 interface Showing {
   mount: string
   person: string
@@ -79,9 +99,21 @@ interface Showing {
   epoch: number
   /** The page's id, for the page's own use. */
   page: string
-  /** Where this version's bytes are kept. */
+  /** Where this version's bytes are kept, or those of the call's small page. */
   prefix: string
   version: string
+  /**
+   * The versions this showing was of before it was moved on (`advance`). The document it was
+   * opened with is still the one in the frame, and names its files under the version it was
+   * loaded as: each of those addresses gives the file of that path in the version it is of now.
+   */
+  was?: Set<string>
+  /**
+   * A still copy of the page, made only to draw its card's picture: its first document is It's
+   * own (`stillDocument`) and not the page, everything of it is served under `stillPolicy`,
+   * which keeps every request it makes on this service, and it lasts `STILL_S`.
+   */
+  still?: true
   made: number
   used: number
 }
@@ -102,15 +134,20 @@ interface Service {
 }
 
 // Where bytes are kept: u/<person>/<page>/<version>/ for a version of a page, and beside the
-// versions u/<person>/<page>/f<id>/ for the files that were sent with one action on the page,
-// which are declared, uploaded, checked and deleted as a version's are. Each part is a plain id,
-// so a prefix can never mean more than it says, and deleting a page or everything of a person's
-// takes both kinds with it.
+// versions u/<person>/<page>/f<id>/ for the files that were sent with one action on the page and
+// u/<person>/<page>/c<id>/ for the small page of one call for the page (`it attention`), which
+// are declared, uploaded, checked and deleted as a version's are. Each part is a plain id, so a
+// prefix can never mean more than it says, and deleting a page or everything of a person's takes
+// every kind with it.
 const VERSION_PREFIX = /^u\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/[0-9]+\/$/
 const FILE_PREFIX = /^u\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/f[A-Za-z0-9_-]+\/$/
-/** What may be declared and uploaded: a version, or a file sent with an action. */
-const UPLOADED_PREFIX = (prefix: string) => VERSION_PREFIX.test(prefix) || FILE_PREFIX.test(prefix)
-const ANY_PREFIX = /^u\/[A-Za-z0-9_-]+\/([A-Za-z0-9_-]+\/([0-9]+\/|f[A-Za-z0-9_-]+\/)?)?$/
+/** The small page of a call: one file, `ATTENTION.file`, which is shown as a page is and from nowhere else. */
+const CALL_PREFIX = /^u\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+\/c[A-Za-z0-9_-]+\/$/
+/** What may be declared and uploaded: a version, a file sent with an action, or the small page of a call. */
+const UPLOADED_PREFIX = (prefix: string) => VERSION_PREFIX.test(prefix) || FILE_PREFIX.test(prefix) || CALL_PREFIX.test(prefix)
+/** What a showing may be of: a version of a page, or the small page of a call for one. */
+const SHOWN_PREFIX = (prefix: string) => VERSION_PREFIX.test(prefix) || CALL_PREFIX.test(prefix)
+const ANY_PREFIX = /^u\/[A-Za-z0-9_-]+\/([A-Za-z0-9_-]+\/([0-9]+\/|[fc][A-Za-z0-9_-]+\/)?)?$/
 /** The names the files sent with one action are declared under, in their order: 1, 2 and so on. */
 const ATTACHED = /^[1-9][0-9]?$/
 /** Everything of one person's. */
@@ -120,6 +157,8 @@ const MOUNT = /^[0-9a-f]{32}$/
 const TOKEN = /^[A-Za-z0-9_-]{43}$/
 /** How long a showing lasts, however often it is asked under. */
 const LIFE_S = 24 * 3600
+/** How long a still copy's showing lasts: long enough to load and draw itself, and no longer. */
+const STILL_S = 120
 /** The longest a ticket may say it is good for, with the few seconds two clocks may differ by. */
 const TICKET_S = 65
 /**
@@ -201,6 +240,36 @@ function siteAt(basePort: number, named: string | null, secure: boolean, inPolic
 export function pagePolicy(basePort: number, host: string | null, secure = false): string {
   return `sandbox ${SANDBOX}; frame-ancestors ${siteAt(basePort, host, secure, true) ?? "'none'"}`
 }
+/** A value an answer names It's own script by, made afresh for each still copy's document. */
+const NONCE = /^[A-Za-z0-9_-]{22,64}$/
+/**
+ * The policy a still copy is served under: a sandbox that lets a script run and no more, the one
+ * script It's own document names with `nonce` and no other, and every request it can make kept on
+ * this service, as `STILL_POLICY` says. Without a nonce, as for any of its files but its first
+ * document, or with one that is not one, no script at all.
+ */
+export function stillPolicy(basePort: number, host: string | null, secure = false, nonce?: string | null): string {
+  const script = nonce && NONCE.test(nonce) ? `'nonce-${nonce}'` : "'none'"
+  return `sandbox ${STILL_SANDBOX}; script-src ${script}; ${STILL_POLICY}; frame-ancestors ${siteAt(basePort, host, secure, true) ?? "'none'"}`
+}
+/**
+ * The header that marks an answer as a still copy's, for whoever passes the content service's
+ * answers on and says their policy itself: it is to say `stillPolicy` there, with the nonce the
+ * mark holds where it holds one, and send the mark no further.
+ */
+export const STILL_MARK = 'x-it-still'
+/**
+ * It's own document for a still copy, in the place of the page's first one: the one script that
+ * draws the page's picture (still.ts), named with the answer's nonce, and what it is told of
+ * where the site is and the picture's size. Nothing of the page is in it.
+ */
+export function stillDocument(site: string, nonce: string): string {
+  const said = JSON.stringify({ app: site, width: PICTURE.width, height: PICTURE.height, across: PICTURE.across })
+    .replace(/&/g, '&amp;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+  return `<!doctype html><html data-it='${said}'><head><meta charset="utf-8"><script nonce="${nonce}" src="/__it/still.${STILL_VERSION}.js"></script></head><body></body></html>`
+}
 /** Headers for every answer on the pages' port. */
 const paged = (policy: string): Record<string, string> => ({
   'content-security-policy': policy,
@@ -260,7 +329,7 @@ const bearer = (request: Request) => (request.headers.get('authorization') ?? ''
 
 /** What a token is remembered under. */
 const under = (token: string) => createHash('sha256').update(token).digest('base64url')
-const ended = (s: Showing, at: number) => at - s.used >= IDLE_S || at - s.made >= LIFE_S
+const ended = (s: Showing, at: number) => at - s.used >= IDLE_S || at - s.made >= (s.still ? STILL_S : LIFE_S)
 
 /**
  * Counts one request against a limit. The key is written down beside the limit's name, and is
@@ -387,8 +456,9 @@ async function serveBytes(
   rawPath: string,
 ): Promise<Response> {
   const s = at.showing
-  // A showing is of one version: the one its ticket named
-  if (version !== s.version) return at.bare(404)
+  // A showing is of one version at a time: the one its ticket named, or the one it was moved on
+  // to since. An address under a version it was of before gives what that path holds now
+  if (version !== s.version && !s.was?.has(version)) return at.bare(404)
   let file: string
   try {
     file = decodeURIComponent(rawPath)
@@ -424,6 +494,25 @@ async function serveBytes(
   }
   // A browser opening a document says that it will take HTML, and that is when It is put in the
   // page. A page that fetches one of its own HTML files is given the file as it was published.
+  // A still copy opens no document of the page's: it is given It's own, which reads the page as
+  // text, under a policy that lets that document's one script run, by a value made for this answer
+  if (html && s.still && (request.headers.get('accept') ?? '').includes('text/html')) {
+    await stored.close()
+    const nonce = randomBytes(24).toString('base64url')
+    const stillHeaders = {
+      ...at.says,
+      'content-security-policy': stillPolicy(
+        it.settings.basePort,
+        request.headers.get('host') ?? new URL(request.url).host,
+        new URL(request.url).protocol === 'https:',
+        nonce,
+      ),
+      [STILL_MARK]: nonce,
+      'content-type': 'text/html; charset=utf-8',
+      'x-dns-prefetch-control': 'off',
+    }
+    return new Response(request.method === 'HEAD' ? null : stillDocument(at.site, nonce), { status: 200, headers: stillHeaders })
+  }
   if (html && (request.headers.get('accept') ?? '').includes('text/html')) {
     const tags = itTags(at.site, at.token, s)
     // What is sent is the file with It in it, which the file's own mark does not describe. Nor is
@@ -457,7 +546,9 @@ async function open(it: Service, ticket: string, bare: Bare): Promise<Response> 
     /^[0-9]+$/.test(t.v as string) &&
     Number.isInteger(t.e) &&
     (t.e as number) >= 0 &&
-    VERSION_PREFIX.test(t.p as string)
+    SHOWN_PREFIX(t.p as string) &&
+    // A still copy is only ever of a version of a page
+    (t.k === undefined || (t.k === 'still' && VERSION_PREFIX.test(t.p as string)))
   if (!ok) {
     // Not a ticket the backend made for a showing: forged, altered or expired. Anyone can send
     // one as often as they like, so it is said by its reason alone
@@ -505,12 +596,246 @@ async function open(it: Service, ticket: string, bare: Bare): Promise<Response> 
     page: t.s as string,
     prefix: t.p as string,
     version: t.v as string,
+    ...(t.k === 'still' ? { still: true as const } : {}),
     made: at,
     used: at,
   })
-  // The one line that says a display opened a page
-  it.log.log('showing.opened', { ...who, page: t.a as string, version: t.v as string, mount })
+  // The one line that says a display opened a page, or the small page of a call for it
+  it.log.log('showing.opened', {
+    ...who,
+    page: t.a as string,
+    version: t.v as string,
+    mount,
+    ...(CALL_PREFIX.test(t.p as string) ? { call: true } : {}),
+    ...(t.k === 'still' ? { still: true } : {}),
+  })
   return bare(303, { location: `/s/${token}/v/${t.v}/index.html` })
+}
+
+/** The largest document that is compared with the version of it before. A larger one is shown afresh. */
+const RESTYLED_MOST = 4 * 1024 * 1024
+/** The elements whose words a browser reads as they stand, starting nothing in them, up to the tag that ends them. */
+const READ_AS_WORDS = new Set(['script', 'style', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript'])
+const isSpace = (c: string | undefined) => c === ' ' || c === '\n' || c === '\t' || c === '\f'
+
+/** Where a tag ends, from just past its name: the place after its `>`, or -1 where it has none. Its attributes are read as a browser reads them, so that a `>` inside one in quotes ends nothing. */
+function tagEnd(s: string, from: number): number {
+  let i = from
+  for (;;) {
+    while (isSpace(s[i])) i++
+    if (i >= s.length) return -1
+    if (s[i] === '>') return i + 1
+    if (s[i] === '/') {
+      i++
+      continue
+    }
+    // A name, which may begin with anything, an `=` too, and ends at a space, `/`, `>` or `=`
+    i++
+    while (i < s.length && !isSpace(s[i]) && s[i] !== '/' && s[i] !== '>' && s[i] !== '=') i++
+    while (isSpace(s[i])) i++
+    if (s[i] !== '=') continue
+    i++
+    while (isSpace(s[i])) i++
+    if (i >= s.length) return -1
+    if (s[i] === '"' || s[i] === "'") {
+      const end = s.indexOf(s[i] as string, i + 1)
+      if (end < 0) return -1
+      i = end + 1
+    } else while (i < s.length && !isSpace(s[i]) && s[i] !== '>') i++
+  }
+}
+
+/**
+ * A document's file with the words of its `<style>` elements taken out of it, and those words,
+ * in order: two files that are the same but for what was taken out of them are the same
+ * document but for the words of its styles. Null for a file this cannot be sure of.
+ *
+ * The file is read as a browser reads it, as far as that takes to know where its tags, its
+ * comments and its scripts are, so that what is taken out is never part of any of them. Only a
+ * `<style>` whose words hold no `<` is taken out: such words can start no element and end none,
+ * whatever they stand in. What a browser reads differently by where it stands is not gone into.
+ * Inside a drawing (`<svg>`), a formula (`<math>`) and, in some browsers, a list to choose from
+ * (`<select>`), a `<title>`, a `<script>` and the rest of these hold elements and not words, so
+ * that a tag written in one of them is a tag, with attributes of its own, and a `&` in a
+ * `<style>` there begins a character written by its number or name. So in a file that has any
+ * of those three anywhere, nothing read here as words may hold a `<` at all, and no `<style>` a
+ * `&`: without them, it is the same words whichever way it is read. A file is also refused where anything read as
+ * words holds what could begin a script, where a script holds what could begin a comment, where
+ * one of these elements is written as closing itself or is never ended, where it writes a
+ * shadow root of its own (`<template shadowrootmode>`), and where the file has something read
+ * in a way of its own.
+ * Line ends are read as a browser reads them.
+ *
+ * What is refused is shown afresh, which is always right. So this errs that way wherever it is
+ * not certain, and a page with a drawing in it and a script written into its file is one it is
+ * not certain of.
+ */
+export function apartFromStyles(html: string): { rest: string; styles: string[] } | null {
+  const s = html.replace(/\r\n?/g, '\n')
+  if (/<plaintext|<!\[CDATA\[|<frameset/i.test(s)) return null
+  // Whether anything in the file could be read as a drawing, a formula or a list to choose from, wherever it stands
+  const strict = /<(svg|math|select)(?=[\t\n\f />])/i.test(s)
+  const styles: string[] = []
+  let rest = ''
+  let kept = 0
+  let i = 0
+  for (;;) {
+    const lt = s.indexOf('<', i)
+    if (lt < 0) break
+    const next = s[lt + 1] ?? ''
+    if (s.startsWith('<!--', lt)) {
+      // Ended by the first `-->`. One that a browser would end in another way is not gone into
+      const end = s.indexOf('-->', lt + 4)
+      const words = s.slice(lt + 4, end < 0 ? s.length : end)
+      if (end < 0 || /^-?>/.test(words) || words.includes('--!>') || words.includes('<!--')) return null
+      i = end + 3
+    } else if (next === '!' || next === '?' || (next === '/' && !/[a-zA-Z>]/.test(s[lt + 2] ?? ''))) {
+      // A doctype, or what a browser takes for a comment: up to the first `>`
+      const end = s.indexOf('>', lt)
+      if (end < 0) return null
+      i = end + 1
+    } else if (next === '/' && s[lt + 2] === '>') i = lt + 3
+    else if (/[a-zA-Z]/.test(next) || next === '/') {
+      const ending = next === '/'
+      let at = lt + (ending ? 2 : 1)
+      const from = at
+      while (at < s.length && !isSpace(s[at]) && s[at] !== '/' && s[at] !== '>') at++
+      const name = s.slice(from, at).toLowerCase()
+      const end = tagEnd(s, at)
+      if (end < 0) return null
+      i = end
+      // A shadow root written into the file, whose styles a page's script cannot always reach, to tell them from a copy made of them
+      if (name === 'template' && !ending && /shadowroot/i.test(s.slice(at, end))) return null
+      if (ending || !READ_AS_WORDS.has(name)) continue
+      // Written as closing itself, it holds nothing where it stands in a drawing, and what follows it is the page's words
+      if (s[end - 2] === '/') return null
+      // Read as words up to the tag that ends it, and where there is none, to the end of the file
+      const close = new RegExp(`</${name}(?=[\\t\\n\\f />])`, 'gi')
+      close.lastIndex = end
+      const found = close.exec(s)
+      const words = s.slice(end, found ? found.index : s.length)
+      if (name === 'script' ? words.includes('<!--') : /<script/i.test(words)) return null
+      if (strict && words.includes('<')) return null
+      // Inside a drawing, a `<style>` is not read as it stands: what is written `&#114;` there is an `r`, and the page's script would look for the one and find the other
+      if (strict && name === 'style' && words.includes('&')) return null
+      // Not ended, it holds the rest of the file, which a browser may read otherwise than this does
+      if (!found) return null
+      if (name === 'style' && !words.includes('<')) {
+        styles.push(words)
+        rest += s.slice(kept, end)
+        kept = found.index
+      }
+      i = found.index
+    } else i = lt + 1
+  }
+  return { rest: rest + s.slice(kept), styles }
+}
+
+/**
+ * The `<style>` elements that differ between two versions of one of a page's documents, each as
+ * it was and as it is, where nothing else in the document differs. Otherwise why not:
+ * `more_than_styles` where something else differs, or one of the two is missing, is larger than
+ * is compared, or is not UTF-8.
+ *
+ * Or `styles_alike`, where a `<style>` that differs had the same words as another `<style>` of
+ * the file. The page's script finds each `<style>` by the words it had, and a browser does not
+ * put every `<style>` of a file in the document: one in a `<template>` or a shadow root is
+ * elsewhere, one a browser does not take where it stands is not made at all, and a script
+ * written into the page can turn one into words. So where two are alike, the one the page's
+ * script would find may be the other, and it would change a style that did not.
+ *
+ * Or `styles_too_long`, where more `<style>` elements differ than are answered with.
+ */
+async function restyled(
+  it: Service,
+  from: string,
+  to: string,
+  file: string,
+): Promise<[string, string][] | 'more_than_styles' | 'styles_alike' | 'styles_too_long'> {
+  const read = async (prefix: string): Promise<{ rest: string; styles: string[] } | null> => {
+    const stored = await it.files.open(prefix, file)
+    if (!stored) return null
+    if (stored.size > RESTYLED_MOST) {
+      await stored.close()
+      return null
+    }
+    try {
+      return apartFromStyles(new TextDecoder('utf-8', { fatal: true }).decode(await new Response(stored.bytes()).arrayBuffer()))
+    } catch {
+      return null
+    }
+  }
+  const [was, now] = [await read(from), await read(to)]
+  if (!was || !now || was.rest !== now.rest || was.styles.length !== now.styles.length) return 'more_than_styles'
+  const differ = was.styles.flatMap((words, i): [string, string][] => (words === now.styles[i] ? [] : [[words, now.styles[i] as string]]))
+  if (differ.length > STYLES_DIFFER_MOST) return 'styles_too_long'
+  const times = new Map<string, number>()
+  for (const words of was.styles) times.set(words, (times.get(words) ?? 0) + 1)
+  if (differ.some(([words]) => times.get(words) !== 1)) return 'styles_alike'
+  return differ
+}
+
+/** The most that is answered of the styles that differ between two versions, in all and in how many. A page with more than that is shown afresh. */
+const STYLES_MOST = 512 * 1024
+const STYLES_DIFFER_MOST = 500
+
+/**
+ * Moves an open showing on to the next version of its page, on the backend's word, and answers
+ * with the styles that differ. From then on the showing is of that version: the addresses its
+ * document was loaded from give that version's files, and a document opened under it is that
+ * version's.
+ *
+ * It is done only where the document that is open can become the new version by its styles
+ * alone, and the page has no say in it: it is the backend that asks, never the page, and what it
+ * is answered is the only way a site learns that a showing moved. The backend asks only where
+ * nothing differs between the two versions but stylesheets and at most one document (`h`). Here
+ * that document is compared with the version of it before, and unless they are the same but
+ * for the words of their `<style>` elements, nothing is moved. So a page whose script, elements
+ * or words differ in the new version is never left on the screen by this.
+ */
+async function advance(
+  it: Service,
+  body: Record<string, unknown>,
+): Promise<{ moved: true; styles: [string, string][] } | { moved: false; why: string } | null> {
+  const { mount, userId, displayId, epoch, from, prefix: to, h } = body
+  const page = (prefix: string) => prefix.split('/').slice(0, 3).join('/')
+  if (
+    typeof mount !== 'string' ||
+    !MOUNT.test(mount) ||
+    typeof userId !== 'string' ||
+    typeof displayId !== 'string' ||
+    !Number.isInteger(epoch) ||
+    typeof from !== 'string' ||
+    typeof to !== 'string' ||
+    !VERSION_PREFIX.test(from) ||
+    !VERSION_PREFIX.test(to) ||
+    // The same person's, and the same page's: only the version differs, and it is a later one
+    page(from) !== page(to) ||
+    Number(to.split('/')[3]) <= Number(from.split('/')[3]) ||
+    (h !== undefined && (!isSafePath(h) || !contentType(h).startsWith('text/html')))
+  )
+    return null
+  const not = (why: string) => {
+    it.log.seldom('advance.refused', `${userId}:${displayId}:${why}`, { mount, reason: why }, 'info')
+    return { moved: false as const, why }
+  }
+  let s: Showing | undefined
+  for (const open of it.showings.values()) if (open.mount === mount) s = open
+  // The showing the backend means, as it knows it: of that person and display, from before no sign-out, and of the version it is to be moved on from
+  if (!s || ended(s, now())) return not('no_showing')
+  if (s.person !== userId || s.display !== displayId || s.epoch !== epoch || s.epoch < it.records.signedOut(s.person, s.display)) return not('not_that_showing')
+  if (s.prefix !== from) return not('of_another_version')
+  const styles = h === undefined ? [] : await restyled(it, from, to, h)
+  if (typeof styles === 'string') return not(styles)
+  if (styles.reduce((n, [was, is]) => n + Buffer.byteLength(was) + Buffer.byteLength(is), 0) > STYLES_MOST) return not('styles_too_long')
+  // The showing may have been moved on, or its page deleted, while the files were read
+  const still = it.records.together(() => (it.records.wasDeleted(to) ? 'deleted' : s.prefix !== from ? 'of_another_version' : 'ok'))
+  if (still !== 'ok') return not(still)
+  s.was = new Set([...(s.was ?? []), s.version])
+  it.log.log('showing.advanced', { u: s.person, d: s.display, mount: s.mount, from: s.version, to: to.split('/')[3] })
+  s.version = to.split('/')[3] as string
+  s.prefix = to
+  return { moved: true, styles }
 }
 
 async function showing(it: Service, request: Request, asked: Asked, bare: Bare, says: Record<string, string>, site: string | null): Promise<Response> {
@@ -526,6 +851,11 @@ async function showing(it: Service, request: Request, asked: Asked, bare: Bare, 
     // The same for every page, and named after what is in it: the one answer a browser may keep
     const headers = { ...says, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }
     return new Response(method === 'HEAD' ? null : RUNTIME, { headers })
+  }
+  if (reads && path === `/__it/still.${STILL_VERSION}.js`) {
+    // The script of a still copy's document, kept as the script It puts in a page is
+    const headers = { ...says, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }
+    return new Response(method === 'HEAD' ? null : STILL, { headers })
   }
 
   const ticket = method === 'GET' ? path.match(/^\/open\/([^/]+)$/)?.[1] : undefined
@@ -549,8 +879,32 @@ async function showing(it: Service, request: Request, asked: Asked, bare: Bare, 
   // page again.
   if (rest === '__it/keep') return bare(204)
 
+  // A still copy's files carry its own policy, which keeps whatever they load on this service and
+  // runs no script from them: the mark holds no nonce. Its first document is It's own (`serveBytes`)
+  const policy = s.still
+    ? {
+        ...says,
+        'content-security-policy': stillPolicy(
+          it.settings.basePort,
+          request.headers.get('host') ?? new URL(request.url).host,
+          new URL(request.url).protocol === 'https:',
+        ),
+        [STILL_MARK]: '1',
+      }
+    : says
+  // What of the page a still copy draws, read here (still.ts): only a still copy is given it
+  if (rest === '__it/still') {
+    if (!s.still) return bare(404)
+    const stored = await it.files.open(s.prefix, 'index.html')
+    if (!stored) return bare(404)
+    let prepared: Prepared = { why: 'large' }
+    if (stored.size <= STILL_MOST.bytes) prepared = prepareStill(await new Response(stored.bytes()).text())
+    else await stored.close()
+    return new Response(method === 'HEAD' ? null : JSON.stringify(prepared), { headers: { ...policy, 'content-type': 'application/json' } })
+  }
+
   const file = rest.match(/^v\/([0-9]+)\/(.+)$/)
-  if (file) return serveBytes(it, request, { site, token, showing: s, says, bare }, file[1]!, file[2]!)
+  if (file) return serveBytes(it, request, { site, token, showing: s, says: policy, bare }, file[1]!, file[2]!)
   return bare(404)
 }
 
@@ -790,7 +1144,7 @@ async function download(it: Service, request: Request): Promise<Response> {
 // ---------- what the backend asks ----------
 
 async function control(it: Service, request: Request, asked: Asked): Promise<Response> {
-  const op = new URL(request.url).pathname.match(/^\/control\/(revoke|stage|verify|delete)$/)?.[1]
+  const op = new URL(request.url).pathname.match(/^\/control\/(revoke|stage|verify|delete|advance)$/)?.[1]
   if (request.method !== 'POST' || !op) return deny(404)
   // Only the backend sends these. One that does not check out is either someone trying the
   // door or a fault between the two halves of the service, and either way wants looking at.
@@ -823,6 +1177,10 @@ async function control(it: Service, request: Request, asked: Asked): Promise<Res
     it.log.log('control.revoke', { u: body.userId, d: body.displayId, epoch })
     return json(200, { epoch })
   }
+  if (op === 'advance') {
+    const answer = await advance(it, body)
+    return answer ? json(200, answer) : refuse(400, 'malformed')
+  }
   if (typeof body.prefix !== 'string' || !ANY_PREFIX.test(body.prefix)) return refuse(400, 'malformed')
   const prefix = body.prefix
   const files = Array.isArray(body.files) ? (body.files as { path: unknown; size: unknown; sha256: unknown }[]) : []
@@ -837,6 +1195,9 @@ async function control(it: Service, request: Request, asked: Asked): Promise<Res
       if (files.length > LIMITS.actionFiles || total > LIMITS.actionFilesBytes) return refuse(400, 'malformed')
       if (files.some((f, i) => f.path !== String(i + 1) || (f.size as number) > LIMITS.actionFileBytes)) return refuse(400, 'malformed')
     }
+    // The small page of a call is one file under one name, and no larger than a call may carry
+    if (CALL_PREFIX.test(prefix) && (files.length !== 1 || files[0]!.path !== ATTENTION.file || !((files[0]!.size as number) <= LIMITS.attentionBytes)))
+      return refuse(400, 'malformed')
     const clean: { path: string; size: number; sha256: string }[] = []
     for (const f of files) {
       if (!isSafePath(f.path) || !Number.isInteger(f.size) || (f.size as number) < 0 || (f.size as number) > LIMITS.fileBytes) return refuse(400, 'malformed')
@@ -968,6 +1329,8 @@ export function createContent(settings: ContentSettings): {
   upload(request: Request, asked: Asked): Promise<Response>
   download(request: Request, asked: Asked): Promise<Response>
   control(request: Request, asked: Asked): Promise<Response>
+  /** One of a version's files, whole, where it is there and no larger than `most` bytes: for the pictures the service draws of pages. */
+  read(prefix: string, file: string, most: number): Promise<Uint8Array | null>
   close(): Promise<void>
 } {
   if (!Number.isInteger(settings.basePort) || settings.basePort < 1) throw new Error('The content service needs the port the site is on.')
@@ -1002,6 +1365,16 @@ export function createContent(settings: ContentSettings): {
     upload: (request) => answer(it, 'upload', request, () => upload(it, request)),
     download: (request) => answer(it, 'download', request, () => download(it, request)),
     control: (request, asked) => answer(it, 'control', request, () => control(it, request, asked)),
+    async read(prefix, file, most) {
+      if (!VERSION_PREFIX.test(prefix) || !isSafePath(file)) return null
+      const stored = await it.files.open(prefix, file)
+      if (!stored) return null
+      if (stored.size > most) {
+        await stored.close()
+        return null
+      }
+      return new Uint8Array(await new Response(stored.bytes()).arrayBuffer())
+    },
     async close() {
       it.showings.clear()
       it.files.close()

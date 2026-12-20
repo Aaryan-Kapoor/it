@@ -33,8 +33,9 @@ import { STORAGE } from '@it/protocol'
 import { ConvexHttpClient } from 'convex/browser'
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
 import { runSync, unlessCutShort } from '../child'
+import { backendEnded, step } from '../failing'
 import { FUNCTIONS_HASH, functions } from '../functions.generated'
-import { ask, backendAt, direct, inHome, Problem, plainWord, psQuote, readJson, VERSION } from '../lib'
+import { ask, backendAt, direct, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
 import {
   backendFolder,
   doorKey,
@@ -52,6 +53,7 @@ import {
   writeFlushed,
   writeWhole,
 } from './config'
+import { type Ended, endedAs, notStarted } from './ended'
 
 /** That the functions in the database are not the ones this version of It carries, which ones those are, why, and since when. */
 export interface Behind {
@@ -1288,13 +1290,21 @@ async function stopLeft(pid: number, say: (line: string) => void, signal?: Abort
   }
   const unasked = interrupt(pid)
   if (process.platform === 'win32') {
-    if ((unasked || !(await gone(HEARD_MS))) && there()) {
-      say(`backend: one left running did not stop when asked, and is ended (pid ${pid}${unasked ? `, ${unasked}` : ''})`)
+    // One that was asked, or may have been, is given a while to go before it is ended
+    if ((!mayHaveHeard(unasked) || !(await gone(HEARD_MS))) && there()) {
+      // Said before Windows is asked, and the end only once it is seen: Windows may refuse
+      say(`backend: one left running ${endingSaid(pid, unasked)}`)
       try {
         process.kill(pid)
       } catch {}
+      if (await gone(ENDED_MS)) {
+        say(`backend: one left running has ended (pid ${pid})`)
+        return
+      }
+    } else {
+      if (unasked?.maybe) say(`backend: one left running has gone, ${goneSaid(pid, unasked)}`)
+      if (await gone(ENDED_MS)) return
     }
-    if (await gone(ENDED_MS)) return
   } else if (await gone(60_000)) return
   throw new Problem(
     `A backend program left running on this folder has not stopped (pid ${pid}).`,
@@ -1996,9 +2006,57 @@ function settleErased(folder: string, more: number, say: (line: string) => void)
 // ---------- starting and stopping ----------
 
 /**
+ * Why a program was not asked to stop, or may not have been. `code` is what the log says of it:
+ * a word, with the numbers that go with it, and nothing that a helper printed. `maybe` is so
+ * where a helper was started and did not say how far it got: the program may have been asked
+ * all the same, and is given the while to go that one that was asked is given.
+ */
+export interface Unasked {
+  code: string
+  maybe: boolean
+}
+
+/** How long the helper that asks a program on Windows to stop is given. */
+const HELPER_MS = 30_000
+
+/**
+ * What became of the helper that asks a program on Windows to stop, which says how far it got
+ * by the code it ends with: 0 where it raised the event, 3 where the program has no console to
+ * hear on, and 4 where Windows would not raise the event. Nothing where the program was asked.
+ *
+ * A helper that failed in any other way is `no_helper`, with how it ended and the numbers that
+ * go with that (see `endedAs`): one that could not be started asked nothing, and of any other
+ * nothing says whether it had raised the event by the time it ended. `ms` is how long it ran,
+ * and `limit` how long it was given.
+ */
+export function helped(ran: Ended, ms: number, limit: number): Unasked | undefined {
+  if (ran.status === 0) return undefined
+  if (ran.status === 3) return { code: 'no_console', maybe: false }
+  if (ran.status === 4) return { code: 'no_event', maybe: false }
+  return { code: `no_helper, ${endedAs(ran, ms, limit)}`, maybe: !notStarted(ran) }
+}
+
+/** Whether a program on Windows is given a while to go once the asking is over: where it was asked, and where it may have been. */
+const mayHaveHeard = (unasked: Unasked | undefined): boolean => !unasked || unasked.maybe
+
+/**
+ * What the log says of a program on Windows as Windows is asked to end it, by whether it had
+ * been asked to stop: with why, where it was not or may not have been. It says that the ending
+ * is asked for and not that it is done, since Windows may refuse: that the program has ended is
+ * said only once it is seen to have.
+ */
+const endingSaid = (pid: number, unasked: Unasked | undefined): string =>
+  unasked
+    ? `${unasked.maybe ? 'may not have been asked to stop' : 'could not be asked to stop'}, and Windows is asked to end it (pid ${pid}, ${unasked.code})`
+    : `did not stop when asked, and Windows is asked to end it (pid ${pid})`
+
+/** What the log says of a program on Windows that went in the while it was given, where the helper that asks it failed: how the helper failed is kept all the same. */
+const goneSaid = (pid: number, unasked: Unasked): string => `though the helper that asks it to stop failed (pid ${pid}, ${unasked.code})`
+
+/**
  * Asks a program to stop as Ctrl-C at a terminal would: the backend program stops cleanly on
- * that and on nothing else. Nothing when it was asked, and otherwise a word for why it could
- * not be.
+ * that and on nothing else. Nothing when it was asked, and otherwise why it could not be, or
+ * may not have been.
  *
  * Away from Windows that is a signal. Windows has none: there Ctrl-C is an event of the
  * console a program is attached to, and a program can only raise it on a console it is
@@ -2008,15 +2066,15 @@ function settleErased(folder: string, more: number, say: (line: string) => void)
  * given none: the helper then says `no_console`. Whoever asks on Windows therefore never
  * depends on the answer, and ends the program where it could not be asked (see `halt`).
  */
-function interrupt(pid: number): 'no_process' | 'no_console' | 'no_event' | 'no_helper' | undefined {
+function interrupt(pid: number): Unasked | undefined {
   // A number that is no process's own would mean every process in this program's group
-  if (!Number.isInteger(pid) || pid <= 1) return 'no_process'
+  if (!Number.isInteger(pid) || pid <= 1) return { code: 'no_process', maybe: false }
   if (process.platform !== 'win32') {
     try {
       process.kill(pid, 'SIGINT')
       return undefined
     } catch {
-      return 'no_process'
+      return { code: 'no_process', maybe: false }
     }
   }
   const script = [
@@ -2033,14 +2091,16 @@ function interrupt(pid: number): 'no_process' | 'no_console' | 'no_event' | 'no_
   // event already, and the program may have stopped on it since and its number gone to another
   // program, whose console a second helper would then reach; and nothing it printed can be
   // counted on to say how far it got, since what a child printed is not always all read once it
-  // is ended. So it is taken for a helper that failed, and the program is ended (see `halt`).
+  // is ended. So it is taken for a helper that failed and may have asked: the program is given
+  // its while to go, and is then ended (see `halt`).
+  const began = performance.now()
   const ran = runSync(
     'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-    { windowsHide: true, timeout: 30_000 },
+    { windowsHide: true, timeout: HELPER_MS },
     () => false,
   )
-  return ran.status === 0 ? undefined : ran.status === 3 ? 'no_console' : ran.status === 4 ? 'no_event' : 'no_helper'
+  return helped(ran, performance.now() - began, HELPER_MS)
 }
 
 /**
@@ -2242,10 +2302,15 @@ const ENDED_MS = 30_000
  * stopped the service has closed its door, so nothing new is asked of it, and what it was
  * doing is given a moment to finish. It is then asked as a console would ask it. Where it has
  * no console to hear on, or has not gone a short while after being asked, Windows is told to
- * end it. That is what a power cut does to it, and its database is made to come through that
- * whole. Ended so on a machine that goes on running, it has kept everything it had answered
- * for, and only what it was in the middle of is lost. Where Windows will not end it, or does
- * not say that it has ended, it has not: it is left running, and so is the lock.
+ * end it. Where the helper that asks failed without saying whether it had asked, the program
+ * may have been asked, and is given the same short while before it is ended. What is written
+ * down says which of these it was, and how the helper ended, so that a program that was not
+ * asked is not said to have been. It says that Windows is asked to end the program, and that the
+ * program has ended only once that is seen. Ending it is what a power cut does to it, and its
+ * database is made to come through that whole. Ended so on a machine that goes on running, it has kept
+ * everything it had answered for, and only what it was in the middle of is lost. Where Windows
+ * will not end it, or does not say that it has ended, it has not: it is left running, and so is
+ * the lock.
  */
 async function halt(child: Child, lock: Held, say: (line: string) => void): Promise<boolean> {
   // One that could not be started has no number, and is over as soon as that has been heard
@@ -2254,13 +2319,21 @@ async function halt(child: Child, lock: Held, say: (line: string) => void): Prom
   if (process.platform === 'win32') {
     await endedWithin(child, IN_FLIGHT_MS)
     const unasked = child.over() ? undefined : interrupt(child.pid)
-    if (!unasked) await endedWithin(child, HEARD_MS)
+    // One that was asked, or may have been, is given a while to go before it is ended
+    if (mayHaveHeard(unasked)) await endedWithin(child, HEARD_MS)
     if (!child.over()) {
-      say(`backend: did not stop when asked, and is ended (pid ${child.pid}${unasked ? `, ${unasked}` : ''})`)
+      // Said before Windows is asked, and the end only once it is seen: Windows may refuse
+      say(`backend: ${endingSaid(child.pid, unasked)}`)
       child.end()
       await endedWithin(child, ENDED_MS)
+      if (child.over()) {
+        say(`backend: has ended (pid ${child.pid})`)
+        return true
+      }
+    } else {
+      if (unasked?.maybe) say(`backend: has gone, ${goneSaid(child.pid, unasked)}`)
+      return true
     }
-    if (child.over()) return true
     say(`backend: could not be ended, and is left running (pid ${child.pid})`)
     lock.abandon()
     return false
@@ -2270,7 +2343,7 @@ async function halt(child: Child, lock: Held, say: (line: string) => void): Prom
     // It may have ended by itself in this very moment, which is as good
     await endedWithin(child, 5000)
     if (child.over()) return true
-    say(`backend: could not be asked to stop, and is left running (pid ${child.pid}, ${unasked})`)
+    say(`backend: could not be asked to stop, and is left running (pid ${child.pid}, ${unasked.code})`)
     lock.abandon()
     return false
   }
@@ -2362,6 +2435,7 @@ async function up(file: string, config: ServiceConfig, lock: Held, neverLoaded: 
       'IT_PORT names another port for It to count from.',
     )
   say(`backend: the program ended as soon as it was started (${endOf(end)})`)
+  backendEnded(end)
   if (end.code === 1 && last !== undefined && UNFINISHED.test(last))
     throw neverLoaded
       ? new Problem(
@@ -2506,6 +2580,7 @@ export async function loaded(site: string, signal?: AbortSignal, forMs = HEALTH_
  * version of It those came with, which may be run on it again.
  */
 export async function startBackend(config: ServiceConfig, say: (line: string) => void, signal?: AbortSignal): Promise<Running> {
+  step('lock')
   // The two looks share the time there is for asking Windows again for a list it did not give
   const budget = listingBudget()
   const lock = await takeLock(lockFile(), {
@@ -2522,6 +2597,7 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
     // Uninstall removes the settings before the lock's folder. A start that had read them
     // earlier must not recreate a backend once removal has reached that lock.
     if (!readConfig()) throw new Problem('It’s settings were removed before the service could start.', 'settings')
+    step('program')
     const file = await program(say, signal)
     await noneLeft(config, say, signal, undefined, budget)
     // A copy that holds what was erased goes first where its time is over, and whether a copy
@@ -2533,6 +2609,7 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
     // Where there is no database, whatever was noted was noted of one that is gone
     let note = database ? withUnsettled(readNote()) : {}
     notOlder(note)
+    step('database')
     const wanted = loadOf(config)
     const programChanges = database && note.release !== RELEASE
     const functionsChange = database && note.functions !== FUNCTIONS_HASH
@@ -2570,8 +2647,12 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
     }
     // What the person is told of a database that will not open: whether this program began it and never loaded a function into it
     const neverLoaded = !database || (note.made !== undefined && note.functions === undefined && note.unsettled === undefined)
+    step('backend')
+    const starting = performance.now()
     child = await up(file, config, lock, neverLoaded, say, signal)
+    tookSaid(say, 'backend_program_up', starting)
     say(`backend: started (pid ${child.pid})`)
+    step('functions')
     // It runs on the data: a program kept for another release is of no more use now. One that
     // cannot be removed now, as one that is still running on Windows cannot, is left for the next time.
     try {
@@ -2621,7 +2702,9 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
       note = { ...note, loading: FUNCTIONS_HASH }
       writeNote(note)
       try {
+        const loading = performance.now()
         await load(config, say, signal)
+        tookSaid(say, 'functions_load', loading)
         const { loading: _, behind: __, unsettled: ___, ...rest } = note
         // Only now is the database at this version of It, and nothing of it is unlearned
         note = { ...rest, functions: FUNCTIONS_HASH, functionsOf: VERSION, load: wanted, port: config.port }

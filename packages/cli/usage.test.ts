@@ -8,6 +8,7 @@ import http from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { SITE_FEATURES } from '@it/protocol'
 import { build } from 'esbuild'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { inHome } from './src/lib'
@@ -1146,6 +1147,8 @@ describe('what an event may hold', () => {
     ])
   })
   test('a command is counted by its own name, and anything else that was typed is "other"', () => {
+    // The commands an agent runs in a workspace and on a page are their own words, and not "other"
+    expect(['attention', 'doing', 'title', 'save', 'https'].map(usage.commandOf)).toEqual(['attention', 'doing', 'title', 'save', 'https'])
     expect(['create', 'tour', 'upgrade', '--version', '-v', undefined, '--help', 'my-secret-plan', 'constructor'].map(usage.commandOf)).toEqual([
       'create',
       'tour',
@@ -1165,8 +1168,54 @@ describe('what an event may hold', () => {
       'other',
       'other',
     ])
-    expect(['port_taken', 'backend_exited', undefined, 'a path /home/someone'].map(usage.failureOf)).toEqual(['port_taken', 'backend_exited', 'other', 'other'])
+    expect(['port_taken', 'backend_exited', undefined, 'a path /home/someone', 'constructor'].map(usage.failureOf)).toEqual([
+      'port_taken',
+      'backend_exited',
+      'other',
+      'other',
+      'other',
+    ])
     expect(['0.1.6', '0.2.0-rc.1', 'not a version'].map(usage.three)).toEqual(['0.1.6', '0.2.0', '0.0.0'])
+  })
+  test('the service that failed is counted by the code of the problem it ended with, for every code a start or a run of it can end with', () => {
+    // What the service's start can end with: the settings and the folder, fetching the backend
+    // program, the folder's lock, a backend program left from before, the database and the
+    // functions, and the door
+    const codes = [
+      'invalid',
+      'settings',
+      'not_set_up',
+      'blocked',
+      'record_unread',
+      'home_unfit',
+      'offline',
+      'checksum',
+      'unsupported',
+      'backend_releases',
+      'backend_program',
+      'lock_not_taken',
+      'already_running',
+      'still_running',
+      'cannot_list_processes',
+      'backend_older',
+      'copy_failed',
+      'database_unfinished',
+      'database_unopened',
+      'backend_silent',
+      'backend_exited',
+      'port_in_use',
+      'port_changed',
+      'functions_refused',
+      'settings_refused',
+      'port_taken',
+      'cannot_listen',
+    ]
+    expect(codes.map(usage.failureOf)).toEqual(codes)
+    // Where a command can end with the same problem, the word is the one `command.run` sends
+    for (const code of codes.filter((code) => usage.resultOf(code) !== 'other')) expect(usage.failureOf(code)).toBe(usage.resultOf(code))
+    // Every word is one the table allows, and "other" is left for what has no word
+    for (const code of [...codes, undefined, 'error']) expect(usage.ALLOWED['service.failed'].what).toContain(usage.failureOf(code))
+    expect(usage.failureOf('error')).toBe('other')
   })
   test('this machine is told in a few fixed words, each one the table allows, and never by its name', () => {
     told()
@@ -1193,6 +1242,53 @@ describe('what an event may hold', () => {
       ['display.paired', { screen: 'phone', sameMachine: false, first: true }],
       ['page.shown', { screen: 'tv', by: 'agent' }],
     ])
+  })
+  test('what the backend notes of workspaces and calls is recorded in its fixed words alone, and nothing of what was asked, typed or failed rides along', () => {
+    told()
+    const good: [string, Record<string, unknown>][] = [
+      ['workspace.started', { agent: 'codex' }],
+      ['workspace.began', { agent: 'claude-code', after: '10 to 60 seconds' }],
+      ['workspace.ended', { agent: 'codex', result: 'launched', why: 'none' }],
+      ['workspace.ended', { agent: 'pi', result: 'failed', why: 'folder_gone' }],
+      ['workspace.message', { agent: 'other' }],
+      ['workspace.stop_requested', { agent: 'claude-code' }],
+      ['attention.requested', { source: 'workspace', visual: true }],
+      ['attention.answered', { source: 'page', after: 'under 1 second' }],
+    ]
+    for (const [name, properties] of good) usage.recordNoted(name, JSON.stringify(properties))
+    // A failure's own words, a prompt beside the agent, a raw time, an id, a model, a result It has no word for
+    usage.recordNoted('workspace.ended', JSON.stringify({ agent: 'pi', result: 'failed', why: '/home/ana/garden is gone' }))
+    usage.recordNoted('workspace.started', JSON.stringify({ agent: 'codex', prompt: 'Plan the garden' }))
+    usage.recordNoted('workspace.began', JSON.stringify({ agent: 'codex', after: 12_345 }))
+    usage.recordNoted('attention.answered', JSON.stringify({ source: 'page', after: 'under 1 second', call: 'abcdefghijklmnopqrst' }))
+    usage.recordNoted('workspace.started', JSON.stringify({ agent: 'claude-opus-5-5' }))
+    usage.recordNoted('workspace.ended', JSON.stringify({ agent: 'codex', result: 'bound', why: 'none' }))
+    usage.recordNoted('attention.requested', JSON.stringify({ source: 'workspace' }))
+    expect(lines().map((l) => [l.name, l.properties])).toEqual(good)
+  })
+  test('what the backend notes of workspaces and calls is recorded nowhere where reporting is off', () => {
+    told()
+    writeFileSync(offFile(), 'command')
+    usage.recordNoted('workspace.started', JSON.stringify({ agent: 'codex' }))
+    usage.recordNoted('attention.answered', JSON.stringify({ source: 'page', after: 'under 1 second' }))
+    expect(waiting()).toEqual([])
+  })
+  test('what the site says it used is recorded as one of its fixed words with the kind of screen, and nothing else is', () => {
+    told()
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'phone', feature: 'hint_try' }))
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'computer', feature: 'page_over_3s' }))
+    // A word that is not one of them, a raw time, words typed, a property too many, and a screen by name
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'phone', feature: 'Plan the launch' }))
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'phone', feature: 'page_1234ms' }))
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'phone', feature: 'start_pressed', prompt: 'Plan the launch' }))
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'phone', feature: 'start_pressed', slug: 'a-page' }))
+    usage.recordNoted('site.used', JSON.stringify({ screen: 'Kitchen tablet', feature: 'start_pressed' }))
+    usage.recordNoted('site.used', JSON.stringify({ feature: 'start_pressed' }))
+    expect(lines().map((l) => [l.name, l.properties])).toEqual([
+      ['site.used', { screen: 'phone', feature: 'hint_try' }],
+      ['site.used', { screen: 'computer', feature: 'page_over_3s' }],
+    ])
+    expect(usage.ALLOWED['site.used'].feature).toEqual(SITE_FEATURES)
   })
   test('one event can be sent at once by the command that records it, as a batch like any other, and is not where reporting is off or has not begun', async () => {
     ownClock()
@@ -1296,7 +1392,7 @@ describe('what an event may hold', () => {
     })
     let interleaved = false
     let marked = false
-    let other: Promise<void> | undefined
+    let other: Promise<boolean> | undefined
     try {
       await withFiles(
         {
@@ -1484,7 +1580,7 @@ await sendNow('installation.removed', { age: 'under 1 day' })
     told()
     process.env.IT_TELEMETRY_URL = 'http://127.0.0.1:9/usage'
     const began = Date.now()
-    await expect(usage.sendNow('installation.removed', { age: 'under 1 day' })).resolves.toBeUndefined()
+    await expect(usage.sendNow('installation.removed', { age: 'under 1 day' })).resolves.toBe(false)
     expect(Date.now() - began).toBeLessThan(6000)
   })
   test('the page that tells people what is sent names every event, property and value', () => {
@@ -1496,8 +1592,21 @@ await sendNow('installation.removed', { age: 'under 1 day' })
         if (Array.isArray(may)) for (const value of may) expect(page, `${name}.${property}: ${value}`).toContain(`\`${value}\``)
       }
     }
+    // The service's failures are listed exactly, so that the page names no word that is not sent:
+    // its sentence on `what` runs up to the one on `phase`
+    const failed = page.split('\n').find((line) => line.startsWith('| `service.failed` |'))
+    expect(
+      [
+        ...(failed ?? '')
+          .split(' | ')[2]!
+          .split(' `phase`: ')[0]!
+          .matchAll(/`([a-z_]+)`/g),
+      ]
+        .map((m) => m[1])
+        .filter((word) => word !== 'what'),
+    ).toEqual([...usage.ALLOWED['service.failed'].what])
     // And no event that does not exist
-    const named = [...page.matchAll(/^\| `([a-z]+\.[a-z]+)` \|/gm)].map((m) => m[1])
+    const named = [...page.matchAll(/^\| `([a-z]+\.[a-z_]+)` \|/gm)].map((m) => m[1])
     expect(named.sort()).toEqual(Object.keys(usage.ALLOWED).sort())
     expect(page).toContain(usage.DEFAULT_URL)
     // Both variables that turn it off, the file that off is, and the header the request carries, are on the page
@@ -2315,5 +2424,48 @@ describe('what cannot be trusted', () => {
       next.stop()
     }
     expect(statSync(spool()).size).toBeLessThanOrEqual(256 * 1024)
+  })
+})
+
+describe('what an update is counted by', () => {
+  test('each event of an update holds only its fixed words and two versions of three numbers, and nothing the request or the error said', () => {
+    told()
+    usage.record('upgrade.available', { from: '0.1.45', to: '0.1.46' })
+    usage.record('upgrade.requested', { by: 'site', from: '0.1.45' })
+    usage.record('upgrade.current', { by: 'command', version: '0.1.45' })
+    usage.record('upgrade.failed', { by: 'command', from: '0.1.45', reason: 'checksum' })
+    expect(lines().map((l) => l.name)).toEqual(['upgrade.available', 'upgrade.requested', 'upgrade.current', 'upgrade.failed'])
+    for (const bad of [
+      () => usage.record('upgrade.available', { from: '0.1.45', to: '0.1.46-beta' } as never),
+      () => usage.record('upgrade.available', { from: '0.1.45', to: '../../etc' } as never),
+      () => usage.record('upgrade.requested', { by: 'site', from: '0.1.45', version: '9.9.9' } as never),
+      () => usage.record('upgrade.failed', { by: 'site', from: '0.1.45', reason: 'The disk at /home/ana is full' } as never),
+    ])
+      bad()
+    expect(lines()).toHaveLength(4)
+  })
+  test('why an update changed nothing is one of a few words, and never the words of the error', async () => {
+    const { Problem } = await import('./src/lib')
+    expect(usage.upgradeFailureOf(new Problem('x', 'offline'))).toBe('offline')
+    expect(usage.upgradeFailureOf(new Problem('x', 'checksum'))).toBe('checksum')
+    expect(usage.upgradeFailureOf(new Problem('x', 'upgrade_program'))).toBe('program')
+    expect(usage.upgradeFailureOf(new Problem('x', 'invalid'))).toBe('unsupported')
+    expect(usage.upgradeFailureOf(new Problem('x', 'error'))).toBe('other')
+    expect(usage.upgradeFailureOf(new Error('ENOSPC /home/ana'))).toBe('other')
+  })
+  test('what is recorded under the id taken before a wait is not recorded once reporting was turned off, or off and on again', () => {
+    told()
+    const before = usage.generation()
+    usage.recordUnder(before, 'upgrade.requested', { by: 'command', from: '0.1.45' })
+    expect(lines()).toHaveLength(1)
+    usage.set(false)
+    usage.recordUnder(before, 'upgrade.failed', { by: 'command', from: '0.1.45', reason: 'offline' })
+    usage.set(true)
+    usage.recordUnder(before, 'upgrade.failed', { by: 'command', from: '0.1.45', reason: 'offline' })
+    expect(lines()).toEqual([])
+    // Off, nothing is taken to record under at all
+    usage.set(false)
+    usage.recordUnder(usage.generation(), 'upgrade.requested', { by: 'command', from: '0.1.45' })
+    expect(lines()).toEqual([])
   })
 })
