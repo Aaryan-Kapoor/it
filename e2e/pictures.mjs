@@ -49,6 +49,24 @@ export async function pictures({ it, log, folder, phone = false }) {
   const browser = await (phone ? webkit : chromium).launch()
   try {
     const grid = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1120, height: 740 }, deviceScaleFactor: 2 })
+    if (phone) {
+      grid.on('pageerror', (e) => console.log('grid error', e.name))
+      grid.on('response', (response) => {
+        if (response.status() >= 400) console.log('grid response', response.request().resourceType(), response.status())
+      })
+      await grid.addInitScript(() => {
+        window.addEventListener('message', (e) => {
+          if (e.data?.type !== 'it:grid') return
+          console.log('grid copy ready')
+          e.ports[0].addEventListener('message', ({ data }) => {
+            if (data?.type === 'it:shot') console.log('grid copy answered', data.ok ? 'drawn' : data.why)
+          })
+        })
+      })
+      grid.on('console', (m) => {
+        if (m.text().startsWith('grid copy')) console.log(m.text())
+      })
+    }
     // Even if the grid could draw them itself, it gets no page documents in this check.
     if (!phone)
       await grid.route('**/*', (route) =>
@@ -62,7 +80,17 @@ export async function pictures({ it, log, folder, phone = false }) {
     for (const p of cards) {
       const cover = grid.locator(`a.cover[href="/p/${p.slug}"]`)
       const canvas = cover.locator('canvas.card-still[data-drawn]')
-      await canvas.waitFor({ timeout: 45000 })
+      try {
+        await canvas.waitFor({ timeout: 45000 })
+      } catch (err) {
+        console.log(
+          'cards, pictures, drawn',
+          await grid.locator('a.cover').count(),
+          await grid.locator('canvas.card-still').count(),
+          await grid.locator('canvas.card-still[data-drawn]').count(),
+        )
+        throw err
+      }
       const colour = await canvas.evaluate((el, [x, y]) => {
         const pixel = el.getContext('2d').getImageData(el.width * x, el.height * y, 1, 1)
         return [...pixel.data.slice(0, 3)]
