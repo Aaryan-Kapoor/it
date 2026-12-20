@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { chromium } from 'playwright'
+import { chromium, webkit } from 'playwright'
 
 const pages = [
   {
@@ -33,32 +33,36 @@ const pages = [
   },
 ]
 
-export async function pictures({ it, log, folder }) {
+export async function pictures({ it, log, folder, phone = false }) {
+  const cards = pages.map((p) => ({ ...p, slug: phone ? `phone-${p.slug}` : p.slug }))
   const kept = () => log().match(/pictures: drew a page here .*\(kept\)/g)?.length ?? 0
   const before = kept()
-  for (const p of pages) {
+  for (const p of cards) {
     const made = it(['create', p.title, '--id', p.slug, '--html', p.html, '--state', JSON.stringify(p.state ?? {})])
     assert.equal(made.code, 0, `could not publish ${p.slug}`)
   }
-  const end = Date.now() + 100_000
-  while (kept() < before + pages.length && Date.now() < end) await sleep(500)
-  assert.ok(kept() >= before + pages.length, 'the service did not keep both pictures before a browser was paired')
-  const browser = await chromium.launch()
+  if (!phone) {
+    const end = Date.now() + 100_000
+    while (kept() < before + pages.length && Date.now() < end) await sleep(500)
+    assert.ok(kept() >= before + pages.length, 'the service did not keep both pictures before a browser was paired')
+  }
+  const browser = await (phone ? webkit : chromium).launch()
   try {
-    const grid = await browser.newPage({ viewport: { width: 1120, height: 740 }, deviceScaleFactor: 2 })
+    const grid = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1120, height: 740 }, deviceScaleFactor: 2 })
     // Even if the grid could draw them itself, it gets no page documents in this check.
-    await grid.route('**/*', (route) =>
-      route.request().resourceType() === 'document' && route.request().frame() !== grid.mainFrame() ? route.abort() : route.continue(),
-    )
+    if (!phone)
+      await grid.route('**/*', (route) =>
+        route.request().resourceType() === 'document' && route.request().frame() !== grid.mainFrame() ? route.abort() : route.continue(),
+      )
     const site = it(['site', '--no-open'])
     assert.ok(site.json?.url, 'the service gave no pairing address')
     await grid.goto(site.json.url).catch(() => {
       throw new Error('could not reach the site')
     })
-    for (const p of pages) {
+    for (const p of cards) {
       const cover = grid.locator(`a.cover[href="/p/${p.slug}"]`)
       const canvas = cover.locator('canvas.card-still[data-drawn]')
-      await canvas.waitFor()
+      await canvas.waitFor({ timeout: 45000 })
       const colour = await canvas.evaluate((el, [x, y]) => {
         const pixel = el.getContext('2d').getImageData(el.width * x, el.height * y, 1, 1)
         return [...pixel.data.slice(0, 3)]

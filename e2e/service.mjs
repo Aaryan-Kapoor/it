@@ -12,7 +12,7 @@
 // is one, and it refuses where a service of that name is there already. It uses a folder of
 // its own for It and takes everything away at its end, whatever became of the checks.
 import './node.mjs'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -279,6 +279,25 @@ try {
     off.code === 0 && Boolean(gone),
     `${off.said.slice(-600)}\nnow: ${JSON.stringify(stands())}`,
   )
+
+  // Reuse the stopped service's folder, with machine drawing switched off. Only the paired
+  // browser can draw the new cards. A Mac has the WebKit we exercise at a phone's width.
+  if (macDefinition && gone && process.env.IT_E2E_PICTURES) {
+    const { pictures } = await import('./pictures.mjs')
+    const child = spawn(program, ['serve'], { env: { ...env, IT_OFFLINE_PICTURES: '0' }, stdio: 'ignore' })
+    const ended = new Promise((resolve) => child.once('close', resolve))
+    const name = 'a phone-sized WebKit grid fills in both missing pictures without a browser on the service'
+    try {
+      if (!(await until(answers, 60000))) throw new Error('the service did not start')
+      await pictures({ it, log: () => '', folder: process.env.IT_E2E_PICTURES, phone: true })
+      check(name, true)
+    } catch (err) {
+      check(name, false, err.message)
+    } finally {
+      child.kill()
+      await ended
+    }
+  }
 
   // A real launchd job deliberately takes five seconds to stop. Replacing it exercises the
   // unload boundary on macOS; the tests with a stand-in separately force several print polls.

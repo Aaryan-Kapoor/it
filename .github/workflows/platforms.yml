@@ -230,18 +230,7 @@ jobs:
           npm ci --ignore-scripts
           npx playwright install chromium --only-shell
           echo "IT_E2E_PICTURES=$RUNNER_TEMP/pictures" >> "$GITHUB_ENV"
-      - name: Check the Mac view with a single document
-        if: runner.os == 'macOS'
-        continue-on-error: true
-        run: |
-          node --input-type=module <<'JS'
-          import {readFileSync} from 'node:fs'
-          import {spawnSync} from 'node:child_process'
-          const script = readFileSync('packages/cli/src/serve/webkit.ts','utf8').split('`')[1]
-          const input = JSON.stringify({type:'text/html',body:Buffer.from('<h1>Drawing</h1>').toString('base64')})+'\n'
-          const out = spawnSync('/usr/bin/osascript',['-l','JavaScript','-e',script],{input,encoding:'utf8',timeout:20000})
-          console.log(out.status, out.stderr, out.stdout.slice(0,80))
-          JS
+          if [ "$RUNNER_OS" = macOS ]; then npx playwright install webkit; fi
       - name: Set It up as a person does, and have the system keep it
         env:
           PROGRAM: ${{ matrix.program }}
