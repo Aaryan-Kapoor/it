@@ -138,6 +138,11 @@ function functions() {
   return [...files]
 }
 
+/** The script of a page's still copy, which draws the page's picture, as `packages/runtime/build.mjs` builds it. */
+async function shooter() {
+  const r = await esbuild({ ...quiet, entryPoints: ['packages/runtime/src/still.ts'], format: 'iife', minify: true, target: 'es2020' })
+  return used(r.metafile)
+}
 /** The site, built by Vite as `npm run build -w web` builds it. */
 async function site() {
   const r = await vite({
@@ -213,10 +218,8 @@ const CARRIED = {
       file: 'src/vendor/jwt-decode/LICENSE',
     },
     // The client Convex gives programs that are not browsers has these three bundled into it.
-    // Its ws is the version Convex bundled, which need not be the ws installed beside it: the
-    // root package.json overrides the installed one, which only Convex's command line loads, so
-    // that one's license would not be the bundled version's. Its words are kept here, as the
-    // other two are.
+    // Its ws is the version Convex bundled, which need not be the ws installed beside it, so its
+    // words are kept here by that version, as the other two are.
     {
       name: 'ws',
       when: /\/dist\/esm\/browser\/simple_client-node\.js$/,
@@ -307,6 +310,7 @@ const PARTS = [
   ["The backend's functions", functions],
   ['The site', site],
   ['The script in every page', runtime],
+  ['The script that draws a still picture of a page', shooter],
 ]
 
 const packages = new Map()

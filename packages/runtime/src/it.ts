@@ -21,6 +21,10 @@ import {
   STORE_KEY,
 } from '@it/protocol'
 import { embeds } from './embeds'
+import { tallness } from './height'
+import { keysLeft } from './keys'
+import { carried, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
+import { seat } from './seat'
 
 interface Config {
   app: string
@@ -242,7 +246,9 @@ function emit(): void {
  */
 function post(to: MessagePort, message: PageToSite): void {
   try {
-    to.postMessage(message)
+    if (message.type === 'it:action' && answersOnWindow())
+      window.parent.postMessage(message, { targetOrigin: config.app, includeUserActivation: true } as WindowPostMessageOptions)
+    else to.postMessage(message)
   } catch {
     if (!('requestId' in message)) return
     const answer = waiting.get(message.requestId)
@@ -262,6 +268,17 @@ function send(message: PageToSite): void {
   if (port) post(port, message)
   else unsent.push(message)
 }
+
+// The small page of a call sends its answer on its window, where the browser can add its own word
+// on whether the person had just pressed, tapped or typed in this document, which no script can
+// set (`includeUserActivation`, which Chromium has), and the site takes the answer as the person's
+// only by that word. It goes only while the site has given this document a channel that says it
+// frames a call, and what the site says of it comes back over that channel, as for any action.
+// Everywhere else, and in any other page, an action goes over the channel.
+const STAMPS: boolean = typeof MessageEvent === 'function' && 'userActivation' in MessageEvent.prototype
+/** Whether the site frames this document as the small page of a call, as the channel in use says. */
+let framesCall = false
+const answersOnWindow = () => STAMPS && framesCall
 
 // The site ends what a document asked of the microphone or the camera at the first load of the
 // page's frame after it was asked for, since it cannot tell a document's own load from the next
@@ -332,6 +349,7 @@ function withKept(s: State, kept: State): State {
 
 function receive(message: SiteToPage): void {
   if (players.received(message)) return
+  if (agentSeat.received(message)) return
   if (message.type === 'it:state') {
     sent = isObject(message.state) ? message.state : {}
     revision = message.revision
@@ -370,7 +388,133 @@ function receive(message: SiteToPage): void {
   else if (message.type === 'it:microphone-sound' || message.type === 'it:microphone-state') heard(message)
   else if (message.type === 'it:fullscreen') fullscreenSaid(message.on === true, message.enabled === true)
   else if (message.type === 'it:progress') progressed(message.working, message.actions, message.notLoaded)
+  else if (message.type === 'it:version') {
+    // One at a time, each from where the last one left the document
+    const requestId = message.requestId
+    advancing = advancing
+      .then(() => advance(message))
+      .then(
+        (why) => send({ type: 'it:advanced', requestId, ok: why === null, ...(why === null ? {} : { why }) }),
+        () => send({ type: 'it:advanced', requestId, ok: false, why: 'the new version could not be read' }),
+      )
+  } else if (message.type === 'it:leaving') {
+    let carry: unknown = null
+    try {
+      carry = carried(document)
+    } catch {}
+    send({ type: 'it:carry', requestId: message.requestId, carry })
+  } else if (message.type === 'it:arrive') arrive(message.requestId, message.carry)
 }
+
+// ---------- a newer version of the page (live.ts) ----------
+
+/** The version this document shows: the one it was loaded as, or the one it has become since. */
+let versionNow = config.version
+let advancing: Promise<unknown> = Promise.resolve()
+/** Where a document of a page is shown from: its showing and the version it was loaded as, and then its own path. */
+const SHOWN_FROM = /^(\/s\/[^/]+\/v\/[0-9]+\/)(.+)$/
+const loaded = (): Promise<void> =>
+  document.readyState === 'loading' ? new Promise((done) => document.addEventListener('DOMContentLoaded', () => done(), { once: true })) : Promise.resolve()
+// What the page's file has open, ticked and typed in, before the person changes any of it
+void loaded().then(() => noteAsLoaded(document))
+// And every shadow root the page's script makes, from before any of its scripts has run: a closed one is found nowhere else
+noteShadowRoots(window)
+
+/**
+ * Becomes the version the site names, where this document stands. Answers null when it has, and
+ * otherwise why not, in which case the site shows the new version in a document of its own.
+ *
+ * Only a change to the page's styles is made here, and it is not this script that says the
+ * styles are all that changed, nor this script that moves its showing on. The backend offers
+ * only a version that differs in stylesheets and in at most one document, and the content
+ * service moves the showing on only where that document differs in nothing but the words of its
+ * `<style>` elements. Those are what this is handed. By then the addresses this document was
+ * loaded from give the new version's files, and it has the new styles once each stylesheet has
+ * been asked for again and has arrived.
+ */
+async function advance(to: Extract<SiteToPage, { type: 'it:version' }>): Promise<string | null> {
+  await loaded()
+  const from = SHOWN_FROM.exec(window.location.pathname)
+  let at: string | null = null
+  try {
+    if (from) at = decodeURIComponent(from[2]!)
+  } catch {}
+  if (!from || at === null) return 'the page is not shown from its own address'
+  if (!Number.isInteger(to.version) || to.version <= versionNow) return 'the page is of that version or a later one'
+  const changed = Array.isArray(to.changed) ? to.changed.filter((p): p is string => typeof p === 'string') : []
+  const sheets = changed.filter((path) => /\.css$/i.test(path))
+  // Another of the page's documents: this one may hold it, and cannot change it
+  if (changed.some((path) => path !== at && !sheets.includes(path))) return 'another of the page’s documents changed'
+  const why = await new Promise<string | null>((done) => {
+    const cannot = restyle(document, to.styles, sheets, { base: from[1]!, version: to.version }, undefined, (all) =>
+      done(all ? null : 'a stylesheet of the new version did not arrive'),
+    )
+    if (cannot !== null) done(cannot)
+  })
+  if (why === null) versionNow = to.version
+  return why
+}
+
+/** How long a document made ready behind another waits for its pictures and its lettering before it says it is to be seen. */
+const ARRIVE_MS = 1200
+
+/** What the document before this one was carrying, the last it was heard from. */
+let brought: unknown = null
+let arriving = false
+/** Whether this document has said it is to be seen. */
+let toBeSeen = false
+
+/**
+ * Puts back what the document before this one was carrying, once this one has drawn itself, and
+ * says when it is to be seen. The site may bring what was carried a second time, with what the
+ * person did in the old document meanwhile: it is the last that is put back, and at once where
+ * this document has already said it is to be seen.
+ */
+function arrive(requestId: string, carry: unknown): void {
+  const again = arriving
+  arriving = true
+  brought = carry
+  const put = () => {
+    try {
+      putBack(document, brought)
+    } catch {}
+  }
+  if (toBeSeen) {
+    put()
+    send({ type: 'it:settled', requestId })
+    return
+  }
+  let told = false
+  const tell = () => {
+    if (told) return
+    told = true
+    toBeSeen = true
+    // Once more, for what the page drew since: a field that was not there yet has its words now
+    put()
+    send({ type: 'it:settled', requestId })
+  }
+  // Already on its way to being seen: it says so to this asking too, when it is
+  if (again) return void whenSeen.push(tell)
+  whenSeen.push(tell)
+  const started = Date.now()
+  const all = () => {
+    for (const each of whenSeen.splice(0)) each()
+  }
+  const settle = () => {
+    // The page draws itself from its state, which comes a moment after its channel
+    if (!arrived && Date.now() - started < 500) return void setTimeout(settle, 25)
+    put()
+    // Said once the page has what it shows and the browser has drawn it, or a moment later where it has not by then
+    const drawn = () => requestAnimationFrame(() => requestAnimationFrame(all))
+    const whole =
+      document.readyState === 'complete' ? Promise.resolve() : new Promise<void>((done) => window.addEventListener('load', () => done(), { once: true }))
+    const lettered = (document as Document & { fonts?: { ready?: Promise<unknown> } }).fonts?.ready ?? Promise.resolve()
+    void Promise.all([whole, lettered]).then(drawn, drawn)
+    setTimeout(all, Math.max(250, ARRIVE_MS - (Date.now() - started)))
+  }
+  void loaded().then(() => setTimeout(settle, 0))
+}
+const whenSeen: (() => void)[] = []
 
 // Whether the page's agent is at work, and where the things done on the page have got to, as the
 // site says to every page: whether a turn of the page's conversation is running, and whether each
@@ -561,6 +705,19 @@ function store(key: string, value: unknown): Promise<unknown> {
 // Players and maps from the providers on It's list, which the site hosts over the page where the
 // site says that it does (embeds.ts)
 const players = embeds(send, id)
+// Where the page wants the seat of its workspace's agent, told to a site that draws one (seat.ts).
+// Nothing of it is held for a channel to come: where the seat goes is told afresh over each
+const agentSeat = seat((message) => {
+  if (port) post(port, message)
+})
+// How tall this document is, told to a site that frames it as the small page of a call (height.ts)
+const tall = tallness((message) => {
+  if (port) post(port, message)
+})
+// The keys the small page of a call leaves alone, told to a site that goes from one call to the next by them (keys.ts)
+const keysOfCall = keysLeft((message) => {
+  if (port) post(port, message)
+})
 
 /** What a page is told of a value it kept with a site that takes one at a time, which was on its way when its channel to the site was lost. */
 const LOST = 'The page lost its channel to It for a moment, so this may not have been kept. Keep it again.'
@@ -578,7 +735,11 @@ function lost(): void {
   port.onmessage = null
   port.close()
   port = null
+  framesCall = false
   players.lost()
+  agentSeat.lost()
+  tall.lost()
+  keysOfCall.lost()
   // What was asked of the microphone or the camera and not answered is held again, before what
   // was held still, and sent over the next channel once the site has counted this document's
   // load there: the site ended whatever it had begun for it as it let the channel go
@@ -630,6 +791,7 @@ window.addEventListener('message', (e) => {
   if (type !== 'it:port' || !e.ports[0] || port) return
   port = e.ports[0]
   channel = typeof e.data.v === 'number' ? e.data.v : 0
+  framesCall = e.data.call === true
   siteDoes = {
     media: e.data.media === true,
     sound: e.data.sound === true,
@@ -645,6 +807,9 @@ window.addEventListener('message', (e) => {
     else post(port, m)
   }
   players.hosted(e.data.embeds === true)
+  agentSeat.opened(e.data.seat === true)
+  tall.opened(e.data.call === true)
+  keysOfCall.opened(e.data.call === true)
   sendHeld()
   flush()
 })
@@ -653,7 +818,7 @@ window.addEventListener('message', (e) => {
 let doc = id()
 function hello(attempt = 0): void {
   if (port || attempt > 40) return
-  window.parent.postMessage({ type: 'it:hello', v: 1, doc } satisfies PageToSite, config.app)
+  window.parent.postMessage({ type: 'it:hello', v: 1, doc, live: true } satisfies PageToSite, config.app)
   setTimeout(() => hello(attempt + 1), 250)
 }
 
@@ -1433,7 +1598,7 @@ let preparing = 0
 function action(name: string, data?: unknown, sending?: Sending): Promise<unknown> {
   if (!name) return Promise.reject(new Error('action(name): a name is required'))
   // What the person was looking at is as it was when they acted, not when the action leaves
-  const at = { clientActionId: id(), contentVersion: config.version, baseStateRevision: revision }
+  const at = { clientActionId: id(), contentVersion: versionNow, baseStateRevision: revision }
   const carried = data ?? {}
   const post = (payload: unknown) => {
     const envelope: ActionEnvelope = { v: 1, ...at, name, payload }
@@ -2374,7 +2539,9 @@ function exitFullscreen(): Promise<void> {
 
 const api = {
   id: config.id,
-  version: config.version,
+  get version() {
+    return versionNow
+  },
   get state() {
     return state
   },
@@ -2448,6 +2615,15 @@ const api = {
   get isFullscreen() {
     return itsFullscreen ? itsElement() !== null : browsersFullscreen() !== null
   },
+  /**
+   * Whether It draws the seat of this page's agent over the page now, as it does where the page is
+   * shown in its workspace. While it does, the page's `<html>` carries `data-it-seat`.
+   */
+  get seat() {
+    return agentSeat.shown
+  },
+  /** Calls `fn(shown)` whenever `It.seat` changes, and at once where it is true. Returns how to stop hearing. */
+  onSeat: agentSeat.onSeat,
 }
 
 Object.defineProperty(window, 'It', { value: api, writable: false })

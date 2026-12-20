@@ -267,3 +267,95 @@ describe('what the service takes', () => {
     expect(await t.query(internal.counted.picture, {})).toEqual({ pages: 101, displays: 0, machines: 1, conversations: 101, push: false })
   })
 })
+
+describe('what the site says it used', () => {
+  /** A phone, registered, and how it says that one of the site's own controls was used. */
+  async function phoneOf(h: Awaited<ReturnType<typeof household>>) {
+    const phone = await h.browser('phone')
+    await phone.mutation(api.displays.register, { key: key('phone'), userAgent: PHONE })
+    const told = async () => (await phone.query(api.displays.mine, { key: key('phone') }))?.counting
+    const used = (feature: string, generation: number, k = key('phone')) =>
+      phone.mutation(api.displays.used, { key: k, feature: feature as 'hint_try', generation })
+    return { phone, told, used }
+  }
+
+  test('nothing while counts are not being sent, and the display is told they are not', async () => {
+    const h = await household()
+    const { told, used } = await phoneOf(h)
+    // The service has said nothing yet of whether counts are sent
+    expect(await told()).toBeNull()
+    expect(await used('hint_try', 0)).toBeNull()
+    await h.counting(false)
+    expect(await told()).toBeNull()
+    expect(await used('hint_try', 0)).toBeNull()
+    expect(await h.notes()).toEqual([])
+  })
+
+  test('is noted under the generation the display was told, as the kind of screen and the one word, and nothing else', async () => {
+    const h = await household()
+    const { told, used } = await phoneOf(h)
+    await h.counting(true)
+    expect(await told()).toBe(0)
+    await used('hint_try', 0)
+    await used('page_1s_to_3s', 0)
+    const rows = await h.t.run((ctx) => ctx.db.query('counted').collect())
+    expect(rows.map((r) => [r.name, JSON.parse(r.properties), r.generation])).toEqual([
+      ['site.used', { screen: 'phone', feature: 'hint_try' }, 0],
+      ['site.used', { screen: 'phone', feature: 'page_1s_to_3s' }, 0],
+    ])
+  })
+
+  test('a use from before counts were turned off and on again is never counted, even once they are on', async () => {
+    const h = await household()
+    const { told, used } = await phoneOf(h)
+    await h.counting(true)
+    expect(await told()).toBe(0)
+    await h.counting(false)
+    // Held while offline, and sent once the browser is back: counts are off, and the generation has moved on
+    expect(await used('start_pressed', 0)).toBeNull()
+    await h.counting(true)
+    expect(await told()).toBe(1)
+    expect(await used('start_pressed', 0)).toBeNull()
+    expect(await h.notes()).toEqual([])
+    await used('start_pressed', 1)
+    expect(await h.t.mutation(internal.counted.take, {})).toMatchObject({ notes: [{ name: 'site.used' }] })
+  })
+
+  test('only one of the listed words, and nothing can ride along with it', async () => {
+    const h = await household()
+    const { phone, used } = await phoneOf(h)
+    await h.counting(true)
+    await expect(used('Plan the launch for Thursday', 0)).rejects.toThrow()
+    await expect(used('site.used', 0)).rejects.toThrow()
+    await expect(phone.mutation(api.displays.used, { key: key('phone'), feature: 'hint_try', generation: 0, words: 'private' } as never)).rejects.toThrow()
+    expect(await h.notes()).toEqual([])
+  })
+
+  test('only for the display the calling browser is: no other key, no other browser, and no machine', async () => {
+    const h = await household()
+    const { used } = await phoneOf(h)
+    await h.counting(true)
+    expect(await used('hint_try', 0, key('nobody'))).toBeNull()
+    expect(await used('hint_try', 0, 'not a key')).toBeNull()
+    // The owner's laptop may act for the phone in other ways, and does not say what the phone used
+    const laptop = await h.browser('laptop')
+    await laptop.mutation(api.displays.register, { key: key('laptop'), userAgent: LAPTOP })
+    expect(await laptop.mutation(api.displays.used, { key: key('phone'), feature: 'hint_try', generation: 0 })).toBeNull()
+    expect(await h.notes()).toEqual([])
+    const machine = h.t.withIdentity({ issuer: SITE, subject: 'owner', kind: 'machine' })
+    await expect(machine.mutation(api.displays.used, { key: key('phone'), feature: 'hint_try', generation: 0 })).rejects.toThrow()
+    await laptop.mutation(api.displays.used, { key: key('laptop'), feature: 'hint_try', generation: 0 })
+    expect(await h.notes()).toEqual([{ name: 'site.used', screen: 'computer', feature: 'hint_try' }])
+  })
+
+  test('no more often than a display may say it, and a display past that is answered all the same', async () => {
+    const h = await household()
+    const { used } = await phoneOf(h)
+    await h.counting(true)
+    for (let i = 0; i < 30; i++) expect(await used('composer_click', 0)).toBeNull()
+    expect(await h.notes()).toHaveLength(20)
+    vi.advanceTimersByTime(60_000)
+    for (let i = 0; i < 30; i++) await used('composer_click', 0)
+    expect(await h.notes()).toHaveLength(26)
+  })
+})

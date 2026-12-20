@@ -52,6 +52,12 @@ const tabReport = v.object({
   version: v.optional(v.number()),
 })
 
+/** What a machine offers to choose for one way of starting: its models, each as the app's command takes it and as a person reads it, and its efforts. */
+export const startModelOffer = v.object({
+  models: v.array(v.object({ id: v.string(), label: v.string(), efforts: v.optional(v.array(v.string())) })),
+  efforts: v.array(v.string()),
+})
+
 export default defineSchema({
   // A person. There is one, whose subject is `owner`, made when the first machine is enrolled.
   users: defineTable({
@@ -74,6 +80,8 @@ export default defineSchema({
     stagingBytes: v.number(),
     /** The bytes of the files sent with actions that It holds for the person, kept or still arriving. */
     fileBytes: v.optional(v.number()),
+    /** The last number given out in the one order the person's clicks and stops are written in (see lib/tally.ts). None until the first is. */
+    sequence: v.optional(v.number()),
   }).index('by_user', ['userId']),
 
   // How things stand with the tour an agent gives of It, kept apart from the person's own
@@ -114,6 +122,25 @@ export default defineSchema({
     .index('by_conversation', ['machineId', 'harness', 'sessionId'])
     .index('by_user', ['userId'])
     .index('by_ended', ['endedAt']),
+
+  // When a conversation was last heard from again on a machine, as that machine numbers such
+  // times (`returns` on the machine). What the machine set aside for the conversation before then
+  // is given back, and a setting aside that was decided before then sets nothing aside: a
+  // delivery that gives up just as its conversation comes back is told apart from one that
+  // gives up after, by the number each taking of a click is made under. One record for each
+  // conversation a machine has heard from again, kept for a month after the last time. Kept
+  // apart from the machine's record for what `turns` is kept apart for.
+  deliveryReturns: defineTable({
+    userId: v.id('users'),
+    machineId: v.id('machines'),
+    harness: v.string(),
+    sessionId: v.string(),
+    generation: v.number(),
+    at: v.number(),
+  })
+    .index('by_user', ['userId'])
+    .index('by_machine_session', ['machineId', 'harness', 'sessionId'])
+    .index('by_at', ['at']),
 
   // A browser that was paired, for as long as it stays paired. What its cookie holds is a
   // secret that is never kept here: only the hash of it, which is what it is found by.
@@ -213,6 +240,8 @@ export default defineSchema({
     reportedAt: v.optional(v.number()),
     /** When the person last clicked, tapped or typed on the site there, to within ten seconds. */
     usedAt: v.optional(v.number()),
+    /** How large the site's window there was, in CSS pixels, as its newest tab to say so said, and when: what the site draws the display as (`screenShape`). Kept when its reports run out. */
+    viewport: v.optional(v.object({ width: v.number(), height: v.number(), at: v.number() })),
   })
     .index('by_display', ['displayId'])
     .index('by_user', ['userId'])
@@ -298,6 +327,20 @@ export default defineSchema({
      * they choose, from a browser of their own.
      */
     wakeModes: v.optional(v.array(v.object({ harness: v.string(), mode: v.string() }))),
+    /**
+     * The starts its connector can make, by their routes (`startRoute`): an app's name, or a way
+     * and an app's name, as `t3:codex`. A workspace is started on a machine only for a route it
+     * names here, as its connector last said in its report. An It from before workspaces says none.
+     */
+    starts: v.optional(v.array(v.string())),
+    /** The folders its conversations have run in, newest first, as its connector last said: what the composer offers for this machine. */
+    folders: v.optional(v.array(v.object({ path: v.string(), name: v.string(), at: v.number() }))),
+    /**
+     * The models and the efforts a start may choose, by the route of each way of starting, as its
+     * connector last said (`StartModels`, kept as `startModelsOf` cleans it). A start chooses a
+     * model or an effort only where this offers it for its route.
+     */
+    startModels: v.optional(v.record(v.string(), startModelOffer)),
     /** The conversations this machine is running now because It reopened them, each since when, and whether someone has asked for it to be stopped. */
     runs: v.optional(
       v.array(
@@ -312,8 +355,21 @@ export default defineSchema({
         }),
       ),
     ),
-    /** The last few conversations a person stopped, and when: what was waiting for one by then is not reopened for. */
-    stops: v.optional(v.array(v.object({ harness: v.string(), sessionId: v.string(), at: v.number(), run: v.optional(v.string()) }))),
+    /**
+     * The last few conversations a person stopped, when, and where the stop stands in the order
+     * the person's clicks and stops are written in (`sequence`): what was waiting for one by then
+     * is not reopened for. A stop with no place in that order was made before stops had one, and
+     * is before every click that has one.
+     */
+    stops: v.optional(
+      v.array(v.object({ harness: v.string(), sessionId: v.string(), at: v.number(), run: v.optional(v.string()), sequence: v.optional(v.number()) })),
+    ),
+    /**
+     * That the stops kept here from before stops had a place in that order have been seen to:
+     * what each took and its own steps left waiting is dropped in steps of its own
+     * (`artifacts.clearOldStops`). A machine that has not been looked at yet says nothing.
+     */
+    stopsCleared: v.optional(v.boolean()),
     /**
      * The Claude Code conversations open at a person's keyboard on this machine whose add-on its
      * connector does not hear, as one that was already open when the add-on was installed or
@@ -330,12 +386,20 @@ export default defineSchema({
     replaces: v.optional(v.id('machines')),
     /** And the later identity that took this one's place, so that what was on its way here finds where to go. */
     replacedBy: v.optional(v.id('machines')),
+    /**
+     * How many times a conversation has been heard from again on this machine. Each such time
+     * takes the next number as its own (`deliveryReturns`), so that one is always told from the
+     * one before it, also once the record of the one before has been let go of.
+     */
+    returns: v.optional(v.number()),
     ...invitedBy,
   })
     .index('by_user', ['userId', 'revoked'])
     .index('by_revoked', ['revoked', 'revokedAt'])
     .index('by_machine', ['byMachine', 'revoked'])
-    .index('by_session', ['bySession', 'revoked']),
+    .index('by_session', ['bySession', 'revoked'])
+    // The machines whose stops from before stops had a place have not been seen to yet
+    .index('by_stops_cleared', ['stopsCleared']),
 
   projects: defineTable({
     userId: v.id('users'),
@@ -363,6 +427,8 @@ export default defineSchema({
     machineId: v.optional(v.id('machines')),
     session: v.optional(session),
     agent: v.optional(v.string()),
+    /** When the conversation that has it last opened it (`displays.show`): a workspace bound afterwards shows the one its conversation opened last. */
+    openedAt: v.optional(v.number()),
     pinned: v.optional(v.boolean()),
     folder: v.optional(v.string()),
     order: v.optional(v.number()),
@@ -372,8 +438,18 @@ export default defineSchema({
     actionSeq: v.optional(v.number()),
     /** When a person last stopped the agent from this page: what was done on the page up to then is delivered to nobody, whoever the page belongs to by now. */
     stoppedThrough: v.optional(v.number()),
+    /** Where that stop stands in the order the person's clicks and stops are written in, which is what tells what was done up to it. A page stopped before stops had a place has none. */
+    stoppedSequence: v.optional(v.number()),
     /** What the page's agent last said above the page, in its own words, and when. */
     said: v.optional(v.object({ text: v.string(), at: v.number() })),
+    /**
+     * Set on the one record of a workspace's own that holds what the workspace is sent (its start,
+     * and what the person types to it), so that those travel by the actions' own delivery. Such a
+     * record is never published, and is no page: nothing that finds a page by its id or its slug
+     * finds it (`ownArtifact`, `artifactBySlug`), and no list of pages shows it. Its slug is the
+     * workspace's id after a dot, which is no slug a page may have.
+     */
+    workspace: v.optional(v.id('workspaces')),
   })
     .index('by_user_slug', ['userId', 'slug'])
     .index('by_user_updated', ['userId', 'updatedAt'])
@@ -456,6 +532,10 @@ export default defineSchema({
   // many names it took a value away from are still kept (`gone`), and the revision before which
   // a display is sent the whole state again rather than what changed (`floor`). A record that
   // does not say how many values the page keeps has none of these, and they are counted afresh.
+  //
+  // `keptFrom` is the revision at which everything the page keeps was last written afresh, as
+  // a change to thousands of its values at once is made. A record of a value from before that
+  // revision is no part of the state, and waits to be removed.
   revisions: defineTable({
     artifactId: v.id('artifacts'),
     revision: v.number(),
@@ -466,6 +546,7 @@ export default defineSchema({
     keptBytes: v.optional(v.number()),
     gone: v.optional(v.number()),
     floor: v.optional(v.number()),
+    keptFrom: v.optional(v.number()),
   }).index('by_artifact', ['artifactId']),
 
   // What a page keeps for itself with It.store, one record for each name it keeps something
@@ -473,7 +554,8 @@ export default defineSchema({
   // page is sent that value alone. A name the page took its value away from is kept a while
   // with no value (`gone`), so that a display which had the value is told that it went.
   // `revision` is the page's revision when the value was last set or taken away, and `bytes`
-  // is what the value comes to in the page's state as JSON, under its name.
+  // is what the value comes to in the page's state as JSON, under its name. Each index ends in
+  // the revision, so that the records from before the page's `keptFrom` are never read as its state.
   stored: defineTable({
     artifactId: v.id('artifacts'),
     key: v.string(),
@@ -483,9 +565,27 @@ export default defineSchema({
     revision: v.number(),
     bytes: v.number(),
   })
-    .index('by_artifact_key', ['artifactId', 'key'])
+    .index('by_artifact_key', ['artifactId', 'key', 'revision'])
     .index('by_artifact_gone', ['artifactId', 'gone', 'revision'])
     .index('by_artifact_revision', ['artifactId', 'revision']),
+
+  // What a change that wrote all a page keeps afresh left behind and is still to be removed: the
+  // records of the page's values from before the revision `before`, which is never later than
+  // the page's `keptFrom`. It is written in the same function as the change, so no record is
+  // left behind that is not noted here, and it goes with the last of them, or with the page.
+  // They are removed a batch at a time, each batch asking for the next. `atOnce` is how many
+  // records a batch removes, `nextAt` is when the next batch is due, by which one that never
+  // came is found, and `turn` counts the times the removing was started, so that a batch from
+  // before the last start does nothing.
+  leftBehind: defineTable({
+    artifactId: v.id('artifacts'),
+    before: v.number(),
+    atOnce: v.number(),
+    nextAt: v.number(),
+    turn: v.number(),
+  })
+    .index('by_artifact', ['artifactId'])
+    .index('by_next', ['nextAt']),
 
   // Something a person did on a page. Stored before anything tries to deliver it.
   actions: defineTable({
@@ -530,6 +630,12 @@ export default defineSchema({
     leaseMachineId: v.optional(v.id('machines')),
     /** The machine that gave up delivering it by itself. Until its page changes hands it is left out of what connectors are offered, and still waits for `it wait` and the site. */
     parkedBy: v.optional(v.id('machines')),
+    /**
+     * Which time of its conversation being heard from again on that machine was the last when it
+     * was set aside, as `deliveryReturns` numbers them: the next time gives it back. None where
+     * it was set aside before these were numbered, which is before the first.
+     */
+    parkedGeneration: v.optional(v.number()),
     /** When the person last asked, from the page, for it to be tried again after it was set aside. A machine that gave up on it before then forgets that it did. */
     retriedAt: v.optional(v.number()),
     /**
@@ -542,6 +648,32 @@ export default defineSchema({
      */
     heldBack: v.optional(v.object({ by: v.id('machines'), why: v.string() })),
     leaseExpiresAt: v.optional(v.number()),
+    /**
+     * The last taking of it to be handed over: the receipt that taking is known by, which the
+     * machine that took it made, the conversation it was taken for, where it was taken for one,
+     * the machine, and which time of that conversation being heard from again on that machine
+     * was the last by then. Kept when the hold ends, so that a hand-over that was made can still
+     * be confirmed by its receipt until the click is taken again. A taking with no receipt was
+     * made by an It from before receipts, and a click with none of this was last taken by
+     * functions from before it was kept.
+     *
+     * `earlier` holds the receipts of the takings before the last, the newest of them last and
+     * at most thirty-two: a click is not taken again under a receipt that an earlier taking of
+     * it was made under, however late the asking arrives. None where the click was taken once,
+     * or was last taken by functions from before these were kept. `gaveUp` says that the taking
+     * has given up on the click, which was set aside or sent on to its page's new owner for it:
+     * said again once the click is back, that sets nothing aside.
+     */
+    claim: v.optional(
+      v.object({
+        receipt: v.optional(v.string()),
+        session: v.union(session, v.null()),
+        machineId: v.id('machines'),
+        generation: v.optional(v.number()),
+        earlier: v.optional(v.array(v.string())),
+        gaveUp: v.optional(v.boolean()),
+      }),
+    ),
     route: v.optional(v.string()),
     /** The machine that said it was handed over, where a machine did: a machine that was at work on it and did not hand it over itself has lost it to that one. */
     handedBy: v.optional(v.id('machines')),
@@ -559,11 +691,39 @@ export default defineSchema({
      * recorded before It numbered them.
      */
     seq: v.optional(v.number()),
+    /** Typed above a page by a paired screen's browser, and not the owner's: never offered under a workspace as the person's words (`byPerson`). */
+    screenTyped: v.optional(v.literal(true)),
+    /**
+     * The workspace it is offered under (`offeredUnder`): the one whose own it is, where it is its
+     * start or what the person typed to it, and the one whose conversation a page belongs to, where
+     * the person did it on that page. The inbox offers these to the workspace's machine by themselves.
+     */
+    workspaceId: v.optional(v.id('workspaces')),
+    /** The call it answered, where the small page of a call sent it (attention.ts): the call's id, and its agent's sentence, kept with the action since the call is closed by it. */
+    call: v.optional(v.object({ id: v.string(), sentence: v.string() })),
+    /**
+     * Its place in the one order all of the person's clicks and stops are written in, on whatever
+     * page (`seq` is its number on its own page): taken in the step that records it, so that a
+     * stop written before it has a lower number and one written after it a higher, whatever the
+     * backend's clock said at either. A click recorded before clicks had a place has none, and is
+     * before every stop that has one.
+     */
+    sequence: v.optional(v.number()),
+    /** The stop that dropped it, by that stop's place in the same order, where a stop that has one did. */
+    stoppedSequence: v.optional(v.number()),
   })
     .index('by_artifact_client', ['artifactId', 'clientActionId'])
     // A page's waiting clicks in the order `delivery.waitingPage` reads them: those recorded
     // before they were numbered first, then by number
     .index('by_artifact_seq', ['artifactId', 'delivery', 'seq'])
+    // A page's clicks in the order they were written, those from before they had a place first:
+    // what was done last on a page is told by this, and what a stop is to drop of it. Those
+    // that wait are kept by when they were made as well, after their place, and by when they
+    // arrived after that: of the ones with no place, a step of a stop that has none reads those
+    // made up to its moment, and of those kept before It kept when a click was made, those that
+    // arrived up to it, and no others
+    .index('by_artifact_sequence', ['artifactId', 'sequence'])
+    .index('by_artifact_delivery_sequence', ['artifactId', 'delivery', 'sequence', 'madeAt', 'createdAt'])
     .index('by_route', ['machineId', 'delivery', 'harness', 'sessionId', 'createdAt'])
     // By when each click was made: a harness's queue and a closed conversation are offered
     // clicks by these, so that what was made before Auto-wake's cutoff, or before a stop, is
@@ -580,13 +740,196 @@ export default defineSchema({
     // One person's clicks for one conversation by whose they are to deliver, oldest first: with
     // no machine and not set aside, they are the ones any of the person's machines may take
     .index('by_user_route', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'createdAt'])
+    // The same in the order they were written, which is the order a stop drops them by, and
+    // those with no place in it by when they were made, which is what a stop that has none drops by
+    .index('by_user_route_sequence', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'sequence', 'madeAt', 'createdAt'])
     // The same by when each was made: a conversation held in a thread of T3 Code is asked for
     // only what was made after a moment, and what was made before it is outside what is read
     .index('by_user_route_made', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'madeAt'])
+    // What a machine set aside for a conversation, by which time of its being heard from again
+    // was the last by then: a later time gives back what was set aside before it, and no more
+    .index('by_user_parked', ['userId', 'delivery', 'harness', 'sessionId', 'machineId', 'parkedBy', 'parkedGeneration'])
     .index('by_delivery_created', ['delivery', 'createdAt'])
     .index('by_delivery_handed', ['delivery', 'handedAt'])
     .index('by_delivery_lease', ['delivery', 'leaseExpiresAt'])
-    .index('by_lease_machine', ['leaseMachineId', 'delivery', 'createdAt']),
+    .index('by_lease_machine', ['leaseMachineId', 'delivery', 'createdAt'])
+    // What waits for one machine's workspaces, workspace by workspace and oldest first in each.
+    // Every other click has no workspace, and stands before all of these in the index, where a
+    // read that begins after the empty id never comes to it
+    .index('by_machine_workspace', ['machineId', 'delivery', 'workspaceId', 'madeAt']),
+
+  // An agent the person started from It's site: one conversation, begun on a machine, in a
+  // folder, by one agent app, and the pages that conversation makes. What it is sent travels as
+  // actions on a record of its own (`page`). What changes as its agent works, its words and
+  // what it says it is doing, is kept apart in `workspaceNow`, so that a list of pages, which
+  // reads which workspace each belongs to, is not asked for again each time an agent says it.
+  workspaces: defineTable({
+    userId: v.id('users'),
+    /** Its id (`WORKSPACE_ID`), which the site's address and the started app carry. */
+    key: v.string(),
+    machineId: v.id('machines'),
+    harness: v.string(),
+    /** `t3` where T3 Code holds the conversation in a thread. */
+    via: v.optional(v.literal('t3')),
+    /** The app's own id for the conversation, once It knows it (`workspaces.bind`). */
+    conversation: v.optional(v.string()),
+    folder: v.string(),
+    /** One of `startModes(harness)`, or absent for the app's default. */
+    mode: v.optional(v.string()),
+    /** The model and the effort chosen for its start, as its machine offered them, or absent for the app's own default. */
+    model: v.optional(v.string()),
+    effort: v.optional(v.string()),
+    title: v.string(),
+    /** Who last named it: a name the person gave is not replaced by one the agent gives. */
+    titledBy: v.optional(v.union(v.literal('person'), v.literal('agent'))),
+    /** The record its actions are kept on. */
+    page: v.id('artifacts'),
+    /** Its start, as an action, which is recorded in the same step as the workspace is made. Its record goes a week after it was handed over, as every action's does. */
+    start: v.optional(v.id('actions')),
+    /** The id the site gave the start, by which the same start sent twice is one. */
+    clientId: v.string(),
+    /** The start's run, as its machine said it began: its name with It, and since when. */
+    run: v.optional(v.object({ name: v.string(), since: v.number() })),
+    /** How the start's run ended, as its machine said, with the app's exit code where it said one. */
+    ended: v.optional(
+      v.object({
+        at: v.number(),
+        outcome: v.union(v.literal('ok'), v.literal('failed'), v.literal('stopped')),
+        failure: v.optional(v.string()),
+        code: v.optional(v.number()),
+      }),
+    ),
+    /** When its machine first took its start, first said the start's run began, and first said which conversation it runs in: the steps of its start, for the site to time. */
+    claimedAt: v.optional(v.number()),
+    beganAt: v.optional(v.number()),
+    boundAt: v.optional(v.number()),
+    /** Set where the person pinned it to the top of their workspaces. */
+    pinned: v.optional(v.boolean()),
+    /** When the person last asked for it to stop. */
+    stoppedAt: v.optional(v.number()),
+    /** The page it shows: the one its conversation last opened. */
+    face: v.optional(v.id('artifacts')),
+    /** The display it was started from. */
+    startedOn: v.optional(v.id('displays')),
+    /**
+     * The display the person chose for it to appear on, which is asked to show its page once its
+     * conversation opens one, and then let go of. Set with its start, or afterwards before it has a page.
+     */
+    showOn: v.optional(v.id('displays')),
+    /**
+     * Set while its start waits for the files the person sent with it: what they asked, and the
+     * files' record (`attachments`). A workspace so held is nobody's to see, type to or begin
+     * until its start is recorded, which takes the files once they have all arrived, and is
+     * removed with its files where they never do.
+     */
+    held: v.optional(v.object({ attachment: v.id('attachments'), prompt: v.string() })),
+    createdAt: v.number(),
+    /** When something the person or its machine did last changed it, beside what its agent says (`workspaceNow`). */
+    updatedAt: v.number(),
+    archivedAt: v.optional(v.number()),
+  })
+    .index('by_user_key', ['userId', 'key'])
+    .index('by_user_client', ['userId', 'clientId'])
+    .index('by_user_archived', ['userId', 'archivedAt', 'updatedAt'])
+    .index('by_conversation', ['machineId', 'harness', 'conversation']),
+
+  // What a workspace's agent last said, and what it says it is doing now, each with when. One
+  // record for each workspace, written in place.
+  workspaceNow: defineTable({
+    userId: v.id('users'),
+    workspaceId: v.id('workspaces'),
+    said: v.optional(v.object({ text: v.string(), at: v.number() })),
+    doing: v.optional(v.object({ text: v.string(), at: v.number() })),
+    /** How many of its messages are kept, so that the oldest past `LIMITS.workspaceMessages` go without counting them. */
+    messages: v.optional(v.number()),
+    /** When the person last typed to it, or answered it. */
+    heardAt: v.optional(v.number()),
+    /** The last few lines its agent gave of what it was doing, oldest first, `LIMITS.workspaceDoings` at most: the newest is `doing` while that is not taken away. */
+    doings: v.optional(v.array(v.object({ text: v.string(), at: v.number() }))),
+    /** When its agent first said anything through It: what it is doing, its words, or a call. */
+    firstHeardAt: v.optional(v.number()),
+    /**
+     * A question its agent had open under an It from before calls, where an agent asked with a
+     * question and its answers, as that It kept it. Nothing reads it: the question is closed, as a
+     * stop closed one, and its agent is told nothing. It is taken away a batch at a time
+     * (`workspaces.settleOld`).
+     */
+    ask: v.optional(
+      v.object({
+        id: v.string(),
+        question: v.string(),
+        detail: v.optional(v.string()),
+        code: v.optional(v.string()),
+        options: v.array(v.object({ value: v.string(), label: v.string(), primary: v.optional(v.boolean()) })),
+        at: v.number(),
+      }),
+    ),
+  })
+    .index('by_workspace', ['workspaceId'])
+    .index('by_user', ['userId'])
+    // The ones that still hold a question from an It before calls, which are few and soon none
+    .index('by_ask', ['ask.at']),
+
+  // A workspace's conversation as the site shows it: what the person typed to it, and what its
+  // agent said with `it say`. The newest `LIMITS.workspaceMessages` of each are kept.
+  workspaceMessages: defineTable({
+    userId: v.id('users'),
+    workspaceId: v.id('workspaces'),
+    who: v.union(v.literal('person'), v.literal('agent')),
+    text: v.string(),
+    at: v.number(),
+    /** The action it went as, where it is the person's. */
+    actionId: v.optional(v.id('actions')),
+    /**
+     * Where it is the person's answer to a call: which call, in its agent's sentence. Its text is
+     * the name of the action the call's small page sent. One an It from before calls kept, of an
+     * answer chosen to a question, says which question, its words and the value chosen, and its
+     * text is the answer's own words: it is read as a call of that question's words, and written
+     * so a batch at a time (`workspaces.settleOld`).
+     */
+    answers: v.optional(v.union(v.object({ call: v.string(), sentence: v.string() }), v.object({ ask: v.string(), question: v.string(), value: v.string() }))),
+    /** The files the person sent with it, as its action carries them: each file's name, kind and size, in the order they are numbered from 1. */
+    files: v.optional(v.array(v.object({ name: v.string(), type: v.string(), size: v.number() }))),
+  })
+    .index('by_workspace', ['workspaceId', 'at'])
+    .index('by_user', ['userId'])
+    // The answers kept by an It from before calls, in the shape it kept them in, which are soon none
+    .index('by_answered_before', ['answers.ask']),
+
+  // An agent calling for the person with `it attention`, for a page: one of its conversation's,
+  // or the record of its workspace's own where the call is the workspace's. One is open for a page
+  // at a time. Its small page, where it carries one, is kept by the content service in a folder
+  // of its own beside the page's versions, named for the call, and the call is open only once
+  // that has arrived whole. A call goes when it is answered, taken back, replaced or stopped, and
+  // with its page.
+  calls: defineTable({
+    userId: v.id('users'),
+    artifactId: v.id('artifacts'),
+    /** Its id, made afresh for each call, which names its folder and which a showing of it and its answer name. */
+    key: v.string(),
+    sentence: v.string(),
+    /** Its small page, as it was declared to the content service: one file, with its size and the SHA-256 of its bytes in hex. Absent where the call is its sentence alone. */
+    html: v.optional(v.object({ size: v.number(), sha256: v.string() })),
+    /** Whether the person is shown it: at once where it is its sentence alone, and otherwise from when its small page has arrived whole. */
+    open: v.boolean(),
+    /** The machine whose agent made it. */
+    machineId: v.id('machines'),
+    /**
+     * The conversation that had its page when it was made, where the page is no workspace's own
+     * record: one whose small page arrives after another conversation has the page is never opened.
+     */
+    session: v.optional(session),
+    /** The notification that told of it, which is put away when the call goes. */
+    notificationId: v.optional(v.id('notifications')),
+    createdAt: v.number(),
+    /** Since when it has been open. */
+    at: v.optional(v.number()),
+  })
+    .index('by_artifact', ['artifactId', 'open'])
+    .index('by_user_open', ['userId', 'open', 'at'])
+    .index('by_user_key', ['userId', 'key'])
+    // The ones whose small page never arrived, for the hourly cleanup
+    .index('by_open_created', ['open', 'createdAt']),
 
   // One showing of a page on a display. Each gets one ticket.
   mounts: defineTable({
@@ -601,11 +944,36 @@ export default defineSchema({
     epoch: v.number(),
     /** A card's live preview on the grid, and not the page opened. It goes with the daily cleanup like every other mount. */
     picture: v.optional(v.literal(true)),
+    /** A showing of the small page of a call for that page, by the call's id, and not of the page itself (attention.ts). */
+    call: v.optional(v.string()),
   })
     .index('by_mount', ['mountId'])
     .index('by_created', ['createdAt'])
     // Whose they are, for erasing everything
     .index('by_user', ['userId']),
+
+  // The still picture of a page that its card on the grid shows (pictures.ts): drawn from a fresh,
+  // read-only copy of the page's newest version and its kept state, in a browser where the person
+  // had the page open, and shown only while the page is still at that version and that state. A
+  // page has one of each scheme at most. The picture itself is kept apart, so that a screen can
+  // be told which pictures there are without being sent any of them.
+  pictures: defineTable({
+    userId: v.id('users'),
+    artifactId: v.id('artifacts'),
+    /** Whether the copy was drawn as a screen set to light or to dark shows it. */
+    scheme: v.union(v.literal('light'), v.literal('dark')),
+    version: v.number(),
+    /** The revision of the page's state the copy was given. */
+    revision: v.number(),
+    at: v.number(),
+    type: v.union(v.literal('image/webp'), v.literal('image/jpeg'), v.literal('image/png')),
+    size: v.number(),
+    file: v.id('pictureFiles'),
+  })
+    .index('by_artifact', ['artifactId'])
+    // Whose they are, for a screen's grid
+    .index('by_user', ['userId']),
+  pictureFiles: defineTable({ userId: v.id('users'), bytes: v.bytes() }).index('by_user', ['userId']),
 
   notifications: defineTable({
     userId: v.id('users'),

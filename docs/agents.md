@@ -1,8 +1,8 @@
 # Agents
 
-It connects the agents you already run, and brings none of its own. It reaches each one as a plugin to the unmodified program. The one thing it starts by itself is a conversation of yours that was closed, when you use a page it made, and only for an agent app that has Auto-wake on, as each has from when you connect it until you turn it off: [add-ons](add-ons.md#a-conversation-that-has-been-closed) says how.
+It connects the agents you already run, and brings none of its own. It reaches each one as a plugin to the unmodified program. It starts an agent app in two cases, and each time with that app's own command: when you start a workspace from It's site, or later type to it or use its pages, which [Starting an agent from It](#starting-an-agent-from-it) describes below, and when you use a page that a conversation of yours made after the conversation was closed, for an agent app that has Auto-wake on, as each has from when you connect it until you turn it off: [add-ons](add-ons.md#a-conversation-that-has-been-closed) says how.
 
-An agent drives It with one command, `it`, and learns how from the agent skill, which every add-on carries and `it skill` prints. The skill is read whole each time an agent uses It, so it holds what every page needs and no more, and names four parts it leaves for when they are needed, which `it help showing`, `it help page`, `it help waiting` and `it help actions` print. It writes a page, publishes it with `it create`, and asks the display you are using to show it, or the one you named. [Screens](screens.md#which-display-a-page-goes-to) says how that display is chosen, and how you close a display to agents. What you do on the page goes back to the conversation that made it.
+An agent drives It with one command, `it`, and learns how from the agent skill, which every add-on carries and `it skill` prints. The skill is read whole each time an agent uses It, so it holds what every page needs and no more, and names five parts it leaves for when they are needed, which `it help showing`, `it help page`, `it help waiting`, `it help actions` and `it help workspace` print. It writes a page, publishes it with `it create`, and asks the display you are using to show it, or the one you named. [Screens](screens.md#which-display-a-page-goes-to) says how that display is chosen, and how you close a display to agents. What you do on the page goes back to the conversation that made it.
 
 ## Connecting agents
 
@@ -44,6 +44,23 @@ Six things are worth knowing about connected apps.
 - **It does nothing to get a click to an agent app that is not connected.** Its conversations are not listened for, its add-on is given no click, and the app's own command is never run to hand one over. A click on a page that such an app made waits where the site shows it, and `it wait` takes it. It does still ask each agent app it knows for its version and for its list of plugins, with the app's own command, when it starts and every half hour, whether the app is connected or not. That is how the site can list what there is to connect.
 - **On Windows some folder names keep an add-on out.** An agent app's own command is run through a shell there, so `it setup` installs no add-on where a folder it has to name to that command holds one of the characters `" & ^ % | < > !`. It says that the command was not run and that nothing was changed.
 
+## Starting an agent from It
+
+On Pages, in a browser paired as yours, the pill at the foot opens the composer, where you write what you want done and choose a machine, one of the agent apps connected there, a folder on that machine and how the agent asks. For Claude Code and Codex, and for their threads in T3 Code, you can also choose the model and the effort, from those the machine offers, or leave each at the app's own default, which is whatever the app is set to use. It starts that agent app on that machine, in that folder, with the app's own command, and gives it what you typed. A folder that is not there yet is made first, with any folders above it that are missing. The agent answers by building a page, which becomes your workspace: [Screens](screens.md#your-pages-and-a-workspace) says what you see there. You type to the agent from the workspace, and answer what it asks there, for as long as you like.
+
+It still brings no agent of its own. What it starts is your own agent app, on your account with that app and with your own settings for it, and the conversation is an ordinary one of that app, kept where the app keeps its conversations. You can open it later in the app's own window or terminal, and what you do on its pages goes back to it as it does for any conversation.
+
+| Agent app | Started from It? |
+|---|---|
+| Claude Code | Yes, with its own command, or as a thread of T3 Code |
+| Codex | Yes, with its own command, or as a thread of T3 Code |
+| Pi | Yes, with its own command |
+| OpenCode | Yes, with its own command |
+| Hermes Agent | Yes, with its own command |
+| OpenClaw | No. Its conversations live in its running gateway, and It has no way into the gateway but its add-on, which cannot begin a conversation |
+
+A Claude Code or Codex conversation that T3 Code is to hold is started by asking T3 Code to launch a thread for it, in the T3 Code project that is the folder you chose, as you would in T3 Code's own window: T3 Code then runs the agent app and shows the thread. A folder that is not a project of T3 Code's yet is made one first, as T3 Code's own window makes one when you add a folder. The app has to be connected to It on that machine, and the machine has to be on. [Add-ons](add-ons.md#starting-an-agent-app-from-it) says what each app is started with, what each mode lets it do, and what each needs.
+
 ## Agents on another computer
 
 Agents on a second computer can make pages in the same It. That computer joins the It you have: it runs no It of its own, and one that has set up its own cannot join. The network has to be on, since it reaches It across the network.
@@ -67,4 +84,6 @@ The Machines page says of each machine whether it is online, and marks the one I
 
 The Machines page revokes a machine, which ends everything its agents can do at once. Everything that came from that machine goes with it: the browsers that were paired with a code it asked for, the screens those browsers added, and the machines that joined with a code from any of them. The site says how many of each before you confirm.
 
-The machine It runs on is where `it site` gets its codes, so revoking it ends every browser you have paired. To use It again after that, run `it setup` on that machine, which enrols it anew and gives it back the pages it made, and then `it site`, which pairs a browser. Auto-wake stays off there for every app you had turned it off for. A joined machine that was revoked runs `it logout` and is added again with "Add a machine".
+The machine It runs on is where `it site` gets its codes, so revoking it ends every browser you have paired. To use It again after that, run `it setup` on that machine, which enrols it anew and gives it back the pages it made, and then `it site`, which pairs a browser. Auto-wake stays off there for every app you had turned it off for.
+
+On a joined machine that was revoked, It finds that out within about half a minute, says so in its log, and stops by itself. It first ends every agent it had reopened there, with whatever that agent had started, and its background service ends only when that is done, so nothing of It is left running there, and the service stays stopped. The service ends by itself only on the word of the It it joined that the machine was revoked, or that it holds no record of the machine, as after everything was erased there. Where that It cannot be reached, or answers anything else, the service keeps running. The system starts the service again when the computer next starts or you next sign in to it, and it stops again as soon as it has been told the same. A joined machine that was revoked runs `it logout`, which removes the service, and is added again with "Add a machine".

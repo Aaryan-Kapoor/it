@@ -25,7 +25,7 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { behindMark, MARK, PORTS, TAKES, UPLOAD, WHEN } from '@it/protocol'
+import { behindMark, LIMITS, MARK, PORTS, TAKES, UPLOAD, WHEN } from '@it/protocol'
 
 // What setup says last to an agent, as the program has it: said here in the program's own words, so that a change of them is a change here
 const AFTER_SETUP =
@@ -41,7 +41,7 @@ import { build } from 'esbuild'
 import { exportJWK, generateKeyPair } from 'jose'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { BOOLEAN } from './src/args'
-import { CODEX_RESTART, itForAgent, PI_RELOAD, reloadLine, T3_CODEX, t3ClaudeLine } from './src/arrives'
+import { CODEX_RESTART, itForAgent, PI_RELOAD, refusedForAgent, reloadLine, T3_CODEX, t3ClaudeLine, tellWordForWord } from './src/arrives'
 import { INSTALLATION, INSTALLATION_FILE } from './src/installation'
 import { VERSION } from './src/lib'
 import { aloneAt } from './src/serve/backend'
@@ -285,6 +285,7 @@ async function backend(
         const one = { path: call.path, args: call.args?.[0] ?? {} }
         asked.push(one)
         const said = await answer(one)
+        if (said === Symbol.for('backend-unreachable')) return json({ error: 'backend_unreachable' }, 502)
         if (said === Symbol.for('drop-answer')) {
           req.socket.destroy()
           return
@@ -728,7 +729,9 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
         [['open', 'plan', 'Kitchen'], 'Kitchen'],
         [['delete', 'plan', 'other'], 'other'],
         [['status', 'now'], 'now'],
-        [['tour', 'show', 'start', 'again', 'more'], 'more'],
+        [['tour', 'show', 'start', 'again', 'more'], 'again'],
+        [['tour', 'show', 'start', 'again'], 'again'],
+        [['tour', 'clear', 'all'], 'all'],
         [['tour', 'answer', 'action-1', '{"say":"two', 'words"}'], 'words"}'],
       ] as const) {
         const ran = await run(m, [...args], b.env)
@@ -1132,6 +1135,23 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     } finally {
       await new Promise((resolve) => connector.close(resolve))
     }
+  })
+
+  test('an update asked for at a terminal is counted as asked for and by why it changed nothing, and asking only whether one is out is not counted as asked for', async () => {
+    const m = machine()
+    // Run as the Node bundle, which an update does not replace: nothing is put in place
+    await run(m, ['upgrade', '--check'], { IT_INSTALL_BASE: 'http://127.0.0.1:9' })
+    const ran = await run(m, ['upgrade'], { IT_INSTALL_BASE: 'http://127.0.0.1:9' })
+    expect(ran.code).not.toBe(0)
+    const counted = readFileSync(path.join(m.it, 'usage.jsonl'), 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as { name: string; properties: Record<string, string> })
+      .filter((c) => c.name.startsWith('upgrade.'))
+    expect(counted.map((c) => [c.name, c.properties])).toEqual([
+      ['upgrade.requested', { by: 'command', from: VERSION.split('-')[0] }],
+      ['upgrade.failed', { by: 'command', from: VERSION.split('-')[0], reason: 'unsupported' }],
+    ])
   })
 
   test('each command is counted by its own name, who ran it and how it ended, and never by what was typed after it', async () => {
@@ -3041,14 +3061,223 @@ describe.skipIf(process.platform === 'win32')('-h after a command', () => {
     const m = machine(false)
     const help = await run(m, ['--help'])
     expect(help.out).toContain('it tour --guide')
-    for (const words of [['setup'], ['tour'], ['status'], ['tour', 'show'], ['create', 'A title']]) {
+    for (const words of [
+      [],
+      ['setup'],
+      ['tour'],
+      ['status'],
+      ['tour', 'show'],
+      ['tour', 'answer'],
+      ['patch'],
+      ['service', 'install'],
+      ['network', 'on'],
+      ['runs', 'clear'],
+      ['create', '--open'],
+    ]) {
       const long = await run(m, [...words, '--help'])
       const short = await run(m, [...words, '-h'])
       expect([short.code, short.out, short.err], words.join(' ')).toEqual([0, long.out, ''])
       expect(short.out).toBe(help.out)
     }
+    // Before a command's first value, with its values after it, it is still the help
+    expect((await run(m, ['patch', '-h', 'board', '{"a":1}'])).out).toBe(help.out)
     // After --, -h is a word like any other
     expect(error(await run(m, ['status', '--', '-h'])).message).toBe('It does not know what to do with "-h".')
+  })
+
+  test('after a value it is a word of that value, which a command that takes no more words refuses', async () => {
+    const m = machine(false)
+    for (const word of ['-h', '--help'])
+      for (const words of [
+        ['create', 'A title', word],
+        ['tour', 'show', 'menu', word],
+        ['open', 'board', word],
+        ['patch', 'board', word],
+        ['wait', '--timeout', '5', word],
+      ]) {
+        const ran = await run(m, words)
+        expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+        expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+        expect(error(ran).hint, words.join(' ')).toMatch(new RegExp(` To see the help, put ${word} straight after \`it ${words[0]}\`\\.$`))
+      }
+  })
+
+  test('the hint after a refused word for help names -h or --help, never a word that would turn the help off and run the command', async () => {
+    const m = machine(false)
+    const help = (await run(m, ['--help'])).out
+    for (const [word, ask] of [
+      ['-h', '-h'],
+      ['--help', '--help'],
+      ['--help=yes', '--help'],
+      ['--help=false', '--help'],
+      ['--help=no', '--help'],
+      ['--help=0', '--help'],
+    ] as const) {
+      const ran = await run(m, ['delete', 'board', word])
+      expect([word, ran.code, ran.out]).toEqual([word, 2, ''])
+      expect(error(ran).message).toBe(`It does not know what to do with "${word}".`)
+      expect(error(ran).hint).toMatch(new RegExp(` To see the help, put ${ask} straight after \`it delete\`\\.$`))
+      // Doing as the hint says prints the help, and deletes nothing
+      const followed = await run(m, ['delete', ask, 'board'])
+      expect([word, followed.code, followed.out === help]).toEqual([word, 0, true])
+    }
+  })
+
+  test('a word for help with no word of the text before it is refused by `it say`, `it notify` and `it set`, and after -- is the text', async () => {
+    const m = machine()
+    const b = await backend(m, (asked) =>
+      asked.path === 'notifications:send'
+        ? { id: 'n1', displays: ['Desk'], displayIds: ['d'], notShown: [] }
+        : asked.path === 'state:patch'
+          ? { revision: 2 }
+          : null,
+    )
+    try {
+      for (const [word, ask] of [
+        ['-h', '-h'],
+        ['--help', '--help'],
+        ['--help=false', '--help'],
+      ] as const) {
+        b.asked.length = 0
+        for (const [words, as] of [
+          [['notify', '--on', 'Kitchen', word], 'text'],
+          [['notify', '--id', 'board', word, 'for', 'help'], 'text'],
+          [['say', 'board', word], 'text'],
+          [['set', 'board', 'note', word], 'value'],
+        ] as const) {
+          const ran = await run(m, [...words], b.env)
+          expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+          expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+          expect(error(ran).hint, words.join(' ')).toContain(
+            ` To see the help, put ${ask} straight after \`it ${words[0]}\`. To give ${word} as the ${as}, put -- before it.`,
+          )
+        }
+        expect(b.asked).toEqual([])
+        // After --, the word is the whole of the text or the value
+        expect((await run(m, ['say', 'board', '--', word], b.env)).code).toBe(0)
+        expect(b.asked.find((x) => x.path === 'artifacts:say')?.args).toEqual({ slug: 'board', text: word })
+        expect((await run(m, ['notify', '--', word], b.env)).code).toBe(0)
+        expect(b.asked.find((x) => x.path === 'notifications:send')?.args).toEqual({ text: word })
+        expect((await run(m, ['set', 'board', 'note', '--', word], b.env)).code).toBe(0)
+        expect(b.asked.find((x) => x.path === 'state:patch')?.args).toEqual({ slug: 'board', patch: JSON.stringify({ note: word }) })
+        // With a word of the text before it, it is text as written
+        b.asked.length = 0
+        expect((await run(m, ['say', 'board', 'press', word, 'for', 'help'], b.env)).code).toBe(0)
+        expect(b.asked.find((x) => x.path === 'artifacts:say')?.args).toEqual({ slug: 'board', text: `press ${word} for help` })
+      }
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('after -- a word for help is taken as written, within the number of words the command takes', async () => {
+    const m = machine()
+    const b = await backend(m, ({ path: fn, args }) => {
+      if (fn === 'publish:begin') return { artifactId: 'artifact-1', slug: args.slug, version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+      if (fn === 'publish:finish') return { slug: 'shown', version: 1, url: 'https://site.example/p/shown' }
+      return null
+    })
+    try {
+      for (const word of ['-h', '--help']) {
+        b.asked.length = 0
+        const ran = await run(m, ['create', '--html', '<p>x</p>', '--', word], b.env)
+        expect([word, ran.code, ran.err]).toEqual([word, 0, ''])
+        expect(b.asked.find((x) => x.path === 'publish:begin')!.args).toMatchObject({ title: word })
+        // One word more than the command takes is still refused, and says nothing of the help
+        const more = await run(m, ['delete', '--', 'board', word], b.env)
+        expect([word, more.code, error(more).message]).toEqual([word, 2, `It does not know what to do with "${word}".`])
+        expect(error(more).hint).not.toContain('To see the help')
+      }
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('after -- a word more than a part of a command takes is refused, and the part does nothing', async () => {
+    const m = machine()
+    const b = await backend(m, () => null)
+    try {
+      for (const word of ['-h', '--help', '--help=false', 'extra'])
+        for (const [words, usage] of [
+          // `clear` removes the tour's pages and `show` publishes one: neither may run with a word it has no use for
+          [['tour', 'clear', '--', word], 'Usage: it tour clear'],
+          [['tour', '--', 'clear', word], 'Usage: it tour clear'],
+          [['tour', 'show', 'menu', '--', word], 'Usage: it tour show (<name> | next)'],
+          [['tour', 'show', 'next', '--', word], 'Usage: it tour show (<name> | next)'],
+          [['tour', 'show', '--', 'menu', word], 'Usage: it tour show (<name> | next)'],
+          [['tour', 'answer', 'a1', '{}', '--', word], 'Usage: it tour answer <action-id>'],
+          [['service', 'status', '--', word], 'Usage: it service install | uninstall | status | logs'],
+          [['runs', 'clear', '--', word], 'Usage: it runs [clear]'],
+          [['network', 'on', '--', word], 'Usage: it network [on | off | tailscale | internet]'],
+          [['https', 'off', '--', word], 'Usage: it https [on | off]'],
+          [['telemetry', 'off', '--', word], 'Usage: it telemetry [on | off]'],
+          [['updates', 'off', '--', word], 'Usage: it updates [on | off]'],
+        ] as const) {
+          b.asked.length = 0
+          const ran = await run(m, [...words], b.env)
+          expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+          expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+          expect(error(ran).hint, words.join(' ')).toMatch(new RegExp(`^${usage.replace(/[|()[\]]/g, '\\$&')}`))
+          expect(error(ran).hint, words.join(' ')).not.toContain('To see the help')
+          expect(b.asked, words.join(' ')).toEqual([])
+        }
+      // `it tour next` says so in its own words, and waits for nothing
+      for (const word of ['-h', '--help', 'extra']) {
+        const ran = await run(m, ['tour', 'next', '--', word], b.env)
+        expect([word, ran.code, ran.out, error(ran).message]).toEqual([word, 2, '', '`it tour next` takes nothing after it.'])
+      }
+      expect(b.asked).toEqual([])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('a word for help that Windows PowerShell 5.1 split out of a value is part of the value: never the help, and never a success that changed nothing', async () => {
+    const m = machine()
+    const b = await backend(m, (asked) =>
+      asked.path === 'notifications:send'
+        ? { id: 'n1', displays: ['Desk'], displayIds: ['d'], notShown: [] }
+        : asked.path === 'state:patch'
+          ? { revision: 2 }
+          : null,
+    )
+    try {
+      const help = (await run(m, ['--help'])).out
+      for (const word of ['-h', '--help']) {
+        // `{"note": "press -h for help"}` in single quotes, as Windows PowerShell 5.1 hands it on:
+        // without its double quotes, and in words split where a space falls outside them
+        const split = ['{note: press', word, 'for', 'help}']
+        b.asked.length = 0
+        for (const [words, hint] of [
+          [['patch', 'board', ...split], 'If your shell split the JSON at a space, write it to a file and run `it patch board --file <path>`.'],
+          [['patch', 'board', ...split, '--if-revision', '3'], 'If your shell split the JSON at a space'],
+          [['create', 'Plan', '--html', '<p>hi</p>', '--state', ...split], 'give it with `--state-file <path>`.'],
+          [['create', '--state', ...split, 'Plan', '--html', '<p>hi</p>'], 'give it with `--state-file <path>`.'],
+          [['tour', 'answer', 'action-1', ...split], 'If your shell split the JSON at a space or at an apostrophe in it'],
+        ] as const) {
+          const ran = await run(m, [...words], b.env)
+          expect([words, ran.code, ran.out]).toEqual([words, 2, ''])
+          expect(error(ran).message, words.join(' ')).toBe(`It does not know what to do with "${word}".`)
+          expect(error(ran).hint, words.join(' ')).toContain(hint)
+        }
+        // `it set board note '{"text": "press -h for help"}'`: the value is refused as JSON that lost its quotes
+        const set = await run(m, ['set', 'board', 'note', ...split], b.env)
+        expect([set.code, set.out]).toEqual([2, ''])
+        expect(error(set).message).toBe(
+          `The value {note: press ${word} for help} begins and ends as JSON does, but is not JSON and has no double quotes, as when a shell takes them out of an argument, which Windows PowerShell 5.1 does. Nothing was changed.`,
+        )
+        expect(b.asked).toEqual([])
+        // Text is taken as it was written: `it say board 'He said "press -h for help"'` and the same with `it notify`
+        const said = await run(m, ['say', 'board', 'He said press', word, 'for', 'help'], b.env)
+        expect([said.code, said.out === help]).toEqual([0, false])
+        expect(b.asked.find((x) => x.path === 'artifacts:say')?.args).toEqual({ slug: 'board', text: `He said press ${word} for help` })
+        const sent = await run(m, ['notify', 'He said press', word, 'for', 'help'], b.env)
+        expect([sent.code, sent.out === help]).toEqual([0, false])
+        expect(b.asked.find((x) => x.path === 'notifications:send')?.args).toEqual({ text: `He said press ${word} for help` })
+      }
+    } finally {
+      await b.close()
+    }
   })
 })
 
@@ -5096,7 +5325,9 @@ describe.skipIf(process.platform === 'win32')('a wait', () => {
       req
         .on('data', (c: Buffer) => chunks.push(c))
         .on('end', async () => {
-          const answer = await fetch(`${b.url}${req.url}`, { method: req.method, headers: { 'content-type': 'application/json' }, body: Buffer.concat(chunks) })
+          // What is asked with nothing sent, as It's door is asked what it takes, is passed on with nothing
+          const sent = req.method === 'GET' || req.method === 'HEAD' ? {} : { body: Buffer.concat(chunks) }
+          const answer = await fetch(`${b.url}${req.url}`, { method: req.method, headers: { 'content-type': 'application/json' }, ...sent })
           res.writeHead(answer.status, { 'content-type': 'application/json' }).end(await answer.text())
         })
     })
@@ -5519,6 +5750,281 @@ describe.skipIf(process.platform === 'win32')(
   },
 )
 
+describe.skipIf(process.platform === 'win32')('`it setup` on a Mac where launchd does not load the background service', () => {
+  // The program is run as it runs on a Mac. On another system it is told that it is on one
+  // before anything of it runs, and what stands in for launchd is all it can find either way:
+  // on a Mac too, the real `launchctl` is never reached.
+  const asMac = (m: { home: string }): string[] => {
+    if (process.platform === 'darwin') return []
+    const prelude = path.join(m.home, 'as-a-mac.mjs')
+    writeFileSync(prelude, "Object.defineProperty(process, 'platform', { value: 'darwin' })\n")
+    return ['--import', pathToFileURL(prelude).href]
+  }
+  const uid = process.getuid?.() ?? 501
+  /**
+   * What stands in for launchd, answering in the words and with the codes macOS 15.7 and 26.7
+   * give: it holds no agent to begin with, and each word of `standing` is how it stands
+   * otherwise. `disabled`: the label is switched off. `refuses`: it refuses every definition
+   * and nothing says why. `invalid`: the definition is no property list. `no-login`: the person
+   * has no login at the Mac's own screen, as over SSH. Two answers were not seen on a Mac. With
+   * no login, the domain launchd has for the person themselves, `user/<uid>`, is taken to list
+   * the switched-off labels as `gui/<uid>` does with one. And `list-unknown` is a list under a
+   * heading It does not know.
+   */
+  const launchd = (m: { home: string; bin: string }, ...standing: ('disabled' | 'refuses' | 'invalid' | 'no-login' | 'list-unknown')[]) => {
+    const state = path.join(m.home, 'launchd')
+    mkdirSync(state, { recursive: true })
+    for (const word of standing) writeFileSync(path.join(state, word), '')
+    const is = (word: string) => `[ -f '${path.join(state, word)}' ]`
+    writeFileSync(
+      path.join(m.bin, 'launchctl'),
+      `#!/bin/sh
+if ${is('no-login')} && [ "$1 $2" != 'print-disabled user/${uid}' ]; then
+  case "$1" in print|print-disabled) echo 'Bad request.' ;; esac
+  echo 'Could not find domain for user gui: ${uid}'; exit 112
+fi
+if [ "$1" = print-disabled ] && ${is('list-unknown')}; then printf '\\n\\tservices switched off = {\\n\\t\\t"dev.it" => disabled\\n\\t}\\n'; exit 0; fi
+case "$1" in
+  print)
+    if ${is('loaded')}; then printf 'gui/${uid}/dev.it = {\\n\\tstate = running\\n}\\n'
+    else echo 'Bad request.'; echo 'Could not find service "dev.it" in domain for user gui: ${uid}'; exit 113; fi ;;
+  print-disabled)
+    printf '\\n\\tdisabled services = {\\n\\t\\t"com.apple.Siri.agent" => disabled\\n'
+    if ${is('disabled')}; then printf '\\t\\t"dev.it" => disabled\\n'; fi
+    printf '\\t}\\n' ;;
+  bootout)
+    if ${is('loaded')}; then rm -f '${path.join(state, 'loaded')}'; else echo 'Boot-out failed: 3: No such process'; exit 3; fi ;;
+  bootstrap)
+    if ${is('loaded')} || ${is('disabled')} || ${is('refuses')} || ${is('invalid')}; then
+      echo 'Bootstrap failed: 5: Input/output error'; echo 'Try re-running the command as root for richer errors.'; exit 5
+    fi
+    : > '${path.join(state, 'loaded')}' ;;
+esac
+`,
+      { mode: 0o755 },
+    )
+    writeFileSync(
+      path.join(m.bin, 'plutil'),
+      `#!/bin/sh\nif ${is('invalid')}; then echo "$2: (Unexpected character t at line 1)"; exit 1; fi\necho "$2: OK"\n`,
+      { mode: 0o755 },
+    )
+    return { loaded: () => existsSync(path.join(state, 'loaded')) }
+  }
+  /** Counting is on in this folder, as on a machine where It has been set up, so that what setup counts is written down to be read here. */
+  const counted = (m: { it: string }) => {
+    writeFileSync(path.join(m.it, 'telemetry.json'), JSON.stringify({ told: Date.now() - 60_000, installation: '8d0ad1c7-6b6c-4f0e-9d35-3b1f7a1c9e21' }))
+    return () =>
+      (existsSync(path.join(m.it, 'usage.jsonl')) ? readFileSync(path.join(m.it, 'usage.jsonl'), 'utf8').trim().split('\n') : [])
+        .map((line) => JSON.parse(line) as { name: string; properties: Record<string, unknown> })
+        .filter((event) => event.name === 'setup.finished')
+        .map((event) => event.properties)
+  }
+  /** Setup, led from inside an agent's conversation. */
+  const AGENT = { IT_HARNESS: 'pi', IT_SESSION: 'a-conversation' }
+  const definition = (m: { home: string }) => path.join(m.home, 'Library/LaunchAgents/dev.it.plist')
+  const SWITCHED_OFF = `It could not be registered as a background service: macOS has It’s background service switched off for your account, so launchd would not load it. Turn it on again in System Settings, under General and then Login Items, or with \`launchctl enable gui/${uid}/dev.it\`, and run \`it setup\` again. If another tool manages what starts on this Mac, It has to be allowed there.`
+  const UNTIL = 'Until It runs on this machine, nothing done on a page reaches an agent here.'
+  const SERVE_YOURSELF = `${UNTIL} Run \`it serve\` yourself to keep it going.`
+
+  test('with the label switched off, an agent that led setup is given why to pass on, and is told not to start `it serve` itself; it is counted as failed', async () => {
+    const m = machine()
+    launchd(m, 'disabled')
+    const events = counted(m)
+    const b = await backend(m)
+    try {
+      const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      const said = ran.err.split('\n')
+      expect(said).toContain(SWITCHED_OFF)
+      expect(ran.err).not.toContain('Input/output error')
+      // It is not told to run `it serve`, which from its shell stops with its command or its conversation
+      expect(said).toContain(UNTIL)
+      expect(ran.err).not.toContain('yourself to keep it going')
+      expect(said).toContain(refusedForAgent())
+      // What it is to tell the person has the reason whole, on what it reads as text and in the JSON
+      expect(ran.err).toContain(`Tell them this in your next message, word for word:\n\n  ${SWITCHED_OFF}`)
+      expect(printed(ran)).toMatchObject({ service: { registered: false }, problem: SWITCHED_OFF, tell: tellWordForWord(SWITCHED_OFF) })
+      // The definition is kept for the person to turn on, and is no registration: to setup's count, and to whoever asks after
+      expect(existsSync(definition(m))).toBe(true)
+      expect(events()).toEqual([expect.objectContaining({ led: 'agent', service: 'failed' })])
+      expect(printed(await run(m, ['service', 'status'], b.env, process.execPath, asMac(m)))).toMatchObject({ registered: false, state: 'disabled' })
+      expect(printed(await run(m, ['status'], b.env, process.execPath, asMac(m))).background).toMatchObject({ registered: false })
+      // `it service install` says the same, and not what `launchctl` printed
+      const again = await run(m, ['service', 'install'], b.env, process.execPath, asMac(m))
+      expect([again.code, error(again).message]).toEqual([1, SWITCHED_OFF.replace('It could not be registered as a background service: ', '')])
+    } finally {
+      await b.close()
+    }
+  }, 60_000)
+
+  test('with the label switched off, a setup no agent led is told the same reason, and that `it serve` keeps It going meanwhile', async () => {
+    const m = machine()
+    launchd(m, 'disabled')
+    const events = counted(m)
+    const b = await backend(m)
+    try {
+      const ran = await run(m, ['setup', '--yes'], b.env, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      expect(ran.err.split('\n')).toEqual(expect.arrayContaining([SWITCHED_OFF, SERVE_YOURSELF]))
+      expect(ran.err).not.toContain('For the agent that ran this')
+      // The JSON has it among what is left for the person, as it has every such thing, whoever reads it
+      expect(printed(ran)).toMatchObject({ service: { registered: false }, problem: SWITCHED_OFF, tell: tellWordForWord(SWITCHED_OFF) })
+      expect(events()).toEqual([expect.objectContaining({ led: 'script', service: 'failed' })])
+    } finally {
+      await b.close()
+    }
+  }, 60_000)
+
+  test.each([
+    [
+      'invalid',
+      (m: { home: string }) =>
+        `It could not be registered as a background service: launchd would not load its definition, ${realpathSync(m.home)}/Library/LaunchAgents/dev.it.plist, which is not a valid property list (Unexpected character t at line 1). \`plutil -lint\` on the file says where it is wrong. \`it setup\` writes the file from the settings of the terminal it is run in, its PATH among them, so the fault is in one of those: put it right and run \`it setup\` again.`,
+    ],
+    [
+      'refuses',
+      () =>
+        'It could not be registered as a background service: loading the agent failed: Bootstrap failed: 5: Input/output error\nTry re-running the command as root for richer errors.',
+    ],
+  ] as const)(
+    'with a definition launchd refused (%s), an agent passes on what is known of why, and it is counted as failed',
+    async (standing, why) => {
+      const m = machine()
+      launchd(m, standing)
+      const events = counted(m)
+      const b = await backend(m)
+      try {
+        const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
+        expect(ran.code).toBe(1)
+        // The person's folder is named as the program was given it, which on a Mac may be by another name than the one it has
+        const problem = printed(ran).problem as string
+        expect([why(m), why(m).replace(realpathSync(m.home), m.home)]).toContain(problem)
+        expect(ran.err).toContain(problem)
+        expect(ran.err).not.toContain('yourself to keep it going')
+        expect(ran.err.split('\n')).toContain(refusedForAgent())
+        expect(printed(ran)).toMatchObject({ service: { registered: false }, tell: tellWordForWord(problem) })
+        expect(events()).toEqual([expect.objectContaining({ led: 'agent', service: 'failed' })])
+        expect(printed(await run(m, ['service', 'status'], b.env, process.execPath, asMac(m)))).toMatchObject({ registered: false, state: 'not loaded' })
+      } finally {
+        await b.close()
+      }
+    },
+    60_000,
+  )
+
+  test('where an `it serve` started by hand answers after a refused load, that is what is said to run It, and never a background service', async () => {
+    const m = machine()
+    launchd(m, 'refuses')
+    const events = counted(m)
+    const b = await backend(m)
+    const answers = http.createServer((_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'))
+    try {
+      // Something that answers as a connector does, where this folder's connector would
+      const socket = path.join(m.it, 'connector.sock')
+      await new Promise<void>((r) => answers.listen(socket, r))
+      writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ socket, token: 'ef'.repeat(24), pid: process.pid, version: 'x', startedAt: 0 }))
+      const ran = await run(m, ['setup', '--yes'], b.env, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      expect(ran.err.split('\n')).toContain('It is running now, from an `it serve` that was started by hand, and stops when that does.')
+      expect(ran.err).not.toContain('from the background service that was registered before')
+      expect(events()).toEqual([expect.objectContaining({ service: 'failed' })])
+    } finally {
+      await new Promise((r) => answers.close(r))
+      await b.close()
+    }
+  }, 60_000)
+
+  test('with no login at the Mac’s own screen, as over SSH, the definition is kept for the next login and counted as registered, and what is said is as it was', async () => {
+    const m = machine()
+    launchd(m, 'no-login')
+    const events = counted(m)
+    const b = await backend(m)
+    try {
+      const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      expect(ran.err.split('\n')).toEqual(
+        expect.arrayContaining([
+          'It could not be registered as a background service: launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.',
+          SERVE_YOURSELF,
+        ]),
+      )
+      expect(ran.err).not.toContain('For the agent that ran this: only the person')
+      expect(existsSync(definition(m))).toBe(true)
+      expect(events()).toEqual([expect.objectContaining({ service: 'registered' })])
+      expect(printed(await run(m, ['service', 'status'], b.env, process.execPath, asMac(m)))).toMatchObject({ registered: true, state: 'not loaded' })
+    } finally {
+      await b.close()
+    }
+  }, 60_000)
+
+  test('with no login at the screen and the label switched off, the kept definition is counted as failed: launchd will not load it at the next login', async () => {
+    const m = machine()
+    launchd(m, 'no-login', 'disabled')
+    const events = counted(m)
+    const b = await backend(m)
+    try {
+      const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      // What is said is what is said of any Mac with no login at the screen: `it serve` is what runs It there meanwhile
+      expect(ran.err.split('\n')).toEqual(
+        expect.arrayContaining([
+          'It could not be registered as a background service: launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.',
+          SERVE_YOURSELF,
+        ]),
+      )
+      expect(existsSync(definition(m))).toBe(true)
+      // The definition is kept, and is no registration, to setup's count and to whoever asks after
+      expect(printed(ran)).toMatchObject({ service: { registered: false } })
+      expect(events()).toEqual([expect.objectContaining({ led: 'agent', service: 'failed' })])
+      expect(printed(await run(m, ['service', 'status'], b.env, process.execPath, asMac(m)))).toMatchObject({ registered: false, state: 'disabled' })
+      expect(printed(await run(m, ['status'], b.env, process.execPath, asMac(m))).background).toMatchObject({ registered: false, state: 'disabled' })
+    } finally {
+      await b.close()
+    }
+  }, 60_000)
+
+  test('where what launchd prints of the switched-off labels is not known, a load it refused is counted by its definition, as where launchd cannot be asked', async () => {
+    const m = machine()
+    launchd(m, 'refuses', 'list-unknown')
+    const events = counted(m)
+    const b = await backend(m)
+    try {
+      const ran = await run(m, ['setup', '--yes'], b.env, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      // Nothing is made of a list that is not known: the reason is what `launchctl` printed
+      expect(printed(ran).problem).toBe(
+        'It could not be registered as a background service: loading the agent failed: Bootstrap failed: 5: Input/output error\nTry re-running the command as root for richer errors.',
+      )
+      expect(existsSync(definition(m))).toBe(true)
+      expect(events()).toEqual([expect.objectContaining({ led: 'script', service: 'registered' })])
+      expect(printed(await run(m, ['service', 'status'], b.env, process.execPath, asMac(m)))).toMatchObject({ registered: true, state: 'not loaded' })
+    } finally {
+      await b.close()
+    }
+  }, 60_000)
+
+  test('a definition that launchd loads is counted as registered', async () => {
+    const m = machine()
+    const held = launchd(m)
+    const events = counted(m)
+    const b = await backend(m)
+    const answers = http.createServer((_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'))
+    try {
+      const socket = path.join(m.it, 'connector.sock')
+      await new Promise<void>((r) => answers.listen(socket, r))
+      writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ socket, token: 'ef'.repeat(24), pid: process.pid, version: 'x', startedAt: 0 }))
+      const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
+      expect([ran.code, printed(ran).problem, held.loaded()]).toEqual([0, undefined, true])
+      expect(ran.err.split('\n')).toContain('It runs in the background (running).')
+      expect(printed(ran)).toMatchObject({ service: { registered: true, state: 'running' } })
+      expect(events()).toEqual([expect.objectContaining({ led: 'agent', service: 'registered' })])
+    } finally {
+      await new Promise((r) => answers.close(r))
+      await b.close()
+    }
+  }, 60_000)
+})
+
 describe.skipIf(process.platform === 'win32')('a page shown when no display is paired', () => {
   const HINT = `No display is paired yet, so there is nowhere to show it. Run \`it site\` to open ${SITE} in a browser on this machine and pair that browser. Other displays are added from there.`
   const answers = (displays: string[]) => (asked: Asked) =>
@@ -5868,12 +6374,13 @@ describe.skipIf(process.platform === 'win32')('what a person is told when someth
 
   test('the help says how It is set up, opened and run, and how another machine joins', async () => {
     const ran = await run(machine(), ['help'])
-    // The real parser accepts the options the command's own usage lines advertise.
+    // The real parser accepts the options the command's own usage lines advertise. --help is
+    // first, since after a value, a switch's among them, it is a word of that value
     for (const line of ran.out.split('\n')) {
       const cmd = /^ {2}it ([a-z]+)\b/.exec(line)?.[1]
       if (!cmd) continue
       const flags = [...line.matchAll(/--([a-z]+(?:-[a-z]+)*)/g)].flatMap((m) => (BOOLEAN.has(m[1]!) ? [m[0]] : [m[0], 'value']))
-      const accepted = await run(machine(false), [cmd, ...flags, '--help'])
+      const accepted = await run(machine(false), [cmd, '--help', ...flags])
       expect([cmd, flags, accepted.code, accepted.err]).toEqual([cmd, flags, 0, ''])
     }
     expect(ran.out).toMatch(/^ {2}it setup \[--all \| --only a,b \| --without a,b \| --none\] \[--name <name>\] \[--no-service\]$/m)
@@ -6044,6 +6551,12 @@ describe.skipIf(process.platform === 'win32')('a machine that It gives no token,
             [[503, {}], 'unavailable', 'It could not check this machine’s proof of who it is just now. Try again in a moment.'],
             // A refusal that is none of the ones It is known to make
             [[400, {}], 'error', 'It would not check this machine’s proof of who it is (400).'],
+            // The proof refused with nothing that can be read, with no reason, or with one this program does not know: nothing of having been revoked is said, which It did not say
+            ...[{}, 'not JSON at all', { reason: 'a-reason-of-a-later-it' }].map((said): [[number, unknown], string, string] => [
+              [401, said],
+              'refused',
+              'It refused this machine’s proof of who it is, and did not say why in words this program knows. Try again in a moment.',
+            ]),
             // And what is no token, though it was answered as one
             [[200, {}], 'error', 'It answered this machine’s proof with something that is no token.'],
             [[200, { token: 7, expires_in: 300 }], 'error', 'It answered this machine’s proof with something that is no token.'],
@@ -8440,7 +8953,7 @@ else { console.error('the stand-in does not know ' + said); process.exit(2) }
       expect(
         asked()
           .slice(before)
-          .filter((line) => !/ is-active | is-enabled | print /.test(`${line} `)),
+          .filter((line) => !/ is-active | is-enabled | print | print-disabled /.test(`${line} `)),
       ).toEqual([])
       expect(readFileSync(registered, 'utf8')).toBe(definition)
       expect(none.err).not.toMatch(/It runs in the background|registered as a background service|It’s site is at/)
@@ -9270,5 +9783,299 @@ else { console.error('the stand-in does not know ' + said); process.exit(2) }
       `tells them this, word for word: “${T3_CODEX}” What showing that page printed under \`arrives\` says whether to end your turn then or to wait.`,
     )
     expect(held.next).not.toContain('Quit Codex')
+  })
+})
+
+describe('a conversation It started from a workspace', () => {
+  const WORKSPACE = 'wtrip0000000000000000'
+  /** What an agent app It started for the workspace has in its environment, with the conversation Codex says it is in. */
+  const started = { IT_WORKSPACE: WORKSPACE, IT_WORKSPACE_FOR: 'codex', CODEX_THREAD_ID: 'thread-1' }
+  const conversation = { harness: 'codex', id: 'thread-1' }
+
+  test('binds the workspace to itself before each command, quietly, and says what it is doing, its words and a name for the workspace', async () => {
+    const m = machine()
+    const b = await backend(m, ({ path: fn }) =>
+      fn === 'workspaces:bind'
+        ? { bound: true, already: false }
+        : fn === 'workspaces:doing'
+          ? { doing: true }
+          : fn === 'workspaces:say'
+            ? { said: true }
+            : fn === 'workspaces:title'
+              ? { titled: true }
+              : fn === 'artifacts:list'
+                ? []
+                : null,
+    )
+    try {
+      const doing = await run(m, ['doing', 'Reading', 'the', 'plan'], { ...b.env, ...started })
+      expect([doing.code, doing.err]).toEqual([0, ''])
+      expect(printed(doing)).toEqual({ workspace: WORKSPACE, doing: true })
+      expect(b.asked).toEqual([
+        { path: 'workspaces:bind', args: { key: WORKSPACE, harness: 'codex', conversation: 'thread-1' } },
+        { path: 'workspaces:doing', args: { key: WORKSPACE, conversation, text: 'Reading the plan' } },
+      ])
+      b.asked.length = 0
+      // Words with no page before them, which no page's id could be, are said to the workspace
+      expect(printed(await run(m, ['say', 'I have a first plan for you'], { ...b.env, ...started }))).toEqual({ workspace: WORKSPACE, said: true })
+      expect(b.asked[1]).toEqual({ path: 'workspaces:say', args: { key: WORKSPACE, conversation, text: 'I have a first plan for you' } })
+      b.asked.length = 0
+      expect(printed(await run(m, ['title', 'A', 'week', 'in', 'Lisbon'], { ...b.env, ...started }))).toEqual({ workspace: WORKSPACE, titled: true })
+      expect(b.asked[1]).toEqual({ path: 'workspaces:title', args: { key: WORKSPACE, conversation, title: 'A week in Lisbon' } })
+      // Nothing after `it doing` takes the line away
+      b.asked.length = 0
+      expect((await run(m, ['doing'], { ...b.env, ...started })).code).toBe(0)
+      expect(b.asked[1]).toEqual({ path: 'workspaces:doing', args: { key: WORKSPACE, conversation, text: '' } })
+      // A command of another conversation, started from inside this one, carries the workspace's id and binds nothing
+      b.asked.length = 0
+      expect((await run(m, ['list'], { ...b.env, ...started, CODEX_THREAD_ID: '', IT_HARNESS: 'pi', IT_SESSION: 'pi-1' })).code).toBe(0)
+      expect(b.asked.map((x) => x.path)).toEqual(['artifacts:list'])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('goes on with the command where It refuses the binding, or does not know workspaces', async () => {
+    const m = machine()
+    const b = await backend(m, ({ path: fn }) =>
+      fn === 'workspaces:bind'
+        ? new Refusal({ code: 'conflict', message: 'That workspace runs in another conversation.' })
+        : fn === 'artifacts:list'
+          ? []
+          : null,
+    )
+    try {
+      const listed = await run(m, ['list'], { ...b.env, ...started })
+      expect([listed.code, listed.err]).toEqual([0, ''])
+      expect(printed(listed)).toEqual([])
+      expect(b.asked.map((x) => x.path)).toEqual(['workspaces:bind', 'artifacts:list'])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('answers not_found, in a sentence, in a conversation that is no workspace, and says words above a page where an id comes first', async () => {
+    const m = machine()
+    const b = await backend(m, ({ path: fn, args }) =>
+      fn === 'workspaces:say' || fn === 'workspaces:doing'
+        ? new Refusal({ code: 'not_found', message: 'This conversation is no workspace of It.' })
+        : fn === 'artifacts:say'
+          ? args.slug === 'plan'
+            ? { said: true }
+            : new Refusal({ code: 'not_found', message: 'No such page.' })
+          : null,
+    )
+    try {
+      const inCodex = { ...b.env, CODEX_THREAD_ID: 'thread-2' }
+      const refused = await run(m, ['doing', 'Reading'], inCodex)
+      expect(refused.code).toBe(1)
+      expect(error(refused)).toMatchObject({ code: 'not_found', message: expect.stringContaining('not one that It started from a workspace') })
+      // With no conversation at all, It is not asked
+      b.asked.length = 0
+      const nobody = await run(m, ['say', 'Hello there'], b.env)
+      expect([nobody.code, error(nobody).code]).toEqual([1, 'not_found'])
+      expect(error(nobody).hint).toContain('it say <id> "<text>"')
+      expect(b.asked).toEqual([])
+      // An id and words are said above that page, as they always were
+      expect(printed(await run(m, ['say', 'plan', 'Pick', 'one'], inCodex))).toEqual({ id: 'plan', said: true })
+      expect(b.asked.at(-1)).toEqual({ path: 'artifacts:say', args: { slug: 'plan', text: 'Pick one' } })
+      // One word that is no page's id, in a workspace's conversation, is said to the workspace
+      b.asked.length = 0
+      const word = await run(m, ['say', 'done'], { ...b.env, ...started })
+      expect(b.asked.map((x) => x.path)).toEqual(['workspaces:bind', 'artifacts:say', 'workspaces:say'])
+      expect(error(word).code).toBe('not_found')
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('calls for the person with a sentence, for its workspace or a page it names, checked before anything is sent, and takes the call back', async () => {
+    const m = machine()
+    const b = await backend(m, ({ path: fn, args }) =>
+      fn === 'attention:call'
+        ? {
+            call: 'call-1',
+            open: !args.html,
+            replaced: false,
+            ...(args.slug ? { id: args.slug } : { workspace: WORKSPACE }),
+            ...(args.html ? { upload: { url: `${b.url}/upload/`, grant: 'a-grant' } } : {}),
+          }
+        : fn === 'attention:finish'
+          ? { call: 'call-1', open: true, replaced: true }
+          : fn === 'attention:off'
+            ? { withdrawn: true }
+            : fn === 'workspaces:bind'
+              ? {}
+              : null,
+    )
+    // It says at its door that it takes calls
+    b.config.answer = () => ({ protocol: 1, issuer: 'http://127.0.0.1:23001', takes: Object.values(TAKES) })
+    try {
+      // Its sentence alone, for the workspace this conversation is
+      const called = await run(m, ['attention', 'The', 'plan', 'is', 'ready'], { ...b.env, ...started })
+      expect([called.code, called.err]).toEqual([0, ''])
+      expect(printed(called)).toMatchObject({
+        call: 'call-1',
+        workspace: WORKSPACE,
+        replaced: false,
+        next: expect.stringContaining('ends when they open the page'),
+      })
+      expect(b.asked.find((x) => x.path === 'attention:call')!.args).toEqual({ key: WORKSPACE, conversation, sentence: 'The plan is ready' })
+      expect(b.uploads).toEqual([])
+      // With a small page, for a page it names: declared by its size and checksum, uploaded under the grant, and then finished
+      b.asked.length = 0
+      const small = '<button onclick="It.action(\'run\')">Run it</button>'
+      const framed = await run(m, ['attention', 'Run the migration?', '--id', 'plan', '--html', small], { ...b.env, ...started })
+      expect([framed.code, framed.err]).toEqual([0, ''])
+      expect(printed(framed)).toMatchObject({ call: 'call-1', id: 'plan', replaced: true, next: expect.stringContaining('End your turn') })
+      expect(b.asked.find((x) => x.path === 'attention:call')!.args).toEqual({
+        slug: 'plan',
+        conversation,
+        sentence: 'Run the migration?',
+        html: { size: Buffer.byteLength(small), sha256: createHash('sha256').update(small).digest('hex') },
+      })
+      expect(b.uploads).toEqual([{ path: '/upload/index.html', bytes: Buffer.byteLength(small) }])
+      expect(b.asked.map((x) => x.path).filter((fn) => fn.startsWith('attention:'))).toEqual(['attention:call', 'attention:finish'])
+      expect(b.asked.find((x) => x.path === 'attention:finish')!.args).toEqual({ call: 'call-1' })
+      // From a file, which is read only where it is small enough to be one
+      const file = path.join(m.home, 'small.html')
+      writeFileSync(file, small)
+      b.asked.length = 0
+      expect((await run(m, ['attention', 'Run it?', '--file', file], { ...b.env, ...started })).code).toBe(0)
+      expect((b.asked.find((x) => x.path === 'attention:call')!.args.html as { size: number }).size).toBe(Buffer.byteLength(small))
+      // What It would refuse is refused here, in its words, and nothing is sent
+      b.asked.length = 0
+      const large = path.join(m.home, 'large.html')
+      writeFileSync(large, 'x'.repeat(LIMITS.attentionBytes + 1))
+      for (const [words, code] of [
+        [['attention'], 'invalid'],
+        [['attention', 'x'.repeat(LIMITS.attentionSentence + 1)], 'invalid'],
+        [['attention', 'Which?', '--html', small, '--file', file], 'invalid'],
+        [['attention', 'Which?', '--html', ''], 'invalid'],
+        [['attention', 'Which?', '--file', large], 'limit'],
+        [['attention', 'Which?', '--file', path.join(m.home, 'not-there.html')], 'invalid'],
+        [['attention', 'Which?', '--off'], 'invalid'],
+      ] as const) {
+        const refused = await run(m, [...words], { ...b.env, ...started })
+        expect([words[1]?.slice(0, 20), refused.code !== 0, error(refused).code]).toEqual([words[1]?.slice(0, 20), true, code])
+      }
+      expect(b.asked.filter((x) => x.path.startsWith('attention:'))).toEqual([])
+      // Taken back, for the workspace or for a page
+      expect(printed(await run(m, ['attention', '--off'], { ...b.env, ...started }))).toEqual({ withdrawn: true })
+      expect(b.asked.find((x) => x.path === 'attention:off')!.args).toEqual({ key: WORKSPACE, conversation })
+      b.asked.length = 0
+      expect(printed(await run(m, ['attention', '--off', '--id', 'plan'], { ...b.env, ...started }))).toEqual({ withdrawn: true })
+      expect(b.asked.find((x) => x.path === 'attention:off')!.args).toEqual({ slug: 'plan', conversation })
+      // In a conversation that is no workspace, a call names a page, and one that names none is told so before It is asked
+      b.asked.length = 0
+      const nowhere = await run(m, ['attention', 'Look'], b.env)
+      expect([nowhere.code, error(nowhere).code, error(nowhere).hint]).toEqual([1, 'not_found', expect.stringContaining('--id <id>')])
+      expect(b.asked.filter((x) => x.path.startsWith('attention:'))).toEqual([])
+      expect((await run(m, ['attention', 'Look', '--id', 'plan'], b.env)).code).toBe(0)
+      expect(b.asked.find((x) => x.path === 'attention:call')!.args).toEqual({ slug: 'plan', sentence: 'Look' })
+      // How to call, which is the agent skill's part on it: that a choice the page carries is made there, with an example of a small page
+      for (const words of [
+        ['attention', '--help'],
+        ['help', 'attention'],
+      ]) {
+        const help = (await run(m, words, b.env)).out
+        expect(help.replace(/\s+/g, ' ')).toContain('A choice your page carries is made on the page.')
+        expect(help).toContain('<button data-do="delete">Delete them</button>')
+        expect(help).toContain(`at most ${LIMITS.attentionBytes / 1024} KB`)
+      }
+      // An It that says it takes no calls is not asked for one
+      b.config.answer = () => ({ protocol: 1, issuer: 'http://127.0.0.1:23001', takes: [] })
+      b.asked.length = 0
+      const older = await run(m, ['attention', 'Which?'], { ...b.env, ...started })
+      expect([older.code, error(older).message]).toEqual([2, expect.stringContaining('takes no calls')])
+      expect(b.asked.filter((x) => x.path.startsWith('attention:'))).toEqual([])
+      // And the commands it had for a question are no commands
+      for (const gone of ['ask', 'unask']) expect(error(await run(m, [gone, 'Which?'], { ...b.env, ...started })).message).toBe(`No such command: ${gone}`)
+    } finally {
+      await b.close()
+    }
+  })
+
+  test.each(['lost reply', 'still unavailable', 'refused', 'lost start'])('finishing an attention call with a small page: %s', async (problem) => {
+    const m = machine()
+    let finishes = 0
+    const b = await backend(m, ({ path: fn }) => {
+      if (fn === 'attention:call') {
+        if (problem === 'lost start') return Symbol.for('backend-unreachable')
+        return { call: 'call-1', open: false, replaced: false, id: 'plan', upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+      }
+      if (fn !== 'attention:finish') return null
+      finishes++
+      if (problem === 'refused') return new Refusal({ code: 'conflict', message: 'The small page did not arrive whole.' })
+      if (finishes === 1 || problem === 'still unavailable') return Symbol.for('backend-unreachable')
+      return { call: 'call-1', open: true, replaced: false }
+    })
+    b.config.answer = () => ({ protocol: 1, issuer: 'http://127.0.0.1:23001', takes: Object.values(TAKES) })
+    try {
+      const ran = await run(m, ['attention', 'Which week?', '--id', 'plan', '--html', '<button>May</button>'], b.env)
+      expect(b.asked.filter((x) => x.path === 'attention:call')).toHaveLength(1)
+      expect(b.uploads).toHaveLength(problem === 'lost start' ? 0 : 1)
+      const expected = problem === 'lost start' ? 0 : problem === 'refused' ? 1 : 2
+      expect(b.asked.filter((x) => x.path === 'attention:finish').map((x) => x.args)).toEqual(Array(expected).fill({ call: 'call-1' }))
+      if (problem === 'lost reply') expect([ran.code, printed(ran).call]).toEqual([0, 'call-1'])
+      else expect([ran.code, error(ran).code]).toEqual([1, problem === 'refused' ? 'conflict' : 'unavailable'])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('is given what the small page of its call sent, for its workspace and for a page, in words an agent reads', async () => {
+    const m = machine()
+    const answer = {
+      id: 'answer-1',
+      artifact: `.${WORKSPACE}`,
+      title: '',
+      name: 'run',
+      payload: JSON.stringify({ now: true }),
+      at: 1,
+      attended: true,
+      session: conversation,
+      workspace: WORKSPACE,
+      call: { sentence: 'Run the migration?' },
+      delivery: 'pending',
+      route: null,
+      outcome: null,
+    }
+    const onPage = { ...answer, id: 'answer-2', artifact: 'plan', title: 'The plan', workspace: undefined }
+    const b = await backend(m, ({ path: fn, args }) =>
+      fn === 'delivery:get' ? (args.id === 'answer-1' ? answer : onPage) : fn === 'workspaces:bind' ? {} : null,
+    )
+    try {
+      const read = printed(await run(m, ['action', 'answer-1'], { ...b.env, ...started }))
+      expect(read).toMatchObject({ workspace: WORKSPACE, action: 'run', data: { now: true }, answersYourCall: true, call: 'Run the migration?' })
+      expect(read.text).toContain(
+        '[It] The small page of your call in It, in the workspace this conversation is, sent this just after someone used it: run {"now":true}',
+      )
+      expect(read.text).toContain('The call was "Run the migration?", and it is closed now.')
+      const page = printed(await run(m, ['action', 'answer-2'], { ...b.env, ...started }))
+      expect(page).toMatchObject({ page: 'plan', answersYourCall: true, call: 'Run the migration?', answer: expect.stringContaining('answer on the page') })
+      expect(page.text).toContain('[It] The small page of your call for the page "The plan" (plan) sent this')
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('a page it creates and opens is shown as its own, so that the workspace shows it, and is said to reach it by being reopened', async () => {
+    const m = machine()
+    writeFileSync(path.join(m.home, 'plan.html'), '<h1>Lisbon</h1>')
+    const b = await backend(m, ({ path: fn, args }) => {
+      if (fn === 'publish:begin') return { artifactId: 'artifact-1', slug: args.slug, version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+      if (fn === 'publish:finish') return { slug: 'trip', version: 1, url: 'https://site.example/p/trip' }
+      if (fn === 'displays:show') return { displays: ['Desk'] }
+      return null
+    })
+    try {
+      const made = await run(m, ['create', 'Trip', '--id', 'trip', '--file', 'plan.html', '--open'], { ...b.env, ...started })
+      expect([made.code, made.err]).toEqual([0, ''])
+      expect(b.asked.find((x) => x.path === 'displays:show')!.args).toEqual({ slug: 'trip', session: conversation })
+      expect(printed(made)).toMatchObject({ id: 'trip', shownOn: ['Desk'] })
+    } finally {
+      await b.close()
+    }
   })
 })

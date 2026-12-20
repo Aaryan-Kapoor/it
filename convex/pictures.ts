@@ -1,0 +1,282 @@
+// The still picture of each page that its card on the grid shows. A card runs nothing: it shows
+// this picture where there is one of the page as it is now, and the page's cover where there is
+// none.
+//
+// A picture is drawn in a browser where the person has the page open, and only there: the site
+// asks for a still copy of the page (`still`), which is a fresh document of the page's newest
+// version, served by the content service under a policy that keeps every request it makes on
+// that service, and given the page's kept state once and nothing else. The site takes nothing
+// from that copy but its picture, which it keeps here (`keep`). The page the person has open is
+// never drawn, and nothing typed into it reaches the copy.
+//
+// A picture is said to be of one version of its page and one revision of its state, and a screen
+// is told of it only while the page is at both (`index`): a picture of a page published or
+// changed since is shown no more, and the page's cover is shown until a picture of it as it is now
+// has been drawn. Every screen of the person's that shows a grid is told of the same pictures.
+import { AUDIENCE, PICTURE } from '@it/protocol'
+import { v } from 'convex/values'
+import { internal } from './_generated/api'
+import type { Doc, Id } from './_generated/dataModel'
+import { action, internalMutation, internalQuery, type MutationCtx, mutation, query } from './_generated/server'
+import { prefixOf } from './artifacts'
+import { type Browser, displayByKey, findDisplay, requireBrowser, speaksFor } from './lib/authz'
+import { askingUntil, overClashes } from './lib/clash'
+import { fail } from './lib/errors'
+import { rateLimit } from './lib/limits'
+import { log } from './lib/log'
+import { mint } from './lib/signing'
+import { keyOfPage } from './lib/workspace'
+import { revisionNow, wholeState } from './state'
+
+const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+/** How long after a page was opened its showing may still have copies drawn: as long as a showing lasts. */
+const SHOWING_MS = 24 * 3_600_000
+const scheme = v.union(v.literal('light'), v.literal('dark'))
+
+/** What kind of picture the bytes begin as, of the three a browser makes. */
+function typeOf(bytes: Uint8Array): Doc<'pictures'>['type'] | null {
+  const at = (i: number, ...want: number[]) => want.every((b, n) => bytes[i + n] === b)
+  if (bytes.length > 12 && at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp'
+  if (bytes.length > 3 && at(0, 0xff, 0xd8, 0xff)) return 'image/jpeg'
+  if (bytes.length > 8 && at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)) return 'image/png'
+  return null
+}
+
+/**
+ * The open showing a still copy is asked for under, where a copy may be drawn there: the page was
+ * opened on that display, by this caller, within a day; it is a page and not the small page of a
+ * call; and the display has been neither signed out nor locked since. A display locked to a page
+ * shows no grid, and draws no picture for one. Each asking is counted against the display.
+ */
+async function openShowing(ctx: MutationCtx, c: Browser, mountId: string): Promise<{ m: Doc<'mounts'>; display: Doc<'displays'>; artifact: Doc<'artifacts'> }> {
+  const m = await ctx.db
+    .query('mounts')
+    .withIndex('by_mount', (q) => q.eq('mountId', mountId))
+    .unique()
+  const refuse = (reason: string): never => {
+    log('picture.refused', { userId: c.user._id, reason }, 'warn')
+    return fail('conflict', 'No picture is drawn for that.')
+  }
+  if (!m || m.userId !== c.user._id) return refuse(!m ? 'no_such_showing' : 'not_theirs')
+  if (!m.ticketGiven || m.picture === true || m.call !== undefined) return refuse('not_a_page_opened')
+  if (Date.now() - m.createdAt > SHOWING_MS) return refuse('too_late')
+  const display = await ctx.db.get(m.displayId)
+  if (!display || !speaksFor(c, display)) return refuse('another_display')
+  if (m.epoch !== display.epoch) return refuse('signed_out_since')
+  if (display.lockedTo) return refuse('locked')
+  await rateLimit(ctx, 'still', display._id)
+  const artifact = await ctx.db.get(m.artifactId)
+  if (!artifact || artifact.userId !== c.user._id || artifact.currentVersion === undefined) return refuse('page_gone')
+  return { m, display, artifact }
+}
+
+export const _still = internalMutation({
+  args: { mountId: v.string() },
+  handler: async (ctx, { mountId }) => {
+    const c = await requireBrowser(ctx)
+    const { display, artifact } = await openShowing(ctx, c, mountId)
+    const version = artifact.currentVersion as number
+    // A still copy is a showing of its own, with an id nobody has used, and no record: the
+    // content service knows it by its ticket alone, and nothing else asks for it by that id
+    const id = hex(crypto.getRandomValues(new Uint8Array(16)))
+    log('picture.copy', { userId: c.user._id, displayId: display._id, artifactId: artifact._id, version })
+    return {
+      version,
+      claims: {
+        m: id,
+        a: artifact._id as string,
+        s: keyOfPage(artifact) ?? artifact.slug,
+        v: String(version),
+        u: c.user._id as string,
+        d: display._id as string,
+        e: display.epoch,
+        p: prefixOf(c.user._id, artifact._id, version),
+        k: 'still',
+      },
+    }
+  },
+})
+
+/**
+ * A ticket for a still copy of the page a showing open on this display is of, at the page's
+ * newest version, and that version. The site frames the copy with it out of sight and draws its
+ * picture from it.
+ */
+export const still = action({
+  args: { mountId: v.string() },
+  handler: async (ctx, { mountId }): Promise<{ ticket: string; version: number }> => {
+    const until = askingUntil()
+    const { version, claims } = await overClashes(() => ctx.runMutation(internal.pictures._still, { mountId }), { until })
+    return { ticket: await mint(ctx, AUDIENCE.ticket, claims.m, claims, 60, until), version }
+  },
+})
+
+/**
+ * Keeps the picture a still copy drew, in place of the one kept before in the same scheme. It is
+ * taken only while the page is still at the version the copy was of and at the revision of its
+ * state the copy was given: one that comes after another publish or another change is passed
+ * over, as is one of a page and state that another display has drawn already.
+ */
+export const keep = mutation({
+  args: { mountId: v.string(), version: v.number(), revision: v.number(), scheme, bytes: v.bytes() },
+  handler: async (ctx, { mountId, version, revision, scheme: drawnIn, bytes }) => {
+    const c = await requireBrowser(ctx)
+    const { display, artifact } = await openShowing(ctx, c, mountId)
+    const kept = await keepPicture(ctx, artifact, { version, revision, scheme: drawnIn, bytes })
+    if (kept) log('picture.kept', { userId: c.user._id, displayId: display._id, artifactId: artifact._id, version, bytes: bytes.byteLength })
+    return { kept }
+  },
+})
+
+/**
+ * Keeps a picture of a page in place of the one kept before in the same scheme, where the page is
+ * still at the version and the revision of its state the picture is of, and no picture of the page
+ * as it is now is kept in that scheme already. Whether it was kept.
+ */
+async function keepPicture(
+  ctx: MutationCtx,
+  artifact: Doc<'artifacts'>,
+  { version, revision, scheme: drawnIn, bytes }: { version: number; revision: number; scheme: 'light' | 'dark'; bytes: ArrayBuffer },
+): Promise<boolean> {
+  const type = typeOf(new Uint8Array(bytes))
+  if (bytes.byteLength > PICTURE.bytes || !type) fail('invalid', 'That is no picture It keeps.')
+  if (artifact.currentVersion !== version || (await revisionNow(ctx, artifact._id)) !== revision) return false
+  const before = (
+    await ctx.db
+      .query('pictures')
+      .withIndex('by_artifact', (q) => q.eq('artifactId', artifact._id))
+      .take(4)
+  ).find((p) => p.scheme === drawnIn)
+  if (before && before.version === version && before.revision === revision) return false
+  const file = await ctx.db.insert('pictureFiles', { userId: artifact.userId, bytes })
+  const now = { userId: artifact.userId, artifactId: artifact._id, scheme: drawnIn, version, revision, at: Date.now(), type, size: bytes.byteLength, file }
+  if (before) {
+    await ctx.db.delete(before.file)
+    await ctx.db.replace(before._id, now)
+  } else await ctx.db.insert('pictures', now)
+  return true
+}
+
+// ---------- pictures drawn on this machine ----------
+//
+// A page whose look its scripts make has no picture a still copy in a browser can draw. The
+// service draws those on the machine It runs on, in a browser of its own that has no network
+// (packages/cli/src/serve/offline.ts), and asks and keeps through these, which only the service
+// reaches, with the backend program's own key. What it is given of a page is what a still copy is:
+// its newest version and its kept state.
+
+/** How many of each person's pages changed last are looked through at each asking, and how many of every page, in turn, from where the last asking left off. */
+const OFFLINE_RECENT = 12
+const OFFLINE_SWEPT = 12
+
+/**
+ * Pages with no picture of them as they are now: each with where its version's files are, its
+ * newest version, and its kept state and revision. Two kinds are looked through at each asking,
+ * each a few at a time: the pages each person changed last, so that a page published or changed a
+ * moment ago is drawn soon; and every page there is, in turn, from where the asking before left
+ * off (`cursor`), so that every page is come to however many there are, the oldest too. The
+ * answer says where to go on from (`cursor`), or that every page has been come to (null), when
+ * the next asking begins again with the newest. What the service has tried it says (`skip`), and
+ * is not given again.
+ */
+export const _offlineWanted = internalQuery({
+  args: { most: v.number(), skip: v.optional(v.array(v.string())), cursor: v.optional(v.union(v.string(), v.null())) },
+  handler: async (ctx, { most, skip = [], cursor = null }) => {
+    const passed = new Set(skip)
+    const looked = new Set<string>()
+    const out: { artifactId: Id<'artifacts'>; version: number; revision: number; prefix: string; state: string }[] = []
+    const consider = async (a: Doc<'artifacts'>) => {
+      if (looked.has(a._id) || a.currentVersion === undefined) return
+      looked.add(a._id)
+      // Its revision first, which is small to read, and the whole of its state only for a page that is given
+      const revision = await revisionNow(ctx, a._id)
+      if (passed.has(`${a._id}:${a.currentVersion}:${revision}`)) return
+      const kept = await ctx.db
+        .query('pictures')
+        .withIndex('by_artifact', (q) => q.eq('artifactId', a._id))
+        .take(4)
+      if (kept.some((p) => p.version === a.currentVersion && p.revision === revision)) return
+      const { state } = await wholeState(ctx, a._id)
+      out.push({ artifactId: a._id, version: a.currentVersion, revision, prefix: prefixOf(a.userId, a._id, a.currentVersion), state: JSON.stringify(state) })
+    }
+    for (const user of await ctx.db.query('users').take(8)) {
+      const recent = await ctx.db
+        .query('artifacts')
+        .withIndex('by_user_updated', (q) => q.eq('userId', user._id))
+        .order('desc')
+        .take(OFFLINE_RECENT)
+      for (const a of recent) if (out.length < Math.min(Math.max(1, most), OFFLINE_RECENT)) await consider(a)
+    }
+    // Every page, in turn: what was looked through is all given, so that none is passed by for the asking after
+    const swept = await ctx.db.query('artifacts').order('desc').paginate({ cursor, numItems: OFFLINE_SWEPT })
+    for (const a of swept.page) await consider(a)
+    return { wanted: out, cursor: swept.isDone ? null : swept.continueCursor }
+  },
+})
+
+/** Keeps a picture the service drew of a page, where the page is still as it was drawn. */
+export const _keepOffline = internalMutation({
+  args: { artifactId: v.id('artifacts'), version: v.number(), revision: v.number(), scheme, bytes: v.bytes() },
+  handler: async (ctx, { artifactId, ...picture }) => {
+    const artifact = await ctx.db.get(artifactId)
+    if (!artifact) return { kept: false }
+    const kept = await keepPicture(ctx, artifact, picture)
+    if (kept) log('picture.kept', { userId: artifact.userId, artifactId, version: picture.version, bytes: picture.bytes.byteLength, by: 'machine' })
+    return { kept }
+  },
+})
+
+/**
+ * The pictures of the person's pages as they are now: each of a page that is still at the version
+ * it was drawn of and the revision of state it was given, with the scheme it was drawn in and the
+ * file that holds it. Null for a display that is locked, which shows no grid.
+ */
+export const index = query({
+  args: { displayKey: v.string() },
+  handler: async (ctx, { displayKey }) => {
+    const c = await requireBrowser(ctx)
+    const display = await findDisplay(ctx, c, displayKey)
+    if (!display || display.lockedTo) return null
+    const all = await ctx.db
+      .query('pictures')
+      .withIndex('by_user', (q) => q.eq('userId', c.user._id))
+      .collect()
+    const out: { artifactId: Id<'artifacts'>; scheme: 'light' | 'dark'; file: Id<'pictureFiles'>; type: string }[] = []
+    for (const p of all) {
+      const artifact = await ctx.db.get(p.artifactId)
+      if (!artifact || artifact.userId !== c.user._id || artifact.currentVersion !== p.version) continue
+      if ((await revisionNow(ctx, p.artifactId)) !== p.revision) continue
+      out.push({ artifactId: p.artifactId, scheme: p.scheme, file: p.file, type: p.type })
+    }
+    return out
+  },
+})
+
+/** The files of the person's pictures that are asked for, a few at a time. One that is not theirs, or no longer kept, is left out. */
+export const files = query({
+  args: { displayKey: v.string(), files: v.array(v.id('pictureFiles')) },
+  handler: async (ctx, { displayKey, files }) => {
+    const c = await requireBrowser(ctx)
+    if (files.length > PICTURE.filesAtOnce) fail('invalid', `At most ${PICTURE.filesAtOnce} pictures are given at once.`)
+    const display = await displayByKey(ctx, c, displayKey)
+    if (display.lockedTo) return []
+    const out: { file: Id<'pictureFiles'>; bytes: ArrayBuffer }[] = []
+    for (const id of files) {
+      const f = await ctx.db.get(id)
+      if (f && f.userId === c.user._id) out.push({ file: id, bytes: f.bytes })
+    }
+    return out
+  },
+})
+
+/** Removes the pictures of a page that is going. */
+export async function forgetPictures(ctx: MutationCtx, artifactId: Id<'artifacts'>): Promise<void> {
+  const kept = await ctx.db
+    .query('pictures')
+    .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
+    .take(4)
+  for (const p of kept) {
+    await ctx.db.delete(p.file)
+    await ctx.db.delete(p._id)
+  }
+}

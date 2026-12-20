@@ -330,6 +330,20 @@ const closedUnder = (site, itsPages, because) => [
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${itsPages}/`), may: true, times: 20, because },
 ]
 
+const stackSent = path.join(STACK_LOGS, 'usage.received.jsonl')
+/** Every batch the stack's It has sent so far: each request is three lines, of which the third is what it carried. */
+const fromTheStack = () =>
+  readFileSync(stackSent, 'utf8')
+    .split('\n')
+    .filter((_, n) => n % 3 === 2)
+    .flatMap((text) => {
+      try {
+        return [JSON.parse(text)]
+      } catch {
+        return []
+      }
+    })
+
 // How much the stack's log held when this run began. The stack may have served runs before
 // this one, and what one of those left in it is not to stand in for what this one must have caused.
 const serviceLog = path.join(STACK_LOGS, 'service.log')
@@ -569,9 +583,17 @@ function askConnector(h, p, body, { token } = {}) {
 const sealedAnswers = []
 /** Stands in for an add-on: asks the connector for one conversation's clicks, as the real ones do. */
 function addon(h, harness, session) {
+  /** The receipt each click was last offered with. */
+  const receipts = new Map()
   return {
-    clicks: () => askConnector(h, `/clicks?harness=${harness}&session=${encodeURIComponent(session)}`),
-    ack: (ids) => askConnector(h, '/ack', { ids }),
+    // With receipts, as the add-ons ask: each click comes with the receipt of the taking the
+    // connector holds it by, and is said to be with the agent by the receipt it was last offered with
+    clicks: async () => {
+      const answer = await askConnector(h, `/clicks?harness=${harness}&session=${encodeURIComponent(session)}&receipts=1`)
+      for (const c of answer?.clicks ?? []) if (typeof c.receipt === 'string') receipts.set(c.id, c.receipt)
+      return answer
+    },
+    ack: (ids) => askConnector(h, '/ack', { ids, receipts: ids.map((id) => receipts.get(id) ?? null) }),
     became: (next) => askConnector(h, '/session', { harness, session: next, was: session }),
     health: () => askConnector(h, '/health'),
   }
@@ -660,6 +682,50 @@ function keptToldOf(tab) {
   tab.on('websocket', onConnection)
   return { has: (name) => answered.has(name), stop: () => tab.off('websocket', onConnection) }
 }
+/**
+ * Listens to a tab's live connection from now on, and tells how many deadlines for sending a click
+ * again the tab has been given: asked for, answered, and the answer in hand, which the tab has
+ * once the backend has told it of everything up to the moment of that answer. Begun before the
+ * tab is taken to the site.
+ */
+function deadlinesGiven(tab) {
+  const read = (text) => {
+    try {
+      return JSON.parse(String(text))
+    } catch {
+      return undefined
+    }
+  }
+  const at = (ts) => Buffer.from(String(ts), 'base64').readBigUInt64LE(0)
+  let given = 0
+  const onConnection = (connection) => {
+    if (!new URL(connection.url()).pathname.endsWith('/sync')) return
+    const asked = new Set()
+    const answered = []
+    const parts = []
+    let reached = -1n
+    const settle = () => {
+      for (let i = answered.length - 1; i >= 0; i--) if (answered[i] <= reached) given += answered.splice(i, 1).length
+    }
+    connection.on('framesent', ({ payload }) => {
+      const said = read(payload)
+      if (said?.type === 'Mutation' && /replayGrant$/.test(String(said.udfPath))) asked.add(said.requestId)
+    })
+    connection.on('framereceived', ({ payload }) => {
+      let said = read(payload)
+      if (said?.type === 'TransitionChunk') {
+        parts.push(said.chunk)
+        if (said.partNumber !== said.totalParts - 1) return
+        said = read(parts.splice(0).join(''))
+      }
+      if (said?.type === 'MutationResponse' && asked.delete(said.requestId) && said.success) answered.push(at(said.ts))
+      if (said?.type === 'Transition') reached = at(said.endVersion.ts)
+      settle()
+    })
+  }
+  tab.on('websocket', onConnection)
+  return { count: () => given, stop: () => tab.off('websocket', onConnection) }
+}
 /** Keeps every address a tab is taken to from now on, in the order it went there, by its path on the site. */
 function addressesOf(tab) {
   const went = []
@@ -679,6 +745,8 @@ const reachable = (i) => Boolean(i.socket) || i.port > 0
 const shownFrame = (p, site = APP) =>
   p
     .frames()
+    // The still copy the site draws a page's picture from, for a moment after the page opens, is not the page shown
+    .filter((f) => f.name() !== 'it-still')
     .filter((f) => /^https?:\/\//.test(f.url()) && new URL(f.url()).origin !== site && /\/v\/\d+\/index\.html$/.test(new URL(f.url()).pathname))
     .at(-1)
 /** The same, for where a page has already been seen to be shown: a tab that has none stops the run with a sentence. */
@@ -706,7 +774,14 @@ async function pageIn(p, { id, version, site = APP, ms = 20_000 } = {}) {
     const is = await f.evaluate(() => (typeof window.It?.action === 'function' ? { id: window.It.id, version: window.It.version } : null))
     if (!is) return undefined
     got = `the frame held version ${is.version} of the page ${is.id}`
-    return (id === undefined || is.id === id) && (version === undefined || is.version === version) ? f : undefined
+    if ((id !== undefined && is.id !== id) || (version !== undefined && is.version !== version)) return undefined
+    // During an update the old frame can be the one marked shown while the new one already
+    // knows its version. Wait for the handover before checking the replacement's controls.
+    if (version !== undefined && !(await p.locator('.mount iframe').evaluateAll((frames) => frames.length === 1 && frames[0].dataset.shown === 'true'))) {
+      got += ', but the site had not finished replacing the previous frame'
+      return undefined
+    }
+    return f
   }, ms)
   if (!frame)
     throw new Error(
@@ -2307,10 +2382,34 @@ try {
 
   // ------------------------------------------------------------------
   section('Clicks')
-  // Before anyone has touched the page, its own script sends an action
+  // Before anyone has touched the page, its own script sends an action. A script the run has the
+  // page run through Playwright is taken by Chromium for a press in it, and the site counts that for
+  // half a minute: so the page is shown afresh, which forgets it, is waited for from the site alone,
+  // and its action is sent through Chromium's own protocol, as a script of the page's with nobody there
+  await page.reload()
+  await until(async () => (await page.locator('.mount iframe[data-shown="true"]').count()) === 1 && shownFrame(page) !== undefined, 20_000)
   await page.locator('.page-title').click()
-  await inShown((mark) => window.It.action('auto', { note: `${mark}nobody clicked` }), PRIVATE_MARK)
-  const auto = await until(async () => (await it(A, ['actions', '--id', slug])).find((x) => x.action === 'auto'))
+  const sentQuietly = `window.It.action('auto', { note: ${JSON.stringify(`${PRIVATE_MARK}nobody clicked`)} })`
+  // Only Chromium has that protocol, and only Chromium says anything of one frame: elsewhere the
+  // script is run as before. The page's frame shares the tab's process, so the script is put into
+  // its document from a world of the run's own there, asked to run with no gesture
+  const noGesture = await page
+    .context()
+    .newCDPSession(page)
+    .catch(() => null)
+  if (noGesture) {
+    const shownAt = shownFrame(page).url()
+    const find = (tree) => (tree.frame.url === shownAt ? tree.frame.id : (tree.childFrames ?? []).map(find).find(Boolean))
+    const frameId = find((await noGesture.send('Page.getFrameTree')).frameTree)
+    const { executionContextId } = await noGesture.send('Page.createIsolatedWorld', { frameId, worldName: 'e2e-no-gesture' })
+    await noGesture.send('Runtime.evaluate', {
+      contextId: executionContextId,
+      expression: `{ const s = document.createElement('script'); s.textContent = ${JSON.stringify(sentQuietly)}; document.head.append(s) }`,
+      userGesture: false,
+    })
+    await noGesture.detach()
+  } else await inShown((mark) => window.It.action('auto', { note: `${mark}nobody clicked` }), PRIVATE_MARK)
+  const auto = await until(async () => (await it(A, ['actions', '--id', slug])).find((x) => x.action === 'auto'), 20_000)
   check('an action a page sends by itself is marked as such for the agent', auto?.sentByThePageItself === true, JSON.stringify(auto))
   const full = auto ? await it(A, ['action', auto.id]) : {}
   check(
@@ -2401,7 +2500,7 @@ try {
       (await until(
         async () =>
           (await page
-            .locator('.page-talk-said span')
+            .locator('.page-talk-said .page-talk-text')
             .textContent()
             .catch(() => '')) === saidAbove,
       )),
@@ -2416,6 +2515,47 @@ try {
     'Escape in the box closes it, and does not leave the page',
     (await page.locator('.page-talk-box').count()) === 0 && new URL(page.url()).pathname === `/p/${slug}`,
   )
+
+  // A click made in a page a moment after a click on the site itself is held while the site
+  // tells which of the two the browser means. A tab closed in that while sends it as it goes,
+  // as one the page sent by itself, and does not leave it in the browser until the site is next
+  // opened there. The tab is in a browser of its own, which has no other tab to send it
+  const closing = began(await launch())
+  const givenThere = deadlinesGiven(closing.page)
+  await pairAsOwner(closing.page)
+  await closing.page.goto(`${APP}/p/${slug}`)
+  await pageIn(closing.page, { id: slug })
+  const beforeClosing = new Set((await it(A, ['actions', '--id', slug])).map((x) => x.id))
+  await closing.page.locator('.page-title').click()
+  const siteClickedAt = Date.now()
+  await closing.page.frameLocator('.mount iframe').locator('#approve').click()
+  // Kept in the browser, still marked as the page's own because it is still being judged, and
+  // the deadline it is to be sent under given to the tab, which holds it until the click goes:
+  // then the tab is closed, inside the hold, which ends five seconds after the click on the site
+  const keptToGo = async () =>
+    givenThere.count() > 0 &&
+    (await closing.page.evaluate(() =>
+      Object.keys(localStorage)
+        .filter((name) => name.startsWith('it.outbox.'))
+        .map((name) => JSON.parse(localStorage.getItem(name)))
+        .some((kept) => kept.envelope?.attended === false),
+    ))
+  const heldThere = Boolean(await until(keptToGo, 3500, 50)) && Date.now() - siteClickedAt < 4500
+  givenThere.stop()
+  const closedAt = Date.now()
+  await closing.page.close()
+  const sentAsItClosed = await until(
+    async () => (await it(A, ['actions', '--id', slug])).find((x) => x.action === 'approve' && !beforeClosing.has(x.id)),
+    10_000,
+    250,
+  )
+  check(
+    'a click held in a page’s first moments reaches its agent as its tab is closed, marked as the page’s own, and does not wait for the site to be opened again',
+    Boolean(heldThere) && sentAsItClosed?.sentByThePageItself === true && sentAsItClosed?.data?.plan === PLAN,
+    JSON.stringify({ heldThere, arrivedAfterMs: sentAsItClosed ? Date.now() - closedAt : null, sentAsItClosed }),
+  )
+  if (sentAsItClosed) await it(A, ['ack', sentAsItClosed.id])
+  await closing.browser.close()
 
   // ------------------------------------------------------------------
   section('Players and maps a page embeds')
@@ -2599,7 +2739,6 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
   } finally {
     await watching.close()
-    // The page goes before the stand-in does, so that no card's picture of it later asks the real host for the stand-in's address
     await it(A, ['delete', pslug]).catch(() => {})
     await one.context.unroute(PLAYED, standIn)
   }
@@ -3620,8 +3759,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const before2 = frameOf(page).url()
   const v2 = await it(A, ['update', slug, '--html', '<h1 id="v">version two</h1><p data-it-bind="status"></p>'])
   check('an update is a new version of the same page', v2.version === 2)
-  // The site shows the new version by itself, in a frame of its own. Nothing here stops the run
-  // when it does not: the checks say so
+  // The site shows the new version by itself. This one differs from the first in more than its
+  // styles, so it is shown in a frame of its own, made ready behind the one on the screen.
+  // Nothing here stops the run when it does not: the checks say so
   const frame2 = await pageIn(page, { id: slug, version: 2 }).catch(() => undefined)
   check('the open page changes to it by itself', Boolean(frame2) && (await page.frameLocator('.mount iframe').locator('#v').isVisible()))
   const stateShown = await until(
@@ -3640,6 +3780,75 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       .frames()
       .map((f) => f.url())
       .join(' ')}; state shown: ${stateShown}`,
+  )
+  // A version that differs in its styles alone is given to the document that is open, where it
+  // stands. First one with styles and a field in it, which takes the page's place from behind
+  const styled = (colour, more = '') =>
+    `<style>#v { color: ${colour} }</style><h1 id="v">version three</h1><input id="typed"><p data-it-bind="status"></p>${more}`
+  const v3 = await it(A, ['update', slug, '--html', styled('rgb(1, 2, 3)')])
+  const frame3 = await pageIn(page, { id: slug, version: 3 }).catch(() => undefined)
+  await frame3?.locator('#typed').fill('typed before the page changed')
+  const openedAt = frame3
+    ? await frame3
+        .evaluate(() => {
+          window.sameDocument = true
+          return location.href
+        })
+        .catch(() => undefined)
+    : undefined
+  const v4 = await it(A, ['update', slug, '--html', styled('rgb(4, 5, 6)')])
+  const colourOf = () =>
+    frame3
+      ?.locator('#v')
+      .evaluate((el) => getComputedStyle(el).color)
+      .catch(() => undefined)
+  const restyled = await until(async () => (await colourOf()) === 'rgb(4, 5, 6)', 15_000)
+  const inPlace = frame3
+    ? await frame3
+        .evaluate(
+          (now) => ({
+            same: window.sameDocument === true,
+            at: location.href,
+            version: window.It?.version,
+            typed: document.querySelector('#typed')?.value,
+            state: document.querySelector('p')?.textContent === now,
+          }),
+          DEPLOYING,
+        )
+        .catch((e) => ({ failed: String(e.message ?? e) }))
+    : {}
+  check(
+    'a version that differs in its styles alone is given to the open document where it stands: nothing is loaded, and it is the new version from then on',
+    v3.version === 3 &&
+      v4.version === 4 &&
+      Boolean(restyled) &&
+      inPlace.same === true &&
+      inPlace.at === openedAt &&
+      inPlace.version === 4 &&
+      inPlace.typed === 'typed before the page changed' &&
+      inPlace.state === true,
+    JSON.stringify({ v3: v3.version, v4: v4.version, colour: await colourOf(), inPlace, openedAt }),
+  )
+  check('and there is still the one frame', (await page.locator('.mount iframe').count()) === 1, String(await page.locator('.mount iframe').count()))
+  // A version with a script more is another document: it takes the place of the one on the
+  // screen from behind it, and what the person had typed is carried over
+  await it(A, ['update', slug, '--html', styled('rgb(4, 5, 6)', '<script>window.five = true</script>')])
+  const frame5 = await pageIn(page, { id: slug, version: 5 }).catch(() => undefined)
+  const carriedOver = frame5
+    ? await frame5
+        .evaluate(() => ({ typed: document.querySelector('#typed')?.value, script: window.five === true, same: window.sameDocument === true }))
+        .catch((e) => ({ failed: String(e.message ?? e) }))
+    : {}
+  check(
+    'a version that differs in more than its styles takes the page’s place from behind it, with what the person had typed',
+    Boolean(frame3) &&
+      Boolean(frame5) &&
+      frame5.url() !== frame3.url() &&
+      carriedOver.typed === 'typed before the page changed' &&
+      carriedOver.script === true &&
+      carriedOver.same === false &&
+      (await page.locator('.mount iframe').count()) === 1,
+    JSON.stringify(carriedOver),
   )
   const back = await it(A, ['rollback', slug, '1'])
   check(
@@ -4112,6 +4321,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     tabs: (await two.page.locator('header.bar nav a').allInnerTexts()).join(),
     pinOrDelete: await two.page.locator('.card .tray').count(),
   }
+  // The front of the site, for a screen, is its pages, with nothing to start
+  offered.front =
+    (await until(() => two.page.locator('main.grid-view').isVisible())) && (await two.page.locator('.pl').count()) === 0 ? 'the pages' : 'something else'
   for (const managing of ['machines', 'displays']) {
     await two.page.goto(`${APP}/${managing}`)
     offered[managing] = (await until(() => two.page.locator('main.grid-view').isVisible()))
@@ -4125,6 +4337,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   check(
     'the site offers a screen its pages and its own settings, and nothing that manages: no machines, no other displays, no pinning or deleting, no export and no erasing',
     offered.tabs === 'Pages' &&
+      offered.front === 'the pages' &&
       offered.pinOrDelete === 0 &&
       offered.machines === 'the pages' &&
       offered.displays === 'the pages' &&
@@ -5276,6 +5489,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await page.goto(`${APP}/p/${cslug}`)
   const cframe = page.frameLocator('.mount iframe')
   await pageIn(page, { id: cslug })
+  // A person presses in a page a moment after it is shown, and not within a quarter of a second of
+  // its showing beginning: the browser can still be saying then that someone acted, of the click
+  // that brought the page up, and the site does not count a press in the page that it cannot tell
+  // from that one (SITE_TOUCH_MS in web/src/attended.ts). So the run waits as long as a person would
+  await page.waitForTimeout(500)
   await cframe.locator('#approve').click()
   await awaited('the click on the page did not come to wait for an agent', async () => (await waitingOn(cslug)).length === 1, 15_000)
   const NOT_CONNECTED = 'a claude-code conversation asked for its clicks, and that app is not connected here; it is given none'
@@ -5963,6 +6181,13 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // whether the backend has answered it
   const connections = []
   const clicksSent = []
+  // And each asking for a still copy of a page, with whether its answer came back on the
+  // connection it went out on. One that went out on a connection made silent and was not
+  // answered there is lost when that connection is closed: the client says so as it reconnects,
+  // and asks for the copy again a while later
+  const stillsAsked = []
+  const STILL_LOST = /^\[CONVEX A\(pictures:still\)\] Connection lost while action was in flight$/
+  const stillsLost = () => stillsAsked.filter((asked) => !asked.answered && silenced.has(asked.ws)).length
   const onTheWay = (m) => {
     try {
       return JSON.parse(String(m))
@@ -5982,8 +6207,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         return !silenced.has(ws)
       }
       ws.onMessage((m) => {
-        if (!carries()) return
         const said = onTheWay(m)
+        // Noted whether or not it is carried: one that is not is lost all the same
+        if (said?.type === 'Action' && said.udfPath === 'pictures:still') stillsAsked.push({ ws, request: said.requestId, answered: false })
+        if (!carries()) return
         if (said?.type === 'Mutation' && said.udfPath === 'actions:submit') clicksSent.push({ ws, request: said.requestId, answered: false })
         server.send(m)
       })
@@ -5993,10 +6220,16 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         if (said?.type === 'TransitionChunk' || (said?.type === 'Transition' && said.modifications?.some((change) => change.type === 'QueryUpdated')))
           connection.answeredOn = true
         if (said?.type === 'MutationResponse') for (const sent of clicksSent) if (sent.ws === ws && sent.request === said.requestId) sent.answered = true
+        if (said?.type === 'ActionResponse') for (const asked of stillsAsked) if (asked.ws === ws && asked.request === said.requestId) asked.answered = true
         ws.send(m)
       })
     },
   )
+  // What a page's still copy loses on a connection made silent is said by the client's script,
+  // and excused only as often as the route saw an asking for one go unanswered there
+  const stillsLostHere = during(one, [
+    { says: STILL_LOST, written: true, may: true, times: stillsLost, because: 'the connection was made silent while a still copy of a page was asked for' },
+  ])
   const goSilent = () => {
     silent = true
     for (const ws of open_) silenced.add(ws)
@@ -6111,7 +6344,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     afterSilent.told && afterSilent.gives === '401,401',
     JSON.stringify(afterSilent),
   )
+  const mendedAt = Date.now()
   mend()
+  // The client says what was lost as it makes its next connection
+  await until(() => connections.some((c) => c.made >= mendedAt), 20_000, 50)
+  stillsLostHere()
   await leavingTab.close()
   await it(B, ['delete', sslug])
 
@@ -6248,18 +6485,17 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // ------------------------------------------------------------------
   section('Deleting')
   await page.goto(`${APP}/`)
-  // The front page draws each page it lists as a small live picture of it, which asks for that
-  // page's files as any showing of it does. The pictures are let finish first: a page deleted
-  // while its picture is loading is refused a file, and the browser says so by itself
-  await until(async () => {
-    const listed = await page.locator('a.cover').count()
-    return listed > 0 && (await page.locator('a.cover iframe').count()) >= listed
-  }, 15_000)
-  await Promise.all(
-    page
-      .frames()
-      .filter((f) => f !== page.mainFrame())
-      .map((f) => f.waitForLoadState('load', { timeout: 15_000 }).catch(() => {})),
+  const cover = page.locator(`a.cover[href="/p/${slug}"]`)
+  await cover.focus()
+  await cover.hover()
+  // The page's name, as its link says it
+  const coverName = (await cover.getAttribute('aria-label'))?.split(', ')[0] ?? ''
+  check(
+    'a cover names its page without running it, and shows the shape of a page or its picture and never its name alone',
+    Boolean(coverName) &&
+      !(await cover.locator('.card-fallback').innerText()).includes(coverName) &&
+      (await cover.locator('.card-fallback-page, canvas.card-still').count()) > 0 &&
+      (await page.locator('a.cover iframe').count()) === 0,
   )
   await it(A, ['delete', slug])
   check('a deleted page is gone for its agent', (await refused(it(A, ['read', slug]))) === 'not_found')
@@ -6606,10 +6842,13 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const onTourMenu = await until(() => new URL(three.page.url()).pathname === '/p/tour-menu', 20_000, 300)
   await it(A, ['tour', 'clear'], touring)
   check(
-    'when the tour’s pages are taken away at its end, the screen goes back to the person’s pages, and with none it shows things to ask for',
+    'when the tour’s pages are taken away at its end, the screen goes back to the person’s pages, and with none it shows things to ask for, under the pill that starts an agent',
     onTourMenu === true &&
       (await until(
-        async () => new URL(three.page.url()).pathname === '/' && (await three.page.locator('.starters-list .copyable-text').count()) >= 4,
+        async () =>
+          new URL(three.page.url()).pathname === '/' &&
+          (await three.page.locator('.starters-list .copyable-text').count()) >= 4 &&
+          (await three.page.locator('.pl-dock .pl').count()) === 1,
         30_000,
         500,
       )) &&
@@ -6935,20 +7174,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // What happened between a browser and the backend is noted by the backend and sent by the
   // service of the It the run is held against, which the stack started and which sends to a
   // stand-in of the stack's own. A run against an It that something else started has no such file
-  const stackSent = path.join(STACK_LOGS, 'usage.received.jsonl')
   if (existsSync(stackSent)) {
-    /** Every batch the stack's It has sent so far: each request is three lines, of which the third is what it carried. */
-    const fromTheStack = () =>
-      readFileSync(stackSent, 'utf8')
-        .split('\n')
-        .filter((_, n) => n % 3 === 2)
-        .flatMap((text) => {
-          try {
-            return [JSON.parse(text)]
-          } catch {
-            return []
-          }
-        })
     const said = () =>
       new Set(
         fromTheStack()
@@ -7102,6 +7328,574 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     await answerTo('mutation', 'machines:toggle', { machineId, harness: 'claude-code', on: false }, await ownerToken())
     await it(A, ['delete', wslug]).catch(() => {})
     await atWork.context.close().catch(() => {})
+  }
+
+  // ------------------------------------------------------------------
+  section('An agent started from It')
+  // The person starts an agent from It's site, for Codex on a machine that joined. The start is
+  // made through the backend as the site makes it, by the owner's own browser, and not through the
+  // site's composer: `startOne` is where the composer takes over once the site has it. Codex is
+  // a stand-in that does what a started agent is told to do: it reads what It tells it on its
+  // input, says what it is doing and what it has to say with `it doing` and `it say`, and makes its
+  // workspace's page with `it create --open` (e2e/lib.mjs). Codex is not reopened here by
+  // Auto-wake, which is off for it on this machine: what is typed to the workspace reopens its
+  // conversation all the same.
+  {
+    const priorBatches = existsSync(stackSent) ? fromTheStack().length : 0
+    const W = home('w')
+    const joined = await join(W, marked('e2e composer'))
+    noteHome(W, noteWhenSeen)
+    // A Codex of this machine's own, with nothing under It's name that another It folder put there
+    const codexHome = path.join(W, 'codex-home')
+    const folder = path.join(W, 'project')
+    mkdirSync(codexHome, { recursive: true })
+    mkdirSync(folder, { recursive: true })
+    const connectorW = startConnector(W, { CODEX_HOME: codexHome, E2E_AGENT_IT: JSON.stringify(COMMAND) })
+    await awaited('the connector of the machine that starts an agent did not start', async () => reachable((await connectorOf(W)) ?? {}), 15_000)
+    noteSecret('a connector’s token', connectorTokenIn(W))
+    const box = began(await launch())
+    await pairAsOwner(box.page)
+    const ownerToken = async () => (await sessionOf(box.page)).token
+    const displayKey = await box.page.evaluate(() => localStorage.getItem('it.display'))
+    const chose = await answerTo('mutation', 'machines:toggle', { machineId: joined.machine, harness: 'codex', on: true }, await ownerToken())
+    const machineNow = async () => {
+      const said = await ask('query', 'machines:list', {}, await ownerToken())
+      return said.ok ? said.value.find((m) => m.id === joined.machine) : undefined
+    }
+    const canStart = await until(async () => (await machineNow())?.starts?.includes('codex'), 90_000, 500)
+    check(
+      'a machine whose Codex is connected says that the site can start Codex there',
+      chose === 'answered' && Boolean(canStart),
+      `${chose} ${JSON.stringify((await machineNow())?.starts)} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    /** A start, as the site's composer makes it: on that machine, in Codex, in the folder, with what the person typed. */
+    const startOne = async (prompt) =>
+      ask(
+        'mutation',
+        'workspaces:start',
+        { machineId: joined.machine, harness: 'codex', folder, prompt, displayKey, clientId: `e2e-start-${randomBytes(6).toString('hex')}` },
+        await ownerToken(),
+      )
+    /**
+     * Sends a file with a start or a message, as the site's outbox does: It is told of it, it is
+     * put to the door under the grant It gives for exactly its bytes, and It is asked again, which
+     * finds it whole. Answers the attachment's id.
+     */
+    const sendFile = async (key, clientActionId, file, replayUntil) => {
+      const asked = { workspace: key, clientActionId, files: [file.said], ...(replayUntil ? { replayUntil } : {}) }
+      const first = await ask('action', 'files:prepare', asked, await ownerToken())
+      if (first.ok && !first.value.stored)
+        await fetch(`${APP}/upload/1`, {
+          method: 'PUT',
+          headers: { authorization: `Bearer ${first.value.grant}`, 'x-it-sha256': file.said.sha256 },
+          body: file.bytes,
+        })
+      const again = await ask('action', 'files:prepare', asked, await ownerToken())
+      return again.ok && again.value.stored ? again.value.id : undefined
+    }
+    const fileOf = (name, text) => {
+      const bytes = Buffer.from(text)
+      return { bytes, said: { name, type: 'text/plain', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } }
+    }
+    const workspaceOf = async (key) => {
+      const said = await ask('query', 'workspaces:get', { key }, await ownerToken())
+      return said.ok ? said.value : undefined
+    }
+    // The first is sent with a file, as the composer sends one: asked for, the file put in place, and asked for again with it
+    const withStart = fileOf('dates.txt', `the first week of May ${PRIVATE_MARK}`)
+    const startId = `e2e-start-${randomBytes(6).toString('hex')}`
+    const startArgs = {
+      machineId: joined.machine,
+      harness: 'codex',
+      folder,
+      prompt: marked('Plan a week in Lisbon'),
+      displayKey,
+      clientId: startId,
+      files: [withStart.said],
+    }
+    const asked = await ask('mutation', 'workspaces:start', startArgs, await ownerToken())
+    const attachment = asked.ok ? await sendFile(asked.value.key, startId, withStart) : undefined
+    const started = attachment ? await ask('mutation', 'workspaces:start', { ...startArgs, attachment }, await ownerToken()) : asked
+    const key = started.value?.key
+    const faced = key ? await until(async () => ((w) => (w?.bound && w.face ? w : undefined))(await workspaceOf(key)), 60_000, 500) : undefined
+    check(
+      'a start made as the site makes it ends in a workspace bound to its agent’s conversation, with the page its agent opened as its face',
+      started.ok && Boolean(faced) && faced.face.slug === `plan-${key.slice(1, 13)}`,
+      `${JSON.stringify(started)} ${JSON.stringify((await workspaceOf(key))?.status)} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    check(
+      'and what its agent said it was doing, and said to the person, is the workspace’s',
+      faced?.doing?.text === 'Reading what you asked' && faced.messages.some((m) => m.who === 'agent' && m.text === 'Here is a first plan'),
+      JSON.stringify({ doing: faced?.doing, messages: faced?.messages?.length }),
+    )
+    const savedFromStart = path.join(folder, `sent-with-the-start-${key}.txt`)
+    check(
+      'and the file sent with the start was written out by its agent with `it save`, as it is told to',
+      Boolean(attachment) && existsSync(savedFromStart) && readFileSync(savedFromStart).equals(withStart.bytes),
+      JSON.stringify({ asked: asked.ok ? 'answered' : asked.code, attachment: Boolean(attachment), saved: existsSync(savedFromStart) }),
+    )
+    const toldFile = path.join(process.env.IT_E2E_APPS, 'bin', `told-${key}.txt`)
+    const told = existsSync(toldFile) ? readFileSync(toldFile, 'utf8') : ''
+    check(
+      'and its agent was told on its input that it was started from It, with the person’s own words after It’s',
+      told.startsWith('[It] The user started you from It') && told.includes(marked('Plan a week in Lisbon')),
+      `${told.length} characters`,
+    )
+    // Once its turn is over, the call its agent made is the workspace's, with its small page, which is served as a page is
+    const idle = await until(async () => (await workspaceOf(key))?.status === 'idle', 60_000, 500)
+    const call = await until(async () => (await workspaceOf(key))?.call, 30_000, 500)
+    // (Nothing more is asked of a workspace that was not made: the backend writes down what a call it refuses for its shape carried)
+    const nothing = { ok: false, code: 'not_made' }
+    const showing = !call ? nothing : await ask('mutation', 'attention:show', { call: call.id, displayKey }, await ownerToken())
+    const ticket = showing.ok ? await ask('action', 'mounts:ticket', { mountId: showing.value.mountId }, await ownerToken()) : nothing
+    // Where pages are shown: the port after the site's, on the same host
+    const shownAt = `${new URL(APP).protocol}//${new URL(APP).hostname}:${Number(new URL(APP).port) + 1}`
+    const traded = ticket.ok ? await plain(`${shownAt}/open/${ticket.value.ticket}`) : undefined
+    const smallAt = traded?.headers.location ? new URL(traded.headers.location, shownAt).href : undefined
+    const small = smallAt ? await plain(smallAt, { headers: { accept: 'text/html' } }) : undefined
+    check(
+      'the call its agent made with `it attention` is the workspace’s, and its small page is shown from the pages’ port as a page is: under a ticket, sandboxed, as it was written, with It placed first and bound to the workspace',
+      call?.sentence === 'Which week suits you?' &&
+        call.framed === true &&
+        small?.status === 200 &&
+        /^sandbox /.test(small.headers['content-security-policy'] ?? '') &&
+        !/allow-same-origin/.test(small.headers['content-security-policy'] ?? '') &&
+        small.text.includes("<p>Pick a week.</p><button onclick=\"It.action('may', { label: 'In May' })\">In May</button>") &&
+        small.text.indexOf('window.__IT__=') < small.text.indexOf('<p>Pick a week.</p>') &&
+        small.text.includes(`"id":"${key}"`),
+      JSON.stringify({
+        call,
+        showing: showing.ok || showing.code,
+        ticket: ticket.ok || ticket.code,
+        status: small?.status,
+        policy: small?.headers['content-security-policy'],
+      }),
+    )
+    // The person answers on the small page, as the site sends it for the page, and the answer reopens its conversation
+    const answered =
+      !key || !call
+        ? nothing
+        : await ask(
+            'mutation',
+            'attention:answer',
+            {
+              call: call.id,
+              displayKey,
+              envelope: {
+                v: 1,
+                clientActionId: `e2e-answer-${randomBytes(6).toString('hex')}`,
+                name: 'may',
+                payload: JSON.stringify({ label: 'In May' }),
+                attended: true,
+              },
+            },
+            await ownerToken(),
+          )
+    const reopenedFile = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${key}.txt`)
+    const answerSaid = 'The small page of your call in It, in the workspace this conversation is, sent this just after someone used it: may {"label":"In May"}'
+    const gotAnswer = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes(answerSaid), 60_000, 500)
+    const closed = !call
+      ? nothing
+      : await ask(
+          'mutation',
+          'attention:answer',
+          { call: call.id, displayKey, envelope: { v: 1, clientActionId: `e2e-answer-${randomBytes(6).toString('hex')}`, name: 'june', payload: '{}' } },
+          await ownerToken(),
+        )
+    check(
+      'the person’s answer on the small page reaches the agent by reopening its conversation, in the words for the answer to a call, and ends the call, so that a second answer is refused',
+      Boolean(idle) && answered.ok && Boolean(gotAnswer) && (await workspaceOf(key))?.call === null && closed.code === 'conflict',
+      `${JSON.stringify({ call, answered, closed: closed.ok || closed.code })} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    // And what the person types to it once that turn is over reopens it again
+    await until(async () => (await workspaceOf(key))?.status === 'idle', 60_000, 500)
+    const typedId = `e2e-typed-${randomBytes(6).toString('hex')}`
+    const typedUntil = (await ask('mutation', 'actions:replayGrant', {}, await ownerToken())).value?.until
+    const withTyped = fileOf('budget.txt', `about 900 euros ${PRIVATE_MARK}`)
+    const typedAttachment = key ? await sendFile(key, typedId, withTyped, typedUntil) : undefined
+    const typed = !key
+      ? nothing
+      : await ask(
+          'mutation',
+          'workspaces:message',
+          {
+            key,
+            text: marked('Make it cheaper'),
+            displayKey,
+            clientActionId: typedId,
+            // As the site sends what is typed: under the deadline It gave the browser for sending it again, and with a file, as the outbox sends one
+            replayUntil: typedUntil,
+            ...(typedAttachment ? { attachment: typedAttachment } : {}),
+          },
+          await ownerToken(),
+        )
+    const reopened = await until(() => existsSync(reopenedFile) && readFileSync(reopenedFile, 'utf8').includes(marked('Make it cheaper')), 60_000, 500)
+    // Written under the name of the action it came with, which is the message's own
+    const savedFromMessage = path.join(folder, `sent-with-a-message-${typed.value?.actionId}.txt`)
+    check(
+      'and the file sent with what they typed was written out by the reopened agent with `it save`',
+      Boolean(typedAttachment) &&
+        Boolean(await until(() => existsSync(savedFromMessage), 20_000, 250)) &&
+        readFileSync(savedFromMessage).equals(withTyped.bytes),
+      JSON.stringify({ attachment: Boolean(typedAttachment), saved: existsSync(savedFromMessage) }),
+    )
+    check(
+      'what the person types to the workspace reaches its conversation by reopening it, though Auto-wake is off for Codex there, as their words in It',
+      Boolean(idle) && typed.ok && Boolean(reopened) && readFileSync(reopenedFile, 'utf8').includes('typed this to you in It'),
+      `${JSON.stringify(typed)} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    // A long run is ended by Stop, as a reopened one is
+    const long = await startOne(marked('Plan it, and take your time'))
+    const longKey = long.value?.key
+    const working = longKey ? await until(async () => (await workspaceOf(longKey))?.status === 'working', 60_000, 500) : undefined
+    const stopping = longKey ? await ask('mutation', 'workspaces:stop', { key: longKey }, await ownerToken()) : nothing
+    const stoppedNow = await until(async () => (await workspaceOf(longKey))?.status === 'stopped', 30_000, 500)
+    check(
+      'Stop ends a workspace’s long run, and the workspace says it was stopped',
+      Boolean(working) && stopping.ok && stopping.value?.stopping === true && Boolean(stoppedNow),
+      `${JSON.stringify({ working: Boolean(working), stopping, now: (await workspaceOf(longKey))?.status })} connector said: ${connectorW.log.slice(-600)}`,
+    )
+    // Only the test stack keeps a copy of what the service sent. Ignore earlier runs on that stack.
+    if (existsSync(stackSent)) {
+      const WORKSPACE_COUNTS = [
+        'workspace.started',
+        'workspace.began',
+        'workspace.ended',
+        'workspace.message',
+        'workspace.stop_requested',
+        'attention.requested',
+        'attention.answered',
+      ]
+      const sentOfThem = () =>
+        fromTheStack()
+          .slice(priorBatches)
+          .flatMap((batch) => batch.events ?? [])
+          .filter((e) => WORKSPACE_COUNTS.includes(e.name))
+      // The request to stop and the machine's confirmation can arrive in separate batches.
+      const allSent = await until(
+        () => {
+          const sent = sentOfThem()
+          return (
+            WORKSPACE_COUNTS.every((n) => sent.some((e) => e.name === n)) &&
+            sent.some((e) => e.name === 'workspace.ended' && e.properties?.result === 'stopped')
+          )
+        },
+        60_000,
+        1000,
+      )
+      const sent = sentOfThem()
+      const ofLong = sent.filter((e) => e.name === 'workspace.ended').map((e) => e.properties?.result)
+      check(
+        'the workspaces started, typed to and stopped, and the call made and answered, are counted by the service of the It, in their fixed words and nothing that was asked, typed or named',
+        Boolean(allSent) &&
+          sent.every((e) => wrongWithBatch({ v: 1, installation: '0'.repeat(64), events: [e] }) === null) &&
+          ![PRIVATE_MARK, longKey ?? 'no-key'].some((mine_) => JSON.stringify(sent).includes(mine_)),
+        JSON.stringify({ missing: WORKSPACE_COUNTS.filter((n) => !sent.some((e) => e.name === n)), ended: ofLong }),
+      )
+    } else console.log('  skip  what the It’s own service counts of workspaces: this run is held against an It the stack did not start')
+    // The same, from a person's hands: the pill at the foot of the pages, the composer it opens, the
+    // new card that comes up first, the workspace it opens, the change into the page its agent
+    // makes, the seat over that page, an answer and a message given there, and Stop
+    const onPages = box.page
+    const machineName = marked('e2e composer')
+    /** Chooses a file in the chooser a button opens, as a person does. */
+    const attach = async (button, file) => {
+      const [chooser] = await Promise.all([onPages.waitForEvent('filechooser', { timeout: 10_000 }), button.click()])
+      await chooser.setFiles(file)
+    }
+    /**
+     * Starts an agent from the pill at the foot of the pages as a person does, opens the card that comes up for it, and answers the
+     * workspace by its id. With `opens` false the card is left closed, and the person stays on the pages.
+     */
+    const startFromSite = async (prompt, file, opens = true) => {
+      await onPages.goto(`${APP}/`)
+      const pill = onPages.locator('.pl-words')
+      await awaited('the pages did not show the pill', () => pill.isVisible(), 20_000)
+      // Pressed on its words, the pill is the composer, with the keyboard in them. Its middle may be the count of what needs the person
+      await pill.click({ position: { x: 90, y: 28 } })
+      await onPages.locator('.cp-words').fill(prompt)
+      // Each choice is made in a menu, which a control of the composer opens over it
+      const menu = (name) => onPages.locator(`.cp [data-menu="${name}"]`)
+      const row = (text) =>
+        onPages
+          .locator('.pop [data-row]')
+          .filter({ has: onPages.locator('.pop-name', { hasText: text }) })
+          .first()
+      // With a file, chosen from the plus
+      if (file) {
+        await menu('plus').click()
+        await attach(row(/^Files$/), file)
+      }
+      // The machine, of the several that are the owner's. Then Codex there, by its own default, from the
+      // model's list of agent apps, and the folder, typed as a person types a path and taken with Enter
+      await menu('machine').click()
+      await row(machineName).click()
+      await menu('model').click()
+      await onPages.locator('.pop-side-b[aria-label="Codex"]').click()
+      await row(/^Codex’s default$/).click()
+      await menu('folder').click()
+      await onPages.locator('.pop').getByLabel('Path').fill(folder)
+      await onPages.locator('.pop').getByLabel('Path').press('Enter')
+      await onPages.getByRole('button', { name: 'Start', exact: true }).click()
+      // The person stays on the pages, where the new card comes up first after any that are pinned, with the keys on it, and from there it is opened
+      const first = onPages.locator('.page-card a.cover:focus')
+      const came = await until(
+        async () =>
+          (await onPages.locator('.cp').count()) === 0 &&
+          /^\/w\/w[a-z0-9]+$/.test((await first.getAttribute('href').catch(() => null)) ?? '') &&
+          (await first.evaluate((el) => el === document.activeElement).catch(() => false)),
+        20_000,
+        200,
+      )
+      if (!came) return undefined
+      if (!opens) return /\/w\/(w[a-z0-9]+)$/.exec((await first.getAttribute('href').catch(() => null)) ?? '')?.[1]
+      await onPages.keyboard.press('Enter')
+      await until(() => /\/w\/w[a-z0-9]+$/.test(onPages.url()), 20_000, 200)
+      return /\/w\/(w[a-z0-9]+)$/.exec(onPages.url())?.[1]
+    }
+    const fromTheBox = path.join(W, 'itinerary.txt')
+    writeFileSync(fromTheBox, `Friday to Sunday ${PRIVATE_MARK}`)
+    const siteKey = await startFromSite(marked('Plan a weekend in Porto'), fromTheBox)
+    const intoPage = siteKey
+      ? await until(
+          async () =>
+            (await onPages
+              .frameLocator('.ws-face iframe')
+              .locator('h1')
+              .innerText({ timeout: 1000 })
+              .catch(() => '')) === 'A plan',
+          60_000,
+          500,
+        )
+      : undefined
+    const seated = intoPage ? await until(() => onPages.locator('.ws-seat').first().isVisible(), 20_000, 250) : undefined
+    check(
+      'started from the pill at the foot of the pages, the agent’s card comes up first with the keys on it, and opened, its workspace changes into the page its agent made, with the seat over it',
+      Boolean(siteKey) && Boolean(intoPage) && Boolean(seated) && (await workspaceOf(siteKey))?.face?.slug === `plan-${siteKey.slice(1, 13)}`,
+      `${onPages.url().replace(/#.*/, '')} ${JSON.stringify((await workspaceOf(siteKey ?? ''))?.status)} says: ${(await onPages.evaluate(() => document.body.innerText).catch(() => '')).replace(/\s+/g, ' ').slice(0, 300)}`,
+    )
+    const siteSaved = path.join(folder, `sent-with-the-start-${siteKey}.txt`)
+    check(
+      'and the file attached in the composer was written out by its agent with `it save`',
+      Boolean(siteKey) && existsSync(siteSaved) && readFileSync(siteSaved).equals(readFileSync(fromTheBox)),
+      `saved: ${existsSync(siteSaved)}`,
+    )
+    // The call its agent made is shown in the seat, with its small page in a frame of its own, and is answered by the small page's own button
+    const siteReopened = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${siteKey}.txt`)
+    const inSeat = onPages.locator('.ws-seat .call')
+    const sentenceShown = await until(
+      async () =>
+        (await inSeat
+          .locator('.call-sentence')
+          .first()
+          .innerText()
+          .catch(() => '')) === 'Which week suits you?',
+      30_000,
+      250,
+    )
+    const answerButton = onPages.frameLocator('.ws-seat .call iframe').getByRole('button', { name: 'In May' })
+    const offeredAnswer = await until(() => answerButton.isVisible(), 30_000, 250)
+    // The frame is as tall as the small page says it is, and no taller than the site lets a call be
+    const frameBox = offeredAnswer ? await onPages.locator('.ws-seat .call iframe').boundingBox() : null
+    // A call that has only just come takes no press: the press is made once it does
+    if (offeredAnswer) await until(async () => (await inSeat.first().getAttribute('data-fresh')) === null, 5000, 100)
+    if (offeredAnswer) await answerButton.click()
+    const answeredHere = offeredAnswer
+      ? await until(
+          () =>
+            existsSync(siteReopened) &&
+            readFileSync(siteReopened, 'utf8').includes(
+              'The small page of your call in It, in the workspace this conversation is, sent this just after someone used it: may {"label":"In May"}',
+            ),
+          60_000,
+          500,
+        )
+      : undefined
+    const goneFromSeat = await until(async () => (await inSeat.count()) === 0, 20_000, 250)
+    check(
+      'the call its agent made is shown in the seat with its sentence and its small page as written, the button pressed there reaches the agent as the call’s answer, said to have come just after someone used it, and the call goes from the seat',
+      Boolean(sentenceShown) &&
+        Boolean(offeredAnswer) &&
+        Boolean(answeredHere) &&
+        Boolean(goneFromSeat) &&
+        frameBox !== null &&
+        frameBox.height >= 40 &&
+        frameBox.height <= 640,
+      `${JSON.stringify({ sentenceShown: Boolean(sentenceShown), offeredAnswer: Boolean(offeredAnswer), frame: frameBox })} ${onPages.url().replace(/#.*/, '')} says: ${(
+        await onPages
+          .locator('.ws-seat')
+          .first()
+          .innerText()
+          .catch(() => '')
+      )
+        .replace(/\s+/g, ' ')
+        .slice(0, 300)}`,
+    )
+    // And what is typed in the seat reaches it too: the seat is opened, where its box to type in is
+    await onPages
+      .locator('.ws-seat')
+      .getByRole('button', { name: 'Open the conversation' })
+      .first()
+      .click()
+      .catch(() => {})
+    const typeHere = onPages.locator('.ws-seat').getByLabel('Tell Codex something').first()
+    const canType = await until(() => typeHere.isVisible(), 20_000, 250)
+    const fromTheSeat = path.join(W, 'notes.txt')
+    writeFileSync(fromTheSeat, `no museums ${PRIVATE_MARK}`)
+    if (canType) {
+      // With a file, attached in the seat's own box
+      await attach(onPages.locator('.ws-seat .ws-tool[aria-label="Attach files or pictures"]').first(), fromTheSeat).catch(() => {})
+      await typeHere.fill(marked('Make it shorter'))
+      await typeHere.press('Enter')
+    }
+    const typedHere = canType
+      ? await until(() => existsSync(siteReopened) && readFileSync(siteReopened, 'utf8').includes(marked('Make it shorter')), 60_000, 500)
+      : undefined
+    check(
+      'what the person types in the seat reaches the agent, by reopening its conversation',
+      Boolean(canType) && Boolean(typedHere) && readFileSync(siteReopened, 'utf8').includes('typed this to you in It'),
+      `${onPages.url().replace(/#.*/, '')} connector said: ${connectorW.log.slice(-400)}`,
+    )
+    /** The files a reopened agent wrote out from a message, but the one sent through the backend's own function above. */
+    const seatSaved = () => readdirSync(folder).filter((name) => name.startsWith('sent-with-a-message-') && name !== path.basename(savedFromMessage))
+    check(
+      'and the file attached in the seat was written out by the reopened agent with `it save`',
+      Boolean(typedHere) &&
+        Boolean(await until(() => seatSaved().some((name) => readFileSync(path.join(folder, name)).equals(readFileSync(fromTheSeat))), 20_000, 250)),
+      `saved: ${seatSaved().length}`,
+    )
+    // And what the person does on the workspace's page reopens it as well, though Auto-wake is off for Codex there
+    const tapped = await until(() => onPages.frameLocator('.ws-face iframe').locator('#pick').isVisible(), 20_000, 250)
+    if (tapped) await onPages.frameLocator('.ws-face iframe').locator('#pick').click()
+    const tapReached = tapped
+      ? await until(() => existsSync(siteReopened) && readFileSync(siteReopened, 'utf8').includes('pick {"week":"may"}'), 60_000, 500)
+      : undefined
+    check(
+      'and a press on the workspace’s page reaches its agent by reopening its conversation, though Auto-wake is off for Codex there',
+      Boolean(tapped) && Boolean(tapReached),
+      `${existsSync(siteReopened) ? readFileSync(siteReopened, 'utf8').length : 0} characters given; connector said: ${connectorW.log.slice(-400)}`,
+    )
+    /** Starts a long run from the pill, and says whether the workspace then offers Stop, and whether pressing it stops the run. */
+    const stopFromSite = async (prompt) => {
+      const key = await startFromSite(prompt)
+      const working = key ? await until(async () => (await workspaceOf(key))?.status === 'working', 60_000, 500) : undefined
+      // Its page is up by the time it works on: the seat is opened, where Stop is with the rest of the conversation
+      await until(() => onPages.locator('.ws-seat').first().isVisible(), 20_000, 250)
+      await onPages
+        .locator('.ws-seat')
+        .getByRole('button', { name: 'Open the conversation' })
+        .first()
+        .click()
+        .catch(() => {})
+      const stopButton = onPages.locator('button.ws-stopb, button.ws-stopx').first()
+      const offered = working ? await until(() => stopButton.isVisible(), 20_000, 250) : undefined
+      if (offered) await stopButton.click()
+      // Stopped from the backend where the site offered no way, so that nothing is left running
+      else if (key) await ask('mutation', 'workspaces:stop', { key }, await ownerToken())
+      const stoppedNow = key ? await until(async () => (await workspaceOf(key))?.status === 'stopped', 30_000, 500) : undefined
+      return { key, working: Boolean(working), offered: Boolean(offered), stopped: Boolean(stoppedNow) }
+    }
+    const longRun = await stopFromSite(marked('Plan it all, take your time, and ask nothing'))
+    check(
+      'and a long run started from the pill is ended by the Stop the workspace offers, which says it stopped',
+      longRun.working && longRun.offered && longRun.stopped,
+      JSON.stringify(longRun),
+    )
+    const askingRun = await stopFromSite(marked('Plan it all, and take your time'))
+    check(
+      'and so is one whose agent called for the person and works on while the call is open',
+      askingRun.working && askingRun.offered && askingRun.stopped,
+      JSON.stringify(askingRun),
+    )
+    // The call of an agent whose page the person did not open: the pill counts it, at its end, and the
+    // count opens the window that shows the call's small page, where the person answers it
+    const pillKey = await startFromSite(marked('Plan a week in Lisbon'), undefined, false)
+    const pillTitle = pillKey ? (await workspaceOf(pillKey))?.title : undefined
+    const count = onPages.locator('.pl-need')
+    const calledFor = async () =>
+      pillKey ? (await ask('query', 'attention:open', {}, await ownerToken())).value?.find((c) => c.workspace === pillKey) : undefined
+    const called = pillKey ? await until(calledFor, 60_000, 500) : undefined
+    const counted = called ? await until(async () => /^\d+ needs? you$/.test(await count.innerText().catch(() => '')), 20_000, 250) : undefined
+    const stayedOnPages = new URL(onPages.url()).pathname === '/'
+    if (counted) await count.click()
+    const callWindow = onPages.locator('.cw')
+    // Its call is found among the ones that are open, with the arrow that goes to the next
+    const inWindow = counted
+      ? await until(
+          async () => {
+            if (
+              (await callWindow
+                .locator('.cw-name')
+                .innerText()
+                .catch(() => '')) === pillTitle
+            )
+              return true
+            await onPages.keyboard.press('ArrowRight')
+            return false
+          },
+          20_000,
+          500,
+        )
+      : undefined
+    const inMay = onPages.frameLocator('.cw-page[data-in] iframe').getByRole('button', { name: 'In May' })
+    const offeredInPill = inWindow ? await until(() => inMay.isVisible(), 30_000, 250) : undefined
+    // Nothing behind the window is dimmed, and a call that has only just come takes no press: the press is made once it does
+    const dimmed = await onPages.locator('.pl-veil').count()
+    if (offeredInPill) await until(async () => (await callWindow.getAttribute('data-fresh')) === null, 5000, 100)
+    if (offeredInPill) await inMay.click()
+    const saidSent = offeredInPill
+      ? await until(
+          async () =>
+            (await callWindow
+              .locator('.cw-sent')
+              .innerText()
+              .catch(() => '')) === 'Sent',
+          5000,
+          50,
+        )
+      : undefined
+    const pillReopened = path.join(process.env.IT_E2E_APPS, 'bin', `reopened-thread-${pillKey}.txt`)
+    const answeredInPill = offeredInPill
+      ? await until(
+          () =>
+            existsSync(pillReopened) &&
+            readFileSync(pillReopened, 'utf8').includes(
+              'The small page of your call in It, in the workspace this conversation is, sent this just after someone used it: may {"label":"In May"}',
+            ),
+          60_000,
+          500,
+        )
+      : undefined
+    // The window then shows the next call, or closes into the pill, and the call is counted no more
+    const wentOn = offeredInPill
+      ? await until(
+          async () =>
+            (await callWindow.count()) === 0 ||
+            (await callWindow
+              .locator('.cw-name')
+              .innerText()
+              .catch(() => pillTitle)) !== pillTitle,
+          10_000,
+          200,
+        )
+      : undefined
+    check(
+      'the call of an agent started from the pill is counted at the pill’s end while the person stays on the pages, the count opens the window with its small page as written and nothing behind it dimmed, and the button pressed there reaches the agent as the call’s answer, with Sent said and the call counted no more',
+      Boolean(called) &&
+        Boolean(counted) &&
+        stayedOnPages &&
+        Boolean(inWindow) &&
+        Boolean(offeredInPill) &&
+        dimmed === 0 &&
+        Boolean(saidSent) &&
+        Boolean(answeredInPill) &&
+        Boolean(wentOn) &&
+        (await calledFor()) === undefined,
+      `${JSON.stringify({ called: Boolean(called), counted: Boolean(counted), stayedOnPages, inWindow: Boolean(inWindow), offered: Boolean(offeredInPill), dimmed, saidSent: Boolean(saidSent), answered: Boolean(answeredInPill), wentOn: Boolean(wentOn) })} ${onPages.url().replace(/#.*/, '')}`,
+    )
+    await stopped(connectorW)
+    await it(W, ['logout']).catch(() => {})
+    await box.context.close().catch(() => {})
   }
 
   // ------------------------------------------------------------------
@@ -7448,6 +8242,21 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         1000,
       )),
     said.slice(-800),
+  )
+  // The connector is all a joined machine's service runs, so with it stopped for that reason the
+  // service has nothing left to run: its program ends by itself, with nobody asking, and ends
+  // well, which is what leaves it stopped under whatever keeps the service running (#426)
+  check(
+    'and the service of the revoked machine, which was the connector alone, then ended by itself and ended well',
+    // What it said last may arrive a moment after it has ended
+    Boolean(
+      await until(
+        () => (connectorAtTheEnd.exitCode !== null || connectorAtTheEnd.signalCode !== null) && /Z service stopped\n/.test(connectorAtTheEnd.log),
+        20_000,
+        250,
+      ),
+    ) && connectorAtTheEnd.exitCode === 0,
+    `ended with ${connectorAtTheEnd.exitCode ?? connectorAtTheEnd.signalCode ?? 'nothing: it is still running'}; it last said: ${connectorAtTheEnd.log.slice(-200)}`,
   )
   const journal = (existsSync(path.join(C, 'journal.jsonl')) ? readFileSync(path.join(C, 'journal.jsonl'), 'utf8') : '')
     .split('\n')

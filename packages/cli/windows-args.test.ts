@@ -3,6 +3,7 @@
 // main workflow runs the same commands through the real shells and the real standalone program
 // (e2e/windows-json.mjs).
 import { describe, expect, test } from 'vitest'
+import { parse } from './src/args'
 import { WOKEN, WOKEN_POWERSHELL, wokenNote } from './src/wake'
 import { commandLineWords, jsonEnd, wholeJson } from './src/windows-args'
 
@@ -185,6 +186,20 @@ describe('nothing is taken where it is not JSON spoilt on the way, so no command
     expect(wholeJson(`${IT} patch board {"a":1}`, ['patch', 'board', '{"a":1}'])).toBeNull()
     expect(wholeJson(`${IT} status`, ['status'])).toBeNull()
   })
+})
+
+test('a word for help inside a JSON string that Windows PowerShell 5.1 split at a space arrives as a word of its own, and is read as part of the value, never as a request for help', () => {
+  for (const word of ['-h', '--help']) {
+    const args = ['patch', 'board', `{"note": "press ${word} for help"}`]
+    const line = windowsPowerShell(args)
+    // Not taken whole from the line, since a word in it reads as a switch
+    const words = run(line)
+    expect(words).toEqual(['patch', 'board', '{note: press', word, 'for', 'help}'])
+    const [command, ...rest] = words
+    expect(parse(rest, command)).toEqual({ _: ['board', '{note: press', word, 'for', 'help}'], flags: {}, many: {} })
+    // From any other shell, which hands the JSON on whole, it is the JSON
+    expect(given(escaped(args))).toEqual(args)
+  }
 })
 
 describe('the scan of a JSON value on the line', () => {
