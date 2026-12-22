@@ -33,7 +33,7 @@ function read() {
   while (!line.endsWith('\n')) {
     const more = input.availableData
     // The service has gone: at once, and with nothing of WebKit's put away first
-    if (!more.length) $._exit(0)
+    if (Number(more.length) === 0) $._exit(0)
     line += ObjC.unwrap($.NSString.alloc.initWithDataEncoding(more, $.NSUTF8StringEncoding))
   }
   return JSON.parse(line)

@@ -24,7 +24,7 @@ const list = spawnSync(
     '-l',
     'JavaScript',
     '-e',
-    `ObjC.import('WebKit'); const o = []; for (const f of ObjC.unwrap($.WKPreferences._features)) o.push(ObjC.unwrap(f.key)); const p = $.WKPreferences.alloc.init; o.length + ' ' + o.filter((k) => /connect|fetch|transport|rtc|beacon|specul|dns|ping|share|notif|speech|socket|report|early/i.test(k)).map((k) => k + '=' + p._isEnabledForFeature(ObjC.unwrap($.WKPreferences._features).find((f) => ObjC.unwrap(f.key) === k))).join(' ')`,
+    `ObjC.import('WebKit'); ObjC.import('unistd'); const o = [typeof $.NSData.data.length, String(!$.NSData.data.length), typeof $._exit]; for (const f of ObjC.unwrap($.WKPreferences._features)) o.push(ObjC.unwrap(f.key)); const p = $.WKPreferences.alloc.init; o.slice(0, 3).join() + ' ' + o.length + ' ' + o.filter((k) => /connect|fetch|transport|rtc|beacon|specul|dns|ping|share|notif|speech|socket|report|early/i.test(k)).map((k) => k + '=' + p._isEnabledForFeature(ObjC.unwrap($.WKPreferences._features).find((f) => ObjC.unwrap(f.key) === k))).join(' ')`,
   ],
   { encoding: 'utf8' },
 )

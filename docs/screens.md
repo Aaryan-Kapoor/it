@@ -64,7 +64,8 @@ The computer It runs on draws every page that has no picture of it as it is now,
 | The computer It runs on | What draws there |
 | --- | --- |
 | Windows | Chrome, or else Edge, which every Windows has, or else Chromium |
-| A Mac | Chrome, Edge or Chromium, or else the system's own WebKit, which every Mac has |
+| A Mac | Chrome, Edge or Chromium, or else the system's own WebKit from macOS 14 |
+| A Mac before macOS 14 with none of those browsers | Nothing |
 | Linux | Chrome, Chromium, Edge, Brave or Vivaldi, inside bubblewrap where that can hold it and without bubblewrap where it cannot, or else Chromium installed as a snap, without bubblewrap |
 | Linux with none of those, Firefox alone included | Nothing |
 
