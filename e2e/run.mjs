@@ -336,8 +336,16 @@ function nowPairedOrClosed(b) {
   notPairedNow.delete(b)
   for (const whilst of b.notPaired) whilst.until = Math.min(whilst.until, Date.now())
 }
-/** What a browser may say while the door, or the whole service, is closed and opened again under a site that is open in it: that its live connection could not be made, and that a request to the site or to the pages could not. */
-const closedUnder = (site, itsPages, because) => [
+/** What the client of the live connection writes of a still copy of a page that was asked for on a connection that was then cut. */
+const STILL_LOST = /^\[CONVEX A\(pictures:still\)\] Connection lost while action was in flight$/
+/**
+ * What a browser may say while the door, or the whole service, is closed and opened again under a
+ * site that is open in it: that its live connection could not be made, that a request to the site or
+ * to the pages could not, and, as often as the run saw one go unanswered (`lost`), that a still copy
+ * it had asked for was lost.
+ */
+const closedUnder = (site, itsPages, because, lost) => [
+  { says: STILL_LOST, written: true, may: true, times: lost, because },
   { says: noConnectionTo(site), may: true, times: 20, because },
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${site}/`), may: true, times: 20, because },
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${itsPages}/`), may: true, times: 20, because },
@@ -5234,7 +5242,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
   // The door closes and opens again as the network is turned on, and as it is turned off. A
   // browser that has the site open then may find, for that moment, nothing to connect to
-  const doorMoved = [one, two].map((open_) => during(open_, closedUnder(APP, pages, 'the door was closed and opened under an open site')))
+  const doorMoved = [one, two].map((open_) => during(open_, closedUnder(APP, pages, 'the door was closed and opened under an open site', open_.stillsLost)))
   /**
    * What the showing's address answers once something answers there. The door stops answering
    * for a moment as it is opened to the network or closed to it, at the site's port and at the
@@ -5394,7 +5402,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     // The screen that was paired at the machine's address on the network finds nothing there
     // once the network is off, and goes on trying for as long as it is open
     const itsPages = near?.replace(/:(\d+)$/, (_, port) => `:${Number(port) + 1}`)
-    const closedToIt = four && during(four, closedUnder(near, itsPages, 'the network was turned off under a screen that reached It by it'))
+    const closedToIt = four && during(four, closedUnder(near, itsPages, 'the network was turned off under a screen that reached It by it', four.stillsLost))
     const offFrom = Date.now()
     turnedOff = mayOpen ? await it(A, ['network', 'off']).catch((e) => ({ failed: e.message })) : offAtFirst
     // That screen is closed once it has tried its address and said that nothing is there, or
@@ -6287,7 +6295,6 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // answered there is lost when that connection is closed: the client says so as it reconnects,
   // and asks for the copy again a while later
   const stillsAsked = []
-  const STILL_LOST = /^\[CONVEX A\(pictures:still\)\] Connection lost while action was in flight$/
   const stillsLost = () => stillsAsked.filter((asked) => !asked.answered && silenced.has(asked.ws)).length
   const onTheWay = (m) => {
     try {
@@ -6542,7 +6549,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     500,
   )
   // While the service is stopped there is nothing for the owner's browser to connect to
-  const serviceMoved = during(one, closedUnder(APP, pages, 'the service was stopped and started under an open site'))
+  const serviceMoved = during(
+    one,
+    closedUnder(APP, pages, 'the service was stopped and started under an open site', () => stillsAsked.filter((asked) => !asked.answered).length),
+  )
   askStack('start-again', STACK.pid)
   const startedAgain = await until(
     async () => {
