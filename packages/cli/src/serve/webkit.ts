@@ -65,13 +65,19 @@ const app = $.NSApplication.sharedApplication
 app.setActivationPolicy($.NSApplicationActivationPolicyAccessory)
 
 // The walls. Every address is blocked but the page's own, and what is written into the page
-let rules
+// (what a callback is given is held only until it returns, and so is put to use in it)
+const walls = $.WKUserContentController.alloc.init
+let walled = false
 $.WKContentRuleListStore.defaultStore.compileContentRuleListForIdentifierEncodedContentRuleListCompletionHandler($('it-pictures'), $(JSON.stringify([
   { trigger: { 'url-filter': '.*' }, action: { type: 'block' } },
   ...['^it-page://local/', '^data:', '^blob:', '^about:'].map((own) => ({ trigger: { 'url-filter': own }, action: { type: 'ignore-previous-rules' } }))
-])), (list) => { if (list && !list.isNil()) rules = list })
-wait(5000, () => rules)
-if (!rules) throw Error('no rules')
+])), function (list) {
+  if (!list || list.isNil()) return
+  walls.addContentRuleList(list)
+  walled = true
+})
+wait(5000, () => walled)
+if (!walled) throw Error('no rules')
 let nowhere
 if ($.WKWebsiteDataStore.nonPersistentDataStore.respondsToSelector('setProxyConfigurations:')) {
   ObjC.import('Network')
@@ -87,7 +93,7 @@ function open(url, scheme) {
   if (nowhere) config.websiteDataStore.proxyConfigurations = nowhere
   config.mediaTypesRequiringUserActionForPlayback = $.WKAudiovisualMediaTypeAll
   config.setURLSchemeHandlerForURLScheme($.ItFiles.alloc.init, $('it-page'))
-  config.userContentController.addContentRuleList(rules)
+  config.userContentController = walls
   config.preferences.fraudulentWebsiteWarningEnabled = false
   config.preferences.setValueForKey($(false), 'peerConnectionEnabled')
   if (Number(ObjC.unwrap(config.preferences.valueForKey('peerConnectionEnabled'))) !== 0) throw Error('WebRTC is on')
@@ -109,10 +115,13 @@ function show(scheme) {
 }
 /** The top of the page, drawn again at this size in eight bits to a colour, whatever the screen's own are. */
 function shoot(width, png) {
-  let image
-  view.takeSnapshotWithConfigurationCompletionHandler($(), (shot) => { if (shot && !shot.isNil()) image = shot })
-  wait(4000, () => image)
-  if (!image) throw Error('no snapshot')
+  let said
+  view.takeSnapshotWithConfigurationCompletionHandler($(), function (shot) { if (shot && !shot.isNil()) said = drawn(shot, width, png) })
+  wait(4000, () => said)
+  if (!said) throw Error('no snapshot')
+  return said
+}
+function drawn(image, width, png) {
   const height = width * ${DOWN} / ${ACROSS}
   const points = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
     $(), width, height, 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0)
@@ -156,7 +165,10 @@ export class WebKit {
       this.answer?.(null)
       child.kill('SIGKILL')
     }
-    child.once('close', over)
+    child.once('close', (code, signal) => {
+      this.told += ` (${signal ?? code})`
+      over()
+    })
     child.once('error', over)
     child.stdin?.on('error', over)
     child.stderr?.on('data', (chunk: Buffer) => {

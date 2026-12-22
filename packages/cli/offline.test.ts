@@ -1000,58 +1000,59 @@ const roads = (udpPort: number) => {
 }
 
 describe.skipIf(everyBrowser.length === 0)('a page behind the browser’s own walls', () => {
-  test.each(everyBrowser)(
-    'reaches nothing on this machine or anywhere else, and looks up no name, in %s',
-    async (at) => {
-      reached = []
-      datagrams = 0
-      given = []
-      // A snap has a folder for what is thrown away that nothing else sees, and writes to this one of the person's
-      const folder = mkdtempSync(path.join(at.startsWith('/snap/') ? path.join(os.homedir(), 'snap/chromium/common') : os.tmpdir(), 'it-offline-'))
-      const netLog = path.join(folder, 'net.json')
-      const browser = await launch({ browser: at }, [`--log-net-log=${netLog}`, '--net-log-capture-mode=Everything'])
-      // What the browser says of what it refused, from every frame and worker of the page
-      const said: string[] = []
-      const stop = browser.hear((m) => {
-        if (m.method === 'Target.attachedToTarget') void browser.send('Log.enable', {}, (m.params as { sessionId: string }).sessionId).catch(() => {})
-        if (m.method === 'Log.entryAdded') said.push((m.params as { entry: { text: string } }).entry.text)
-      })
-      try {
-        const came = await draw(browser, { read: roads(udp.address().port), version: 1, revision: 0, state: {} })
-        expect('picture' in came).toBe(true)
-        expect(given).toContain('tried.txt')
-        await new Promise((resolve) => setTimeout(resolve, 1500))
-      } finally {
-        stop()
-        await browser.end()
-      }
-      expect([reached, datagrams]).toEqual([[], 0])
-      // An app that a link names is not opened, nor asked of the system: the page's frame is not let go there. And no window is opened
-      expect(said.filter((s) => /^Failed to launch|registered handler/.test(s))).toEqual([])
-      expect(said.some((s) => /^Framing '' violates the following Content Security Policy directive: "frame-src/.test(s))).toBe(true)
-      expect(said.some((s) => /Blocked opening .* in a new window because the request was made in a sandboxed frame/.test(s))).toBe(true)
-      // And by the browser's own record: no name looked up but the one every name is made into, which is none, no connection begun, nothing sent
-      const events = netLogOf(netLog)
-      rmSync(folder, { recursive: true, force: true })
-      expect(events.length).toBeGreaterThan(10)
-      const types = new Set(events.map((e) => e.type))
-      expect(
-        [
-          'HOST_RESOLVER_SYSTEM_TASK',
-          'HOST_RESOLVER_DNS_TASK',
-          'HOST_RESOLVER_MANAGER_JOB',
-          'DNS_TRANSACTION',
-          'TCP_CONNECT_ATTEMPT',
-          'UDP_BYTES_SENT',
-          'SOCKET_BYTES_SENT',
-        ].filter((t) => types.has(t)),
-      ).toEqual([])
-      const asked = events.filter((e) => e.type === 'HOST_RESOLVER_MANAGER_REQUEST' && e.params?.host !== undefined).map((e) => String(e.params?.host))
-      expect(asked.length).toBeGreaterThan(0)
-      expect(asked.filter((host) => !host.includes('~notfound'))).toEqual([])
-    },
-    90_000,
-  )
+  test.for(everyBrowser)('reaches nothing on this machine or anywhere else, and looks up no name, in %s', { timeout: 90_000 }, async (at, { skip }) => {
+    reached = []
+    datagrams = 0
+    given = []
+    // A snap has a folder for what is thrown away that nothing else sees, and writes to this one of the person's
+    const folder = mkdtempSync(path.join(at.startsWith('/snap/') ? path.join(os.homedir(), 'snap/chromium/common') : os.tmpdir(), 'it-offline-'))
+    const netLog = path.join(folder, 'net.json')
+    const browser = await launch({ browser: at }, [`--log-net-log=${netLog}`, '--net-log-capture-mode=Everything']).catch((err: unknown) => {
+      if (err instanceof NoSandbox) return null
+      throw err
+    })
+    // One that a system lets make no sandbox of its own is never run, and draws nothing
+    if (!browser) return skip('its own sandbox cannot be made here')
+    // What the browser says of what it refused, from every frame and worker of the page
+    const said: string[] = []
+    const stop = browser.hear((m) => {
+      if (m.method === 'Target.attachedToTarget') void browser.send('Log.enable', {}, (m.params as { sessionId: string }).sessionId).catch(() => {})
+      if (m.method === 'Log.entryAdded') said.push((m.params as { entry: { text: string } }).entry.text)
+    })
+    try {
+      const came = await draw(browser, { read: roads(udp.address().port), version: 1, revision: 0, state: {} })
+      expect('picture' in came).toBe(true)
+      expect(given).toContain('tried.txt')
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+    } finally {
+      stop()
+      await browser.end()
+    }
+    expect([reached, datagrams]).toEqual([[], 0])
+    // An app that a link names is not opened, nor asked of the system: the page's frame is not let go there. And no window is opened
+    expect(said.filter((s) => /^Failed to launch|registered handler/.test(s))).toEqual([])
+    expect(said.some((s) => /^Framing '' violates the following Content Security Policy directive: "frame-src/.test(s))).toBe(true)
+    expect(said.some((s) => /Blocked opening .* in a new window because the request was made in a sandboxed frame/.test(s))).toBe(true)
+    // And by the browser's own record: no name looked up but the one every name is made into, which is none, no connection begun, nothing sent
+    const events = netLogOf(netLog)
+    rmSync(folder, { recursive: true, force: true })
+    expect(events.length).toBeGreaterThan(10)
+    const types = new Set(events.map((e) => e.type))
+    expect(
+      [
+        'HOST_RESOLVER_SYSTEM_TASK',
+        'HOST_RESOLVER_DNS_TASK',
+        'HOST_RESOLVER_MANAGER_JOB',
+        'DNS_TRANSACTION',
+        'TCP_CONNECT_ATTEMPT',
+        'UDP_BYTES_SENT',
+        'SOCKET_BYTES_SENT',
+      ].filter((t) => types.has(t)),
+    ).toEqual([])
+    const asked = events.filter((e) => e.type === 'HOST_RESOLVER_MANAGER_REQUEST' && e.params?.host !== undefined).map((e) => String(e.params?.host))
+    expect(asked.length).toBeGreaterThan(0)
+    expect(asked.filter((host) => !host.includes('~notfound'))).toEqual([])
+  })
 })
 
 /**
