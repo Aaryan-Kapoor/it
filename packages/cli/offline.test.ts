@@ -911,24 +911,26 @@ describe.skipIf(!using)('the service drawing pictures on this machine', () => {
       await wait(2000)
       expect(drawn).toEqual(['busy', 'calm'])
       // Fifteen seconds on, not yet: what was drawn came too late, and it waits half a minute; then once more, and then a minute
-      const on = async (ms: number, count: number) => {
+      const on = async (ms: number, more: boolean) => {
+        const count = drawn.length + (more ? 1 : 0)
         vi.setSystemTime(Date.now() + ms)
-        for (let waited = 0; waited < 5000 && drawn.length < count; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
-        await wait(500)
+        // Where one is to be drawn it may take a slow machine a while to start its browser: the clock it goes by stands still meanwhile
+        for (let waited = 0; waited < 25_000 && drawn.length < count; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
+        await wait(more ? 500 : 5000)
       }
-      await on(15_000, 3)
+      await on(15_000, false)
       expect(drawn).toEqual(['busy', 'calm'])
-      await on(16_000, 3)
+      await on(16_000, true)
       expect(drawn).toEqual(['busy', 'calm', 'busy'])
-      await on(31_000, 4)
+      await on(31_000, false)
       expect(drawn).toEqual(['busy', 'calm', 'busy'])
-      await on(30_000, 4)
+      await on(30_000, true)
       expect(drawn).toEqual(['busy', 'calm', 'busy', 'busy'])
     } finally {
       await offline.stop()
       vi.useRealTimers()
     }
-  }, 90_000)
+  }, 120_000)
 })
 
 /**
