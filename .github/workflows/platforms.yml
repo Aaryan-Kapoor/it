@@ -223,7 +223,7 @@ jobs:
         with:
           name: it-programs
           path: ${{ runner.temp }}/it-programs
-      # This browser only looks at the grid after the service has drawn both pages.
+      # This browser shows the grid, and draws what the service has nothing to draw with.
       - name: Prepare a browser to check the pictures
         run: |
           npm ci --ignore-scripts

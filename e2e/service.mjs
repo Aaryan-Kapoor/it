@@ -126,23 +126,21 @@ try {
     `${JSON.stringify(first)}\n${tail()}`,
   )
 
-  if (up && process.env.IT_E2E_PICTURES) {
+  /** The pictures of two pages nobody opened, drawn by the service or by the grid, checked as the cards show them. */
+  const drawn = async (name, how) => {
     const { pictures } = await import('./pictures.mjs')
-    const name = 'the service draws a reading list and a chart from saved values before the first browser is paired'
     try {
-      await pictures({ it, log: () => tail(64_000), folder: process.env.IT_E2E_PICTURES })
+      await pictures({ it, log: () => tail(64_000), folder: process.env.IT_E2E_PICTURES, ...how })
       check(name, true)
     } catch (err) {
-      check(name, false, err.message)
-      console.log(
-        tail(64_000)
-          .split('\n')
-          .filter((line) => line.includes('pictures:'))
-          .slice(-10)
-          .join('\n'),
-      )
+      const said = tail(64_000)
+        .split('\n')
+        .filter((line) => line.includes('pictures:'))
+      check(name, false, `${err.message}\n${said.slice(-6).join('\n')}`)
     }
   }
+  if (up && process.env.IT_E2E_PICTURES)
+    await drawn('the service draws a reading list and a chart from saved values before the first browser is paired', { by: 'service' })
 
   // ---------- ended from outside, the system starts it again ----------
   // systemd and launchd start it again within seconds. The Task Scheduler is told to try again a minute after a task has failed.
@@ -280,24 +278,28 @@ try {
     `${off.said.slice(-600)}\nnow: ${JSON.stringify(stands())}`,
   )
 
-  // Reuse the stopped service's folder. Give Windows no browser it can start and turn
-  // machine drawing off on the Mac. Only the browser showing the grid can draw the new cards.
-  if (gone && process.env.IT_E2E_PICTURES) {
-    const { pictures } = await import('./pictures.mjs')
-    const none = windows ? { IT_OFFLINE_BROWSER: path.join(home, 'absent.exe') } : { IT_OFFLINE_PICTURES: '0' }
-    const child = spawn(program, ['serve'], { env: { ...env, ...none }, stdio: 'ignore' })
+  // The stopped service's folder again, with the service run by hand: on a Mac to draw with the
+  // system's own WebKit, and everywhere with no browser to draw with, so that only the browser
+  // showing the grid can draw
+  const byHand = async (name, more, how) => {
+    const child = spawn(program, ['serve'], { env: { ...env, ...more }, stdio: 'ignore' })
     const ended = new Promise((resolve) => child.once('close', resolve))
-    const name = `a phone-sized ${macDefinition ? 'WebKit' : 'Chromium'} grid fills in both missing pictures without drawing on the service`
     try {
-      if (!(await until(answers, 60000))) throw new Error('the service did not start')
-      await pictures({ it, log: () => '', folder: process.env.IT_E2E_PICTURES, phone: true })
-      check(name, true)
-    } catch (err) {
-      check(name, false, err.message)
+      if (await until(answers, 60_000)) await drawn(name, how)
+      else check(name, false, 'the service did not start')
     } finally {
       child.kill()
       await ended
     }
+  }
+  if (gone && process.env.IT_E2E_PICTURES) {
+    if (macDefinition)
+      await byHand('with no other browser, the Mac’s own WebKit draws both', { IT_OFFLINE_BROWSER: '/usr/bin/osascript' }, { by: 'service', name: 'webkit-' })
+    await byHand(
+      'with no browser on the machine, a phone-sized grid draws the page its markup makes and runs the scripts of neither',
+      { IT_OFFLINE_BROWSER: path.join(home, 'absent') },
+      { by: 'grid', name: 'grid-' },
+    )
   }
 
   // A real launchd job deliberately takes five seconds to stop. Replacing it exercises the
