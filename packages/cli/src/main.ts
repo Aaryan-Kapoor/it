@@ -3675,6 +3675,24 @@ async function triage(a: Args) {
 }
 
 /**
+ * The agent apps on this machine, found as `it status` finds them. Finding them runs each app's
+ * own command, which on Windows goes through the system's shell with It's own quoted words after
+ * it, and Node then prints a warning about such calls on the error output, where an agent takes
+ * it for something that went wrong with triage. That warning is not printed while the apps are
+ * found, and only then.
+ */
+async function appsHere(): Promise<HarnessStatus[]> {
+  if (process.platform !== 'win32') return detectAll()
+  const was = process.noDeprecation
+  process.noDeprecation = true
+  try {
+    return await detectAll()
+  } finally {
+    process.noDeprecation = was
+  }
+}
+
+/**
  * The facts of this installation, by the means `it status` uses, each asked by itself so that one
  * that cannot be learned is said as unknown and the rest are still said. Nothing here reads the
  * log or prints what a file of It's holds: the network setting is read as a word, and the
@@ -3700,7 +3718,7 @@ async function installationHere(): Promise<Installation> {
   // It's add-on, where the connector has heard from it, and otherwise by what is installed
   const apps = async (loaded?: unknown) => {
     const runtimes = loaded && typeof loaded === 'object' ? (loaded as Record<string, HarnessStatus['runtime']>) : undefined
-    return detectAll().then(
+    return appsHere().then(
       (found) =>
         found
           .map((h) => asLoaded({ ...h, ...(runtimes?.[h.id] ? { runtime: runtimes[h.id] } : {}) }))
