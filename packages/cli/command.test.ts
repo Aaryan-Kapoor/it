@@ -10180,6 +10180,48 @@ describe('`it triage`', () => {
     expect((await atTerminal(m, ['triage'], AGENT)).shown).toContain('## This installation')
   })
 
+  test.skipIf(process.platform === 'win32')(
+    'an app whose running copy has loaded an add-on that cannot take clicks is said to be so, and not connected',
+    async () => {
+      const m = machine(true, true)
+      systemAnswers(m)
+      pi(m)
+      // It's site answers, at a port of this test's own, as it does where It is running
+      const site = http.createServer((_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true,"it":true}'))
+      await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve))
+      writeFileSync(path.join(m.it, 'service.json'), JSON.stringify(settings((site.address() as { port: number }).port, 'a-secret')))
+      mkdirSync(path.join(m.it, 'addons', 'pi'), { recursive: true })
+      writeFileSync(path.join(m.home, 'pi-has'), `${path.join(m.it, 'addons', 'pi')}\n`)
+      const addon = async () => (printed(await run(m, ['triage', '--json'], AGENT)).apps as { id: string; addon: string }[]).find((a) => a.id === 'pi')?.addon
+      // Installed, and with no connector to say what the running app has loaded
+      expect(await addon()).toBe('connected')
+      // The connector says the running Pi has loaded an add-on that cannot take this It's clicks
+      const socket = path.join(m.it, 'connector.sock')
+      const connector = http.createServer((req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(
+          JSON.stringify(req.url === '/health' ? { ok: true, addons: { pi: { state: 'incompatible', version: '0.0.1', detail: 'an earlier add-on' } } } : {}),
+        )
+      })
+      await new Promise<void>((resolve) => connector.listen(socket, resolve))
+      writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ pid: process.pid, socket, token: 'a-token' }))
+      try {
+        expect(await addon()).toBe('incompatible')
+        // And one that runs an earlier build, which still takes clicks, is said to be outdated
+        connector.removeAllListeners('request')
+        connector.on('request', (_req, res) => {
+          res.writeHead(200, { 'content-type': 'application/json' })
+          res.end(JSON.stringify({ ok: true, addons: { pi: { state: 'active', version: '0.0.1', outdated: true, detail: 'an earlier build' } } }))
+        })
+        expect(await addon()).toBe('outdated')
+      } finally {
+        await new Promise<void>((resolve) => connector.close(() => resolve()))
+        site.closeAllConnections()
+        await new Promise<void>((resolve) => site.close(() => resolve()))
+      }
+    },
+  )
+
   test('nothing that the log, the settings, the token or any key holds is printed', async () => {
     const m = machine(true, true)
     systemAnswers(m)

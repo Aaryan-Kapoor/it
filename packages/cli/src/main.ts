@@ -3696,32 +3696,36 @@ async function installationHere(): Promise<Installation> {
   const setUp = here ? 'here' : known(enrolledHere) === true ? 'joined' : 'not set up'
   const background = known(() => service.status())
   const startup = background?.startup ?? known(startupStatus) ?? null
-  const apps = await detectAll().then(
-    (found) => found.map((h) => asLoaded(h)).map((h) => ({ id: h.id, name: appName(h.id), ...(h.version ? { version: h.version } : {}), addon: h.addon })),
-    () => null,
-  )
+  // The agent apps here, as `it status` says them: by what each running app has loaded of
+  // It's add-on, where the connector has heard from it, and otherwise by what is installed
+  const apps = async (loaded?: unknown) => {
+    const runtimes = loaded && typeof loaded === 'object' ? (loaded as Record<string, HarnessStatus['runtime']>) : undefined
+    return detectAll().then(
+      (found) =>
+        found
+          .map((h) => asLoaded({ ...h, ...(runtimes?.[h.id] ? { runtime: runtimes[h.id] } : {}) }))
+          .map((h) => ({ id: h.id, name: appName(h.id), ...(h.version ? { version: h.version } : {}), addon: h.addon })),
+      () => null,
+    )
+  }
   const facts = {
     ...base,
     setUp,
     service: background ? { registered: background.registered, state: background.state } : null,
-    apps,
     startup: startup ? { code: startup.code, failures: startup.failures, paused: startup.paused } : null,
   } as const
-  if (setUp === 'not set up') return { ...facts, found: null, backend: null, connector: null, network: null }
+  if (setUp === 'not set up') return { ...facts, apps: await apps(), found: null, backend: null, connector: null, network: null }
   const found = await answers()
   const blocked = found === 'not let ask'
   const port = here ? known(basePort) : undefined
   const backendAnswers = here && !blocked && typeof port === 'number' ? await healthy(backendAt(port).site).catch(() => null) : null
-  const connector = blocked
-    ? null
-    : await connectorHealth().then(
-        (c) => c !== null,
-        () => null,
-      )
+  const health = blocked ? undefined : await connectorHealth().catch(() => undefined)
+  const connector = health === undefined ? null : health !== null
   // The setting alone, read as `networkNow` reads it, and not this machine's addresses, which are nothing an agent needs here
   const config = here ? known(readConfig) : null
   return {
     ...facts,
+    apps: await apps(health?.addons),
     found,
     backend: backendAnswers,
     connector,
