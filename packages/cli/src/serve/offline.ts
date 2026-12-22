@@ -1,34 +1,62 @@
-// Draw missing pictures in the service, whether anyone has opened the page or not. Prefer
-// bubblewrap on Linux. Elsewhere use an installed browser with its own sandbox, in a fresh
-// profile, or the Mac's WebKit. Only the published files, runtime and saved state are supplied.
-// There is no agent or site on the other end of the page's channel.
+// Pictures of pages drawn on the machine It runs on, of every page that has no picture of it as
+// it is now, whether or not anyone opened it: so that a card shows its page and not only its name,
+// for a page whose look its scripts make too, which a still copy in a browser cannot draw. A page
+// that a still copy can draw is drawn there too, where the person opens it.
+//
+// A page's scripts run here only where the page can reach nothing. The browser is one installed on
+// this machine, and never the person's own profile of it: it is started afresh for the pictures,
+// with a profile of its own that is thrown away, and its own sandbox is always on. On every system
+// it is walled in by what it is told as it starts: no name is looked up, and every connection it
+// would make goes to a proxy whose name is never looked up, this machine's own addresses included,
+// with WebRTC sent only through that proxy and QUIC off. On Linux it runs inside bubblewrap as well,
+// where that can hold it, which gives it no network but a loopback of its own with nothing on it, no
+// home, and nothing of the disk but what a browser needs to run, read only. On a Mac with no such
+// browser, the system's own WebKit draws, behind walls of the same kind (webkit.ts). It runs below
+// the priority of what the person is doing, and is ended with the service, as its pipes close.
+//
+// It is spoken to over two pipes, and listens on no port. Each page is opened in a context of its
+// own, at an address of its own that is no site's, in a frame sandboxed as the site frames a page,
+// with less allowed: it runs scripts and does nothing else, so that it opens no window, downloads
+// nothing, sends no form, and opens no app for a link. It is given its own files and It's script,
+// with its kept state, and nothing else: every other request it makes is refused before it leaves
+// the browser, its policy lets it connect only to its own address, and it could go nowhere if it
+// did. Nothing it does reaches an agent: there is no site at the other end of its channel, only
+// the state it is given once. The top of what it shows, as wide as a computer's screen, is the
+// picture, drawn as a screen set to dark shows it, and as one set to light shows it too where it
+// looks other there. It is kept where the page is still at the version it was drawn of.
+//
+// Where there is nothing to draw with, or with `IT_OFFLINE_PICTURES=0`, nothing is drawn here. The
+// backend is told so, and told of each page that was tried and could not be drawn: only those may a
+// browser that shows the grid draw, with none of their scripts run (convex/pictures.ts). Nothing is
+// downloaded or installed for any of it.
 import { type ChildProcess, spawn } from 'node:child_process'
-import { existsSync, realpathSync, statSync } from 'node:fs'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { Readable, Writable } from 'node:stream'
 import { inflateSync } from 'node:zlib'
 import { RUNTIME, withTags } from '@it/content'
-import { contentType, isSafePath, PICTURE, STILL_POLICY } from '@it/protocol'
-import { webkit } from './webkit'
+import { contentType, isSafePath, PICTURE } from '@it/protocol'
+import { OSASCRIPT, WebKit } from './webkit'
 import { windowsPictures } from './windows-pictures'
 
 /** Where a page drawn here is, which is no site's: nothing there is anything but what It gives. */
 export const ORIGIN = 'https://page.invalid'
 /** The page's size as it is laid out, and the picture's. */
-const ACROSS = 1280
-const DOWN = 800
+export const ACROSS = 1280
+export const DOWN = 800
 /** How long a page has, each, to load, to settle once loaded, and once more where it is still blank. */
-const LOAD_MS = 8000
+export const LOAD_MS = 8000
 const SETTLE_MS = 900
 const AGAIN_MS = 1800
+/** How long a page drawn in dark is shown in light, to see whether it looks other there. */
+const LIGHT_MS = 300
 /** The longest a page is given in all, past which the browser is ended. */
 const PAGE_MS = 20_000
 /** How much of a page, at a quarter of its size, must differ from its first point for it to show something. */
 const SHOWN_POINTS = 40
-/** The largest picture kept, and of a page's files, each and together, what is given to it. */
-const PICTURE_BYTES = PICTURE.bytes
+/** Of a page's files, each and together, what is given to it. */
 const FILE_BYTES = 16 * 1024 * 1024
 const PAGE_BYTES = 64 * 1024 * 1024
 /**
@@ -45,62 +73,106 @@ const TOLD = 500
 const PER_BROWSER = 40
 /** How long a page that could not be drawn for a reason of the moment waits to be tried again: longer each time, up to the last. */
 const RETRY_MS = [60_000, 300_000, 900_000, 1_800_000] as const
+/**
+ * How long after a page was drawn it is drawn again at the soonest, however often it changes: as
+ * long as a still copy waits in a browser, and longer each time that what was drawn came too late
+ * because the page had changed again meanwhile, up to the last. A page that changes every second
+ * is drawn every few minutes at most, and not over and over.
+ */
+const PACE_MS = [15_000, 30_000, 60_000, 120_000, 240_000] as const
 
-/** Executables in the usual installation folders. A snap must be started by its own name. */
-export function candidates(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string[] {
-  if (env.IT_OFFLINE_BROWSER) return [env.IT_OFFLINE_BROWSER]
+/** Chromium installed as a snap: started by this name alone, in no sandbox but the snap's and its own. */
+const SNAP = '/snap/bin/chromium'
+/** Where a system puts Chrome, Chromium and the browsers made of it on Linux, in the order they are looked for. */
+const LINUX_BROWSERS = [
+  '/opt/google/chrome/chrome',
+  '/opt/google/chrome-beta/chrome',
+  '/usr/lib/chromium/chromium',
+  '/usr/lib/chromium-browser/chromium-browser',
+  '/usr/lib64/chromium/chromium',
+  '/usr/lib64/chromium-browser/chromium-browser',
+  '/opt/chromium.org/chromium/chromium',
+  '/opt/microsoft/msedge/msedge',
+  '/opt/brave.com/brave/brave',
+  '/opt/vivaldi/vivaldi-bin',
+  SNAP,
+]
+const SANDBOXES = ['/usr/bin/bwrap', '/bin/bwrap']
+
+/**
+ * Where a browser is installed on Windows and macOS, in the order they are looked for: Chrome,
+ * then Edge, which every Windows has, then Chromium, each where it is installed for the whole
+ * computer and then where it is installed for one person; and last on a Mac what runs the system's
+ * own WebKit, which every Mac has.
+ */
+export function browsersOf(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
   if (platform === 'win32') {
-    const roots = [env['ProgramFiles(x86)'], env.ProgramFiles, env.LOCALAPPDATA].filter((p): p is string => !!p && path.win32.isAbsolute(p))
-    return [
-      'Microsoft/Edge/Application/msedge.exe',
-      'Google/Chrome/Application/chrome.exe',
-      'BraveSoftware/Brave-Browser/Application/brave.exe',
-      'Chromium/Application/chrome.exe',
-      'Vivaldi/Application/vivaldi.exe',
-    ].flatMap((file) => roots.map((root) => path.win32.join(root, file)))
-  }
-  if (platform === 'darwin')
-    return ['Google Chrome', 'Microsoft Edge', 'Chromium', 'Brave Browser', 'Vivaldi'].flatMap((name) =>
-      ['/Applications', path.join(os.homedir(), 'Applications')].map((root) => path.join(root, `${name}.app`, 'Contents/MacOS', name)),
+    const drive = env.SystemDrive || 'C:'
+    const whole = [env.ProgramFiles || `${drive}\\Program Files`, env['ProgramFiles(x86)'] || `${drive}\\Program Files (x86)`, env.ProgramW6432]
+    const roots = [...new Set([...whole, env.LOCALAPPDATA].filter((r): r is string => Boolean(r)))]
+    return ['Google\\Chrome\\Application\\chrome.exe', 'Microsoft\\Edge\\Application\\msedge.exe', 'Chromium\\Application\\chrome.exe'].flatMap((app) =>
+      roots.map((root) => path.win32.join(root, app)),
     )
-  return platform === 'linux'
-    ? [
-        '/opt/google/chrome/chrome',
-        '/opt/google/chrome-beta/chrome',
-        '/usr/lib/chromium/chromium',
-        '/usr/lib/chromium-browser/chromium-browser',
-        '/usr/lib64/chromium-browser/chromium-browser',
-        '/usr/lib64/chromium/chromium',
-        '/opt/chromium.org/chromium/chromium',
-        '/opt/microsoft/msedge/msedge',
-        '/opt/brave.com/brave/brave',
-        '/opt/vivaldi/vivaldi-bin',
-        '/snap/bin/chromium',
-      ]
-    : []
+  }
+  if (platform === 'darwin') {
+    const roots = ['/Applications', ...(env.HOME ? [path.posix.join(env.HOME, 'Applications')] : [])]
+    return ['Google Chrome.app/Contents/MacOS/Google Chrome', 'Microsoft Edge.app/Contents/MacOS/Microsoft Edge', 'Chromium.app/Contents/MacOS/Chromium']
+      .flatMap((app) => roots.map((root) => path.posix.join(root, app)))
+      .concat(OSASCRIPT)
+  }
+  return LINUX_BROWSERS
 }
 
-type Installed = { browser: string; bwrap?: string; retryDirect?: boolean }
-export type Renderer = Installed | { webkit: true } | { why: string }
+/** A browser to draw with, with bubblewrap where it runs inside that; or why nothing draws here. */
+export type Renderer = { browser: string; bwrap?: string } | { why: string }
 
-export function findRenderer(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Renderer {
-  if (env.IT_OFFLINE_PICTURES === '0') return { why: 'turned_off' }
-  if (platform === 'darwin' && !env.IT_OFFLINE_BROWSER && existsSync('/usr/bin/osascript')) return { webkit: true }
-  return findChromium(env, platform)
+/** Whether a file is there to be run: a file, and not a folder or nothing. */
+const isFile = (at: string): boolean => {
+  try {
+    return statSync(at).isFile()
+  } catch {
+    return false
+  }
 }
 
-function findChromium(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): Installed | { why: string } {
-  const bwrap = platform === 'linux' && ['/usr/bin/bwrap', '/bin/bwrap'].find((p) => existsSync(p))
-  for (const named of candidates(platform, env)) {
+/** Every browser on this machine that could draw, in the order they are taken; the first is the one used. */
+export function findBrowsers(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  there: (at: string) => boolean = isFile,
+): string[] {
+  const named = env.IT_OFFLINE_BROWSER ? [env.IT_OFFLINE_BROWSER] : browsersOf(env, platform)
+  if (platform !== 'linux') return named.filter((at) => there(at))
+  const found: string[] = []
+  for (const at of named) {
     try {
-      const real = realpathSync(named)
-      if (!statSync(real).isFile()) continue
-      if (named.startsWith('/snap/bin/')) return { browser: named }
-      if (bwrap && !real.startsWith('/snap/')) return { bwrap, browser: real, retryDirect: true }
-      return { browser: real }
+      const real = realpathSync(at)
+      if (!there(real)) continue
+      // A snap's program is one that starts every snap, by the name it is called by
+      found.push(at === SNAP ? at : real)
     } catch {}
   }
-  return { why: 'no_browser' }
+  return found
+}
+
+/** What draws pictures here on this machine, or why nothing does. */
+export function findRenderer(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  there: (at: string) => boolean = isFile,
+): Renderer {
+  if (env.IT_OFFLINE_PICTURES === '0') return { why: 'turned_off' }
+  if (platform !== 'linux' && platform !== 'win32' && platform !== 'darwin') return { why: 'not_this_system' }
+  const browser = findBrowsers(env, platform, there)[0]
+  if (!browser) return { why: 'no_browser' }
+  const bwrap = platform === 'linux' && browser !== SNAP ? SANDBOXES.find(isFile) : undefined
+  return bwrap ? { bwrap, browser } : { browser }
+}
+
+/** The browser's name as the log says it. */
+export function browserName(browser: string): string {
+  if (browser === OSASCRIPT) return 'WebKit'
+  return /msedge|microsoft edge/i.test(browser) ? 'Edge' : (/chromium|brave|vivaldi/i.exec(browser)?.[0] ?? 'Chrome')
 }
 
 /**
@@ -165,31 +237,117 @@ export function sandboxArgs(browser: string): string[] {
   ]
 }
 
-/** What the browser is started with: no window, a profile that goes with it, nothing of its own that reaches out, and its debugging over two pipes and no port. */
-const BROWSER_ARGS = [
-  '--headless=new',
-  '--remote-debugging-pipe',
-  '--host-resolver-rules=MAP * ~NOTFOUND',
-  '--proxy-server=http://127.0.0.1:0',
-  '--proxy-bypass-list=<-loopback>',
-  '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-  '--no-first-run',
-  '--no-default-browser-check',
-  '--disable-background-networking',
-  '--disable-sync',
-  '--disable-extensions',
-  '--disable-component-update',
-  '--disable-default-apps',
-  '--disable-domain-reliability',
-  '--disable-breakpad',
-  '--metrics-recording-only',
-  '--no-pings',
-  '--mute-audio',
-  '--disable-gpu',
-  '--hide-scrollbars',
-  `--window-size=${ACROSS},${DOWN}`,
-  'about:blank',
-]
+/**
+ * The proxy every connection the browser would make is sent to. Its name is in a domain that is
+ * never anyone's, and is never looked up, as no name is: nothing gets past it, the browser's own
+ * requests and a page's connections to this machine among them.
+ */
+const NOWHERE = 'http://nowhere.invalid:9'
+
+/**
+ * What the browser is started with: no window and no sound, a profile that goes with it, nothing of
+ * its own that reaches out, and its debugging over two pipes and no port. And the walls that keep
+ * whatever runs in it off every network: no name is looked up; every connection, to this machine
+ * too, goes to a proxy that is nowhere; WebRTC goes through that proxy or not at all, and QUIC,
+ * which is not sent through it, is off; and nothing looks for screens and speakers on the local
+ * network. Its own sandbox is never turned off.
+ */
+export function browserArgs(profile: string): string[] {
+  return [
+    '--headless=new',
+    '--remote-debugging-pipe',
+    `--user-data-dir=${profile}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--disable-background-networking',
+    '--disable-sync',
+    '--disable-extensions',
+    '--disable-component-extensions-with-background-pages',
+    '--disable-component-update',
+    '--disable-default-apps',
+    '--disable-domain-reliability',
+    '--disable-breakpad',
+    '--metrics-recording-only',
+    '--no-pings',
+    '--mute-audio',
+    '--disable-gpu',
+    '--hide-scrollbars',
+    '--use-mock-keychain',
+    '--password-store=basic',
+    '--host-resolver-rules=MAP * ~NOTFOUND',
+    `--proxy-server=${NOWHERE}`,
+    '--proxy-bypass-list=<-loopback>',
+    '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+    '--disable-quic',
+    '--disable-features=MediaRouter,DialMediaRouteProvider',
+    `--window-size=${ACROSS},${DOWN}`,
+    'about:blank',
+  ]
+}
+
+/** What a browser's profile is named, outside bubblewrap, with the service that made it: in the system's folder for what is thrown away. */
+const PROFILE = 'it-pictures-'
+/** And a snap's, which sees another such folder than the rest of the system does: in its own part of the person's home. */
+const snapFolder = () => path.join(os.homedir(), 'snap/chromium/common')
+
+/**
+ * The browser's environment, on a system where it runs outside a sandbox of its own: what the
+ * system needs to start a program, and nothing of the person's, with its temporary folder and its
+ * home in its profile, which goes with it.
+ */
+export function browserEnv(profile: string, platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  if (platform === 'win32') {
+    const kept = new Set([
+      'systemroot',
+      'systemdrive',
+      'windir',
+      'programfiles',
+      'programfiles(x86)',
+      'programw6432',
+      'commonprogramfiles',
+      'commonprogramfiles(x86)',
+      'commonprogramw6432',
+      'programdata',
+      'number_of_processors',
+      'processor_architecture',
+      'os',
+      'pathext',
+    ])
+    const out: NodeJS.ProcessEnv = {}
+    for (const [name, value] of Object.entries(env)) if (kept.has(name.toLowerCase())) out[name] = value
+    const root = out.SystemRoot ?? out.SYSTEMROOT ?? 'C:\\Windows'
+    return { ...out, PATH: `${root}\\System32;${root}`, TEMP: profile, TMP: profile }
+  }
+  return { HOME: profile, TMPDIR: profile, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8' }
+}
+
+/**
+ * Removes the profiles left by a service that is gone, as one that was killed leaves its own: its
+ * browser went with it, and its profile is taken away when the next one starts.
+ */
+export function sweepProfiles(folder: string = os.tmpdir(), alive: (pid: number) => boolean = isAlive): void {
+  let names: string[]
+  try {
+    names = readdirSync(folder)
+  } catch {
+    return
+  }
+  for (const name of names) {
+    const pid = new RegExp(`^${PROFILE}(\\d+)-`).exec(name)?.[1]
+    if (pid === undefined || alive(Number(pid))) continue
+    try {
+      rmSync(path.join(folder, name), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+    } catch {}
+  }
+}
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
 
 interface Message {
   id?: number
@@ -216,14 +374,16 @@ class Browser {
   private held = Buffer.alloc(0)
   private over = false
   readonly ended: Promise<void>
+  /** Its profile taken away after it, where it has one on the disk. */
+  cleared: Promise<void> = Promise.resolve()
   private gone: () => void = () => {}
 
   constructor(
     private readonly child: ChildProcess,
     private readonly out: Writable | null,
     input: Readable | null,
-    private readonly cleaned: Promise<void>,
-    readonly inBubblewrap = false,
+    /** Whether the browser's processes are numbered as this machine's are: not in bubblewrap. */
+    readonly numbered = false,
   ) {
     this.ended = new Promise((resolve) => {
       this.gone = resolve
@@ -285,15 +445,25 @@ class Browser {
     return () => void this.hearers.delete(fn)
   }
 
+  /**
+   * Puts every process of the browser below what the person is doing. Each starts so, from the
+   * browser, but the browser raises some of its own as it goes, on Windows its drawing process
+   * above the usual and a page's to the usual, and they are put back. Not in bubblewrap, whose
+   * processes are numbered apart from this machine's, and where none can be raised.
+   */
+  async lower(): Promise<void> {
+    if (!this.numbered) return
+    const said = await this.send('SystemInfo.getProcessInfo').catch(() => null)
+    for (const p of (said?.processInfo as { id: number }[] | undefined) ?? [])
+      try {
+        os.setPriority(p.id, os.constants.priority.PRIORITY_BELOW_NORMAL)
+      } catch {}
+  }
+
   /** Ends the browser, and its sandbox with it, at once, and waits until it has gone, or a few seconds at most. */
   async end(): Promise<void> {
-    // Let the Windows bridge see EOF and reap its browser before deleting the profile.
-    if (process.platform === 'win32' && this.child.stdin && !this.over) {
-      this.child.stdin.end()
-      await Promise.race([this.ended, new Promise((resolve) => setTimeout(resolve, 2000).unref?.())])
-    }
     this.finish(true)
-    await Promise.race([this.cleaned, new Promise((resolve) => setTimeout(resolve, GONE_MS).unref?.())])
+    await Promise.race([this.ended.then(() => this.cleared), new Promise((resolve) => setTimeout(resolve, GONE_MS).unref?.())])
   }
 }
 
@@ -303,10 +473,11 @@ const TOLD_BYTES = 16 * 1024
 /**
  * The browser refused to run because its own sandbox cannot be set up inside bubblewrap: so it
  * is wherever a system lets bubblewrap make its namespaces but takes from what it runs the means
- * to make more. In that case try without bubblewrap, still with the browser's own sandbox.
+ * to make more, as Ubuntu's AppArmor does from 25.04; or bubblewrap may make none itself. The
+ * browser is then started without bubblewrap, and where it refuses there too, nothing on this
+ * machine is drawn here. It is never run without its own sandbox instead.
  */
-class OuterSandboxUnavailable extends Error {}
-export class NoSandboxInside extends OuterSandboxUnavailable {}
+export class NoSandbox extends Error {}
 
 /** Of what the browser wrote as it ended, the line that says why: where its own sandbox could not be set up, that one. */
 export function whyNotStarted(told: string): { line: string; sandbox: boolean } {
@@ -319,45 +490,54 @@ export function whyNotStarted(told: string): { line: string; sandbox: boolean } 
   return { line: line.slice(0, 300), sandbox: sandbox !== undefined }
 }
 
-/** Starts the browser in its sandbox, or throws where it does not come up, with the line that says why. */
-export async function launch(renderer: Installed): Promise<Browser> {
-  const { browser: program, bwrap } = renderer
-  // A snap's /tmp isn't ours, so make its disposable profile where both can see it.
-  let base = os.tmpdir()
-  if (program === '/snap/bin/chromium') {
-    base = path.join(os.homedir(), 'snap/chromium/common')
-    await mkdir(base, { recursive: true, mode: 0o700 })
+/**
+ * The browser is spoken to over descriptors 3 and 4, and is given them by a shell, which moves its
+ * own input and output there and then becomes the browser, or its sandbox. They are not asked of
+ * `spawn` as pipes of their own: Bun, which the standalone program runs under, closes such a pipe's
+ * number once when the process ends and again when what is left of it is collected, by when the
+ * number may be that of a file being written, whose write then fails with EBADF. Windows has no
+ * such shell, and a bridge does it there (windows-pictures.ts).
+ */
+const OVER_3_AND_4 = 'exec "$@" 3<&0 4>&1 </dev/null >/dev/null'
+
+/**
+ * Starts the browser, in bubblewrap where it is given one, at a low priority, or throws where it
+ * does not come up, with the line that says why. Outside bubblewrap its profile is a folder of its
+ * own, which is removed once it has ended. `more` is for tests: more of what the browser is started
+ * with.
+ */
+export async function launch(renderer: { browser: string; bwrap?: string }, more: string[] = []): Promise<Browser> {
+  const over = (command: string[], env?: NodeJS.ProcessEnv) =>
+    spawn('/bin/sh', ['-c', OVER_3_AND_4, 'sh', ...command], { stdio: ['pipe', 'pipe', 'pipe'], env })
+  let child: ChildProcess
+  let profile: string | null = null
+  if (renderer.bwrap) child = over([renderer.bwrap, ...sandboxArgs(renderer.browser), '--', renderer.browser, ...browserArgs('/tmp/profile'), ...more])
+  else {
+    const snap = renderer.browser === SNAP
+    if (snap) mkdirSync(snapFolder(), { recursive: true, mode: 0o700 })
+    profile = mkdtempSync(path.join(snap ? snapFolder() : os.tmpdir(), `${PROFILE}${process.pid}-`))
+    const args = [...browserArgs(profile), ...more]
+    const env = browserEnv(profile)
+    // What starts a snap finds the snap's own folder in the person's home
+    if (snap) env.HOME = os.homedir()
+    child = process.platform === 'win32' ? windowsPictures(renderer.browser, args, env) : over([renderer.browser, ...args], env)
   }
-  const profile = bwrap ? '/tmp/profile' : await mkdtemp(path.join(base, 'it-pictures-'))
-  const clean = async () => {
-    if (!bwrap) await rm(profile, { recursive: true, force: true, maxRetries: 5 }).catch(() => {})
-  }
-  const start = bwrap ? [...sandboxArgs(program), '--', program] : []
-  const windows = process.platform === 'win32' && !bwrap
-  const child: ChildProcess = (() => {
-    try {
-      const args = [...start, `--user-data-dir=${profile}`, ...BROWSER_ARGS]
-      if (windows) return windowsPictures(program, args)
-      return spawn(bwrap || program, args, {
-        windowsHide: true,
-        stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
-      })
-    } catch (err) {
-      void clean()
-      throw err
-    }
-  })()
-  // Run cleanup on early exits too. A normal stop waits for it before the service exits.
-  const cleaned = new Promise<void>((resolve) => child.once('close', () => resolve(clean())))
+  // Below what the person is doing, at once, before it has started anything of its own: what it starts takes this from it
+  try {
+    if (child.pid !== undefined) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
+  } catch {}
   // Read all along, so that it never fills; only the latest is kept
   let told = ''
   child.stderr?.on('data', (chunk: Buffer) => {
     told = (told + chunk.toString('utf8')).slice(-TOLD_BYTES)
   })
   child.stderr?.on('error', () => {})
-  const browser = windows
-    ? new Browser(child, child.stdin, child.stdout, cleaned)
-    : new Browser(child, (child.stdio[3] as Writable | undefined) ?? null, (child.stdio[4] as Readable | undefined) ?? null, cleaned, !!bwrap)
+  const browser = new Browser(child, child.stdin, child.stdout, !renderer.bwrap)
+  // Its profile goes once it has: what it ran is ending meanwhile, and is waited for a moment
+  if (profile) {
+    const folder = profile
+    browser.cleared = browser.ended.then(() => rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })).catch(() => {})
+  }
   let waited: NodeJS.Timeout | undefined
   const up = await Promise.race([
     browser.send('Browser.getVersion').then(
@@ -378,12 +558,14 @@ export async function launch(renderer: Installed): Promise<Browser> {
     ])
     const why = whyNotStarted(told)
     const said = `browser did not start${why.line ? `: ${why.line}` : ''}`
-    if (why.sandbox) throw new NoSandboxInside(said)
-    if (bwrap && (child.pid === undefined || why.line.startsWith('bwrap:'))) throw new OuterSandboxUnavailable(said)
-    throw new Error(said)
+    throw why.sandbox || (renderer.bwrap && why.line.startsWith('bwrap:')) ? new NoSandbox(said) : new Error(said)
   }
+  await browser.lower()
   return browser
 }
+
+/** What draws, started: WebKit where that is what there is, and otherwise a browser of Chrome's family. */
+const start = (renderer: { browser: string; bwrap?: string }): Promise<Browser | WebKit> => (renderer.browser === OSASCRIPT ? WebKit.start() : launch(renderer))
 
 /** A page to draw: its files, by path, its version, and its kept state as It's script is given it. */
 export interface PageToDraw {
@@ -393,103 +575,190 @@ export interface PageToDraw {
   state: unknown
 }
 
-/** Draws a page in a context of its own: the picture, as WebP, or why there is none. */
-export async function draw(browser: Browser, page: PageToDraw, most: number = PICTURE_BYTES): Promise<{ picture: Buffer } | { why: string }> {
-  const context = (await browser.send('Target.createBrowserContext', { disposeOnDetach: true })).browserContextId as string
+/**
+ * The policy each of the page's files is given under: a sandbox that lets its scripts run and
+ * nothing else, as the site's frame does with less, and nothing loaded from or sent anywhere but
+ * its own address, by any means a page has to reach out, sockets and WebTransport among them.
+ */
+const pagePolicy = (origin: string) => `sandbox allow-scripts; default-src ${origin} data: blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'`
+/** The policy of the document It frames the page in, which is It's own. */
+const holderPolicy = (origin: string) => `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src ${origin}`
+/** Where that document is. A page's own file of that name is never given in its place. */
+export const HOLDER = '__it/page'
+
+/** What a page being drawn asked for: an address, how, and whether as a document to show. */
+export interface Asked {
+  url: string
+  method: string
+  document: boolean
+  /** Whether it is the browser's own first document that asks, and not the page in it. */
+  first: boolean
+}
+export interface Given {
+  status: number
+  headers: Record<string, string>
+  body: Uint8Array | string
+}
+/** Every request a page makes, answered: It's frame once, its own files, and It's script; and null, which refuses it, for anything else at all. */
+export function answers(page: PageToDraw, origin: string): (asked: Asked) => Promise<Given | null> {
   let given = 0
-  const stops: (() => void)[] = []
+  let framed = false
+  const give = (body: Uint8Array | string, type: string, status = 200, policy = pagePolicy(origin)): Given => ({
+    status,
+    // A sandboxed document is another origin even to its own files, as on the site
+    headers: { 'content-type': type, 'cache-control': 'no-store', 'access-control-allow-origin': '*', 'content-security-policy': policy },
+    body,
+  })
+  return async (asked) => {
+    let file: string
+    try {
+      const at = new URL(asked.url)
+      if (`${at.protocol}//${at.host}` !== origin || (asked.method !== 'GET' && asked.method !== 'HEAD')) return null
+      file = decodeURIComponent(at.pathname).replace(/^\/+/, '') || 'index.html'
+    } catch {
+      return null
+    }
+    // It's own frame, once, for the first document of all
+    if (file === HOLDER && asked.first && asked.document && !framed) {
+      framed = true
+      return give(holder(page.state, page.revision), 'text/html; charset=utf-8', 200, holderPolicy(origin))
+    }
+    if (file === '__it/runtime.js') return give(RUNTIME, 'text/javascript; charset=utf-8')
+    if (file === '__it/keep') return give('', 'text/plain', 204)
+    if (!isSafePath(file) || file.startsWith('__it/')) return give('', 'text/plain', 404)
+    const bytes = await page.read(file, Math.min(FILE_BYTES, PAGE_BYTES - given))
+    if (!bytes) return give('', 'text/plain', 404)
+    given += bytes.byteLength
+    const type = contentType(file)
+    return give(type.startsWith('text/html') && asked.document ? await withIt(bytes, page.version, origin) : bytes, type)
+  }
+}
+
+/** A page open in a browser to be drawn: loaded, or given up on after `LOAD_MS`. */
+export interface Open {
+  /** Gives the page more time. */
+  wait(ms: number): Promise<void>
+  /** Shows the page as a screen set to this scheme does. */
+  show(scheme: 'light' | 'dark'): Promise<void>
+  /** The top of the page as PNG, at a quarter of its size. */
+  glance(): Promise<Buffer>
+  /** The top of the page as WebP or JPEG, this wide. */
+  shoot(width: number): Promise<Buffer>
+  close(): Promise<void>
+}
+
+/**
+ * Draws a page, framed as the site frames it, in a screen's scheme: the picture, or why there is
+ * none. Drawn in dark, it also says whether the page looks other in light (`light`), as one whose
+ * styles follow the scheme does, to be drawn so too.
+ */
+export async function draw(
+  browser: Browser | WebKit,
+  page: PageToDraw,
+  most: number = PICTURE.bytes,
+  scheme: 'light' | 'dark' = 'dark',
+): Promise<{ picture: Buffer; light?: boolean } | { why: string }> {
+  const open = browser instanceof WebKit ? await browser.open(page, scheme) : await openIn(browser, page, scheme)
+  try {
+    await open.wait(SETTLE_MS)
+    /** Whether the page shows anything yet: more than a few points of it differ from the first, at a quarter of its size. */
+    const shows = async () => differing(await open.glance()) >= SHOWN_POINTS
+    // A page still drawing itself is given a moment more
+    if (!(await shows())) {
+      await open.wait(AGAIN_MS)
+      if (!(await shows())) return { why: 'blank' }
+    }
+    // As large as a picture is drawn, and smaller only where that does not fit
+    let picture = await open.shoot(PICTURE.width)
+    if (picture.byteLength > most) picture = await open.shoot(PICTURE.smaller.width)
+    if (picture.byteLength > most) return { why: 'picture' }
+    if (scheme === 'light') return { picture }
+    // Shown the other way a moment, as a screen set to light shows it: where it looks other, it is drawn so too, from the start
+    const dark = await open.glance()
+    await open.show('light')
+    await open.wait(LIGHT_MS)
+    return { picture, light: apart(dark, await open.glance()) >= SHOWN_POINTS }
+  } finally {
+    await open.close().catch(() => {})
+  }
+}
+
+/**
+ * Opens a page in Chrome or one of its family, in a context of its own. Every frame and worker the
+ * page starts is held as it starts until its requests are answered here too.
+ */
+async function openIn(browser: Browser, page: PageToDraw, scheme: 'light' | 'dark'): Promise<Open> {
+  const context = (await browser.send('Target.createBrowserContext', { disposeOnDetach: true })).browserContextId as string
+  const reply = answers(page, ORIGIN)
+  let stop: () => void = () => {}
+  const close = async () => {
+    stop()
+    await browser.send('Target.disposeBrowserContext', { browserContextId: context })
+  }
   try {
     await browser.send('Browser.setDownloadBehavior', { behavior: 'deny', browserContextId: context })
     const targetId = (await browser.send('Target.createTarget', { url: 'about:blank', browserContextId: context })).targetId as string
     const session = (await browser.send('Target.attachToTarget', { targetId, flatten: true })).sessionId as string
-    const ask = (method: string, params: Record<string, unknown> = {}) => browser.send(method, params, session)
+    /** The page's own session, and one for each frame and worker it starts. */
+    const sessions = new Set([session])
+    const ask = (method: string, params: Record<string, unknown> = {}, on = session) => browser.send(method, params, on)
     let loaded: () => void = () => {}
     const load = new Promise<void>((resolve) => {
       loaded = resolve
     })
-    stops.push(
-      browser.hear((m) => {
-        if (m.sessionId !== session) return
-        if (m.method === 'Page.loadEventFired') loaded()
-        else if (m.method === 'Page.javascriptDialogOpening') void ask('Page.handleJavaScriptDialog', { accept: false }).catch(() => {})
-        else if (m.method === 'Fetch.requestPaused')
-          void answer(m.params as { requestId: string; request: { url: string; method: string }; resourceType: string })
-      }),
-    )
-    /** Every request the page makes: its own files, It's script and its state, and nothing else at all. */
-    const answer = async (asked: { requestId: string; request: { url: string; method: string }; resourceType: string }) => {
-      const refuse = () => ask('Fetch.failRequest', { requestId: asked.requestId, errorReason: 'BlockedByClient' }).catch(() => {})
-      const give = (body: Uint8Array | string, type: string, status = 200) =>
-        ask('Fetch.fulfillRequest', {
-          requestId: asked.requestId,
-          responseCode: status,
-          responseHeaders: [
-            { name: 'content-type', value: type },
-            { name: 'cache-control', value: 'no-store' },
-            // Inside a network namespace keep supporting local workers and compiled templates.
-            ...(browser.inBubblewrap ? [] : [{ name: 'content-security-policy', value: `script-src 'self' 'unsafe-inline'; ${STILL_POLICY}` }]),
-            { name: 'x-dns-prefetch-control', value: 'off' },
-          ],
-          body: Buffer.from(body).toString('base64'),
-        }).catch(() => {})
-      let at: URL
-      try {
-        at = new URL(asked.request.url)
-      } catch {
-        return refuse()
-      }
-      if (at.origin !== ORIGIN || (asked.request.method !== 'GET' && asked.request.method !== 'HEAD')) return refuse()
-      let file: string
-      try {
-        file = decodeURIComponent(at.pathname).replace(/^\/+/, '') || 'index.html'
-      } catch {
-        return refuse()
-      }
-      if (file === '__it/runtime.js') return give(RUNTIME, 'text/javascript; charset=utf-8')
-      if (file === '__it/state.js') return give(stateScript(page.state, page.revision), 'text/javascript; charset=utf-8')
-      if (file === '__it/keep') return give('', 'text/plain', 204)
-      if (!isSafePath(file)) return give('', 'text/plain', 404)
-      const bytes = await page.read(file, Math.min(FILE_BYTES, PAGE_BYTES - given))
-      if (!bytes) return give('', 'text/plain', 404)
-      given += bytes.byteLength
-      const type = contentType(file)
-      if (type.startsWith('text/html') && asked.resourceType === 'Document') return give(await withIt(bytes, page.version), type)
-      return give(bytes, type)
+    /** A frame or worker the page started, held until its requests are answered here: then let go on. A window is closed. */
+    const adopt = async (child: { sessionId: string; targetInfo: { type: string; targetId: string } }) => {
+      sessions.add(child.sessionId)
+      if (child.targetInfo.type === 'page') return void browser.send('Target.closeTarget', { targetId: child.targetInfo.targetId }).catch(() => {})
+      await ask('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, child.sessionId).catch(() => {})
+      await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, child.sessionId).catch(() => {})
+      await ask('Runtime.runIfWaitingForDebugger', {}, child.sessionId).catch(() => {})
+    }
+    stop = browser.hear((m) => {
+      if (!m.sessionId || !sessions.has(m.sessionId)) return
+      if (m.method === 'Target.attachedToTarget') void adopt(m.params as { sessionId: string; targetInfo: { type: string; targetId: string } })
+      else if (m.method === 'Page.loadEventFired' && m.sessionId === session) loaded()
+      else if (m.method === 'Page.javascriptDialogOpening') void ask('Page.handleJavaScriptDialog', { accept: false }, m.sessionId).catch(() => {})
+      else if (m.method === 'Fetch.requestPaused')
+        void answer(m.sessionId, m.params as { requestId: string; request: { url: string; method: string }; resourceType: string })
+    })
+    const answer = async (
+      on: string,
+      { requestId, request, resourceType }: { requestId: string; request: { url: string; method: string }; resourceType: string },
+    ) => {
+      const given = await reply({ ...request, document: resourceType === 'Document', first: on === session })
+      if (!given) return ask('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }, on).catch(() => {})
+      const responseHeaders = Object.entries(given.headers).map(([name, value]) => ({ name, value }))
+      const body = Buffer.from(given.body).toString('base64')
+      return ask('Fetch.fulfillRequest', { requestId, responseCode: given.status, responseHeaders, body }, on).catch(() => {})
     }
     await ask('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
+    await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
     await ask('Page.enable')
     await ask('Emulation.setDeviceMetricsOverride', { width: ACROSS, height: DOWN, deviceScaleFactor: 1, mobile: false })
-    await ask('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] })
-    await ask('Page.navigate', { url: `${ORIGIN}/index.html` })
+    const show = async (scheme: 'light' | 'dark') => {
+      await ask('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] })
+    }
+    await show(scheme)
+    await ask('Page.navigate', { url: `${ORIGIN}/${HOLDER}` })
     await Promise.race([load, new Promise((resolve) => setTimeout(resolve, LOAD_MS))])
-    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS))
-    /** The top of the page as WebP, at the size a picture is drawn at, the given part of the page's own. */
-    const shoot = async (scale: number) =>
-      Buffer.from(
-        (await ask('Page.captureScreenshot', { format: 'webp', quality: 82, clip: { x: 0, y: 0, width: ACROSS, height: DOWN, scale } })).data as string,
-        'base64',
-      )
-    /** Whether the page shows anything yet: more than a few points of it differ from the first, at a quarter of its size. */
-    const shows = async () => {
-      const small = Buffer.from(
-        (await ask('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: ACROSS, height: DOWN, scale: 0.25 } })).data as string,
-        'base64',
-      )
-      return differing(small) >= SHOWN_POINTS
+    /** The top of the page, the given part of its own size. */
+    const shoot = async (scale: number, as: { format: string; quality?: number }) =>
+      Buffer.from((await ask('Page.captureScreenshot', { ...as, clip: { x: 0, y: 0, width: ACROSS, height: DOWN, scale } })).data as string, 'base64')
+    return {
+      wait: async (ms) => {
+        await new Promise((resolve) => setTimeout(resolve, ms))
+        // What the page started meanwhile is put below what the person is doing too
+        await browser.lower()
+      },
+      show,
+      glance: () => shoot(0.25, { format: 'png' }),
+      shoot: (width) => shoot(width / ACROSS, { format: 'webp', quality: 82 }),
+      close,
     }
-    // A page still drawing itself is given a moment more
-    if (!(await shows())) {
-      await new Promise((resolve) => setTimeout(resolve, AGAIN_MS))
-      if (!(await shows())) return { why: 'blank' }
-    }
-    // As large as a picture is drawn, and smaller only where that does not fit
-    let picture = await shoot(PICTURE.width / ACROSS)
-    if (picture.byteLength > most) picture = await shoot(PICTURE.smaller.width / ACROSS)
-    if (picture.byteLength > most || picture.toString('ascii', 8, 12) !== 'WEBP') return { why: 'picture' }
-    return { picture }
-  } finally {
-    for (const stop of stops) stop()
-    await browser.send('Target.disposeBrowserContext', { browserContextId: context }).catch(() => {})
+  } catch (err) {
+    await close().catch(() => {})
+    throw err
   }
 }
 
@@ -499,12 +768,35 @@ export async function draw(browser: Browser, page: PageToDraw, most: number = PI
  * not interlaced. Anything else counts as nothing shown.
  */
 export function differing(png: Buffer): number {
-  if (png.length < 33 || png.toString('ascii', 12, 16) !== 'IHDR') return 0
+  const read = pointsOf(png)
+  if (!read) return 0
+  const { rows, each } = read
+  let count = 0
+  for (let at = 0; at < rows.length; at += each) if (unlike(rows, at, rows, 0)) count++
+  return count
+}
+
+/** How many points of two PNGs of one size differ by more than a little, in any colour: all of them where either cannot be read or they are not of one size. */
+export function apart(a: Buffer, b: Buffer): number {
+  const one = pointsOf(a)
+  const other = pointsOf(b)
+  if (!one || !other || one.rows.length !== other.rows.length || one.each !== other.each) return Number.POSITIVE_INFINITY
+  let count = 0
+  for (let at = 0; at < one.rows.length; at += one.each) if (unlike(one.rows, at, other.rows, at)) count++
+  return count
+}
+
+const unlike = (a: Buffer, at: number, b: Buffer, from: number) =>
+  Math.abs(a[at]! - b[from]!) + Math.abs(a[at + 1]! - b[from + 1]!) + Math.abs(a[at + 2]! - b[from + 2]!) > 24
+
+/** The points of a PNG as a browser makes one, row after row, and how many bytes each takes; or null for any other. */
+function pointsOf(png: Buffer): { rows: Buffer; each: number } | null {
+  if (png.length < 33 || png.toString('ascii', 12, 16) !== 'IHDR') return null
   const width = png.readUInt32BE(16)
   const height = png.readUInt32BE(20)
   const [depth, kind, , , interlace] = [png[24], png[25], png[26], png[27], png[28]]
   const each = kind === 6 ? 4 : kind === 2 ? 3 : 0
-  if (depth !== 8 || !each || interlace !== 0 || width * height > 4_000_000) return 0
+  if (depth !== 8 || !each || interlace !== 0 || width * height > 4_000_000) return null
   const parts: Buffer[] = []
   for (let at = 8; at + 8 <= png.length; ) {
     const length = png.readUInt32BE(at)
@@ -517,10 +809,10 @@ export function differing(png: Buffer): number {
   try {
     raw = inflateSync(Buffer.concat(parts))
   } catch {
-    return 0
+    return null
   }
   const stride = width * each
-  if (raw.length < height * (stride + 1)) return 0
+  if (raw.length < height * (stride + 1)) return null
   const rows = Buffer.alloc(height * stride)
   for (let y = 0; y < height; y++) {
     const filter = raw[y * (stride + 1)]
@@ -539,54 +831,36 @@ export function differing(png: Buffer): number {
       rows[y * stride + x] = (byte + (filter === 1 ? left : filter === 2 ? up : filter === 3 ? (left + up) >> 1 : filter === 4 ? paeth : 0)) & 0xff
     }
   }
-  let count = 0
-  for (let at = 0; at < rows.length; at += each)
-    if (Math.abs(rows[at]! - rows[0]!) + Math.abs(rows[at + 1]! - rows[1]!) + Math.abs(rows[at + 2]! - rows[2]!) > 24) count++
-  return count
+  return { rows, each }
 }
 
-/** It's script and the page's state, put first in the page as the content service puts It in a page. */
-async function withIt(bytes: Uint8Array, version: number, mac = false): Promise<Uint8Array> {
-  const config = JSON.stringify({ picture: true, app: ORIGIN, id: 'page', version, keep: '/__it/keep' }).replace(/</g, '\\u003c')
-  const policy = mac
-    ? `<meta http-equiv="Content-Security-Policy" content="script-src it-page: 'unsafe-inline'; ${STILL_POLICY.replaceAll("'self'", 'it-page:')}">`
-    : ''
-  const tags = new TextEncoder().encode(
-    `${policy}<script>window.__IT__=${config}</script><script src="/__it/runtime.js"></script><script src="/__it/state.js"></script>`,
-  )
-  // A policy in a meta element only counts in the head. Even text before the first tag
-  // would start a body. Put the policy before any page bytes, keeping standards mode.
-  if (mac) return Buffer.concat([Buffer.from('<!doctype html>'), tags, bytes])
+/** It's script, put first in the page as the content service puts It in a page. */
+async function withIt(bytes: Uint8Array, version: number, origin: string): Promise<Uint8Array> {
+  const config = JSON.stringify({ app: origin, id: 'page', version, keep: '/__it/keep' }).replace(/</g, '\\u003c')
+  const tags = new TextEncoder().encode(`<script>window.__IT__=${config}</script><script src="/__it/runtime.js"></script>`)
   const stream = withTags(new Blob([new Uint8Array(bytes)]).stream(), tags)
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
-/** Give the copy its state once. Nothing listens to it. */
-function stateScript(state: unknown, revision: number): string {
-  return `window.dispatchEvent(new CustomEvent('it:picture',{detail:{type:'it:state',state:JSON.parse(${JSON.stringify(JSON.stringify(state ?? {}))}),revision:${Number(revision) || 0}}}))`
-}
-
-async function drawWebKit(page: PageToDraw, signal: AbortSignal) {
-  let given = 0
-  const picture = await webkit(
-    async (url) => {
-      const at = new URL(url)
-      if (at.protocol !== 'it-page:' || at.host !== 'local') return null
-      const file = decodeURIComponent(at.pathname.slice(1))
-      if (file === '__it/runtime.js') return { type: 'text/javascript', bytes: Buffer.from(RUNTIME) }
-      if (file === '__it/state.js') return { type: 'text/javascript', bytes: Buffer.from(stateScript(page.state, page.revision)) }
-      if (!isSafePath(file)) return null
-      const bytes = await page.read(file, Math.min(FILE_BYTES, PAGE_BYTES - given))
-      if (!bytes) return null
-      given += bytes.byteLength
-      const type = contentType(file).split(';')[0]!
-      return { type, bytes: type === 'text/html' ? await withIt(bytes, page.version, true) : bytes }
-    },
-    signal,
-    (png) => differing(png) >= SHOWN_POINTS,
-  )
-  if (picture.length === 0) return { why: 'blank' }
-  return picture.length <= PICTURE_BYTES && picture[0] === 255 && picture[1] === 216 ? { picture } : { why: 'picture' }
+/**
+ * The document It frames the page in, as the site does: the page fills it, sandboxed, and is
+ * answered when It's script in it says hello with its channel and the page's kept state, once,
+ * and takes nothing back.
+ */
+function holder(state: unknown, revision: number): string {
+  const said = JSON.stringify({ type: 'it:state', state: state ?? {}, revision: Number(revision) || 0 }).replace(/</g, '\\u003c')
+  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;border:0;width:100%;height:100%;color-scheme:normal}</style></head><body><iframe sandbox="allow-scripts" src="/index.html"></iframe><script>(() => {
+  const frame = document.querySelector('iframe')
+  let given = false
+  addEventListener('message', (e) => {
+    if (given || e.source !== frame.contentWindow || e.data?.type !== 'it:hello') return
+    given = true
+    const channel = new MessageChannel()
+    channel.port1.onmessage = () => {}
+    frame.contentWindow.postMessage({ type: 'it:port', v: 2 }, '*', [channel.port2])
+    channel.port1.postMessage(${said})
+  })
+})()</script></body></html>`
 }
 
 /** A page the backend says has no picture of it as it is now. */
@@ -604,8 +878,8 @@ interface Wanted {
  * once every page has been come to, with those changed last looked at each time. While there are
  * more it goes on at once; once there are none it looks again every little while. The browser is
  * started when there is something to draw, started afresh every so many pages, and ended when
- * there is nothing to draw. Each page is tried once for each version and state of it. Ends with
- * `stop`.
+ * there is nothing to draw. Each page is tried once for each version and state of it, and drawn
+ * again no sooner than a while after it was drawn last. Ends with `stop`.
  */
 export function startOffline({
   read,
@@ -620,19 +894,34 @@ export function startOffline({
   renderer?: Renderer
   every?: number
 }): { stop(): Promise<void>; idle(): Promise<void> } {
-  if ('why' in renderer) {
-    // Turned off where it is run is said by whoever turned it off, and nothing more is said of it
-    if (renderer.why !== 'turned_off') say(`pictures: not drawn on this machine (${renderer.why})`)
-    return { stop: async () => {}, idle: async () => {} }
+  const nothing = 'why' in renderer
+  let using = nothing ? null : renderer
+  // Turned off where it is run is said by whoever turned it off, and nothing more is said of it
+  if (!nothing) {
+    say(`pictures: drawn on this machine where a page needs it, in ${browserName(renderer.browser)}, walled off from every network`)
+    // What a service that was killed left behind
+    sweepProfiles()
+    sweepProfiles(snapFolder())
+  } else if (renderer.why !== 'turned_off') say(`pictures: not drawn on this machine (${renderer.why})`)
+  /** Whether there is something to draw with, as the backend was last told: where there is not, a grid may draw what it can. */
+  let told: boolean | null = null
+  const tell = async (draws: boolean) => {
+    if (
+      told !== draws &&
+      (await ask('pictures:_offlineDraws', { draws }).then(
+        () => true,
+        () => false,
+      ))
+    )
+      told = draws
   }
-  let installed = 'browser' in renderer ? renderer : null
-  const cancel = new AbortController()
-  say(`pictures: drawing with ${installed ? (installed.bwrap ? 'a browser in bubblewrap' : 'an installed browser') : 'WebKit'}`)
   /** What has come to an end for a version and state of a page: kept, drawn too late, blank, or no picture It keeps. */
   const tried = new Set<string>()
   /** What could not be drawn for a reason of the moment, by when it may be tried again and how often it has failed. */
   const failed = new Map<string, { at: number; times: number }>()
-  let browser: Browser | null = null
+  /** When each page drawn lately may be drawn again, and how often in a row what was drawn came too late. */
+  const paced = new Map<string, { at: number; late: number }>()
+  let browser: Browser | WebKit | null = null
   let drawnBy = 0
   let cursor: string | null = null
   let stopped = false
@@ -654,6 +943,13 @@ export function startOffline({
     failed.set(key, { at: Date.now() + RETRY_MS[Math.min(times, RETRY_MS.length) - 1]!, times })
     if (failed.size > REMEMBERED) failed.delete(failed.keys().next().value as string)
   }
+  /** A page just drawn is not drawn again for a while, and for longer each time it had changed again before its picture was kept. */
+  const pace = (id: string, late: boolean) => {
+    const times = late ? (paced.get(id)?.late ?? 0) + 1 : 0
+    paced.delete(id)
+    paced.set(id, { at: Date.now() + PACE_MS[Math.min(times, PACE_MS.length - 1)]!, late: times })
+    if (paced.size > REMEMBERED) paced.delete(paced.keys().next().value as string)
+  }
   /** What the backend is told to pass over: what is waiting to be tried again, and what has come to an end, the latest first. */
   const passedOver = () => {
     const now = Date.now()
@@ -668,6 +964,8 @@ export function startOffline({
   }
   /** Draws what one asking gives. Whether there may be more to draw at once. */
   const once = async (): Promise<boolean> => {
+    await tell(using !== null && notStarted === 0)
+    if (!using) return false
     // While the browser is waited on to be started again, nothing is asked for: there is nothing to draw with
     if (!browser && Date.now() < startAt) return false
     const said = (await ask('pictures:_offlineWanted', { most: AT_ONCE, skip: passedOver(), cursor }).catch(() => null)) as {
@@ -682,6 +980,8 @@ export function startOffline({
       const key = `${w.artifactId}:${w.version}:${w.revision}`
       // The skip list sent to the backend is shorter than the list kept here.
       if (tried.has(key) || (failed.get(key)?.at ?? 0) > Date.now()) continue
+      // A page drawn a moment ago waits its turn, however it has changed since
+      if ((paced.get(w.artifactId)?.at ?? 0) > Date.now()) continue
       attempted = true
       // A page too large to read quickly is drawn by neither kind of copy, and one not read now is tried again later
       const html = await read(w.prefix, 'index.html', 2 * 1024 * 1024).catch(() => null)
@@ -691,22 +991,22 @@ export function startOffline({
       }
       const began = Date.now()
       if (browser && drawnBy >= PER_BROWSER) await endBrowser()
-      if (installed && !browser) {
+      if (!browser) {
         try {
-          try {
-            browser = await launch(installed)
-          } catch (err) {
-            if (!installed.retryDirect || stopped || !(err instanceof OuterSandboxUnavailable)) throw err
-            say('pictures: the browser could not start inside bubblewrap, trying its own sandbox alone')
-            installed = { browser: installed.browser }
-            browser = await launch(installed)
-          }
+          browser = await start(using).catch((err) => {
+            if (!(err instanceof NoSandbox) || !using?.bwrap || stopped) throw err
+            say(`pictures: ${browserName(using.browser)} cannot run in bubblewrap here, and is run without it (${err.message})`)
+            using = { browser: using.browser }
+            return start(using)
+          })
           notStarted = 0
+          await tell(true)
         } catch (err) {
-          // No way left to run the browser with its own sandbox
-          if (err instanceof NoSandboxInside) {
-            say(`pictures: not drawn on this machine (no_sandbox_inside: ${err.message})`)
-            stopped = true
+          // A machine that does not let the browser's own sandbox run draws nothing here, now or later
+          if (err instanceof NoSandbox) {
+            say(`pictures: not drawn on this machine (no_sandbox: ${err.message})`)
+            using = null
+            await tell(false)
             return false
           }
           // Any other way of not starting: the page is left as it is, and no browser is started for a while, longer each time
@@ -714,61 +1014,64 @@ export function startOffline({
           const wait = RETRY_MS[Math.min(notStarted, RETRY_MS.length) - 1]!
           startAt = Date.now() + wait
           say(`pictures: ${err instanceof Error ? err.message : String(err)} (tried again in ${Math.round(wait / 60_000)} min)`)
+          await tell(false)
           return false
         }
       }
-      let came: { picture: Buffer } | { why: string }
-      try {
-        drawnBy += 1
-        if (stopped) {
+      /** The page drawn in a scheme, in the time a page has, the browser ended where it failed or took too long. */
+      const drawIn = async (scheme: 'light' | 'dark'): Promise<{ picture: Buffer; light?: boolean } | { why: string }> => {
+        if (!browser) return { why: 'browser' }
+        try {
+          drawnBy += 1
+          const came = await Promise.race([
+            draw(
+              browser,
+              { read: (file, most) => read(w.prefix, file, most), version: w.version, revision: w.revision, state: JSON.parse(w.state) },
+              undefined,
+              scheme,
+            ),
+            new Promise<{ why: string }>((resolve) => setTimeout(() => resolve({ why: 'slow' }), PAGE_MS)),
+          ])
+          // A page that did not finish in time ends the browser it was drawn in
+          if ('why' in came && came.why === 'slow') await endBrowser()
+          return came
+        } catch {
           await endBrowser()
-          return false
+          return { why: 'browser' }
         }
-        const page: PageToDraw = { read: (file, most) => read(w.prefix, file, most), version: w.version, revision: w.revision, state: JSON.parse(w.state) }
-        const timeout = AbortSignal.timeout(PAGE_MS)
-        came = await Promise.race([
-          browser ? draw(browser, page) : drawWebKit(page, AbortSignal.any([cancel.signal, timeout])),
-          new Promise<{ why: string }>((resolve) => timeout.addEventListener('abort', () => resolve({ why: 'slow' }), { once: true })),
-        ])
-        // A page that did not finish in time ends the browser it was drawn in
-        if ('why' in came && came.why === 'slow') await endBrowser()
-      } catch {
-        came = { why: 'browser' }
-        await endBrowser()
       }
-      // A Mac with no window session may be unable to start WebKit. Do not start a failing
-      // helper once per page in a large library. Try a local browser or wait before trying again.
-      if (!installed && !stopped) {
-        if ('why' in came && (came.why === 'browser' || came.why === 'slow')) {
-          if (++notStarted >= 2) {
-            const other = findChromium({}, 'darwin')
-            if ('browser' in other) {
-              installed = other
-              notStarted = 0
-              say('pictures: WebKit could not draw, trying an installed browser')
-            } else {
-              startAt = Date.now() + RETRY_MS[Math.min(notStarted - 2, RETRY_MS.length - 1)]!
-              say('pictures: WebKit could not draw, waiting before trying again')
-            }
-            return false
-          }
-        } else notStarted = 0
-      }
-      // Handed to the backend: kept, or not kept as no longer the page as it is; or null, not handed over at all
-      let kept: boolean | null = false
-      if ('picture' in came && !stopped) {
-        const bytes = came.picture.buffer.slice(came.picture.byteOffset, came.picture.byteOffset + came.picture.byteLength)
-        const answer = (await ask('pictures:_keepOffline', { artifactId: w.artifactId, version: w.version, revision: w.revision, scheme: 'dark', bytes }).catch(
+      /** Whether what was drawn came after the page had changed again: kept or not, it is drawn again later. */
+      let late = false
+      /**
+       * Handed to the backend: kept, or not kept as no longer the page as it is; or null, not
+       * handed over at all. A picture of the page's state as it was a moment ago is kept where
+       * nothing newer is, and the page is drawn again later all the same.
+       */
+      const keep = async (picture: Buffer, scheme: 'light' | 'dark'): Promise<boolean | null> => {
+        const bytes = picture.buffer.slice(picture.byteOffset, picture.byteOffset + picture.byteLength)
+        const answer = (await ask('pictures:_keepOffline', { artifactId: w.artifactId, version: w.version, revision: w.revision, scheme, bytes }).catch(
           () => null,
-        )) as { kept: boolean } | null
-        kept = answer ? answer.kept : null
+        )) as { kept: boolean; late?: boolean } | null
+        if (answer && (!answer.kept || answer.late)) late = true
+        return answer ? answer.kept : null
+      }
+      const came = await drawIn('dark')
+      const kept = 'picture' in came && !stopped ? await keep(came.picture, 'dark') : false
+      // A page that looks other in light is drawn so too, for a screen set to light, while it is still as it was drawn
+      let light = ''
+      if ('picture' in came && came.light && kept && !stopped) {
+        const lit = await drawIn('light')
+        light = `, in light ${'picture' in lit ? ((await keep(lit.picture, 'light')) ? 'kept' : 'not kept') : lit.why}`
       }
       // A browser that failed or took too long, and a picture not handed over, are of the moment; anything else is the page's own
       if (('why' in came && (came.why === 'browser' || came.why === 'slow')) || kept === null || stopped) later(key)
       else remember(key)
-      say(
-        `pictures: drew a page here in ${Date.now() - began} ms (${'picture' in came ? (kept ? 'kept' : kept === null ? 'not handed over' : 'not kept') : came.why})`,
-      )
+      // Tried and not drawn: a grid may draw this version and state of it, and the machine still does where it can later
+      if ('why' in came && !stopped)
+        await ask('pictures:_offlineCouldNot', { artifactId: w.artifactId, version: w.version, revision: w.revision }).catch(() => null)
+      if ('picture' in came) pace(w.artifactId, late)
+      const said = 'picture' in came ? (kept ? (late ? 'kept, of a state since changed' : 'kept') : kept === null ? 'not handed over' : 'not kept') : came.why
+      say(`pictures: drew a page here in ${Date.now() - began} ms (${said}${light})`)
     }
     // More where some were given, or where every page has not been come to yet
     return attempted || said.cursor !== null
@@ -789,7 +1092,8 @@ export function startOffline({
         if (!more) await endBrowser()
       })
     void running.then(() => {
-      if (stopped) return
+      // With nothing to draw with, it is over once the backend knows
+      if (stopped || (!using && told === false)) return
       timer = setTimeout(tick, more ? AGAIN_SOON_MS : every)
       timer.unref?.()
     })
@@ -800,7 +1104,6 @@ export function startOffline({
     idle: () => running,
     async stop() {
       stopped = true
-      cancel.abort()
       if (timer) clearTimeout(timer)
       await endBrowser()
       await running
