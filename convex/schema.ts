@@ -463,6 +463,7 @@ export default defineSchema({
   })
     .index('by_user_slug', ['userId', 'slug'])
     .index('by_user_updated', ['userId', 'updatedAt'])
+    .index('by_pinned_updated', ['pinned', 'updatedAt'])
     .index('by_user_conversation', ['userId', 'session.harness', 'session.id'])
     // Whether any page still names a machine, which is what keeps a revoked machine's record
     .index('by_machine', ['machineId']),
@@ -843,6 +844,7 @@ export default defineSchema({
     .index('by_user_key', ['userId', 'key'])
     .index('by_user_client', ['userId', 'clientId'])
     .index('by_user_archived', ['userId', 'archivedAt', 'updatedAt'])
+    .index('by_pinned_archived_updated', ['pinned', 'archivedAt', 'updatedAt'])
     .index('by_conversation', ['machineId', 'harness', 'conversation']),
 
   // What a workspace's agent last said, and what it says it is doing now, each with when. One

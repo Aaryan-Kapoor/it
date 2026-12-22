@@ -63,7 +63,7 @@ import { fail } from './lib/errors'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { bump } from './lib/tally'
-import { faceOnBinding, pageSlugOf, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
+import { faceOf, faceOnBinding, pageSlugOf, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
 import { RUNS_MOST } from './machines'
 import { session, startModelOffer } from './schema'
 import { turnOf } from './turns'
@@ -195,13 +195,6 @@ async function startsRunning(ctx: QueryCtx, machine: Doc<'machines'>): Promise<n
     if (ws && ws.machineId === machine._id && ws.run?.name === r.run) n++
   }
   return n
-}
-
-/** The page a workspace shows, where its conversation has opened one and still has it. */
-async function faceOf(ctx: QueryCtx, ws: Doc<'workspaces'>): Promise<Doc<'artifacts'> | null> {
-  const face = ws.face ? await ctx.db.get(ws.face) : null
-  if (!face || face.currentVersion === undefined || face.machineId !== ws.machineId) return null
-  return face.session?.harness === ws.harness && face.session.id === ws.conversation ? face : null
 }
 
 /**

@@ -343,6 +343,16 @@ describe('the offer to update to a newer It, for the counts of how It is used', 
     ;(await import('./lib')).learnTakes([])
   })
 
+  test.each([null, { state: 'failed', at: Date.now() }])('warns about active agents before updating a machine (%j)', async (upgrade) => {
+    machines = [machine({ latest: '0.1.40', runs: [{}, {}], upgrade })]
+    await shown()
+    expect(host.textContent).toContain('Updating now stops 2 agents that It started.')
+    const button = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Update anyway')!
+    expect(asked.some((a) => a.name === 'machines:upgrade')).toBe(false)
+    await act(async () => button.click())
+    expect(asked.filter((a) => a.name === 'machines:upgrade')).toHaveLength(1)
+  })
+
   test('is counted as shown once, however often it is drawn, and as taken when Update is pressed', async () => {
     machines = [machine({ latest: '0.1.40' })]
     await shown()

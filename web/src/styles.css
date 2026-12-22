@@ -1175,6 +1175,223 @@ input[role="switch"]:disabled {
   border-color: var(--line-strong);
 }
 
+/* ══ A newer It ══ */
+
+/* The bar over the grid that says a newer It is out. In the light it is the ground turned over,
+   black on grey. In the dark, where that would be the brightest thing on the screen, it is raised
+   off the black instead, and its one filled button is what stands out. Both are dark, so the words
+   on it are the same in either. */
+.update-bar {
+  --up-bg: #111111;
+  --up-line: transparent;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  margin: 10px var(--gutter) 0;
+  padding: 7px 8px 7px 16px;
+  border: 1px solid var(--up-line);
+  border-radius: var(--card-radius);
+  background: var(--up-bg);
+  color: #f5f5f5;
+  font-size: var(--t-base);
+  line-height: 1.4;
+}
+@media (prefers-color-scheme: dark) {
+  .update-bar {
+    --up-bg: #1f1f1f;
+    --up-line: rgba(255, 255, 255, 0.18);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .update-bar {
+    animation: update-in 0.36s var(--ease-out) both;
+  }
+}
+@keyframes update-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+.update-bar:focus {
+  outline: none;
+}
+.update-bar:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.update-bar p {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.update-bar b {
+  margin-right: 6px;
+  font-weight: 600;
+}
+.update-rest {
+  color: #b4b4b4;
+}
+.update-bar code {
+  font-family: var(--mono);
+  font-size: 0.92em;
+  color: #f5f5f5;
+}
+.update-link {
+  padding: 4px 2px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.4);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.update-link:hover {
+  text-decoration-color: currentColor;
+}
+.update-go,
+.update-later {
+  flex: none;
+  height: var(--ctl-h);
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r-sm);
+  font-size: var(--t-base);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s var(--ease-swift);
+}
+.update-go {
+  background: #ffffff;
+  color: #111111;
+}
+.update-go:hover:not(:disabled) {
+  background: #e2e2e2;
+}
+.update-later {
+  padding: 0 12px;
+  background: none;
+  color: #c4c4c4;
+  font-weight: 500;
+}
+.update-later:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+.update-bar :is(a, button):focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+/* What stands before the words, a dot or a ring, in a place of one size, so that the words always begin in the same place */
+.update-sign {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 1.4em;
+  margin-right: 2px;
+}
+.update-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ff6b67;
+}
+/* Turns while an update is under way, and where nothing may move is a ring that stands still */
+.update-turn {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid color-mix(in srgb, currentColor 36%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .update-turn {
+    animation: update-turn 0.9s linear infinite;
+  }
+}
+@keyframes update-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+/* The same offer among the top bar's buttons, wherever the bar over the grid is not: the only one there that is filled */
+.update-top {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: var(--ctl-h);
+  margin-right: 6px;
+  padding: 0 12px 0 9px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--fg);
+  color: var(--bg);
+  font-size: var(--t-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.update-top:hover {
+  background: color-mix(in oklab, var(--fg) 86%, var(--bg));
+}
+.update-top[data-is="working"] {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+.update-top .update-turn {
+  width: 12px;
+  height: 12px;
+  margin: 0 1px 0 2px;
+}
+
+/* On a phone the sentence goes under the words that stand out, and what is pressed is as tall as a finger */
+@media (max-width: 760px) {
+  .update-bar {
+    gap: 4px;
+    margin-top: 2px;
+    padding: 9px 8px 9px 14px;
+  }
+  .update-bar b {
+    display: block;
+    margin: 0;
+  }
+  .update-rest {
+    font-size: var(--t-sm);
+  }
+  .update-link {
+    font-size: var(--t-sm);
+  }
+  .update-sign {
+    align-self: flex-start;
+    margin-right: 6px;
+  }
+  /* What went wrong, and what an update would stop, have the width to be said in, with what is pressed under them */
+  .update-bar[data-more] {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 8px;
+  }
+  .update-bar[data-more] p {
+    flex-basis: calc(100% - 40px);
+  }
+  .update-go,
+  .update-later {
+    height: 40px;
+  }
+  .update-later {
+    padding: 0 10px;
+  }
+}
+
 /* ══ The row over the grid: the agent apps to filter by, and the order ══ */
 
 .grid-toolbar {
@@ -3780,6 +3997,9 @@ section.panel {
   padding: 0 18px 16px;
   font-size: var(--t-sm);
   color: var(--fg-muted);
+}
+.panel-note.newer > button {
+  margin-left: 8px;
 }
 .panel > .error {
   padding: 0 18px 14px;

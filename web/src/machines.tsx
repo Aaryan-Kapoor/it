@@ -10,7 +10,6 @@ import {
   noWakeHere,
   TURN_ON_MS,
   TURNS_ON,
-  UPGRADE_MS,
   WAKE_MODES,
   WAKES,
   wakeModeOf,
@@ -22,6 +21,7 @@ import { Copyable, Dialog, Why } from './dialog'
 import { ago, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
 import { NoAddress, OtherAddresses, useWhere } from './network'
 import { RevokeMachine } from './paired'
+import { stopWarning, updateOf, withCode } from './update'
 import { used, useShown } from './used'
 
 const LABEL: Record<string, string> = {
@@ -55,6 +55,7 @@ interface Machine {
   off?: boolean
   /** It runs on this machine, where every other joined it. */
   runsIt?: boolean
+  runs?: unknown[]
   /** The newest version of It this machine has learned is out, where it looks for one. */
   latest?: string | null
   /** An upgrade of this machine that was asked for here, and how far it has got. */
@@ -162,8 +163,6 @@ export function Machines() {
 
 /** How long a code to join with lasts when the backend does not say. */
 const CODE_MS = 10 * 60_000
-/** How long the site says that an update it was asked for is over, and what is left to do after it. */
-const DONE_SAID_MS = 6 * 60 * 60_000
 
 /** The other computer, as the person says what it is, and the name each choice goes by. */
 type JoinWay = 'sh' | 'windows' | 'has'
@@ -332,110 +331,83 @@ function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; o
   const upgrade = useMutation(api.machines.upgrade)
   // By the backend's clock, which is the one the asking was timed by
   const now = useNow(15_000)
-  const out = newer(m.latest, m.connectorVersion) ? (m.latest as string) : null
-  const state = m.upgrade?.state
+  const stands = updateOf(m, host, now)
   // Claude Code has It's add-on there: its conversations that were open go on with the add-on they loaded, which still takes
   // clicks, and only one that never loaded it needs /reload-plugins, which its page says (see RELOAD_OPEN in the program)
   const claude = m.harnesses.some((h) => h.id === 'claude-code' && (h.addon === 'connected' || h.addon === 'needs_approval'))
   const reload = claude ? ` ${CLAUDE_OPEN}` : ''
-  if (state === 'installed')
+  if (!stands) return null
+  const { is, to } = stands
+  if (is === 'installed')
     return (
       <p className="panel-note newer" data-tone="wait">
         {/* Said by a machine that could not start It again by itself: one started in a terminal, and one whose service was registered by an It
             from before 0.1.35, whose launcher does not say that it is the service, as well as an older It that sent every Windows machine here */}
-        It {m.upgrade?.version ?? ''} is installed on {m.name}. It runs once It is started again there. If you started It in a terminal with{' '}
-        <code>it serve</code>, stop it and start it again. Otherwise run <code>it setup</code> in a terminal on that machine, which starts It again and lets the
-        next update start it again by itself. As it starts it brings the add-ons in the agent apps there up to date.
+        It {to} is installed on {m.name}. It runs once It is started again there. If you started It in a terminal with <code>it serve</code>, stop it and start
+        it again. Otherwise run <code>it setup</code> in a terminal on that machine, which starts It again and lets the next update start it again by itself. As
+        it starts it brings the add-ons in the agent apps there up to date.
         {claude
           ? ` ${CLAUDE_OPEN}`
           : ' An app that is already running goes on with the add-on it loaded until it is restarted, and its line on this page then says so.'}
       </p>
     )
-  const behind = !m.runsIt && newer(host, m.connectorVersion)
-  // An update the site asked for is over: said for a few hours, with what is left to do there, unless something newer waits already
-  if (state === 'done' && now - (m.upgrade?.at ?? 0) < DONE_SAID_MS && !out && !behind)
+  // An update the site asked for is over: said for a few hours, with what is left to do there
+  if (is === 'done')
     return (
       <p className="panel-note newer">
-        It {m.upgrade?.version ?? m.connectorVersion} is running on {m.name}.{reload}
+        It {to} is running on {m.name}.{reload}
       </p>
     )
-  const mismatch = behind ? `This machine runs It ${m.connectorVersion}. The machine It runs on uses ${host}. ` : ''
-  if (!out || (behind && newer(host, out)))
-    return behind ? (
+  if (is === 'behind')
+    return (
       <p className="panel-note newer" data-tone="wait">
-        {mismatch}A matching release has not been confirmed here. Run <code>it upgrade --check</code> on this machine to check for updates.
+        This machine runs It {m.connectorVersion}. The machine It runs on uses {to}. A matching release has not been confirmed here. Run{' '}
+        <code>it upgrade --check</code> on this machine to check for updates.
       </p>
-    ) : null
-  const first = !m.runsIt && newer(out, host)
-  // At work for as long as an upgrade takes, and no longer: one that has said nothing since
-  // was cut short, and is said to have been, with the way to ask for it again. A machine that
-  // was starting again as the new program and has not reported it since did not start as it:
-  // its launcher goes on trying, and what it met is in the service's log there.
-  const restarting = state === 'restarting'
-  const asked = state === 'asked' || state === 'working' || restarting
-  const cutShort = asked && now - (m.upgrade?.at ?? 0) > UPGRADE_MS
-  const working = asked && !cutShort
+    )
+  if (is === 'working' || is === 'restarting')
+    return <p className="panel-note newer">{is === 'restarting' ? `Starting again as It ${to}…` : `Updating to It ${to}…`}</p>
+  // The machine It runs on is updated first, also where this one was tried and did not finish
+  const first = !m.runsIt && newer(to, host)
+  const again = is === 'failed' || is === 'cut-short' || is === 'not-heard'
   return (
-    <p className="panel-note newer" data-tone={state === 'failed' || cutShort ? 'bad' : undefined}>
-      {working ? (
-        restarting ? (
-          `Starting again as It ${out}…`
-        ) : (
-          `Updating to It ${out}…`
-        )
+    <p className="panel-note newer" data-tone={again ? 'bad' : undefined}>
+      {is === 'failed'
+        ? `The update to It ${to} did not finish: ${(m.upgrade?.why ?? 'it is not known why').replace(/\.$/, '')}. `
+        : is === 'not-heard'
+          ? `It ${to} is in place, and has not been heard from since it was started. Run it service logs on that machine to read why. `
+          : is === 'cut-short'
+            ? `The update to It ${to} did not finish. This machine still runs ${m.connectorVersion}. `
+            : `It ${to} is out. This machine runs ${m.connectorVersion}. `}
+      {first ? (
+        'Update the machine It runs on first.'
       ) : (
-        <>
-          {state === 'failed'
-            ? `The update to It ${out} did not finish: ${(m.upgrade?.why ?? 'it is not known why').replace(/\.$/, '')}. `
-            : cutShort && restarting
-              ? `It ${out} is in place, and has not been heard from since it was started. Run it service logs on that machine to read why. `
-              : cutShort
-                ? `The update to It ${out} did not finish. This machine still runs ${m.connectorVersion}. `
-                : `It ${out} is out. This machine runs ${m.connectorVersion}. `}
-          {first ? (
-            'Update the machine It runs on first.'
-          ) : (
-            <UpdateButton online={online} again={state === 'failed' || cutShort} onUpdate={() => void act(upgrade({ machineId: m.id as Id<'machines'> }))} />
-          )}
-        </>
+        <UpdateButton online={online} warning={stopWarning(m)} again={again} onUpdate={() => void act(upgrade({ machineId: m.id as Id<'machines'> }))} />
       )}
     </p>
   )
 }
 
 /** The button that has a machine update to a newer It. That it was offered, and taken, is counted (used.ts). */
-function UpdateButton({ online, again, onUpdate }: { online: boolean; again: boolean; onUpdate: () => void }) {
+function UpdateButton({ online, again, warning, onUpdate }: { online: boolean; warning: string; again: boolean; onUpdate: () => void }) {
   useShown('upgrade_banner')
   return (
-    <button
-      type="button"
-      className="link"
-      disabled={!online}
-      title={online ? undefined : 'This machine is off'}
-      onClick={() => {
-        used('upgrade_pressed')
-        onUpdate()
-      }}
-    >
-      {again ? 'Try again' : 'Update'}
-    </button>
+    <>
+      {warning && `${warning} `}
+      <button
+        type="button"
+        className="primary"
+        disabled={!online}
+        title={online ? undefined : 'This machine is off'}
+        onClick={() => {
+          used('upgrade_pressed')
+          onUpdate()
+        }}
+      >
+        {warning ? 'Update anyway' : again ? 'Try again' : 'Update'}
+      </button>
+    </>
   )
-}
-
-/** A sentence from a machine, with what it puts in backticks, a command to run there, shown as code. */
-const withCode = (said: string) => {
-  const parts = said.split('`')
-  // Where the backticks do not pair up, the sentence is shown as it is
-  if (parts.length % 2 === 0) return said
-  // Every other part is between backticks, and each is known by where it begins in the sentence
-  let at = 0
-  let inside = true
-  return parts.map((part) => {
-    const from = at
-    at += part.length + 1
-    inside = !inside
-    return inside ? <code key={from}>{part}</code> : part
-  })
 }
 
 /**

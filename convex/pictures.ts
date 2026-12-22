@@ -18,7 +18,7 @@ import { AUDIENCE, PICTURE } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
-import { action, internalMutation, internalQuery, type MutationCtx, mutation, query } from './_generated/server'
+import { action, internalMutation, internalQuery, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
 import { prefixOf } from './artifacts'
 import { type Browser, displayByKey, findDisplay, requireBrowser, speaksFor } from './lib/authz'
 import { askingUntil, overClashes } from './lib/clash'
@@ -26,7 +26,7 @@ import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { mint } from './lib/signing'
-import { keyOfPage } from './lib/workspace'
+import { faceOf, keyOfPage } from './lib/workspace'
 import { revisionNow, wholeState } from './state'
 
 const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
@@ -191,19 +191,37 @@ async function keepPicture(
 // reaches, with the backend program's own key. What it is given of a page is what a still copy is:
 // its newest version and its kept state.
 
-/** How many of each person's pages changed last are looked through at each asking, and how many of every page, in turn, from where the last asking left off. */
+const OFFLINE_PINNED = 12
 const OFFLINE_RECENT = 12
 const OFFLINE_SWEPT = 12
 
+/** The grid leads with pinned pages and the pages shown by pinned workspaces. Look only at a few of each, however many are pinned. */
+async function pinnedPages(ctx: QueryCtx) {
+  const pages = await ctx.db
+    .query('artifacts')
+    .withIndex('by_pinned_updated', (q) => q.eq('pinned', true))
+    .order('desc')
+    .take(OFFLINE_PINNED)
+  const workspaces = await ctx.db
+    .query('workspaces')
+    .withIndex('by_pinned_archived_updated', (q) => q.eq('pinned', true).eq('archivedAt', undefined))
+    .order('desc')
+    .take(OFFLINE_PINNED)
+  const cards = pages.map((page) => ({ page, at: page.updatedAt }))
+  for (const ws of workspaces) {
+    if (ws.held) continue
+    const page = await faceOf(ctx, ws)
+    if (page && page.userId === ws.userId) cards.push({ page, at: Math.max(ws.updatedAt, page.updatedAt) })
+  }
+  return cards.sort((a, b) => b.at - a.at)
+}
+
 /**
- * Pages with no picture of them as they are now that this It drew: each with where its version's
- * files are, its newest version, and its kept state and revision. Two kinds are looked through at
- * each asking, each a few at a time: the pages each person changed last, so that a page published
- * or changed a moment ago is drawn soon; and every page there is, in turn, from where the asking
- * before left off (`cursor`), so that every page is come to however many there are, the oldest
- * too. The answer says where to go on from (`cursor`), or that every page has been come to (null),
- * when the next asking begins again with the newest. What the service has tried it says (`skip`),
- * and is not given again.
+ * Pages with no picture of them as they are now that this It drew, each with where its version's
+ * files are, its newest version, and its kept state and revision. Look first at the pins and the
+ * pages changed last. Also look through every page in turn, a few at a time, so that even a page
+ * outside both groups comes through. The answer says where to go on from (`cursor`), or null to
+ * begin again with the newest. What the service has tried it says (`skip`), and is not given again.
  */
 export const _offlineWanted = internalQuery({
   args: { most: v.number(), skip: v.optional(v.array(v.string())), cursor: v.optional(v.union(v.string(), v.null())) },
@@ -226,13 +244,19 @@ export const _offlineWanted = internalQuery({
       const { state } = await wholeState(ctx, a._id)
       out.push({ artifactId: a._id, version: a.currentVersion, revision, prefix: prefixOf(a.userId, a._id, a.currentVersion), state: JSON.stringify(state) })
     }
+    // The pins share the service's allowance with recent changes. Leave a place for the newest change whenever there is room for both.
+    const limit = Math.min(Math.max(1, most), OFFLINE_RECENT)
+    for (const { page } of await pinnedPages(ctx)) {
+      if (out.length >= Math.max(1, limit - 1)) break
+      await consider(page)
+    }
     for (const user of await ctx.db.query('users').take(8)) {
       const recent = await ctx.db
         .query('artifacts')
         .withIndex('by_user_updated', (q) => q.eq('userId', user._id))
         .order('desc')
         .take(OFFLINE_RECENT)
-      for (const a of recent) if (out.length < Math.min(Math.max(1, most), OFFLINE_RECENT)) await consider(a)
+      for (const a of recent) if (out.length < limit) await consider(a)
     }
     // Every page, in turn: what was looked through is all given, so that none is passed by for the asking after
     const swept = await ctx.db.query('artifacts').order('desc').paginate({ cursor, numItems: OFFLINE_SWEPT })

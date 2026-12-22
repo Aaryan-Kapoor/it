@@ -397,6 +397,78 @@ describe('a tab open since before It was updated', () => {
   )
 })
 
+describe('a newer It', () => {
+  const PAGE = { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
+  const drawn = () => ['.update-bar', '.update-top'].map((s) => host.querySelector(s) !== null)
+  beforeEach(() => {
+    watched['machines:list'] = [
+      {
+        id: 'm',
+        name: 'desk',
+        lastSeenAt: Date.now(),
+        connectorVersion: version,
+        runsIt: true,
+        latest: '99.0.0',
+        upgrade: null,
+        runs: [],
+        harnesses: [],
+        wanted: [],
+      },
+    ]
+  })
+
+  test('is said to the owner: over the grid of pages, and by the top bar’s button where there is no grid or no page yet', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = [PAGE]
+    await start()
+    expect(drawn()).toEqual([true, false])
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/settings')
+      await tick()
+    })
+    expect(drawn()).toEqual([false, true])
+    await act(async () => root.unmount())
+    host.remove()
+    watched['artifacts:list'] = []
+    await start()
+    expect(drawn()).toEqual([false, true])
+  })
+
+  test.each(['installed', 'failed'])('an empty Pages shows the details of an update (%s)', async (state) => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = []
+    Object.assign((watched['machines:list'] as object[])[0]!, { upgrade: { state, at: Date.now(), version: '99.0.0' } })
+    await start()
+    expect(drawn()).toEqual([true, false])
+    expect(host.querySelector('.update-bar')?.textContent).toContain(state === 'installed' ? 'Show how' : 'Try again')
+    expect(asked.some((a) => a.what === 'machines:upgrade')).toBe(false)
+  })
+
+  test.each(['/settings', '/'])('a refusal from the top button at %s is visible even with no pages', async (path) => {
+    const { ConvexError } = await import('convex/values')
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = []
+    answers['machines:upgrade'] = () => {
+      throw new ConvexError({ code: 'conflict', message: 'Update refused.' })
+    }
+    await start(path)
+    await press('Update')
+    expect(host.querySelector('.update-bar')?.textContent).toContain('Update refused.')
+    await press('Later')
+  })
+
+  test('is not said on a screen, which may not update It and is not asked what machines there are', async () => {
+    cookie = CODES.screencode0000000002!
+    watched['artifacts:list'] = [PAGE]
+    watched['machines:list'] = () => {
+      throw new Error('a screen asked for the machines')
+    }
+    await start()
+    expect(drawn()).toEqual([false, false])
+  })
+})
+
 describe('what each kind of session is shown', () => {
   test('the owner has the machines and the displays beside the pages', async () => {
     cookie = CODES.ownercode00000000001!

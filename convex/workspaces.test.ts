@@ -1733,6 +1733,22 @@ describe('the screens a workspace can be sent to', () => {
     return { key, page, tv: tv.id as Id<'displays'> }
   }
 
+  test('the page a pinned workspace shows comes first for a picture only while the workspace still shows it on the grid', async () => {
+    const f = await fixture()
+    const { key, page } = await room(f)
+    await f.laptop.mutation(api.displays.show, { slug: 'q4-numbers', session: { harness: 'codex', id: 'thread-tv' } })
+    await f.t.run(async (ctx) => {
+      const { _id, _creationTime, ...copy } = (await ctx.db.get(page))!
+      for (let i = 1; i <= 20; i++) await ctx.db.insert('artifacts', { ...copy, slug: `newer-${i}`, updatedAt: copy.updatedAt + i })
+    })
+    const wanted = async () => (await f.t.query(internal.pictures._offlineWanted, { most: 4 })).wanted.map((w) => w.artifactId)
+    expect(await wanted()).not.toContain(page)
+    await f.owner.mutation(api.workspaces.pin, { key })
+    expect((await wanted())[0]).toBe(page)
+    await f.owner.mutation(api.workspaces.archive, { key })
+    expect(await wanted()).not.toContain(page)
+  })
+
   test('each display says what it is drawn as, whether it is this one, whether it is awake, and the page it shows with that page’s workspace', async () => {
     const f = await fixture()
     const { key, page, tv } = await room(f)
