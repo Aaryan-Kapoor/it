@@ -274,12 +274,12 @@ function ScreenOffered({ onDecline, already }: { onDecline?: () => void; already
   )
 }
 
-/** What a browser that is not paired shows: the command that gets a code, and where to put the code. */
 /** Whether this tab was paired, and then whether its pairing ended by something done elsewhere: in another tab, or another of the person's browsers. */
 let endedHere: 'paired' | 'elsewhere' | null = null
 /** This display was found forgotten from another browser, and this tab is signing itself out for it. */
 let forgottenHere = false
 
+/** What a browser that is not paired shows: the command that gets a code, and where to put the code. */
 function NotPaired() {
   const { code, wait } = useSession()
   // Signing out went ahead before it was confirmed that pages open on this display had stopped

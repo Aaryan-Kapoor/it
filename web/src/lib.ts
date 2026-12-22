@@ -129,9 +129,9 @@ export function keepFor(person: string): void {
   } catch {}
 }
 
-/** Removes what the site keeps in one of the browser's two stores: all of it, or what `only` picks. */
 /** Where it is kept that everything was erased from this browser (`noteErased`). */
 const ERASED = 'it.erased'
+/** Removes what the site keeps in one of the browser's two stores: all of it, or what `only` picks. */
 function emptied(store: Storage, only: (name: string) => boolean = () => true): void {
   const names: string[] = []
   for (let i = 0; i < store.length; i++) names.push(store.key(i) ?? '')
