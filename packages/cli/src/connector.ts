@@ -6958,7 +6958,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       unmoded: Date.now() < unmodedUntil,
     })
     await (async () => {
-      for (const [n, args] of tries.entries())
+      for (const [n, args] of tries.entries()) {
+        // A connector that is stopping has told It that its machine is going, and a report after that,
+        // from a look or an asking that was still under way, would say that the machine is there again
+        if (closing) return
         try {
           await call('mutation', api.machines.report, args)
           return
@@ -6975,6 +6978,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             unsaidUntil = Date.now() + 10 * 60_000
           } else plainUntil = Date.now() + 10 * 60_000
         }
+      }
     })().catch((err) => {
       // It refused this machine as nobody, even with a fresh token asked for: where the bridge
       // would give it none and said that it was revoked, the refusal carries that word. Found
