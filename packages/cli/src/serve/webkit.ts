@@ -3,11 +3,13 @@
 // fixed program below goes to the bridge, and a page's bytes go to WebKit's own process for pages,
 // which macOS keeps in a sandbox: never to the bridge as code, and over no listening port.
 //
-// WebKit is walled in before it is given any page, and where one of these walls cannot be put up
-// it draws nothing: a list of rules that blocks every address but the page's own; WebRTC, which
-// no such list covers, turned off; and, from macOS 14, every connection sent to a proxy that is
-// nowhere. It keeps nothing of a page. The policy and the sandboxed frame that hold a page in
-// Chrome hold it here (offline.ts), and keep it from opening a window or an app for a link.
+// WebKit is walled in before it is given any page: a list of rules blocks every address but the
+// page's own; what no such list covers, WebRTC and connections made ahead of a request, is turned
+// off; and every connection is sent to a proxy that is nowhere, which WebKit takes from macOS 14.
+// Where one of these walls cannot be put up it draws nothing, and an older Mac with no other
+// browser has nothing to draw with. It keeps nothing of a page. The policy and the sandboxed frame
+// that hold a page in Chrome hold it here (offline.ts), and keep it from opening a window or an app
+// for a link. Each page is drawn in a process of its own.
 import { type ChildProcess, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { ACROSS, answers, DOWN, HOLDER, LOAD_MS, type Open, type PageToDraw } from './offline'
@@ -20,6 +22,8 @@ const ORIGIN = 'it-page://local'
 const helper = () => String.raw`
 ObjC.import('AppKit')
 ObjC.import('WebKit')
+ObjC.import('Network')
+ObjC.import('unistd')
 const input = $.NSFileHandle.fileHandleWithStandardInput
 const output = $.NSFileHandle.fileHandleWithStandardOutput
 const write = (s) => output.writeData($(s + '\n').dataUsingEncoding($.NSUTF8StringEncoding))
@@ -28,7 +32,8 @@ function read() {
   let line = ''
   while (!line.endsWith('\n')) {
     const more = input.availableData
-    if (!more.length) throw Error('closed')
+    // The service has gone: at once, and with nothing of WebKit's put away first
+    if (!more.length) $._exit(0)
     line += ObjC.unwrap($.NSString.alloc.initWithDataEncoding(more, $.NSUTF8StringEncoding))
   }
   return JSON.parse(line)
@@ -78,25 +83,30 @@ $.WKContentRuleListStore.defaultStore.compileContentRuleListForIdentifierEncoded
 })
 wait(5000, () => walled)
 if (!walled) throw Error('no rules')
-let nowhere
-if ($.WKWebsiteDataStore.nonPersistentDataStore.respondsToSelector('setProxyConfigurations:')) {
-  ObjC.import('Network')
-  ObjC.bindFunction('nw_endpoint_create_host', ['id', ['char *', 'char *']])
-  ObjC.bindFunction('nw_proxy_config_create_http_connect', ['id', ['id', 'id']])
-  nowhere = $.NSArray.arrayWithObject($.nw_proxy_config_create_http_connect($.nw_endpoint_create_host('nowhere.invalid', '9'), $()))
+const store = $.WKWebsiteDataStore.nonPersistentDataStore
+if (!store.respondsToSelector('setProxyConfigurations:')) throw Error('this macOS takes no proxy')
+ObjC.bindFunction('nw_endpoint_create_host', ['id', ['char *', 'char *']])
+ObjC.bindFunction('nw_proxy_config_create_http_connect', ['id', ['id', 'id']])
+store.proxyConfigurations = $.NSArray.arrayWithObject($.nw_proxy_config_create_http_connect($.nw_endpoint_create_host('nowhere.invalid', '9'), $()))
+const preferences = $.WKPreferences.alloc.init
+preferences.fraudulentWebsiteWarningEnabled = false
+preferences.setValueForKey($(false), 'peerConnectionEnabled')
+if (Number(ObjC.unwrap(preferences.valueForKey('peerConnectionEnabled'))) !== 0) throw Error('WebRTC is on')
+const ahead = ObjC.unwrap($.WKPreferences._features).filter((one) => ObjC.unwrap(one.key).startsWith('LinkPreconnect'))
+if (!ahead.length) throw Error('no way to turn off connections made ahead')
+for (const one of ahead) {
+  preferences._setEnabledForFeature(false, one)
+  if (preferences._isEnabledForFeature(one)) throw Error('connections are made ahead')
 }
 const size = $.NSMakeRect(0, 0, ${ACROSS}, ${DOWN})
 let window, view
 function open(url, scheme) {
   const config = $.WKWebViewConfiguration.alloc.init
-  config.websiteDataStore = $.WKWebsiteDataStore.nonPersistentDataStore
-  if (nowhere) config.websiteDataStore.proxyConfigurations = nowhere
+  config.websiteDataStore = store
+  config.preferences = preferences
   config.mediaTypesRequiringUserActionForPlayback = $.WKAudiovisualMediaTypeAll
   config.setURLSchemeHandlerForURLScheme($.ItFiles.alloc.init, $('it-page'))
   config.userContentController = walls
-  config.preferences.fraudulentWebsiteWarningEnabled = false
-  config.preferences.setValueForKey($(false), 'peerConnectionEnabled')
-  if (Number(ObjC.unwrap(config.preferences.valueForKey('peerConnectionEnabled'))) !== 0) throw Error('WebRTC is on')
   view = $.WKWebView.alloc.initWithFrameConfiguration(size, config)
   // A page is drawn frame by frame only in a window that is there to be seen: one that is clear, takes no click, and is behind every other
   view.setValueForKey($(false), 'windowOcclusionDetectionEnabled')
@@ -142,7 +152,6 @@ for (;;) {
   else if (ask.show) show(ask.show)
   else if (ask.wait) wait(ask.wait)
   else if (ask.width) said = shoot(ask.width, ask.png)
-  else if (ask.close) { window.close; window = view = undefined; wait(50) }
   write('=' + said)
 }
 `
@@ -150,56 +159,41 @@ for (;;) {
 /** How long the helper has to come up, its walls with it. */
 const UP_MS = 15_000
 
-/** WebKit, started for pictures. Whatever ends it ends it for good, and what is asked of it then, or after, is refused. */
-export class WebKit {
+/** One helper, for one page. Whatever ends it ends it for good, and what is asked of it then, or after, is refused. */
+class Helper {
   private answer: ((said: string | null) => void) | null = null
-  private files: ReturnType<typeof answers> | null = null
+  files: ReturnType<typeof answers> | null = null
   private told = ''
   private over = false
-  private readonly ended: Promise<void>
+  private readonly child: ChildProcess
+  readonly ended: Promise<void>
 
-  private constructor(private readonly child: ChildProcess) {
-    this.ended = new Promise((resolve) => child.once('close', () => resolve()))
-    const over = () => {
-      this.over = true
-      this.answer?.(null)
-      child.kill('SIGKILL')
-    }
-    child.once('close', (code, signal) => {
-      this.told += ` (${signal ?? code})`
-      over()
+  constructor() {
+    const { HOME, TMPDIR } = process.env
+    const env = { HOME, TMPDIR, PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' }
+    const child = spawn(OSASCRIPT, ['-l', 'JavaScript', '-e', helper()], { stdio: ['pipe', 'pipe', 'pipe'], env })
+    this.child = child
+    this.ended = new Promise((resolve) => {
+      const over = (how: unknown) => {
+        this.over = true
+        this.told += ` (${how})`
+        this.answer?.(null)
+        resolve()
+      }
+      child.once('close', (code, signal) => over(signal ?? code))
+      child.once('error', over)
     })
-    child.once('error', over)
-    child.stdin?.on('error', over)
+    child.stdin?.on('error', () => this.end())
     child.stderr?.on('data', (chunk: Buffer) => {
       this.told = (this.told + chunk.toString('utf8')).slice(-2000)
     })
     createInterface({ input: child.stdout! }).on('line', (line) => {
       if (line.startsWith('=')) return this.answer?.(line.slice(1))
-      const files = this.files
       void Promise.resolve()
-        .then(() => files?.(JSON.parse(line)))
+        .then(() => this.files?.(JSON.parse(line)))
         .then((given) => this.say(given ? { ...given, body: Buffer.from(given.body).toString('base64') } : null))
-        .catch(over)
+        .catch(() => this.end())
     })
-  }
-
-  static async start(): Promise<WebKit> {
-    const { HOME, TMPDIR } = process.env
-    const child = spawn(OSASCRIPT, ['-l', 'JavaScript', '-e', helper()], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { HOME, TMPDIR, PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' },
-    })
-    const webkit = new WebKit(child)
-    const late = setTimeout(() => child.kill('SIGKILL'), UP_MS)
-    try {
-      await webkit.heard()
-      return webkit
-    } catch {
-      throw new Error(`WebKit did not start${webkit.told ? `: ${webkit.told.trim().slice(0, 300)}` : ''}`)
-    } finally {
-      clearTimeout(late)
-    }
   }
 
   private say(what: unknown): void {
@@ -207,39 +201,69 @@ export class WebKit {
   }
 
   /** What it answers next. One thing is asked of it at a time. */
-  private heard(): Promise<string> {
+  heard(): Promise<string> {
     return new Promise((resolve, reject) => {
       this.answer = (said) => {
         this.answer = null
-        if (said === null) reject(new Error(`ended: ${this.told.trim().slice(0, 300)}`))
+        if (said === null) reject(new Error(`WebKit ended: ${this.told.trim().slice(0, 300)}`))
         else resolve(said)
       }
       if (this.over) this.answer(null)
     })
   }
 
-  private ask(what: Record<string, unknown>): Promise<string> {
+  ask(what: Record<string, unknown>): Promise<string> {
     const said = this.heard()
     if (!this.over) this.say(what)
     return said
   }
 
-  /** Opens a page in a view of its own, with a store of its own that is never written to the disk. */
+  end(): void {
+    this.child.kill('SIGKILL')
+  }
+}
+
+/** WebKit, to draw with. Each page is opened in a helper of its own, and the one for the next is started as it is asked for. */
+export class WebKit {
+  private constructor(private helper: Helper | null) {}
+
+  /** Throws where a helper does not come up with its walls, with why. */
+  static async start(): Promise<WebKit> {
+    return new WebKit(await WebKit.up())
+  }
+
+  private static async up(): Promise<Helper> {
+    const helper = new Helper()
+    const late = setTimeout(() => helper.end(), UP_MS)
+    await helper.heard().finally(() => clearTimeout(late))
+    return helper
+  }
+
   async open(page: PageToDraw, scheme: 'light' | 'dark'): Promise<Open> {
-    this.files = answers(page, ORIGIN)
-    await this.ask({ open: `${ORIGIN}/${HOLDER}`, show: scheme })
-    const shoot = async (width: number, png: boolean) => Buffer.from(await this.ask({ width, png }), 'base64')
+    const helper = this.helper ?? (await WebKit.up())
+    this.helper = helper
+    helper.files = answers(page, ORIGIN)
+    const close = async () => {
+      this.helper = null
+      helper.end()
+      await helper.ended
+    }
+    const shoot = async (width: number, png: boolean) => Buffer.from(await helper.ask({ width, png }), 'base64')
+    await helper.ask({ open: `${ORIGIN}/${HOLDER}`, show: scheme }).catch(async (err) => {
+      await close()
+      throw err
+    })
     return {
-      wait: async (ms) => void (await this.ask({ wait: ms })),
-      show: async (scheme) => void (await this.ask({ show: scheme })),
+      wait: async (ms) => void (await helper.ask({ wait: ms })),
+      show: async (scheme) => void (await helper.ask({ show: scheme })),
       glance: () => shoot(ACROSS / 4, true),
       shoot: (width) => shoot(width, false),
-      close: async () => void (await this.ask({ close: true })),
+      close,
     }
   }
 
   async end(): Promise<void> {
-    this.child.kill('SIGKILL')
-    await Promise.race([this.ended, new Promise((resolve) => setTimeout(resolve, 5000).unref?.())])
+    this.helper?.end()
+    await this.helper?.ended
   }
 }

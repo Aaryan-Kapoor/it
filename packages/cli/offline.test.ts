@@ -15,6 +15,7 @@ import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { deflateSync } from 'node:zlib'
+import { buildSync } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import {
   browserArgs,
@@ -956,7 +957,7 @@ const roads = (udpPort: number) => {
   const ws = away.replace('http', 'ws')
   return filesOf({
     'index.html': `<!doctype html><html><head>
-        <link rel="preconnect" href="${away}"><link rel="dns-prefetch" href="//prefetched.example"><link rel="prefetch" href="${away}/prefetch">
+        <link rel="preconnect" href="${away}"><link rel="preconnect" href="http://preconnected.example"><link rel="dns-prefetch" href="//prefetched.example"><link rel="prefetch" href="${away}/prefetch">
         <link rel="preload" as="image" href="${away}/preload"><link rel="stylesheet" href="${away}/css">
         <style>@import url('${away}/import'); @font-face { font-family: Far; src: url('${away}/font') } body { margin: 0; background: #234 url('${away}/bg'); color: #fff; font: 40px Far, sans-serif }</style>
         <script type="speculationrules">{"prefetch":[{"source":"list","urls":["${away}/speculated"]}],"prerender":[{"source":"list","urls":["${away}/prerendered"]}]}</script>
@@ -1138,14 +1139,45 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
     expect([reached, datagrams, names]).toEqual([[], 0, []])
   }, 60_000)
 
+  test('ends with the service that started it, however that ends', async () => {
+    const script = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'serve.mjs')
+    const at = JSON.stringify(path.join(import.meta.dirname, 'src/serve/webkit.ts'))
+    buildSync({
+      stdin: {
+        contents: `import { WebKit } from ${at}\nawait WebKit.start()\nconsole.log('up')\nsetInterval(() => {}, 1000)\n`,
+        resolveDir: import.meta.dirname,
+      },
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      outfile: script,
+    })
+    const service = spawn(process.execPath, [script], { stdio: ['ignore', 'pipe', 'inherit'] })
+    await new Promise((resolve, reject) => {
+      service.stdout.once('data', resolve)
+      service.once('exit', reject)
+    })
+    const [helper] = spawnSync('pgrep', ['-P', String(service.pid)], { encoding: 'utf8' })
+      .stdout.trim()
+      .split('\n')
+      .map(Number)
+    expect(helper).toBeGreaterThan(0)
+    service.kill('SIGKILL')
+    const there = () => spawnSync('ps', ['-p', String(helper)]).status === 0
+    for (let waited = 0; waited < 5000 && there(); waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(there()).toBe(false)
+  }, 60_000)
+
   test('has no WebRTC at all, in itself or in a frame it makes, and is given no file of this machine’s', async () => {
     const came = await draw(webkit, {
       read: filesOf({
         'index.html': `<!doctype html><body style="margin:0;background:#c00"><h1>None</h1><script>
-          const frame = document.body.appendChild(document.createElement('iframe'))
-          const none = [window, frame.contentWindow].every((w) => !w || (!w.RTCPeerConnection && !w.webkitRTCPeerConnection))
-          fetch('file:///etc/hosts').then(() => 'read', () => 'refused').then((said) => { if (none && said === 'refused') document.body.style.background = '#0f0' })
-        </script></body>`,
+          const none = (w) => !w.RTCPeerConnection && !w.webkitRTCPeerConnection
+          addEventListener('message', (e) => fetch('file:///etc/hosts').then(() => 'read', () => 'refused').then((said) => {
+            if (none(window) && e.data === 'none' && said === 'refused') document.body.style.background = '#0f0'
+          }))
+        </script><iframe src="inner.html" style="display:none"></iframe></body>`,
+        'inner.html': `<script>parent.postMessage(window.RTCPeerConnection || window.webkitRTCPeerConnection ? 'some' : 'none', '*')</script>`,
       }),
       version: 1,
       revision: 0,
