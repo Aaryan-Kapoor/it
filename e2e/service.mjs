@@ -127,13 +127,13 @@ try {
   )
 
   /** The pictures of two pages nobody opened, drawn by the service or by the grid, checked as the cards show them. */
-  const drawn = async (name, how) => {
+  const drawn = async (name, how, log = () => tail(64_000)) => {
     const { pictures } = await import('./pictures.mjs')
     try {
-      await pictures({ it, log: () => tail(64_000), folder: process.env.IT_E2E_PICTURES, ...how })
+      await pictures({ it, log, folder: process.env.IT_E2E_PICTURES, ...how })
       check(name, true)
     } catch (err) {
-      const said = tail(64_000)
+      const said = log()
         .split('\n')
         .filter((line) => line.includes('pictures:'))
       check(name, false, `${err.message}\n${said.slice(-6).join('\n')}`)
@@ -282,10 +282,13 @@ try {
   // system's own WebKit, and everywhere with no browser to draw with, so that only the browser
   // showing the grid can draw
   const byHand = async (name, more, how) => {
-    const child = spawn(program, ['serve'], { env: { ...env, ...more }, stdio: 'ignore' })
+    const child = spawn(program, ['serve'], { env: { ...env, ...more }, stdio: ['ignore', 'pipe', 'pipe'] })
+    // Run by hand, what it writes down is on its own output and in no log
+    let said = ''
+    for (const out of [child.stdout, child.stderr]) out.on('data', (chunk) => (said += chunk))
     const ended = new Promise((resolve) => child.once('close', resolve))
     try {
-      if (await until(answers, 60_000)) await drawn(name, how)
+      if (await until(answers, 60_000)) await drawn(name, how, () => said)
       else check(name, false, 'the service did not start')
     } finally {
       child.kill()
