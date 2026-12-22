@@ -562,10 +562,10 @@ const whichDisplay = (target: Where): string => (target.displayId !== undefined 
  */
 async function displaySaid(target: Where): Promise<string> {
   if (target.displayId === undefined) return named(target.display ?? '')
-  const name = await call<{ id: string; name: string }[]>('query', api.displays.list).then(
-    (all) => all.find((d) => d.id === target.displayId)?.name,
-    () => undefined,
-  )
+  // Whatever comes of asking, the refusal this is said in stands
+  const name = await call<{ id: string; name: string }[]>('query', api.displays.list)
+    .then((all) => all.find((d) => d.id === target.displayId)?.name)
+    .catch(() => undefined)
   return name ? `the display ${named(name)} (${target.displayId})` : `the display ${named(target.displayId)}`
 }
 /**

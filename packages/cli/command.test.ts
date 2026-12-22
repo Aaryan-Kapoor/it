@@ -1808,6 +1808,7 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
             ]
           : null,
     )
+    b.config.answer = () => ({ protocol: 1, issuer: 'http://127.0.0.1:23001', takes: [TAKES.notifyById] })
     try {
       refusal = { code: 'forbidden', message: 'That display takes nothing from agents now.', notSent: 'agents_off' }
       let ran = await run(m, ['notify', 'hi', '--on', 'Kitchen'], b.env)
