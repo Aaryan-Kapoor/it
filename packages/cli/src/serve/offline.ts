@@ -172,7 +172,8 @@ export function findRenderer(
 /** The browser's name as the log says it. */
 export function browserName(browser: string): string {
   if (browser === OSASCRIPT) return 'WebKit'
-  return /msedge|microsoft edge/i.test(browser) ? 'Edge' : (/chromium|brave|vivaldi/i.exec(browser)?.[0] ?? 'Chrome')
+  const named = { Edge: /msedge|microsoft edge/i, Chromium: /chromium/i, Brave: /brave/i, Vivaldi: /vivaldi/i }
+  return Object.entries(named).find(([, at]) => at.test(browser))?.[0] ?? 'Chrome'
 }
 
 /**
