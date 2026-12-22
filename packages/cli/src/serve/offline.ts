@@ -293,18 +293,26 @@ export function whyNotStarted(told: string): { line: string; sandbox: boolean } 
   return { line: line.slice(0, 300), sandbox: sandbox !== undefined }
 }
 
+/**
+ * The browser is spoken to over descriptors 3 and 4, and is given them by a shell, which moves its
+ * own input and output there and then becomes the sandbox. They are not asked of `spawn` as pipes
+ * of their own: Bun, which the standalone program runs under, closes such a pipe's number once when
+ * the process ends and again when what is left of it is collected, by when the number may be that
+ * of a file being written, whose write then fails with EBADF.
+ */
+const OVER_3_AND_4 = 'exec "$@" 3<&0 4>&1 </dev/null >/dev/null'
+
 /** Starts the browser in its sandbox, or throws where it does not come up, with the line that says why. */
 export async function launch(renderer: { bwrap: string; browser: string }): Promise<Browser> {
-  const child = spawn(renderer.bwrap, [...sandboxArgs(renderer.browser), '--', renderer.browser, ...BROWSER_ARGS], {
-    stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'],
-  })
+  const sandboxed = [renderer.bwrap, ...sandboxArgs(renderer.browser), '--', renderer.browser, ...BROWSER_ARGS]
+  const child = spawn('/bin/sh', ['-c', OVER_3_AND_4, 'sh', ...sandboxed], { stdio: ['pipe', 'pipe', 'pipe'] })
   // Read all along, so that it never fills; only the latest is kept
   let told = ''
   child.stderr?.on('data', (chunk: Buffer) => {
     told = (told + chunk.toString('utf8')).slice(-TOLD_BYTES)
   })
   child.stderr?.on('error', () => {})
-  const browser = new Browser(child, (child.stdio[3] as Writable | undefined) ?? null, (child.stdio[4] as Readable | undefined) ?? null)
+  const browser = new Browser(child, child.stdin, child.stdout)
   let waited: NodeJS.Timeout | undefined
   const up = await Promise.race([
     browser.send('Browser.getVersion').then(
