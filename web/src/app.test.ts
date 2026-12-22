@@ -1826,18 +1826,13 @@ describe('erasing everything', () => {
     expect(host.querySelector('[role="status"]')!.textContent).toBe('Everything It held is being erased. This browser is not paired with It.')
     // `it site` alone would be refused: the machine has to be set up again first. Two lines, each a command that every shell runs
     expect([...host.querySelectorAll('.copyable-text')].map((c) => c.textContent)).toEqual(['it setup', 'it site'])
-    // All that is left of the site's is the name of the session's cookie, kept a day to have the cookie cleared again if need be,
-    // and that everything was erased, for its other tabs and a reload to say the same until the browser is paired again
-    expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((name) => name.startsWith('it.')).sort()).toEqual(['it.cookies', 'it.erased'])
+    // All that is left of the site's is the name of the session's cookie, kept a day to have the cookie cleared again if need be
+    expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((name) => name.startsWith('it.'))).toEqual(['it.cookies'])
     expect(JSON.parse(localStorage.getItem('it.cookies')!).map((o: { id: string }) => o.id)).toEqual(['session-1'])
   })
 
   /** What the site keeps in either of the browser's stores, by name, but for the names of the sessions whose cookies are still to be cleared. */
-  // What is kept of the site's, but the name of the cookie and the mark that everything was erased, which are kept on purpose
-  const kept = () =>
-    [...Object.keys(localStorage), ...Object.keys(sessionStorage)]
-      .filter((name) => name.startsWith('it.') && name !== 'it.cookies' && name !== 'it.erased')
-      .sort()
+  const kept = () => [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((name) => name.startsWith('it.') && name !== 'it.cookies').sort()
   const confirmErasing = async () => {
     // The phrase is asked for in a dialog of its own, which the row's button opens
     await press('Erase…')
@@ -1971,10 +1966,10 @@ describe('erasing everything', () => {
     expect(errors).toEqual([])
   })
 
-  test('another tab, and the tab that erased once it is loaded again, say that It has to be set up again, until the browser is paired again', async () => {
+  test('another tab that is open says that It has to be set up again, until the browser is paired again, and keeps nothing to say it by', async () => {
     cookie = CODES.ownercode00000000001!
     await start()
-    // In the other tab the person erases everything, and that tab marks it, last of all
+    // In the other tab the person erases everything, and that tab says so, last of all
     for (const name of Object.keys(localStorage)) if (name.startsWith('it.')) localStorage.removeItem(name)
     cookie = null
     await act(async () => {
@@ -1983,23 +1978,20 @@ describe('erasing everything', () => {
     })
     await settle()
     await act(async () => {
-      localStorage.setItem('it.erased', '1')
       window.dispatchEvent(new StorageEvent('storage', { key: 'it.erased', newValue: '1' }))
       await tick()
     })
     const commands = () => [...host.querySelectorAll('.copyable-text')].map((c) => c.textContent)
     expect(host.textContent).toContain('Everything It held is being erased.')
     expect(commands()).toEqual(['it setup', 'it site'])
-    // Loaded again, it says the same
-    await act(async () => root.unmount())
-    host.remove()
-    await start()
-    expect(commands()).toEqual(['it setup', 'it site'])
-    // Paired again, it is said no more
-    await typeCode('owne rcod e000 0000 0001')
-    await press('Pair this browser')
-    await settle()
     expect(localStorage.getItem('it.erased')).toBeNull()
+    // Paired again in another tab, it is said no more
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.erased', newValue: '0' }))
+      await tick()
+    })
+    expect(host.textContent).not.toContain('Everything It held is being erased.')
+    expect(commands()).toEqual(['it site'])
   })
 })
 

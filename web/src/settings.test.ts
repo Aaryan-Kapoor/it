@@ -473,7 +473,7 @@ describe('erasing everything', () => {
     expect(asked).toEqual(['/session/end', '/session/token'])
     // And the browser that asked for the erasing keeps nothing of It's from that moment, but that
     // it was erased, for its other tabs and a reload to say what to run, until it is paired again
-    expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)].sort()).toEqual(['another-programs', 'it.erased'])
+    expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)].sort()).toEqual(['another-programs'])
   })
 
   test('when the backend refuses, nothing is ended here and the person is told what it said', async () => {
