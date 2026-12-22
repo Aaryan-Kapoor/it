@@ -59,6 +59,17 @@ const focusable = (el: HTMLElement | null): HTMLElement[] =>
     (x) => x.tabIndex !== -1 || x.tagName === 'INPUT',
   )
 
+/** Whether what is in `el`'s place moves as `box` scrolls. The composer lies over the grid it is in, which scrolls under it and moves none of its controls. */
+function carries(box: Node, el: HTMLElement): boolean {
+  let at: Element | null = el
+  while (at && at !== box) {
+    const { position } = getComputedStyle(at)
+    if (position === 'fixed') return false
+    at = position === 'absolute' ? (at as HTMLElement).offsetParent : at.parentElement
+  }
+  return at === box || box === document
+}
+
 export function Pop({ anchor, below, right, label, describedBy, className = '', onClose, onKey, children }: PopProps) {
   const phone = usePhone()
   const box = useRef<HTMLDivElement>(null)
@@ -82,11 +93,13 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
       m.style.top = `${Math.max(EDGE, top)}px`
     }
     place()
-    // What holds its control scrolled it away: it closes, as a menu left behind would hang over
-    // something else. A scroll in it, or one that leaves its control where it is, closes nothing
+    // What holds its control was scrolled, and took it away: it closes, as a menu left behind would
+    // hang over something else. A box that clips what is in it is scrolled by the browser and by
+    // nobody, as the pill's glass is while it grows into the composer: the menu goes with its control
     const at = anchor.getBoundingClientRect()
     const scrolled = (e: Event) => {
-      if (m.contains(e.target as Node)) return
+      if (!carries(e.target as Node, anchor)) return
+      if (e.target instanceof Element && getComputedStyle(e.target).overflowY === 'hidden') return place()
       const r = anchor.getBoundingClientRect()
       if (r.top !== at.top || r.left !== at.left) close.current(false)
     }

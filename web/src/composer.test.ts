@@ -477,6 +477,19 @@ describe('how it moves', () => {
       await act(async () => void pop()!.dispatchEvent(new Event('scroll')))
       await act(async () => void document.body.dispatchEvent(new Event('scroll')))
       expect(pop()).not.toBeNull()
+      // The glass that grows into the composer is scrolled by the browser as it clips: its control is on its way, and the menu goes with it
+      const glass = control('machine')!.closest<HTMLElement>('.pl')!
+      glass.style.overflowY = 'hidden'
+      at(control('machine'), 100, 100, 80)
+      await act(async () => void glass.dispatchEvent(new Event('scroll')))
+      expect(pop()?.style.left).toBe('100px')
+      // And the grid under the composer moves none of its controls as it scrolls, though they are on their way meanwhile
+      const dock = glass.closest<HTMLElement>('.pl-dock')!
+      dock.style.position = 'absolute'
+      at(control('machine'), 120, 100, 80)
+      await act(async () => void document.body.dispatchEvent(new Event('scroll')))
+      expect(pop()).not.toBeNull()
+      dock.style.position = ''
       // One that takes its control away closes it, which would hang over something else
       at(control('machine'), 40, 300, 80)
       await act(async () => void document.body.dispatchEvent(new Event('scroll')))
