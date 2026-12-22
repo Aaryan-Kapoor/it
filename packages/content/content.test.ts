@@ -85,10 +85,10 @@ const POLICY = `${SANDBOX}; frame-ancestors ${SITE}`
 /** What a still copy may load besides It's own script, word for word. */
 const STILL_POLICY = [
   "default-src 'none'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data: blob:",
-  "connect-src 'self' data: blob:",
+  `style-src 'self' http://localhost:${PAGES} 'unsafe-inline'`,
+  `img-src 'self' http://localhost:${PAGES} data: blob:`,
+  `font-src 'self' http://localhost:${PAGES} data: blob:`,
+  `connect-src 'self' http://localhost:${PAGES} data: blob:`,
   "media-src 'none'",
   "frame-src 'none'",
   "child-src 'none'",
