@@ -291,7 +291,8 @@ describe('what is not there to draw with', () => {
       renderer: { bwrap: notAProgram(), browser: '/opt/google/chrome/chrome' },
       every: 100,
     })
-    const startsSaid = () => lines.filter((l) => l.startsWith('pictures: browser did not start'))
+    // Why, where the system says it, is in the system's own words
+    const startsSaid = () => lines.filter((l) => l.startsWith('pictures: browser did not start')).map((l) => l.replace(/ start: .* \(tried/, ' start (tried'))
     const wait = async (until: () => boolean) => {
       for (let waited = 0; waited < 10_000 && !until(); waited += 50) await new Promise((resolve) => setTimeout(resolve, 50))
     }
@@ -315,6 +316,57 @@ describe('what is not there to draw with', () => {
     }
     expect(thrown).toEqual([])
   }, 30_000)
+})
+
+/** The standalone program runs under Bun, so where Bun is on this machine a browser is started and ended under it too. */
+const bun = (process.env.PATH ?? '')
+  .split(path.delimiter)
+  .map((dir) => path.join(dir, 'bun'))
+  .find((at) => existsSync(at))
+if (!bun) console.log('  skip  a browser started and ended under Bun: there is no `bun` on the PATH of this machine')
+
+describe('a browser that has ended', () => {
+  test.runIf(scripts && bun)(
+    'leaves alone the files the service opens after it, under Bun as well',
+    () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'it-offline-'))
+      // In the sandbox's place, what answers the first thing it is asked over the browser's two pipes, 3 and 4, and then waits to be ended
+      const answers = path.join(dir, 'bwrap')
+      writeFileSync(answers, `#!/bin/sh\nhead -c 1 <&3 >/dev/null\nprintf '{"id":1,"result":{}}\\0' >&4\nexec cat <&3 >/dev/null\n`)
+      chmodSync(answers, 0o700)
+      const probe = path.join(dir, 'probe.ts')
+      writeFileSync(
+        probe,
+        `import { closeSync, openSync, writeSync } from 'node:fs'
+import { launch } from ${JSON.stringify(path.join(import.meta.dirname, 'src/serve/offline.ts'))}
+const start = async () => (await launch({ bwrap: ${JSON.stringify(answers)}, browser: 'unused' })).end()
+for (let i = 0; i < 3; i++) await start()
+await new Promise((resolve) => setTimeout(resolve, 100))
+// These are given the numbers that the ended browsers' pipes had
+const files = Array.from({ length: 40 }, (_, i) => openSync(${JSON.stringify(path.join(dir, 'file-'))} + i, 'wx'))
+// What is left of the browsers is let go of when memory is next collected
+for (let i = 0; i < 10; i++) {
+  Bun.gc(true)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+}
+const lost = files.flatMap((fd) => {
+  try {
+    writeSync(fd, 'x')
+    closeSync(fd)
+    return []
+  } catch (err) {
+    return [err.code]
+  }
+})
+console.log(JSON.stringify({ opened: files.length, lost }))
+process.exit(0)
+`,
+      )
+      const ran = spawnSync(bun!, [probe], { encoding: 'utf8', timeout: 25_000 })
+      expect([ran.stderr, ran.stdout.trim()]).toEqual(['', JSON.stringify({ opened: 40, lost: [] })])
+    },
+    30_000,
+  )
 })
 
 describe('a browser that refuses to run without its own sandbox', () => {
