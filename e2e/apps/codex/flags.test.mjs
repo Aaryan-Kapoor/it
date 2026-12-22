@@ -40,7 +40,8 @@ describe.skipIf(!program)('the flags It gives the real Codex', () => {
     // What follows the options: the conversation, and `-` for the message on standard input
     expect(rest.slice(-2)).toEqual([session, '-'])
     expect(text).toMatch(/Usage: codex exec resume \[OPTIONS\] \[SESSION_ID\] \[PROMPT\]/)
-    expect(text).toMatch(/If `-` is used, read from stdin/)
+    // Codex 0.179 also describes what happens when the prompt is omitted.
+    expect(text.replace(/\s+/g, ' ')).toMatch(/If (?:`-` is used, read from stdin|omitted or `-`, read the prompt from stdin)\b/)
     expect(carried.input).toBe('what was done on the page')
     const options = rest.slice(0, -2).filter((word) => word.startsWith('-'))
     expect(options.length).toBeGreaterThan(0)

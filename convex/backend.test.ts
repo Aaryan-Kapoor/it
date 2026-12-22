@@ -4746,22 +4746,23 @@ describe('still pictures of pages', () => {
     expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
   })
 
-  test('every page comes to the service in turn, the oldest too, a few at each asking, and again from the newest once all have', async () => {
-    const t = backend()
-    await person(t, 'alice')
-    const m = await machineOf(t, 'alice')
-    // Forty pages, each published: one as a person's agent publishes it, and the rest as copies of its record, oldest first
-    const first = await publish(m, 'page-0')
-    const made: string[] = [first.artifactId]
+  /** Copies of a published page, oldest first, as if each had been published a moment after the one before. */
+  async function library(t: T, first: Id<'artifacts'>, count: number) {
+    const made = [first]
     await t.run(async (ctx) => {
-      const { _id, _creationTime, ...page } = (await ctx.db.get(first.artifactId as Id<'artifacts'>))!
-      for (let i = 1; i < 40; i++) made.push(await ctx.db.insert('artifacts', { ...page, slug: `page-${i}`, updatedAt: page.updatedAt + i }))
+      const { _id, _creationTime, ...page } = (await ctx.db.get(first))!
+      for (let i = 1; i < count; i++) made.push(await ctx.db.insert('artifacts', { ...page, slug: `page-${i}`, updatedAt: page.updatedAt + i }))
     })
-    // The service goes on from where each answer says, as it does while there are more
+    return made
+  }
+
+  test('the two oldest pages come first when pinned, and every page comes once in a bounded sweep', async () => {
+    const { t, alice, p } = await opened()
+    const made = await library(t, p.artifactId, 400)
+    for (const artifactId of made.slice(0, 2)) await alice.browser.mutation(api.artifacts.organize, { artifactId, pinned: true })
     const given: string[] = []
     let cursor: string | null = null
-    let askings = 0
-    do {
+    for (let i = 0; i < Math.ceil(made.length / 12); i++) {
       const said: { wanted: { artifactId: string }[]; cursor: string | null } = await t.query(internal.pictures._offlineWanted, {
         most: 4,
         skip: given.map((id) => `${id}:1:0`),
@@ -4770,14 +4771,58 @@ describe('still pictures of pages', () => {
       expect(said.wanted.length).toBeLessThanOrEqual(4 + 12)
       given.push(...said.wanted.map((w) => w.artifactId))
       cursor = said.cursor
-      askings += 1
-    } while (cursor !== null && askings < 20)
-    // Every page, each once, the first made among them, in a few askings
+      if (cursor === null) break
+    }
+    expect(cursor).toBeNull()
     expect([...given].sort()).toEqual([...made].sort())
-    expect(askings).toBeLessThanOrEqual(5)
-    // Once every page has been come to, the next asking begins with the newest again
-    const again = await t.query(internal.pictures._offlineWanted, { most: 4, cursor: null })
-    expect(again.wanted[0]?.artifactId).toBe(made.at(-1))
+    expect(given.slice(0, 3)).toEqual([made[1], made[0], made.at(-1)])
+    // With the pins removed, the next sweep starts with the newest page again.
+    for (const artifactId of made.slice(0, 2)) await alice.browser.mutation(api.artifacts.organize, { artifactId, pinned: false })
+    expect((await t.query(internal.pictures._offlineWanted, { most: 4, cursor })).wanted[0]?.artifactId).toBe(made.at(-1))
+  })
+
+  test('even when pins always need pictures, the last page changed and every page in turn come through on each sweep', async () => {
+    const { t, p } = await opened()
+    const made = await library(t, p.artifactId, 47)
+    await t.run(async (ctx) => {
+      for (const id of made.slice(1, 25)) await ctx.db.patch(id, { pinned: true })
+      await ctx.db.patch(made[0]!, { updatedAt: Date.now() + 1000 })
+    })
+    for (let pass = 0; pass < 2; pass++) {
+      const seen = new Set<string>()
+      let cursor: string | null = null
+      for (let i = 0; i < 4; i++) {
+        const said: { wanted: { artifactId: string }[]; cursor: string | null } = await t.query(internal.pictures._offlineWanted, { most: 4, cursor })
+        const ids = said.wanted.map((w) => w.artifactId)
+        expect(ids.length).toBeLessThanOrEqual(4 + 12)
+        expect(new Set(ids).size).toBe(ids.length)
+        expect(ids).toContain(made[0])
+        for (const id of ids) seen.add(id)
+        cursor = said.cursor
+        if (cursor === null) break
+      }
+      expect(cursor).toBeNull()
+      expect(seen).toEqual(new Set(made))
+    }
+  })
+
+  test('a pin needs a new picture when its state or version changes, and only the exact revision tried is skipped', async () => {
+    const { t, alice, m, p, keep, revision } = await opened()
+    await library(t, p.artifactId, 40)
+    await alice.browser.mutation(api.artifacts.organize, { artifactId: p.artifactId, pinned: true })
+    const wanted = async (skip: string[] = []) => (await t.query(internal.pictures._offlineWanted, { most: 4, skip })).wanted
+    expect(await keep({ scheme: 'light' })).toEqual({ kept: true })
+    expect((await wanted()).map((w) => w.artifactId)).not.toContain(p.artifactId)
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":5}' })
+    const changed = await revision()
+    expect((await wanted([`${p.artifactId}:1:0`]))[0]).toMatchObject({ artifactId: p.artifactId, version: 1, revision: changed, state: '{"total":5}' })
+    expect((await wanted([`${p.artifactId}:1:${changed}`])).map((w) => w.artifactId)).not.toContain(p.artifactId)
+    expect(await keep({ scheme: 'light', revision: changed })).toEqual({ kept: true })
+    expect((await wanted()).map((w) => w.artifactId)).not.toContain(p.artifactId)
+    await publish(m, 'plan')
+    expect((await wanted([`${p.artifactId}:1:${changed}`]))[0]).toMatchObject({ artifactId: p.artifactId, version: 2 })
+    await alice.browser.mutation(api.artifacts.organize, { artifactId: p.artifactId, pinned: false })
+    expect((await wanted()).map((w) => w.artifactId)).not.toContain(p.artifactId)
   })
 
   test('only the service reaches what is drawn on its machine: a browser and a machine have the rest', async () => {
