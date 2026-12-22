@@ -627,7 +627,7 @@ export function answers(page: PageToDraw, origin: string): (asked: Asked) => Pro
     if (file === '__it/runtime.js') return give(RUNTIME, 'text/javascript; charset=utf-8')
     if (file === '__it/keep') return give('', 'text/plain', 204)
     if (!isSafePath(file) || file.startsWith('__it/')) return give('', 'text/plain', 404)
-    const bytes = await page.read(file, Math.min(FILE_BYTES, PAGE_BYTES - given))
+    const bytes = await page.read(file, Math.min(FILE_BYTES, PAGE_BYTES - given)).catch(() => null)
     if (!bytes) return give('', 'text/plain', 404)
     given += bytes.byteLength
     const type = contentType(file)
