@@ -829,7 +829,7 @@ export function makeDoor(config: ServiceConfig, backend: Backend, say: (line: st
   const policyFor = (a: Arrival): string => pagePolicy(config.port, named(a) ? a.headers.get('host') : null, secured(a))
   const confined = (a: Arrival, response: Response): Response => {
     const headers = new Headers(response.headers)
-    // Only a grid document has the grid mark. An inert copy carries its own script's nonce.
+    // The mark holds the nonce of a still copy's own document, which `stillPolicy` lets its one script run by, and nothing else
     const still = headers.get(STILL_MARK)
     headers.delete(STILL_MARK)
     headers.set('content-security-policy', still !== null ? stillPolicy(config.port, named(a) ? a.headers.get('host') : null, secured(a), still) : policyFor(a))

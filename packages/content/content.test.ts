@@ -1039,23 +1039,6 @@ describe('bytes', () => {
     expect((await get(`/s/${'A'.repeat(43)}/v/1/media.bin`, { range: 'bytes=0-9' })).status).toBe(401)
   })
 
-  test('a grid ticket gives the copy its own page and a drawing script under a restricted policy', async () => {
-    const grid = await open({ k: 'grid' })
-    const r = await get(`${grid.at}/v/1/index.html`, DOCUMENT)
-    expect(r.status).toBe(200)
-    expect(r.headers.get(STILL_MARK)).toBe('grid')
-    expect(r.headers.get('content-security-policy')).toBe(
-      `sandbox allow-scripts; script-src 'self' http://localhost:${PAGES} 'unsafe-inline'; ${STILL_POLICY.replaceAll("'self'", `'self' http://localhost:${PAGES}`)}; frame-ancestors ${SITE}`,
-    )
-    expect(r.headers.get('x-dns-prefetch-control')).toBe('off')
-    expect(r.text).toContain('"picture":true')
-    expect(r.text).toContain(`data-grid="${SITE}"`)
-    expect(r.text.indexOf('runtime.')).toBeLessThan(r.text.indexOf('data-grid'))
-    expect(r.text.indexOf('data-grid')).toBeLessThan(r.text.indexOf('asset.js'))
-    expect((await get(`${grid.at}/v/1/asset.js`)).headers.get('content-security-policy')).toContain("script-src 'none'")
-    expect((await redeem(ticket(newMount(), { k: 'grid', p: `u/${USER}/page1/cabc/` }))).status).toBe(401)
-  })
-
   test('a still copy opens It’s own document and not the page, which runs only its own script, named for that one answer', async () => {
     const still = await open({ k: 'still' })
     const r = await get(`${still.at}/v/1/index.html`, DOCUMENT)

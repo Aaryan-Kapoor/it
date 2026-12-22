@@ -61,31 +61,6 @@ describe('a still copy', () => {
     expect(copies()).toHaveLength(0)
   })
 
-  test('a grid gives saved state to the first copy’s port and never to a replacement document', async () => {
-    const stop = new AbortController()
-    const drawn = drawStill('about:blank', STATE, stop.signal, true)
-    const frame = copies()[0] as HTMLIFrameElement
-    const first = new MessageChannel()
-    const next = new MessageChannel()
-    const given = vi.spyOn(first.port1, 'postMessage')
-    const later = vi.spyOn(next.port1, 'postMessage')
-    const ended = vi.spyOn(first.port1, 'close')
-    const hello = (port: MessagePort) =>
-      window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:grid' }, ports: [port], source: frame.contentWindow }))
-    hello(first.port1)
-    hello(next.port1)
-    expect(given).toHaveBeenCalledWith(STATE)
-    expect(later).not.toHaveBeenCalled()
-    frame.dispatchEvent(new Event('load'))
-    frame.dispatchEvent(new Event('load'))
-    expect(await drawn).toEqual({ why: 'moved' })
-    expect(ended).toHaveBeenCalled()
-    expect(copies()).toHaveLength(0)
-    first.port2.close()
-    next.port1.close()
-    next.port2.close()
-  })
-
   test('a hello from any other window is not answered', async () => {
     const stop = new AbortController()
     const drawn = drawStill('about:blank', STATE, stop.signal)

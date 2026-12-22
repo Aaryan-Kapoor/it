@@ -21,7 +21,8 @@ const out = await build({
   write: false,
   banner: { js: NOTICE },
 })
-// The drawing script shared by the grid copy and the inert copy made for an open page.
+// The still copy of a page: It's own document, which draws a page's picture from what of it runs
+// nothing (still.ts). It is the one script a still copy's document runs, and no page loads it
 const shot = await build({
   entryPoints: [path.join(here, 'src/still.ts')],
   bundle: true,

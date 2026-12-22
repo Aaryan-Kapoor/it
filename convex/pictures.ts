@@ -1,11 +1,14 @@
-// The still picture of each page that its card on the grid shows. A card shows
+// The still picture of each page that its card on the grid shows. A card runs nothing: it shows
 // this picture where there is one of the page as it is now, and the page's cover where there is
 // none.
 //
-// Three ways of drawing a fresh copy, never of taking a picture of an open page. The
-// service can draw every page (_offlineWanted). An unlocked display can fill a gap on
-// its grid (grid) or draw without scripts while the page is open (still). In each case
-// the copy gets only published files and kept state. No picture opens a real showing.
+// The machine It runs on draws every page (`_offlineWanted`). A browser draws one where the
+// person has the page open, and one on its grid that the machine cannot draw (`grid`): the site
+// asks for a still copy of the page (`still`), which is a fresh document of the page's newest
+// version, served by the content service under a policy that keeps every request it makes on
+// that service, and given the page's kept state once and nothing else. None of the page's scripts
+// run in it. The site takes nothing from that copy but its picture, which it keeps here (`keep`).
+// The page the person has open is never drawn, and nothing typed into it reaches the copy.
 //
 // A picture is said to be of one version of its page and one revision of its state, and a screen
 // is told of it only while the page is at both (`index`): a picture of a page published or
@@ -74,26 +77,28 @@ export const _still = internalMutation({
     const c = await requireBrowser(ctx)
     const { display, artifact } = await openShowing(ctx, c, mountId)
     const version = artifact.currentVersion as number
-    // A still copy is a showing of its own, with an id nobody has used, and no record: the
-    // content service knows it by its ticket alone, and nothing else asks for it by that id
-    const id = hex(crypto.getRandomValues(new Uint8Array(16)))
-    log('picture.copy', { userId: c.user._id, displayId: display._id, artifactId: artifact._id, version })
-    return {
-      version,
-      claims: {
-        m: id,
-        a: artifact._id as string,
-        s: keyOfPage(artifact) ?? artifact.slug,
-        v: String(version),
-        u: c.user._id as string,
-        d: display._id as string,
-        e: display.epoch,
-        p: prefixOf(c.user._id, artifact._id, version),
-        k: 'still',
-      },
-    }
+    return { version, claims: copyOf(display, artifact, version) }
   },
 })
+
+/**
+ * What a still copy's ticket says. It is a showing of its own, with an id nobody has used, and no
+ * record: the content service knows it by its ticket alone, and nothing else asks for it by that id.
+ */
+function copyOf(display: Doc<'displays'>, artifact: Doc<'artifacts'>, version: number) {
+  log('picture.copy', { userId: artifact.userId, displayId: display._id, artifactId: artifact._id, version })
+  return {
+    m: hex(crypto.getRandomValues(new Uint8Array(16))),
+    a: artifact._id as string,
+    s: keyOfPage(artifact) ?? artifact.slug,
+    v: String(version),
+    u: artifact.userId as string,
+    d: display._id as string,
+    e: display.epoch,
+    p: prefixOf(artifact.userId, artifact._id, version),
+    k: 'still',
+  }
+}
 
 /**
  * A ticket for a still copy of the page a showing open on this display is of, at the page's
@@ -126,78 +131,85 @@ export const keep = mutation({
   },
 })
 
-// A grid gets a short-lived copy of a missing picture's page without opening the page, marking
-// it seen or creating a mount an agent could hear from. Check the pairing and lock again at save.
+// ---------- pictures a grid draws, of pages the machine cannot ----------
+
 const card = { displayKey: v.string(), artifactId: v.id('artifacts') }
 
-async function onGrid(ctx: MutationCtx, key: string, id: Id<'artifacts'>) {
-  const c = await requireBrowser(ctx)
-  const display = await displayByKey(ctx, c, key)
-  if (display.lockedTo) fail('conflict', 'This display has no grid.')
-  await rateLimit(ctx, 'gridPicture', display._id)
-  const artifact = await ownArtifact(ctx, c.user._id, id)
-  return { display, artifact }
+/**
+ * The version and the revision of its state a grid may draw a page at: where there is no picture
+ * of the page as it is now, and the machine It runs on has nothing to draw with, or has tried that
+ * version and that state and could not. Null otherwise, as while the machine has yet to come to it.
+ */
+async function leftToGrid(ctx: QueryCtx, artifact: Doc<'artifacts'>): Promise<{ version: number; revision: number } | null> {
+  const version = artifact.currentVersion
+  if (version === undefined) return null
+  const revision = await revisionNow(ctx, artifact._id)
+  const now = (p: { version: number; revision: number }) => p.version === version && p.revision === revision
+  const tried = await ctx.db
+    .query('undrawn')
+    .withIndex('by_artifact', (q) => q.eq('artifactId', artifact._id))
+    .unique()
+  if (!(tried && now(tried)) && (await ctx.db.query('network').first())?.draws !== false) return null
+  const kept = await ctx.db
+    .query('pictures')
+    .withIndex('by_artifact', (q) => q.eq('artifactId', artifact._id))
+    .take(4)
+  return kept.some(now) ? null : { version, revision }
 }
 
-// After a copy could not be drawn, wait for a change without getting tickets, page files
-// or saved values again just to find out whether anything changed.
-export const drawingOf = query({
+/** What this display's grid may draw of a page now, as its version and revision, or null. A screen watches this for the cards on it that have no picture. */
+export const wanted = query({
   args: card,
   handler: async (ctx, { displayKey, artifactId }) => {
     const c = await requireBrowser(ctx)
     const display = await findDisplay(ctx, c, displayKey)
-    if (!display || display.lockedTo) return null
-    const page = await ctx.db.get(artifactId)
-    if (!page || page.userId !== c.user._id || page.currentVersion === undefined) return null
-    return `${page.currentVersion}:${await revisionNow(ctx, artifactId)}`
+    const artifact = await ctx.db.get(artifactId)
+    if (!display || display.lockedTo || artifact?.userId !== c.user._id) return null
+    const left = await leftToGrid(ctx, artifact)
+    return left && `${left.version}:${left.revision}`
   },
 })
+
+/** The display asking and the page, where that display shows a grid. Each asking is counted against the display. */
+async function onGrid(ctx: MutationCtx, key: string, id: Id<'artifacts'>) {
+  const c = await requireBrowser(ctx)
+  const display = await displayByKey(ctx, c, key)
+  if (display.lockedTo) fail('conflict', 'This display has no grid.')
+  await rateLimit(ctx, 'gridStill', display._id)
+  const artifact = await ownArtifact(ctx, c.user._id, id)
+  return { display, artifact, left: await leftToGrid(ctx, artifact) }
+}
 
 export const _grid = internalMutation({
   args: card,
   handler: async (ctx, { displayKey, artifactId }) => {
-    const { display, artifact } = await onGrid(ctx, displayKey, artifactId)
-    const version = artifact.currentVersion
-    if (version === undefined) return null
-    const revision = await revisionNow(ctx, artifactId)
-    const kept = await ctx.db
-      .query('pictures')
-      .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
-      .take(4)
-    if (kept.some((p) => p.version === version && p.revision === revision)) return null
+    const { display, artifact, left } = await onGrid(ctx, displayKey, artifactId)
+    if (!left) return null
     const { state } = await wholeState(ctx, artifactId)
-    const claims = {
-      m: hex(crypto.getRandomValues(new Uint8Array(16))),
-      a: artifactId as string,
-      s: keyOfPage(artifact) ?? artifact.slug,
-      v: String(version),
-      u: artifact.userId as string,
-      d: display._id as string,
-      e: display.epoch,
-      p: prefixOf(artifact.userId, artifactId, version),
-      k: 'grid',
-    }
-    return { claims, version, revision, state: JSON.stringify(state) }
+    return { ...left, state: JSON.stringify(state), claims: copyOf(display, artifact, left.version) }
   },
 })
 
+/** A ticket for a still copy of a page that the machine cannot draw, with the kept state the copy is given. No page is opened by it. */
 export const grid = action({
   args: card,
-  handler: async (ctx, args): Promise<{ ticket: string; version: number; revision: number; state: string; epoch: number } | null> => {
+  handler: async (ctx, args): Promise<{ ticket: string; version: number; revision: number; state: string } | null> => {
     const until = askingUntil()
     const copy = await overClashes(() => ctx.runMutation(internal.pictures._grid, args), { until })
     if (!copy) return null
     const { claims, ...page } = copy
-    return { ...page, epoch: claims.e, ticket: await mint(ctx, AUDIENCE.ticket, claims.m, claims, 60, until) }
+    return { ...page, ticket: await mint(ctx, AUDIENCE.ticket, claims.m, claims, 60, until) }
   },
 })
 
+/** Keeps the picture a grid drew, while the page is still as it was drawn and still left to a grid. */
 export const keepGrid = mutation({
-  args: { ...card, epoch: v.number(), version: v.number(), revision: v.number(), scheme, bytes: v.bytes() },
-  handler: async (ctx, { displayKey, artifactId, epoch, ...picture }) => {
-    const { display, artifact } = await onGrid(ctx, displayKey, artifactId)
-    if (display.epoch !== epoch) return { kept: false }
-    return { kept: await keepPicture(ctx, artifact, picture) }
+  args: { ...card, version: v.number(), revision: v.number(), scheme, bytes: v.bytes() },
+  handler: async (ctx, { displayKey, artifactId, ...picture }) => {
+    const { display, artifact, left } = await onGrid(ctx, displayKey, artifactId)
+    const kept = left !== null && (await keepPicture(ctx, artifact, picture))
+    if (kept) log('picture.kept', { userId: artifact.userId, displayId: display._id, artifactId, version: picture.version, bytes: picture.bytes.byteLength })
+    return { kept }
   },
 })
 
@@ -232,8 +244,11 @@ async function keepPicture(
 
 // ---------- pictures drawn on this machine ----------
 //
-// The service alone asks for pages and keeps pictures through these calls, using the backend
-// program's own key. Each browser gets the same pictures through the index and files below.
+// A page whose look its scripts make has no picture a still copy in a browser can draw. The
+// service draws those on the machine It runs on, in a browser of its own with no way out to any
+// network (packages/cli/src/serve/offline.ts), and asks and keeps through these, which only the service
+// reaches, with the backend program's own key. What it is given of a page is what a still copy is:
+// its newest version and its kept state.
 
 const OFFLINE_PINNED = 12
 const OFFLINE_RECENT = 12
@@ -320,6 +335,31 @@ export const _keepOffline = internalMutation({
   },
 })
 
+/** The service says whether the machine has something to draw with. Only a change is written. */
+export const _offlineDraws = internalMutation({
+  args: { draws: v.boolean() },
+  handler: async (ctx, { draws }) => {
+    const row = await ctx.db.query('network').first()
+    if (!row) await ctx.db.insert('network', { on: false, wanted: false, addresses: [], draws })
+    else if (row.draws !== draws) await ctx.db.patch(row._id, { draws })
+    return null
+  },
+})
+
+/** The service tried a page at this version and this state, and could not draw it: a grid may (`leftToGrid`). */
+export const _offlineCouldNot = internalMutation({
+  args: { artifactId: v.id('artifacts'), version: v.number(), revision: v.number() },
+  handler: async (ctx, tried) => {
+    const before = await ctx.db
+      .query('undrawn')
+      .withIndex('by_artifact', (q) => q.eq('artifactId', tried.artifactId))
+      .unique()
+    if (before) await ctx.db.replace(before._id, tried)
+    else if (await ctx.db.get(tried.artifactId)) await ctx.db.insert('undrawn', tried)
+    return null
+  },
+})
+
 /**
  * The pictures of the person's pages as they are now: each of a page that is still at the version
  * it was drawn of and the revision of state it was given, with the scheme it was drawn in and the
@@ -373,4 +413,9 @@ export async function forgetPictures(ctx: MutationCtx, artifactId: Id<'artifacts
     await ctx.db.delete(p.file)
     await ctx.db.delete(p._id)
   }
+  const tried = await ctx.db
+    .query('undrawn')
+    .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
+    .unique()
+  if (tried) await ctx.db.delete(tried._id)
 }

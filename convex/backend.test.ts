@@ -4632,39 +4632,53 @@ describe('still pictures of pages', () => {
     return { t, alice, m, p, key, mountId, index, keep, revision }
   }
 
-  test('an unlocked grid can draw an unopened page without opening it and only while the picture still belongs there', async () => {
+  test('a grid draws a page only where the machine It runs on cannot: with nothing to draw with, or having tried that version and state', async () => {
     const t = backend()
     const alice = await person(t, 'alice')
     const m = await machineOf(t, 'alice')
     const { artifactId } = await publish(m, 'plan')
     const card = { artifactId, displayKey: displayKey('alice') }
+    const wanted = () => alice.browser.query(api.pictures.wanted, card)
     const ask = () => alice.browser.action(api.pictures.grid, card)
-    const first = (await ask())!
-    const drawingOf = () => alice.browser.query(api.pictures.drawingOf, card)
-    expect(await drawingOf()).toBe('1:0')
-    expect(first).toMatchObject({ version: 1, revision: 0, epoch: 0 })
-    const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
-    const { payload } = await jwtVerify(first.ticket, jwks, { issuer: SITE, audience: 'it-content' })
-    expect(payload).toMatchObject({ k: 'grid', a: artifactId, d: alice.display.id })
-    expect(await t.run((ctx) => ctx.db.query('mounts').collect())).toEqual([])
-    const keep = ({ version, revision, epoch }: typeof first) =>
-      alice.browser.mutation(api.pictures.keepGrid, { ...card, version, revision, epoch, scheme: 'light', bytes: PNG })
+    // The service has said nothing, or says that it draws: the page is the machine's to draw, however long it takes
+    expect([await wanted(), await ask()]).toEqual([null, null])
+    await t.mutation(internal.pictures._offlineDraws, { draws: true })
+    expect([await wanted(), await ask()]).toEqual([null, null])
+    // It tried the page as it was, and not as it is now
+    await t.mutation(internal.pictures._offlineCouldNot, { artifactId, version: 1, revision: 0 })
+    expect(await wanted()).toBe('1:0')
     await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":5}' })
-    expect(await keep(first)).toEqual({ kept: false })
-    expect(await drawingOf()).toBe('1:1')
-    const next = (await ask())!
-    expect(JSON.parse(next.state)).toEqual({ total: 5 })
+    expect([await wanted(), await ask()]).toEqual([null, null])
+    await t.mutation(internal.pictures._offlineCouldNot, { artifactId, version: 1, revision: 1 })
+    const copy = (await ask())!
+    expect([copy.version, copy.revision, JSON.parse(copy.state)]).toEqual([1, 1, { total: 5 }])
+    // The copy that runs nothing of the page, and no page opened by it
+    const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
+    const { payload } = await jwtVerify(copy.ticket, jwks, { issuer: SITE, audience: 'it-content' })
+    expect(payload).toMatchObject({ k: 'still', a: artifactId, v: '1', d: alice.display.id })
+    expect(await t.run((ctx) => ctx.db.query('mounts').collect())).toEqual([])
+    const keep = (extra = {}) => alice.browser.mutation(api.pictures.keepGrid, { ...card, version: 1, revision: 1, scheme: 'light', bytes: PNG, ...extra })
+    expect(await keep({ revision: 0 })).toEqual({ kept: false })
+    expect(await keep()).toEqual({ kept: true })
+    expect([await wanted(), await ask()]).toEqual([null, null])
+    // With nothing to draw with, any page with no picture of it as it is now
+    await publish(m, 'plan')
+    expect(await wanted()).toBeNull()
+    await t.mutation(internal.pictures._offlineDraws, { draws: false })
+    expect(await wanted()).toMatch(/^2:/)
+    // Nobody else's page, and nothing on a display with no grid
     const bob = await person(t, 'bob')
-    expect(await code(bob.browser.action(api.pictures.grid, { ...card, displayKey: displayKey('bob') }))).toBe('not_found')
+    const theirs = { ...card, displayKey: displayKey('bob') }
+    expect(await bob.browser.query(api.pictures.wanted, theirs)).toBeNull()
+    expect(await code(bob.browser.action(api.pictures.grid, theirs))).toBe('not_found')
     expect(await code(t.action(api.pictures.grid, card))).toBe('unauthenticated')
     await alice.browser.action(api.displays.lock, { displayId: alice.display.id, artifactId })
+    expect(await wanted()).toBeNull()
     expect(await code(ask())).toBe('conflict')
-    expect(await code(keep(next))).toBe('conflict')
-    expect(await drawingOf()).toBeNull()
-    await alice.browser.mutation(api.displays.unlock, { displayId: alice.display.id })
-    expect(await keep(next)).toEqual({ kept: false })
-    expect(await keep((await ask())!)).toEqual({ kept: true })
-    expect(await ask()).toBeNull()
+    // What was tried goes with the page
+    await m.as.mutation(api.artifacts.remove, { slug: 'plan' })
+    await settle(t)
+    expect(await t.run((ctx) => ctx.db.query('undrawn').collect())).toEqual([])
   })
 
   test('a still copy is given only under a page opened on this display, as a still copy of the newest version', async () => {
@@ -4866,8 +4880,9 @@ describe('still pictures of pages', () => {
       Object.keys(pictures)
         .filter((name) => pictures[name]?.isPublic === true)
         .sort(),
-    ).toEqual(['drawingOf', 'files', 'grid', 'index', 'keep', 'keepGrid', 'still'])
-    expect([pictures._offlineWanted?.isPublic, pictures._keepOffline?.isPublic]).toEqual([undefined, undefined])
+    ).toEqual(['files', 'grid', 'index', 'keep', 'keepGrid', 'still', 'wanted'])
+    for (const name of ['_offlineWanted', '_keepOffline', '_offlineDraws', '_offlineCouldNot'])
+      expect([name, pictures[name]?.isPublic]).toEqual([name, undefined])
   })
 
   test('a display draws only so many copies a minute', async () => {

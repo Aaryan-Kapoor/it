@@ -109,10 +109,11 @@ interface Showing {
    */
   was?: Set<string>
   /**
-   * A copy made only to draw its card's picture. The grid copy can run scripts. The one
-   * drawn from an open showing gets It's own document instead. Both last only STILL_S.
+   * A still copy of the page, made only to draw its card's picture: its first document is It's
+   * own (`stillDocument`) and not the page, everything of it is served under `stillPolicy`,
+   * which keeps every request it makes on this service, and it lasts `STILL_S`.
    */
-  still?: true | 'grid'
+  still?: true
   made: number
   used: number
 }
@@ -242,16 +243,14 @@ export function pagePolicy(basePort: number, host: string | null, secure = false
 /** A value an answer names It's own script by, made afresh for each still copy's document. */
 const NONCE = /^[A-Za-z0-9_-]{22,64}$/
 /**
- * A grid document can run the page's scripts. An inert copy runs only the script named
- * by its nonce. All other files get no script permission when opened as documents.
+ * The policy a still copy is served under: a sandbox that lets a script run and no more, the one
+ * script It's own document names with `nonce` and no other, and every request it can make kept on
+ * this service, as `STILL_POLICY` says. Without a nonce, as for any of its files but its first
+ * document, or with one that is not one, no script at all.
  */
 export function stillPolicy(basePort: number, host: string | null, secure = false, nonce?: string | null): string {
-  // A sandboxed document has an opaque origin. Also name the exact address of the
-  // content service for browsers that do not match it to 'self' inside the sandbox.
-  const origin = nonce === 'grid' && host && HOST.test(host) ? ` ${secure ? 'https' : 'http'}://${host}` : ''
-  const script = nonce === 'grid' ? `'self'${origin} 'unsafe-inline'` : nonce && NONCE.test(nonce) ? `'nonce-${nonce}'` : "'none'"
-  const policy = origin ? STILL_POLICY.replaceAll("'self'", `'self'${origin}`) : STILL_POLICY
-  return `sandbox ${STILL_SANDBOX}; script-src ${script}; ${policy}; frame-ancestors ${siteAt(basePort, host, secure, true) ?? "'none'"}`
+  const script = nonce && NONCE.test(nonce) ? `'nonce-${nonce}'` : "'none'"
+  return `sandbox ${STILL_SANDBOX}; script-src ${script}; ${STILL_POLICY}; frame-ancestors ${siteAt(basePort, host, secure, true) ?? "'none'"}`
 }
 /**
  * The header that marks an answer as a still copy's, for whoever passes the content service's
@@ -444,13 +443,7 @@ type Bare = (status: number, headers?: Record<string, string>) => Response
 
 /** The two tags that put `It` in a page: what the page is, and the script itself. */
 function itTags(site: string, token: string, s: Showing): Uint8Array {
-  const config = JSON.stringify({
-    ...(s.still === 'grid' ? { picture: true } : {}),
-    app: site,
-    id: s.page,
-    version: Number(s.version),
-    keep: `/s/${token}/__it/keep`,
-  }).replace(/</g, '\\u003c')
+  const config = JSON.stringify({ app: site, id: s.page, version: Number(s.version), keep: `/s/${token}/__it/keep` }).replace(/</g, '\\u003c')
   return enc.encode(`<script>window.__IT__=${config}</script><script src="/__it/runtime.${RUNTIME_VERSION}.js"></script>`)
 }
 
@@ -501,26 +494,8 @@ async function serveBytes(
   }
   // A browser opening a document says that it will take HTML, and that is when It is put in the
   // page. A page that fetches one of its own HTML files is given the file as it was published.
-  // A grid copy runs the page. For an open showing substitute the inert document below.
-  if (html && s.still === 'grid' && (request.headers.get('accept') ?? '').includes('text/html')) {
-    if (stored.size > STILL_MOST.bytes) {
-      await stored.close()
-      return at.bare(413)
-    }
-    // Install the picture channel before any of the page's scripts.
-    const shot = enc.encode(`<script data-grid="${at.site}" src="/__it/still.${STILL_VERSION}.js"></script>`)
-    const tags = new Uint8Array([...itTags(at.site, at.token, s), ...shot])
-    delete headers.etag
-    headers['x-dns-prefetch-control'] = 'off'
-    headers[STILL_MARK] = 'grid'
-    headers['content-security-policy'] = stillPolicy(
-      it.settings.basePort,
-      request.headers.get('host') ?? new URL(request.url).host,
-      new URL(request.url).protocol === 'https:',
-      'grid',
-    )
-    return give(200, () => withTags(stored.bytes(), tags))
-  }
+  // A still copy opens no document of the page's: it is given It's own, which reads the page as
+  // text, under a policy that lets that document's one script run, by a value made for this answer
   if (html && s.still && (request.headers.get('accept') ?? '').includes('text/html')) {
     await stored.close()
     const nonce = randomBytes(24).toString('base64url')
@@ -573,7 +548,7 @@ async function open(it: Service, ticket: string, bare: Bare): Promise<Response> 
     (t.e as number) >= 0 &&
     SHOWN_PREFIX(t.p as string) &&
     // A still copy is only ever of a version of a page
-    (t.k === undefined || ((t.k === 'still' || t.k === 'grid') && VERSION_PREFIX.test(t.p as string)))
+    (t.k === undefined || (t.k === 'still' && VERSION_PREFIX.test(t.p as string)))
   if (!ok) {
     // Not a ticket the backend made for a showing: forged, altered or expired. Anyone can send
     // one as often as they like, so it is said by its reason alone
@@ -621,7 +596,7 @@ async function open(it: Service, ticket: string, bare: Bare): Promise<Response> 
     page: t.s as string,
     prefix: t.p as string,
     version: t.v as string,
-    ...(t.k === 'grid' ? { still: 'grid' as const } : t.k === 'still' ? { still: true as const } : {}),
+    ...(t.k === 'still' ? { still: true as const } : {}),
     made: at,
     used: at,
   })
@@ -632,7 +607,7 @@ async function open(it: Service, ticket: string, bare: Bare): Promise<Response> 
     version: t.v as string,
     mount,
     ...(CALL_PREFIX.test(t.p as string) ? { call: true } : {}),
-    ...(t.k === 'still' || t.k === 'grid' ? { still: true } : {}),
+    ...(t.k === 'still' ? { still: true } : {}),
   })
   return bare(303, { location: `/s/${token}/v/${t.v}/index.html` })
 }
