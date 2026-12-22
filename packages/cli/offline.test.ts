@@ -281,6 +281,26 @@ except OSError: print('unnamed')
 })
 
 describe('what is not there to draw with', () => {
+  test.each(['no_browser', 'turned_off'])('is said to the backend, until it has heard, and then nothing more is asked (%s)', async (why) => {
+    const asked: string[] = []
+    const lines: string[] = []
+    const offline = startOffline({
+      read: async () => null,
+      ask: async (name, args) => {
+        asked.push(`${name} ${args.draws}`)
+        if (asked.length === 1) throw new Error('the backend is not up yet')
+        return null
+      },
+      say: (line) => lines.push(line),
+      renderer: { why },
+      every: 50,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    await offline.stop()
+    expect(asked).toEqual(['pictures:_offlineDraws false', 'pictures:_offlineDraws false'])
+    expect(lines).toEqual(why === 'turned_off' ? [] : ['pictures: not drawn on this machine (no_browser)'])
+  })
+
   /** A file that is no program: there, and not to be run. */
   const notAProgram = () => {
     const at = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'not-a-program')
@@ -459,6 +479,57 @@ describe('what is not there to draw with', () => {
     }
     expect(thrown).toEqual([])
   }, 30_000)
+})
+
+/** The standalone program runs under Bun, so where Bun is on this machine a browser is started and ended under it too. */
+const bun = (process.env.PATH ?? '')
+  .split(path.delimiter)
+  .map((dir) => path.join(dir, 'bun'))
+  .find((at) => existsSync(at))
+if (!bun) console.log('  skip  a browser started and ended under Bun: there is no `bun` on the PATH of this machine')
+
+describe('a browser that has ended', () => {
+  test.runIf(scripts && bun)(
+    'leaves alone the files the service opens after it, under Bun as well',
+    () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'it-offline-'))
+      // In the sandbox's place, what answers the first thing it is asked over the browser's two pipes, 3 and 4, and then waits to be ended
+      const answers = path.join(dir, 'bwrap')
+      writeFileSync(answers, `#!/bin/sh\nhead -c 1 <&3 >/dev/null\nprintf '{"id":1,"result":{}}\\0' >&4\nexec cat <&3 >/dev/null\n`)
+      chmodSync(answers, 0o700)
+      const probe = path.join(dir, 'probe.ts')
+      writeFileSync(
+        probe,
+        `import { closeSync, openSync, writeSync } from 'node:fs'
+import { launch } from ${JSON.stringify(path.join(import.meta.dirname, 'src/serve/offline.ts'))}
+const start = async () => (await launch({ bwrap: ${JSON.stringify(answers)}, browser: 'unused' })).end()
+for (let i = 0; i < 3; i++) await start()
+await new Promise((resolve) => setTimeout(resolve, 100))
+// These are given the numbers that the ended browsers' pipes had
+const files = Array.from({ length: 40 }, (_, i) => openSync(${JSON.stringify(path.join(dir, 'file-'))} + i, 'wx'))
+// What is left of the browsers is let go of when memory is next collected
+for (let i = 0; i < 10; i++) {
+  Bun.gc(true)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+}
+const lost = files.flatMap((fd) => {
+  try {
+    writeSync(fd, 'x')
+    closeSync(fd)
+    return []
+  } catch (err) {
+    return [err.code]
+  }
+})
+console.log(JSON.stringify({ opened: files.length, lost }))
+process.exit(0)
+`,
+      )
+      const ran = spawnSync(bun!, [probe], { encoding: 'utf8', timeout: 25_000 })
+      expect([ran.stderr, ran.stdout.trim()]).toEqual(['', JSON.stringify({ opened: 40, lost: [] })])
+    },
+    30_000,
+  )
 })
 
 describe('a browser that refuses to run without its own sandbox', () => {
@@ -750,6 +821,8 @@ describe.skipIf(!using)('the service drawing pictures on this machine', () => {
       },
       // A still copy draws this one, where it is opened
       'u/a/k3z/1/': { 'index.html': '<h1>Plain words</h1>' },
+      // Nothing to see in it
+      'u/a/b2x/1/': { 'index.html': '<!doctype html><body style="background:#fff"></body>' },
       // Its styles follow the scheme: drawn in light too
       'u/a/s9m/1/': {
         'index.html':
@@ -762,6 +835,7 @@ describe.skipIf(!using)('the service drawing pictures on this machine', () => {
       { artifactId: 'p7q', version: 1, revision: 2, prefix: 'u/a/p7q/1/', state: '{}' },
       { artifactId: 'k3z', version: 1, revision: 0, prefix: 'u/a/k3z/1/', state: '{}' },
       { artifactId: 's9m', version: 1, revision: 0, prefix: 'u/a/s9m/1/', state: '{}' },
+      { artifactId: 'b2x', version: 1, revision: 4, prefix: 'u/a/b2x/1/', state: '{}' },
     ]
     const offline = startOffline({
       read: async (prefix, file) => (pages[prefix]?.[file] === undefined ? null : new TextEncoder().encode(pages[prefix]![file]!)),
@@ -791,14 +865,17 @@ describe.skipIf(!using)('the service drawing pictures on this machine', () => {
       ['s9m', 1, 0, 'light'],
     ])
     expect((kept[0]!.args.bytes as ArrayBuffer).byteLength).toBeGreaterThan(1000)
-    // Each was tried once: asked again, the backend is told to pass over both
+    // The one that could not be drawn is said to be, at the version and state it was tried at, and no other
+    expect(asked.filter((a) => a.name === 'pictures:_offlineCouldNot').map((a) => a.args)).toEqual([{ artifactId: 'b2x', version: 1, revision: 4 }])
+    // Each was tried once: asked again, the backend is told to pass over them all
     expect([...((asked.filter((a) => a.name === 'pictures:_offlineWanted').at(-1)?.args.skip as string[]) ?? [])].sort()).toEqual([
+      'b2x:1:4',
       'k3z:1:0',
       'p7q:1:2',
       's9m:1:0',
     ])
     // What it says carries no page's name, words or address
-    expect(lines.join('\n')).not.toMatch(/p7q|k3z|s9m|Plain words|Either way/)
+    expect(lines.join('\n')).not.toMatch(/p7q|k3z|s9m|b2x|Plain words|Either way/)
   }, 60_000)
 
   test('draws a page that changes as fast as it is drawn only every so often, and less often each time, and the others meanwhile', async () => {
