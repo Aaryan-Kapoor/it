@@ -835,10 +835,11 @@ function pointsOf(png: Buffer): { rows: Buffer; each: number } | null {
   return { rows, each }
 }
 
-/** It's script, put first in the page as the content service puts It in a page. */
+/** It's script, put first in the page as the content service puts It in a page; and no scroll bars, which Chrome is told as it starts and a Mac with a mouse draws in WebKit. */
 async function withIt(bytes: Uint8Array, version: number, origin: string): Promise<Uint8Array> {
   const config = JSON.stringify({ app: origin, id: 'page', version, keep: '/__it/keep' }).replace(/</g, '\\u003c')
-  const tags = new TextEncoder().encode(`<script>window.__IT__=${config}</script><script src="/__it/runtime.js"></script>`)
+  const bars = origin === ORIGIN ? '' : '<style>::-webkit-scrollbar{display:none}</style>'
+  const tags = new TextEncoder().encode(`${bars}<script>window.__IT__=${config}</script><script src="/__it/runtime.js"></script>`)
   const stream = withTags(new Blob([new Uint8Array(bytes)]).stream(), tags)
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }

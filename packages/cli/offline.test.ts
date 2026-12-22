@@ -1102,8 +1102,8 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
   test('is drawn on an animation frame, with its kept state and its own files, in dark and in light', async () => {
     const page = {
       read: filesOf({
-        'index.html': `<!doctype html><style>body { margin: 0; background: #fff } @media (prefers-color-scheme: dark) { body { background: #111 } }</style>
-          <canvas width="1280" height="400"></canvas><script type="module" src="chart.js"></script>`,
+        'index.html': `<!doctype html><style>body { margin: 0; background: #fff } @media (prefers-color-scheme: dark) { body { background: #036 } }</style>
+          <canvas width="1280" height="400"></canvas><div style="height:2000px"></div><script type="module" src="chart.js"></script>`,
         'chart.js': `const { width } = await (await fetch('data.json')).json()
           It.onState((s) => requestAnimationFrame(() => requestAnimationFrame(() => {
             const pen = document.querySelector('canvas').getContext('2d')
@@ -1121,9 +1121,17 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
       [200, 100],
       [600, 100],
       [600, 400],
+      // Where a scroll bar would be, of a page longer than the picture
+      [796, 400],
     ]
-    const [size, bar, beside, below] = await colours(dark.picture, points, chrome)
-    expect([size, near(bar, [84, 228, 186]), near(beside, [17, 17, 17]), near(below, [17, 17, 17])]).toEqual([[800, 500], true, true, true])
+    const [size, bar, beside, below, edge] = await colours(dark.picture, points, chrome)
+    expect([size, near(bar, [84, 228, 186]), near(beside, [0, 51, 102]), near(below, [0, 51, 102]), near(edge, [0, 51, 102])]).toEqual([
+      [800, 500],
+      true,
+      true,
+      true,
+      true,
+    ])
     const light = (await draw(webkit, page, undefined, 'light')) as { picture: Buffer }
     const [, inLight, white] = await colours(light.picture, points, chrome)
     expect([near(inLight, [84, 228, 186]), near(white, [255, 255, 255])]).toEqual([true, true])
