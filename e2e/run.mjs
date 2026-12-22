@@ -7984,9 +7984,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       ? await until(
           async () =>
             (await callWindow.count()) === 0 ||
+            // The window may close between the two: its name is not waited for then, and it is looked at again
             (await callWindow
               .locator('.cw-name')
-              .innerText()
+              .innerText({ timeout: 1000 })
               .catch(() => pillTitle)) !== pillTitle,
           10_000,
           200,
