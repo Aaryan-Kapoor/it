@@ -1282,6 +1282,9 @@ function netLogOf(file: string): { type: string; at: number; params?: Record<str
 /** A page that tries every way a page has to reach out, at once, to this machine and to names: in itself, in a frame of its own, and in workers. It asks for a file of its own, `tried.txt`, once it has tried them all. */
 const roads = (udpPort: number) => {
   const ws = away.replace('http', 'ws')
+  // What of WebRTC is there, asked for as a file of the page's
+  const webrtc = (where: string) =>
+    `fetch('webrtc-in-${where}-' + (['RTCPeerConnection', 'webkitRTCPeerConnection'].filter((name) => name in window).join('-') || 'none'))`
   return filesOf({
     'index.html': `<!doctype html><html><head>
         <link rel="preconnect" href="${away}"><link rel="preconnect" href="http://preconnected.example"><link rel="dns-prefetch" href="//prefetched.example"><link rel="prefetch" href="${away}/prefetch">
@@ -1318,12 +1321,20 @@ const roads = (udpPort: number) => {
             () => window.open('${away}/window'), () => document.getElementById('file').click(), () => document.getElementById('form').submit(),
             () => document.getElementById('app').click(), () => navigator.share({ url: '${away}/share' }),
           ]
-          for (const go of tries) try { Promise.resolve(go()).catch(() => {}) } catch {}
-          fetch('tried.txt')
-          setTimeout(() => { location.href = 'itwalls-test:from-the-page' }, 300)
-          setTimeout(() => { top.location.href = '${away}/top' }, 400)
+          ${webrtc('page')}
+          // Only once a frame of its own has said what it has, as some of these take the page away at once, and its frames with it
+          const frame = document.createElement('iframe')
+          frame.onload = () => {
+            for (const go of tries) try { Promise.resolve(go()).catch(() => {}) } catch {}
+            fetch('tried.txt')
+            setTimeout(() => { location.href = 'itwalls-test:from-the-page' }, 300)
+            setTimeout(() => { top.location.href = '${away}/top' }, 400)
+          }
+          frame.src = 'webrtc.html'
+          document.body.append(frame)
         </script></body></html>`,
     'inner.html': `<script>fetch('${away}/inner').catch(() => {}); new WebSocket('${ws}/inner-socket'); location.href = '${away}/inner-away'</script>`,
+    'webrtc.html': `<script>${webrtc('frame')}</script>`,
     'worker.js': `fetch('${away}/service-worker')`,
   })
 }
@@ -1396,7 +1407,8 @@ describe.skipIf(everyBrowser.length === 0)('a page behind the browser’s own wa
       const came = await draw(browser, { read: roads(udp.address().port), version: 1, revision: 0, state: {} })
       expect('picture' in came).toBe(true)
       expect(given).toContain('tried.txt')
-      // Nor is it given an address of this machine's by WebRTC
+      // Neither it nor a frame of its own has WebRTC, nor is it given an address of this machine's
+      expect(given.filter((file) => file.startsWith('webrtc-')).sort()).toEqual(['webrtc-in-frame-none', 'webrtc-in-page-none'])
       expect(given).not.toContain('address.txt')
       await new Promise((resolve) => setTimeout(resolve, 1500))
     } finally {
