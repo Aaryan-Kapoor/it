@@ -2278,7 +2278,7 @@ export type PageToSite =
   | { type: 'it:carry'; requestId: string; carry: unknown }
   /**
    * The same, unasked, as the person types or chooses something there, and as that no longer
-   * stands, for the site to keep in its tab and put back when the page is shown there again.
+   * stands, for the site to keep in its tab for them to copy where the page is deleted.
    * `still` says that the person has not just typed. A site from before it was said lets it go by,
    * as an answer to nothing it asked.
    */
@@ -2447,10 +2447,10 @@ export type SiteToPage =
   | { type: 'it:leaving'; requestId: string; keyboard?: true }
   /**
    * What the document this one takes the place of was carrying, to be put back here. Answered with
-   * `it:settled`. `behind` says that the other is still in front and in use, so that this one takes
-   * no keyboard until its window is given it.
+   * `it:settled`. The other is still in front and in use, so this one takes no keyboard until its
+   * window is given it.
    */
-  | { type: 'it:arrive'; requestId: string; carry: unknown; behind?: true }
+  | { type: 'it:arrive'; requestId: string; carry: unknown }
 
 /** The key in a page's state that belongs to the page itself (It.store). */
 export const STORE_KEY = '_page'

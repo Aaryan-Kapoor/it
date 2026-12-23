@@ -1,20 +1,12 @@
-// What the person typed in a page and has not sent, for the site to keep while another page is in
-// front in the tab, and to put back when the page is shown there again.
-//
-// The page goes on without it meanwhile: another screen rewrites the note, the agent puts another
-// list in place, the state moves to the next question. Old words put over that would be wrong,
-// and one more key would save them. So only what the person changed themselves is told, for as
-// long as it stands in the page, each field with what it showed before that and the words beside
-// it. A field has it back only where the fresh document shows what the field showed then, beside
-// the same words, and nothing of it was sent or saved: that is in the page's state, or done with.
-// Nothing is put into a dialog, nor where the person cannot see it: whom a page's dialog was opened
-// for is in its script, which begins anew. Where any of this cannot be told, nothing comes back.
+// What the person typed and chose in a page, as it stands there, for the site to keep in its tab:
+// where the page is deleted under them, they are offered their words to copy. It is never put into
+// a page that is opened afresh. A new version of an open page is given what the one before it was
+// carrying by other means (live.ts), and goes on telling from there.
 import { type Field, fieldsOf, itemOf, NOT_CARRIED, rowOf, secret, words } from './live'
 
 interface TypedField {
-  /** The name the field is found again by, and how many there are of a name that is not its own. */
+  /** The name the field is found again by. */
   name: string
-  of: number
   /** The words that say which field it is: its label, its item in a list, the heading over it. Null where there are none. */
   at: string | null
   /** What it showed before the person changed it, where that is known, and what they made of it. */
@@ -22,7 +14,7 @@ interface TypedField {
   now?: string
   /** Whether it is typed in, and not ticked or chosen. */
   text?: true
-  /** The page has sent or saved it since, or it is in a dialog: it is not put back. */
+  /** The page has sent or saved it since, or it is in a dialog: changed after that and back again, it is as it was. */
   used?: true
 }
 export interface Typed {
@@ -59,8 +51,8 @@ const radios = (el: Field): HTMLInputElement[] =>
 /** The words a field has of its own. */
 const own = (el: Field): string => (ticks(el) ? itemOf(el) : Array.from(el.labels ?? [], words).join(' ') || el.getAttribute('aria-label') || '')
 /**
- * How the fields of a document as it is now are told apart: gives the words one is known by, which
- * are read again where it is put back and are to be the same, or null where nothing says what it is.
+ * How the fields of a document as it is now are told apart: gives the words one is known by, or null
+ * where nothing says what it is. A page that draws itself again has the same words by the same field.
  */
 function known(fields: Iterable<Field>): (el: Field) => string | null {
   let heads: Element[] | undefined
@@ -171,7 +163,7 @@ export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) =
         const m = made.get(el) ?? { was: el.type === 'checkbox' ? String(!(el as HTMLInputElement).checked) : null, now: null, used: false }
         // The end of a change that was heard of as it was made
         if (kind === 'change' && m.now === shows(el)) return
-        // Changed again after it was saved: what the page shows when it is opened afresh is what was saved
+        // Changed again after it was sent or saved: a change from that
         if (m.used) m.was = m.now
         made.set(el, Object.assign(m, { now: shows(el), used: false, fresh: true }))
         typing = true
@@ -187,13 +179,12 @@ export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) =
   const nowOf = (el: Field) => `${made.get(el)?.used}\n${shut(el)}\n${shows(el)}`
   /** What stands of what the person made. */
   function standing(): Typed {
-    const { fields, counts } = fieldsOf(doc)
+    const { fields } = fieldsOf(doc)
     const at = known(fields.values())
     told = new Map()
     const out = new Map<string, TypedField>()
     for (const [name, el] of fields) {
       if (out.size >= MOST || !taken(el) || (el.type === 'radio' && !(el as HTMLInputElement).checked)) continue
-      const of = name.startsWith('#') ? 1 : (counts[name.slice(0, name.lastIndexOf('|'))] ?? 0)
       let m = made.get(el)
       if (!m) {
         // A page that draws itself again puts another field in the place of the one there was
@@ -212,7 +203,6 @@ export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) =
       told.set(el, nowOf(el))
       out.set(name, {
         name,
-        of,
         at: at(el),
         was: m.was,
         now: m.now,
@@ -257,7 +247,7 @@ export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) =
     standing,
     soon,
     say,
-    /** The page sends or saves something: what the person typed that is in it is not theirs to finish any more, nor is any choice they had made. */
+    /** The page sends or saves something: what the person makes of what is in it from here on is a change from that. */
     used(data: unknown): void {
       let found: string[] | null = null
       for (const el of fieldsOf(doc).fields.values()) {
@@ -272,32 +262,6 @@ export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) =
         m.used = true
       }
       check()
-    },
-    /** Puts back what stood in the document that was here before, wherever it is still to be finished. Gives the names of the fields that have it. */
-    putBack(typed: unknown): Set<string> {
-      const back = new Set<string>()
-      const list = (typed as Partial<Typed> | null)?.fields
-      const { fields, counts } = fieldsOf(doc)
-      const at = known(fields.values())
-      for (const f of Array.isArray(list) ? list.slice(0, MOST) : []) {
-        const el = fields.get(String(f?.name))
-        if (!el || !taken(el) || f.used || typeof f.was !== 'string' || typeof f.now !== 'string') continue
-        if (!f.name.startsWith('#') && counts[f.name.slice(0, f.name.lastIndexOf('|'))] !== f.of) continue
-        if (typeof f.at !== 'string' || f.at !== at(el) || f.was !== shows(el)) continue
-        if (dialogOf(el) || el.checkVisibility?.() === false) continue
-        const was = shows(el)
-        if (el.localName === 'select') {
-          const values: unknown = JSON.parse(f.now)
-          const options = Array.from((el as HTMLSelectElement).options)
-          if (!Array.isArray(values) || !values.every((value) => options.some((o) => choice(o) === value))) continue
-          for (const o of options) o.selected = values.includes(choice(o))
-        } else if (el.type === 'radio') (el as HTMLInputElement).checked = true
-        else if (el.type === 'checkbox') (el as HTMLInputElement).checked = f.now === 'true'
-        else el.value = f.now
-        made.set(el, { was, now: shows(el), used: false })
-        back.add(f.name)
-      }
-      return back
     },
     /** Goes on following what the document before this one was, once this one shows it: `has` says whether a field does. */
     goOn(typed: unknown): void {

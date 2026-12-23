@@ -356,13 +356,12 @@ describe('a page published again while it is on the screen', () => {
     const fresh = frames()[1]!
     let given = 0
     fresh.focus = () => void given++
-    const next = await documentIn(fresh)
+    await documentIn(fresh)
     await settled()
     expect(frames()).toEqual([fresh])
     expect(given).toBe(1)
-    // The document that leaves is told it has the keyboard, and the one behind it that it is behind and has not
+    // The document that leaves is told it has the keyboard
     expect(doc.asks('it:leaving')).toMatchObject([{ keyboard: true }, { keyboard: true }])
-    expect(next.asks('it:arrive')).toMatchObject([{ behind: true }])
   })
 
   test('a page made ready behind another gives back the keyboard its script takes, to the frame in front or to what the person has moved to', async () => {
@@ -599,44 +598,24 @@ describe('a page published again in its workspace, under its agent’s seat', ()
 })
 
 describe('a page shown again in the tab after another took its place', () => {
-  test('is given what its document last said it carried, where the backend says the two showings may, and nothing once the browser lets go of it', async () => {
-    const away = () => act(async () => root.render(createElement('div')))
+  test('is given nothing of what was typed in it before, which is there only for the person to copy, until the browser lets go of it', async () => {
+    const { typedIn } = await import('./mount')
     await render(1)
     const doc = await documentIn(frames()[0]!)
-    // Said unasked as the person types: nothing is asked of the backend for it
-    await doc.send({ type: 'it:carry', carry: { v: 3, fields: [['#name', 'value', 'Ana']] } })
-    expect(asked('mounts:handsOn')).toEqual([])
+    const field = (now: string, more = {}) => ({ name: '#a', at: null, was: '', now, ...more })
+    await doc.send({ type: 'it:carry', carry: { typed: { fields: [field('Ana ', { text: true }), field('true')] } } })
+    expect(typedIn('alice', 'page1')).toBe('Ana')
     // Another page takes its place, and it comes back
-    await away()
-    expect(frames()).toEqual([])
+    await act(async () => root.render(createElement('div')))
     await render(1)
     const again = await documentIn(frames()[0]!)
     await settled()
-    expect(asked('mounts:handsOn').map((c) => c.args)).toEqual([{ from: 'mount-1', to: 'mount-2' }])
-    expect(again.asks('it:arrive')).toMatchObject([{ carry: { v: 3, fields: [['#name', 'value', 'Ana']] } }])
-    // What was typed there is to be had as words, for the person to take away where the page itself is gone
-    const { typedIn } = await import('./mount')
-    const field = (now: string, more = {}) => ({ name: '#a', of: 1, at: '', was: '', now, ...more })
-    await again.send({ type: 'it:carry', carry: { v: 3, fields: [], typed: { fields: [field('Ana ', { text: true }), field('true')] } } })
-    expect(typedIn('alice', 'page1')).toBe('Ana')
-    await again.send({ type: 'it:carry', still: true, carry: { v: 3, fields: [], typed: { fields: [] } } })
+    expect([again.asks('it:arrive'), asked('mounts:handsOn')]).toEqual([[], []])
+    await again.send({ type: 'it:carry', still: true, carry: { typed: { fields: [] } } })
     expect(typedIn('alice', 'page1')).toBe('')
-    // Not where the backend says no, as for a page another conversation has taken since
-    handsOn = () => false
-    await away()
-    await render(1)
-    const taken = await documentIn(frames()[0]!)
-    await settled()
-    expect(taken.asks('it:arrive')).toEqual([])
-    // And none of it once the browser lets go of what it keeps for the person
-    handsOn = () => true
+    await again.send({ type: 'it:carry', carry: { typed: { fields: [field('Bo', { text: true })] } } })
     const { forgetAll } = await import('./lib')
     forgetAll('alice')
-    localStorage.setItem('it.display', 'a-display-key-000001')
-    await away()
-    await render(1)
-    const after = await documentIn(frames()[0]!)
-    await settled()
-    expect([after.asks('it:arrive'), asked('mounts:handsOn').length]).toEqual([[], 2])
+    expect(typedIn('alice', 'page1')).toBe('')
   })
 })

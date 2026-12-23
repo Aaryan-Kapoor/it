@@ -532,9 +532,8 @@ export function keepsKeyboard(win: Window): void {
 /** Documents the person has done something in since they were put in front: nothing more is put back in one, over what they did there. */
 const touched = new WeakSet<Document>()
 const watched = new WeakSet<Document>()
-/** Notes from here on whether the person has done something in a document, which is what it answers. */
-export function watch(doc: Document): boolean {
-  if (watched.has(doc)) return touched.has(doc)
+function watch(doc: Document): void {
+  if (watched.has(doc)) return
   watched.add(doc)
   const kinds = ['pointerdown', 'keydown', 'wheel', 'touchstart']
   const note = () => {
@@ -542,7 +541,6 @@ export function watch(doc: Document): boolean {
     for (const kind of kinds) doc.removeEventListener(kind, note, true)
   }
   for (const kind of kinds) doc.addEventListener(kind, note, { capture: true, passive: true })
-  return false
 }
 
 /** What still waits to put the keyboard back, in a document that could not take it yet. */
@@ -570,7 +568,8 @@ export function putBack(doc: Document, carry: unknown, behind = false): void {
   if (!c || typeof c !== 'object' || c.v !== 3) return
   const win = doc.defaultView as Window
   const waits = behind && !doc.hasFocus()
-  if (watch(doc)) return
+  watch(doc)
+  if (touched.has(doc)) return
   for (const back of (undone.get(doc) ?? []).reverse()) {
     try {
       back()
