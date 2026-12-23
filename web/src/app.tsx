@@ -872,6 +872,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // that has taken up none, as one paired a moment ago, takes what was asked before it as seen
   const shownKey = `it.shownAt.${user}`
   const shownAt = useRef<number | null>(localStorage.getItem(shownKey) === null ? null : Number(localStorage.getItem(shownKey)))
+  /** Whether what was asked onto this display before the site was opened is still to be looked at. */
+  const opening = useRef(true)
   useEffect(() => {
     if (display === undefined || display === null) return
     const showing = display.showing
@@ -882,9 +884,20 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       taken(shownAt.current)
       return
     }
-    if (!showing || showing.at <= shownAt.current) return
+    // The site was opened at something else than its first view, by a link or a notification: that is
+    // what the person asked for now, and an older request does not take them from it
+    if (opening.current && !['/', '/pages'].includes(location.pathname)) {
+      opening.current = false
+      if (showing) shownAt.current = Math.max(shownAt.current, showing.at)
+      return taken(shownAt.current)
+    }
+    if (!showing || showing.at <= shownAt.current) {
+      opening.current = false
+      return
+    }
     // Not before the pages are known, which say whether it is a workspace's page, to be shown as that
     if (pages === undefined) return
+    opening.current = false
     shownAt.current = showing.at
     taken(showing.at)
     // The tour's dialog is the way to ask an agent for the tour, and what an agent brings up

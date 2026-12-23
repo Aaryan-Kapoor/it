@@ -1435,6 +1435,38 @@ describe('the owner, where It has workspaces', () => {
     expect(localStorage.getItem('it.shownAt.user-1')).toBe('8')
   })
 
+  test('and takes nobody from a page they opened by its link: at any address but the first view it is seen, and one asked from then on is followed', async () => {
+    cookie = CODES.screencode0000000002!
+    watched['artifacts:list'] = [
+      { ...PAGES[0]!, slug: 'board', title: 'A scoreboard' },
+      { ...PAGES[1]!, slug: 'notes', title: 'Release notes' },
+    ]
+    for (const [at, goes] of [
+      ['/p/notes', '/p/notes'],
+      ['/settings', '/settings'],
+      ['/pages', '/p/board'],
+    ]) {
+      localStorage.setItem('it.shownAt.user-1', '5')
+      watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'board', at: 8 } }
+      await start(at)
+      expect([at, location.pathname]).toEqual([at, goes])
+      expect(localStorage.getItem('it.shownAt.user-1')).toBe('8')
+      if (at === '/p/notes') {
+        watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'board', at: 9 } }
+        const react = await import('react')
+        const { App } = await import('./app')
+        await act(async () => {
+          root.render(react.createElement(App))
+          await tick()
+        })
+        expect(location.pathname).toBe('/p/board')
+      }
+      await act(async () => root.unmount())
+      host.remove()
+    }
+    await start('/')
+  })
+
   test('a screen sent to Machines is told where Machines is shown, with the command as a command', async () => {
     cookie = CODES.screencode0000000002!
     await start('/machines')
