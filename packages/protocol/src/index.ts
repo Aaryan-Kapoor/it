@@ -2277,11 +2277,12 @@ export type PageToSite =
   /** The answer to `it:leaving`: what the person had done to this document that is in none of its state. */
   | { type: 'it:carry'; requestId: string; carry: unknown }
   /**
-   * The same, unasked, a moment after the person typed or chose something there, for the site to
-   * keep in its tab and put back when the page is shown there again. A site from before it was
-   * said lets it go by, as an answer to nothing it asked.
+   * The same, unasked, as the person types or chooses something there, and as that no longer
+   * stands, for the site to keep in its tab and put back when the page is shown there again.
+   * `still` says that the person has not just typed. A site from before it was said lets it go by,
+   * as an answer to nothing it asked.
    */
-  | { type: 'it:carry'; carry: unknown }
+  | { type: 'it:carry'; carry: unknown; still?: true }
   /** The answer to `it:arrive`: what was carried over has been put back, and the document is as it is to be seen. */
   | { type: 'it:settled'; requestId: string }
 

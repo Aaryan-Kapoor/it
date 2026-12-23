@@ -314,8 +314,8 @@ export interface Carry {
   v: 3
   scroll: [number, number]
   scrolls: [string, string, number, number][]
-  /** What was typed and chosen, each under the name its field is found again by (`fieldsOf`). */
-  fields: [string, 'value' | 'checked' | 'selected', unknown][]
+  /** What was typed and chosen, each under the name its field is found again by (`fieldsOf`), with the item it is of (`partOf`). */
+  fields: [string, 'value' | 'checked' | 'selected', unknown, string?][]
   /** How many fields the document has of each name that is not the field's alone: one of them is found by its place among them, and only where there are still as many. */
   counts: Record<string, number>
   open: [string, boolean][]
@@ -328,17 +328,17 @@ export interface Carry {
 /** The most that is carried of any one kind, and of a single field's text. */
 const CARRIED_MOST = 400
 const CARRIED_TEXT = 64 * 1024
-const NOT_CARRIED = new Set(['file', 'password', 'hidden', 'button', 'submit', 'reset', 'image'])
+export const NOT_CARRIED = new Set(['file', 'password', 'hidden', 'button', 'submit', 'reset', 'image'])
 /** Fields that are not typed in: the keyboard is not put back on one, where the next key would press it. */
 const NOT_TYPED_IN = new Set([...NOT_CARRIED, 'checkbox', 'radio', 'range', 'color'])
 /** What a browser is told a field is for, where it is something that is typed once and not kept. */
 const SECRET = /password|one-time-code|cc-/i
 
-type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+export type Field = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
 const kindOf = (el: Field): string => (el.localName === 'input' ? (el as HTMLInputElement).type : el.localName)
 /** Fields that have taken a password, in the page's file or since: one is not carried though the page shows it as plain text now. */
 const tookPassword = new WeakSet<Element>()
-const secret = (el: Element): boolean =>
+export const secret = (el: Element): boolean =>
   tookPassword.has(el) || (el as HTMLInputElement).type === 'password' || SECRET.test(el.getAttribute('autocomplete') ?? '')
 
 /**
@@ -348,7 +348,7 @@ const secret = (el: Element): boolean =>
  * among the fields with no name at all (`?`). `counts` says how many there are of each name that
  * is found by place.
  */
-function fieldsOf(doc: Document): { fields: Map<string, Field>; counts: Record<string, number> } {
+export function fieldsOf(doc: Document): { fields: Map<string, Field>; counts: Record<string, number> } {
   const fields = new Map<string, Field>()
   const counts: Record<string, number> = {}
   const all = Array.from(doc.querySelectorAll<Field>('input,textarea,select'))
@@ -369,6 +369,30 @@ function fieldsOf(doc: Document): { fields: Map<string, Field>; counts: Record<s
   }
   return { fields, counts }
 }
+
+/** The words within a node, but for those of its fields. */
+export function words(within: Node | null | undefined): string {
+  if (!within) return ''
+  const out: string[] = []
+  const walk = (within.ownerDocument as Document).createTreeWalker(within, 4)
+  for (let at: Node | null = within.nodeType === 3 ? within : walk.nextNode(); at; at = walk.nextNode())
+    if (!/^(option|textarea|script|style)$/.test(at.parentElement?.localName ?? '')) out.push(at.nodeValue ?? '')
+  return out.join(' ').replace(/\s+/g, ' ').trim().slice(0, 300)
+}
+/** The words that say what a tick is of: its label, or the nearest there are around it. */
+export function itemOf(el: Element): string {
+  const own = Array.from((el as HTMLInputElement).labels ?? [], words).join(' ') || el.getAttribute('aria-label')
+  if (own) return own
+  for (let at = el.parentElement; at && at.localName !== 'body'; at = at.parentElement) if (words(at)) return words(at)
+  return ''
+}
+/** The words of the row of a list or a table an element is in. */
+export const rowOf = (el: Element): string => words(el.closest('li,tr,[role=listitem],[role=row]'))
+/**
+ * Which item of a list a field is of, where its name may be another's in another document: a tick,
+ * by its words, and a field with no name of its own, by its row.
+ */
+const partOf = (name: string, el: Field): string => (el.type === 'checkbox' || el.type === 'radio' ? itemOf(el) : name.startsWith('#') ? '' : rowOf(el))
 
 /**
  * How an element that is no field is found again: by its name, or by the way down to it from the
@@ -437,13 +461,14 @@ export function carried(doc: Document, keyboard = false): Carry {
       const marked = options.some((o) => o.defaultSelected)
       const first = options.find((o) => !o.disabled) ?? options[0]
       const starts = (o: HTMLOptionElement) => (marked || select.multiple || select.size > 1 ? o.defaultSelected : o === first)
-      if (options.some((o) => o.selected !== starts(o))) carry.fields.push([name, 'selected', options.filter((o) => o.selected).map((o) => o.value)])
+      if (options.some((o) => o.selected !== starts(o)))
+        carry.fields.push([name, 'selected', options.filter((o) => o.selected).map((o) => o.value), partOf(name, el)])
     } else if (el.localName === 'input' && (el.type === 'checkbox' || el.type === 'radio')) {
       const box = el as HTMLInputElement
-      if (box.checked !== box.defaultChecked) carry.fields.push([name, 'checked', box.checked])
+      if (box.checked !== box.defaultChecked) carry.fields.push([name, 'checked', box.checked, partOf(name, el)])
     } else if (!NOT_CARRIED.has(el.type)) {
       const field = el as HTMLInputElement | HTMLTextAreaElement
-      if (field.value !== field.defaultValue && field.value.length <= CARRIED_TEXT) carry.fields.push([name, 'value', field.value])
+      if (field.value !== field.defaultValue && field.value.length <= CARRIED_TEXT) carry.fields.push([name, 'value', field.value, partOf(name, el)])
     }
   }
   for (const el of Array.from(doc.querySelectorAll<HTMLDetailsElement>('details')).slice(0, CARRIED_MOST)) {
@@ -507,8 +532,9 @@ export function keepsKeyboard(win: Window): void {
 /** Documents the person has done something in since they were put in front: nothing more is put back in one, over what they did there. */
 const touched = new WeakSet<Document>()
 const watched = new WeakSet<Document>()
-function watch(doc: Document): void {
-  if (watched.has(doc)) return
+/** Notes from here on whether the person has done something in a document, which is what it answers. */
+export function watch(doc: Document): boolean {
+  if (watched.has(doc)) return touched.has(doc)
   watched.add(doc)
   const kinds = ['pointerdown', 'keydown', 'wheel', 'touchstart']
   const note = () => {
@@ -516,6 +542,7 @@ function watch(doc: Document): void {
     for (const kind of kinds) doc.removeEventListener(kind, note, true)
   }
   for (const kind of kinds) doc.addEventListener(kind, note, { capture: true, passive: true })
+  return false
 }
 
 /** What still waits to put the keyboard back, in a document that could not take it yet. */
@@ -543,8 +570,7 @@ export function putBack(doc: Document, carry: unknown, behind = false): void {
   if (!c || typeof c !== 'object' || c.v !== 3) return
   const win = doc.defaultView as Window
   const waits = behind && !doc.hasFocus()
-  watch(doc)
-  if (touched.has(doc)) return
+  if (watch(doc)) return
   for (const back of (undone.get(doc) ?? []).reverse()) {
     try {
       back()
@@ -582,9 +608,11 @@ export function putBack(doc: Document, carry: unknown, behind = false): void {
       if (el.open === set) el.open = was
     })
   }
-  for (const [name, kind, value] of list(c.fields)) {
+  for (const [name, kind, value, part] of list(c.fields)) {
     const el = field(name) as HTMLInputElement | null
     if (!el || secret(el)) continue
+    // Another item of the list is in its place
+    if (typeof part === 'string' && part !== partOf(name as string, el)) continue
     if (kind === 'checked' && el.localName === 'input' && (el.type === 'checkbox' || el.type === 'radio')) {
       // A radio that is checked unchecks the others of its group, and each of them is taken back to how it was
       const group =

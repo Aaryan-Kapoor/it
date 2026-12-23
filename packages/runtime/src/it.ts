@@ -24,8 +24,9 @@ import {
 import { embeds } from './embeds'
 import { tallness } from './height'
 import { keysLeft } from './keys'
-import { carried, keepsKeyboard, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
+import { carried, keepsKeyboard, noteAsLoaded, noteShadowRoots, putBack, restyle, watch } from './live'
 import { seat } from './seat'
+import { followTyped, type Typed } from './typed'
 
 interface Config {
   app: string
@@ -401,10 +402,17 @@ function receive(message: SiteToPage): void {
   } else if (message.type === 'it:leaving') {
     let carry: unknown = null
     try {
-      carry = carried(document, message.keyboard === true)
+      // With what the person typed of it, for the next document to go on following, but for a great deal of it
+      const stands = typed.standing()
+      carry = { ...carried(document, message.keyboard === true), ...(JSON.stringify(stands).length < 100_000 ? { typed: stands } : {}) }
     } catch {}
     send({ type: 'it:carry', requestId: message.requestId, carry })
-  } else if (message.type === 'it:arrive') arrive(message.requestId, message.carry, message.behind === true)
+  } else if (message.type === 'it:arrive') {
+    if (message.behind === true) arrive(message.requestId, message.carry)
+    else comeBack(message.requestId, message.carry)
+  }
+  // What came may have the page's script clear a field, or close a dialog
+  typed.soon()
 }
 
 // ---------- a newer version of the page (live.ts) ----------
@@ -466,31 +474,24 @@ addEventListener('keydown', (e) => {
   post(port, { type: 'it:find' })
 })
 
-// What the person types and chooses is told to the site a moment after, unasked, as what this
-// document carries. The site keeps the last of it in its tab and puts it back when the page is
+// What the person types and chooses is told to the site at once, unasked, and again as it stands
+// no longer (typed.ts). The site keeps the last of it in its tab and puts it back when the page is
 // shown there again, after another page took its place: by then this document is gone, and
 // cannot be asked. Not in the small page of a call, which is shown afresh for each call.
-const KEEP_MS = 150
-let keeping: ReturnType<typeof setTimeout> | null = null
-function tellCarried(): void {
-  keeping = null
+let around: { carry: ReturnType<typeof carried>; at: number; on: Element | null } | null = null
+const typed = followTyped(window, (stands, typing) => {
   if (!port || framesCall) return
-  let carry: unknown = null
   try {
-    carry = carried(document)
-  } catch {
-    return
-  }
-  post(port, { type: 'it:carry', carry })
-}
-for (const event of ['input', 'change'])
-  document.addEventListener(
-    event,
-    () => {
-      if (keeping === null) keeping = setTimeout(tellCarried, KEEP_MS)
-    },
-    true,
-  )
+    // Where everything is scrolled to takes long to read in a large page, and is not read for every key
+    const on = document.activeElement
+    if (!around || around.on !== on || Date.now() - around.at > 1000) around = { carry: carried(document), at: Date.now(), on }
+    const { focus } = around.carry
+    // How far along the field the keyboard is moves with every key
+    const box = on as HTMLInputElement
+    const now = focus && focus[2] !== null ? { focus: [focus[0], focus[1], box.selectionStart, box.selectionEnd] } : {}
+    post(port, { type: 'it:carry', carry: { ...around.carry, ...now, fields: [], dialogs: [], typed: stands }, ...(typing ? {} : { still: true }) })
+  } catch {}
+})
 
 /** How long a document made ready behind another waits for its pictures and its lettering before it says it is to be seen. */
 const ARRIVE_MS = 1200
@@ -505,16 +506,18 @@ let toBeSeen = false
  * Puts back what the document before this one was carrying, once this one has drawn itself, and
  * says when it is to be seen. The site may bring what was carried a second time, with what the
  * person did in the old document meanwhile: it is the last that is put back, and at once where
- * this document has already said it is to be seen. `behind` another, it takes no keyboard before
- * its window is given it.
+ * this document has already said it is to be seen. Behind another, it takes no keyboard before its
+ * window is given it.
  */
-function arrive(requestId: string, carry: unknown, behind: boolean): void {
+function arrive(requestId: string, carry: unknown): void {
   const again = arriving
   arriving = true
   brought = carry
   const put = () => {
     try {
-      putBack(document, brought, behind)
+      putBack(document, brought, true)
+      typed.goOn((brought as { typed?: Typed } | null)?.typed)
+      typed.say()
     } catch {}
   }
   if (toBeSeen) {
@@ -553,6 +556,30 @@ function arrive(requestId: string, carry: unknown, behind: boolean): void {
   void loaded().then(() => setTimeout(settle, 0))
 }
 const whenSeen: (() => void)[] = []
+
+/**
+ * The page is shown again in the tab, some time after its last document there was gone. What the
+ * person had typed in that and not sent is put back once this one has its state and has drawn
+ * itself by it, since only then does it show what has become of the page meanwhile.
+ */
+function comeBack(requestId: string, carry: unknown): void {
+  const began = Date.now()
+  watch(document)
+  const put = () => {
+    try {
+      const last = carry as { typed?: Typed; focus?: [string] } | null
+      const back = typed.putBack(last?.typed, !watch(document))
+      putBack(document, { ...last, fields: [], dialogs: [], focus: last?.focus && back.has(last.focus[0]) ? last.focus : undefined })
+      typed.say()
+    } catch {}
+    send({ type: 'it:settled', requestId })
+  }
+  const settle = () => {
+    if (arrived) return void requestAnimationFrame(() => requestAnimationFrame(put))
+    if (Date.now() - began < 60_000) setTimeout(settle, 50)
+  }
+  void loaded().then(() => setTimeout(settle, 0))
+}
 
 // Whether the page's agent is at work, and where the things done on the page have got to, as the
 // site says to every page: whether a turn of the page's conversation is running, and whether each
@@ -726,6 +753,7 @@ function store(key: string, value: unknown): Promise<unknown> {
   } catch (err) {
     return Promise.reject(err)
   }
+  typed.used(value)
   return new Promise((resolve, reject) => {
     // Taken as it is now: a change the page makes to it afterwards is not what was set
     const setting: Setting = { text, value: JSON.parse(text), answers: [{ resolve, reject }] }
@@ -1662,6 +1690,7 @@ function action(name: string, data?: unknown, sending?: Sending): Promise<unknow
   // What the person was looking at is as it was when they acted, not when the action leaves
   const at = { clientActionId: id(), contentVersion: versionNow, baseStateRevision: revision }
   const carried = data ?? {}
+  typed.used(carried)
   const post = (payload: unknown) => {
     const envelope: ActionEnvelope = { v: 1, ...at, name, payload }
     return ask({ type: 'it:action', requestId: id(), envelope }).then((result) =>

@@ -206,17 +206,24 @@ export function openFromCard(convex: ReturnType<typeof useConvex>, artifactId: I
  * it once the browser lets go of what it keeps for the person.
  */
 const kept = new Map<string, { from: string; carry: string }>()
+/** How long a document that is gone is still heard, for that alone. */
+const LAST_WORD_MS = 500
 const KEPT_MOST = 16
-whenLetGo(() => kept.clear())
+/** How often the browser has let go of it. */
+let letGoes = 0
+whenLetGo(() => {
+  kept.clear()
+  letGoes++
+})
 const keptKey = (user: string, artifactId: string) => `${user} ${artifactId}`
 /** The words the person last typed in a page's fields in this tab, one field to a paragraph, for them to take away where the page itself is gone. */
 export function typedIn(user: string, artifactId: string): string {
   const was = kept.get(keptKey(user, artifactId))
   if (!was) return ''
   try {
-    const fields = (JSON.parse(was.carry) as { fields?: unknown }).fields
+    const fields = (JSON.parse(was.carry) as { typed?: { fields?: unknown } }).typed?.fields
     return (Array.isArray(fields) ? fields : [])
-      .map((f) => (Array.isArray(f) && f[1] === 'value' && typeof f[2] === 'string' ? f[2].trim() : ''))
+      .map((f) => (f?.text === true && typeof f.now === 'string' ? f.now.trim() : ''))
       .filter(Boolean)
       .join('\n\n')
   } catch {
@@ -968,19 +975,23 @@ export function Mount({
       if (wait < 0) remount()
       else later ??= setTimeout(remount, wait)
     }
+    const keep = (said: unknown) => {
+      const carry = jsonText(said ?? null, CARRIED_MOST)
+      const k = keptKey(user, artifactId)
+      kept.delete(k)
+      if (carry !== null) kept.set(k, { from: mount.mountId, carry })
+      for (const old of kept.keys()) if (kept.size > KEPT_MOST) kept.delete(old)
+    }
     const fromPage = async (from: MessagePort, message: PageToSite) => {
       // Only the channel of the document the frame shows now is heard: one whose document is gone was closed, and nothing on it is taken
       if (!message || typeof message !== 'object' || from !== port.current) return
       if (message.type === 'it:advanced' || message.type === 'it:carry' || message.type === 'it:settled') {
         if ('requestId' in message && typeof message.requestId === 'string') asked.get(message.requestId)?.(message)
-        // Said unasked by the document in front: kept for when the page is shown again in this tab
-        else if (message.type === 'it:carry' && !isBehind.current) {
-          const carry = jsonText(message.carry ?? null, CARRIED_MOST)
-          const k = keptKey(user, artifactId)
-          kept.delete(k)
-          if (carry !== null) kept.set(k, { from: mount.mountId, carry })
-          for (const old of kept.keys()) if (kept.size > KEPT_MOST) kept.delete(old)
-          typedHere.current?.()
+        // Said unasked: kept for when the page is shown again in this tab. The document behind the one
+        // in front says it once it has what that one carried, and is the one in front a moment later
+        else if (message.type === 'it:carry') {
+          keep(message.carry)
+          if (!('still' in message) && !isBehind.current) typedHere.current?.()
         }
         return
       }
@@ -1558,7 +1569,17 @@ export function Mount({
       unhost?.()
       embeds?.dispose()
       if (!isBehind.current) seatNow.current?.clear()
-      port.current?.close()
+      // What the document said last of what stands in it may still be on its way: a field it had just
+      // cleared is not to come back. Nothing is kept once the browser has let go of what it keeps
+      const last = port.current
+      const until = letGoes
+      if (last) {
+        last.onmessage = (m) => {
+          const message = m.data as PageToSite | null
+          if (message?.type === 'it:carry' && !('requestId' in message) && letGoes === until) keep(message.carry)
+        }
+        setTimeout(() => last.close(), LAST_WORD_MS)
+      }
       port.current = null
       askPage.current = null
       comeInFront.current = null

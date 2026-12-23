@@ -3029,6 +3029,15 @@ describe('a newer version of the page', () => {
     return { p, port, asked, told, answers, links, happens }
   }
   const settle = () => new Promise((r) => setTimeout(r, 20))
+  /** The person comes to a field and changes it, as a browser says they do. */
+  function typeIn(p: { w: any }, field: any, value: string | boolean) {
+    const said = (kind: string) => field.dispatchEvent(new p.w.Event(kind, { bubbles: true }))
+    said('focusin')
+    if (typeof value === 'boolean') field.checked = value
+    else field.value = value
+    said('input')
+    said('change')
+  }
 
   test('the script says in its hello that it can take one’s styles where it stands', async () => {
     const p = load()
@@ -3142,34 +3151,39 @@ describe('a newer version of the page', () => {
     old.p.w.document.querySelector('#name').value = 'Ana'
     old.p.fromSite({ type: 'it:leaving', requestId: 'l1' })
     const carry = old.port.sent.find((m) => m.type === 'it:carry')
-    expect(carry).toMatchObject({ requestId: 'l1', carry: { v: 3, fields: [['#name', 'value', 'Ana']] } })
+    expect(carry).toMatchObject({ requestId: 'l1', carry: { v: 3, fields: [['#name', 'value', 'Ana', '']] } })
     const next = shown(`<p>New words</p>${FIRST}`)
-    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', carry: carry.carry })
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', behind: true, carry: carry.carry })
     await settle()
     await next.p.advance(2000)
     expect(next.p.w.document.querySelector('#name').value).toBe('Ana')
     expect(next.port.sent.filter((m) => m.type === 'it:settled')).toEqual([{ type: 'it:settled', requestId: 'a1' }])
     // What is no carry is let go, and it still says it is to be seen
-    next.p.fromSite({ type: 'it:arrive', requestId: 'a2', carry: 'nonsense' })
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a2', behind: true, carry: 'nonsense' })
     await settle()
     expect(next.port.sent.filter((m) => m.type === 'it:settled').length).toBe(2)
   })
 
-  test('what the person types and chooses is said to the site a moment after, unasked, once for each moment however many keys, and not by the small page of a call', async () => {
+  test('what the person types and chooses is said to the site at once, unasked, and again as it stands no longer, and not by the small page of a call', async () => {
     const { p, port } = shown(FIRST)
     const field = p.w.document.querySelector('#name')
-    for (const value of ['A', 'An', 'Ana']) {
-      field.value = value
-      field.dispatchEvent(new p.w.Event('input', { bubbles: true }))
-    }
-    expect(port.sent.filter((m) => m.type === 'it:carry')).toEqual([])
-    await p.advance(200)
-    expect(port.sent.filter((m) => m.type === 'it:carry')).toMatchObject([{ carry: { v: 3, fields: [['#name', 'value', 'Ana']] } }])
-    expect(port.sent.find((m) => m.type === 'it:carry').requestId).toBeUndefined()
+    const told = () => port.sent.filter((m) => m.type === 'it:carry')
+    typeIn(p, field, 'Ana')
+    expect(told()).toMatchObject([{ carry: { v: 3, fields: [], typed: { fields: [{ name: '#name', was: '', now: 'Ana', text: true }] } } }])
+    expect(Object.keys(told()[0])).not.toContain('requestId')
+    expect(told()[0].still).toBeUndefined()
+    // Nothing more is said while it stands
+    await p.advance(1000)
+    expect(told().length).toBe(1)
+    // The page clears it, which no event tells of
+    field.value = ''
+    await p.advance(150)
+    expect(told().slice(1)).toMatchObject([{ still: true, carry: { typed: { fields: [] } } }])
+    await p.advance(1000)
+    expect(told().length).toBe(2)
     const call = load(FIRST)
     const framed = call.answer(APP, call.w.parent, CHANNEL_VERSION, { call: true })
-    call.w.document.querySelector('#name').value = 'Bo'
-    call.w.document.querySelector('#name').dispatchEvent(new call.w.Event('change', { bubbles: true }))
+    typeIn(call, call.w.document.querySelector('#name'), 'Bo')
     await call.advance(200)
     expect(framed.sent.filter((m) => m.type === 'it:carry')).toEqual([])
   })
@@ -3177,24 +3191,24 @@ describe('a newer version of the page', () => {
   test('brought a second time once it is to be seen, what the old document carried by then is put back at once, in place of the first', async () => {
     const next = shown(FIRST)
     const carry = (fields: unknown[]) => ({ v: 3, counts: {}, scroll: [0, 0], scrolls: [], open: [], fields })
-    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', carry: carry([['#name', 'value', 'Ana']]) })
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', behind: true, carry: carry([['#name', 'value', 'Ana']]) })
     await settle()
     await next.p.advance(2000)
     expect(next.port.sent.filter((m) => m.type === 'it:settled')).toEqual([{ type: 'it:settled', requestId: 'a1' }])
     // Typed in further in the old document meanwhile
-    next.p.fromSite({ type: 'it:arrive', requestId: 'a2', carry: carry([['#name', 'value', 'Anabel']]) })
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a2', behind: true, carry: carry([['#name', 'value', 'Anabel']]) })
     expect(next.p.w.document.querySelector('#name').value).toBe('Anabel')
     expect(next.port.sent.filter((m) => m.type === 'it:settled').map((m) => m.requestId)).toEqual(['a1', 'a2'])
     // And cleared there since: it is not left behind here
-    next.p.fromSite({ type: 'it:arrive', requestId: 'a3', carry: carry([]) })
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a3', behind: true, carry: carry([]) })
     expect(next.p.w.document.querySelector('#name').value).toBe('')
   })
 
   test('brought a second time before it is to be seen, it is the last that is put back, and both askings are answered', async () => {
     const next = shown(FIRST)
     const carry = (value: string) => ({ v: 3, counts: {}, fields: [['#name', 'value', value]] })
-    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', carry: carry('Ana') })
-    next.p.fromSite({ type: 'it:arrive', requestId: 'a2', carry: carry('Anabel') })
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', behind: true, carry: carry('Ana') })
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a2', behind: true, carry: carry('Anabel') })
     await settle()
     await next.p.advance(2000)
     expect(next.p.w.document.querySelector('#name').value).toBe('Anabel')
@@ -3208,11 +3222,147 @@ describe('a newer version of the page', () => {
 
   test('a field the page draws only after it has arrived has its words by the time it says it is to be seen', async () => {
     const next = shown('<div id="form"></div>')
-    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', carry: { v: 3, counts: {}, fields: [['#late', 'value', 'Ana']] } })
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', behind: true, carry: { v: 3, counts: {}, fields: [['#late', 'value', 'Ana']] } })
     await settle()
     next.p.w.document.querySelector('#form').innerHTML = '<input id="late">'
     await next.p.advance(2000)
     expect(next.port.sent.filter((m) => m.type === 'it:settled')).toEqual([{ type: 'it:settled', requestId: 'a1' }])
     expect(next.p.w.document.querySelector('#late').value).toBe('Ana')
+  })
+
+  describe('shown again in the tab, some time after its last document was gone', () => {
+    /** What the site has of a document last, and what another of the page shows once it is given that. */
+    const last = (port: Port) => port.sent.filter((m) => m.type === 'it:carry').at(-1)?.carry
+    async function back(carry: unknown, body: string, state: Record<string, unknown> = {}, before: (w: any) => void = () => {}) {
+      const next = shown(body, before)
+      next.p.fromSite({ type: 'it:state', state, revision: 2 })
+      next.p.fromSite({ type: 'it:arrive', requestId: 'b1', carry })
+      for (let i = 0; i < 6; i++) {
+        await next.p.advance(100)
+        await settle()
+      }
+      return next
+    }
+    const $ = (p: { w: any }, q: string) => p.w.document.querySelector(q)
+
+    test('words not sent are put back where the page shows what it showed before them, and not over anything newer', async () => {
+      const body = '<h1>Note</h1><p data-it-bind="clock"></p><textarea id="note" data-it-bind="note"></textarea><input id="free">'
+      const old = shown(body)
+      typeIn(old.p, $(old.p, '#note'), 'old words')
+      typeIn(old.p, $(old.p, '#free'), 'half a thought')
+      const same = await back(last(old.port), body, { clock: 'two' })
+      expect([$(same.p, '#note').value, $(same.p, '#free').value]).toEqual(['old words', 'half a thought'])
+      expect(same.port.sent.filter((m) => m.type === 'it:settled')).toEqual([{ type: 'it:settled', requestId: 'b1' }])
+      const moved = await back(last(old.port), body, { clock: 'two', note: 'new words' })
+      expect([$(moved.p, '#note').value, $(moved.p, '#free').value]).toEqual(['new words', 'half a thought'])
+      // And what this document told the site since has the one and not the other
+      expect(last(moved.port).typed.fields.map((f: any) => f.now)).toEqual(['half a thought'])
+      // Before the page has its state there is no telling what it shows
+      const slow = load(body)
+      slow.answer()
+      slow.fromSite({ type: 'it:arrive', requestId: 'b1', carry: last(old.port) })
+      await slow.advance(3000)
+      await settle()
+      expect($(slow, '#free').value).toBe('')
+    })
+
+    test('nothing the page has sent or saved since it was typed is put back, whether or not it was cleared', async () => {
+      const body = '<input id="box"><input id="other"><input type="checkbox" id="tick" aria-label="Milk">'
+      for (const sends of [
+        (It: any) => void It.action('say', { text: 'Good morning' }),
+        (It: any) => void It.store.set('note', { all: ['they said: Good morning'] }),
+      ]) {
+        const old = shown(body)
+        typeIn(old.p, $(old.p, '#box'), 'Good morning')
+        typeIn(old.p, $(old.p, '#other'), 'half a thought')
+        typeIn(old.p, $(old.p, '#tick'), true)
+        sends(old.p.It)
+        const next = await back(last(old.port), body)
+        expect([$(next.p, '#box').value, $(next.p, '#other').value, $(next.p, '#tick').checked]).toEqual(['', 'half a thought', false])
+      }
+    })
+
+    test('what was typed after the page last saved the field is put back over what was saved, and over nothing else', async () => {
+      const body = '<input id="note">'
+      const old = shown(body)
+      typeIn(old.p, $(old.p, '#note'), 'Dear')
+      void old.p.It.store.set('note', 'Dear')
+      typeIn(old.p, $(old.p, '#note'), 'Dear Ana')
+      for (const [kept, shows] of [
+        ['Dear', 'Dear Ana'],
+        ['Dear Leo', 'Dear Leo'],
+      ] as const) {
+        const next = await back(last(old.port), `<input id="note" value="${kept}">`)
+        expect($(next.p, '#note').value).toBe(shows)
+      }
+    })
+
+    test('what is typed in a field the page has emptied since the last of it was sent is put back', async () => {
+      const old = shown('<input id="box">')
+      const box = $(old.p, '#box')
+      typeIn(old.p, box, 'Good morning')
+      void old.p.It.action('say', { text: 'Good morning' })
+      box.value = ''
+      await old.p.advance(150)
+      // As a field that has the keyboard still is changed, with no word of the person coming to it
+      box.value = 'And a question'
+      box.dispatchEvent(new old.p.w.Event('input', { bubbles: true }))
+      expect($((await back(last(old.port), '<input id="box">')).p, '#box').value).toBe('And a question')
+    })
+
+    test('nothing in a dialog that has been closed since is, and what was being typed in an open one is, in it', async () => {
+      const body = '<dialog id="d"><input id="x"></dialog>'
+      const dialogs = (w: any) => {
+        w.HTMLDialogElement.prototype.showModal = function () {
+          this.open = true
+        }
+      }
+      const old = shown(body, dialogs)
+      $(old.p, '#d').open = true
+      typeIn(old.p, $(old.p, '#x'), '250')
+      const open = last(old.port)
+      open.typed.fields[0].dialog = true
+      const next = await back(open, body, {}, dialogs)
+      expect([$(next.p, '#d').open, $(next.p, '#x').value]).toEqual([true, '250'])
+      $(old.p, '#d').open = false
+      await old.p.advance(150)
+      const closed = await back(last(old.port), body, {}, dialogs)
+      expect([$(closed.p, '#d').open, $(closed.p, '#x').value]).toEqual([false, ''])
+    })
+
+    test('a tick is put back on the item it was put on, and on no other in its place, and a choice only under its question', async () => {
+      const list = (items: string[]) => `<ul>${items.map((x) => `<li><label><input type="checkbox"> ${x}</label></li>`).join('')}</ul>`
+      const ticked = (p: { w: any }) =>
+        [...p.w.document.querySelectorAll('input')].filter((i: any) => i.checked).map((i: any) => i.parentElement.textContent.trim())
+      const old = shown(list(['Milk', 'Eggs', 'Tea']))
+      typeIn(old.p, $(old.p, 'input'), true)
+      expect(ticked((await back(last(old.port), list(['Milk', 'Rice', 'Tea']))).p)).toEqual(['Milk'])
+      expect(ticked((await back(last(old.port), list(['Bread', 'Rice', 'Salt']))).p)).toEqual([])
+      const question = (q: string) =>
+        `<p>${q}</p><label><input type="radio" name="r" value="a"> A</label><label><input type="radio" name="r" value="b"> B</label>`
+      const asked = shown(question('Two and two?'))
+      typeIn(asked.p, $(asked.p, '[value=b]'), true)
+      expect(ticked((await back(last(asked.port), question('Two and two?'))).p)).toEqual(['B'])
+      expect(ticked((await back(last(asked.port), question('Three and three?'))).p)).toEqual([])
+    })
+  })
+
+  test('a new version has no tick on the item that has come into the place of the one ticked, and goes on telling what stands', async () => {
+    const list = (items: string[]) => `${items.map((x) => `<div><input type="checkbox"> <span>${x}</span></div>`).join('')}<input id="a">`
+    const old = shown(list(['Milk', 'Eggs', 'Tea']))
+    typeIn(old.p, old.p.w.document.querySelector('input'), true)
+    typeIn(old.p, old.p.w.document.querySelector('#a'), 'and a cake')
+    old.p.fromSite({ type: 'it:leaving', requestId: 'l1' })
+    const next = shown(list(['Bread', 'Rice', 'Salt']))
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', behind: true, carry: old.port.sent.at(-1).carry })
+    await settle()
+    await next.p.advance(2000)
+    const field = next.p.w.document.querySelector('#a')
+    expect([next.p.w.document.querySelectorAll('input:checked').length, field.value]).toEqual([0, 'and a cake'])
+    const told = () => next.port.sent.filter((m) => m.type === 'it:carry').at(-1).carry.typed.fields
+    expect(told()).toMatchObject([{ name: '#a', was: '', now: 'and a cake' }])
+    field.value = ''
+    await next.p.advance(150)
+    expect(told()).toEqual([])
   })
 })

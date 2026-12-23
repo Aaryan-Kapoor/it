@@ -614,6 +614,13 @@ describe('a page shown again in the tab after another took its place', () => {
     await settled()
     expect(asked('mounts:handsOn').map((c) => c.args)).toEqual([{ from: 'mount-1', to: 'mount-2' }])
     expect(again.asks('it:arrive')).toMatchObject([{ carry: { v: 3, fields: [['#name', 'value', 'Ana']] } }])
+    // What was typed there is to be had as words, for the person to take away where the page itself is gone
+    const { typedIn } = await import('./mount')
+    const field = (now: string, more = {}) => ({ name: '#a', of: 1, at: '', was: '', now, ...more })
+    await again.send({ type: 'it:carry', carry: { v: 3, fields: [], typed: { fields: [field('Ana ', { text: true }), field('true')] } } })
+    expect(typedIn('alice', 'page1')).toBe('Ana')
+    await again.send({ type: 'it:carry', still: true, carry: { v: 3, fields: [], typed: { fields: [] } } })
+    expect(typedIn('alice', 'page1')).toBe('')
     // Not where the backend says no, as for a page another conversation has taken since
     handsOn = () => false
     await away()
