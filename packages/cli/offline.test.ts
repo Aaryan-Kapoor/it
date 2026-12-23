@@ -18,6 +18,7 @@ import { deflateSync } from 'node:zlib'
 import { buildSync } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import {
+  answers,
   browserArgs,
   browserEnv,
   differing,
@@ -29,6 +30,7 @@ import {
   sandboxArgs,
   startOffline,
   sweepProfiles,
+  WallsDown,
   whyNotStarted,
 } from './src/serve/offline'
 import { OSASCRIPT, WebKit } from './src/serve/webkit'
@@ -494,16 +496,16 @@ describe('a browser that has ended', () => {
     'leaves alone the files the service opens after it, under Bun as well',
     () => {
       const dir = mkdtempSync(path.join(os.tmpdir(), 'it-offline-'))
-      // In the sandbox's place, what answers the first thing it is asked over the browser's two pipes, 3 and 4, and then waits to be ended
+      // In the sandbox's place, what answers the first thing it is asked over the browser's two pipes, 3 and 4, and then ends: its walls cannot be tried, and it is refused
       const answers = path.join(dir, 'bwrap')
-      writeFileSync(answers, `#!/bin/sh\nhead -c 1 <&3 >/dev/null\nprintf '{"id":1,"result":{}}\\0' >&4\nexec cat <&3 >/dev/null\n`)
+      writeFileSync(answers, `#!/bin/sh\nhead -c 1 <&3 >/dev/null\nprintf '{"id":1,"result":{}}\\0' >&4\nsleep 0.1\n`)
       chmodSync(answers, 0o700)
       const probe = path.join(dir, 'probe.ts')
       writeFileSync(
         probe,
         `import { closeSync, openSync, writeSync } from 'node:fs'
 import { launch } from ${JSON.stringify(path.join(import.meta.dirname, 'src/serve/offline.ts'))}
-const start = async () => (await launch({ bwrap: ${JSON.stringify(answers)}, browser: 'unused' })).end()
+const start = () => launch({ bwrap: ${JSON.stringify(answers)}, browser: 'unused' }).then(() => process.exit(1), () => {})
 for (let i = 0; i < 3; i++) await start()
 await new Promise((resolve) => setTimeout(resolve, 100))
 // These are given the numbers that the ended browsers' pipes had
@@ -553,7 +555,7 @@ describe('a browser that refuses to run without its own sandbox', () => {
       every: 100,
     })
     try {
-      for (let waited = 0; waited < 25_000 && !lines.some((l) => /no_sandbox|drew a page/.test(l)); waited += 50)
+      for (let waited = 0; waited < 25_000 && !lines.some((l) => /tried again|drew a page/.test(l)); waited += 50)
         await new Promise((resolve) => setTimeout(resolve, 50))
       // Long enough for several more looks, had it gone on looking
       await new Promise((resolve) => setTimeout(resolve, 1000))
@@ -600,14 +602,11 @@ describe('a browser that refuses to run without its own sandbox', () => {
   )
 
   test.runIf(scripts)(
-    'is run without bubblewrap, and where it refuses there too that is said once by the service, which tells the backend, asks for nothing more, and goes on',
+    'is run without bubblewrap, and where it refuses there too that is said by the service, which tells the backend, and tries again later',
     async () => {
       const refuses = saying(`${CHROME_NO_SANDBOX}\n`, 134)
       const { lines, asked, thrown } = await serve({ bwrap: refuses, browser: refuses })
-      expect(lines.filter((l) => l.includes('is run without it'))).toHaveLength(1)
-      expect(lines.filter((l) => l.includes('no_sandbox'))).toEqual([
-        `pictures: not drawn on this machine (no_sandbox: browser did not start: ${CHROME_NO_SANDBOX})`,
-      ])
+      expect(lines.filter((l) => l.includes('did not start'))).toEqual([`pictures: browser did not start: ${CHROME_NO_SANDBOX} (tried again in 1 min)`])
       expect(asked).toEqual(['pictures:_offlineDraws true', 'pictures:_offlineWanted', 'pictures:_offlineDraws false'])
       expect(thrown).toEqual([])
     },
@@ -638,12 +637,148 @@ describe('a browser that refuses to run without its own sandbox', () => {
       expect(nested.status).not.toBe(0)
       expect(nested.stderr).toMatch(/Operation not permitted|Permission denied/)
       const { lines, asked, thrown } = await serve(renderer as { bwrap: string; browser: string })
-      expect(lines.filter((l) => l.includes('is run without it'))).toHaveLength(1)
+      expect(lines.filter((l) => l.includes('is held by its own walls alone, as bubblewrap could not hold it'))).toHaveLength(1)
       expect(asked).toContain('pictures:_keepOffline')
       expect(thrown).toEqual([])
     },
     60_000,
   )
+})
+
+/** A program in a browser's place, or bubblewrap's, that is a script of the shell's. */
+const program = (script: string) => {
+  const at = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'chrome')
+  writeFileSync(at, `#!/bin/sh\n${script}\n`)
+  chmodSync(at, 0o700)
+  return at
+}
+
+describe('the walls of a browser, tried each time it starts', () => {
+  test.runIf(using).each([
+    ['WebRTC offers an address of this machine', '--webrtc-ip-handling-policy=default', /WebRTC offered an address/],
+    ['what it asks for goes to no proxy', '--no-proxy-server', /a request was not sent to the proxy that is nowhere/],
+  ])(
+    'refuse it where %s, whatever it was told',
+    async (_, told, why) => {
+      const refusing = launch({ browser: using!.browser }, [told])
+      await expect(refusing).rejects.toBeInstanceOf(WallsDown)
+      await expect(refusing).rejects.toThrow(why)
+    },
+    30_000,
+  )
+
+  test.runIf(scripts)(
+    'refuse one in which they cannot be tried',
+    async () => {
+      // It answers the first thing it is asked, and nothing after
+      const mute = program(`head -c 1 <&3 >/dev/null\nprintf '{"id":1,"result":{}}\\0' >&4\nexec cat <&3 >/dev/null`)
+      await expect(launch({ browser: mute })).rejects.toThrow(/they could not be tried in time/)
+    },
+    30_000,
+  )
+
+  test.runIf(scripts && using)(
+    'leave its pages to a grid where they do not stand, and the log says so',
+    async () => {
+      const lines: string[] = []
+      const asked: string[] = []
+      const offline = startOffline({
+        read: async () => new TextEncoder().encode('<h1>Words</h1>'),
+        ask: async (name, args) => {
+          asked.push(name === 'pictures:_offlineDraws' ? `${name} ${args.draws}` : name)
+          return name === 'pictures:_offlineWanted'
+            ? { wanted: [{ artifactId: 'a', version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null }
+            : { kept: true }
+        },
+        say: (line) => lines.push(line),
+        renderer: { browser: program(`exec '${using!.browser}' "$@" --webrtc-ip-handling-policy=default`) },
+        every: 100,
+      })
+      try {
+        await vi.waitFor(() => expect(asked).toContain('pictures:_offlineDraws false'), { timeout: 20_000, interval: 100 })
+        await new Promise((resolve) => setTimeout(resolve, 500))
+      } finally {
+        await offline.stop()
+      }
+      expect(asked).toEqual(['pictures:_offlineDraws true', 'pictures:_offlineWanted', 'pictures:_offlineDraws false'])
+      expect(lines.at(-1)).toBe(
+        'pictures: Chrome was refused, as it could let a page reach the network here (WebRTC offered an address) (tried again in 1 min)',
+      )
+    },
+    30_000,
+  )
+})
+
+describe('bubblewrap', () => {
+  test.runIf(scripts && using)(
+    'that cannot hold the browser once is tried again when the browser is next started, and the log says what holds it each time',
+    async () => {
+      const count = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'count')
+      // In its place: one that fails the first time, and then runs what it is given
+      const bwrap = program(`echo x >> '${count}'
+if [ "$(wc -l < '${count}')" -eq 1 ]; then echo 'bwrap: Creating new namespace failed: Resource temporarily unavailable' >&2; exit 1; fi
+while [ "$1" != -- ]; do shift; done; shift; exec "$@"`)
+      const lines: string[] = []
+      let looks = 0
+      const offline = startOffline({
+        read: async () => new TextEncoder().encode('<h1>Words enough to be seen</h1>'),
+        // A page at the first look and at the third, so that the browser is ended between them
+        ask: async (name) => {
+          if (name !== 'pictures:_offlineWanted') return { kept: true }
+          looks += 1
+          return {
+            wanted: looks === 1 || looks === 3 ? [{ artifactId: `a${looks}`, version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }] : [],
+            cursor: null,
+          }
+        },
+        say: (line) => lines.push(line),
+        renderer: { browser: using!.browser, bwrap },
+        every: 100,
+      })
+      try {
+        await vi.waitFor(() => expect(lines.filter((l) => l.includes('drew a page'))).toHaveLength(2), { timeout: 40_000, interval: 100 })
+      } finally {
+        await offline.stop()
+      }
+      expect(lines.filter((l) => l.includes('is held by')).map((l) => l.replace(/^pictures: \w+ /, ''))).toEqual([
+        'is held by its own walls alone, as bubblewrap could not hold it: browser did not start: bwrap: Creating new namespace failed: Resource temporarily unavailable',
+        'is held by bubblewrap, which gives it no network, and by its own walls',
+      ])
+    },
+    60_000,
+  )
+})
+
+describe('the files of a page', () => {
+  test('are read one at a time, and no more of them than a page is given, however many it asks for at once', async () => {
+    let reading = 0
+    let most = 0
+    let read = 0
+    const size = 10 * 1024 * 1024
+    const answer = answers(
+      {
+        read: async (_, limit) => {
+          reading += 1
+          most = Math.max(most, reading)
+          await new Promise((resolve) => setTimeout(resolve, 5))
+          reading -= 1
+          if (size > limit) return null
+          read += size
+          return new Uint8Array(size)
+        },
+        version: 1,
+        revision: 0,
+        state: {},
+      },
+      'https://page.invalid',
+    )
+    const given = await Promise.all(
+      Array.from({ length: 60 }, (_, n) =>
+        answer({ url: `https://page.invalid/${n}.jpg`, method: 'GET', document: false, first: false }).then((g) => g?.status),
+      ),
+    )
+    expect([most, read, given.filter((status) => status === 200).length]).toEqual([1, 6 * size, 6])
+  })
 })
 
 describe.skipIf(!using)('a page drawn on this machine', () => {
@@ -1003,6 +1138,48 @@ const roads = (udpPort: number) => {
 }
 
 describe.skipIf(everyBrowser.length === 0)('a page behind the browser’s own walls', () => {
+  test('asks the local network for no name, where it gives WebRTC a peer’s address as one', async ({ skip }) => {
+    // A name asked of the network is the one every name is made into. Heard on every card this machine has
+    let heard = 0
+    const socket = dgram.createSocket({ type: 'udp4', reuseAddr: true })
+    socket.on('message', (m) => {
+      if (m.toString('latin1').toLowerCase().includes('notfound')) heard += 1
+    })
+    const page = filesOf({
+      'index.html': `<!doctype html><h1>A peer by its name</h1><script>(async () => {
+        const [a, b] = [new RTCPeerConnection(), new RTCPeerConnection()]
+        a.createDataChannel('x'); await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription)
+        await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription)
+        await a.addIceCandidate({ candidate: 'candidate:1 1 udp 2122260223 a-peer.local 40404 typ host', sdpMid: '0', sdpMLineIndex: 0 })
+        fetch('tried.txt')
+      })()</script>`,
+    })
+    const heardOf = async (more: string[]) => {
+      heard = 0
+      given = []
+      const browser = await launch({ browser: everyBrowser[0]! }, more)
+      try {
+        await draw(browser, { read: page, version: 1, revision: 0, state: {} })
+        await new Promise((resolve) => setTimeout(resolve, 500))
+      } finally {
+        await browser.end()
+      }
+      expect(given).toContain('tried.txt')
+      return heard
+    }
+    try {
+      await new Promise<void>((resolve, reject) => socket.once('error', reject).bind(5353, () => resolve()))
+      for (const each of Object.values(os.networkInterfaces()).flat()) if (each?.family === 'IPv4') socket.addMembership('224.0.0.251', each.address)
+      // Told as before, it is heard: or this says nothing
+      const before = await heardOf(['--disable-features=MediaRouter,DialMediaRouteProvider'])
+      if (!before && process.platform !== 'linux') return skip('a query to the local network is not heard here')
+      expect(before).toBeGreaterThan(0)
+      expect(await heardOf([])).toBe(0)
+    } finally {
+      socket.close()
+    }
+  }, 60_000)
+
   test.for(everyBrowser)('reaches nothing on this machine or anywhere else, and looks up no name, in %s', { timeout: 90_000 }, async (at, { skip }) => {
     reached = []
     datagrams = 0
