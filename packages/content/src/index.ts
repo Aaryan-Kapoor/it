@@ -246,11 +246,14 @@ const NONCE = /^[A-Za-z0-9_-]{22,64}$/
  * The policy a still copy is served under: a sandbox that lets a script run and no more, the one
  * script It's own document names with `nonce` and no other, and every request it can make kept on
  * this service, as `STILL_POLICY` says. Without a nonce, as for any of its files but its first
- * document, or with one that is not one, no script at all.
+ * document, or with one that is not one, no script at all. This service is named by its own address
+ * beside `'self'`: a sandboxed document is of no origin, and Safari takes `'self'` for nothing there.
  */
 export function stillPolicy(basePort: number, host: string | null, secure = false, nonce?: string | null): string {
   const script = nonce && NONCE.test(nonce) ? `'nonce-${nonce}'` : "'none'"
-  return `sandbox ${STILL_SANDBOX}; script-src ${script}; ${STILL_POLICY}; frame-ancestors ${siteAt(basePort, host, secure, true) ?? "'none'"}`
+  const name = host !== null && host.length <= 260 ? HOST.exec(host)?.[1]?.toLowerCase() : undefined
+  const policy = name && policyHost(name) === name ? STILL_POLICY.replaceAll("'self'", `'self' ${secure ? 'https' : 'http'}://${host}`) : STILL_POLICY
+  return `sandbox ${STILL_SANDBOX}; script-src ${script}; ${policy}; frame-ancestors ${siteAt(basePort, host, secure, true) ?? "'none'"}`
 }
 /**
  * The header that marks an answer as a still copy's, for whoever passes the content service's

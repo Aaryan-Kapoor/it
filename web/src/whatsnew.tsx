@@ -356,7 +356,7 @@ export const NEWS: News[] = [
   {
     id: 'speed',
     headline: 'Smoother scrolling',
-    sentence: 'Cards show a still picture of a page once you have opened it; a page drawn by its scripts gets one only where It runs on Linux.',
+    sentence: 'Cards show a still picture of each page, opened or not; a page drawn by its scripts needs a browser on the computer It runs on.',
     picture: GridPicture,
   },
   {

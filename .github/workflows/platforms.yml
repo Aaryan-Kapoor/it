@@ -223,6 +223,13 @@ jobs:
         with:
           name: it-programs
           path: ${{ runner.temp }}/it-programs
+      # This browser shows the grid, and draws what the service has nothing to draw with.
+      - name: Prepare a browser to check the pictures
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install chromium --only-shell
+          echo "IT_E2E_PICTURES=$RUNNER_TEMP/pictures" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = macOS ]; then npx playwright install webkit; fi
       - name: Set It up as a person does, and have the system keep it
         env:
           PROGRAM: ${{ matrix.program }}
@@ -230,3 +237,17 @@ jobs:
           chmod +x "$RUNNER_TEMP/it-programs/$PROGRAM"
           IT_BIN="$RUNNER_TEMP/it-programs/$PROGRAM" node e2e/service.mjs
 
+      # The unit tests run on one kind of Mac. What WebKit lets a page do is its version's, so it is tried on both
+      - name: Try every way out of a Mac's own WebKit
+        if: runner.os == 'macOS'
+        run: |
+          npm run -s generate
+          npx vitest run packages/cli/offline.test.ts -t "own WebKit"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures-${{ matrix.os }}
+          path: ${{ runner.temp }}/pictures/*.png
+          retention-days: 3
+          if-no-files-found: error

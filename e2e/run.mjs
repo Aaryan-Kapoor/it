@@ -4031,9 +4031,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     const atFirst = await shows(frame)
     await frame.locator('#note').fill(words('half a thought'))
     await frame.locator('#ok').check()
-    // With the keys, as a person comes to a list before choosing from it
+    // Come to first, as a person comes to a list, and chosen from by name: an arrow key only opens a list on a Mac
     await frame.locator('#item').focus()
-    await page.keyboard.press('ArrowDown')
+    await frame.locator('#item').selectOption('Milk')
     const changed = await shows(frame)
     await new Promise((done) => setTimeout(done, 400))
     await goTo(slug)
@@ -6118,8 +6118,20 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const connectorR = startConnector(R, { IT_URL: way.origin })
   await awaited('the connector of the machine whose app is to be disconnected did not start', async () => reachable((await connectorOf(R)) ?? {}), 15_000)
   noteSecret('a connector’s token', connectorTokenIn(R))
-  /** The person chooses, or disconnects, Claude Code for that machine, as the owner's browser does. */
-  const claudeOnR = (on, asOwner) => answerTo('mutation', 'machines:toggle', { machineId: relayed.machine, harness: 'claude-code', on }, asOwner)
+  /**
+   * The person chooses, or disconnects, Claude Code for that machine, as the owner's browser does,
+   * and again where it was not taken: each conversation this run asks about below is written to the
+   * machine's record, and a choice made among many of them can lose its place to them every time
+   * the backend tries it.
+   */
+  const claudeOnR = async (on, asOwner) => {
+    let said
+    await until(async () => {
+      said = await answerTo('mutation', 'machines:toggle', { machineId: relayed.machine, harness: 'claude-code', on }, asOwner)
+      return said === 'answered'
+    }, 10_000)
+    return said
+  }
   const modR = addon(R, 'claude-code', sessionR)
   /** Whether the connector listens for a conversation that has never asked before and says now that it is there: it does while the app is chosen, and not once it has heard that it is not. */
   let neverSeen = 0

@@ -993,6 +993,9 @@ export default defineSchema({
     // Whose they are, for a screen's grid
     .index('by_user', ['userId']),
   pictureFiles: defineTable({ userId: v.id('users'), bytes: v.bytes() }).index('by_user', ['userId']),
+  // The version and state of a page that the machine It runs on tried to draw and could not, the
+  // last of each page: a screen that shows its card may draw that one (pictures.ts)
+  undrawn: defineTable({ artifactId: v.id('artifacts'), version: v.number(), revision: v.number() }).index('by_artifact', ['artifactId']),
 
   notifications: defineTable({
     userId: v.id('users'),
@@ -1140,6 +1143,8 @@ export default defineSchema({
     addresses: v.array(v.string()),
     background: v.optional(v.boolean()),
     usage: v.optional(v.boolean()),
+    /** Whether the machine It runs on has something to draw the pictures of pages with (pictures.ts), and it starts. */
+    draws: v.optional(v.boolean()),
     /** Raised when reporting stops, so earlier notes cannot be collected while their deletion waits. */
     usageGeneration: v.optional(v.number()),
     /** Whether the door, being open to the network, answers the person's tailnet and nothing else. */
