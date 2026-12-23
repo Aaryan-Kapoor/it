@@ -656,6 +656,7 @@ const program = (script: string) => {
 describe('the walls of a browser, tried each time it starts', () => {
   test.runIf(using).each([
     ['WebRTC offers an address of this machine', '--webrtc-ip-handling-policy=default', /WebRTC offered an address/],
+    ['WebRTC offers none and sends all the same', '--webrtc-ip-handling-policy=default_public_interface_only', /WebRTC sent something/],
     ['what it asks for goes to no proxy', '--no-proxy-server', /a request was not sent to the proxy that is nowhere/],
   ])(
     'refuse it where %s, whatever it was told',
@@ -668,27 +669,34 @@ describe('the walls of a browser, tried each time it starts', () => {
   )
 
   test.runIf(using)(
-    'are waited for in each page before it is given anything, as one may stand only a moment after a page is opened',
+    'are given a moment to stand, as one may only a moment after a page is opened',
     async () => {
-      const browser = await launch({ browser: using!.browser })
-      const sent: string[] = []
-      const send = browser.send.bind(browser)
-      // As Edge on Windows and macOS: the first two times it is asked in a page, WebRTC offers an address
-      browser.send = async (method, params, session) => {
-        const asked = method === 'Runtime.evaluate' && String(params?.expression).includes('RTCPeerConnection')
-        sent.push(asked ? 'WebRTC' : method)
-        const said = await send(method, params, session)
-        return asked && sent.filter((s) => s === 'WebRTC').length < 3 ? { result: { value: 'some' } } : said
-      }
-      try {
-        const came = await draw(browser, { read: filesOf({ 'index.html': '<h1>Words</h1><p>And more</p>' }), version: 1, revision: 0, state: {} })
-        expect('picture' in came).toBe(true)
-        expect(sent.filter((s) => s === 'WebRTC' || s === 'Page.navigate')).toEqual(['WebRTC', 'WebRTC', 'WebRTC', 'Page.navigate'])
-      } finally {
-        await browser.end()
-      }
+      // As Edge on Windows and macOS: the first two times it is asked, WebRTC offers an address
+      let asked = 0
+      const browser = await launch({ browser: using!.browser }, [], (begun) => {
+        const send = begun.send.bind(begun)
+        begun.send = async (method, params, session) => {
+          const said = await send(method, params, session)
+          return method === 'Runtime.evaluate' && ++asked < 3 ? { result: { value: true } } : said
+        }
+      })
+      await browser.end()
+      expect(asked).toBe(3)
     },
-    60_000,
+    30_000,
+  )
+
+  test.runIf(using && sandboxed)(
+    'are no reason to refuse it where there is no network to try them on',
+    async () => {
+      // The browser and what starts it in a network of their own, with nothing on it: as this machine with its network off
+      const offline = program(`exec '${(renderer as { bwrap: string }).bwrap}' --dev-bind / / --unshare-net -- '${using!.browser}' "$@"`)
+      const started = await launch({ browser: offline }).catch((err: unknown) => err)
+      // Where a system lets nothing in bubblewrap make a sandbox of its own, this cannot be tried so
+      if (refused) expect(started).toBeInstanceOf(NoSandbox)
+      else await (started as Awaited<ReturnType<typeof launch>>).end()
+    },
+    30_000,
   )
 
   test.runIf(scripts)(
@@ -757,6 +765,134 @@ describe('drawing that is stopped', () => {
       expect(lines.filter((l) => /drew|tried again/.test(l))).toEqual([])
     },
     30_000,
+  )
+})
+
+/**
+ * Chrome as an organisation manages it: with these policies of its own, seen by the program it is
+ * given back as alone. A CI runner is told them as a managed computer is; anywhere else they are
+ * laid over the folder they are in for that program alone, and nothing on the machine is changed.
+ */
+const CHROME = '/opt/google/chrome/chrome'
+const managed = (policy: Record<string, unknown>): { browser: string; undo: () => void } | null => {
+  if (process.platform !== 'linux' || !existsSync(CHROME)) return null
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'it-offline-'))
+  mkdirSync(path.join(folder, 'chrome/policies/managed'), { recursive: true })
+  const file = path.join(folder, 'chrome/policies/managed/it-test.json')
+  writeFileSync(file, JSON.stringify(policy))
+  if (process.env.CI) {
+    const there = '/etc/opt/chrome/policies/managed'
+    expect(spawnSync('sudo', ['-n', 'mkdir', '-p', there]).status).toBe(0)
+    expect(spawnSync('sudo', ['-n', 'cp', file, there]).status).toBe(0)
+    return { browser: CHROME, undo: () => void spawnSync('sudo', ['-n', 'rm', `${there}/it-test.json`]) }
+  }
+  if (!sandboxed || refused || !existsSync('/etc/opt')) return null
+  const { bwrap } = renderer as { bwrap: string }
+  return { browser: program(`exec '${bwrap}' --dev-bind / / --bind '${folder}' /etc/opt -- '${CHROME}' "$@"`), undo: () => {} }
+}
+
+describe('a page in a browser an organisation manages', () => {
+  test('is drawn in none that would send past the walls, though it offers no address', async ({ skip }) => {
+    const chrome = managed({ WebRtcIPHandling: 'default_public_interface_only' })
+    if (!chrome) return skip('no Chrome here that can be managed for a test')
+    try {
+      await expect(launch({ browser: chrome.browser })).rejects.toThrow(/WebRTC sent something/)
+    } finally {
+      chrome.undo()
+    }
+  }, 60_000)
+
+  test('has no WebRTC, in itself or in any frame it has or makes, and sends nothing, where a policy for its address alone lets WebRTC go where it likes', async ({
+    skip,
+  }) => {
+    const chrome = managed({ WebRtcIPHandlingUrl: [{ url: 'https://*', handling: 'default' }] })
+    if (!chrome) return skip('no Chrome here that can be managed for a test')
+    // An address of this machine's on its network, as a page would send to one elsewhere
+    const card = Object.values(os.networkInterfaces())
+      .flat()
+      .find((i) => i?.family === 'IPv4' && !i.internal)
+    const outside = dgram.createSocket('udp4')
+    let sent = 0
+    outside.on('message', () => sent++)
+    await new Promise<void>((resolve) => outside.bind(0, card?.address ?? '127.0.0.1', resolve))
+    // What each says of itself, asked for as a file of the page's, and what it tries where WebRTC is there
+    const code = (name: string) => `{
+      const has = [typeof RTCPeerConnection, typeof webkitRTCPeerConnection].some((kind) => kind !== 'undefined')
+      const says = (what) => fetch('https://page.invalid/says/${name}-' + what).catch(() => {})
+      says(has ? 'has' : 'none')
+      if (has) { const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:${card?.address ?? '127.0.0.1'}:${outside.address().port}' }] }); pc.createDataChannel(''); pc.setLocalDescription() }
+    }`
+    const inside = (name: string) => `<script>${code(name)}</script>`
+    const quoted = (html: string) => JSON.stringify(html).replaceAll('</', '<\\/')
+    const read = filesOf({
+      'index.html': `<!doctype html><script>${code('page')}</script><h1>Words</h1><p>And more</p>
+        <iframe src="file.html"></iframe>
+        <iframe srcdoc="${inside('srcdoc').replaceAll('"', '&quot;')}"></iframe>
+        <iframe src="data:text/html,${encodeURIComponent(inside('data'))}"></iframe>
+        <script>
+          const frame = () => document.body.appendChild(document.createElement('iframe'))
+          const says = (name, what) => fetch('says/' + name + '-' + what).catch(() => {})
+          // One with no address, read at once, before anything could have been put in it
+          try { const bare = frame().contentWindow; says('bare', bare.RTCPeerConnection || bare.webkitRTCPeerConnection ? 'has' : 'none') } catch (e) { says('bare', 'closed') }
+          // One written by script
+          try { const written = frame().contentDocument; written.open(); written.write(${quoted(inside('written'))}); written.close() } catch (e) { says('written', 'closed') }
+          frame().src = URL.createObjectURL(new Blob([${quoted(inside('blob'))}], { type: 'text/html' }))
+          frame().src = 'javascript:' + ${JSON.stringify(quoted(inside('javascript')))}
+          setTimeout(() => { frame().srcdoc = ${quoted(inside('late'))} }, 300)
+          for (const [name, made] of [['worker', Worker], ['shared', SharedWorker]]) try { new made(URL.createObjectURL(new Blob([${quoted(code('NAME'))}.replaceAll('NAME', name)], { type: 'text/javascript' }))) } catch (e) { says(name, 'closed') }
+        </script>`,
+      // One that moves itself on once, and says so again
+      'file.html': `<script>${code('file')}; setTimeout(() => { location.href = 'moved.html' }, 200)</script><iframe src="nested.html"></iframe>`,
+      'moved.html': inside('moved'),
+      'nested.html': inside('nested'),
+    })
+    let browser: Awaited<ReturnType<typeof launch>> | undefined
+    try {
+      browser = await launch({ browser: chrome.browser })
+      given = []
+      const came = await draw(browser, { read, version: 1, revision: 0, state: {} })
+      expect('picture' in came).toBe(true)
+      const said = [...new Set(given)].filter((f) => f.startsWith('says/')).map((f) => f.slice(5))
+      console.log(`  frames under a policy of their own: ${said.sort().join(' ')}, datagrams ${sent}`)
+      expect(said.filter((s) => s.endsWith('-has'))).toEqual([])
+      expect(said).toEqual(expect.arrayContaining(['page', 'file', 'moved', 'nested', 'srcdoc', 'blob', 'late', 'worker'].map((name) => `${name}-none`)))
+      // What may or may not run in a sandboxed page says so either way
+      expect(said).toEqual(expect.arrayContaining([expect.stringMatching(/^bare-(none|closed)$/), expect.stringMatching(/^written-(none|closed)$/)]))
+      expect(sent).toBe(0)
+    } finally {
+      await browser?.end()
+      chrome.undo()
+      outside.close()
+    }
+  }, 60_000)
+})
+
+describe('drawing that is stopped while its browser hangs', () => {
+  test.runIf(scripts)(
+    'ends it at once, whether or not it has ever answered',
+    async () => {
+      for (const says of ['', `head -c 1 <&3 >/dev/null\nprintf '{"id":1,"result":{}}\\0' >&4\n`]) {
+        const noted = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'pid')
+        const offline = startOffline({
+          read: async () => new TextEncoder().encode('<h1>Words</h1>'),
+          ask: async (name) =>
+            name === 'pictures:_offlineWanted'
+              ? { wanted: [{ artifactId: 'a', version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null }
+              : { kept: true },
+          say: () => {},
+          renderer: { browser: program(`echo $$ > '${noted}'\n${says}exec cat <&3 >/dev/null`) },
+          every: 20,
+        })
+        const pid = () => (existsSync(noted) ? Number(readFileSync(noted, 'utf8')) : 0)
+        await vi.waitFor(() => expect(pid()).toBeGreaterThan(0), { timeout: 10_000, interval: 10 })
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        const began = Date.now()
+        await offline.stop()
+        expect(Date.now() - began).toBeLessThan(4000)
+        expect(() => process.kill(pid(), 0)).toThrow('ESRCH')
+      }
+    },
+    60_000,
   )
 })
 
@@ -1197,26 +1333,27 @@ describe.skipIf(everyBrowser.length === 0)('a page behind the browser’s own wa
     socket.on('message', (m) => {
       if (m.toString('latin1').toLowerCase().includes('notfound')) heard += 1
     })
-    const page = filesOf({
-      'index.html': `<!doctype html><h1>A peer by its name</h1><script>(async () => {
-        const [a, b] = [new RTCPeerConnection(), new RTCPeerConnection()]
-        a.createDataChannel('x'); await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription)
-        await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription)
-        await a.addIceCandidate({ candidate: 'candidate:1 1 udp 2122260223 a-peer.local 40404 typ host', sdpMid: '0', sdpMLineIndex: 0 })
-        fetch('tried.txt')
-      })()</script>`,
-    })
+    // In a blank page, as a page that is drawn has no WebRTC to give a name to
+    const named = `(async () => {
+      const [a, b] = [new RTCPeerConnection(), new RTCPeerConnection()]
+      a.createDataChannel('x'); await a.setLocalDescription(); await b.setRemoteDescription(a.localDescription)
+      await b.setLocalDescription(); await a.setRemoteDescription(b.localDescription)
+      await a.addIceCandidate({ candidate: 'candidate:1 1 udp 2122260223 a-peer.local 40404 typ host', sdpMid: '0', sdpMLineIndex: 0 })
+      return 'named'
+    })()`
     const heardOf = async (more: string[]) => {
       heard = 0
-      given = []
       const browser = await launch({ browser: everyBrowser[0]! }, more)
       try {
-        await draw(browser, { read: page, version: 1, revision: 0, state: {} })
-        await new Promise((resolve) => setTimeout(resolve, 500))
+        const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' })
+        const { sessionId } = (await browser.send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId: string }
+        expect(await browser.send('Runtime.evaluate', { expression: named, awaitPromise: true, returnByValue: true }, sessionId)).toMatchObject({
+          result: { value: 'named' },
+        })
+        await new Promise((resolve) => setTimeout(resolve, 1000))
       } finally {
         await browser.end()
       }
-      expect(given).toContain('tried.txt')
       return heard
     }
     try {

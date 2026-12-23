@@ -9,8 +9,9 @@
 // it is walled in by what it is told as it starts: no name is looked up, and every connection it
 // would make goes to a proxy whose name is never looked up, this machine's own addresses included,
 // with WebRTC sent only through that proxy and QUIC off. That these walls stand is tried each time it
-// starts (`prove`), and of WebRTC in each blank page before it is given what is to be drawn
-// (`silent`), and it draws nothing where they do not. On Linux it runs inside bubblewrap as well,
+// starts (`prove`), and it draws nothing where they are seen not to. An organisation that manages the
+// browser may still say other than It of WebRTC, so WebRTC is taken from every page and frame before
+// anything of the page runs there (`WITHOUT_WEBRTC`). On Linux it runs inside bubblewrap as well,
 // where that can hold it, which gives it no network but a loopback of its own with nothing on it, no
 // home, and nothing of the disk but what a browser needs to run, read only. On a Mac with no such
 // browser, the system's own WebKit draws, behind walls of the same kind (webkit.ts). It runs below
@@ -32,6 +33,7 @@
 // browser that shows the grid draw, with none of their scripts run (convex/pictures.ts). Nothing is
 // downloaded or installed for any of it.
 import { type ChildProcess, spawn } from 'node:child_process'
+import dgram from 'node:dgram'
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import net, { type AddressInfo } from 'node:net'
@@ -485,85 +487,103 @@ export class NoSandbox extends Error {}
 /** A browser that would let a page reach the network, whatever it was told: one whose settings an organisation manages can. It is given no page. */
 export class WallsDown extends Error {}
 
-/** A port of this machine's own, opened to see whether what is started for pictures can reach it: whether anything has come, and what closes it. */
-export async function listening(): Promise<{ port: number; came(): boolean; close(): void }> {
+/** Ports of this machine's own, opened to see whether what is started for pictures can reach them: whether anything has come since last asked, and what closes them. */
+export async function listening(): Promise<{ tcp: number; udp: number; came(): boolean; close(): void }> {
   let came = false
   const server = net.createServer((socket) => {
     came = true
     socket.destroy()
   })
-  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
-  return { port: (server.address() as AddressInfo).port, came: () => came, close: () => void server.close() }
+  const socket = dgram.createSocket('udp4').on('message', () => {
+    came = true
+  })
+  const close = () => {
+    server.close()
+    socket.close()
+  }
+  try {
+    await Promise.all([
+      new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve)),
+      new Promise<void>((resolve, reject) => socket.once('error', reject).bind(0, '127.0.0.1', resolve)),
+    ])
+  } catch (err) {
+    close()
+    throw err
+  }
+  const since = () => {
+    const had = came
+    came = false
+    return had
+  }
+  return { tcp: (server.address() as AddressInfo).port, udp: socket.address().port, came: since, close }
 }
 
-/** How long a browser has to start, its walls have to show that they stand, and WebRTC has of that, in all and each time it is asked: long, as a slow or busy machine takes long. */
+/** How long a browser has to start, and its walls to show that they stand: long, as a slow or busy machine takes long. */
 const START_MS = 30_000
 const PROVE_MS = 15_000
-const SILENT_MS = 10_000
-const ASKED_MS = 5000
-
-/**
- * Waits until WebRTC offers a blank page no address, and throws where it goes on doing so or does
- * not say. A browser may take up what it was told of WebRTC only a moment after a page is opened,
- * as Edge does on Windows and macOS, so each page is asked before it is given what is to be drawn.
- * In bubblewrap there is no network for WebRTC to look for an address on, and it never says that it
- * has found none: that it offers none for a moment is enough there, where the system holds the wall.
- */
-async function silent(browser: Browser, sessionId: string): Promise<void> {
-  const inside = !browser.numbered
-  const expression = `new Promise((done) => {
-    if (typeof RTCPeerConnection === 'undefined') return done('none')
-    const pc = new RTCPeerConnection()
-    const say = (what) => (pc.close(), done(what))
-    pc.onicecandidate = (e) => e.candidate && say('some')
-    pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && say('none')
-    pc.createDataChannel('')
-    pc.setLocalDescription()
-    setTimeout(say, ${inside ? 500 : ASKED_MS}, '${inside ? 'none' : 'untold'}')
-  })`
-  let last: unknown
-  for (const end = Date.now() + SILENT_MS; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) {
-    const said = (await browser.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)) as {
-      result?: { value?: unknown }
-    }
-    last = said.result?.value
-    if (last === 'none') return
-  }
-  throw new WallsDown(refusal(last === 'some' ? 'WebRTC offered an address' : 'WebRTC did not say what it offers'))
-}
-const refusal = (why: string) => `refused, as it could let a page reach the network here (${why})`
 
 /**
  * Tries the browser's walls in a blank page of It's own, and throws where one does not stand or
- * nothing can be told: WebRTC has to offer no address, and a request to a port of this machine's
- * has to end at the proxy that is nowhere.
+ * could not be tried. A request to a port of this machine's has to end at the proxy that is nowhere.
+ * And WebRTC, given a server on another such port to ask for its address, has to offer no address
+ * and send that server nothing. It is asked until it does neither, as Edge on Windows and macOS
+ * takes up what it was told of WebRTC a moment after a page is opened. With no network to send on
+ * it says nothing at all, which is no reason to refuse the browser: no page is given WebRTC. Nor is
+ * it asked in bubblewrap, where there is no network ever.
  */
 async function prove(browser: Browser): Promise<void> {
-  const port = await listening()
+  const ports = await listening()
   let late: NodeJS.Timeout | undefined
+  let why = 'its walls could not be tried in time'
+  let over = false
   const tried = async (): Promise<void> => {
     const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' })
     const { sessionId } = (await browser.send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId: string }
-    await silent(browser, sessionId)
-    const { errorText } = await browser.send('Page.navigate', { url: `http://127.0.0.1:${port.port}/` }, sessionId)
+    const expression = `new Promise((done) => {
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${ports.udp}' }] })
+      const say = (offered) => setTimeout(() => (pc.close(), done(offered)), 100)
+      pc.onicecandidate = (e) => e.candidate && say(true)
+      pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && say(false)
+      pc.createDataChannel('')
+      pc.setLocalDescription()
+      setTimeout(say, 3000, false)
+    })`
+    while (browser.numbered && !over) {
+      const said = (await browser.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)) as {
+        result?: { value?: unknown }
+      }
+      const sent = ports.came()
+      if (said.result?.value === false && !sent) break
+      why =
+        said.result?.value === true ? 'WebRTC offered an address' : sent ? 'WebRTC sent something past the proxy that is nowhere' : 'WebRTC could not be tried'
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    const { errorText } = await browser.send('Page.navigate', { url: `http://127.0.0.1:${ports.tcp}/` }, sessionId)
     await browser.send('Target.closeTarget', { targetId })
-    if (errorText !== 'net::ERR_PROXY_CONNECTION_FAILED') throw new WallsDown(refusal('a request was not sent to the proxy that is nowhere'))
-    if (port.came()) throw new WallsDown(refusal('something reached this machine'))
+    if (errorText !== 'net::ERR_PROXY_CONNECTION_FAILED' || ports.came()) throw new Error('a request was not sent to the proxy that is nowhere')
   }
   try {
     await Promise.race([
       tried(),
       new Promise<never>((_, reject) => {
-        late = setTimeout(() => reject(new WallsDown(refusal('its walls could not be tried in time'))), PROVE_MS)
+        late = setTimeout(() => reject(new Error(why)), PROVE_MS)
       }),
     ])
   } catch (err) {
-    throw err instanceof WallsDown ? err : new WallsDown(refusal(`its walls could not be tried: ${err instanceof Error ? err.message : err}`))
+    throw new WallsDown(`refused, as it could let a page reach the network here (${err instanceof Error ? err.message : err})`)
   } finally {
+    over = true
     clearTimeout(late)
-    port.close()
+    ports.close()
   }
 }
+
+/**
+ * Takes WebRTC from a page before anything of it runs, in every frame it has or makes: what a
+ * browser is told of WebRTC may be overruled by whoever manages it, and what is not there sends
+ * nothing. Workers have none to begin with.
+ */
+const WITHOUT_WEBRTC = 'delete globalThis.RTCPeerConnection; delete globalThis.webkitRTCPeerConnection'
 
 /** Of what the browser wrote as it ended, the line that says why: where its own sandbox could not be set up, that one. */
 export function whyNotStarted(told: string): { line: string; sandbox: boolean } {
@@ -589,10 +609,14 @@ const OVER_3_AND_4 = 'exec "$@" 3<&0 4>&1 </dev/null >/dev/null'
 /**
  * Starts the browser, in bubblewrap where it is given one, at a low priority, and tries its walls;
  * or throws where it does not come up, with the line that says why, or where a wall does not stand. Outside bubblewrap its profile is a folder of its
- * own, which is removed once it has ended. `more` is for tests: more of what the browser is started
- * with.
+ * own, which is removed once it has ended. `begun` is given it at once, to be ended before it has
+ * come up. `more` is for tests: more of what the browser is started with.
  */
-export async function launch(renderer: { browser: string; bwrap?: string }, more: string[] = []): Promise<Browser> {
+export async function launch(
+  renderer: { browser: string; bwrap?: string },
+  more: string[] = [],
+  begun: (browser: Browser) => void = () => {},
+): Promise<Browser> {
   const over = (command: string[], env?: NodeJS.ProcessEnv) =>
     spawn('/bin/sh', ['-c', OVER_3_AND_4, 'sh', ...command], { stdio: ['pipe', 'pipe', 'pipe'], env })
   let child: ChildProcess
@@ -619,6 +643,7 @@ export async function launch(renderer: { browser: string; bwrap?: string }, more
   })
   child.stderr?.on('error', () => {})
   const browser = new Browser(child, child.stdin, child.stdout, !renderer.bwrap)
+  begun(browser)
   // Its profile goes once it has: what it ran is ending meanwhile, and is waited for a moment
   if (profile) {
     const folder = profile
@@ -657,7 +682,8 @@ export async function launch(renderer: { browser: string; bwrap?: string }, more
 }
 
 /** What draws, started: WebKit where that is what there is, and otherwise a browser of Chrome's family. */
-const start = (renderer: { browser: string; bwrap?: string }): Promise<Browser | WebKit> => (renderer.browser === OSASCRIPT ? WebKit.start() : launch(renderer))
+const start = (renderer: { browser: string; bwrap?: string }, begun: (browser: Browser | WebKit) => void): Promise<Browser | WebKit> =>
+  renderer.browser === OSASCRIPT ? WebKit.start({}, begun) : launch(renderer, [], begun)
 
 /** A page to draw: its files, by path, its version, and its kept state as It's script is given it. */
 export interface PageToDraw {
@@ -810,17 +836,24 @@ async function openIn(browser: Browser, page: PageToDraw, scheme: 'light' | 'dar
     const load = new Promise<void>((resolve) => {
       loaded = resolve
     })
+    /** Takes WebRTC from a page or a frame, and from the frames in it, before anything of them runs. */
+    const strip = async (on: string) => {
+      await ask('Page.enable', {}, on)
+      await ask('Page.addScriptToEvaluateOnNewDocument', { source: WITHOUT_WEBRTC }, on)
+    }
     /** A frame or worker the page started, held until its requests are answered here: then let go on. A window is closed. */
     const adopt = async (child: { sessionId: string; targetInfo: { type: string; targetId: string } }) => {
       sessions.add(child.sessionId)
       if (child.targetInfo.type === 'page') return void browser.send('Target.closeTarget', { targetId: child.targetInfo.targetId }).catch(() => {})
       await ask('Fetch.enable', { patterns: [{ urlPattern: '*' }] }, child.sessionId).catch(() => {})
       await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, child.sessionId).catch(() => {})
+      // One that WebRTC cannot be taken from is never let go on
+      if (!/work/.test(child.targetInfo.type)) await strip(child.sessionId)
       await ask('Runtime.runIfWaitingForDebugger', {}, child.sessionId).catch(() => {})
     }
     stop = browser.hear((m) => {
       if (!m.sessionId || !sessions.has(m.sessionId)) return
-      if (m.method === 'Target.attachedToTarget') void adopt(m.params as { sessionId: string; targetInfo: { type: string; targetId: string } })
+      if (m.method === 'Target.attachedToTarget') void adopt(m.params as { sessionId: string; targetInfo: { type: string; targetId: string } }).catch(() => {})
       else if (m.method === 'Page.loadEventFired' && m.sessionId === session) loaded()
       else if (m.method === 'Page.javascriptDialogOpening') void ask('Page.handleJavaScriptDialog', { accept: false }, m.sessionId).catch(() => {})
       else if (m.method === 'Fetch.requestPaused')
@@ -836,11 +869,9 @@ async function openIn(browser: Browser, page: PageToDraw, scheme: 'light' | 'dar
       const body = Buffer.from(given.body).toString('base64')
       return ask('Fetch.fulfillRequest', { requestId, responseCode: given.status, responseHeaders, body }, on).catch(() => {})
     }
-    // In bubblewrap it was tried as the browser started, and the system holds it
-    if (browser.numbered) await silent(browser, session)
     await ask('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
     await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
-    await ask('Page.enable')
+    await strip(session)
     await ask('Emulation.setDeviceMetricsOverride', { width: ACROSS, height: DOWN, deviceScaleFactor: 1, mobile: false })
     const show = async (scheme: 'light' | 'dark') => {
       await ask('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] })
@@ -1021,15 +1052,21 @@ export function startOffline({
     )
       told = draws
   }
+  /** The browser started last, from before it has come up, so that stopping never waits for one that hangs. */
+  let starting: Browser | WebKit | null = null
+  const begin = (begun: Browser | WebKit) => {
+    starting = begun
+    if (stopped) void begun.end()
+  }
   /** What holds the browser started last, as the log was last told. */
   let held = ''
   /** Starts the browser: in bubblewrap where there is one, tried again each time, and without it that once where it cannot hold the browser. */
   const startUp = async (made: { browser: string; bwrap?: string }): Promise<Browser | WebKit> => {
     let without = ''
-    const up = await start(made).catch((err) => {
+    const up = await start(made, begin).catch((err) => {
       if (!(err instanceof NoSandbox) || !made.bwrap || stopped) throw err
       without = `, as bubblewrap could not hold it: ${err.message}`
-      return start({ browser: made.browser })
+      return start({ browser: made.browser }, begin)
     })
     const by = made.bwrap && !without ? 'bubblewrap, which gives it no network, and by its own walls' : `its own walls alone${without}`
     if (by !== held) say(`pictures: ${browserName(made.browser)} is held by ${by}`)
@@ -1115,11 +1152,8 @@ export function startOffline({
       if (!browser) {
         try {
           browser = await startUp(renderer)
-          // Stopped while it was starting, when there was no browser yet to end: it is ended now, and nothing is drawn
-          if (stopped) {
-            await endBrowser()
-            return false
-          }
+          // Stopped, and so ended, while it was starting: nothing is drawn
+          if (stopped) return false
           notStarted = 0
           await tell(true)
         } catch (err) {
@@ -1222,6 +1256,7 @@ export function startOffline({
     async stop() {
       stopped = true
       if (timer) clearTimeout(timer)
+      await starting?.end()
       await endBrowser()
       await running
     },

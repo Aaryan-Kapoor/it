@@ -5,11 +5,12 @@
 //
 // WebKit is walled in before it is given any page: a list of rules blocks every address but the
 // page's own; what no such list covers, WebRTC and connections made ahead of a request, is turned
-// off; and every connection is sent to a proxy that is nowhere, which WebKit takes from macOS 14.
-// Where one of these walls cannot be put up, or does not stand when it is tried, it draws nothing, and an older Mac with no other
-// browser has nothing to draw with. It keeps nothing of a page. The policy and the sandboxed frame
-// that hold a page in Chrome hold it here (offline.ts), and keep it from opening a window or an app
-// for a link. Each page is drawn in a process of its own.
+// off; and connections to other computers are sent to a proxy that is nowhere, which WebKit takes
+// from macOS 14. Where one of these cannot be set, or one of those tried as it starts does not
+// stand (`walls`), it draws nothing, and an older Mac with no other browser has nothing to draw
+// with. It keeps nothing of a page. The policy and the sandboxed frame that hold a page in Chrome
+// hold it here (offline.ts), and keep it from opening a window or an app for a link. Each page is
+// drawn in a process of its own.
 import { type ChildProcess, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { ACROSS, type Asked, answers, DOWN, type Given, HOLDER, LOAD_MS, listening, type Open, type PageToDraw, WallsDown } from './offline'
@@ -251,8 +252,9 @@ export class WebKit {
   private constructor(private readonly changed: Changed) {}
 
   /** Throws where a helper does not come up with its walls, with why, or where one of them does not stand, which is tried each time in a helper of its own. */
-  static async start(changed: Changed = {}): Promise<WebKit> {
+  static async start(changed: Changed = {}, begun: (webkit: WebKit) => void = () => {}): Promise<WebKit> {
     const webkit = new WebKit(changed)
+    begun(webkit)
     if (!changed.proved) await webkit.prove()
     return webkit
   }
@@ -268,22 +270,22 @@ export class WebKit {
   }
 
   private async prove(): Promise<void> {
-    const port = await listening()
+    const ports = await listening()
     let said: string | null = null
     const headers = { 'content-type': 'text/html', 'access-control-allow-origin': '*' }
     try {
       const up = await this.up(async ({ url }) => {
         const holder = url === `${ORIGIN}/${HOLDER}`
         if (!holder) said = decodeURIComponent(url.slice(`${ORIGIN}/said/`.length))
-        return { status: 200, headers, body: holder ? walls(port.port) : '' }
+        return { status: 200, headers, body: holder ? walls(ports.tcp) : '' }
       })
       await up.ask({ open: `${ORIGIN}/${HOLDER}`, show: 'dark' })
       for (let waited = 0; waited < 3000 && said === null; waited += 100) await up.ask({ wait: 100 })
     } finally {
-      port.close()
+      ports.close()
       await this.end()
     }
-    const why = said === null ? 'its walls could not be tried' : said ? `a page was given ${said}` : port.came() ? 'something reached this machine' : null
+    const why = said === null ? 'its walls could not be tried' : said ? `a page was given ${said}` : ports.came() ? 'something reached this machine' : null
     if (why) throw new WallsDown(`refused, as it could let a page reach the network here (${why})`)
   }
 
