@@ -414,12 +414,21 @@ export const replayGrant = mutation({
  * Old clients have no grant: an existing receipt can be confirmed, but an unknown old id
  * cannot safely be accepted because its previous receipt may already have expired.
  */
-export async function replayAllowed(ctx: MutationCtx, c: Browser, artifactId: Id<'artifacts'>, clientActionId: string, until?: number) {
-  const existing = await ctx.db
-    .query('actions')
-    .withIndex('by_artifact_client', (q) => q.eq('artifactId', artifactId).eq('clientActionId', clientActionId))
-    .first()
-  if (existing) return
+export async function replayAllowed(
+  ctx: MutationCtx,
+  c: Browser,
+  artifactId: Id<'artifacts'>,
+  clientActionId: string,
+  until?: number,
+  /** What was done on the page just before it, by its id, where that may still be on its way. */
+  behind?: string,
+) {
+  const has = (id: string) =>
+    ctx.db
+      .query('actions')
+      .withIndex('by_artifact_client', (q) => q.eq('artifactId', artifactId).eq('clientActionId', id))
+      .first()
+  if (await has(clientActionId)) return
   if (until === undefined)
     fail(
       'conflict',
@@ -428,7 +437,11 @@ export async function replayAllowed(ctx: MutationCtx, c: Browser, artifactId: Id
     )
   if (until <= Date.now() || !(c.session.replayUntil ?? []).includes(until))
     fail('conflict', 'This saved request is too old to retry safely. Check what your agent received before sending it again.')
+  // The browser sends it again once it has heard what became of the one before: taken now, it would be ahead of it for good
+  if (behind !== undefined && !(await has(behind))) fail('behind', 'What was done before this has not arrived yet.')
 }
+/** What was done on the page just before this, by its id, where the browser has not heard yet that It has it. */
+export const behindArg = v.optional(v.string())
 
 const clickArgs = {
   artifactId: v.id('artifacts'),
@@ -438,6 +451,7 @@ const clickArgs = {
   /** When the person made it, by the backend's clock as the browser knew it, and how far out that can be (see `madeAt`). */
   madeAt: v.optional(v.number()),
   madeWithin: v.optional(v.number()),
+  behind: behindArg,
   /** The files the action carries beside its data, taken for it beforehand (files.ts). */
   attachment: v.optional(v.id('attachments')),
   envelope: v.object({
@@ -453,7 +467,7 @@ const clickArgs = {
 }
 async function takeClick(
   ctx: MutationCtx,
-  { artifactId, displayKey, envelope, replayUntil, expectedSession, attachment, madeAt: said, madeWithin }: ObjectType<typeof clickArgs>,
+  { artifactId, displayKey, envelope, replayUntil, expectedSession, attachment, madeAt: said, madeWithin, behind }: ObjectType<typeof clickArgs>,
 ) {
   const c = await requireBrowser(ctx, expectedSession)
   if (envelope.v !== PROTOCOL_VERSION) fail('invalid', 'This page speaks a version of the protocol the site does not.')
@@ -461,7 +475,7 @@ async function takeClick(
   // Which display it was made on is noted when that display is registered. A click is the
   // person's own whether or not it is: a display's record can be let go to make room while
   // its tab sleeps, and what the person did there before must not be lost for that.
-  await replayAllowed(ctx, c, artifactId, envelope.clientActionId, replayUntil)
+  await replayAllowed(ctx, c, artifactId, envelope.clientActionId, replayUntil, behind)
   const display = await findDisplay(ctx, c, displayKey)
   const { actionId, duplicate } = await record(ctx, artifact, {
     ...envelope,
@@ -486,10 +500,11 @@ const messageArgs = {
   /** When the person sent it, by the backend's clock as the browser knew it, and how far out that can be (see `madeAt`). */
   madeAt: v.optional(v.number()),
   madeWithin: v.optional(v.number()),
+  behind: behindArg,
 }
 async function takeMessage(
   ctx: MutationCtx,
-  { artifactId, displayKey, clientActionId, text, replayUntil, expectedSession, madeAt: said, madeWithin }: ObjectType<typeof messageArgs>,
+  { artifactId, displayKey, clientActionId, text, replayUntil, expectedSession, madeAt: said, madeWithin, behind }: ObjectType<typeof messageArgs>,
 ) {
   const c = await requireBrowser(ctx, expectedSession)
   const artifact = await ownArtifact(ctx, c.user._id, artifactId)
@@ -501,7 +516,7 @@ async function takeMessage(
   if (!typed) fail('invalid', 'There is nothing to send.')
   if (typed.length > LIMITS.messageText) fail('limit', `A message is at most ${LIMITS.messageText} characters.`)
   if (artifact.currentVersion === undefined) fail('invalid', 'This page has nothing published yet.')
-  await replayAllowed(ctx, c, artifactId, clientActionId, replayUntil)
+  await replayAllowed(ctx, c, artifactId, clientActionId, replayUntil, behind)
   const display = await findDisplay(ctx, c, displayKey)
   const { actionId, duplicate } = await record(ctx, artifact, {
     ...(display ? { displayId: display._id } : {}),

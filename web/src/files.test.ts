@@ -264,8 +264,8 @@ describe('a click with files', () => {
     // The connection comes back: what was left is sent, its file read from where it was kept
     b.state.door = () => 200
     await drain(b.client, 'alice')
-    expect(b.state.submitted).toEqual([expect.objectContaining({ attachment: 'att1' })])
-    expect(stored()).toEqual([])
+    await vi.waitFor(() => expect(b.state.submitted).toEqual([expect.objectContaining({ attachment: 'att1' })]))
+    await vi.waitFor(() => expect(stored()).toEqual([]))
     expect(bytes.held.size).toBe(0)
   })
 

@@ -1677,6 +1677,90 @@ describe('what is done on one page reaches It in the order it was done', () => {
     }
   })
 
+  test('each goes without waiting for the answer to the one before, which it names, to a backend that takes them so', async () => {
+    learnTakes(['actions.inOrder'])
+    try {
+      const b = taking(() => 100)
+      const sent = [1, 2, 3].map((n) => send(b.client, `click-quick-${n}`))
+      await pause(50)
+      expect(b.got).toEqual(['click-quick-1', 'click-quick-2', 'click-quick-3'])
+      const args = vi.mocked((b.client as { mutation: Mock }).mutation).mock.calls.flatMap(([, a]) => (a.envelope ? [a.behind] : []))
+      expect(args).toEqual([undefined, 'click-quick-1', 'click-quick-2'])
+      await Promise.all(sent)
+      // Nothing is on its way any more: the next names nothing
+      await send(b.client, 'click-quick-4')
+      expect(vi.mocked((b.client as { mutation: Mock }).mutation).mock.calls.at(-1)![1].behind).toBeUndefined()
+    } finally {
+      learnTakes([])
+    }
+  })
+
+  test('where one is refused for now with others on their way behind it, they go again after it, one at a time', async () => {
+    learnTakes(['actions.inOrder'])
+    try {
+      // It takes the second at the third asking, and nothing that names what it does not have
+      const has: string[] = []
+      let refused = 0
+      const mutation = vi.fn(async (fn: unknown, { envelope: e, behind }: { envelope: Sent; behind?: string }) => {
+        if (getFunctionName(fn as never) === 'actions:replayGrant') return { until: Date.now() + 6 * 86400_000 }
+        await pause(20)
+        if (behind !== undefined && !has.includes(behind)) throw refuse('behind')
+        if (e.clientActionId === 'click-again-2' && refused++ < 2) throw refuse('rate_limited', { retryAfterMs: 250 })
+        has.push(e.clientActionId)
+        return { actionId: `of-${e.clientActionId}` }
+      })
+      const client = { mutation, connectionState: () => ({ isWebSocketConnected: true }) } as never
+      const ids = [1, 2, 3, 4, 5].map((n) => `click-again-${n}`)
+      expect((await Promise.all(ids.map((id) => send(client, id)))).map((r) => r.actionId)).toEqual(ids.map((id) => `of-${id}`))
+      expect(has).toEqual(ids)
+      // Each of those behind it was refused once for it, and waited after that
+      const submits = mutation.mock.calls.filter(([fn]) => getFunctionName(fn as never) !== 'actions:replayGrant').length
+      expect(submits).toBeLessThanOrEqual(5 + 2 + 3)
+      expect(stored()).toEqual([])
+    } finally {
+      learnTakes([])
+    }
+  })
+
+  test('however many before it are stuck, one waits for half a minute in all, and those after it no longer than it did', async () => {
+    vi.useFakeTimers()
+    try {
+      // Three left by an earlier tab, each held by another tab that never lets go, and two stuck in this one
+      for (const n of [1, 2, 3])
+        localStorage.setItem(
+          `it.outbox.alice.page1.click-stuck-${n}`,
+          JSON.stringify({ user: 'alice', artifactId: 'page1', envelope: envelope(`click-stuck-${n}`), at: Date.now() - 100 + n, held: Date.now() + 500_000 }),
+        )
+      const b = taking()
+      const never = () => new Promise<boolean>(() => {})
+      void send(b.client, 'click-stuck-4', never).catch(() => {})
+      void send(b.client, 'click-stuck-5', never).catch(() => {})
+      void send(b.client, 'click-goes-6').catch(() => {})
+      await vi.advanceTimersByTimeAsync(20_000)
+      void send(b.client, 'click-goes-7').catch(() => {})
+      expect(b.got).toEqual([])
+      await vi.advanceTimersByTimeAsync(IN_FRONT_MS - 20_000 + 1500)
+      expect(b.got).toEqual(['click-goes-6', 'click-goes-7'])
+    } finally {
+      vi.useRealTimers()
+      outboxBelongsTo(null)
+    }
+  })
+
+  test('what was left on one page waits for nothing that was left on another, though that never ends', async () => {
+    const b = taking((id) => (id === 'click-one-1' ? 'never' : 0))
+    keep('alice', 'click-one-1', Date.now() - 63_000, 'page-one')
+    keep('alice', 'click-two-1', Date.now() - 62_000, 'page-two')
+    keep('alice', 'click-two-2', Date.now() - 61_000, 'page-two')
+    try {
+      void drain(b.client, 'alice')
+      await submit(b.client, 'alice', 'page-two', envelope('click-two-3'))
+      expect(b.got).toEqual(['click-one-1', 'click-two-1', 'click-two-2', 'click-two-3'])
+    } finally {
+      outboxBelongsTo(null)
+    }
+  })
+
   test('after a reload, what the tab before left unsent goes before what is done now, in its own order', async () => {
     const b = taking((id) => (id === 'click-left-1' ? 40 : 0))
     for (const n of [2, 1, 3]) {
@@ -1867,7 +1951,7 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
   })
 
   test('to a backend that takes several at once, those of one page go in one request, in their order, with what waits behind them', async () => {
-    learnTakes(['actions.together'])
+    learnTakes(['actions.inOrder'])
     try {
       vi.mocked(fetch).mockImplementationOnce((url, init) => {
         sent.push({ url, init: init as RequestInit })
@@ -1893,6 +1977,27 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
       expect(await three).toEqual({ actionId: 'a3' })
       expect(b.calls).toHaveLength(1)
       expect(stored()).toEqual([])
+    } finally {
+      learnTakes([])
+    }
+  })
+
+  test('one that the connection already has, and It has not answered, is sent again with those behind it, in its place', async () => {
+    learnTakes(['actions.inOrder'])
+    try {
+      const b = backend(['never', 'never'])
+      void submit(b.client, 'alice', 'page1', envelope('click-on-way-1')).catch(() => {})
+      void submit(b.client, 'alice', 'page1', envelope('click-on-way-2')).catch(() => {})
+      judged(b.client, 'click-on-way-3')
+      await settle()
+      expect(b.calls.map((c) => c.envelope.clientActionId)).toEqual(['click-on-way-1', 'click-on-way-2'])
+      closing()
+      expect(lastWords().map((w) => w.body.path)).toEqual(['actions:together'])
+      const { calls } = lastWords()[0]!.body.args as { calls: { args: { envelope: Sent; replayUntil: number; behind?: string } }[] }
+      expect(calls.map((c) => c.args.envelope.clientActionId)).toEqual(['click-on-way-1', 'click-on-way-2', 'click-on-way-3'])
+      // As it was sent before, under its own deadline
+      const { behind, ...first } = b.calls[0] as unknown as Record<string, unknown>
+      expect([behind, calls[0]!.args]).toEqual([undefined, first])
     } finally {
       learnTakes([])
     }

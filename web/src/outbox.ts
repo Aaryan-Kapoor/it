@@ -320,10 +320,10 @@ export function dropOld(): void {
  * Sends one kept click. `waiting` says whether to wait out trouble on the way to It, such as no
  * connection, for as long as it says so: a click is waited for in that way while its page is
  * there to be told, as the connection itself waits to send a click until it is back. Otherwise
- * trouble is answered at once, and what was kept is sent again later. `going` is told as the
- * click itself is handed to the connection, which sends what it is handed in that order.
+ * trouble is answered at once, and what was kept is sent again later. `turn` is its place among
+ * what is done on its page, for one that this tab's page sent.
  */
-async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: () => boolean = () => false, going: () => void = () => {}) {
+async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: () => boolean = () => false, turn?: Turn) {
   if (e.format === 2 && e.session !== session) throw new Error('This browser’s pairing has ended.')
   const began = thisPairing()
   const mine = () => stillPairedFor(e.user, began)
@@ -352,15 +352,25 @@ async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: (
   if (!mine()) throw new Error('This browser’s pairing has ended.')
   // Its files first, all of them, under the click's own id: the click is sent only once It has them
   const attachment = e.files?.length ? await attach(convex, e, key, replayOf(e), mine, waiting) : undefined
+  // One with files takes them there while it waits, as what comes before it may have files too
+  if (e.files?.length) await turn?.ready()
   if (!mine()) throw new Error('This browser’s pairing has ended.')
-  const { kind, args } = callOf(e, attachment)
-  going()
+  const call = callOf(e, attachment)
+  const { kind, args } = { ...call, args: { ...call.args, ...turn?.going(call) } } as typeof call
   return kind === 'submit'
     ? convex.mutation(api.actions.submit, args)
     : kind === 'message'
       ? convex.mutation(api.actions.message, args)
       : convex.mutation(api.workspaces.message, args)
 }
+/** What a click's place in its page's line says as it is sent (`sendNow`). */
+interface Turn {
+  /** Settled once it may go. */
+  ready: () => Promise<void>
+  /** Told how it is sent as it is handed to the connection. Gives what else it says: what it was made after. */
+  going: (call: Call) => { behind?: string }
+}
+type Call = ReturnType<typeof callOf>
 /**
  * How a click, or something typed, is sent: which of the backend's functions takes it, and what
  * that is given. Its files, where it has any, are named by `attachment`, what It keeps them under.
@@ -497,13 +507,13 @@ const askedLately = ({ until, asked }: { until?: number; asked?: ClockReading })
   const wall = now.wall - asked.wall
   return mono >= 0 && wall >= 0 && mono <= GRANT_FRESH_MS && wall <= GRANT_FRESH_MS && Math.abs(wall - mono) <= CLOCKS_AGREE_MS
 }
-/**
- * The clicks this tab has kept and not begun to send, by their places in their pages' lines: those
- * it is still judging whether the person was at the page for (see `submit`), and those behind
- * another. Each is kept as it would be sent now, with whether it is still this tab's to send, and
- * what ends its waiting at once, once it has been sent as the tab closes.
- */
-const waitingToGo = new Map<Place, { key: string; entry: Entry; ours: () => boolean; cut: (went: Promise<Accepted | null>) => void }>()
+/** A click this tab has kept and not sent yet, as it would be sent now: whether it is still this tab's to send, and what ends its waiting at once, once it has been sent as the tab closes. */
+interface Waiting {
+  key: string
+  entry: Entry
+  ours: () => boolean
+  cut: (went: Promise<Accepted | null>) => void
+}
 /** What It made of a click it accepted. */
 type Accepted = { actionId: string }
 /** The backend's functions that take what is kept here, by what each kind is, for a request made without the connection. */
@@ -527,7 +537,9 @@ const TAKEN_BY = { submit: 'actions:submit', message: 'actions:message', workspa
  * and hears that It has it.
  *
  * Several of one page's go in one request, which It takes in their order: requests made side by
- * side arrive in any. And none goes before one made earlier on its page that does not go now.
+ * side arrive in any. Those of them that are on their way over the connection are sent again with
+ * them, in their places, since the connection ends with the tab, and may do so before It has taken
+ * them. And none goes before one made earlier on its page that does not go now.
  *
  * A click that has no deadline yet that was certainly asked for a short while ago (`askedLately`),
  * carries files, waits its turn behind clicks It said came too fast, or was made under another
@@ -536,49 +548,62 @@ const TAKEN_BY = { submit: 'actions:submit', message: 'actions:message', workspa
  * in the request.
  */
 function sendAsItCloses(): void {
-  if (!waitingToGo.size) return
+  // The pages with something that has not been sent, the one whose click has waited the longest first
+  const pages = [...lines.values()].flatMap((line) => {
+    const first = line.places.find((place) => place.waiting)?.waiting
+    return first && line.until <= Date.now() ? [{ line, at: first.entry.at }] : []
+  })
+  if (!pages.length) return
   const token = heldToken()
   if (!token) return
   let room = AS_IT_CLOSES_BYTES
-  const together = backendTakes(TAKES.actionsTogether)
-  // The page whose click has waited the longest first
-  const pages = [...lines.values()].flatMap((line) => {
-    const first = line.places.map((place) => waitingToGo.get(place)).find((one) => one !== undefined)
-    return first && line.until <= Date.now() ? [{ line, at: first.entry.at }] : []
-  })
+  const inOrder = backendTakes(TAKES.actionsInOrder)
   for (const { line } of pages.sort((a, b) => a.at - b.at)) {
-    const calls: { kind: keyof typeof TAKEN_BY; args: object }[] = []
-    const cuts: ((went: Promise<Accepted | null>) => void)[] = []
-    for (const place of [...line.places]) {
-      if (place.went) continue
-      const one = waitingToGo.get(place)
-      const e = one?.entry
-      if (!one || !e || !one.ours() || e.format !== 2 || e.session !== session || e.files?.length || e.operation?.kind === 'answer') break
-      if (goesBefore(e.user, e.artifactId, one.key, e.at, false) !== undefined) break
-      // The deadline it was sent under before, or else the one asked for as it waited, or else
-      // the last this tab asked for under this session, each of these two only where it was certainly asked for a short while ago
-      const until = e.replayUntil ?? [early.get(e), lastGrant?.session === session ? lastGrant : undefined].find((g) => g && askedLately(g))?.until
-      if (until === undefined) break
-      const call = callOf({ ...e, replayUntil: until })
+    const calls: { call: Call; cut?: Waiting['cut'] }[] = []
+    for (const place of line.places) {
+      const one = place.waiting
+      let call = place.asked
+      // One the connection has is sent again only where It takes them in order, and is needed there
+      if (call && !inOrder) continue
+      if (!call) {
+        const e = one?.entry
+        if (!one || !e || !one.ours() || e.format !== 2 || e.session !== session || e.files?.length || e.operation?.kind === 'answer') break
+        if (goesBefore(e.user, e.artifactId, one.key, e.at, false) !== undefined) break
+        // The deadline it was sent under before, or else the one asked for as it waited, or else
+        // the last this tab asked for under this session, each of these two only where it was certainly asked for a short while ago
+        const until = e.replayUntil ?? [early.get(e), lastGrant?.session === session ? lastGrant : undefined].find((g) => g && askedLately(g))?.until
+        if (until === undefined) break
+        call = callOf({ ...e, replayUntil: until })
+      }
       const bytes = new TextEncoder().encode(JSON.stringify(call)).length + 100
       if (bytes > room) break
       // Kept with it now that it goes, and only then: one left behind keeps none, and is given a fresh one when it is sent
-      try {
-        keepGrant(e, one.key, { until }, one.ours)
-      } catch {
-        break
-      }
+      if (one && !place.asked)
+        try {
+          keepGrant(one.entry, one.key, { until: call.args.replayUntil! }, one.ours)
+        } catch {
+          break
+        }
       room -= bytes
-      waitingToGo.delete(place)
-      calls.push(call)
-      cuts.push(one.cut)
+      place.waiting = undefined
+      place.asked = call
+      calls.push({ call, cut: one?.cut })
     }
-    if (calls.length > 1 && together && calls.every(({ kind }) => kind !== 'workspace')) {
-      const went = asItCloses(token, 'actions:together', { calls })
-      for (const [i, cut] of cuts.entries()) cut(went.then((all) => taken(Array.isArray(all) ? all[i] : null)))
-    } else for (const [i, { kind, args }] of calls.entries()) cuts[i]!(asItCloses(token, TAKEN_BY[kind], args).then(taken))
+    // Nothing that had not been sent goes: what the connection has is left to it
+    if (!calls.some(({ cut }) => cut)) continue
+    if (calls.length > 1 && inOrder && calls.every(({ call }) => call.kind !== 'workspace')) {
+      const went = asItCloses(token, 'actions:together', { calls: calls.map(({ call }) => call) })
+      for (const [i, { cut }] of calls.entries()) cut?.(went.then((all) => taken(Array.isArray(all) ? all[i] : null)))
+    } else
+      for (const [i, { call, cut }] of calls.entries()) {
+        const before = inOrder ? calls[i - 1]?.call : undefined
+        const went = asItCloses(token, TAKEN_BY[call.kind], { ...call.args, ...(before ? { behind: idOf(before) } : {}) })
+        cut?.(went.then(taken))
+      }
   }
 }
+/** The id a click is sent under. */
+const idOf = (call: Call): string => (call.kind === 'submit' ? call.args.envelope.clientActionId : call.args.clientActionId)
 /**
  * The tab is closed for good, or loaded anew. Where the browser has no locks its tabs share, its
  * hold on each click it was sending would last some seconds yet, and what is done on the page
@@ -841,51 +866,55 @@ const LONGEST_WAIT_MS = 60_000
 
 /**
  * The clicks on each page that this tab is sending, in the order they were made: a page's line.
- * What is typed to the page's agent, or to a workspace's, stands in its line too. One is sent at
- * a time, and the next follows once It has answered it, so that they reach It, and its agent, in
- * that order: whether or not one was held while it was judged, waited for the connection, or
- * carried files that take a while to go. A click takes its place as it is made, before anything
- * is waited for.
+ * What is typed to the page's agent, or to a workspace's, stands in its line too, and all of it
+ * reaches It, and its agent, in that order: whether or not one was held while it was judged,
+ * waited for the connection, or carried files that take a while to go. A click takes its place as
+ * it is made, before anything is waited for.
+ *
+ * Each goes as soon as every one before it has been handed to the connection, which sends what it
+ * is handed one after another, also where it is lost and made again, and It takes it so. The
+ * answer to the one before is not waited for, which over a slow connection takes a while: a click
+ * names the one it was made after instead (`behind`), and where that one did not arrive, having
+ * been refused for now, It refuses this one for now too, and it goes again after it.
  *
  * It may say that a page's clicks come too fast. The first in line then waits as long as it said
- * and goes again, with the rest behind it, so that what comes faster than It takes is sent as It
- * takes it, and is not sent again and again by every click at once, each refused.
+ * and goes again, with the rest behind it, and from then on one is sent at a time until the line
+ * is empty: so what comes faster than It takes is sent as It takes it, and is not sent again and
+ * again by every click at once, each refused.
  *
- * One that gets no answer holds up the others for so long and no longer (`IN_FRONT_MS`): then the
+ * One that cannot go holds up those after it for so long and no longer (`IN_FRONT_MS`): then the
  * next goes, and it is left to go when it can.
  */
 interface Line {
   /** When the page may be sent to again, where It said to slow down. */
   until: number
+  /** It said so: one at a time, until the line is empty. */
+  single: boolean
   places: Place[]
-  /** Settled when the first in line changes, or the line is let go of, and then made anew. */
+  /** Settled when something in the line goes or leaves it, or the line is let go of, and then made anew. */
   moved: Promise<void>
   move: () => void
   /** The pairing it was made under has ended: every click in it stops waiting, and finds then that it is not to be sent. */
   over: boolean
-  /** Counts how long the first has held up the rest, while there are any. */
-  clock?: ReturnType<typeof setInterval>
 }
 interface Place {
-  /** The seconds it has been first with others behind it, while there was a connection and It had not said to wait. */
-  inFront: number
-  /** The click itself has been handed to the connection: what comes after it can no longer reach It before it. */
+  id: string
+  /** Kept and not sent yet: what may be sent as the tab closes. */
+  waiting?: Waiting
+  /** Handed to the connection, and not refused for now since. */
   went: boolean
+  /** How it was last sent, by the connection or as the tab closed, while no answer has come. */
+  asked?: Call
+  /** How long it has waited for what is before it, in milliseconds, while there was a connection. */
+  waited: number
 }
-/** How long the first in line, or what an earlier tab left unsent, holds up what was done after it on the same page. */
+/** How long a click waits for what was done on its page before it, all of that together. */
 export const IN_FRONT_MS = 30_000
+/** How often it is looked at whether it has waited for that long. */
+const LOOK_MS = 500
 const lines = new Map<string, Line>()
 const lineOf = (user: string, artifactId: string) => `${user}.${artifactId}`
-function lineFor(id: string): Line {
-  let line = lines.get(id)
-  if (!line) {
-    line = { until: 0, places: [], moved: Promise.resolve(), move: () => {}, over: false }
-    onward(line)
-    lines.set(id, line)
-  }
-  return line
-}
-/** Says that the line has moved to whoever waits in it. */
+/** Says that the line has moved to whatever waits in it. */
 function onward(line: Line): void {
   line.move()
   line.moved = new Promise((r) => {
@@ -894,32 +923,29 @@ function onward(line: Line): void {
 }
 const isConnected = (convex: ConvexReactClient): boolean => convex.connectionState().isWebSocketConnected
 /** Takes a place at the end of a page's line, at once. */
-function joinLine(convex: ConvexReactClient, id: string): { line: Line; place: Place; leave: () => void } {
-  const line = lineFor(id)
-  const place: Place = { inFront: 0, went: false }
-  line.places.push(place)
-  const step = (who: Place) => {
-    const at = line.places.indexOf(who)
-    if (at < 0) return
-    line.places.splice(at, 1)
-    if (line.places.length < 2) {
-      clearInterval(line.clock)
-      line.clock = undefined
-    }
-    if (at === 0) onward(line)
-    if (!line.places.length && lines.get(id) === line) lines.delete(id)
+function joinLine(id: string, clientActionId: string): { line: Line; place: Place; leave: () => void } {
+  let line = lines.get(id)
+  if (!line) {
+    line = { until: 0, single: false, places: [], moved: Promise.resolve(), move: () => {}, over: false }
+    onward(line)
+    lines.set(id, line)
   }
-  if (line.places.length > 1)
-    line.clock ??= setInterval(() => {
-      const first = line.places[0]
-      if (!first || !isConnected(convex) || line.until > Date.now()) return
-      first.inFront += 1000
-      if (first.inFront >= IN_FRONT_MS) step(first)
-    }, 1000)
-  return { line, place, leave: () => step(place) }
+  const at = line
+  const place: Place = { id: clientActionId, went: false, waited: 0 }
+  at.places.push(place)
+  const leave = () => {
+    const i = at.places.indexOf(place)
+    if (i >= 0) at.places.splice(i, 1)
+    if (!at.places.length && lines.get(id) === at) lines.delete(id)
+    onward(at)
+  }
+  return { line: at, place, leave }
 }
-/** Whether nothing in the line is before this place any more. One that was passed by is behind nothing. */
-const isNext = (line: Line, place: Place): boolean => line.over || line.places.indexOf(place) <= 0
+/** What is before a place in its line, or nothing for one that is in it no more. */
+const before = (line: Line, place: Place): Place[] => line.places.slice(0, Math.max(0, line.places.indexOf(place)))
+/** Whether something before a place is not on its way yet. Its answer is waited for where It would not know a click made after it from one made before. */
+const isHeld = (line: Line, place: Place): boolean =>
+  !line.over && before(line, place).some((p) => !p.went || line.single || !backendTakes(TAKES.actionsInOrder))
 /**
  * Lets go of every line, or every one of a person's: the pairing they were made under has ended,
  * or what was kept for that person was. The clicks waiting in them stop waiting at once.
@@ -929,14 +955,15 @@ function endLines(user?: string): void {
     if (user !== undefined && !id.startsWith(`${user}.`)) continue
     line.over = true
     line.until = 0
-    clearInterval(line.clock)
     lines.delete(id)
     onward(line)
   }
 }
 /** It said to wait so long before this page is sent to again: all of it, however long, waited a minute at a time. */
 function slowDown(line: Line, ms: number): void {
-  if (!line.over) line.until = Math.max(line.until, Date.now() + ms)
+  if (line.over) return
+  line.single = true
+  line.until = Math.max(line.until, Date.now() + ms)
 }
 /** Waits until the page may be sent to. */
 async function lineOpen(line: Line): Promise<void> {
@@ -948,38 +975,20 @@ async function lineOpen(line: Line): Promise<void> {
 }
 
 // What an earlier tab left here unsent, or another tab of this browser is sending, goes before
-// what was done on the page after it, for as long as the first in line holds up the rest. How long
-// each has done that is counted here, by its key. One that met trouble holds up nothing: it is
-// tried again later, and what is behind it goes meanwhile.
-const waitedFor = new Map<string, { ms: number; counted: number }>()
-const troubled = new Set<string>()
+// what was done on the page after it, for no longer than what is before it in this tab. What was
+// waited for as long as that holds up nothing any more, nor does what met trouble: it is tried
+// again later, and what is behind it goes meanwhile.
+const holdsUpNothing = new Set<string>()
 /**
- * The first of the clicks kept here for a page that goes before one made at `at`, or nothing. Of
- * those that this tab is itself sending it says so only where `ours`: a click in the page's line
- * is behind them there.
+ * The clicks kept here for a page that go before one made at `at`. Of those that this tab is
+ * itself sending it says so only where `ours`: a click in the page's line is behind them there.
  */
-function goesBefore(user: string, artifactId: string, key: string, at: number, ours: boolean, all = entries(user)): string | undefined {
-  return all.find(
-    ([k, e]) =>
-      e.artifactId === artifactId &&
-      k !== key &&
-      e.at < at &&
-      !e.refused &&
-      !troubled.has(k) &&
-      (waitedFor.get(k)?.ms ?? 0) < IN_FRONT_MS &&
-      (ours || !sending.has(k)),
-  )?.[0]
+function goBefore(user: string, artifactId: string, key: string, at: number, ours: boolean, all = entries(user)): string[] {
+  return all.flatMap(([k, e]) =>
+    e.artifactId === artifactId && k !== key && e.at < at && !e.refused && !holdsUpNothing.has(k) && (ours || !sending.has(k)) ? [k] : [],
+  )
 }
-/**
- * Counts what has passed since `since` as time in which a click kept here held up another, once
- * however many it holds up, and half a second at most, which is how often it is looked at: a tab
- * that slept in between has not waited.
- */
-function heldUpBy(key: string, since: number): void {
-  const now = Date.now()
-  const was = waitedFor.get(key) ?? { ms: 0, counted: since }
-  waitedFor.set(key, { ms: was.ms + Math.max(0, Math.min(500, now - Math.max(since, was.counted))), counted: now })
-}
+const goesBefore = (...of: Parameters<typeof goBefore>): string | undefined => goBefore(...of)[0]
 /** Waits so long, or until something changes in what is kept here. */
 function soonerOrLater(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -992,13 +1001,9 @@ function soonerOrLater(ms: number): Promise<void> {
     const timer = setTimeout(done, ms)
   })
 }
-/** Forgets how long clicks that are kept here no more held up others. */
-function tidyWaited(): void {
-  for (const key of [...waitedFor.keys(), ...troubled]) {
-    if (localStorage.getItem(key) !== null) continue
-    waitedFor.delete(key)
-    troubled.delete(key)
-  }
+/** Forgets which clicks hold up nothing, of those that are kept here no more. */
+function tidyPassed(): void {
+  for (const key of holdsUpNothing) if (localStorage.getItem(key) === null) holdsUpNothing.delete(key)
 }
 /** When a click is made, later than every one made in this tab before it: two made in one millisecond keep their order. */
 let madeLast = 0
@@ -1294,7 +1299,7 @@ async function sendOperation(
 ) {
   const key = keyOf(user, artifactId, envelope.clientActionId)
   const pairing = thisPairing()
-  const turn = { ...joinLine(convex, lineOf(user, artifactId)), at: madeNow() }
+  const turn = { ...joinLine(lineOf(user, artifactId), envelope.clientActionId), at: madeNow() }
   const release = holdPending(user)
   const work = () => {
     if (!stillPairedFor(user, pairing)) throw new Error('This browser’s pairing has ended.')
@@ -1448,7 +1453,7 @@ export async function submit(
   const shared = locks()
   const pairing = thisPairing()
   // Its place in the page's line, taken now for the same reason: what is made after it goes after it
-  const turn = { ...joinLine(convex, lineOf(user, artifactId)), at: madeNow() }
+  const turn = { ...joinLine(lineOf(user, artifactId), envelope.clientActionId), at: madeNow() }
   const release = holdPending(user)
   const work = () => {
     if (!stillPairedFor(user, pairing)) throw new Error('This browser’s pairing has ended.')
@@ -1631,66 +1636,86 @@ async function sendNow(
       }, HOLD_EVERY_MS)
     : undefined
   const { line, place } = turn
-  // One kept by an earlier tab, or by another, that was made on this page before this goes before it
-  const behind = () => (mine() && !letGo() ? goesBefore(user, artifactId, key, entry.at, false) : undefined)
-  /** Waits until everything made on the page before it has gone, or has held it up for as long as it may. */
+  // Those kept by an earlier tab, or by another, that were made on this page before this go before it
+  const left = () => (mine() && !letGo() ? goBefore(user, artifactId, key, entry.at, false) : [])
+  /** Waits until everything made on the page before it is on its way, or has held it up for as long as it may. */
   const myTurn = async () => {
-    while (!isNext(line, place)) await line.moved
-    for (let sent = false; behind() !== undefined; ) {
+    for (let asked = false; ; ) {
+      const held = isHeld(line, place)
+      if (!held && !left().length) return
       // The sending of what was left is begun now, where it was to be begun some time later
-      if (!sent) void drain(convex, user)
-      sent = true
+      if (!held && !asked) {
+        asked = true
+        void drain(convex, user)
+      }
       const since = Date.now()
-      await soonerOrLater(500)
-      const first = behind()
-      if (first !== undefined && isConnected(convex)) heldUpBy(first, since)
+      const moved = await (held ? Promise.race([line.moved.then(() => true), sleep(LOOK_MS)]) : soonerOrLater(LOOK_MS))
+      // One at a time, as It said to, it is waiting for as long as nothing goes, and not for how many are before it
+      if (moved && line.single) place.waited = 0
+      // A tab that slept meanwhile has not waited
+      else if (isConnected(convex) && line.until <= Date.now()) place.waited += Math.min(LOOK_MS, Date.now() - since)
+      if (place.waited < IN_FRONT_MS) continue
+      // Long enough: whatever is before it holds up nothing any more, neither this nor what comes after
+      for (const other of left()) holdsUpNothing.add(other)
+      const stuck = new Set(before(line, place).filter((p) => !p.went || line.single))
+      line.places = line.places.filter((p) => !stuck.has(p))
+      onward(line)
+      return
     }
   }
-  try {
-    if (judge || !isNext(line, place) || behind() !== undefined) {
-      // Judged, and waiting its turn, while the tab is there. A tab that is hidden or closed
-      // meanwhile sends it as it goes, one not judged yet as one the page sent by itself, and
-      // ends the waiting so that this sends it as the same (`sendAsItCloses`): its deadline is
-      // asked for now and held in this tab, so that it has one to go under then
-      let cut: (went: Promise<Accepted | null>) => void = () => {}
-      const cutShort = new Promise<{ went: Promise<Accepted | null> }>((resolve) => {
-        cut = (went) => resolve({ went })
-      })
-      if (judge) entry.envelope = { ...envelope, attended: false }
-      waitingToGo.set(place, { key, entry, ours: () => mine() && !letGo(), cut })
-      grantEarly(convex, entry, key, mine)
-      const waited = async () => {
-        const attended = await judge?.()
-        // Not where it went as the tab closed meanwhile: it stays as it was sent then
-        if (judge && waitingToGo.has(place)) {
-          entry.envelope = { ...envelope, attended: attended === true }
-          if (kept && !letGo()) {
-            try {
-              localStorage.setItem(key, JSON.stringify(entry))
-            } catch {}
-          }
+  /**
+   * Judged, and waiting its turn, while the tab is there. A tab that is hidden or closed
+   * meanwhile sends it as it goes, one not judged yet as one the page sent by itself, and ends
+   * the waiting (`sendAsItCloses`): its deadline is asked for now and held in this tab, so that it
+   * has one to go under then. Gives what It made of it then, where It took it. Where it did not,
+   * it is waited for again, and sent from here as the same.
+   */
+  const wait = async (judged?: () => Promise<boolean>): Promise<Accepted | null> => {
+    let cut: Waiting['cut'] = () => {}
+    const cutShort = new Promise<{ went: Promise<Accepted | null> }>((resolve) => {
+      cut = (went) => resolve({ went })
+    })
+    if (judged) entry.envelope = { ...envelope, attended: false }
+    const waiting: Waiting = { key, entry, ours: () => mine() && !letGo(), cut }
+    place.waiting = waiting
+    grantEarly(convex, entry, key, mine)
+    const waited = async () => {
+      const attended = await judged?.()
+      // Not where it went as the tab closed meanwhile: it stays as it was sent then
+      if (judged && place.waiting === waiting) {
+        entry.envelope = { ...envelope, attended: attended === true }
+        if (kept && !letGo()) {
+          try {
+            localStorage.setItem(key, JSON.stringify(entry))
+          } catch {}
         }
-        await myTurn()
       }
-      let gone: { went: Promise<Accepted | null> } | undefined
-      try {
-        gone = (await Promise.race([waited(), cutShort])) ?? undefined
-      } finally {
-        waitingToGo.delete(place)
-      }
-      // Sent as the tab was hidden: what It answered that request is waited for. Accepted, it is
-      // done with; anything else, and it is sent from here as it would have been
-      if (gone) {
-        const took = await gone.went
-        if (took && mine() && !letGo()) {
-          memoryGrants.delete(key)
-          return took
-        }
-        await myTurn()
-      }
+      // What carries files has them taken first, and waits for its turn after that (`send`)
+      if (entry.files?.length) return
+      await myTurn()
     }
+    let gone: { went: Promise<Accepted | null> } | undefined
+    try {
+      gone = (await Promise.race([waited(), cutShort])) ?? undefined
+    } finally {
+      if (place.waiting === waiting) place.waiting = undefined
+    }
+    if (!gone) return null
+    const took = await gone.went
+    if (took) return took
+    place.asked = undefined
+    return wait()
+  }
+  try {
+    let judged = judge
     for (let attempt = 0; ; attempt++) {
       if (line.until > Date.now()) await lineOpen(line)
+      const took = judged || (!entry.files?.length && (isHeld(line, place) || left().length)) ? await wait(judged) : null
+      judged = undefined
+      if (took && mine() && !letGo()) {
+        memoryGrants.delete(key)
+        return took
+      }
       // Never as anyone but the person who clicked
       if (!mine()) {
         keep = true
@@ -1698,20 +1723,27 @@ async function sendNow(
       }
       try {
         // Waited for while the page that sent it is there to be told, and it is still this person's
-        const result = await send(
-          convex,
-          entry,
-          key,
-          () => stillThere() && mine() && !letGo(),
-          () => {
+        const result = await send(convex, entry, key, () => stillThere() && mine() && !letGo(), {
+          ready: myTurn,
+          going: (call) => {
+            const last = backendTakes(TAKES.actionsInOrder) ? before(line, place).at(-1) : undefined
             place.went = true
+            place.asked = call
+            onward(line)
+            return last ? { behind: last.id } : {}
           },
-        )
+        })
         memoryGrants.delete(key)
         return result
       } catch (err) {
         place.went = false
+        place.asked = undefined
         if (settled(err)) memoryGrants.delete(key)
+        // The one before it did not arrive, having been refused for now: it goes again after that one
+        if (mine() && refusal(err).code === 'behind') {
+          attempt--
+          continue
+        }
         if (!mine() || ((!stillThere() || operation !== undefined) && !settled(err))) {
           // Nobody was told what became of it: it stays, and is sent when it can be
           keep = true
@@ -1768,6 +1800,8 @@ async function sendNow(
   }
 }
 
+/** How many pages have what was left of them sent side by side. */
+const PAGES_AT_ONCE = 8
 // One drain at a time for each person. A drain asked for while one is running is run again
 // when that one ends, and one person's never stands in the way of another's.
 const draining = new Map<string, { again: boolean }>()
@@ -1781,7 +1815,7 @@ const draining = new Map<string, { again: boolean }>()
  */
 export async function drain(convex: ConvexReactClient, user: string): Promise<void> {
   dropOld()
-  tidyWaited()
+  tidyPassed()
   const running = draining.get(user)
   if (running) {
     running.again = true
@@ -1814,19 +1848,31 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
     // told to slow down holds up nobody else's.
     const notNow = new Map<string, number>()
     const waits = (e: Entry) => (notNow.get(e.artifactId) ?? 0) > Date.now()
-    for (let rounds = 0; rounds < 500 && mine(); rounds++) {
+    // Each page's clicks one after another, and the pages side by side: a large file of one page
+    // that takes a while to go holds up nothing of another's
+    const going = new Map<string, Promise<void>>()
+    let over = false
+    // How long the clicks for a page have waited for one that this tab or another is sending
+    const waitedOn = new Map<string, number>()
+    for (let rounds = 0; rounds < 500 && mine() && !over; rounds++) {
       const all = entries(user)
       const left = all.filter(([key, e]) => !e.refused && !passedBy(key))
       // One made on its page before it, that this tab or another is sending, or may be, goes first
-      const first = ([key, e]: [string, Entry]) => (sending.has(key) ? undefined : goesBefore(user, e.artifactId, key, e.at, true, all))
-      const next = left.find((one) => !waits(one[1]) && first(one) === undefined)
+      const first = ([key, e]: [string, Entry]) => (sending.has(key) ? [] : goBefore(user, e.artifactId, key, e.at, true, all))
+      const free = left.filter(([, e]) => !waits(e) && !going.has(e.artifactId))
+      const next = going.size < PAGES_AT_ONCE ? free.find((one) => !first(one).length) : undefined
       if (!next) {
         // What stands behind another is looked at again a moment later, until that one has gone or has held it up long enough
-        const holding = new Set(left.filter(([, e]) => !waits(e)).flatMap((one) => first(one) ?? []))
-        if (holding.size) {
+        const behind = free.filter((one) => first(one).length)
+        if (behind.length || going.size) {
           const since = Date.now()
-          await soonerOrLater(500)
-          if (isConnected(convex)) for (const key of holding) heldUpBy(key, since)
+          await Promise.race([...going.values(), behind.length ? soonerOrLater(LOOK_MS) : sleep(LOOK_MS)])
+          if (isConnected(convex))
+            for (const [page, one] of new Map(behind.map((b) => [b[1].artifactId, b]))) {
+              const waited = (waitedOn.get(page) ?? 0) + Math.min(LOOK_MS, Date.now() - since)
+              waitedOn.set(page, waited)
+              if (waited >= IN_FRONT_MS) for (const key of first(one)) holdsUpNothing.add(key)
+            }
           rounds--
           continue
         }
@@ -1855,7 +1901,6 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
         sooner(2000)
         continue
       }
-      // Another tab is sending it this moment
       // Where the browser has locks, whether another tab has it is known by asking for its lock below
       const shared = locks()
       if (!shared && !entry.left && entry.held !== undefined && entry.held > Date.now()) {
@@ -1871,25 +1916,31 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
       // Sent only by whoever holds the click's lock. If another tab holds it, that tab is
       // sending it this moment, and it is passed by. Once held, the entry is read again: the
       // tab that had it may have finished with it in the meantime.
-      troubled.delete(key)
-      const outcome = shared
-        ? await shared.request(key, { ifAvailable: true }, async (lock) => (lock ? replay(convex, user, key) : 'busy'))
-        : await replay(convex, user, key)
-      if (outcome === 'trouble') {
-        // Left for a while and tried again, a little longer each time: trouble passes, and a
-        // click must not wait on it for as long as some other page is being told to slow down
-        const tries = (troubles.get(key) ?? 0) + 1
-        troubles.set(key, tries)
-        stepped.set(key, Date.now() + Math.min(5000 * 2 ** (tries - 1), 60_000))
-        met = true
-        // What was made after it goes meanwhile
-        troubled.add(key)
-        changed()
-      } else if (outcome === 'busy') {
-        stepped.set(key, Date.now() + 5000)
-        sooner(5000)
-      } else if (outcome === 'stop') break
-      else if (typeof outcome === 'number') notNow.set(entry.artifactId, Date.now() + outcome)
+      const one = async () => {
+        const outcome = shared
+          ? await shared.request(key, { ifAvailable: true }, async (lock) => (lock ? replay(convex, user, key) : 'busy'))
+          : await replay(convex, user, key)
+        if (outcome === 'trouble') {
+          // Left for a while and tried again, a little longer each time: trouble passes, and a
+          // click must not wait on it for as long as some other page is being told to slow down
+          const tries = (troubles.get(key) ?? 0) + 1
+          troubles.set(key, tries)
+          stepped.set(key, Date.now() + Math.min(5000 * 2 ** (tries - 1), 60_000))
+          met = true
+          // What was made after it goes meanwhile
+          holdsUpNothing.add(key)
+          changed()
+        } else if (outcome === 'busy') {
+          stepped.set(key, Date.now() + 5000)
+          sooner(5000)
+        } else if (outcome === 'stop') over = true
+        else if (typeof outcome === 'number') notNow.set(entry.artifactId, Date.now() + outcome)
+      }
+      const page = entry.artifactId
+      going.set(
+        page,
+        one().finally(() => going.delete(page)),
+      )
     }
   } finally {
     if (draining.get(user) === state) draining.delete(user)

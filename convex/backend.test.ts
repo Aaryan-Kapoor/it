@@ -983,6 +983,28 @@ describe('several clicks sent in one call, as a tab closes', () => {
     expect(await has()).toHaveLength(3)
   })
 
+  test('one that names what was done before it is taken only once that is here, and refused for now until then', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const p = await publish(await machineOf(t, 'alice'), 'plan', { session: SESSION })
+    const all = { displayKey: displayKey('alice'), artifactId: p.artifactId }
+    const first = { ...all, envelope: envelope('click-0001') }
+    const second = { ...all, envelope: envelope('click-0002'), behind: 'click-0001' }
+    const typed = { ...all, clientActionId: 'typed-0003', text: 'And this', behind: 'click-0002' }
+    await expect(alice.browser.mutation(api.actions.submit, second)).rejects.toThrow(/behind/)
+    await expect(alice.browser.mutation(api.actions.message, typed)).rejects.toThrow(/behind/)
+    await alice.browser.mutation(api.actions.submit, first)
+    const { actionId } = await alice.browser.mutation(api.actions.submit, second)
+    await alice.browser.mutation(api.actions.message, typed)
+    // Sent again, it is the same click, whatever it names
+    expect(await alice.browser.mutation(api.actions.submit, { ...second, behind: 'click-gone' })).toEqual({ actionId })
+    expect(await t.run(async (ctx) => (await ctx.db.query('actions').collect()).map((x) => x.clientActionId))).toEqual([
+      'click-0001',
+      'click-0002',
+      'typed-0003',
+    ])
+  })
+
   test('one refused for now stops those after it, which were made after it', async () => {
     const t = backend()
     const alice = await person(t, 'alice')
@@ -5221,7 +5243,7 @@ describe('displays and machines', () => {
       takes: [
         'delivery.allWaiting.for',
         'actions.madeAt',
-        'actions.together',
+        'actions.inOrder',
         'delivery.inboxPage.held',
         'mounts.picture',
         'mounts.openPage',

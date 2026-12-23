@@ -20,10 +20,12 @@ export const TAKES = {
    */
   madeAt: 'actions.madeAt',
   /**
-   * Several clicks and typed messages taken in one call, in their order (`actions.together`): what
-   * the site sends as a tab closes, where calls made side by side would arrive in any order.
+   * Clicks and typed messages taken in the order they were made on a page: several in one call
+   * (`actions.together`), which the site sends as a tab closes, and one that names the one it was
+   * made after (`behind`), and is refused for now where that one has not arrived. So the site
+   * sends each without waiting for the answer to the one before.
    */
-  actionsTogether: 'actions.together',
+  actionsInOrder: 'actions.inOrder',
   /** The inbox asked for the conversations held in threads of T3 Code, each with since when, and nothing made before that read for them. */
   inboxHeld: 'delivery.inboxPage.held',
   /**
