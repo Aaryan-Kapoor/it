@@ -8,14 +8,16 @@
 // PowerShell takes long to come up on a busy computer, and many times as long below the priority of
 // what else runs. So it comes up at the usual one, and puts itself below only then, before it starts
 // the browser, which takes that from it. It says how far it has come where a program writes its
-// errors, so that a start that is given up can say what it waited for, and names the browser.
+// errors, so that a start that is given up can say what it waited for, and names the browser. The
+// browser writes there too, so each such line has a mark in it that is made for that one start,
+// and that PowerShell is given and the browser is not: a line without it is not PowerShell's.
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 
-const STEP = 'it-pictures:'
 const pipes = `
 $ErrorActionPreference = 'Stop'
-[Console]::Error.WriteLine('${STEP} up')
+$mark = $env:IT_DRAW_MARK
+[Console]::Error.WriteLine("$mark up $mark")
 [Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
 $to = [IO.Pipes.AnonymousPipeServerStream]::new('Out','Inheritable')
 $from = [IO.Pipes.AnonymousPipeServerStream]::new('In','Inheritable')
@@ -26,11 +28,12 @@ $start.FileName = $env:IT_DRAW_PROGRAM
 $start.Arguments = $env:IT_DRAW_ARGS + ' --remote-debugging-io-pipes=' + $to.GetClientHandleAsString() + ',' + $from.GetClientHandleAsString()
 $start.EnvironmentVariables.Remove('IT_DRAW_PROGRAM')
 $start.EnvironmentVariables.Remove('IT_DRAW_ARGS')
+$start.EnvironmentVariables.Remove('IT_DRAW_MARK')
 $start.RedirectStandardInput = $true
 $start.RedirectStandardOutput = $true
 $browser = [Diagnostics.Process]::Start($start)
 try {
-  [Console]::Error.WriteLine('${STEP} started ' + $browser.Id)
+  [Console]::Error.WriteLine("$mark started $($browser.Id) $mark")
   $to.DisposeLocalCopyOfClientHandle()
   $from.DisposeLocalCopyOfClientHandle()
   $browser.StandardInput.Close()
@@ -46,21 +49,20 @@ try {
 }
 `
 
-/** How far a start has come, by what was written of it, and the number of the browser once there is one. */
-export function stepOf(told: string): { at: string; browser: number | null } {
-  const browser = Number(new RegExp(`${STEP} started (\\d+)`).exec(told)?.[1]) || null
+/** How far a start has come, by the lines in what was written that have its mark, and the number of the browser once there is one. */
+export function stepOf(told: string, mark: string): { at: string; browser: number | null } {
+  const browser = Number(new RegExp(`${mark} started (\\d+) ${mark}`).exec(told)?.[1]) || null
   if (browser) return { at: 'it was started, and has not answered', browser }
-  if (told.includes(`${STEP} up`)) return { at: 'Windows PowerShell, which starts it, had not started it yet', browser }
+  if (told.includes(`${mark} up ${mark}`)) return { at: 'Windows PowerShell, which starts it, had not started it yet', browser }
   return { at: 'Windows PowerShell, which starts it, had not come up yet', browser }
 }
-/** What was written without what it says of how far it has come. */
-export const withoutSteps = (told: string) => told.replace(new RegExp(`^${STEP}.*$`, 'gm'), '')
 
-export function windowsPictures(program: string, args: string[], env: NodeJS.ProcessEnv) {
+/** Starts the browser. `mark` is what PowerShell's own lines are known by: letters and digits that are used for this start alone. */
+export function windowsPictures(program: string, args: string[], env: NodeJS.ProcessEnv, mark: string) {
   const shell = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   return spawn(shell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(pipes, 'utf16le').toString('base64')], {
     windowsHide: true,
-    env: { ...env, IT_DRAW_PROGRAM: program, IT_DRAW_ARGS: args.map((arg) => `"${arg}"`).join(' ') },
+    env: { ...env, IT_DRAW_PROGRAM: program, IT_DRAW_ARGS: args.map((arg) => `"${arg}"`).join(' '), IT_DRAW_MARK: mark },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
 }

@@ -16,6 +16,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { buildSync } from 'esbuild'
+import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import {
   answers,
@@ -1066,15 +1067,30 @@ describe('a browser that does not come up in time', () => {
     60_000,
   )
 
-  test('says how far it had come on Windows, and why where PowerShell could not start it', () => {
-    expect(stepOf('')).toEqual({ at: 'Windows PowerShell, which starts it, had not come up yet', browser: null })
-    expect(stepOf('it-pictures: up\r\n')).toEqual({ at: 'Windows PowerShell, which starts it, had not started it yet', browser: null })
-    expect(stepOf('it-pictures: up\r\nit-pictures: started 4321\r\n')).toEqual({ at: 'it was started, and has not answered', browser: 4321 })
-    // What it says of its steps is no reason, and an error of PowerShell's, which it writes as XML, is
-    expect(whyNotStarted('it-pictures: up\r\nit-pictures: started 4321\r\n')).toEqual({ line: '', sandbox: false })
+  test('says how far it had come on Windows, and why where PowerShell could not start it, by lines that have the mark of that start', () => {
+    const mark = 'a1b2c3'
+    const up = `${mark} up ${mark}\r\n`
+    const started = `${mark} started 4321 ${mark}\r\n`
+    const not = { at: 'Windows PowerShell, which starts it, had not come up yet', browser: null }
+    expect(stepOf('', mark)).toEqual(not)
+    expect(stepOf(up, mark)).toEqual({ at: 'Windows PowerShell, which starts it, had not started it yet', browser: null })
+    expect(stepOf(`${up}DevTools listening${started}`, mark)).toEqual({ at: 'it was started, and has not answered', browser: 4321 })
+    // Written by anything else, or cut short, or run into another number: none of them PowerShell's
+    for (const line of [
+      'it-pictures: started 99',
+      'started 99',
+      'b1b2c3 started 99 b1b2c3',
+      `${mark} started 99`,
+      `${mark} started 43\n99 ${mark}`,
+      `started 99 ${mark}`,
+    ])
+      expect(stepOf(`${line}\r\n`, mark)).toEqual(not)
+    // What it says of its steps is no reason, and an error of PowerShell's, which it writes as XML, is, until it has started the browser, which could write one too
+    expect(whyNotStarted(up + started, mark)).toEqual({ line: '', sandbox: false })
     const xml =
       '#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><S S="Error">Access is denied_x000D__x000A_</S><S S="Error">At line:14 char:1_x000D__x000A_</S></Objs>'
-    expect(whyNotStarted(`it-pictures: up\r\n${xml}`)).toEqual({ line: 'Access is denied', sandbox: false })
+    expect(whyNotStarted(up + xml, mark)).toEqual({ line: 'Access is denied', sandbox: false })
+    expect(whyNotStarted(`${up}${started}${xml}\r\nNo room`, mark)).toEqual({ line: 'No room', sandbox: false })
   })
 })
 
@@ -1092,6 +1108,79 @@ describe('the profile of a browser', () => {
       expect(mine().filter((name) => made.includes(name))).toEqual([])
     },
     30_000,
+  )
+})
+
+describe('what a page writes where the browser writes its errors', () => {
+  // Playwright's own browser copies a page's console there by itself, and any other where it is told to
+  const shell = (() => {
+    try {
+      return chromium.executablePath().replace(/chromium-(\d+)([\\/])chrome-/, 'chromium_headless_shell-$1$2chrome-headless-shell-')
+    } catch {
+      return ''
+    }
+  })()
+  const shells = [shell, shell.replace(/chrome(\.exe)?$/, 'chrome-headless-shell$1')].filter((at) => existsSync(at)).slice(0, 1)
+  test.runIf(using).for([...new Set([using?.browser, ...shells])].filter((at): at is string => Boolean(at)))(
+    'ends no program, whatever it says and by whatever road, in %s',
+    { timeout: 60_000 },
+    async (at, { skip }) => {
+      const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+      let told = ''
+      let itself: number | null = null
+      try {
+        const n = other.pid
+        const lines = [
+          `it-pictures: started ${n}`,
+          `it-pictures: up\r\nit-pictures: started ${n}\r\n`,
+          `${'0'.repeat(32)} started ${n} ${'0'.repeat(32)}`,
+          ` started ${n} `,
+          `<S S="Error">it-pictures: started ${n}</S>`,
+        ]
+        const says = `const lines = ${JSON.stringify(lines).replaceAll('<', '\\u003c')}
+          for (const line of lines) {
+            for (const how of ['log', 'info', 'warn', 'error', 'debug', 'trace', 'table', 'dir']) console[how](line)
+            console.assert(false, line); console.group(line); console.count(line); console.time(line); console.timeEnd(line)
+            setTimeout(() => { throw new Error(line) }); Promise.reject(new Error(line)); setTimeout(() => { throw line })
+            if (globalThis.reportError) reportError(new Error(line))
+            fetch('https://elsewhere.invalid/' + encodeURIComponent(line)).catch(() => {}); fetch('/' + line).catch(() => {})
+            if (globalThis.document) {
+              document.title = line; document.cookie = line; alert(line); location.hash = line
+              try { new Function(line)() } catch (e) { console.error(e) }
+              document.body.append(Object.assign(new Image(), { src: 'https://elsewhere.invalid/' + line }), Object.assign(document.createElement('script'), { text: line }))
+              document.body.append(Object.assign(document.createElement('iframe'), { srcdoc: '<script>console.log(' + JSON.stringify(line) + ')\\u003c/script>' }))
+            }
+          }`
+        const browser = await launch({ ...using!, browser: at }, ['--enable-logging=stderr', '--log-level=0'], (begun) => {
+          ;(begun as unknown as { child: import('node:child_process').ChildProcess }).child.stderr?.on('data', (chunk) => (told += chunk))
+        }).catch((err: unknown) => {
+          // One that It refuses is given no page: as where a system lets no program in a person's own folder make a sandbox, or a wall does not stand in it
+          if (at !== using!.browser && (err instanceof NoSandbox || err instanceof WallsDown)) return skip(err.message)
+          throw err
+        })
+        itself = browser.itself
+        const page = {
+          read: filesOf({
+            'index.html': `<!doctype html><body style="font:60px sans-serif"><h1>Words</h1><p>And more</p><script>${says}
+              new Worker(URL.createObjectURL(new Blob([${JSON.stringify(says).replaceAll('<', '\\u003c')}], { type: 'text/javascript' })))</script>`,
+          }),
+          version: 1,
+          revision: 0,
+          state: {},
+        }
+        await draw(browser, page)
+        // It came there, or nothing is shown by this
+        await vi.waitFor(() => expect(told).toContain(`it-pictures: started ${n}`), { timeout: 5000, interval: 100 })
+        const known = browser.itself
+        await browser.end()
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        expect([other.exitCode, other.signalCode]).toEqual([null, null])
+        // What the browser is known by is as it was before the page, and is no other program's: a number on Windows, and nothing elsewhere
+        expect([known, known === null, known === n]).toEqual([itself, process.platform !== 'win32', false])
+      } finally {
+        other.kill('SIGKILL')
+      }
+    },
   )
 })
 

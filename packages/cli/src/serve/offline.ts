@@ -33,6 +33,7 @@
 // browser that shows the grid draw, with none of their scripts run (convex/pictures.ts). Nothing is
 // downloaded or installed for any of it.
 import { type ChildProcess, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import dgram from 'node:dgram'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, statSync } from 'node:fs'
 import { readdir, rm } from 'node:fs/promises'
@@ -44,7 +45,7 @@ import { inflateSync } from 'node:zlib'
 import { RUNTIME, withTags } from '@it/content'
 import { contentType, isSafePath, PICTURE } from '@it/protocol'
 import { OSASCRIPT, WebKit } from './webkit'
-import { stepOf, windowsPictures, withoutSteps } from './windows-pictures'
+import { stepOf, windowsPictures } from './windows-pictures'
 
 /** Where a page drawn here is, which is no site's: nothing there is anything but what It gives. */
 export const ORIGIN = 'https://page.invalid'
@@ -416,7 +417,7 @@ class Browser {
   readonly ended: Promise<void>
   /** What the system says of a program it could not start. */
   trouble = ''
-  /** The number of the browser itself, where what was started here is not it but what starts it for It. */
+  /** The number of the browser itself, as PowerShell gave it, where that is what was started here. Null on any other system. */
   itself: number | null = null
   /** Its profile taken away after it, where it has one on the disk. */
   cleared: Promise<void> = Promise.resolve()
@@ -472,8 +473,8 @@ class Browser {
       this.waiting.clear()
     }
     if (kill && this.child.pid !== undefined && this.child.exitCode === null && this.child.signalCode === null) {
-      // First the browser, whose number is no other program's while what started it runs, and then that
-      if (this.itself !== null)
+      // First the browser, and then PowerShell, which holds on to it: so long as that runs, no other program is given the number
+      if (this.itself !== null && this.child.kill(0))
         try {
           process.kill(this.itself, 'SIGKILL')
         } catch {}
@@ -644,16 +645,18 @@ const WITHOUT_WEBRTC = 'delete globalThis.RTCPeerConnection; delete globalThis.w
 
 /**
  * Of what the browser wrote as it ended, the line that says why: where its own sandbox could not be
- * set up, that one. Where PowerShell starts it and could not, that is its first error, which it
- * writes as XML to a program that reads it.
+ * set up, that one. Where PowerShell was to start it (`mark`) and had not yet, that is PowerShell's
+ * first error, which it writes as XML to a program that reads it.
  */
-export function whyNotStarted(told: string): { line: string; sandbox: boolean } {
-  const errors = [...told.matchAll(/<S S="Error">([^<]*)<\/S>/g)].map(([, said]) => said!.replace(/_x000D__x000A_/g, ' ').trim()).filter(Boolean)
-  if (errors[0]) return { line: errors[0].slice(0, 300), sandbox: false }
-  const lines = withoutSteps(told)
+export function whyNotStarted(told: string, mark?: string): { line: string; sandbox: boolean } {
+  if (mark && stepOf(told, mark).browser === null) {
+    const errors = [...told.matchAll(/<S S="Error">([^<]*)<\/S>/g)].map(([, said]) => said!.replace(/_x000D__x000A_/g, ' ').trim())
+    return { line: (errors.find(Boolean) ?? '').slice(0, 300), sandbox: false }
+  }
+  const lines = told
     .split('\n')
     .map((l) => l.trim())
-    .filter(Boolean)
+    .filter((l) => l && !(mark && l.includes(mark)))
   const sandbox = lines.find((l) => /FATAL:(sandbox\/|[^\]]*zygote_host)/.test(l) || l.includes('No usable sandbox'))
   const line = sandbox ?? lines.findLast((l) => l.includes('FATAL') || l.startsWith('bwrap:')) ?? lines.at(-1) ?? ''
   return { line: line.slice(0, 300), sandbox: sandbox !== undefined }
@@ -686,6 +689,7 @@ export async function launch(
     spawn('/bin/sh', ['-c', OVER_3_AND_4, 'sh', ...command], { stdio: ['pipe', 'pipe', 'pipe'], env })
   let child: ChildProcess
   let profile: string | null = null
+  const mark = process.platform === 'win32' ? randomBytes(16).toString('hex') : undefined
   if (renderer.bwrap) child = over([renderer.bwrap, ...sandboxArgs(renderer.browser), '--', renderer.browser, ...browserArgs('/tmp/profile'), ...more])
   else {
     const snap = renderer.browser === SNAP
@@ -696,19 +700,23 @@ export async function launch(
     const env = browserEnv(profile)
     // What starts a snap finds the snap's own folder in the person's home
     if (snap) env.HOME = os.homedir()
-    child = process.platform === 'win32' ? windowsPictures(renderer.browser, args, env) : over([renderer.browser, ...args], env)
+    child = mark ? windowsPictures(renderer.browser, args, env, mark) : over([renderer.browser, ...args], env)
   }
   // Below what the person is doing, at once, before it has started anything of its own: what it starts takes this from it.
   // On Windows it is PowerShell that starts, which takes very long so on a busy computer, and lowers itself before it starts the browser
   try {
-    if (child.pid !== undefined && process.platform !== 'win32') os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
+    if (child.pid !== undefined && !mark) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
   } catch {}
-  // Read all along, so that it never fills; only the latest is kept
+  // Emptied all along, so that it never fills; only the latest is kept, and nothing once the browser has come up and is
+  // known by its number where it has one: what a page writes may come here too, and nothing is taken from that
   let told = ''
+  let came = false
   const browser = new Browser(child, child.stdin, child.stdout, !renderer.bwrap)
   child.stderr?.on('data', (chunk: Buffer) => {
-    told = (told + chunk.toString('utf8')).slice(-TOLD_BYTES)
-    browser.itself ??= stepOf(told).browser
+    if (came && (!mark || browser.itself !== null)) return
+    told += chunk.toString('utf8')
+    if (mark) browser.itself ??= stepOf(told, mark).browser
+    told = told.slice(-TOLD_BYTES)
   })
   child.stderr?.on('error', () => {})
   begun(browser)
@@ -735,9 +743,10 @@ export async function launch(
     }),
   ])
   clearTimeout(waited)
+  came = up
   if (!up) {
     // Where it was, before it is ended: what it writes as it is ended says only that it was
-    const step = late && process.platform === 'win32' ? `: ${stepOf(told).at}` : ''
+    const step = late && mark ? `: ${stepOf(told, mark).at}` : ''
     await browser.end()
     if (late) throw new OutOfTime(`browser did not start within ${within / 1000} s${step}`)
     // What it wrote as it ended may come after it has ended: waited for a moment at most
@@ -745,7 +754,7 @@ export async function launch(
       new Promise((resolve) => (child.stderr && !child.stderr.closed ? child.stderr.once('close', resolve) : resolve(null))),
       new Promise((resolve) => setTimeout(resolve, 1000).unref?.()),
     ])
-    const why = whyNotStarted(told)
+    const why = whyNotStarted(told, mark)
     const said = `browser did not start: ${why.line || browser.trouble || `it ended at once (${child.signalCode ?? `exit code ${child.exitCode}`})`}`
     throw why.sandbox || (renderer.bwrap && why.line.startsWith('bwrap:')) ? new NoSandbox(said) : new Error(said)
   }
