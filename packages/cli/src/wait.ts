@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import { MESSAGE, NOUN, parseJson, TAKES } from '@it/protocol'
+import { createInterface } from 'node:readline'
+import { LEASE_MS, MESSAGE, NOUN, parseJson, TAKES } from '@it/protocol'
 import { type Args, text } from './args'
 import { local } from './connector'
 import { api, backendTakes, call, end, handed, live, Problem, sessionAsked, sessionNote, translate, written } from './lib'
@@ -10,6 +11,9 @@ import * as usage from './usage'
 const say = (line: string): void => written(process.stderr, `${line}\n`)
 
 // ---------- waiting for the person ----------
+
+/** The most actions `--confirm` holds at once, which is the most that one renewing covers. */
+const HELD_MOST = 50
 
 /** A click as the backend lists it: what it carried is JSON text. */
 export interface Listed {
@@ -111,6 +115,9 @@ export async function wait(a: Args, counted: (code?: string) => void, also?: (c:
   const told = async (c: Listed) => ({ ...printed(c), ...(also ? await also(c).catch(() => ({})) : {}) })
   const slug = text(a, 'id')
   const follow = a.flags.follow === true
+  /** Whoever reads this says of each action what became of it, on a line of standard input. Until then it is held, and not handed over. */
+  const confirm = a.flags.confirm === true
+  if (confirm && !follow) throw new Problem('--confirm goes with --follow.', 'invalid', 'it wait [--id <id>] --follow --confirm')
   const seconds = text(a, 'timeout') === undefined ? 0 : Number(text(a, 'timeout'))
   if (!Number.isFinite(seconds) || seconds < 0) throw new Problem('--timeout is a number of seconds.', 'invalid')
   if (slug) await call('query', api.artifacts.get, { slug })
@@ -199,6 +206,7 @@ export async function wait(a: Args, counted: (code?: string) => void, also?: (c:
   let announcing: Promise<void> | null = null
   /** The wait is choosing its last word: the connector is asked for nothing more, which it would hand over once and this could then not print. */
   let deciding = false
+  let renewing: ReturnType<typeof setInterval> | undefined
   const beat = setInterval(() => {
     if (deciding || announcing) return
     announcing = announce()
@@ -218,6 +226,19 @@ export async function wait(a: Args, counted: (code?: string) => void, also?: (c:
   const printedIds = new Set<string>()
   /** Printed, and It has not yet been told so. Told again until it has. */
   const unreported = new Set<string>()
+  /** With --confirm, what was printed and nothing has been said of yet. It is kept hold of, and given back where this ends first. */
+  const holding = new Set<string>()
+  /** Of what is to be reported, the ones that whoever read them could not hand on. */
+  const refused = new Set<string>()
+  /** What was printed is handed over by that, or, with --confirm, only once that is said. */
+  const printedNow = (id: string) => void (confirm ? holding : unreported).add(id)
+  /** Given back, or no longer this one's: it is printed again where it is offered again. */
+  const letGo = (id: string) => {
+    holding.delete(id)
+    printedIds.delete(id)
+    takings.delete(id)
+    made.delete(id)
+  }
   /**
    * For usage reporting: when each click this printed was made, for which harness, and whether
    * it was already waiting when this began. That last is known from what the backend first
@@ -248,6 +269,12 @@ export async function wait(a: Args, counted: (code?: string) => void, also?: (c:
       await printHandedBack().catch(() => {
         code = 1
       })
+    if (confirm) {
+      clearInterval(renewing)
+      // Its last words are passed on, and what nothing was said of waits again from now, and not from when its hold runs out
+      await report()
+      await Promise.all([...holding].map((id) => call('mutation', api.delivery.release, { id, ...byReceipt(id) }).catch(() => {})))
+    }
     await local('/waiting', { method: 'POST', body: { id: who, done: true, ...got() } })
     await client.close().catch(() => {})
     // A wait that was given something has its answer, whatever went wrong beside it
@@ -257,10 +284,11 @@ export async function wait(a: Args, counted: (code?: string) => void, also?: (c:
     counted(last === 0 || last === 130 ? undefined : 'error')
     await end(last)
   }
-  const report = async () => {
+  const reportEach = async () => {
     for (const id of unreported) {
       const ok = await call<{ already: boolean } | null>('mutation', api.delivery.handedOff, { id, route: 'waiter', ...byReceipt(id) }).then(
-        (done) => {
+        async (done) => {
+          if (refused.delete(id)) await call('mutation', api.delivery.settle, { id, outcome: 'failed' }).catch(() => {})
           const c = made.get(id)
           // Counted or not, it is finished with: a wait that goes on for days keeps nothing of it
           made.delete(id)
@@ -282,6 +310,9 @@ export async function wait(a: Args, counted: (code?: string) => void, also?: (c:
       }
     }
   }
+  /** One telling after another, so that two words that come together do not each tell of both. */
+  let reporting: Promise<void> = Promise.resolve()
+  const report = () => (reporting = reporting.then(reportEach, reportEach))
   /** Prints what the connector handed back and has not been printed yet, and tells It of it. */
   const printHandedBack = async () => {
     for (const c of handedBack.splice(0)) {
@@ -295,7 +326,7 @@ export async function wait(a: Args, counted: (code?: string) => void, also?: (c:
       take(c.id)
       printedIds.add(c.id)
       if (printedIds.size > 5000) printedIds.delete(printedIds.values().next().value!)
-      unreported.add(c.id)
+      printedNow(c.id)
       made.set(c.id, { at: c.at, harness: c.session?.harness, wasWaiting: false })
     }
     await report()
@@ -320,7 +351,8 @@ export async function wait(a: Args, counted: (code?: string) => void, also?: (c:
     let came: 'printed' | 'nothing' | 'failed' = 'nothing'
     try {
       await report()
-      const fresh = clicks.filter((c) => !printedIds.has(c.id) && mine(c))
+      // As many are held at once as are renewed at once: the rest go on waiting until some of these are done with
+      const fresh = clicks.filter((c) => !printedIds.has(c.id) && mine(c)).slice(0, confirm ? Math.max(0, HELD_MOST - holding.size) : undefined)
       if (fresh.length) {
         const got = new Set<string>()
         // Each taking under a receipt of its own, made before It is asked
@@ -347,7 +379,7 @@ export async function wait(a: Args, counted: (code?: string) => void, also?: (c:
           came = 'printed'
           printedIds.add(c.id)
           if (printedIds.size > 5000) printedIds.delete(printedIds.values().next().value!)
-          unreported.add(c.id)
+          printedNow(c.id)
           made.set(c.id, { at: c.at, harness: c.session?.harness, wasWaiting: !looked })
         }
         await report()
@@ -365,6 +397,38 @@ export async function wait(a: Args, counted: (code?: string) => void, also?: (c:
     // this is no longer in the middle of anything, which the ending waits for.
     if (printedIds.size > 0 && !follow) await finish(0)
     return came
+  }
+  if (confirm) {
+    // A line of standard input for each action: that it was taken, or could not be. Its end is the end of whoever reads this
+    const words = createInterface({ input: process.stdin, crlfDelay: Number.POSITIVE_INFINITY })
+    words.on('line', (line) => {
+      let said: { id?: unknown; outcome?: unknown }
+      try {
+        said = JSON.parse(line) as typeof said
+      } catch {
+        return
+      }
+      if (typeof said?.id !== 'string' || (said.outcome !== 'taken' && said.outcome !== 'failed') || !holding.delete(said.id)) return
+      if (said.outcome === 'failed') refused.add(said.id)
+      unreported.add(said.id)
+      // Told again, a second from now, where It cannot be told this moment
+      void report()
+    })
+    words.on('close', () => void finish(130))
+    renewing = setInterval(() => {
+      const ids = [...holding]
+      if (!ids.length || ending) return
+      const named = ids.flatMap((id) => (takings.has(id) ? [{ id, receipt: takings.get(id)! }] : []))
+      void call<string[]>('mutation', api.delivery.renew, { ids, ...(named.length ? { receipts: named } : {}) })
+        .then(async (held) => {
+          for (const id of ids)
+            if (!held.includes(id) && holding.has(id)) {
+              letGo(id)
+              await emit({ lost: id })
+            }
+        })
+        .catch(() => {})
+    }, LEASE_MS / 3)
   }
   // Read by the page, or by the conversation: never everything that is waiting, where other
   // conversations' clicks could stand in front of this one's

@@ -4977,6 +4977,72 @@ test('a wait that follows keeps only the latest receipt ids, and acknowledges an
   }
 })
 
+test('a wait with --confirm holds what it printed until it is said to be taken, and gives back what nothing was said of', async () => {
+  const m = machine()
+  // c4 is lost to this machine meanwhile, as where its conversation was stopped
+  const b = await backend(m, ({ path: fn, args }) => {
+    if (fn === 'artifacts:get') return { title: 'Plan' }
+    if (fn === 'delivery:handedOff') return { already: false }
+    if (fn === 'delivery:renew') return (args.ids as string[]).filter((id) => id !== 'c4')
+    return []
+  })
+  const clicks = ['c1', 'c2', 'c3', 'c4'].map((id) => ({
+    ...{ id, artifact: 'plan', title: 'Plan', name: 'picked', payload: '{}', at: 1, attended: true, session: null },
+    receipt: `receipt-of-${id}-aaaaaaaa`,
+  }))
+  let asked = 0
+  const connector = http.createServer((req, res) => {
+    req.resume().on('end', () => {
+      const answer = JSON.stringify({ clicks: asked++ ? [] : clicks })
+      const seal = createHmac('sha256', 'a'.repeat(48)).update(`${req.headers['x-it-nonce']}\n200\n${answer}`).digest('hex')
+      res.writeHead(200, { 'content-type': 'application/json', 'x-it-mac': seal }).end(answer)
+    })
+  })
+  await new Promise<void>((resolve) => connector.listen(0, '127.0.0.1', resolve))
+  writeFileSync(
+    path.join(m.it, 'connector.json'),
+    JSON.stringify({ port: (connector.address() as net.AddressInfo).port, token: 'a'.repeat(48), pid: process.pid, version: '0.0.0' }),
+  )
+  const child = spawn(process.execPath, [program, 'wait', '--id', 'plan', '--follow', '--confirm'], {
+    env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', ...b.env },
+    stdio: ['pipe', 'pipe', 'ignore'],
+  })
+  let out = ''
+  child.stdout.on('data', (d) => (out += d))
+  const lines = () =>
+    out
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { id?: string; lost?: string })
+  const until = async (fn: () => boolean) => {
+    for (let i = 0; i < 400 && !fn(); i++) await new Promise((r) => setTimeout(r, 50))
+    expect(fn()).toBe(true)
+  }
+  const about = (fn: string) => b.asked.filter((x) => x.path === `delivery:${fn}`).map((x) => x.args)
+  try {
+    await until(() => lines().length === 4)
+    expect(about('handedOff')).toEqual([])
+    child.stdin.write(
+      'nonsense\n{"id":"c1","outcome":"taken"}\n{"id":"other","outcome":"taken"}\n{"id":"c2","outcome":"failed"}\n{"id":"c3","outcome":"maybe"}\n',
+    )
+    await until(() => about('settle').length === 1)
+    expect(about('handedOff')).toEqual(['c1', 'c2'].map((id) => ({ id, route: 'waiter', receipt: `receipt-of-${id}-aaaaaaaa` })))
+    expect(about('settle')).toEqual([{ id: 'c2', outcome: 'failed' }])
+    // The hold is kept for as long as nothing is said, and one that is over is said to be
+    await until(() => lines().some((l) => l.lost === 'c4'))
+    expect(about('renew')[0]).toEqual({ ids: ['c3', 'c4'], receipts: ['c3', 'c4'].map((id) => ({ id, receipt: `receipt-of-${id}-aaaaaaaa` })) })
+    child.stdin.end()
+    await new Promise((resolve) => child.once('close', resolve))
+    expect(about('release')).toEqual([{ id: 'c3', receipt: 'receipt-of-c3-aaaaaaaa' }])
+    expect(about('handedOff')).toHaveLength(2)
+  } finally {
+    child.kill('SIGKILL')
+    connector.closeAllConnections()
+    await new Promise((resolve) => connector.close(resolve))
+    await b.close()
+  }
+})
+
 describe.skipIf(process.platform === 'win32')('the note of which folder each conversation works in', () => {
   test('is written for a publication only once It has accepted it, so that one It refuses, as after everything was erased, leaves none', async () => {
     const m = machine()

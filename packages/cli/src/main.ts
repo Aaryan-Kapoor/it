@@ -844,7 +844,7 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   open: [1, 'open <id> [--on "<display>" | --on-id <display-id> | --everywhere]'],
   displays: [0, 'displays'],
   look: [0, LOOK_USAGE],
-  wait: [0, 'wait [--id <id>] [--follow] [--timeout <seconds>]'],
+  wait: [0, 'wait [--id <id>] [--follow [--confirm]] [--timeout <seconds>]'],
   actions: [0, 'actions [--id <id> [--after <cursor>] [--follow]]'],
   action: [1, 'action <action-id>'],
   save: [2, 'save <action-id> <file> [--number <n>]'],
@@ -3907,7 +3907,13 @@ Displays
                                  and prints what the display shows then.
 
 What the person did
-  it wait [--id <id>] [--follow] [--timeout <seconds>]
+  it wait [--id <id>] [--follow [--confirm]] [--timeout <seconds>]
+                                 --follow goes on printing what comes, a line each. --confirm
+                                 is for a program that hands each action on: one it printed
+                                 counts as handed over only once the program writes
+                                 {"id":"<action-id>","outcome":"taken"} or "failed" on a line
+                                 of standard input, and waits again if this ends before then.
+                                 {"lost":"<action-id>"} says that it is no longer held here.
   it actions [--id <id>] [--all]
   it actions --id <id> [--after <cursor>] [--follow]
                                  List the actions still waiting. An agent is listed those on

@@ -6,6 +6,7 @@ import { Problem } from './lib'
 export const BOOLEAN = new Set([
   'open',
   'follow',
+  'confirm',
   'replace',
   'sticky',
   'all',
@@ -89,7 +90,7 @@ export const OPTIONS: Record<string, readonly string[]> = {
   displays: [],
   look: ['id', 'on', 'on-id'],
   view: ['id', 'on', 'on-id', 'area', 'by'],
-  wait: ['id', 'follow', 'timeout'],
+  wait: ['id', 'follow', 'confirm', 'timeout'],
   actions: ['id', 'all', 'follow', 'after'],
   action: [],
   save: ['number'],
