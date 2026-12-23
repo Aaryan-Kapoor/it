@@ -1261,16 +1261,19 @@ describe.skipIf(!using)('the service drawing pictures on this machine', () => {
  */
 const everyBrowser = findBrowsers({ ...process.env, IT_OFFLINE_PICTURES: undefined }).filter((at) => at !== OSASCRIPT)
 /** What a browser's own record of its network says it did, from the file it writes as it goes, whole or cut off where it was ended. */
-function netLogOf(file: string): { type: string; params?: Record<string, unknown> }[] {
+function netLogOf(file: string): { type: string; at: number; params?: Record<string, unknown> }[] {
   const text = readFileSync(file, 'utf8')
   const at = text.indexOf('"events": [')
-  const constants = JSON.parse(`${text.slice(0, at).trim().replace(/,$/, '')}}`).constants as { logEventTypes: Record<string, number> }
+  const constants = JSON.parse(`${text.slice(0, at).trim().replace(/,$/, '')}}`).constants as {
+    logEventTypes: Record<string, number>
+    timeTickOffset: number
+  }
   const names = new Map(Object.entries(constants.logEventTypes).map(([name, n]) => [n, name]))
-  const events: { type: string; params?: Record<string, unknown> }[] = []
+  const events: { type: string; at: number; params?: Record<string, unknown> }[] = []
   for (const line of text.slice(at + '"events": ['.length).split('\n')) {
     try {
-      const e = JSON.parse(line.trim().replace(/,$/, '')) as { type: number; params?: Record<string, unknown> }
-      events.push({ type: names.get(e.type) ?? String(e.type), params: e.params })
+      const e = JSON.parse(line.trim().replace(/,$/, '')) as { type: number; time: string; params?: Record<string, unknown> }
+      events.push({ type: names.get(e.type) ?? String(e.type), at: Number(e.time) + Number(constants.timeTickOffset), params: e.params })
     } catch {}
   }
   return events
@@ -1382,6 +1385,7 @@ describe.skipIf(everyBrowser.length === 0)('a page behind the browser’s own wa
     })
     // One that a system lets make no sandbox of its own is never run, and draws nothing
     if (!browser) return skip('its own sandbox cannot be made here')
+    const begun = Date.now()
     // What the browser says of what it refused, from every frame and worker of the page
     const said: string[] = []
     const stop = browser.hear((m) => {
@@ -1408,7 +1412,9 @@ describe.skipIf(everyBrowser.length === 0)('a page behind the browser’s own wa
     const events = netLogOf(netLog)
     rmSync(folder, { recursive: true, force: true })
     expect(events.length).toBeGreaterThan(10)
-    const types = new Set(events.map((e) => e.type))
+    // From when a page is given: before it, It's own check of the walls may have been heard at It's own port
+    const types = new Set(events.filter((e) => e.at >= begun).map((e) => e.type))
+    expect([types.size > 5, events.some((e) => e.at < begun)]).toEqual([true, true])
     expect(
       [
         'HOST_RESOLVER_SYSTEM_TASK',
