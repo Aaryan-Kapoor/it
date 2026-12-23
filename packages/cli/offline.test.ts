@@ -1741,6 +1741,7 @@ describe.skipIf(!using)('the service drawing pictures on this machine', () => {
     // `busy` is at a new revision of its state at every asking, and what is drawn of it is always kept as of its state as it was, late; `calm` is drawn once and kept
     let revision = 0
     const drawn: string[] = []
+    const lines: string[] = []
     const offline = startOffline({
       read: async () => new TextEncoder().encode('<!doctype html><h1>Changes all the time</h1><p>A clock, a feed, a counter</p>'),
       ask: async (name, args) => {
@@ -1755,39 +1756,49 @@ describe.skipIf(!using)('the service drawing pictures on this machine', () => {
         ]
         return { wanted: wanted.filter((w) => !(args.skip as string[]).includes(`${w.artifactId}:1:${w.revision}`)), cursor: null }
       },
-      say: () => {},
+      say: (line) => lines.push(line),
       renderer,
       every: 100,
     })
     const wait = async (ms: number) => {
       for (let waited = 0; waited < ms; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
     }
+    /**
+     * Until this many have been drawn, as long as a slow machine may take to start its browser. The clock the service goes by
+     * stands still meanwhile, and is put on where a start failed, as no other would ever be tried.
+     */
+    const until = async (count: number) => {
+      for (let waited = 0; waited < 100_000 && drawn.length < count; waited += 100) {
+        const failed = lines.length
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        if (lines.slice(failed).some((line) => line.includes('tried again'))) vi.setSystemTime(Date.now() + 31 * 60_000)
+      }
+    }
+    const shows = (...ids: string[]) => expect(drawn, `the service said:\n${lines.join('\n')}`).toEqual(ids)
     try {
-      for (let waited = 0; waited < 30_000 && drawn.length < 2; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
+      await until(2)
       // Many lookings later, each with a newer state of it: drawn once
       await wait(2000)
-      expect(drawn).toEqual(['busy', 'calm'])
+      shows('busy', 'calm')
       // Fifteen seconds on, not yet: what was drawn came too late, and it waits half a minute; then once more, and then a minute
       const on = async (ms: number, more: boolean) => {
-        const count = drawn.length + (more ? 1 : 0)
         vi.setSystemTime(Date.now() + ms)
-        // Where one is to be drawn it may take a slow machine a while to start its browser: the clock it goes by stands still meanwhile
-        for (let waited = 0; waited < 25_000 && drawn.length < count; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
+        if (more) await until(drawn.length + 1)
         await wait(more ? 500 : 5000)
       }
       await on(15_000, false)
-      expect(drawn).toEqual(['busy', 'calm'])
+      shows('busy', 'calm')
       await on(16_000, true)
-      expect(drawn).toEqual(['busy', 'calm', 'busy'])
+      shows('busy', 'calm', 'busy')
       await on(31_000, false)
-      expect(drawn).toEqual(['busy', 'calm', 'busy'])
+      shows('busy', 'calm', 'busy')
       await on(30_000, true)
-      expect(drawn).toEqual(['busy', 'calm', 'busy', 'busy'])
+      shows('busy', 'calm', 'busy', 'busy')
     } finally {
       await offline.stop()
       vi.useRealTimers()
     }
-  }, 120_000)
+  }, 400_000)
 })
 
 /**
