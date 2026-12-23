@@ -350,8 +350,26 @@ describe('the box a person types to a page’s agent in', () => {
     expect(said.querySelector('.toast-text')?.textContent).toBe('“Plan” was deleted.')
     await act(async () => said.querySelector<HTMLButtonElement>('.toast-own-act')!.click())
     expect(written).toEqual(['Please split the rent line'])
+    // And is kept in the tab no longer
+    const { draftOf } = await import('./attach')
+    expect(draftOf('page user-1 page-1').text).toBe('')
     await act(async () => toasts.unmount())
     said.remove()
+  })
+
+  test('what was typed to the agent of a page that is there no more is kept in the tab no longer, but for the page on the screen, which offers it to be copied', async () => {
+    const { changeDraft, draftOf } = await import('./attach')
+    const { dropGoneDrafts, wasShown } = await import('./pages')
+    const keys = ['page user-1 gone', 'page user-1 there', 'page user-1 on-screen', 'it:new', 'page user-2 theirs']
+    for (const key of keys) changeDraft(key, (d) => ({ ...d, text: 'Words' }))
+    wasShown.set('on-screen', { id: 'on-screen', title: 'On the screen', user: 'user-1' })
+    history.replaceState(null, '', '/p/on-screen')
+    try {
+      dropGoneDrafts('user-1', [{ id: 'there' }])
+      expect(keys.filter((key) => draftOf(key).text)).toEqual(keys.slice(1))
+    } finally {
+      history.replaceState(null, '', '/')
+    }
   })
 
   test('more than a message takes is kept whole, said to be too long, and not sent until it is shortened', async () => {

@@ -174,6 +174,11 @@ keptInTab('drafts', {
 })
 /** The draft under a name, as it stands. */
 export const draftOf = (key: string): Draft => drafts.get(key) ?? EMPTY_DRAFT
+/** Lets go of the drafts whose names `gone` picks. */
+export function dropDrafts(gone: (key: string) => boolean): void {
+  const keys = [...drafts.keys()].filter(gone)
+  for (const key of keys) changeDraft(key, () => EMPTY_DRAFT)
+}
 /** Changes the draft under a name. */
 export function changeDraft(key: string, change: (d: Draft) => Draft): void {
   const next = change(draftOf(key))

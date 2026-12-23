@@ -76,7 +76,7 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, Grid, PagesKept, PageView, sayDeleted, wasShown } from './pages'
+import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
@@ -561,6 +561,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // The site's own controls say they were used under what this display was told of the counts (used.ts)
   useUsedSender(convex, display?.counting)
   const pages = useQuery(api.artifacts.list, {})
+  useEffect(() => {
+    if (pages) dropGoneDrafts(user, pages)
+  }, [pages, user])
   // Keep a grid the person has visited for Back. A direct link to a page needs no grid.
   const fromGrid = useRef(false)
   useEffect(() => {

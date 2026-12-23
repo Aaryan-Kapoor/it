@@ -3,7 +3,7 @@
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { draftOf, tooLongSaid, useDraft } from './attach'
+import { draftOf, dropDrafts, tooLongSaid, useDraft } from './attach'
 import {
   copy,
   IconBack,
@@ -490,6 +490,14 @@ function Empty({ owner, notice }: { owner: boolean; notice?: ReactNode }) {
  * no such page, which is for an address that never led anywhere.
  */
 export const wasShown = new Map<string, { id: string; title: string; user: string }>()
+/** What a page's box to its agent keeps what is typed in it under, in this tab. */
+const talkDraft = (user: string, page: string): string => `page ${user} ${page}`
+/** Lets go of what was typed to the agents of pages that are there no more. The page on the screen is `sayDeleted`'s, which offers its words to be copied. */
+export function dropGoneDrafts(user: string, pages: readonly { id: string }[]): void {
+  const there = new Set(pages.map((p) => talkDraft(user, p.id)))
+  for (const [slug, was] of wasShown) if (location.pathname === `/p/${encodeURIComponent(slug)}`) there.add(talkDraft(was.user, was.id))
+  dropDrafts((key) => key.startsWith(talkDraft(user, '')) && !there.has(key))
+}
 /**
  * A page that was on this screen was deleted while it was: said in a word as the screen goes
  * back to the pages, with what the person had typed in it and to its agent, to copy, where they
@@ -499,7 +507,9 @@ export function sayDeleted(slug: string): void {
   const was = wasShown.get(slug)
   wasShown.delete(slug)
   if (!was) return
-  const typed = [typedIn(was.user, was.id), draftOf(`page ${was.user} ${was.id}`).text.trim()].filter(Boolean).join('\n\n')
+  const key = talkDraft(was.user, was.id)
+  const typed = [typedIn(was.user, was.id), draftOf(key).text.trim()].filter(Boolean).join('\n\n')
+  dropDrafts((k) => k === key)
   say(
     `“${was.title}” was deleted.`,
     'info',
@@ -1146,7 +1156,7 @@ function Talk({
   // What is typed here is kept in this tab for the page, as the composer's and a workspace's are:
   // it is there again when the page is, after Back, Escape, another page brought up over it or a
   // page opened from the finder, and goes when the browser lets go of what it keeps for the person
-  const [draft, change] = useDraft(`page ${user} ${artifactId}`)
+  const [draft, change] = useDraft(talkDraft(user, artifactId))
   const text = draft.text
   const setText = useCallback((typed: string) => change((d) => ({ ...d, text: typed })), [change])
   const [error, setError] = useState('')
