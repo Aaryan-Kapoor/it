@@ -1754,7 +1754,13 @@ describe('what is done on one page reaches It in the order it was done', () => {
       for (const n of [1, 2, 3])
         localStorage.setItem(
           `it.outbox.alice.page1.click-stuck-${n}`,
-          JSON.stringify({ user: 'alice', artifactId: 'page1', envelope: envelope(`click-stuck-${n}`), at: Date.now() - 100 + n, held: Date.now() + 500_000 }),
+          JSON.stringify({
+            user: 'alice',
+            artifactId: 'page1',
+            envelope: envelope(`click-stuck-${n}`),
+            at: Date.now() - 100 + 10 * n,
+            held: Date.now() + 500_000,
+          }),
         )
       const b = taking()
       const never = () => new Promise<boolean>(() => {})
@@ -1835,11 +1841,12 @@ describe('what is done on one page reaches It in the order it was done', () => {
 
   test('after a reload, what the tab before left unsent goes before what is done now, in its own order', async () => {
     const b = taking((id) => (id === 'click-left-1' ? 40 : 0))
+    const before = Date.now() - 1000
     for (const n of [2, 1, 3]) {
       const id = `click-left-${n}`
       localStorage.setItem(
         `it.outbox.alice.page1.${id}`,
-        JSON.stringify({ user: 'alice', artifactId: 'page1', envelope: envelope(id), at: Date.now() - 1000 + n, left: true }),
+        JSON.stringify({ user: 'alice', artifactId: 'page1', envelope: envelope(id), at: before + n, left: true }),
       )
     }
     await Promise.all([send(b.client, 'click-now-4'), send(b.client, 'click-now-5')])
