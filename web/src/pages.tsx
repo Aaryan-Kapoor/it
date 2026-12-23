@@ -698,18 +698,6 @@ export function PageView({
       <header ref={barEdge} className="page-bar page-nav">
         {underWay && <span className="page-progress" aria-hidden="true" />}
         {way}
-        <div className="page-nav-titlewrap">
-          <h1 className="page-title page-nav-title">{page.title}</h1>
-          <div className="page-meta page-nav-meta">
-            {[agentName(page.agent), page.machine, ago(page.updatedAt, now)].filter(Boolean).map((part, i) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: a fixed few, in a fixed order
-              <span key={i} className="page-nav-meta-part">
-                {i > 0 && <span className="page-nav-meta-dot" />}
-                {part}
-              </span>
-            ))}
-          </div>
-        </div>
         {/* The page's own script failed: said before anything else, since nothing done on it can be relied on to have been sent */}
         {fault && fault.of === `${page.id}:${page.version}` && (
           <span className="status" data-tone="bad" title={fault.message} role="alert">
@@ -719,56 +707,71 @@ export function PageView({
         )}
         <RefusedClick user={user} artifactId={page.id} />
         <RefusedLately user={user} artifactId={page.id} />
-        {/* What became of what was done on the page is said aloud too, to whoever cannot see it change */}
-        <span ref={wholeSaid} className="page-nav-said" role="status">
-          {page.run ? (
-            <Working
-              // Another run of the conversation is another thing to stop: what was asked of the one before is not said of it
-              key={page.run.identity}
-              artifactId={page.id as Id<'artifacts'>}
-              stopping={page.run.stopping}
-              expectedRun={page.run.identity}
-              note={wakeNoteText(page.agent ?? '', page.run.note)}
-              user={user}
-              machine={page.machine}
-              machineSeenAt={page.machineSeenAt}
-              agent={agentName(page.agent)}
-              mayStop={!workspaceOnly}
-            />
-          ) : (
-            <ActionStatus
-              artifactId={page.id as Id<'artifacts'>}
-              user={user}
-              machine={page.machine}
-              machineSeenAt={page.machineSeenAt}
-              machineGone={page.machineGone === true}
-              machinePaused={page.machinePaused ?? null}
-              addonRuntime={page.addonRuntime ?? null}
-              pending={page.pending}
-              // Whether a closed conversation is reopened is said to every browser alike. Only the owner may switch it on
-              wakes={page.wake}
-              mayWake={owner}
-              // What was set aside is tried again at the owner's word alone, as only the owner may
-              // turn Auto-wake on: it may reopen a conversation. And only where It runs this
-              // program's own functions, which are the ones known to take that word: older ones,
-              // kept while this program's would not load, may not
-              mayRetry={owner && service?.functions === 'current'}
-              connection={(page as { connection?: PageConnection | null }).connection}
-              harness={page.session?.harness ?? page.agent}
-              agent={agentName(page.agent)}
-              stoppedAt={page.stoppedAt}
-              stoppedSequence={(page as { stoppedSequence?: number | null }).stoppedSequence ?? null}
-              wakeFailed={page.wakeFailed}
-              answeredAt={page.answeredAt ?? null}
-              turn={(page as { turn?: Turn | null }).turn ?? null}
-              // The page's own script failed, which the bar says first and asks the person to act on
-              faulted={fault?.of === `${page.id}:${page.version}`}
-              slug={page.slug}
-              // Backends from before they said a page's conversation say none of any page, and are taken to have one
-              conversation={!('session' in page) || page.session !== null}
-            />
-          )}
-        </span>
+        {/* On a phone what is said stands under the title, in the bar as it is, so that the page does not move for it (styles.css) */}
+        <div className="page-nav-mid">
+          <div className="page-nav-titlewrap">
+            <h1 className="page-title page-nav-title">{page.title}</h1>
+            <div className="page-meta page-nav-meta">
+              {[agentName(page.agent), page.machine, ago(page.updatedAt, now)].filter(Boolean).map((part, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: a fixed few, in a fixed order
+                <span key={i} className="page-nav-meta-part">
+                  {i > 0 && <span className="page-nav-meta-dot" />}
+                  {part}
+                </span>
+              ))}
+            </div>
+          </div>
+          {/* What became of what was done on the page is said aloud too, to whoever cannot see it change */}
+          <span ref={wholeSaid} className="page-nav-said" role="status">
+            {page.run ? (
+              <Working
+                // Another run of the conversation is another thing to stop: what was asked of the one before is not said of it
+                key={page.run.identity}
+                artifactId={page.id as Id<'artifacts'>}
+                stopping={page.run.stopping}
+                expectedRun={page.run.identity}
+                note={wakeNoteText(page.agent ?? '', page.run.note)}
+                user={user}
+                machine={page.machine}
+                machineSeenAt={page.machineSeenAt}
+                agent={agentName(page.agent)}
+                mayStop={!workspaceOnly}
+              />
+            ) : (
+              <ActionStatus
+                artifactId={page.id as Id<'artifacts'>}
+                user={user}
+                machine={page.machine}
+                machineSeenAt={page.machineSeenAt}
+                machineGone={page.machineGone === true}
+                machinePaused={page.machinePaused ?? null}
+                addonRuntime={page.addonRuntime ?? null}
+                pending={page.pending}
+                // Whether a closed conversation is reopened is said to every browser alike. Only the owner may switch it on
+                wakes={page.wake}
+                mayWake={owner}
+                // What was set aside is tried again at the owner's word alone, as only the owner may
+                // turn Auto-wake on: it may reopen a conversation. And only where It runs this
+                // program's own functions, which are the ones known to take that word: older ones,
+                // kept while this program's would not load, may not
+                mayRetry={owner && service?.functions === 'current'}
+                connection={(page as { connection?: PageConnection | null }).connection}
+                harness={page.session?.harness ?? page.agent}
+                agent={agentName(page.agent)}
+                stoppedAt={page.stoppedAt}
+                stoppedSequence={(page as { stoppedSequence?: number | null }).stoppedSequence ?? null}
+                wakeFailed={page.wakeFailed}
+                answeredAt={page.answeredAt ?? null}
+                turn={(page as { turn?: Turn | null }).turn ?? null}
+                // The page's own script failed, which the bar says first and asks the person to act on
+                faulted={fault?.of === `${page.id}:${page.version}`}
+                slug={page.slug}
+                // Backends from before they said a page's conversation say none of any page, and are taken to have one
+                conversation={!('session' in page) || page.session !== null}
+              />
+            )}
+          </span>
+        </div>
         {/* The microphone and the camera, all of it in It's own bar, where nothing on the page can cover it */}
         <MediaBar page={page.id} />
         {/* The other pages that need the person, and the way to the first of them. A display locked to this page leads nowhere else.
@@ -889,22 +892,44 @@ const shownWords = (el: Element): string =>
           : '',
     )
     .join('')
+/** Whether what is said in `el` is cut short where it stands. */
+const isCut = (el: Element): boolean =>
+  [...el.querySelectorAll<HTMLElement>('.status, .working-words, .working-long, .working-short')].some((said) => said.scrollWidth > said.clientWidth + 1)
 /**
  * What the bar says of what was done on the page is cut short where the bar has no room for it
  * (styles.css): the whole of it is the title of where it is said, to be read where the pointer
- * rests on it, and changes with it.
+ * rests on it, and changes with it. On a phone, where nothing can rest on it, what does not fit
+ * under the title is marked as long, and pressed, it is shown whole until it is pressed again or
+ * something else is said.
  */
 const wholeSaid = (el: HTMLElement | null) => {
   if (!el) return
   const whole = () => {
+    delete el.dataset.whole
     const words = shownWords(el).replace(/\s+/g, ' ').trim()
     if (words) el.title = words
     else el.removeAttribute('title')
+    fits()
+  }
+  const fits = () => {
+    delete el.dataset.long
+    if (isCut(el)) el.dataset.long = 'true'
+  }
+  const pressed = (e: Event) => {
+    if (!el.dataset.long || (e.target as Element).closest('button')) return
+    if (el.dataset.whole) delete el.dataset.whole
+    else el.dataset.whole = 'true'
   }
   whole()
   const watch = new MutationObserver(whole)
   watch.observe(el, { subtree: true, childList: true, characterData: true })
-  return () => watch.disconnect()
+  window.addEventListener('resize', fits)
+  el.addEventListener('click', pressed)
+  return () => {
+    el.removeEventListener('click', pressed)
+    watch.disconnect()
+    window.removeEventListener('resize', fits)
+  }
 }
 
 /** A saved click from before an upgrade could not be confirmed and must not disappear silently. */

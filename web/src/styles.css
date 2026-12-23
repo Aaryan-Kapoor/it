@@ -2309,7 +2309,8 @@ input.card-title::selection {
 }
 
 /* Where the last thing done on a page has got to, and how a machine stands */
-/* Only there to be read out: what is in it is laid out as if it were not */
+/* Only there to be read out, and to stand together on a phone: what is in them is laid out as if they were not */
+.page-nav-mid,
 .page-nav-said {
   display: contents;
 }
@@ -2449,12 +2450,75 @@ input.card-title::selection {
   .page-nav .working-long {
     display: none;
   }
-  /* A phone's bar has no room beside the title: what is said goes under the controls, which stay where they are, on a row of its own and still one line */
-  .page-nav-said > .status,
-  .page-nav-said > .working {
+  /* A phone's bar has no room beside the title: what is said goes under it, small, in the height
+     the bar has already. In a row of its own it moved the page down right after a press, under
+     the finger about to press again. What is longer than that has the title's line too, and is
+     read whole, on lines of its own, where it is pressed (pages.tsx) */
+  .page-nav-mid:has(> .page-nav-said:not(:empty, [data-whole])) {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    flex: 1;
+    min-width: min(14em, 40%);
+    height: var(--nav-h);
+    font-size: 13px;
+    overflow: hidden;
+  }
+  .page-nav-mid:has(> .page-nav-said:not(:empty, [data-whole])) > .page-nav-titlewrap {
+    flex: none;
+    height: auto;
+    min-width: 0;
+    line-height: 17px;
+  }
+  .page-nav-mid:has(> .page-nav-said:not(:empty, [data-whole])) > .page-nav-titlewrap::before {
+    display: none;
+  }
+  .page-nav-mid:has(> .page-nav-said[data-long]:not([data-whole])) > .page-nav-titlewrap {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  .page-nav-said[data-whole] > .status,
+  .page-nav-said[data-whole] > .working {
     order: 1;
     flex-basis: 100%;
     max-width: 100%;
+    white-space: normal;
+  }
+  .page-nav-said:not(:empty, [data-whole]) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    font-size: 11px;
+  }
+  .page-nav-said:not([data-whole]) > .status,
+  .page-nav-said:not([data-whole]) > .working {
+    flex: 0 1 auto;
+    margin: 0;
+    padding: 0;
+    font-size: inherit;
+    line-height: 16px;
+  }
+  .page-nav-said[data-long]:not([data-whole]) > .status,
+  .page-nav-said[data-long]:not([data-whole]) > .working > .working-words {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    line-height: 15px;
+  }
+  .page-nav-said:not([data-whole]) .working-stop {
+    position: relative;
+    height: 16px;
+    font-size: inherit;
+  }
+  /* As easy to press as it was */
+  .page-nav-said:not([data-whole]) .working-stop::after {
+    content: "";
+    position: absolute;
+    inset: -8px -4px;
   }
   .page-nav .working-short {
     display: inline;
