@@ -956,6 +956,7 @@ const isHeld = (line: Line, place: Place): boolean =>
  * or what was kept for that person was. The clicks waiting in them stop waiting at once.
  */
 function endLines(user?: string): void {
+  for (const id of tooFast.keys()) if (user === undefined || id.startsWith(`${user}.`)) tooFast.delete(id)
   for (const [id, line] of lines) {
     if (user !== undefined && !id.startsWith(`${user}.`)) continue
     line.over = true
@@ -964,9 +965,16 @@ function endLines(user?: string): void {
     onward(line)
   }
 }
+/** When It last said that a page's clicks come too fast, with how long it said to wait: by the page's line, whoever was sending, this tab's page or what is left from before. */
+const tooFast = new Map<string, number>()
+/** Whether a click that waits is waiting for what is before it, and not for the connection, or for It to take a page's clicks as it says it will. */
+const isWaiting = (convex: ConvexReactClient, id: string): boolean => isConnected(convex) && Date.now() > (tooFast.get(id) ?? 0) + TAKEN_WITHIN_MS
+/** How long after the wait It asked for something of the page is taken again, even over a slow connection. */
+const TAKEN_WITHIN_MS = 3000
 /** It said to wait so long before this page is sent to again: all of it, however long, waited a minute at a time. */
-function slowDown(line: Line, ms: number): void {
+function slowDown(id: string, line: Line, ms: number): void {
   if (line.over) return
+  tooFast.set(id, Date.now() + ms)
   line.single = true
   line.until = Math.max(line.until, Date.now() + ms)
 }
@@ -1010,6 +1018,7 @@ function soonerOrLater(ms: number): Promise<void> {
 const troubles = new Map<string, number>()
 /** Forgets what is known so of clicks that are kept here no more. */
 function tidyPassed(): void {
+  for (const [id, until] of tooFast) if (Date.now() > until + TAKEN_WITHIN_MS) tooFast.delete(id)
   for (const key of troubles.keys()) if (localStorage.getItem(key) === null) troubles.delete(key)
   for (const key of holdsUpNothing) if (localStorage.getItem(key) === null) holdsUpNothing.delete(key)
 }
@@ -1657,11 +1666,9 @@ async function sendNow(
         void drain(convex, user)
       }
       const since = Date.now()
-      const moved = await (held ? Promise.race([line.moved.then(() => true), sleep(LOOK_MS)]) : soonerOrLater(LOOK_MS))
-      // One at a time, as It said to, it is waiting for as long as nothing goes, and not for how many are before it
-      if (moved && line.single) place.waited = 0
+      await (held ? Promise.race([line.moved, sleep(LOOK_MS)]) : soonerOrLater(LOOK_MS))
       // A tab that slept meanwhile has not waited
-      else if (isConnected(convex) && line.until <= Date.now()) place.waited += Math.min(LOOK_MS, Date.now() - since)
+      if (isWaiting(convex, lineOf(user, artifactId))) place.waited += Math.min(LOOK_MS, Date.now() - since)
       if (place.waited < IN_FRONT_MS) continue
       // Long enough: whatever is before it holds up nothing any more, neither this nor what comes after
       for (const other of left()) holdsUpNothing.add(other)
@@ -1768,7 +1775,7 @@ async function sendNow(
         // goes as It takes it, however many come before it. The person did click, and the
         // page and the browser between them never keep more waiting than they may
         if (refusal(err).code === 'rate_limited') {
-          slowDown(line, waitFor(err))
+          slowDown(lineOf(user, artifactId), line, waitFor(err))
           continue
         }
         // Told "not now" for another reason: waited out a few times, since the person did click
@@ -1869,12 +1876,12 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
         if (behind.length || going.size) {
           const since = Date.now()
           await Promise.race([...going.values(), behind.length ? soonerOrLater(LOOK_MS) : sleep(LOOK_MS)])
-          if (isConnected(convex))
-            for (const [page, one] of new Map(behind.map((b) => [b[1].artifactId, b]))) {
-              const waited = (waitedOn.get(page) ?? 0) + Math.min(LOOK_MS, Date.now() - since)
-              waitedOn.set(page, waited)
-              if (waited >= IN_FRONT_MS) for (const key of first(one)) holdsUpNothing.add(key)
-            }
+          for (const [page, one] of new Map(behind.map((b) => [b[1].artifactId, b]))) {
+            if (!isWaiting(convex, lineOf(user, page))) continue
+            const waited = (waitedOn.get(page) ?? 0) + Math.min(LOOK_MS, Date.now() - since)
+            waitedOn.set(page, waited)
+            if (waited >= IN_FRONT_MS) for (const key of first(one)) holdsUpNothing.add(key)
+          }
           rounds--
           continue
         }
@@ -1935,7 +1942,10 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
           stepped.set(key, Date.now() + 5000)
           sooner(5000)
         } else if (outcome === 'stop') over = true
-        else if (typeof outcome === 'number') notNow.set(entry.artifactId, Date.now() + outcome)
+        else if (typeof outcome === 'number') {
+          notNow.set(entry.artifactId, Date.now() + outcome)
+          tooFast.set(lineOf(user, entry.artifactId), Date.now() + outcome)
+        }
       }
       const page = entry.artifactId
       going.set(

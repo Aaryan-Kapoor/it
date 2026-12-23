@@ -1772,6 +1772,32 @@ describe('what is done on one page reaches It in the order it was done', () => {
     }
   })
 
+  test('while It takes what was left on a page as slowly as it says, what is done now waits for all of it, however long that is', async () => {
+    vi.useFakeTimers()
+    try {
+      // It takes one each two seconds, twenty-five of them
+      const got: string[] = []
+      let next = 0
+      const mutation = vi.fn(async (fn: unknown, { envelope: e }: { envelope: Sent }) => {
+        if (getFunctionName(fn as never) === 'actions:replayGrant') return { until: Date.now() + 6 * 86400_000 }
+        if (Date.now() < next) throw refuse('rate_limited', { retryAfterMs: next - Date.now() })
+        next = Date.now() + 2000
+        got.push(e.clientActionId)
+        return { actionId: 'a' }
+      })
+      const client = { mutation, connectionState: () => ({ isWebSocketConnected: true }) } as never
+      const left = Array.from({ length: 25 }, (_, i) => `click-left-${String(i).padStart(2, '0')}`)
+      for (const [i, id] of left.entries()) keep('alice', id, Date.now() - 60_000 + i)
+      void send(client, 'click-now-1').catch(() => {})
+      void send(client, 'click-now-2').catch(() => {})
+      await vi.advanceTimersByTimeAsync(70_000)
+      expect(got).toEqual([...left, 'click-now-1', 'click-now-2'])
+    } finally {
+      vi.useRealTimers()
+      outboxBelongsTo(null)
+    }
+  })
+
   test('what was left on one page waits for nothing that was left on another, though that never ends', async () => {
     const b = taking((id) => (id === 'click-one-1' ? 'never' : 0))
     keep('alice', 'click-one-1', Date.now() - 63_000, 'page-one')
