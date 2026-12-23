@@ -3998,6 +3998,43 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       (await page.frameLocator('.mount iframe').locator('#approve').isVisible()),
   )
 
+  // On the narrowest phone the head of the window of calls has its two buttons whole, with the arrows between calls
+  {
+    const calling = []
+    for (const name of ['one', 'two']) {
+      const id = `calls-${name}-${randomBytes(3).toString('hex')}`
+      calling.push(id)
+      await it(A, ['create', marked(`e2e a call ${name}`), '--id', id, '--html', '<h1>x</h1>'])
+      await it(A, ['attention', 'Which one?', '--id', id])
+    }
+    const size = page.viewportSize()
+    // Within the site, as a link in it goes: loading it again would cut the connection the cards ask for their pictures on
+    const goTo = (to) =>
+      page.evaluate((path) => {
+        history.pushState(null, '', path)
+        dispatchEvent(new PopStateEvent('popstate'))
+      }, to)
+    await page.setViewportSize({ width: 320, height: 640 })
+    await goTo('/')
+    await page.locator('.pl-need').click()
+    await page.locator('.cw-pager').waitFor()
+    const buttons = await page.locator('.cw-later').evaluateAll((all) =>
+      all.map((b) => {
+        const [at, head] = [b.getBoundingClientRect(), b.closest('.cw-head').getBoundingClientRect()]
+        return { says: b.textContent, whole: b.scrollWidth <= b.clientWidth && at.left >= head.left && at.right <= head.right }
+      }),
+    )
+    check(
+      'at 320 pixels the window of calls has Later and Put away whole',
+      buttons.map((b) => b.says).join() === 'Later,Put away' && buttons.every((b) => b.whole),
+      JSON.stringify(buttons),
+    )
+    await page.setViewportSize(size)
+    await goTo(`/p/${slug}`)
+    await pageIn(page, { id: slug })
+    for (const id of calling) await it(A, ['delete', id])
+  }
+
   // ------------------------------------------------------------------
   section('Displays and notifications')
   const displays = await it(A, ['displays'])

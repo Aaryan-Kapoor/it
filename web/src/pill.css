@@ -786,7 +786,9 @@
 .cw-pager [aria-disabled="true"] svg {
   opacity: 0.28;
 }
+/* As wide as its words: the name gives way before it */
 .cw-later {
+  flex: none;
   width: auto;
   padding: 0 10px;
   color: var(--fg);
@@ -1365,6 +1367,9 @@
   .cw-open {
     min-width: 44px;
     height: 44px;
+  }
+  .cw-later {
+    padding: 0 5px;
   }
   .cw-plain {
     padding: 20px 18px 22px;
