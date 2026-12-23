@@ -887,8 +887,9 @@ const LONGEST_WAIT_MS = 60_000
  * is empty: so what comes faster than It takes is sent as It takes it, and is not sent again and
  * again by every click at once, each refused.
  *
- * One that cannot go holds up those after it for so long and no longer (`IN_FRONT_MS`): then the
- * next goes, and it is left to go when it can.
+ * One that cannot go holds up those after it for so long and no longer (`IN_FRONT_MS`): once
+ * nothing has gone for that time, everything that stands still is passed by at once, and is left
+ * to go when it can.
  */
 interface Line {
   /** When the page may be sent to again, where It said to slow down. */
@@ -910,10 +911,12 @@ interface Place {
   went: boolean
   /** How it was last sent, by the connection or as the tab closed, while no answer has come. */
   asked?: Call
-  /** How long it has waited for what is before it, in milliseconds, while there was a connection. */
+  /** How long it has waited for what is before it, in milliseconds, with nothing of that going (`waitedNow`). */
   waited: number
+  /** It has waited for as long as it may, and is being sent. */
+  goes?: boolean
 }
-/** How long a click waits for what was done on its page before it, all of that together. */
+/** How long a click waits for what was done on its page before it, however much that is, with nothing of it going. */
 export const IN_FRONT_MS = 30_000
 /** How often it is looked at whether it has waited for that long. */
 const LOOK_MS = 500
@@ -948,15 +951,16 @@ function joinLine(id: string, clientActionId: string): { line: Line; place: Plac
 }
 /** What is before a place in its line, or nothing for one that is in it no more. */
 const before = (line: Line, place: Place): Place[] => line.places.slice(0, Math.max(0, line.places.indexOf(place)))
-/** Whether something before a place is not on its way yet. Its answer is waited for where It would not know a click made after it from one made before. */
-const isHeld = (line: Line, place: Place): boolean =>
-  !line.over && before(line, place).some((p) => !p.went || line.single || !backendTakes(TAKES.actionsInOrder))
+/** Whether a click holds up those after it: until it is on its way, or until its answer has come where they go one at a time, or where It would take one made after it before it. */
+const holds = (line: Line, place: Place): boolean => !place.went || line.single || !backendTakes(TAKES.actionsInOrder)
+/** Whether something before a place holds it up. */
+const isHeld = (line: Line, place: Place): boolean => !line.over && before(line, place).some((p) => holds(line, p))
 /**
  * Lets go of every line, or every one of a person's: the pairing they were made under has ended,
  * or what was kept for that person was. The clicks waiting in them stop waiting at once.
  */
 function endLines(user?: string): void {
-  for (const id of tooFast.keys()) if (user === undefined || id.startsWith(`${user}.`)) tooFast.delete(id)
+  for (const id of movedAt.keys()) if (user === undefined || id.startsWith(`${user}.`)) movedAt.delete(id)
   for (const [id, line] of lines) {
     if (user !== undefined && !id.startsWith(`${user}.`)) continue
     line.over = true
@@ -965,16 +969,24 @@ function endLines(user?: string): void {
     onward(line)
   }
 }
-/** When It last said that a page's clicks come too fast, with how long it said to wait: by the page's line, whoever was sending, this tab's page or what is left from before. */
-const tooFast = new Map<string, number>()
-/** Whether a click that waits is waiting for what is before it, and not for the connection, or for It to take a page's clicks as it says it will. */
-const isWaiting = (convex: ConvexReactClient, id: string): boolean => isConnected(convex) && Date.now() > (tooFast.get(id) ?? 0) + TAKEN_WITHIN_MS
-/** How long after the wait It asked for something of the page is taken again, even over a slow connection. */
-const TAKEN_WITHIN_MS = 3000
+/**
+ * When something done on a page last went, by the page's line, whoever sent it, this tab's page or
+ * what is left from before: or when the next may, where It said that they come too fast. What
+ * waits for what is before it waits from then.
+ */
+const movedAt = new Map<string, number>()
+const hasMoved = (id: string, at = Date.now()): void => void movedAt.set(id, at)
+/**
+ * How long something has waited for what is before it, once it has waited since `since`: none at
+ * all where something went meanwhile, and no time without a connection, nor any that a sleeping
+ * tab did not see go by.
+ */
+const waitedNow = (convex: ConvexReactClient, id: string, waited: number, since: number): number =>
+  (movedAt.get(id) ?? 0) >= since ? 0 : waited + (isConnected(convex) ? Math.min(LOOK_MS, Date.now() - since) : 0)
 /** It said to wait so long before this page is sent to again: all of it, however long, waited a minute at a time. */
 function slowDown(id: string, line: Line, ms: number): void {
   if (line.over) return
-  tooFast.set(id, Date.now() + ms)
+  hasMoved(id, Date.now() + ms)
   line.single = true
   line.until = Math.max(line.until, Date.now() + ms)
 }
@@ -1018,7 +1030,7 @@ function soonerOrLater(ms: number): Promise<void> {
 const troubles = new Map<string, number>()
 /** Forgets what is known so of clicks that are kept here no more. */
 function tidyPassed(): void {
-  for (const [id, until] of tooFast) if (Date.now() > until + TAKEN_WITHIN_MS) tooFast.delete(id)
+  for (const [id, at] of movedAt) if (Date.now() - at > IN_FRONT_MS) movedAt.delete(id)
   for (const key of troubles.keys()) if (localStorage.getItem(key) === null) troubles.delete(key)
   for (const key of holdsUpNothing) if (localStorage.getItem(key) === null) holdsUpNothing.delete(key)
 }
@@ -1667,15 +1679,16 @@ async function sendNow(
       }
       const since = Date.now()
       await (held ? Promise.race([line.moved, sleep(LOOK_MS)]) : soonerOrLater(LOOK_MS))
-      // A tab that slept meanwhile has not waited
-      if (isWaiting(convex, lineOf(user, artifactId))) place.waited += Math.min(LOOK_MS, Date.now() - since)
+      place.waited = waitedNow(convex, lineOf(user, artifactId), place.waited, since)
       if (place.waited < IN_FRONT_MS) continue
-      // Long enough: whatever is before it holds up nothing any more, neither this nor what comes after
+      // Long enough: whatever is before it holds up nothing any more, neither this nor what comes
+      // after. But for what has itself waited for as long, and goes this very moment, before this
       for (const other of left()) holdsUpNothing.add(other)
-      const stuck = new Set(before(line, place).filter((p) => !p.went || line.single))
+      const stuck = new Set(before(line, place).filter((p) => !p.goes && holds(line, p)))
       line.places = line.places.filter((p) => !stuck.has(p))
+      place.goes = !isHeld(line, place)
       onward(line)
-      return
+      if (place.goes) return
     }
   }
   /**
@@ -1749,11 +1762,16 @@ async function sendNow(
           },
         })
         memoryGrants.delete(key)
+        hasMoved(lineOf(user, artifactId))
         return result
       } catch (err) {
         place.went = false
+        place.goes = false
         place.asked = undefined
-        if (settled(err)) memoryGrants.delete(key)
+        if (settled(err)) {
+          memoryGrants.delete(key)
+          hasMoved(lineOf(user, artifactId))
+        }
         // The one before it did not arrive, having been refused for now: it goes again after that one
         if (mine() && refusal(err).code === 'behind') {
           attempt--
@@ -1877,8 +1895,7 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
           const since = Date.now()
           await Promise.race([...going.values(), behind.length ? soonerOrLater(LOOK_MS) : sleep(LOOK_MS)])
           for (const [page, one] of new Map(behind.map((b) => [b[1].artifactId, b]))) {
-            if (!isWaiting(convex, lineOf(user, page))) continue
-            const waited = (waitedOn.get(page) ?? 0) + Math.min(LOOK_MS, Date.now() - since)
+            const waited = waitedNow(convex, lineOf(user, page), waitedOn.get(page) ?? 0, since)
             waitedOn.set(page, waited)
             if (waited >= IN_FRONT_MS) for (const key of first(one)) holdsUpNothing.add(key)
           }
@@ -1944,8 +1961,8 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
         } else if (outcome === 'stop') over = true
         else if (typeof outcome === 'number') {
           notNow.set(entry.artifactId, Date.now() + outcome)
-          tooFast.set(lineOf(user, entry.artifactId), Date.now() + outcome)
-        }
+          hasMoved(lineOf(user, entry.artifactId), Date.now() + outcome)
+        } else hasMoved(lineOf(user, entry.artifactId))
       }
       const page = entry.artifactId
       going.set(

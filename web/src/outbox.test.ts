@@ -1798,6 +1798,27 @@ describe('what is done on one page reaches It in the order it was done', () => {
     }
   })
 
+  test('what goes slowly but goes is waited for, and those that wait for something stuck go in their own order in the end', async () => {
+    vi.useFakeTimers()
+    try {
+      // Ten left on the page, each taken after five seconds, and then one with nothing to say for itself
+      const b = taking((id) => (id.startsWith('click-slow') ? 5000 : 0))
+      const left = Array.from({ length: 10 }, (_, i) => `click-slow-${i}`)
+      for (const [i, id] of left.entries()) keep('alice', id, Date.now() - 60_000 + i)
+      void drain(b.client, 'alice')
+      void send(b.client, 'click-stuck-1', () => new Promise(() => {})).catch(() => {})
+      const after = [1, 2, 3, 4].map((n) => `click-after-${n}`)
+      for (const id of after) void send(b.client, id).catch(() => {})
+      await vi.advanceTimersByTimeAsync(50_000 + IN_FRONT_MS - 2000)
+      expect(b.got).toEqual(left)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(b.got).toEqual([...left, ...after])
+    } finally {
+      vi.useRealTimers()
+      outboxBelongsTo(null)
+    }
+  })
+
   test('what was left on one page waits for nothing that was left on another, though that never ends', async () => {
     const b = taking((id) => (id === 'click-one-1' ? 'never' : 0))
     keep('alice', 'click-one-1', Date.now() - 63_000, 'page-one')
