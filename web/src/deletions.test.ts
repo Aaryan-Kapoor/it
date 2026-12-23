@@ -121,3 +121,16 @@ test('finishing the tour returns to suggestions while its completed deletion rec
   expect(host.querySelector('main.hello')).toBeNull()
   expect(host.textContent).not.toContain('Trip plan')
 })
+
+test('a pinned page has the pin before its name on a paired screen too, as on the owner’s grid, and no other has', async () => {
+  const card = { version: 1, updatedAt: Date.now(), agent: null, machine: null, pending: 0 }
+  await draw(false, [
+    { ...card, id: 'page-2', slug: 'groceries', title: 'Groceries', pinned: true },
+    { ...card, id: 'page-3', slug: 'trip', title: 'Trip', pinned: false },
+  ])
+  const titles = [...host.querySelectorAll('.card-title')]
+  expect(titles.map((t) => [t.textContent, t.querySelector('.card-pin')?.getAttribute('aria-label'), t.querySelectorAll('.card-pin svg').length])).toEqual([
+    ['Groceries', 'Pinned', 1],
+    ['Trip', undefined, 0],
+  ])
+})

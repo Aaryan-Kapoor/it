@@ -337,7 +337,12 @@ export function Grid({
                     navigate(`/p/${p.slug}`)
                   }}
                 >
-                  {p.pinned && <span className="card-pin" role="img" aria-label="Pinned" />}
+                  {/* The pin of the owner's own grid, whose styles this one has too */}
+                  {p.pinned && (
+                    <span className="card-pin" role="img" aria-label="Pinned">
+                      <IconPin />
+                    </span>
+                  )}
                   {p.title}
                 </a>
                 {/* Who made it, when, and where, each kept whole on its line, with what parts them breaking between them.
