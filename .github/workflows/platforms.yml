@@ -55,7 +55,6 @@ jobs:
         with: { node-version: 24 }
       - run: |
           sw_vers
-          osascript -l JavaScript -e "ObjC.import('WebKit'); ObjC.unwrap(\$.WKPreferences._features).map((f) => ObjC.unwrap(f.key)).join(' ')" | fold -s -w 600 | sed 's/^/KEYS /'
           npm ci --ignore-scripts
           npm run -s generate
           npx vitest run packages/cli/offline.test.ts -t "own WebKit" --reporter=verbose

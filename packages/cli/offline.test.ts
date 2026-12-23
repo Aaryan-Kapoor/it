@@ -1391,7 +1391,7 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
 
   test('reaches nothing by the ways that are WebKit’s own, each of which is noted with the walls down', async () => {
     // An app of this test's, which this Mac opens for a link of its scheme, and which notes each
-    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-offline-'))
+    const folder = mkdtempSync(path.join(os.homedir(), 'it-offline-'))
     const app = path.join(folder, 'ItWalls.app')
     const opened = path.join(folder, 'opened')
     const links = () => (existsSync(opened) ? readFileSync(opened, 'utf8').trim().split('\n') : [])
@@ -1403,6 +1403,8 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
     const register = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
     ran(register, ['-f', app])
     try {
+      ran('open', ['itwalls-test:from-the-test'])
+      await vi.waitFor(() => expect(links()).toEqual(['itwalls-test:from-the-test']), { timeout: 30_000, interval: 250 })
       const tried = async (with_: Parameters<typeof WebKit.start>[0]) => {
         reached = []
         datagrams = 0
@@ -1443,7 +1445,11 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
     async (wall) => {
       const source = (helper: string) => {
         if (wall === 'rules') return helper.replace("'url-filter': '.*'", "'url-filter': '^nothing:'").replace(/^store\.proxyConfigurations = .*$/m, '')
-        if (wall === 'WebRTC') return helper.replace(/^preferences\.setValueForKey.*$/m, '').replace(/^if \(Number\(ObjC\.unwrap\(preferences.*$/m, '')
+        if (wall === 'WebRTC')
+          return helper
+            .replace('WebRTC|PeerConnection|', '')
+            .replace(/^preferences\.setValueForKey.*$/m, '')
+            .replace(/^if \(Number\(ObjC\.unwrap\(preferences.*$/m, '')
         return helper.replace('LinkPreconnect|', '').replace('if (!off.some', 'if (!off.length && off.some')
       }
       await expect(WebKit.start({ source })).rejects.toBeInstanceOf(WallsDown)

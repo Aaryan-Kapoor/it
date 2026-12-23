@@ -225,16 +225,17 @@ class Helper {
   }
 }
 
-/** A page of It's own that asks this machine for something in each way one of the walls is for, and says whether all of it was refused. */
+/** A page of It's own that asks this machine for something in each way one of the walls is for, and says which it was given, if any. */
 const walls = (tcp: number) => `<!doctype html><link rel="preconnect" href="http://127.0.0.1:${tcp}"><script>
-const gone = ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport', 'speechSynthesis', 'SharedWorker'].every((name) => !(name in window))
-const socket = () => new Promise((done) => {
+const there = ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport', 'speechSynthesis', 'SharedWorker'].filter((name) => name in window)
+const given = (what, asked) => asked.then(() => there.push(what), () => {})
+const socket = () => new Promise((done, refused) => {
   const one = new WebSocket('ws://127.0.0.1:${tcp}/')
-  one.onopen = () => done(false)
-  one.onerror = () => done(true)
+  one.onopen = done
+  one.onerror = refused
 })
-Promise.all([fetch('http://127.0.0.1:${tcp}/', { mode: 'no-cors' }).then(() => false, () => true), socket().catch(() => true)])
-  .then((refused) => fetch('/' + (gone && refused.every(Boolean) ? 'stand' : 'fall')))
+Promise.all([given('a request', fetch('http://127.0.0.1:${tcp}/', { mode: 'no-cors' })), given('a socket', socket())])
+  .then(() => setTimeout(() => fetch('/said/' + there.join('-')), 500))
 </script>`
 
 /** For tests alone: a helper with something of it changed, given its page's files another way, and taken as it is. */
@@ -268,21 +269,22 @@ export class WebKit {
 
   private async prove(): Promise<void> {
     const ports = await listening()
-    let said = ''
+    let said: string | null = null
     const headers = { 'content-type': 'text/html', 'access-control-allow-origin': '*' }
     try {
       const up = await this.up(async ({ url }) => {
-        said = url.slice(ORIGIN.length + 1)
-        return { status: 200, headers, body: said === HOLDER ? walls(ports.tcp) : '' }
+        const holder = url === `${ORIGIN}/${HOLDER}`
+        if (!holder) said = decodeURIComponent(url.slice(`${ORIGIN}/said/`.length))
+        return { status: 200, headers, body: holder ? walls(ports.tcp) : '' }
       })
       await up.ask({ open: `${ORIGIN}/${HOLDER}`, show: 'dark' })
-      for (let waited = 0; waited < 2000 && said === HOLDER; waited += 100) await up.ask({ wait: 100 })
-      await up.ask({ wait: 200 })
+      for (let waited = 0; waited < 3000 && said === null; waited += 100) await up.ask({ wait: 100 })
     } finally {
       ports.close()
       await this.end()
     }
-    if (said !== 'stand' || ports.came()) throw new WallsDown('refused, as it could let a page reach the network here')
+    const why = said === null ? 'its walls could not be tried' : said ? `a page was given ${said}` : ports.came() ? 'something reached this machine' : null
+    if (why) throw new WallsDown(`refused, as it could let a page reach the network here (${why})`)
   }
 
   async open(page: PageToDraw, scheme: 'light' | 'dark'): Promise<Open> {
