@@ -1551,6 +1551,8 @@
 }
 .pl-hint-try,
 .pl-hint-more {
+  flex: none;
+  white-space: nowrap;
   height: 32px;
   padding: 0 14px;
   border: 0;
@@ -1614,7 +1616,9 @@
   .pl-hint-more {
     display: none;
   }
+  /* The words beside it go on another line where there is no room, and never the button's own */
   .pl-hint-row {
+    flex: none;
     gap: 4px;
   }
   .pl-hint-x {
