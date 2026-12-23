@@ -3953,8 +3953,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   )
   check('and there is still the one frame', (await page.locator('.mount iframe').count()) === 1, String(await page.locator('.mount iframe').count()))
   // A version with a script more is another document: it takes the place of the one on the
-  // screen from behind it, and what the person had typed is carried over
-  await it(A, ['update', slug, '--html', styled('rgb(4, 5, 6)', '<script>window.five = true</script>')])
+  // screen from behind it, and what the person had typed is carried over. The keyboard stays in
+  // the field, though the new version's own script takes it as it loads
+  await frame3?.locator('#typed').press('Home')
+  await it(A, ['update', slug, '--html', styled('rgb(4, 5, 6)', '<input id="own"><script>window.five = true; document.querySelector("#own").focus()</script>')])
   const frame5 = await pageIn(page, { id: slug, version: 5 }).catch(() => undefined)
   const carriedOver = frame5
     ? await frame5
@@ -3971,6 +3973,22 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       carriedOver.same === false &&
       (await page.locator('.mount iframe').count()) === 1,
     JSON.stringify(carriedOver),
+  )
+  const keyboardIn = () =>
+    frame5
+      ?.evaluate(() => (document.hasFocus() ? `${document.activeElement?.id} at ${document.activeElement?.selectionStart}` : 'nowhere'))
+      .catch(() => undefined)
+  await until(async () => (await keyboardIn()) === 'typed at 0', 5000, 100)
+  const keptIn = await keyboardIn()
+  await page.keyboard.type('as was ')
+  const wentOn = await frame5
+    ?.locator('#typed')
+    .inputValue()
+    .catch(() => undefined)
+  check(
+    'and with the keyboard in the field it was in, where it was in it, so that the next words go there',
+    wentOn === 'as was typed before the page changed',
+    `the keyboard: ${keptIn}; the field: ${wentOn}`,
   )
   const back = await it(A, ['rollback', slug, '1'])
   check(
