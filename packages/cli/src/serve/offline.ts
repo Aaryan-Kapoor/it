@@ -1402,7 +1402,9 @@ export function startOffline({
         light = `, in light ${'picture' in lit ? ((await keep(lit.picture, 'light')) ? 'kept' : 'not kept') : lit.why}`
       }
       // A browser that failed or took too long, and a picture not handed over, are of the moment; anything else is the page's own
-      if (('why' in came && (came.why === 'browser' || came.why === 'slow')) || kept === null || stopped) later(key)
+      // A page that runs out of time however often it is tried is let rest, until it changes
+      const rests = 'why' in came && came.why === 'slow' && failed.get(key)?.times === RETRY_MS.length
+      if (!rests && (('why' in came && (came.why === 'browser' || came.why === 'slow')) || kept === null || stopped)) later(key)
       else remember(key)
       // Tried and not drawn: a grid may draw this version and state of it, and the machine still does where it can later
       if ('why' in came && !stopped)

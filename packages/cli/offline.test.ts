@@ -1655,6 +1655,42 @@ describe.skipIf(!using)('the service drawing pictures on this machine', () => {
     expect(lines.join('\n')).not.toMatch(/p7q|k3z|s9m|b2x|Plain words|Either way/)
   }, 60_000)
 
+  test('lets a page that runs out of its time however often it is tried rest until it changes', async () => {
+    vi.useFakeTimers()
+    // A browser in which a page never opens
+    const hangs = Object.assign(Object.create(WebKit.prototype), { open: () => new Promise(() => {}), end: async () => {} }) as WebKit
+    const begun = vi.spyOn(WebKit, 'start').mockResolvedValue(hangs)
+    let revision = 0
+    const lines: string[] = []
+    const offline = startOffline({
+      read: async () => new TextEncoder().encode('<h1>Words</h1>'),
+      ask: async (name, args) =>
+        name === 'pictures:_offlineWanted'
+          ? {
+              wanted: (args.skip as string[]).includes(`a:1:${revision}`) ? [] : [{ artifactId: 'a', version: 1, revision, prefix: 'u/a/b/1/', state: '{}' }],
+              cursor: null,
+            }
+          : null,
+      say: (line) => line.includes('(slow)') && lines.push(line),
+      renderer: { browser: OSASCRIPT },
+      every: 1000,
+    })
+    try {
+      // At once, and after 1, 5, 15 and 30 minutes, and then no more for a day
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(lines).toHaveLength(5)
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000)
+      expect(lines).toHaveLength(5)
+      revision = 1
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(lines).toHaveLength(6)
+    } finally {
+      await offline.stop()
+      begun.mockRestore()
+      vi.useRealTimers()
+    }
+  }, 60_000)
+
   test('draws pages whose cards already show a still copy’s picture a few at a time, with a wait after them, and those with none at all at once', async () => {
     // A library as an update may find it: every page has a copy's picture, 12 come at each look, and one page with none is made meanwhile
     const drawn: string[] = []
