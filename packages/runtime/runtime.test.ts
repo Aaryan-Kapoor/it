@@ -731,6 +731,34 @@ describe('the script inside a page', () => {
       expect(openedFor(p)).toEqual([])
     })
 
+    test('a link to one of the page’s own files that asks to be downloaded is downloaded from the page, which stays as it was; one to another site is left to the browser', async () => {
+      const given: { href: string; download: string }[] = []
+      const p = load(
+        '<a id="notes" href="notes.txt" download>notes</a><a id="named" href="data/sales.json" download="June sales.json">sales</a><a id="away" href="https://elsewhere.invalid/x.pdf" download>away</a>',
+        (w) => {
+          w.fetch = async (url: string) => ({ ok: true, status: 200, blob: async () => new w.Blob([`the file at ${url}`]) })
+          w.URL.createObjectURL = () => 'blob:http://content.test/kept'
+          w.URL.revokeObjectURL = () => {}
+          w.HTMLAnchorElement.prototype.click = function (this: { href: string; download: string }) {
+            given.push({ href: this.href, download: this.download })
+          }
+        },
+      )
+      const followed: boolean[] = []
+      p.w.addEventListener('click', (e: Event) => {
+        followed.push(!e.defaultPrevented)
+        e.preventDefault()
+      })
+      for (const id of ['notes', 'named', 'away'])
+        p.w.document.getElementById(id).dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true }))
+      await new Promise((r) => setTimeout(r, 20))
+      expect(followed).toEqual([false, false, true])
+      expect(given).toEqual([
+        { href: 'blob:http://content.test/kept', download: 'notes.txt' },
+        { href: 'blob:http://content.test/kept', download: 'June sales.json' },
+      ])
+    })
+
     test('a window the page opens is given no opener and no referrer, one to another site opens in a tab of its own, and one of what the page made is not opened', async () => {
       const asked: unknown[][] = []
       const p = load('<iframe name="inside"></iframe>', (w) => {
@@ -3001,6 +3029,15 @@ describe('a newer version of the page', () => {
     return { p, port, asked, told, answers, links, happens }
   }
   const settle = () => new Promise((r) => setTimeout(r, 20))
+  /** The person comes to a field and changes it, as a browser says they do. */
+  function typeIn(p: { w: any }, field: any, value: string | boolean) {
+    const said = (kind: string) => field.dispatchEvent(new p.w.Event(kind, { bubbles: true }))
+    said('focusin')
+    if (typeof value === 'boolean') field.checked = value
+    else field.value = value
+    said('input')
+    said('change')
+  }
 
   test('the script says in its hello that it can take one’s styles where it stands', async () => {
     const p = load()
@@ -3114,7 +3151,7 @@ describe('a newer version of the page', () => {
     old.p.w.document.querySelector('#name').value = 'Ana'
     old.p.fromSite({ type: 'it:leaving', requestId: 'l1' })
     const carry = old.port.sent.find((m) => m.type === 'it:carry')
-    expect(carry).toMatchObject({ requestId: 'l1', carry: { v: 3, fields: [['#name', 'value', 'Ana']] } })
+    expect(carry).toMatchObject({ requestId: 'l1', carry: { v: 3, fields: [['#name', 'value', 'Ana', '']] } })
     const next = shown(`<p>New words</p>${FIRST}`)
     next.p.fromSite({ type: 'it:arrive', requestId: 'a1', carry: carry.carry })
     await settle()
@@ -3125,6 +3162,30 @@ describe('a newer version of the page', () => {
     next.p.fromSite({ type: 'it:arrive', requestId: 'a2', carry: 'nonsense' })
     await settle()
     expect(next.port.sent.filter((m) => m.type === 'it:settled').length).toBe(2)
+  })
+
+  test('what the person types and chooses is said to the site at once, unasked, and again as it stands no longer, and not by the small page of a call', async () => {
+    const { p, port } = shown(FIRST)
+    const field = p.w.document.querySelector('#name')
+    const told = () => port.sent.filter((m) => m.type === 'it:carry')
+    typeIn(p, field, 'Ana')
+    expect(told()).toMatchObject([{ carry: { typed: { fields: [{ name: '#name', was: '', now: 'Ana', text: true }] } } }])
+    expect(Object.keys(told()[0])).not.toContain('requestId')
+    expect(told()[0].still).toBeUndefined()
+    // Nothing more is said while it stands
+    await p.advance(1000)
+    expect(told().length).toBe(1)
+    // The page clears it, which no event tells of
+    field.value = ''
+    await p.advance(150)
+    expect(told().slice(1)).toMatchObject([{ still: true, carry: { typed: { fields: [] } } }])
+    await p.advance(1000)
+    expect(told().length).toBe(2)
+    const call = load(FIRST)
+    const framed = call.answer(APP, call.w.parent, CHANNEL_VERSION, { call: true })
+    typeIn(call, call.w.document.querySelector('#name'), 'Bo')
+    await call.advance(200)
+    expect(framed.sent.filter((m) => m.type === 'it:carry')).toEqual([])
   })
 
   test('brought a second time once it is to be seen, what the old document carried by then is put back at once, in place of the first', async () => {
@@ -3167,5 +3228,50 @@ describe('a newer version of the page', () => {
     await next.p.advance(2000)
     expect(next.port.sent.filter((m) => m.type === 'it:settled')).toEqual([{ type: 'it:settled', requestId: 'a1' }])
     expect(next.p.w.document.querySelector('#late').value).toBe('Ana')
+  })
+
+  test('what is told is what stands: not words changed back to what they were, or to what the page last saved, and not what was in a dialog that has closed', async () => {
+    const { p, port } = shown('<input id="note"><dialog id="d"><input id="x"></dialog>')
+    const told = () =>
+      port.sent
+        .filter((m) => m.type === 'it:carry')
+        .at(-1)
+        .carry.typed.fields.map((f: any) => f.now)
+    const [note, dialog, amount] = ['#note', '#d', '#x'].map((q) => p.w.document.querySelector(q))
+    typeIn(p, note, 'Dear')
+    expect(told()).toEqual(['Dear'])
+    typeIn(p, note, '')
+    expect(told()).toEqual([])
+    typeIn(p, note, 'Dear')
+    void p.It.store.set('note', 'Dear')
+    typeIn(p, note, 'Dear Ana')
+    expect(told()).toEqual(['Dear Ana'])
+    typeIn(p, note, 'Dear')
+    expect(told()).toEqual([])
+    dialog.open = true
+    typeIn(p, amount, '250')
+    expect(told()).toEqual(['250'])
+    dialog.open = false
+    await p.advance(150)
+    expect(told()).toEqual([])
+  })
+
+  test('a new version has no tick on the item that has come into the place of the one ticked, and goes on telling what stands', async () => {
+    const list = (items: string[]) => `${items.map((x) => `<div><input type="checkbox"> <span>${x}</span></div>`).join('')}<input id="a">`
+    const old = shown(list(['Milk', 'Eggs', 'Tea']))
+    typeIn(old.p, old.p.w.document.querySelector('input'), true)
+    typeIn(old.p, old.p.w.document.querySelector('#a'), 'and a cake')
+    old.p.fromSite({ type: 'it:leaving', requestId: 'l1' })
+    const next = shown(list(['Bread', 'Rice', 'Salt']))
+    next.p.fromSite({ type: 'it:arrive', requestId: 'a1', carry: old.port.sent.at(-1).carry })
+    await settle()
+    await next.p.advance(2000)
+    const field = next.p.w.document.querySelector('#a')
+    expect([next.p.w.document.querySelectorAll('input:checked').length, field.value]).toEqual([0, 'and a cake'])
+    const told = () => next.port.sent.filter((m) => m.type === 'it:carry').at(-1).carry.typed.fields
+    expect(told()).toMatchObject([{ name: '#a', was: '', now: 'and a cake' }])
+    field.value = ''
+    await next.p.advance(150)
+    expect(told()).toEqual([])
   })
 })

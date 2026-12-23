@@ -1808,10 +1808,14 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
             ]
           : null,
     )
+    b.config.answer = () => ({ protocol: 1, issuer: 'http://127.0.0.1:23001', takes: [TAKES.notifyById] })
     try {
       refusal = { code: 'forbidden', message: 'That display takes nothing from agents now.', notSent: 'agents_off' }
       let ran = await run(m, ['notify', 'hi', '--on', 'Kitchen'], b.env)
       expect([ran.code, error(ran).code, error(ran).message]).toEqual([1, 'agents_off', expect.stringContaining('Agents may not use "Kitchen"')])
+      // One named by its id is named by the name the person knows it by, with the id, in the middle of the sentence
+      ran = await run(m, ['notify', 'hi', '--on-id', 'b2'], b.env)
+      expect(error(ran).message).toMatch(/^Agents may not use the display "tv" \(b2\): the user turned that off for it/)
       refusal = { code: 'forbidden', message: 'No display can take this notification now.', notSent: 'nowhere' }
       ran = await run(m, ['notify', 'hi'], b.env)
       expect([error(ran).code, error(ran).hint]).toEqual(['nowhere', '"tv" is closed to agents.'])
@@ -4811,7 +4815,7 @@ describe.skipIf(process.platform === 'win32')('a page another conversation made'
       const updated = await run(m, ['update', 'board', '--html', '<p>hi</p>'], mine)
       expect(begun().take).toBeUndefined()
       expect(printed(updated).note).toBe(
-        'What is done on this page goes to another conversation, the one that made it, and not to this one. If the person is to be answered here, publish it again with --take.',
+        'What is done on this page goes to another conversation, the one that has it now, and not to this one. If the person is to be answered here, publish it again with --take.',
       )
       expect(printed(await run(m, ['update', 'board', '--html', '<p>hi</p>', '--take'], mine)).note).toMatch(/is this one’s now/)
       // Asked for in the shape of `it create`, with the id in --id and a title in front of it, it is taken as that

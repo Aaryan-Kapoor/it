@@ -89,7 +89,7 @@ if (!chromiumHere) console.log('  skip  the seat’s shield in Chromium: Playwri
 const css = ['styles.css', 'workspace.css'].map((f) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), f), 'utf8')).join('\n')
 
 /** The placed seat's own markup, as the view draws it, settling or not: or, with a call its agent made, the floating seat's with the call in it. */
-async function markup(settling: boolean, call: { id: string; sentence: string; at: number; framed: boolean } | null = null): Promise<string> {
+async function markup(settling: boolean, call: { id: string; sentence: string; at: number; framed: boolean } | null = null, menuOpen = false): Promise<string> {
   const { Seat } = await import('./workspace-seat')
   const { allowedFor } = await import('./workspace-words')
   const host = document.body.appendChild(document.createElement('div'))
@@ -118,7 +118,7 @@ async function markup(settling: boolean, call: { id: string; sentence: string; a
         menu: {
           w,
           allowed: allowedFor('owner'),
-          open: false,
+          open: menuOpen,
           onOpen: () => {},
           onRename: () => {},
           onRenameAsked: () => {},
@@ -230,6 +230,26 @@ describe.skipIf(!chromiumHere)('the seat over a page, in Chromium', () => {
       await page.setContent(await drawn(false))
       expect(await press()).toBe('Pressed')
       expect(await page.inputValue('#page')).toBe('')
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('placed in the least room a page may give it, its menu is drawn whole, outside that room, and takes a press', async () => {
+    const page = await browser.newPage({ viewport: { width: 1000, height: 700 } })
+    try {
+      await page.setContent(document_(await markup(false, null, true)))
+      const menu = await page.locator('.ws-menu').boundingBox()
+      expect(menu!.height).toBeGreaterThan(100)
+      expect(menu!.y).toBeGreaterThanOrEqual(0)
+      expect(menu!.y + menu!.height).toBeLessThanOrEqual(SLOT.top)
+      // Nothing of the seat's room cuts it off: its last row is what is under the pointer there
+      const last = await page.locator('.ws-menu [role="menuitem"]').last().boundingBox()
+      const hit = await page.evaluate(
+        ([x, y]) => document.elementFromPoint(x!, y!)?.closest('[role="menuitem"]')?.textContent ?? null,
+        [last!.x + last!.width / 2, last!.y + last!.height / 2],
+      )
+      expect(hit).toBe('Archive')
     } finally {
       await page.close()
     }

@@ -68,7 +68,8 @@ function png(width: number, height: number, [r, g, b]: [number, number, number])
 /** The pages served, by name: what a page holds, and what of the page's state the site gives its copy. */
 const PAGES = (away: string): Record<string, { files: Record<string, string | Buffer>; state: unknown }> => ({
   // A page as an agent writes one: its own stylesheet and picture, places for its state, and what
-  // would reach elsewhere or run, were any of it run or loaded
+  // would reach elsewhere or run, were any of it run or loaded. A page with a script that runs is
+  // not drawn at all (`drawn`)
   board: {
     files: {
       'index.html': `<!doctype html><html><head>
@@ -83,8 +84,7 @@ const PAGES = (away: string): Record<string, { files: Record<string, string | Bu
         <div id="blue" data-it-show="ready"></div><div id="yellow" data-it-show="!ready"></div>
         <a href="${away}/link">a link</a><div id="far"></div>
         <form action="${away}/form"><input autofocus onfocus="fetch('${away}/focus')"></form>
-        <script>fetch('${away}/script')</script>
-        <script src="${away}/script.js"></script>
+        <script type="application/json">{"away": "${away}/data"}</script>
       </body></html>`,
       'board.css':
         'body { margin: 0; background: #fff } #red { position: absolute; left: 0; top: 0; width: 400px; height: 400px; background: rgb(255, 0, 0) } #mark { position: absolute; left: 400px; top: 0; width: 400px; height: 400px } #blue, #yellow { position: absolute; left: 800px; top: 0; width: 480px; height: 400px } #blue { background: rgb(0, 0, 255) } #yellow { background: rgb(255, 255, 0) } h1 { position: absolute; top: 420px }',
@@ -246,7 +246,7 @@ describe.each(BROWSERS)('a still copy of a page, as %s draws it', (_name, type) 
       expect(said.ok).toBe(true)
       const [red, green, blue] = said.colours!
       expect([near(red, [255, 0, 0]), near(green, [0, 255, 0]), near(blue, [0, 0, 255])]).toEqual([true, true, true])
-      // Nothing reached elsewhere, nothing of the page's script ran, and the browser was answered by nothing but the site and the page's own files
+      // Nothing reached elsewhere, nothing the page would run ran, and the browser was answered by nothing but the site and the page's own files
       expect(reached).toEqual([])
       expect(requests.filter((r) => !r.startsWith(site) && !r.startsWith(pagesAt) && !r.startsWith('data:') && !r.startsWith('blob:'))).toEqual([])
     },

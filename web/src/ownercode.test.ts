@@ -199,13 +199,15 @@ describe('what the person is shown', () => {
     expect([...host.querySelectorAll('nav a')].map((a) => a.textContent)).toEqual(['Pages'])
   })
 
-  test('a browser that is paired as a screen already is asked too, under the bar, and may decline', async () => {
+  test('a browser that is paired as a screen already is told so, under the bar, and leaving the code for the other screen comes first', async () => {
     role = 'screen'
     redeemed = { status: 200, body: { ok: true } }
     const session = await start()
-    expect(host.querySelector('.notice[role="status"] span')!.textContent).toBe(OFFER)
-    expect([...host.querySelectorAll('.notice button')].map((b) => b.textContent)).toEqual(['Make this browser a screen of It', 'Not now'])
-    await press('Not now')
+    expect(host.querySelector('.notice[role="status"] span')!.textContent).toMatch(
+      /^This browser is already (the screen “.+”|a screen of It)\. This address pairs one other screen, once: leave it for that screen, unless this browser is to be paired again\.$/,
+    )
+    expect([...host.querySelectorAll('.notice button')].map((b) => b.textContent)).toEqual(['Leave it for the other screen', 'Pair this browser again'])
+    await press('Leave it for the other screen')
     expect(host.querySelector('.notice')).toBeNull()
     expect(asked).not.toContain('/session/redeem')
     expect(session.current()).toMatchObject({ paired: true, role: 'screen', code: null })

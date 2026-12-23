@@ -12,7 +12,8 @@ import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
 import { log } from './lib/log'
 import { bump, nextSequence } from './lib/tally'
-import { followPage, workspaceOf, workspaceOfPage } from './lib/workspace'
+import { faceGoes, followPage, workspaceOf, workspaceOfPage } from './lib/workspace'
+import { forgetPictures } from './pictures'
 import { session } from './schema'
 import { turnOf } from './turns'
 
@@ -294,6 +295,8 @@ export async function removeArtifact(ctx: MutationCtx, a: Doc<'artifacts'>) {
     .withIndex('by_user', (q) => q.eq('userId', a.userId))
     .take(QUOTA.displays)
   for (const d of displays) if (d.lockedTo?.artifactId === a._id) await ctx.db.patch(d._id, { lockedTo: undefined, lockEnded: Date.now() })
+  // A workspace that showed it shows the page of its conversation opened before it, where there is one
+  await faceGoes(ctx, a)
   const job = await ctx.db.insert('deletions', { userId: a.userId, artifactId: a._id, slug: a.slug, title: a.title, requestedAt: Date.now(), attempts: 0 })
   await ctx.db.delete(a._id)
   await ctx.scheduler.runAfter(0, internal.retention.purgeArtifact, { artifactId: a._id, deletionId: job })
@@ -490,14 +493,17 @@ export const STOPS_KEPT = 40
  * Stops the agent that It reopened for a page: the machine running it is told, and ends it.
  * What was waiting for that conversation by now is not reopened for either, so that stopping
  * stops, and the next thing done on the page reopens it as before. Any browser that can use the
- * page can stop it, since stopping asks less of an agent than a click does. A machine cannot,
- * so no agent stops another.
+ * page can stop it, since stopping asks less of an agent than a click does, except where the
+ * page's conversation is a workspace's: that agent is stopped only from the owner's own
+ * browsers, here as in the workspace itself. A machine cannot, so no agent stops another.
  */
 export const stop = mutation({
   args: { artifactId: v.id('artifacts'), expectedRun: v.optional(v.string()), expectedSession: v.optional(v.string()) },
   handler: async (ctx, { artifactId, expectedRun, expectedSession }) => {
-    const { user } = await requireBrowser(ctx, expectedSession)
+    const { user, session } = await requireBrowser(ctx, expectedSession)
     const a = await ownArtifact(ctx, user._id, artifactId)
+    if (session.role !== 'owner' && (await workspaceOfPage(ctx, a)) !== null)
+      fail('forbidden', 'Only a browser paired with `it site` can stop a workspace’s agent.')
     const machine = a.machineId ? await ctx.db.get(a.machineId) : null
     const run = running(machine, a)
     if (!machine || !run) return { stopping: false }
@@ -800,6 +806,8 @@ export const rollback = mutation({
     await ctx.db.patch(target._id, { status: 'live' })
     // The page takes the title that version was published with
     await ctx.db.patch(a._id, { currentVersion: version, updatedAt: Date.now(), title: target.title ?? a.title, tour: null })
+    // What was taken back is shown no more, a card's picture of it included
+    if (a.currentVersion !== version) await forgetPictures(ctx, a._id)
     return { version }
   },
 })

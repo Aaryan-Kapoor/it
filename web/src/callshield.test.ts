@@ -120,11 +120,20 @@ under.id = 'under'
 under.setAttribute('sandbox', SANDBOX)
 under.src = pages + '/under'
 under.style.cssText = 'position:fixed;left:720px;top:60px;z-index:1000;width:260px;height:200px;border:0'
+// Where nothing of the pages' port is in sight, none of it is drawn by a browser that draws only what is
+if (what === 'plainfirst') under.remove()
 if (what === 'window')
   root.render(
     h('div', { className: 'pl-dock', 'data-shape': 'window' },
       h('div', { className: 'pl', 'data-shape': 'window' },
         h(CallWindow, { queue: [call('c1'), call('c2')], later: [], onLater: () => {}, onClose: () => {} }))),
+  )
+else if (what === 'plainfirst')
+  // The call that waited longest is its sentence alone, and the next has a tall small page
+  root.render(
+    h('div', { className: 'pl-dock', 'data-shape': 'window' },
+      h('div', { className: 'pl', 'data-shape': 'window' },
+        h(CallWindow, { queue: [{ ...call('c0'), framed: false }, call('tall')], later: [], onLater: () => {}, onClose: () => {} }))),
   )
 else if (what === 'toasts') root.render(h(Toasts))
 else if (what === 'page') {
@@ -297,6 +306,9 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       // A document of the page's own that says nothing to It: no script of It's is in it
       if (req.url === '/silent')
         return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><p>Nothing here says anything.</p>')
+      // A small page that is tall from the start
+      if (req.url?.endsWith('-tall'))
+        return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(SMALL.replace('SITE', origin).replace('height:36px', 'height:480px'))
       if (req.url?.endsWith('/nested'))
         return res
           .writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
@@ -869,6 +881,27 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
         // Later was not pressed: the window still shows the first call, which Later would have put off
         expect(await page.locator('.cw-place').textContent()).toBe('1 of 2')
         expect(await answers(page)).toBe(0)
+      } finally {
+        await page.close()
+      }
+    },
+    60_000,
+  )
+
+  test.skipIf(!installed(type))(
+    'the window is as tall as its tallest call from the start, where the call in view is a sentence alone, and its head stays where it is on the next',
+    async () => {
+      const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
+      try {
+        await page.goto(`${origin}/?draw=plainfirst`)
+        // The tall small page is framed out of sight under the sentence, and says how tall it is from there
+        await page.waitForFunction(() => (document.querySelector('.cw-body')?.getBoundingClientRect().height ?? 0) >= 480, null, { timeout: 10_000 })
+        // Grown, and still: the pill grows into the window over a moment
+        await page.waitForTimeout(CALL_STILL_MS + 400)
+        const head = (await page.locator('.cw-head').boundingBox())!.y
+        await page.locator('.cw-pager button[aria-label="The next"]').click()
+        await page.waitForFunction(() => document.querySelector('.cw-page[data-in] iframe') !== null)
+        expect((await page.locator('.cw-head').boundingBox())!.y).toBe(head)
       } finally {
         await page.close()
       }

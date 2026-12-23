@@ -289,7 +289,15 @@ describe('what the site keeps in this browser', () => {
       expect(written).toEqual([])
       expect(document.cookie).toBe('')
       // What it does keep is in the storage a browser holds apart for each port
-      expect(Object.keys(localStorage).sort()).toEqual(['it.cookies', 'it.display', 'it.display.session', 'it.person', 'it.pushOff', 'it.session'])
+      expect(Object.keys(localStorage).sort()).toEqual([
+        'it.cookies',
+        'it.display',
+        'it.display.session',
+        'it.person',
+        'it.pushOff',
+        'it.session',
+        'it.shownAt.user-1',
+      ])
     } finally {
       Reflect.deleteProperty(document, 'cookie')
     }
@@ -671,6 +679,9 @@ describe('something that failed while the site was being shown', () => {
     await settle()
     expect(location.pathname).toBe('/')
     expect(host.textContent).not.toContain('No such page')
+    // And says why, in a word over the pages, with nothing to copy where nothing was typed
+    const said = [...host.querySelectorAll('.toast--own')].map((t) => t.textContent)
+    expect(said).toEqual(['“The It tour” was deleted.'])
   })
 
   test('the site does not load itself afresh while something done on a page is in this tab alone: the person is told it would be lost, and it is done once that has been sent', async () => {
@@ -1050,6 +1061,34 @@ describe('the owner, where It has workspaces', () => {
     expect(host.querySelector('.list-head h2')!.textContent).toBe('Machines')
   })
 
+  test('the bar’s menu takes the keys as a menu does: its first item has them once it opens, the arrows move among its items, and Escape closes it and gives them back to More', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    const bar = host.querySelector('header.bar') as HTMLElement
+    const more = bar.querySelector<HTMLButtonElement>('button[aria-label="More"]')!
+    const pressed = (key: string) =>
+      act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+    await act(async () => more.click())
+    expect(document.activeElement?.textContent).toBe('What’s new')
+    await pressed('ArrowDown')
+    expect(document.activeElement?.textContent).toBe('Settings')
+    await pressed('ArrowUp')
+    await pressed('ArrowUp')
+    expect(document.activeElement?.textContent).toBe('Sign out')
+    await pressed('Escape')
+    expect(bar.querySelector('[role="menu"]')).toBeNull()
+    expect(document.activeElement).toBe(more)
+  })
+
+  test('where the site’s bar ends is kept for what is placed under it, and is let go with the bar', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    // Its height, which a stand-in browser does not lay out, and the top of what holds it
+    expect(document.documentElement.style.getPropertyValue('--bar-h')).toBe('0px')
+    await act(async () => root.render(null))
+    expect(document.documentElement.style.getPropertyValue('--bar-h')).toBe('')
+  })
+
   test('the address the grid of pages had still shows it, and becomes the one it has now', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/pages')
@@ -1124,6 +1163,40 @@ describe('the owner, where It has workspaces', () => {
     expect(location.pathname).toBe('/p/plan')
   })
 
+  test('Ctrl K opens the finder on a keyboard laid out for other letters than Latin ones, by the key where K is, and the browser does not take it', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    const press = async (key: string, code: string) => {
+      const e = new KeyboardEvent('keydown', { key, code, ctrlKey: true, bubbles: true, cancelable: true })
+      await act(async () => {
+        document.dispatchEvent(e)
+        await tick()
+      })
+      return e.defaultPrevented
+    }
+    // The key where T is, on a layout where it says T: not the finder's
+    expect(await press('t', 'KeyK')).toBe(false)
+    expect(host.querySelector('.finder-overlay')).toBeNull()
+    // Russian: the key where K is says л
+    expect(await press('л', 'KeyK')).toBe(true)
+    expect(host.querySelector('.finder-overlay')).not.toBeNull()
+  })
+
+  test('an address with a slash at its end is the address without it, and one that is none of the site’s is said to be that', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/settings/')
+    await settle()
+    expect(location.pathname).toBe('/settings')
+    await act(async () => root.unmount())
+    host.remove()
+    await start('/nope')
+    await settle()
+    expect(host.querySelector('main.empty h2')?.textContent).toBe('No such page')
+    expect(host.querySelector('.page-card')).toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('main.empty button')!.click())
+    expect(location.pathname).toBe('/')
+  })
+
   test('the ⌘K button in the search opens the finder', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')
@@ -1190,6 +1263,216 @@ describe('the owner, where It has workspaces', () => {
     // Another of a workspace's pages, which it does not show, is shown as itself
     await shows('notes-draft', 7)
     expect(location.pathname).toBe('/p/notes-draft')
+    // A page that came to be the one a workspace shows while it was in front at its own address
+    // stays where it is when its agent brings it up: what is typed in it is not lost to a workspace opened afresh
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/p/notes-draft')
+      await tick()
+    })
+    const list = watched['artifacts:list'] as Record<string, unknown>[]
+    watched['artifacts:list'] = list.map((p) => (p.slug === 'notes-draft' ? { ...p, face: true } : p.slug === 'notes' ? { ...p, face: undefined } : p))
+    const steps = history.length
+    await shows('notes-draft', 8)
+    expect([location.pathname, history.length]).toEqual(['/p/notes-draft', steps])
+  })
+
+  describe('the page a workspace shows', () => {
+    const LIST = [
+      { ...PAGES[1]!, slug: 'notes', title: 'Release notes', workspace: 'wotheraaaaaaaaaaaaa', face: true },
+      { ...PAGES[1]!, id: 'page-3', slug: 'notes-draft', title: 'Release notes, a draft', workspace: 'wotheraaaaaaaaaaaaa' },
+    ]
+    const drawn = async () => {
+      const react = await import('react')
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(react.createElement(App))
+        await tick()
+      })
+    }
+    const go = async (path: string) => {
+      const { navigate } = await import('./lib')
+      await act(async () => {
+        navigate(path)
+        await tick()
+      })
+    }
+
+    test('opened at its own address in the owner’s browser, is the workspace at the workspace’s address, in its place in the history, and is never drawn as a page meanwhile', async () => {
+      cookie = CODES.ownercode00000000001!
+      // The link its agent gave, opened before the pages are known
+      watched['artifacts:list'] = undefined
+      await start('/p/notes')
+      const steps = history.length
+      expect(location.pathname).toBe('/p/notes')
+      expect(host.querySelector('.page-view[aria-busy="true"]')).not.toBeNull()
+      expect(host.querySelector('.page-bar, .page-nav')).toBeNull()
+      watched['artifacts:list'] = LIST
+      await drawn()
+      expect([location.pathname, history.length]).toEqual(['/w/wotheraaaaaaaaaaaaa', steps])
+      expect(host.querySelector('.page-bar, .page-nav')).toBeNull()
+      // Come to from within the site, with the pages known, it is gone to at once, with no step of its own
+      await go('/')
+      const before = history.length
+      await go('/p/notes')
+      expect([location.pathname, history.length]).toEqual(['/w/wotheraaaaaaaaaaaaa', before + 1])
+    })
+
+    test('is decided on as it is come to: a page the workspace has moved on from is itself, and one that comes to be shown by it while it is open stays, until it is next come to', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      await start('/p/notes-draft')
+      expect(location.pathname).toBe('/p/notes-draft')
+      expect(host.querySelector('.page-nav')).not.toBeNull()
+      watched['artifacts:list'] = LIST.map((p) => ({ ...p, face: p.slug === 'notes-draft' ? true : undefined }))
+      await drawn()
+      expect(location.pathname).toBe('/p/notes-draft')
+      await go('/')
+      await go('/p/notes-draft')
+      expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
+    })
+
+    test('takes what was typed to its agent in the page’s bar there, and not sent, into the workspace’s box, which opens with it', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = {
+        id: 'page-2',
+        slug: 'notes',
+        title: 'Release notes',
+        version: 1,
+        agent: 'codex',
+        machine: 'here',
+        machineSeenAt: Date.now(),
+        said: null,
+      }
+      watched['workspaces:get'] = {
+        ...workspace('wotheraaaaaaaaaaaaa', 'Release notes', { face: { slug: 'notes', title: 'Release notes', version: 1 } }),
+        mode: null,
+        waitsOn: null,
+        messages: [],
+        milestones: { asked: Date.now(), claimed: Date.now(), began: Date.now(), bound: Date.now(), heard: Date.now(), ended: null },
+        bound: true,
+        conversation: null,
+        startedOn: null,
+        stoppedAt: null,
+      }
+      await start('/')
+      const { changeDraft, draftOf } = await import('./attach')
+      changeDraft('page user-1 page-2', () => ({ text: 'No fish, please', files: [], failed: null }))
+      await go('/p/notes')
+      await settle()
+      expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
+      expect(host.querySelector<HTMLTextAreaElement>('.ws-seat--open textarea')?.value).toBe('No fish, please')
+      expect(draftOf('page user-1 page-2').text).toBe('')
+    })
+
+    test.each([
+      ['a display locked to it', 'owner', true, true],
+      ['a paired screen', 'screen', false, true],
+      ['an older backend, which does not say which page a workspace shows', 'owner', false, false],
+    ] as const)('is the page itself on %s', async (_, as, locked, faces) => {
+      cookie = as === 'owner' ? CODES.ownercode00000000001! : CODES.screencode0000000002!
+      watched['artifacts:list'] = faces ? LIST : LIST.map((p) => ({ ...p, face: undefined }))
+      if (locked) watched['displays:mine'] = { ...DISPLAY, lockedTo: { id: 'page-2', slug: 'notes', title: 'Release notes' }, lockEnded: false }
+      await start('/p/notes')
+      await drawn()
+      expect(location.pathname).toBe('/p/notes')
+      expect(host.querySelector('.page-nav')).not.toBeNull()
+    })
+  })
+
+  test('a tray or a menu left open on Pages holds up no notice while a page is over it, and does again once the person is back', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['notifications:list'] = []
+    await start('/')
+    const { navigate } = await import('./lib')
+    const go = (path: string) =>
+      act(async () => {
+        navigate(path)
+        await tick()
+      })
+    const waits = () => host.querySelector('.toast-stack')!.hasAttribute('data-waiting')
+    for (const [button, opens] of [
+      ['.grid-actions .notif-btn', '.notif-panel'],
+      ['[aria-label="More"]', '.menu-list'],
+    ]) {
+      await act(async () => {
+        host.querySelector<HTMLElement>(button!)!.click()
+        await tick()
+      })
+      expect([opens, host.querySelector(opens!) !== null, waits()]).toEqual([opens, true, true])
+      await go(`/p/${PAGES[0]!.slug}`)
+      expect([opens, waits()]).toEqual([opens, false])
+      await go('/')
+      expect([opens, waits()]).toEqual([opens, host.querySelector(opens!) !== null])
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+        await tick()
+      })
+    }
+  })
+
+  test('a page asked onto a screen while its site was closed comes up when the site is next opened there, and one it took up before does not', async () => {
+    cookie = CODES.screencode0000000002!
+    watched['artifacts:list'] = [{ ...PAGES[0]!, slug: 'board', title: 'A scoreboard' }]
+    // A tab of this browser took up what was asked at 5, and then the site was closed. At 8 a page was asked onto it
+    localStorage.setItem('it.shownAt.user-1', '5')
+    watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'board', at: 8 } }
+    await start('/')
+    expect(location.pathname).toBe('/p/board')
+    expect(localStorage.getItem('it.shownAt.user-1')).toBe('8')
+    await act(async () => root.unmount())
+    host.remove()
+    // Opened again, there or in another tab, it has been taken up, and the screen opens where it was asked to
+    await start('/')
+    expect(location.pathname).toBe('/')
+    await act(async () => root.unmount())
+    host.remove()
+    // A browser that took up nothing yet, as one paired a moment ago, takes what was asked before it as seen
+    localStorage.removeItem('it.shownAt.user-1')
+    await start('/')
+    expect(location.pathname).toBe('/')
+    expect(localStorage.getItem('it.shownAt.user-1')).toBe('8')
+  })
+
+  test('and takes nobody from a page they opened by its link: at any address but the first view it is seen, and one asked from then on is followed', async () => {
+    cookie = CODES.screencode0000000002!
+    watched['artifacts:list'] = [
+      { ...PAGES[0]!, slug: 'board', title: 'A scoreboard' },
+      { ...PAGES[1]!, slug: 'notes', title: 'Release notes' },
+    ]
+    for (const [at, goes] of [
+      ['/p/notes', '/p/notes'],
+      ['/settings', '/settings'],
+      ['/pages', '/p/board'],
+    ]) {
+      localStorage.setItem('it.shownAt.user-1', '5')
+      watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'board', at: 8 } }
+      await start(at)
+      expect([at, location.pathname]).toEqual([at, goes])
+      expect(localStorage.getItem('it.shownAt.user-1')).toBe('8')
+      if (at === '/p/notes') {
+        watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'board', at: 9 } }
+        const react = await import('react')
+        const { App } = await import('./app')
+        await act(async () => {
+          root.render(react.createElement(App))
+          await tick()
+        })
+        expect(location.pathname).toBe('/p/board')
+      }
+      await act(async () => root.unmount())
+      host.remove()
+    }
+    await start('/')
+  })
+
+  test('a screen sent to Machines is told where Machines is shown, with the command as a command', async () => {
+    cookie = CODES.screencode0000000002!
+    await start('/machines')
+    const notice = host.querySelector('.notice')!
+    expect(notice.textContent).toContain('Machines is shown in a browser paired as yours: run it site where It runs to pair one.')
+    expect(notice.querySelector('code')!.textContent).toBe('it site')
   })
 
   test('a screen keeps its grid of pages and the bar over it, and is given no tabs of the owner’s and no pill', async () => {
@@ -1604,8 +1887,8 @@ describe('erasing everything', () => {
     await settle()
     expect(asked.find((a) => a.what === 'account:requestDeletion')!.args).toEqual({ confirm: 'erase everything', user: 'user-1' })
     expect(host.querySelector('[role="status"]')!.textContent).toBe('Everything It held is being erased. This browser is not paired with It.')
-    // `it site` alone would be refused: the machine has to be set up again first
-    expect(host.querySelector('.copyable-text')!.textContent).toBe('it setup && it site')
+    // `it site` alone would be refused: the machine has to be set up again first. Two lines, each a command that every shell runs
+    expect([...host.querySelectorAll('.copyable-text')].map((c) => c.textContent)).toEqual(['it setup', 'it site'])
     // All that is left of the site's is the name of the session's cookie, kept a day to have the cookie cleared again if need be
     expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((name) => name.startsWith('it.'))).toEqual(['it.cookies'])
     expect(JSON.parse(localStorage.getItem('it.cookies')!).map((o: { id: string }) => o.id)).toEqual(['session-1'])
@@ -1740,8 +2023,38 @@ describe('erasing everything', () => {
     })
     await settle()
     expect(host.textContent).toContain('Connect this browser')
+    // Whoever is at this tab is told why it is no longer paired
+    expect(host.textContent).toContain('This browser was signed out from another tab or another of your browsers')
     expect(kept()).toEqual([])
     expect(errors).toEqual([])
+  })
+
+  test('another tab that is open says that It has to be set up again, until the browser is paired again, and keeps nothing to say it by', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start()
+    // In the other tab the person erases everything, and that tab says so, last of all
+    for (const name of Object.keys(localStorage)) if (name.startsWith('it.')) localStorage.removeItem(name)
+    cookie = null
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.letgo', newValue: 'user-1' }))
+      await tick()
+    })
+    await settle()
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.erased', newValue: '1' }))
+      await tick()
+    })
+    const commands = () => [...host.querySelectorAll('.copyable-text')].map((c) => c.textContent)
+    expect(host.textContent).toContain('Everything It held is being erased.')
+    expect(commands()).toEqual(['it setup', 'it site'])
+    expect(localStorage.getItem('it.erased')).toBeNull()
+    // Paired again in another tab, it is said no more
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.erased', newValue: '0' }))
+      await tick()
+    })
+    expect(host.textContent).not.toContain('Everything It held is being erased.')
+    expect(commands()).toEqual(['it site'])
   })
 })
 
@@ -1762,8 +2075,9 @@ describe('signing out', () => {
     expect(order).toEqual(['displays:signOut', 'displays:signOutConfirmed', '/session/end', '/session/end'])
     expect(asked.find((a) => a.what === 'displays:signOut')!.args).toEqual({ key: localStorage.getItem('it.display') })
     expect(host.textContent).toContain('Connect this browser')
-    // It was confirmed that the pages had stopped, so nothing is said about their going on a while
+    // It was confirmed that the pages had stopped, so nothing is said about their going on a while, nor of being signed out from elsewhere
     expect(host.textContent).not.toContain('may go on working')
+    expect(host.textContent).not.toContain('another of your browsers')
     // The display's key is kept: paired again, this browser is the display it was
     expect(localStorage.getItem('it.display')).not.toBeNull()
   })

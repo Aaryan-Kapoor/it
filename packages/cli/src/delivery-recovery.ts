@@ -28,6 +28,10 @@ export interface Offered {
   inWorkspace?: string
   /** The call it answers, in the agent's own sentence, where the small page of a call sent it (`it attention`). Older backends never say. */
   call?: { sentence: string }
+  /** Done after the person put a call of the agent's away unanswered, in its sentence. Older backends never say. */
+  callPutAway?: { sentence: string }
+  /** Typed while a call of the agent's was open, as it stood when it was offered: its sentence, and the page's id where it is a page's. Older backends never say. */
+  callOpen?: { sentence: string; id?: string }
 }
 /** What a receipt is: what a machine makes for one taking of a click, and says everything of that taking by (see `delivery.ts`). */
 export const RECEIPT = /^[A-Za-z0-9_-]{16,64}$/

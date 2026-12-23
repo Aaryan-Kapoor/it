@@ -20,7 +20,7 @@ describe('what a still copy is given of a page', () => {
         <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="https://elsewhere.example/a.css"><link rel="stylesheet" href="//elsewhere.example/b.css">
         <link rel="preload" href="font.woff2"><link rel="dns-prefetch" href="//elsewhere.example">
         <style>h1 { color: green }</style><title>Plan</title>
-      </head><body onload="go()" style="margin: 0">
+      </head><body onclick="go()" style="margin: 0">
         <h1 onclick="go()" style="font-size: 40px">Plan</h1>
         <a href="https://elsewhere.example/" ping="https://elsewhere.example/p">a link</a>
         <img src="pics/one.png" srcset="https://elsewhere.example/big.png 2x"><img src="https://elsewhere.example/two.png"><img src="../2/old.png"><img src="/s/other/v/1/x.png"><img src="data:image/png;base64,AA==">
@@ -59,7 +59,7 @@ describe('what a still copy is given of a page', () => {
       expect([gone, got.includes(gone)]).toEqual([gone, false])
   })
 
-  test('gives nothing of a page whose look its scripts make, and keeps the places for a scripted page’s state', () => {
+  test('gives nothing of a page whose look its scripts make', () => {
     expect(out('<div id="app"></div><script src="app.js"></script>')).toBe('refused: scripted')
     expect(out('<h1>Report</h1><script>draw()</script>')).toBe('refused: scripted')
     expect(out('<h1 data-it-bind="t">x</h1><canvas></canvas>')).toBe('refused: active')
@@ -69,9 +69,23 @@ describe('what a still copy is given of a page', () => {
     expect(out('<my-board></my-board><p>hi</p>')).toBe('refused: custom')
     // An SVG element whose name has a hyphen is SVG's own, and no custom element
     expect(out('<svg><font-face></font-face></svg><p>hi</p>')).not.toContain('refused')
-    const scripted = out('<p data-it-bind="status">x</p><script>It.onState(() => {})</script>')
-    expect(scripted).toContain('<p data-it-bind="status">x</p>')
-    expect(scripted).not.toContain('<script')
+  })
+
+  test('gives nothing of a page whose scripts may change what it shows, though it has places for its state', () => {
+    // As an agent writes a dashboard: a line bound to the state, over what its script fills in
+    expect(
+      out('<h1>Signups</h1><p>Updated <span data-it-bind="updated"></span></p><div id="app">Loading…</div><script>It.onState((s) => draw(s))</script>'),
+    ).toBe('refused: scripted')
+    expect(out('<p data-it-show="ready">Ready</p><script type="module" src="app.js"></script>')).toBe('refused: scripted')
+    expect(out('<p data-it-bind="t">x</p><script type="text/JavaScript; charset=utf-8">draw()</script>')).toBe('refused: scripted')
+    expect(out('<body onload="draw()"><p data-it-bind="t">x</p></body>')).toBe('refused: scripted')
+    // A block of data runs nothing, and a script that waits for a click changes nothing before it
+    const still = out(
+      '<p data-it-bind="status">x</p><button onclick="It.action(\'go\')">Go</button><script type="application/json">{"a":1}</script><script type="importmap-x">{}</script>',
+    )
+    expect(still).toContain('<p data-it-bind="status">x</p>')
+    expect(still).toContain('<button>Go</button>')
+    expect(still).not.toContain('<script')
   })
 
   test('gives nothing of a page larger than is drawn', () => {

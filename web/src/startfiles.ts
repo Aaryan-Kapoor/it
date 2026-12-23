@@ -24,7 +24,7 @@ export interface StartAsk {
   clientId: string
 }
 
-/** How far a start with files has got, for the composer to show: its files sent so far, from 0 to 1, and whether it waits for the connection. */
+/** How far a start has got, for the composer to show: its files sent so far, from 0 to 1, and whether it waits for the connection. */
 export interface StartGoing {
   sent: number
   waiting: boolean
@@ -52,7 +52,11 @@ export async function startWith(
 ): Promise<{ key: string }> {
   const session = thisSession()
   const expected = session ? { expectedSession: session } : {}
-  if (!files.length) return convex.mutation(api.workspaces.start, { ...ask, ...expected })
+  if (!files.length) {
+    // Asked while It cannot be reached, it waits for the connection, and the composer says so
+    if (!convex.connectionState().isWebSocketConnected) hear({ sent: 0, waiting: true })
+    return convex.mutation(api.workspaces.start, { ...ask, ...expected })
+  }
   if (!described.has(ask.clientId)) described.set(ask.clientId, carried([...files]))
   const what = await described.get(ask.clientId)!
   const total = what.reduce((n, f) => n + f.size, 0)

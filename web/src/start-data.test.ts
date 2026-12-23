@@ -7,6 +7,7 @@ import {
   appChoices,
   defaultMode,
   effortLabel,
+  looksLikePath,
   type MachineRow,
   machineOnline,
   modelShort,
@@ -18,6 +19,7 @@ import {
   startingChoices,
   startRefusal,
   type WorkspaceRow,
+  wholePathLike,
 } from './start-data'
 
 const NOW = new Date(2026, 11, 5, 18, 42).getTime()
@@ -74,10 +76,10 @@ const machine = (over: Partial<MachineRow> = {}): MachineRow => ({
 })
 
 describe('how a workspace stands', () => {
-  test('is worked out again by the clock now: a machine that has gone quiet takes a running turn with it', () => {
+  test('is worked out again by the clock now: a machine that has gone quiet leaves a running turn not known', () => {
     const w = ws({ status: 'working', facts: facts({ turn: { since: NOW - MIN, endedAt: null } }) })
     expect(standing(w, NOW).status).toBe('working')
-    expect(standing(w, NOW + ALIVE.onlineMs + 10_000).status).toBe('idle')
+    expect(standing(w, NOW + ALIVE.onlineMs + 10_000).status).toBe('unreachable')
   })
 })
 
@@ -198,6 +200,23 @@ describe('what a start may be offered', () => {
     expect(shortPath('~/code/it-site')).toEqual({ name: 'it-site', rest: '~/code' })
     expect(shortPath('C:\\Users\\me\\code\\it')).toEqual({ name: 'it', rest: 'C:\\…\\code' })
     expect(shortPath('/srv')).toEqual({ name: 'srv', rest: '/' })
+  })
+
+  test('a path typed for a folder is a whole one as the machine’s system takes it, and one that is not is shown how to be', () => {
+    const whole = (system: string | null) =>
+      ['~', '~/code', '~\\code', '/srv/x', 'C:\\', 'c:/code', '\\\\nas\\share', 'projects\\lisbon', 'C:', '\\\\nas'].filter((p) => looksLikePath(p, system))
+    expect(whole('win32')).toEqual(['~', '~/code', '~\\code', 'C:\\', 'c:/code', '\\\\nas\\share'])
+    expect(whole('linux')).toEqual(['~', '~/code', '/srv/x'])
+    expect(whole('darwin')).toEqual(['~', '~/code', '/srv/x'])
+    expect(whole(null)).toEqual(['~', '~/code', '~\\code', '/srv/x', 'C:\\', 'c:/code', '\\\\nas\\share'])
+    expect(wholePathLike('projects\\lisbon', 'win32')).toBe('C:\\Users\\you\\projects\\lisbon')
+    expect(wholePathLike('./projects/lisbon/', 'win32')).toBe('C:\\Users\\you\\projects\\lisbon')
+    expect(wholePathLike('projects\\lisbon', 'darwin')).toBe('/Users/you/projects/lisbon')
+    expect(wholePathLike('lisbon', 'linux')).toBe('/home/you/lisbon')
+    expect(wholePathLike('lisbon', null)).toBe('~/lisbon')
+    // What is no path from nowhere in particular is not built on
+    expect(wholePathLike('C:', 'win32')).toBe('C:\\Users\\you\\projects')
+    expect(wholePathLike('/srv', 'win32')).toBe('C:\\Users\\you\\projects')
   })
 
   test('this browser remembers the choices, the model and effort of each app among them, and a browser that keeps nothing starts afresh', () => {

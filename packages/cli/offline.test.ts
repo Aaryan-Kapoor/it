@@ -535,6 +535,53 @@ process.exit(0)
   )
 })
 
+describe('drawing that is stopped', () => {
+  test.runIf(scripts)(
+    'while its browser is starting ends that browser too, and draws nothing with it',
+    async () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'it-offline-'))
+      // In the sandbox's place, what notes that it runs, comes up a moment later, and then answers whatever it is asked until it is ended
+      const starting = path.join(dir, 'bwrap')
+      writeFileSync(
+        starting,
+        `#!${process.execPath}
+const fs = require('node:fs')
+fs.writeFileSync(__filename + '.pid', String(process.pid))
+let id = 0
+setTimeout(() => {
+  fs.createReadStream(null, { fd: 3 }).on('data', (asked) => {
+    for (const byte of asked) if (byte === 0) fs.writeSync(4, JSON.stringify({ id: ++id, result: { data: '' } }) + '\\0')
+  })
+}, 300)
+`,
+      )
+      chmodSync(starting, 0o700)
+      const lines: string[] = []
+      const offline = startOffline({
+        read: async () => new TextEncoder().encode('<h1>Words</h1>'),
+        ask: async () => ({ wanted: [{ artifactId: 'a', version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null }),
+        say: (line) => lines.push(line),
+        renderer: { bwrap: starting, browser: '/opt/google/chrome/chrome' },
+        every: 20,
+      })
+      const noted = () => (existsSync(`${starting}.pid`) ? Number(readFileSync(`${starting}.pid`, 'utf8')) : 0)
+      for (let waited = 0; waited < 10_000 && !noted(); waited += 10) await new Promise((resolve) => setTimeout(resolve, 10))
+      await offline.stop()
+      const pid = noted()
+      expect(pid).toBeGreaterThan(0)
+      try {
+        expect(() => process.kill(pid, 0)).toThrow('ESRCH')
+        expect(lines.filter((l) => l.startsWith('pictures: drew'))).toEqual([])
+      } finally {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {}
+      }
+    },
+    30_000,
+  )
+})
+
 describe('a browser that refuses to run without its own sandbox', () => {
   /** Runs the service with this sandbox, a page always wanted, until it has said why or a while has passed, and then a while more. */
   const serve = async (made: { bwrap: string; browser: string }) => {

@@ -4,8 +4,9 @@
 // none in a workspace, the workspace's own, kept on the workspace's own record as what it is
 // sent is. It is one sentence, and may carry a small page of the agent's own HTML. One call is
 // open for a page at a time: another takes its place, `it attention --off` takes it back, a
-// stop ends it, and so does the first action its small page sends. A call that was made with a
-// small page which has not arrived ends in each of those ways too, and is then never opened.
+// stop ends it, and so does the first action its small page sends. The person may also put it
+// away without answering it (`putAway`). A call that was made with a small page which has not
+// arrived ends in each of those ways too, and is then never opened.
 //
 // The small page is an agent's document, and is kept and served by what keeps and serves a page.
 // The machine declares it here (`call`), with its size and checksum; it is declared to the
@@ -90,6 +91,17 @@ async function calledFor(
   return { page: (await ctx.db.get(ws.page)) ?? fail('not_found', 'No such workspace.'), ws }
 }
 
+/**
+ * The workspace a call would be shown in, where the person has archived it: a workspace's own
+ * call, or one for the page an archived workspace shows. The person put it away, and is not
+ * called for it until they bring it back.
+ */
+async function archivedFor(ctx: QueryCtx, page: Doc<'artifacts'>, ws: Doc<'workspaces'> | null): Promise<Doc<'workspaces'> | null> {
+  if (ws) return ws.archivedAt !== undefined ? ws : null
+  const of = page.machineId && page.session ? await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id) : null
+  return of && of.face === page._id && of.archivedAt !== undefined ? of : null
+}
+
 /** A call of the person's by its id, or nothing. */
 async function byKey(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<Doc<'calls'> | null> {
   return ctx.db
@@ -101,11 +113,12 @@ async function byKey(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<D
 /**
  * Tells the person of a call that has just opened, as a notification that says its sentence: on
  * the display they are most likely using, as one sent with no display named is, and as a push
- * where that display has the site closed. It leads to the call's page, or to the page its
- * workspace shows. Where no display can take one, nothing is sent. A call's notification is taken
- * from the same allowance as every notification an agent sends the person (`notify`), whatever
- * page it is for: where that is used up, the call is open and counted all the same, and nothing is
- * sent or pushed for it. Answers the notification.
+ * where that display has the site closed. It is about the call's page, or the page its workspace
+ * shows, and a workspace's own call is opened in the workspace (`shownIn`). Where no display can
+ * take one, nothing is sent. A call's notification is taken from the same allowance as every
+ * notification an agent sends the person (`notify`), whatever page it is for: where that is used
+ * up, the call is open and counted all the same, and nothing is sent or pushed for it. Answers the
+ * notification.
  */
 async function tell(ctx: MutationCtx, c: Doc<'calls'>, page: Doc<'artifacts'>): Promise<Id<'notifications'> | undefined> {
   let about: Doc<'artifacts'> | null = page
@@ -135,6 +148,8 @@ async function makeOpen(ctx: MutationCtx, c: Doc<'calls'>, page: Doc<'artifacts'
   if (before) await endCall(ctx, before, 'replaced')
   const at = Date.now()
   await ctx.db.patch(c._id, { open: true, at })
+  // A call the person put away before is no news to an agent that calls again
+  if (page.callAway) await ctx.db.patch(page._id, { callAway: undefined })
   const told = await tell(ctx, c, page)
   if (told) await ctx.db.patch(c._id, { notificationId: told })
   // A workspace that was last active when its agent called is listed by that, as by its words
@@ -164,8 +179,17 @@ export const _call = internalMutation({
     const { page, ws } = await calledFor(ctx, user._id, machine, said)
     const fault = attentionFault(sentence, html?.size)
     if (fault) fail(html && html.size > LIMITS.attentionBytes ? 'limit' : 'invalid', fault)
+    if (await archivedFor(ctx, page, ws))
+      fail('conflict', 'The person archived this workspace, so It calls them for it no more. Ask in your own words, or leave it until they bring it back.', {
+        archived: true,
+      })
     if (html && !/^[0-9a-f]{64}$/.test(html.sha256)) fail('invalid', 'That is not a file’s checksum.')
     await rateLimit(ctx, 'attentionCall', page._id)
+    // The same call made again, as a command retried does, is the call that is open: the person
+    // may be typing into its small page, which a fresh copy would empty, and is not told twice
+    const open = await openCall(ctx, page._id)
+    if (open && open.sentence === sentence.trim() && open.html?.sha256 === html?.sha256 && open.html?.size === html?.size)
+      return { key: open.key, open: true, replaced: false, prefix: '', ...(ws ? { workspace: ws.key } : { id: page.slug }) }
     // One that was made before and whose small page has not arrived is let go of: this one stands in its place
     const waiting = await ctx.db
       .query('calls')
@@ -308,7 +332,8 @@ export const finish = action({
 /**
  * The agent takes back the call of a page, or of its workspace (`it attention --off`): the one
  * that is open, and one whose small page has not arrived, which is then never opened. Answers
- * whether there was one.
+ * whether there was one, and, where there was none because the person put it away unanswered and
+ * the agent has not been told so yet, that too: it is told then, and not again.
  */
 export const off = mutation({
   args: whom,
@@ -319,6 +344,10 @@ export const off = mutation({
       .query('calls')
       .withIndex('by_artifact', (q) => q.eq('artifactId', page._id))
       .take(10)
+    if (!calls.length && page.callAway) {
+      await ctx.db.patch(page._id, { callAway: undefined })
+      return { withdrawn: false, putAway: true }
+    }
     if (!calls.length) return { withdrawn: false }
     await rateLimit(ctx, 'attentionCall', page._id)
     for (const c of calls) await endCall(ctx, c, 'off')
@@ -344,16 +373,25 @@ export const open = query({
       .withIndex('by_user_open', (q) => q.eq('userId', user._id).eq('open', true))
       .take(MOST_OPEN)
     const out = []
+    // A call of a page whose machine was removed reaches no agent, and one of an archived
+    // workspace was put away with it: each ends then, and one an It from before left open is not counted
+    const machines = new Map<string, boolean>()
+    const removed = async (machineId: Id<'machines'> | undefined): Promise<boolean> => {
+      if (machineId === undefined) return false
+      if (!machines.has(machineId)) machines.set(machineId, (await ctx.db.get(machineId))?.revoked !== false)
+      return machines.get(machineId)!
+    }
     for (const c of calls) {
       const page = await ctx.db.get(c.artifactId)
-      if (!page) continue
+      if (!page || (await removed(page.machineId))) continue
       if (page.workspace === undefined) {
         const of = page.machineId && page.session ? await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id) : null
+        if (of && of.face === page._id && of.archivedAt !== undefined) continue
         out.push({ ...callSaid(c), name: page.title, page: { slug: page.slug, title: page.title }, workspace: of && of.face === page._id ? of.key : null })
         continue
       }
       const ws = await ctx.db.get(page.workspace)
-      if (!ws || ws.held) continue
+      if (!ws || ws.held || ws.archivedAt !== undefined) continue
       const face = ws.face ? await ctx.db.get(ws.face) : null
       out.push({
         ...callSaid(c),
@@ -469,6 +507,32 @@ export const answer = mutation({
     // Counted: that something was sent from a page, and from what kind of screen. Never its name or what it carried
     await counted(ctx, 'answer.sent', { screen: display?.screen ?? 'computer', from: 'page' })
     return { actionId }
+  },
+})
+
+/**
+ * The person puts a call away without answering it: the call ends, as one its agent took back
+ * does, and nothing is sent to the agent now, which may be closed and is not reopened for it. Its
+ * agent is told that the person put it away, in its own sentence, with the first thing the person
+ * does or types for it after this (`actions.record`), or when it takes the call back itself. It is
+ * put away from the browsers that may answer it: a page's from any paired browser, as the page is
+ * acted on, and a workspace's own only from the owner's own browsers. A call that is no longer
+ * open, answered or put away in another browser meanwhile, taken back or replaced by its agent,
+ * is refused (`conflict`, with `closed`), and one made in its place is left as it is.
+ */
+export const putAway = mutation({
+  args: { call: v.string(), expectedSession: v.optional(v.string()) },
+  handler: async (ctx, { call: key, expectedSession }) => {
+    const c = await requireBrowser(ctx, expectedSession)
+    const kept = await byKey(ctx, c.user._id, key)
+    const page = kept?.open ? await ctx.db.get(kept.artifactId) : null
+    if (!kept || !page)
+      fail('conflict', 'That call is no longer open: its agent made another or took it back, or it was answered or put away already.', { closed: true })
+    if (page.workspace !== undefined && c.session.role !== 'owner') fail('forbidden', 'Only a browser paired with `it site` puts away a workspace’s call.')
+    await rateLimit(ctx, 'attentionAnswer', c.user._id)
+    await endCall(ctx, kept, 'away')
+    await ctx.db.patch(page._id, { callAway: { sentence: kept.sentence, at: Date.now() } })
+    return { putAway: true }
   },
 })
 

@@ -44,7 +44,7 @@ import {
   NOT_FULLSCREEN,
   onFullscreenChange,
 } from './fullscreen'
-import { api, backendTakes, displayKey, type Id, note, refusal } from './lib'
+import { api, backendTakes, displayKey, type Id, note, refusal, whenLetGo } from './lib'
 import { useLiveState } from './live'
 import {
   allow,
@@ -188,6 +188,31 @@ export function openFromCard(convex: ReturnType<typeof useConvex>, artifactId: I
   )
 }
 
+/**
+ * What the person typed and chose in each page that was in front, as its document last said it
+ * stands there (`it:carry` unasked), in this tab alone. It is there to be copied where the page is
+ * deleted under them (`typedIn`), and is never put into a page. The last few pages only, and none
+ * of it once the browser lets go of what it keeps for the person.
+ */
+const kept = new Map<string, string>()
+const KEPT_MOST = 16
+whenLetGo(() => kept.clear())
+const keptKey = (user: string, artifactId: string) => `${user} ${artifactId}`
+/** The words the person last typed in a page's fields in this tab, one field to a paragraph, for them to take away where the page itself is gone. */
+export function typedIn(user: string, artifactId: string): string {
+  const was = kept.get(keptKey(user, artifactId))
+  if (!was) return ''
+  try {
+    const fields = (JSON.parse(was) as { typed?: { fields?: unknown } }).typed?.fields
+    return (Array.isArray(fields) ? fields : [])
+      .map((f) => (f?.text === true && typeof f.now === 'string' ? f.now.trim() : ''))
+      .filter(Boolean)
+      .join('\n\n')
+  } catch {
+    return ''
+  }
+}
+
 export type Opening = (id: Id<'artifacts'>) => { request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | undefined
 
 export function Mount({
@@ -198,6 +223,7 @@ export function Mount({
   madeBy,
   progress,
   onFault,
+  onTyped,
   seat,
   version,
   behind = false,
@@ -241,6 +267,8 @@ export function Mount({
   /** Told what the page's own script failed with, each time it says so. */
   /** The page's own script failed, with what it failed with; and again once its agent has been told. */
   onFault?: (message: string, agentTold: boolean) => void
+  /** Told each time the person has just typed or chosen something in the page, as its script says (`it:carry` unasked). */
+  onTyped?: () => void
   /**
    * Where the page is shown in its workspace, which draws the seat of its agent over it: the
    * page's channel says the site draws a seat, the page is told whether it is shown, and where
@@ -272,6 +300,8 @@ export function Mount({
   /** Whoever is told of the page's faults now: kept apart from the channel, which is set up once for a showing. */
   const told = useRef(onFault)
   told.current = onFault
+  const typedHere = useRef(onTyped)
+  typedHere.current = onTyped
   /** Who made the page, as it is now: kept apart from the channel, as `told` is. */
   const maker = useRef(madeBy)
   maker.current = madeBy
@@ -931,7 +961,17 @@ export function Mount({
       // Only the channel of the document the frame shows now is heard: one whose document is gone was closed, and nothing on it is taken
       if (!message || typeof message !== 'object' || from !== port.current) return
       if (message.type === 'it:advanced' || message.type === 'it:carry' || message.type === 'it:settled') {
-        if (typeof message.requestId === 'string') asked.get(message.requestId)?.(message)
+        if ('requestId' in message && typeof message.requestId === 'string') asked.get(message.requestId)?.(message)
+        // Said unasked: kept for the person to copy where the page is deleted. The document behind the one
+        // in front says it once it has what that one carried, and is the one in front a moment later
+        else if (message.type === 'it:carry') {
+          const carry = jsonText(message.carry ?? null, CARRIED_MOST)
+          const k = keptKey(user, artifactId)
+          kept.delete(k)
+          if (carry !== null) kept.set(k, carry)
+          for (const old of kept.keys()) if (kept.size > KEPT_MOST) kept.delete(old)
+          if (!('still' in message) && !isBehind.current) typedHere.current?.()
+        }
         return
       }
       // A showing behind another is not the page yet. What its document asks of the site, as it
@@ -947,6 +987,11 @@ export function Mount({
       // showing with no seat said nothing of one, and what a page says of it anyway goes nowhere
       if (message.type === 'it:seat') {
         seatNow.current?.take(message)
+        return
+      }
+      // The finder's key, pressed in the page and not used by it: the finder opens as from anywhere on the site
+      if (message.type === 'it:find') {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, metaKey: true }))
         return
       }
       if (message.type === 'it:lapsed') {
@@ -1368,6 +1413,7 @@ export function Mount({
             media: true,
             sound: true,
             opens: true,
+            finds: true,
             loaded: onItsLoad,
             ...(seatNow.current ? { seat: true } : {}),
           },
@@ -1509,7 +1555,8 @@ export function Mount({
         new Promise<false>((done) => setTimeout(() => done(false), HANDS_ON_MS)),
       ])
       if (may !== true || mountNow.current !== from) return null
-      const answer = await askPage.current?.({ type: 'it:leaving' }, LEAVING_MS)
+      const keyboard = frame.current !== null && document.activeElement === frame.current
+      const answer = await askPage.current?.({ type: 'it:leaving', ...(keyboard ? { keyboard: true as const } : {}) }, LEAVING_MS)
       return answer?.type === 'it:carry' ? answer.carry : null
     }
     leaving.current = ask
@@ -1716,6 +1763,23 @@ export function Mounts(
     const timer = setTimeout(promote, BEHIND_MS)
     return () => clearTimeout(timer)
   }, [waiting, promote])
+  // A page's own script can take the keyboard as it loads, and browsers let one in a frame behind
+  // another do so, from under the person. It is given back to what had it, wherever that is
+  useEffect(() => {
+    if (!waiting) return
+    let had = document.activeElement
+    let next = 0
+    const look = () => {
+      const now = document.activeElement
+      if (now instanceof HTMLElement && now.closest('.mount')?.hasAttribute('data-behind')) {
+        now.blur()
+        if (had instanceof HTMLElement) had.focus({ preventScroll: true })
+      } else had = now
+      next = requestAnimationFrame(look)
+    }
+    look()
+    return () => cancelAnimationFrame(next)
+  }, [waiting])
   const onStale = useCallback(() => {
     setLayers((now) => (now.length === 1 ? [now[0] as number, made.current++] : now))
   }, [])

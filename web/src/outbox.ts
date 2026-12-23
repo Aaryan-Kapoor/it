@@ -820,8 +820,8 @@ const TOO_MANY_WAITING = 'This page sends faster than It takes clicks, and too m
 const notNow = (err: unknown) => ['rate_limited', 'limit'].includes(refusal(err).code)
 const waitFor = (err: unknown) =>
   Math.max(250, Number((refusal(err) as { retryAfterMs?: number }).retryAfterMs ?? (refusal(err).code === 'limit' ? 30_000 : 1000)))
-/** Whether a refusal is for good: the same however often it is asked again. */
-export const settled = (err: unknown) => ['invalid', 'not_found', 'conflict'].includes(refusal(err).code)
+/** Whether a refusal is for good: the same however often it is asked again. What this browser may not do, it may not do the next time either. */
+export const settled = (err: unknown) => ['invalid', 'not_found', 'conflict', 'forbidden'].includes(refusal(err).code)
 /** The longest one sleep is while a page waits for It to take its clicks again: a longer wait is slept a piece at a time. */
 const LONGEST_WAIT_MS = 60_000
 
@@ -931,6 +931,15 @@ export function noteRefused(user: string, artifactId: string, why: 'fast' | stri
     why: why === 'fast' ? last.why : why,
     at: now,
   })
+  changed()
+}
+/** A later click on the page is going: what was refused for what it carried is said no more. */
+function passedRefusal(user: string, artifactId: string): void {
+  const id = laneOf(user, artifactId)
+  const was = refusals.get(id)
+  if (!was || was.other === 0) return
+  if (was.fast > 0) refusals.set(id, { ...was, other: 0, why: null })
+  else refusals.delete(id)
   changed()
 }
 /** Refusals already counted for a page's bar, or found not to be a click lost, so that whatever passes one on counts it once at most. */
@@ -1326,6 +1335,10 @@ export async function submit(
     noteLost(user, artifactId, err)
     throw err
   }
+  // A click refused for what it carried is said no more once a later one goes: the bar speaks of
+  // that one now, and would say beside it that the click was not sent. Clicks that came too fast
+  // are still said, since others of the same burst go between them
+  passedRefusal(user, artifactId)
   const key = keyOf(user, artifactId, envelope.clientActionId)
   // What became of an earlier sending under this key was of that sending, and not of this one, nor is what becomes of one still going
   finals.delete(key)

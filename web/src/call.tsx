@@ -26,13 +26,14 @@ import {
   SANDBOX,
   type SiteToPage,
   START,
+  TAKES,
 } from '@it/protocol'
 import { useConvex, useMutation } from 'convex/react'
 import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { actedIn, attendance, frameSays } from './attended'
 import { askTwice } from './backend'
-import { ageSaid, api, backendNow, displayKey, refusal, useNow } from './lib'
+import { ageSaid, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
 import { thisSession } from './outbox'
 
 export type Call = AttentionCall
@@ -44,6 +45,8 @@ type Asked = { type?: unknown; requestId?: unknown; envelope?: { clientActionId?
 
 /** What is said when the small page of a call sends its answer after the call was closed. */
 export const CALL_CLOSED = 'That call is no longer open.'
+/** What is said of an answer sent while It cannot be reached, which waits in this tab until It can be. */
+export const CALL_WAITS = 'Can’t reach It. Sent when It is back'
 /** What is said when the small page of a call sends its answer while it is framed out of the person's sight. */
 export const CALL_UNSEEN = 'This call is not in front of the person yet, so nothing it sends is taken for an answer.'
 /** How long after the small page of a call was shown afresh, because its showing ran out, before it is shown afresh for that again. */
@@ -170,7 +173,8 @@ export function answerOf(envelope: { name?: unknown; payload?: unknown }): { nam
  * be, each time it says so. While `quiet`, the small page is framed and measured and nothing it
  * sends is taken for the call's answer: it is not the one the person is looking at. `onKey` is
  * told of an arrow or Escape that was pressed in the small page and that the page did not use,
- * while the keyboard is in its frame.
+ * while the keyboard is in its frame. `onWaiting` is told when an answer was sent while It could
+ * not be reached, and waits for it, and again when it no longer waits.
  */
 export function CallFrame({
   call,
@@ -181,6 +185,7 @@ export function CallFrame({
   onAnswered,
   onHeight,
   onKey,
+  onWaiting,
 }: {
   call: Call
   title: string
@@ -190,6 +195,7 @@ export function CallFrame({
   onAnswered?: () => void
   onHeight?: (height: number) => void
   onKey?: (key: CallKey) => void
+  onWaiting?: (waiting: boolean) => void
 }) {
   const convex = useConvex()
   const frame = useRef<HTMLIFrameElement>(null)
@@ -210,6 +216,8 @@ export function CallFrame({
   hushed.current = quiet
   const keyed = useRef(onKey)
   keyed.current = onKey
+  const waits = useRef(onWaiting)
+  waits.current = onWaiting
   /** When the small page last came into view while the browser said the person had just acted. */
   const cameInView = useRef(0)
   const limit = most ?? CALL_FRAME.maxHeight
@@ -304,9 +312,13 @@ export function CallFrame({
         return refuse(err instanceof Error ? err.message.slice(0, 500) : 'That cannot be sent.')
       }
       const made = backendNow()
-      // Said by the site, not the page: whether the person was at the small page when it sent this
-      const send = (attended: boolean): Promise<Outcome> =>
-        convex
+      // Said by the site, not the page: whether the person was at the small page when it sent this.
+      // Sent while It cannot be reached, it waits for It in this tab, and the view says so
+      const send = (attended: boolean): Promise<Outcome> => {
+        const down = !convex.connectionState().isWebSocketConnected
+        if (down) waits.current?.(true)
+        const done = () => down && live && waits.current?.(false)
+        return convex
           .mutation(api.attention.answer, {
             call: call.id,
             displayKey: displayKey(),
@@ -316,11 +328,16 @@ export function CallFrame({
           })
           .then(
             ({ actionId }) => {
+              done()
               if (live) answered.current?.()
               return { ok: true as const, actionId }
             },
-            (err) => ({ ok: false as const, error: (refusal(err) as { closed?: boolean }).closed ? CALL_CLOSED : refusal(err).message }),
+            (err) => {
+              done()
+              return { ok: false as const, error: (refusal(err) as { closed?: boolean }).closed ? CALL_CLOSED : refusal(err).message }
+            },
           )
+      }
       // So soon after a press elsewhere that it cannot yet be told whose this is: sent once it can,
       // and only while the small page is still the one in front of the person
       const outcome: Promise<Outcome> =
@@ -447,6 +464,76 @@ export function CallFrame({
   )
 }
 
+/** What a screen that is not the person's own browser is told of a call it shows and cannot answer. */
+export const ANSWERED_ELSEWHERE = 'This screen shows the question. A browser paired as yours answers it.'
+
+/** What Put away does, as the pointer and a screen reader are told: unlike Later, it ends the call, and its agent hears of it. */
+export const PUT_AWAY_SAYS = 'Close it unanswered. Its agent is told you put it away'
+/** What is said of a call put away while It cannot be reached, which is put away once It is back, for as long as the tab is open. */
+export const PUT_AWAY_WAITS = 'Can’t reach It. Put away when It is back'
+
+/**
+ * Puts a call away without answering it (`attention.putAway`), from the browsers that may answer
+ * it: the call ends, and its agent is told with what the person next does or types for it. Says
+ * whether it is offered here, which takes a backend that does it, whether this call was put away
+ * here, and whether that waits for It, as one pressed while It cannot be reached does, for as long
+ * as the tab is open. A call answered, put away or taken back elsewhere meanwhile, or replaced by
+ * another, is gone already, and nothing is said of it: one in its place is left as it is.
+ */
+export function usePutAway(call: Call): { offered: boolean; away: boolean; waiting: boolean; putAway: () => Promise<boolean> } {
+  const convex = useConvex()
+  const offered = useBackendTakes(TAKES.putAway)
+  const [away, setAway] = useState<string | null>(null)
+  const [waiting, setWaiting] = useState(false)
+  const live = useRef(true)
+  useEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+    }
+  }, [])
+  /** Puts it away, and says once It has whether it is gone: put away here, or gone already. */
+  const putAway = useCallback(async (): Promise<boolean> => {
+    if (away === call.id) return false
+    setAway(call.id)
+    const down = !convex.connectionState().isWebSocketConnected
+    if (down) setWaiting(true)
+    try {
+      await convex.mutation(api.attention.putAway, { call: call.id, expectedSession: thisSession() })
+      return true
+    } catch (err) {
+      // Gone already, which is what was asked: anything else leaves it open, and in view
+      if ((refusal(err) as { closed?: boolean }).closed) return true
+      if (live.current) setAway((was) => (was === call.id ? null : was))
+      note('a call could not be put away', refusal(err).code)
+      return false
+    } finally {
+      if (live.current) setWaiting(false)
+    }
+  }, [convex, call.id, away])
+  return { offered, away: away === call.id, waiting: away === call.id && waiting, putAway }
+}
+
+/** The cross that puts a call away, as the one that puts away a sentence that was kept does, said in full to the pointer and a screen reader. */
+function PutAwayButton({ onPress, still }: { onPress: () => unknown; still: boolean }) {
+  return (
+    <button
+      type="button"
+      className="call-away call-put-away"
+      aria-label="Put away"
+      aria-description={PUT_AWAY_SAYS}
+      title={`Put away: ${PUT_AWAY_SAYS.toLowerCase()}`}
+      // As the call's small page does, it takes no press while the call has only just come into view or moved
+      aria-disabled={!still || undefined}
+      onClick={() => still && onPress()}
+    >
+      <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2">
+        <path d="M18 6 6 18M6 6l12 12" />
+      </svg>
+    </button>
+  )
+}
+
 /**
  * A call as it is shown where its page or its workspace is open: a thin head of the site's own,
  * with the call's sentence and since when, and under it the small page in its frame, as its
@@ -456,12 +543,19 @@ export function CallFrame({
 export function CallCard({ call, shows = true, most, className }: { call: Call; shows?: boolean; most?: number; className?: string }) {
   const now = useNow(30_000)
   const [answered, setAnswered] = useState(false)
+  // Put away from here: it goes once It says the call is over, and says so until then
+  const away = usePutAway(call)
+  /** Whether its answer was sent while It could not be reached, and waits for It. */
+  const [waiting, setWaiting] = useState(false)
   /** How tall its small page last said it is, which changes the card's size as it is drawn. */
   const [tall, setTall] = useState(0)
   const box = useRef<HTMLElement>(null)
   // Another call in this one's place is a new one, not yet answered
   // biome-ignore lint/correctness/useExhaustiveDependencies: the call's id is what it is reset for
-  useEffect(() => setAnswered(false), [call.id])
+  useEffect(() => {
+    setAnswered(false)
+    setWaiting(false)
+  }, [call.id])
   /** Whether it has only just come onto the screen, or moved or changed its size there, while which its small page takes no press. */
   // A height its small page says is applied and covered in one step, so that no frame is drawn in
   // which the card has its new size and no cover yet
@@ -472,18 +566,25 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
       className={`call${className ? ` ${className}` : ''}`}
       aria-label="Needs you"
       data-answered={answered || undefined}
+      data-away={away.away || undefined}
       data-fresh={fresh || undefined}
     >
       <div className="call-head">
         <i className="call-dot" aria-hidden="true" />
         <span className="call-sentence">{call.sentence}</span>
-        <span className="call-since">{answered ? 'Sent' : ageSaid(call.at, now)}</span>
+        {/* The head of a card is narrow: an answer that waits says so in two words, and whole to the pointer */}
+        <span className="call-since" title={away.waiting ? PUT_AWAY_WAITS : !answered && waiting ? CALL_WAITS : undefined}>
+          {away.away ? (away.waiting ? 'Waiting for It' : 'Put away') : answered ? 'Sent' : waiting ? 'Waiting for It' : ageSaid(call.at, now)}
+        </span>
+        {/* Where this browser may answer it, and until it is answered or put away */}
+        {shows && away.offered && !answered && !away.away && <PutAwayButton onPress={away.putAway} still={!fresh} />}
       </div>
       {call.framed &&
         (shows ? (
-          <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} />
+          <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} onWaiting={setWaiting} />
         ) : (
-          <p className="call-elsewhere">Answer on your phone or at your desk.</p>
+          // Said to a screen, which may itself be a phone: where it is answered, and not that it is answered on a phone
+          <p className="call-elsewhere">{ANSWERED_ELSEWHERE}</p>
         ))}
     </section>
   )

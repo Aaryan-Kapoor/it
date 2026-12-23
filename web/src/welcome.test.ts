@@ -25,9 +25,19 @@ const asked: string[] = []
 let waitingWhenAsked = true
 let askReply: Promise<{ waiting: boolean }> | null = null
 let doneReply: Promise<null> | null = null
+/** Whether It can be reached, as the stand-in connection says, and who is told when that changes. */
+let live = true
+const hearing = new Set<() => void>()
+const connection = {
+  connectionState: () => ({ isWebSocketConnected: live }),
+  subscribeToConnectionState: (fn: () => void) => {
+    hearing.add(fn)
+    return () => void hearing.delete(fn)
+  },
+}
 vi.mock('convex/react', () => ({
   useAction: () => async () => ({ revoked: true }),
-  useConvex: () => ({}),
+  useConvex: () => connection,
   useMutation: (fn: unknown) => async () => {
     asked.push(getFunctionName(fn as never))
     return getFunctionName(fn as never) === 'tour:ask' ? (askReply ?? { waiting: waitingWhenAsked, by: 'claude-code' }) : doneReply
@@ -57,6 +67,7 @@ async function shown(owner = true) {
 
 beforeEach(() => {
   vi.resetModules()
+  live = true
   tour = { ...NOBODY }
   machines = [{ harnesses: [{ id: 'claude-code', addon: 'connected' }], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
   asked.length = 0
@@ -188,6 +199,19 @@ describe('the way into the tour, for someone with no pages', () => {
   })
 })
 
+describe('the first screen, while It cannot be reached', () => {
+  test('does not say that It is ready to show pages, and says so again once It is back', async () => {
+    live = false
+    await shown()
+    expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('It is not answering')
+    live = true
+    await act(async () => {
+      for (const fn of hearing) fn()
+    })
+    expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('It is ready to show pages')
+  })
+})
+
 describe('the first screen, where no agent app is connected', () => {
   /** The way into the tour, as a screen with an agent at hand gives it: that is what must not be the main instruction here. */
   const asksForAnAgent = () => host.textContent!.includes('Say this to your agent') || host.textContent!.includes('Give me the It tour.')
@@ -211,6 +235,22 @@ describe('the first screen, where no agent app is connected', () => {
     // What else a setup at a terminal would have asked is still there
     expect([...host.querySelectorAll('.hello-setup a')].map((a) => a.textContent)).toEqual(['Add your phone or another screen'])
     expect(button('Skip the tour')).toBeDefined()
+  })
+
+  test('the bar’s way into the tour says the same: how to connect one, and not a sentence for an agent that is not there', async () => {
+    machines = [{ harnesses: [], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    const { TourDialog } = await import('./welcome')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(TourDialog, { owner: true, onClose: () => {} })))
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)!.textContent).toBe('Connect an agent app first')
+    expect(dialog.querySelector('.copyable-text')!.textContent).toBe('it setup')
+    expect(dialog.textContent).not.toContain('Give me the It tour.')
+    // With one connected, it is the sentence, as ever
+    machines = [{ harnesses: [{ id: 'claude-code', addon: 'connected' }], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    await act(async () => root.render(createElement(TourDialog, { owner: true, onClose: () => {} })))
+    expect(document.querySelector('[role="dialog"] .copyable-text')!.textContent).toBe('Give me the It tour.')
   })
 
   test('where one that It can connect is too old or held back, it is spoken of as where none was found', async () => {

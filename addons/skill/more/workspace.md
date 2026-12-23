@@ -18,7 +18,7 @@ A choice you put on your page is made on the page. Do not ask it again in the sm
 ## What reaches you
 
 - **What they type to you in It** arrives as a message that begins `[It] The user typed this to you in It`, or in short `[It] typed to you in It: …`. It is their own message: answer on your page or with `it say`. `it wait` prints it as the action `it:message`, with `"typedByTheUser": true`.
-- **Their answer to your call** arrives as `[It] The small page of your call in It`, or in short `[It] answer to your call in It: …`, with the name and the data your small page sent and the sentence of the call. `it wait` prints it as that action, with `"answersYourCall": true`. The first answer ends the call. What they type while your call is open leaves it open.
+- **Their answer to your call** arrives as `[It] The small page of your call in It`, or in short `[It] answer to your call in It: …`, with the name and the data your small page sent and the sentence of the call. `it wait` prints it as that action, with `"answersYourCall": true`. The first answer ends the call. What they type while your call is open leaves it open, and says so, with how to take it back where it answers it. They may also put your call away unanswered, which the next thing they send you says.
 - **Files** can come with what they asked when they started you, and with what they type: a photo, a drawing, a document. The message lists each by its name, kind and size, and one sent with nothing typed begins `[It] The user sent you`. `it save <action-id> <file>` writes one to a file in the folder you work in, as for a file a page sent, and `it help actions` says the rest.
 - **What they do on your page** arrives as it does from any page.
 

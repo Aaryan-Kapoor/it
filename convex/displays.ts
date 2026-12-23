@@ -137,7 +137,17 @@ export const register = mutation({
       const passing = itsOwn.filter((d) => !d.name && !d.push && !d.lockedTo && now - d.lastSeenAt > 600_000)
       const oldest = itsOwn.length ? leastRecent(itsOwn) : null
       const going = passing.length ? leastRecent(passing) : oldest && now - oldest.lastSeenAt >= 30 * 86_400_000 ? oldest : null
-      if (!going) quota(mine.length, QUOTA.displays, 'displays', user._id)
+      // Said with what to do: only the owner's browser forgets a display, and a screen can only ask for that
+      if (!going)
+        quota(
+          mine.length,
+          QUOTA.displays,
+          'displays',
+          user._id,
+          session.role === 'owner'
+            ? 'Forget a display you no longer use, under Displays, and try again.'
+            : 'Ask the person whose It this is to forget a display they no longer use, under Displays, and then try again.',
+        )
       else {
         await signOutDisplay(ctx, going)
         await dropDisplay(ctx, going._id)

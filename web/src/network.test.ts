@@ -55,6 +55,17 @@ const networkIs = async (said: { on: boolean; addresses: string[] } | undefined)
 }
 const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label)
 const press = (label: string) => act(async () => button(label)!.click())
+/** The site's own question before a step that cannot be taken back, as it reads, title and words, where one is open. */
+const question = () => {
+  const box = document.querySelector('.modal-panel.asking')
+  return box && `${box.querySelector('.modal-title')!.textContent} ${box.querySelector('.modal-lede')!.textContent}`
+}
+/** Its answer: the button named for the step, or Cancel, which has the keyboard. */
+const answer = (yes: boolean) =>
+  act(async () => {
+    expect(document.activeElement?.textContent).toBe('Cancel')
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal-panel.asking .modal-actions button')].find((b) => (b.textContent === 'Cancel') !== yes)!.click()
+  })
 const choose = (address: string) =>
   act(async () => {
     const select = host.querySelector('select')!
@@ -86,6 +97,41 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
   }
+
+  test('says once the other screen has used the code that it is paired, and shows the spent code no more', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    await displays()
+    await press('Add a display')
+    expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
+    // The other screen pairs, and is a display of the person's from then on
+    watched['displays:list'] = [
+      ...(watched['displays:list'] as unknown[]),
+      { id: 'display-9', name: 'Chrome on Android', named: false, lastSeenAt: Date.now(), push: false },
+    ]
+    await act(async () => root.render(createElement(shown.type, shown.props as object)))
+    expect(host.querySelector('.pair-code')).toBeNull()
+    expect(host.querySelector('.qr')).toBeNull()
+    expect(host.querySelector('.pairing [role="status"]')!.textContent).toBe(
+      'Chrome on Android is paired as a screen. Give it a name of its own with Rename, under Displays.',
+    )
+    expect(host.textContent).not.toContain('This code pairs one screen')
+  })
+
+  test('with the most displays It keeps, the code is given with a word that the screen it pairs is refused until one is forgotten', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    watched['displays:list'] = Array.from({ length: 25 }, (_, i) => ({
+      id: `display-${i + 1}`,
+      name: `Screen ${i + 1}`,
+      named: true,
+      lastSeenAt: Date.now(),
+      push: false,
+    }))
+    await displays()
+    await press('Add a display')
+    expect(host.querySelector('.pairing .error')!.textContent).toBe(
+      'It has 25 displays, the most it keeps, so the screen this code pairs is refused until you forget one you no longer use, under Displays.',
+    )
+  })
 
   test('default ports share one destination and a chosen origin survives a spelling change', async () => {
     browser.reconfigure({ url: 'http://workstation/' })
@@ -286,6 +332,38 @@ describe('what is said of an agent app on a machine', () => {
     await show(createElement(Machines))
     // Its add-on is installed, and nothing is handed to a conversation there until the machine is online
     expect(notes()).toEqual(['Installed, offline'])
+  })
+
+  test('an app turned on that the machine no longer finds keeps its row, which says so and what to do, and can be turned off', async () => {
+    const found = [{ id: 'claude-code', version: '2.1.0', addon: 'connected' }]
+    const { Machines } = await import('./machines')
+    watched['machines:list'] = [machine(Date.now(), found, ['claude-code', 'codex'])]
+    await show(createElement(Machines))
+    expect(notes()).toEqual(['Installed, not verified', 'Not found on this machine'])
+    expect(host.textContent).toContain('It no longer finds Codex on this machine')
+    const codex = [...host.querySelectorAll('li.row')].find((li) => li.textContent?.includes('Codex'))!
+    expect(codex.querySelector<HTMLInputElement>('input[role="switch"]')!.disabled).toBe(false)
+    expect(codex.querySelector('.wake')).toBeNull()
+  })
+
+  test('an app turned off while it waited for an approval says that it goes, and no more that it needs one', async () => {
+    const waiting = [{ id: 'codex', version: '0.160.0', addon: 'needs_approval', detail: 'Approve It’s hooks in Codex.' }]
+    const { Machines } = await import('./machines')
+    watched['machines:list'] = [machine(Date.now() - 3_600_000, waiting, [])]
+    await show(createElement(Machines))
+    expect(notes()).toEqual(['Disconnects when online'])
+    expect(host.textContent).not.toContain('Approve It’s hooks')
+    await act(async () => root.unmount())
+    host.remove()
+    watched['machines:list'] = [machine(Date.now(), waiting, [])]
+    await show(createElement(Machines))
+    expect(notes()).toEqual(['Disconnecting…'])
+    await act(async () => root.unmount())
+    host.remove()
+    // Still wanted, it still needs the approval
+    watched['machines:list'] = [machine(Date.now(), waiting, ['codex'])]
+    await show(createElement(Machines))
+    expect(notes()).toEqual(['Needs your approval'])
   })
 
   test('a machine is online while it goes on saying so, off once it has been quiet for a minute and a half or its connector has said it was stopping, and the one It runs on is marked', async () => {
@@ -529,21 +607,18 @@ describe('giving a machine another name', () => {
 
 describe('revoking a machine', () => {
   test('the owner is asked first, and told how a machine that joined is used again: by leaving and being added again', async () => {
-    const asked: string[] = []
-    vi.stubGlobal('confirm', (words: string) => {
-      asked.push(words)
-      return asked.length > 1
-    })
     watched['machines:list'] = [{ id: 'machine-1', name: 'the desk', lastSeenAt: Date.now(), connectorVersion: '0.1.0', harnesses: [], wanted: [], wakes: [] }]
     const { Machines } = await import('./machines')
     await show(createElement(Machines))
     await press('Revoke')
-    expect(asked).toEqual([
+    expect(question()).toBe(
       'Revoke “the desk”? Its agents can ask nothing more of It from this moment, though an upload already begun may still finish. To use it again, run it logout on it and add it again with “Add a machine”.',
-    ])
+    )
     // Not confirmed, nothing is asked of the backend
+    await answer(false)
     expect(calls).toEqual([])
     await press('Revoke')
+    await answer(true)
     expect(calls).toEqual(['machines:revoke'])
   })
 })
@@ -729,6 +804,9 @@ describe('the network as a switch', () => {
     await pick(1)
     await act(async () => void (await vi.advanceTimersByTimeAsync(UNTAKEN + 1500)))
     expect(said()).toContain('It has not taken that yet.')
+    // The command it names is shown as a command, and not between backticks
+    expect(host.querySelector('.net-said code')!.textContent).toBe('it status')
+    expect(said()).not.toContain('`')
     expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(true)
     await act(async () => void (await vi.advanceTimersByTimeAsync(GIVEN_UP)))
     expect(said()).toBe('It has not said what became of that. The choice shows how the network stands now.')
@@ -808,13 +886,11 @@ describe('the network as a switch', () => {
 
   test('on a machine the internet reaches, "on" is still the network the machine is on, and is turned on with nothing asked first', async () => {
     watched['network:get'] = stands({ exposed: 'has a public address (203.0.113.7)' })
-    const asking = vi.fn((_: string) => false)
-    vi.stubGlobal('confirm', asking)
     await panel()
     expect(host.textContent).toContain('Anyone on this network')
     expect(host.textContent).not.toContain('the internet included')
     await pick(1)
-    expect(asking).not.toHaveBeenCalled()
+    expect(question()).toBeNull()
     expect(asked).toEqual([{ to: 'on' }])
   })
 
@@ -856,46 +932,42 @@ describe('the network as a switch', () => {
       'It answers the internet too, over plain http, because it network internet was run on the machine It runs on, and that machine has a public address (203.0.113.7). Choosing one of these stops that.',
     )
     // On the machine It runs on there is nothing to lose, and nothing is asked
-    const asking = vi.fn((_: string) => false)
-    vi.stubGlobal('confirm', asking)
     await pick(1)
-    expect(asking).not.toHaveBeenCalled()
+    expect(question()).toBeNull()
     expect(asked).toEqual([{ to: 'on' }])
   })
 
   test('where It answers the internet too, a browser that came from elsewhere is told before It is kept to the network the machine is on, and nothing is done on a no', async () => {
     browser.reconfigure({ url: 'http://[2001:db8::20]:4700/displays' })
     watched['network:get'] = stands({ on: true, internet: true, addresses: [LAN] })
-    const asking = vi.fn((_: string) => false)
-    vi.stubGlobal('confirm', asking)
     await panel()
     await pick(1)
-    expect(asking.mock.calls[0]![0]).toContain(
-      'Kept to the network the machine It runs on is on, It answers this browser only if it reached It there, and not over the internet.',
+    expect(question()).toBe(
+      'Keep It to this network? Kept to the network the machine It runs on is on, It answers this browser only if it reached It there, and not over the internet. If it did not, it loses It, and the internet is opened to again only at that machine.',
     )
+    await answer(false)
     expect(calls).toEqual([])
-    asking.mockReturnValue(true)
     await pick(1)
+    await answer(true)
     expect(asked).toEqual([{ to: 'on' }])
   })
 
   test('a browser that came over the network is told what it loses before the network is turned off from it', async () => {
     browser.reconfigure({ url: `${LAN}/displays` })
     watched['network:get'] = stands({ on: true, addresses: [LAN] })
-    const asking = vi.fn((_: string) => false)
-    vi.stubGlobal('confirm', asking)
     await panel()
     await pick(0)
-    expect(asking.mock.calls[0]![0]).toContain('This browser reaches It over the network. With the network off it loses It')
+    expect(question()).toContain('Turn the network off? This browser reaches It over the network. With the network off it loses It')
+    expect(document.querySelector('.modal-panel.asking .danger')?.textContent).toBe('Turn it off')
+    await answer(false)
     expect(calls).toEqual([])
     // On the machine It runs on there is nothing to lose, and nothing is asked
     browser.reconfigure({ url: HOME })
-    asking.mockClear()
     await act(async () => root.unmount())
     host.remove()
     await panel()
     await pick(0)
-    expect(asking).not.toHaveBeenCalled()
+    expect(question()).toBeNull()
     expect(asked).toEqual([{ to: 'off' }])
   })
 

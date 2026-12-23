@@ -107,7 +107,7 @@ describe('which app, and where', () => {
       ['Claude Code', true, null, null],
       ['Codex', true, null, null],
       ['Pi', false, null, 'too old'],
-      ['Hermes Agent', false, null, 'not connected'],
+      ['Hermes Agent', false, null, 'off'],
       ['OpenClaw', false, null, 'not from It'],
       ['OpenCode', false, 'laptop', null],
     ])
