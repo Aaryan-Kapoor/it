@@ -834,7 +834,7 @@ async function openIn(browser: Browser, page: PageToDraw, scheme: 'light' | 'dar
       return ask('Fetch.fulfillRequest', { requestId, responseCode: given.status, responseHeaders, body }, on).catch(() => {})
     }
     // In bubblewrap it was tried as the browser started, and the system holds it
-    if (browser.numbered && !process.env.IT_TRIAL) await silent(browser, session)
+    if (browser.numbered) await silent(browser, session)
     await ask('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
     await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
     await ask('Page.enable')
