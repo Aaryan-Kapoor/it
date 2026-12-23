@@ -733,6 +733,24 @@ describe('the walls of a browser, tried each time it starts', () => {
     30_000,
   )
 
+  test.runIf(using)(
+    'refuse it though WebRTC, having offered an address, says nothing for a while, as on a busy machine',
+    async () => {
+      let asked = 0
+      const refusing = launch({ browser: using!.browser }, ['--webrtc-ip-handling-policy=default'], (begun) => {
+        const send = begun.send.bind(begun)
+        // The third time it is asked, it is never set going, and so has nothing to say
+        begun.send = (method, params, session) =>
+          method === 'Runtime.evaluate' && ++asked === 3
+            ? send(method, { ...params, expression: String(params?.expression).replace('pc.setLocalDescription()', '') }, session)
+            : send(method, params, session)
+      })
+      await expect(refusing).rejects.toBeInstanceOf(WallsDown)
+      expect(asked).toBeGreaterThan(3)
+    },
+    60_000,
+  )
+
   test.runIf(using && sandboxed)(
     'are no reason to refuse it where there is no network to try them on',
     async () => {
@@ -774,7 +792,8 @@ describe('the walls of a browser, tried each time it starts', () => {
         every: 100,
       })
       try {
-        await vi.waitFor(() => expect(asked).toContain('pictures:_offlineDraws false'), { timeout: 40_000, interval: 100 })
+        // As long as a slow machine may take: to start the browser, to try its walls, which one that does not stand always takes in full, and to end it
+        await vi.waitFor(() => expect(asked).toContain('pictures:_offlineDraws false'), { timeout: 60_000, interval: 100 })
         await new Promise((resolve) => setTimeout(resolve, 500))
       } finally {
         await offline.stop()
@@ -784,7 +803,7 @@ describe('the walls of a browser, tried each time it starts', () => {
         'pictures: Chrome was refused, as it could let a page reach the network here (WebRTC offered an address) (tried again in 1 min)',
       )
     },
-    60_000,
+    90_000,
   )
 })
 

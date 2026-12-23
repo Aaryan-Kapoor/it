@@ -526,10 +526,11 @@ const PROVE_MS = 15_000
  * Tries the browser's walls in a blank page of It's own, and throws where one does not stand or
  * could not be tried. A request to a port of this machine's has to end at the proxy that is nowhere.
  * And WebRTC, given a server on another such port to ask for its address, has to offer no address
- * and send that server nothing. It is asked until it does neither, as Edge on Windows and macOS
- * takes up what it was told of WebRTC a moment after a page is opened. With no network to send on
- * it says nothing at all, which is no reason to refuse the browser: no page is given WebRTC. Nor is
- * it asked in bubblewrap, where there is no network ever.
+ * and send that server nothing. It is asked until it says so, as Edge on Windows and macOS takes up
+ * what it was told of WebRTC a moment after a page is opened. With no network to send on it says
+ * nothing at all, which is no reason to refuse the browser: no page is given WebRTC. But one that
+ * was seen to do otherwise has to say so, as a busy machine too may leave it silent for a while.
+ * Nor is it asked in bubblewrap, where there is no network ever.
  */
 async function prove(browser: Browser): Promise<void> {
   const ports = await listening()
@@ -546,16 +547,18 @@ async function prove(browser: Browser): Promise<void> {
       pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && say(false)
       pc.createDataChannel('')
       pc.setLocalDescription()
-      setTimeout(say, 3000, false)
+      setTimeout(say, 3000, null)
     })`
+    let seen = false
     while (browser.numbered && !over) {
       const said = (await browser.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)) as {
         result?: { value?: unknown }
       }
       const sent = ports.came()
-      if (said.result?.value === false && !sent) break
-      why =
-        said.result?.value === true ? 'WebRTC offered an address' : sent ? 'WebRTC sent something past the proxy that is nowhere' : 'WebRTC could not be tried'
+      const offered = said.result?.value
+      if (!sent && (offered === false || (offered === null && !seen))) break
+      seen = true
+      why = offered === true ? 'WebRTC offered an address' : sent ? 'WebRTC sent something past the proxy that is nowhere' : 'WebRTC did not say what it offers'
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
     const { errorText } = await browser.send('Page.navigate', { url: `http://127.0.0.1:${ports.tcp}/` }, sessionId)
