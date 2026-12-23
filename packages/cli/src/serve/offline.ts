@@ -1150,6 +1150,8 @@ export function startOffline({
       const began = Date.now()
       if (browser && drawnBy >= PER_BROWSER) await endBrowser()
       if (!browser) {
+        // Stopped while the page was read: none is begun
+        if (stopped) return false
         try {
           browser = await startUp(renderer)
           // Stopped, and so ended, while it was starting: nothing is drawn

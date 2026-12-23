@@ -867,6 +867,34 @@ describe('a page in a browser an organisation manages', () => {
   }, 60_000)
 })
 
+describe('drawing that is stopped while a page is read', () => {
+  test('begins no browser, a Mac’s own WebKit included', async () => {
+    const begun = vi.spyOn(WebKit, 'start').mockRejectedValue(new Error('begun'))
+    let given: () => void = () => {}
+    const offline = startOffline({
+      read: () =>
+        new Promise((resolve) => {
+          given = () => resolve(new TextEncoder().encode('<h1>Words</h1>'))
+        }),
+      ask: async (name) =>
+        name === 'pictures:_offlineWanted' ? { wanted: [{ artifactId: 'a', version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null } : null,
+      say: () => {},
+      renderer: { browser: OSASCRIPT },
+      every: 20,
+    })
+    const first = given
+    try {
+      await vi.waitFor(() => expect(given).not.toBe(first), { timeout: 5000, interval: 10 })
+      const over = offline.stop()
+      given()
+      await over
+      expect(begun).not.toHaveBeenCalled()
+    } finally {
+      begun.mockRestore()
+    }
+  })
+})
+
 describe('drawing that is stopped while its browser hangs', () => {
   test.runIf(scripts)(
     'ends it at once, whether or not it has ever answered',
