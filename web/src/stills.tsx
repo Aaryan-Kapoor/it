@@ -272,6 +272,16 @@ let drawing: Promise<unknown> = Promise.resolve()
 const GRID_MS = 2200
 let nextForGrid = 0
 
+/** How long an answer from It is waited for before a card is left for later: what waits holds back every other copy in the tab. */
+const ANSWER_MS = 30_000
+const inTime = <T,>(asked: Promise<T>): Promise<T> => {
+  let late = 0
+  const over = new Promise<never>((_, refuse) => {
+    late = window.setTimeout(() => refuse(new Error('no answer in time')), ANSWER_MS)
+  })
+  return Promise.race([asked, over]).finally(() => clearTimeout(late))
+}
+
 /**
  * A card with no picture of its page as it is now, on the grid. While it is on the screen or near it, the backend is asked
  * whether the machine It runs on cannot draw its page as it is now (`pictures.wanted`), and only
@@ -300,15 +310,22 @@ function Undrawn({ artifactId, scheme }: { artifactId: Id<'artifacts'>; scheme: 
           timer = window.setTimeout(attempt, wait)
           return
         }
+        // Nothing is asked of It while the connection to it is down, nor while this tab is writing to It, as for a page that is open
+        const line = convex.connectionState?.()
+        if (line && (!line.isWebSocketConnected || line.inflightMutations > 0)) {
+          timer = window.setTimeout(attempt, line.isWebSocketConnected ? 250 : 2000)
+          return
+        }
         nextForGrid = Date.now() + GRID_MS
         const page = { displayKey: displayKey(), artifactId }
         try {
-          const copy = await convex.action(api.pictures.grid, page)
+          const copy = await inTime(convex.action(api.pictures.grid, page))
           if (!copy || signal.aborted) return
           const { ticket, version, revision, state } = copy
           const came = await drawStill(`${pages()}/open/${ticket}`, { type: 'it:state', revision, state: JSON.parse(state) }, signal)
           if (signal.aborted) return
-          if ('picture' in came) await convex.mutation(api.pictures.keepGrid, { ...page, version, revision, scheme, bytes: await came.picture.arrayBuffer() })
+          if ('picture' in came)
+            await inTime(convex.mutation(api.pictures.keepGrid, { ...page, version, revision, scheme, bytes: await came.picture.arrayBuffer() }))
           tried.current = key
         } catch (err) {
           // Refused or not reached: tried again later, and later still each time, while the card is still there

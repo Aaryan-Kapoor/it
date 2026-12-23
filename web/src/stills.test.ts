@@ -319,6 +319,57 @@ describe('a card’s still picture', () => {
     expect([asked.at(-1), c.canvas()?.width, c.canvas()?.height]).toEqual([[800, 500], 800, 500])
     c.done()
   })
+
+  test('of a page the machine cannot draw is asked for here, with an older one still shown: once this tab is not writing to It, and never waited for without end', async () => {
+    setUp()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const line = { isWebSocketConnected: true, inflightMutations: 1 }
+    const asked: [string, number][] = []
+    const convex = {
+      connectionState: () => line,
+      // Each is left to this screen, at one version and state
+      watchQuery: () => ({ onUpdate: () => () => {}, localQueryResult: () => '1:0', journal: () => undefined }),
+      // And none is ever answered
+      action: (_: unknown, { artifactId }: { artifactId: string }) => {
+        asked.push([artifactId, line.inflightMutations])
+        return new Promise(() => {})
+      },
+    }
+    const older = new Map([['p1', [{ artifactId: 'p1', scheme: 'dark', file: 'f1', type: 'image/webp', current: false }]]]) as never
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    await act(async () =>
+      root.render(
+        createElement(
+          ConvexProvider,
+          { client: convex as never },
+          createElement(
+            StillsContext.Provider,
+            { value: { mode: 'on', index: older, files: new StillFiles(async () => [], 8), grid: true } },
+            createElement(StillPicture, { artifactId: 'p1' }),
+            createElement(StillPicture, { artifactId: 'p2' }),
+          ),
+        ),
+      ),
+    )
+    expect(host.querySelectorAll('canvas')).toHaveLength(1)
+    await inView(true)
+    await later(10_000)
+    expect(asked).toEqual([])
+    line.inflightMutations = 0
+    await later(300)
+    expect(asked).toEqual([['p1', 0]])
+    // The one that is not answered is left for later, and the next has its turn
+    await later(35_000)
+    expect(asked).toEqual([
+      ['p1', 0],
+      ['p2', 0],
+    ])
+    await act(async () => root.unmount())
+    host.remove()
+    vi.useRealTimers()
+  })
 })
 
 describe('which picture a card shows', () => {
