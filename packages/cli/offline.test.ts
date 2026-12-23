@@ -27,6 +27,7 @@ import {
   findRenderer,
   launch,
   NoSandbox,
+  OutOfTime,
   removeFolder,
   sandboxArgs,
   startOffline,
@@ -35,6 +36,7 @@ import {
   whyNotStarted,
 } from './src/serve/offline'
 import { OSASCRIPT, WebKit } from './src/serve/webkit'
+import { stepOf } from './src/serve/windows-pictures'
 
 /** What stands in for `rm`, for a test. */
 const refusing = vi.hoisted(() => ({ rm: null as typeof import('node:fs/promises').rm | null }))
@@ -964,6 +966,116 @@ describe('a page in a browser an organisation manages', () => {
       outside.close()
     }
   }, 60_000)
+})
+
+describe('a browser that does not come up in time', () => {
+  test('is started again after a minute or two and no later, however often, and its pages are left to a grid only once it was so three times in a row', async () => {
+    vi.useFakeTimers()
+    // As on a computer that is busy: each start runs out of time
+    const begun = vi.spyOn(WebKit, 'start').mockRejectedValue(new OutOfTime('browser did not start within 90 s'))
+    const at: number[] = []
+    const draws: unknown[] = []
+    const lines: string[] = []
+    const began = Date.now()
+    const offline = startOffline({
+      read: async () => new TextEncoder().encode('<h1>Words</h1>'),
+      ask: async (name, args) => {
+        if (name === 'pictures:_offlineDraws') draws.push([begun.mock.calls.length, args.draws])
+        return name === 'pictures:_offlineWanted'
+          ? { wanted: [{ artifactId: 'a', version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null }
+          : null
+      },
+      say: (line) => {
+        if (!line.includes('tried again')) return
+        lines.push(line)
+        at.push(Math.round((Date.now() - began) / 60_000))
+      },
+      renderer: { browser: OSASCRIPT },
+      every: 1000,
+    })
+    try {
+      await vi.advanceTimersByTimeAsync(9 * 60_000)
+      expect(at).toEqual([0, 1, 3, 5, 7])
+      expect(lines.slice(0, 2)).toEqual([
+        'pictures: browser did not start within 90 s (tried again in 1 min)',
+        'pictures: browser did not start within 90 s (tried again in 2 min)',
+      ])
+      expect(draws).toEqual([
+        [0, true],
+        [3, false],
+      ])
+    } finally {
+      await offline.stop()
+      begun.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  test.runIf(scripts)(
+    'is ended, and leaves no process and no folder',
+    async () => {
+      const noted = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'pid')
+      // It notes what it runs as and where its profile is, and never answers
+      const hangs = program(`echo "$$ $HOME" > '${noted}'\nexec cat <&3 >/dev/null`)
+      const starting = launch({ browser: hangs }, [], undefined, 500)
+      await expect(starting).rejects.toBeInstanceOf(OutOfTime)
+      await expect(starting).rejects.toThrow('browser did not start within 0.5 s')
+      const [pid, profile] = readFileSync(noted, 'utf8').trim().split(' ')
+      expect(() => process.kill(Number(pid), 0)).toThrow('ESRCH')
+      expect(profile).toContain('it-pictures-')
+      expect(existsSync(profile!)).toBe(false)
+    },
+    30_000,
+  )
+
+  test.runIf(process.platform === 'win32' && using)(
+    'on Windows is ended at whatever step it had come to, says which that was, and leaves no process and no folder',
+    async () => {
+      const mine = () => readdirSync(os.tmpdir()).filter((name) => name.startsWith(`it-pictures-${process.pid}-`))
+      const before = mine()
+      const ended: number[] = []
+      for (const within of [20, 300, 600]) {
+        let one: { itself: number | null } | undefined
+        const came = await launch({ browser: using!.browser }, [], (begun) => (one = begun), within).catch((err: unknown) => err)
+        if (one?.itself) ended.push(one.itself)
+        if (came instanceof Error)
+          expect(came.message).toMatch(/^browser did not start within 0\.\d+ s: (Windows PowerShell, which starts it, had not|it was started, and has not)/)
+        else await (came as Awaited<ReturnType<typeof launch>>).end()
+      }
+      await vi.waitFor(() => expect(mine().filter((name) => !before.includes(name))).toEqual([]), { timeout: 20_000, interval: 200 })
+      for (const pid of ended) expect(() => process.kill(pid, 0)).toThrow('ESRCH')
+    },
+    60_000,
+  )
+
+  test.runIf(process.platform === 'win32' && using)(
+    'on Windows is given all the time it can be: what starts it comes up at the usual priority, and the browser is below it from the start',
+    async () => {
+      let first: number | null = null
+      const browser = await launch({ browser: using!.browser }, [], (begun) => {
+        const lower = begun.lower.bind(begun)
+        // Before It puts what the browser raised of itself back below
+        begun.lower = () => {
+          first = os.getPriority(begun.itself!)
+          return lower()
+        }
+      })
+      await browser.end()
+      expect(first).toBe(os.constants.priority.PRIORITY_BELOW_NORMAL)
+    },
+    60_000,
+  )
+
+  test('says how far it had come on Windows, and why where PowerShell could not start it', () => {
+    expect(stepOf('')).toEqual({ at: 'Windows PowerShell, which starts it, had not come up yet', browser: null })
+    expect(stepOf('it-pictures: up\r\n')).toEqual({ at: 'Windows PowerShell, which starts it, had not started it yet', browser: null })
+    expect(stepOf('it-pictures: up\r\nit-pictures: started 4321\r\n')).toEqual({ at: 'it was started, and has not answered', browser: 4321 })
+    // What it says of its steps is no reason, and an error of PowerShell's, which it writes as XML, is
+    expect(whyNotStarted('it-pictures: up\r\nit-pictures: started 4321\r\n')).toEqual({ line: '', sandbox: false })
+    const xml =
+      '#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><S S="Error">Access is denied_x000D__x000A_</S><S S="Error">At line:14 char:1_x000D__x000A_</S></Objs>'
+    expect(whyNotStarted(`it-pictures: up\r\n${xml}`)).toEqual({ line: 'Access is denied', sandbox: false })
+  })
 })
 
 describe('the profile of a browser', () => {

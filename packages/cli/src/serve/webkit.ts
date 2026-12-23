@@ -13,7 +13,21 @@
 // drawn in a process of its own.
 import { type ChildProcess, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { ACROSS, type Asked, answers, DOWN, type Given, HOLDER, LOAD_MS, listening, type Open, type PageToDraw, WallsDown } from './offline'
+import {
+  ACROSS,
+  type Asked,
+  answers,
+  DOWN,
+  type Given,
+  HOLDER,
+  LOAD_MS,
+  listening,
+  type Open,
+  OutOfTime,
+  type PageToDraw,
+  START_MS,
+  WallsDown,
+} from './offline'
 
 export const OSASCRIPT = '/usr/bin/osascript'
 /** Where a page drawn here is. A scheme of It's own is the only kind WebKit lets a program answer for. */
@@ -159,9 +173,6 @@ for (;;) {
 }
 `
 
-/** How long the helper has to come up, its walls with it. */
-const UP_MS = 15_000
-
 /** One helper, for one page. Whatever ends it ends it for good, and what is asked of it then, or after, is refused. */
 class Helper {
   private answer: ((said: string | null) => void) | null = null
@@ -263,8 +274,17 @@ export class WebKit {
     const source = helper()
     const up = new Helper(this.changed.source?.(source) ?? source)
     this.helper = up
-    const late = setTimeout(() => up.end(), UP_MS)
-    await up.heard().finally(() => clearTimeout(late))
+    let over = false
+    const late = setTimeout(() => {
+      over = true
+      up.end()
+    }, START_MS)
+    await up
+      .heard()
+      .catch((err) => {
+        throw over ? new OutOfTime(`WebKit did not start within ${START_MS / 1000} s`) : err
+      })
+      .finally(() => clearTimeout(late))
     up.files = files
     return up
   }
@@ -285,7 +305,9 @@ export class WebKit {
       ports.close()
       await this.end()
     }
-    const why = said === null ? 'its walls could not be tried' : said ? `a page was given ${said}` : ports.came() ? 'something reached this machine' : null
+    const came = ports.came()
+    if (said === null && !came) throw new OutOfTime('its walls could not be tried in time')
+    const why = said ? `a page was given ${said}` : came ? 'something reached this machine' : null
     if (why) throw new WallsDown(`refused, as it could let a page reach the network here (${why})`)
   }
 

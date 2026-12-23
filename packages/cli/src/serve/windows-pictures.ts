@@ -4,11 +4,19 @@
 // closes them only once (offline.ts). So PowerShell, which every Windows has, makes the two pipes,
 // starts the browser with them, and passes on what goes over its own input and output, which are
 // ordinary ones. It ends with either, and the browser with it. Nothing listens on a port.
+//
+// PowerShell takes long to come up on a busy computer, and many times as long below the priority of
+// what else runs. So it comes up at the usual one, and puts itself below only then, before it starts
+// the browser, which takes that from it. It says how far it has come where a program writes its
+// errors, so that a start that is given up can say what it waited for, and names the browser.
 import { spawn } from 'node:child_process'
 import path from 'node:path'
 
+const STEP = 'it-pictures:'
 const pipes = `
 $ErrorActionPreference = 'Stop'
+[Console]::Error.WriteLine('${STEP} up')
+[Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'BelowNormal'
 $to = [IO.Pipes.AnonymousPipeServerStream]::new('Out','Inheritable')
 $from = [IO.Pipes.AnonymousPipeServerStream]::new('In','Inheritable')
 $start = [Diagnostics.ProcessStartInfo]::new()
@@ -22,6 +30,7 @@ $start.RedirectStandardInput = $true
 $start.RedirectStandardOutput = $true
 $browser = [Diagnostics.Process]::Start($start)
 try {
+  [Console]::Error.WriteLine('${STEP} started ' + $browser.Id)
   $to.DisposeLocalCopyOfClientHandle()
   $from.DisposeLocalCopyOfClientHandle()
   $browser.StandardInput.Close()
@@ -36,6 +45,16 @@ try {
   [void]$browser.WaitForExit(1500)
 }
 `
+
+/** How far a start has come, by what was written of it, and the number of the browser once there is one. */
+export function stepOf(told: string): { at: string; browser: number | null } {
+  const browser = Number(new RegExp(`${STEP} started (\\d+)`).exec(told)?.[1]) || null
+  if (browser) return { at: 'it was started, and has not answered', browser }
+  if (told.includes(`${STEP} up`)) return { at: 'Windows PowerShell, which starts it, had not started it yet', browser }
+  return { at: 'Windows PowerShell, which starts it, had not come up yet', browser }
+}
+/** What was written without what it says of how far it has come. */
+export const withoutSteps = (told: string) => told.replace(new RegExp(`^${STEP}.*$`, 'gm'), '')
 
 export function windowsPictures(program: string, args: string[], env: NodeJS.ProcessEnv) {
   const shell = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
