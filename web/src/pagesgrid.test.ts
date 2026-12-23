@@ -17,6 +17,8 @@ const NOW = Date.now()
 const MIN = 60_000
 const asked: { name: string; args: Record<string, unknown> }[] = []
 let data: Record<string, unknown> = {}
+/** Whether It is away: what is asked of it is answered by nobody. */
+let away = false
 vi.mock('convex/react', () => ({
   useAction: () => async () => null,
   useConvex: () => ({
@@ -30,6 +32,7 @@ vi.mock('convex/react', () => ({
   }),
   useMutation: (fn: unknown) => async (args: Record<string, unknown>) => {
     asked.push({ name: getFunctionName(fn as never), args })
+    if (away) return new Promise(() => {})
     return {}
   },
   useQuery: (fn: unknown, args: unknown) => (args === 'skip' ? undefined : data[getFunctionName(fn as never)]),
@@ -506,6 +509,29 @@ describe('a card’s tray', () => {
     await click(action('Three days in Lisbon', 'Archive'))
     expect(calls('workspaces:archive')).toEqual([{ key: LISBON.key }])
     expect(toasts()).toContain('Archived “Three days in Lisbon”.Undo')
+  })
+
+  test('while It cannot be reached, Pin, Delete and Archive say that they wait, and say nothing of it while it can', async () => {
+    const { connectionBy, WAITS } = await import('./notifications')
+    const waits = async (press: () => Promise<unknown>) => {
+      const before = toasts().filter((t) => t === WAITS).length
+      await press()
+      await act(async () => new Promise((r) => setTimeout(r, 850)))
+      return toasts().filter((t) => t === WAITS).length - before
+    }
+    await draw()
+    expect(await waits(() => click(action('Outage note to customers', 'Pin')))).toBe(0)
+    away = true
+    connectionBy(() => false)
+    try {
+      expect(await waits(() => click(action('Outage note to customers', 'Pin')))).toBe(1)
+      expect(await waits(() => click(action('Three days in Lisbon', 'Archive')))).toBe(1)
+      await click(action('Outage note to customers', 'Delete'))
+      expect(await waits(() => answer(true))).toBe(1)
+    } finally {
+      away = false
+      connectionBy(() => true)
+    }
   })
 
   test('a card archived or deleted with the pointer leaves its place empty until the pointer moves, so that the next card’s tray does not come under it', async () => {

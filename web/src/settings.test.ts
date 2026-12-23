@@ -294,6 +294,26 @@ describe('the switch that opens a display to agents or closes it', () => {
     expect(switches()).toHaveLength(0)
   })
 
+  test('says that what was pressed waits while It cannot be reached', async () => {
+    const { learnTakes } = await import('./lib')
+    learnTakes(['displays.allowAgents'])
+    const { connectionBy, Toasts, WAITS } = await import('./notifications')
+    connectionBy(() => false)
+    answers['displays:allowAgents'] = () => new Promise(() => {})
+    try {
+      watched['displays:list'] = ROWS
+      const { Displays } = await import('./settings')
+      await show(createElement('div', null, createElement(Displays, { thisDisplay: 'display-1' }), createElement(Toasts)))
+      await act(async () => switches()[1]!.click())
+      await act(async () => new Promise((r) => setTimeout(r, 850)))
+      expect([...host.querySelectorAll('.toast')].map((t) => t.textContent)).toEqual([WAITS])
+    } finally {
+      delete answers['displays:allowAgents']
+      connectionBy(() => true)
+      learnTakes([])
+    }
+  })
+
   test('is offered to a screen for itself', async () => {
     const { learnTakes } = await import('./lib')
     learnTakes(['displays.allowAgents'])

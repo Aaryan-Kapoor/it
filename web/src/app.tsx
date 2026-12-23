@@ -61,7 +61,7 @@ import {
 import { Machines } from './machines'
 import { forgetGrants } from './media'
 import { type Opening, openFromCard } from './mount'
-import { Bell, Toasts } from './notifications'
+import { Bell, connectionBy, Toasts } from './notifications'
 import {
   abandonOutbox,
   anyUnsaved,
@@ -723,6 +723,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       },
     )
   }, [convex, key, epoch, session])
+
+  // What is pressed while It cannot be reached is said to wait
+  useEffect(() => connectionBy(() => convex.connectionState().isWebSocketConnected), [convex])
 
   // Clicks that were waiting to be sent go when the connection comes back: when the browser
   // says it is online again, and when the connection to the backend itself is made again,

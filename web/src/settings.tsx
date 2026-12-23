@@ -33,6 +33,7 @@ import {
   useOpener,
 } from './lib'
 import { LinkChoice, NetworkSwitch, NoAddress, OtherAddresses, PhoneNote, useNetwork, useWhere } from './network'
+import { orWaits } from './notifications'
 import { thisPairing } from './outbox'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
 import { pushSupport, turnOffPush, turnOnPush } from './push'
@@ -319,7 +320,7 @@ function LockedHere({
 function useAct(): [string, (p: Promise<unknown>) => Promise<void>] {
   const [error, setError] = useState('')
   const act = (p: Promise<unknown>) =>
-    p.then(
+    orWaits(p).then(
       () => setError(''),
       (err) => setError(refusal(err).message),
     )

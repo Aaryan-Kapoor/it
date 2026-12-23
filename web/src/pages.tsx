@@ -30,7 +30,7 @@ import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { Mounts, type Opening, typedIn } from './mount'
-import { Bell, putAwayToasts, say } from './notifications'
+import { Bell, orWaits, putAwayToasts, say } from './notifications'
 import {
   dismissMessage,
   message,
@@ -214,7 +214,7 @@ export function Grid({
   }
   const act = (from: HTMLElement, p: Promise<unknown>) => {
     close(from)
-    return p.catch((err) => say(refusal(err).message, 'error'))
+    return orWaits(p).catch((err) => say(refusal(err).message, 'error'))
   }
   return (
     <main className="grid-view">
@@ -535,7 +535,7 @@ function Lock({ display, page, here }: { display: LockableDisplay; page: { id: s
           type="button"
           className="lock-mark"
           title="This display keeps to this page, and agents show no other page here. Press to unlock it."
-          onClick={() => void unlock({ displayId: display.id as Id<'displays'> }).catch(failed)}
+          onClick={() => void orWaits(unlock({ displayId: display.id as Id<'displays'> })).catch(failed)}
         >
           <IconLock />
           <span>Locked here</span>
@@ -553,7 +553,10 @@ function Lock({ display, page, here }: { display: LockableDisplay; page: { id: s
       title="Lock this display to this page: it keeps to it, and agents show no other page here"
       aria-label="Lock this display to this page"
       onClick={() =>
-        void lock({ displayId: display.id as Id<'displays'>, artifactId: page.id as Id<'artifacts'> }).then((r) => r.revoked || say(NOT_YET_REVOKED), failed)
+        void orWaits(lock({ displayId: display.id as Id<'displays'>, artifactId: page.id as Id<'artifacts'> })).then(
+          (r) => r.revoked || say(NOT_YET_REVOKED),
+          failed,
+        )
       }
     >
       <IconLock />
@@ -686,6 +689,7 @@ export function PageView({
             <h1 className="page-title page-nav-title">{listed?.find((p) => p.slug === slug)?.title}</h1>
           </div>
         </header>
+        {unreachable && <div className="page-frame-unavailable">Can’t reach It. This {NOUN.one} opens when It is back.</div>}
       </main>
     )
   const talkSaid = workspaceOnly ? `What ${agentName(page.agent) ?? 'your agent'} said` : `Type to ${agentName(page.agent) ?? 'your agent'}`
@@ -2078,7 +2082,8 @@ export function useUnreachable(): boolean {
     useCallback((fn: () => void) => convex.subscribeToConnectionState(fn), [convex]),
     () => convex.connectionState().isWebSocketConnected,
   )
-  const [down, setDown] = useState(false)
+  // Known at once where it has been tried in vain for a while already, as when a page is opened then
+  const [down, setDown] = useState(() => !connected && convex.connectionState().connectionRetries > DOWN_TRIES)
   useEffect(() => {
     if (connected) return setDown(false)
     const t = setTimeout(() => setDown(true), DOWN_MS)
@@ -2095,6 +2100,8 @@ export const openItYourself = (agent: string | null): string =>
 const WAKE_OFFER_MS = 3_000
 /** How long It has not been reachable before the page says so: longer than a connection takes to come back by itself. */
 const DOWN_MS = 5_000
+/** And how many tries to reach it again come to as long, each a little later than the one before. */
+const DOWN_TRIES = 3
 /** What the person is asked before what was set aside on a page is tried again, which may reopen its conversation with nobody there. */
 export const retryAsked = (agent: string, machine: string, workspace = false): { title: string; said: string } => ({
   title: `Try again to hand this to ${agent}?`,

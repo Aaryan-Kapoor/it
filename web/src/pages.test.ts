@@ -31,6 +31,8 @@ let machines: { id: string; name?: string; wanted: string[]; harnesses?: { id: s
 const inventoryAsked = vi.fn()
 /** Whether there is a connection to the backend, and what was asked to be told when that changes. */
 let connected: boolean
+/** How many times in a row it has been tried again in vain. */
+let tries = 0
 let functions: 'current' | 'retained' | undefined
 const pageQueries: unknown[] = []
 /** The calls the backend says are open, where a test has any, and whose browser this is. */
@@ -48,7 +50,7 @@ const client = {
           answers.push(resolve)
         }),
   ),
-  connectionState: () => ({ isWebSocketConnected: connected }),
+  connectionState: () => ({ isWebSocketConnected: connected, connectionRetries: tries }),
   subscribeToConnectionState: (fn: () => void) => {
     told.add(fn)
     return () => void told.delete(fn)
@@ -1809,6 +1811,33 @@ test('while It is asked what the page is, the bar is there with the way back and
     expect(location.pathname).toBe('/')
   } finally {
     pageAnswered = true
+  }
+})
+
+test('opened while It cannot be reached, a page says so in the place of the page, at once where that has gone on for a while, until It is back', async () => {
+  pageAnswered = false
+  const words = () => host.querySelector('.page-frame-unavailable')?.textContent ?? null
+  const SAID = 'Can’t reach It. This page opens when It is back.'
+  vi.useFakeTimers()
+  try {
+    await shown()
+    await connection(false)
+    await pass(3000)
+    expect(words()).toBeNull()
+    await pass(2500)
+    expect(words()).toBe(SAID)
+    await connection(true)
+    expect(words()).toBeNull()
+    await act(async () => root.unmount())
+    host.remove()
+    connected = false
+    tries = 5
+    await shown()
+    expect(words()).toBe(SAID)
+  } finally {
+    vi.useRealTimers()
+    pageAnswered = true
+    tries = 0
   }
 })
 

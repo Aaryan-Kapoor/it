@@ -20,6 +20,7 @@ import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } f
 import { Copyable, Dialog, Why } from './dialog'
 import { ago, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
 import { NoAddress, OtherAddresses, useWhere } from './network'
+import { orWaits } from './notifications'
 import { RevokeMachine } from './paired'
 import { stopWarning, updateOf, withCode } from './update'
 import { used, useShown } from './used'
@@ -475,7 +476,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
   const renaming = useOpener<HTMLButtonElement>(name !== null)
   const online = !m.off && now - m.lastSeenAt < ALIVE.onlineMs && m.connectorVersion !== null
   const act = (p: Promise<unknown>) =>
-    p.then(
+    orWaits(p).then(
       () => setError(''),
       (err) => setError(refusal(err).message),
     )
