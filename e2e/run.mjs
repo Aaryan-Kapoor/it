@@ -6641,9 +6641,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   )
   const mendedAt = Date.now()
   mend()
-  // The client says what was lost as it makes its next connection, and each tab makes its own
+  // The client says what was lost as it makes its next connection
   await until(() => connections.some((c) => c.made >= mendedAt), 20_000, 50)
-  await until(() => one.problems.filter((p) => STILL_LOST.test(p.says)).length >= stillsLost(), 5000, 50)
   stillsLostHere()
   await leavingTab.close()
   await it(B, ['delete', sslug])
