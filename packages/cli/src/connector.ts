@@ -31,6 +31,7 @@ import {
   RETENTION,
   START,
   START_VIAS,
+  STARTS_AT_ONCE,
   type StartFailure,
   type StartModelOffer,
   type StartModels,
@@ -685,6 +686,9 @@ const asClick = (c: Offered): Click => ({
   ...(c.workspace ? { workspace: c.workspace } : {}),
   // Sent by the small page of a call the agent made, which the agent is told in the words for that
   ...(c.call ? { call: { sentence: c.call.sentence } } : {}),
+  // Of the agent's calls: one the person put away unanswered before this, and one still open as they typed this
+  ...(c.callPutAway ? { callPutAway: { sentence: c.callPutAway.sentence } } : {}),
+  ...(c.callOpen ? { callOpen: { sentence: c.callOpen.sentence, ...(c.callOpen.id ? { id: c.callOpen.id } : {}) } } : {}),
 })
 const asDelivered = (c: Offered): Delivered => ({ ...asClick(c), text: describeClick(asClick(c)), brief: briefClick(asClick(c)) })
 
@@ -4535,8 +4539,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const startHeldBack = new Map<string, number>()
   /** Each start that is being taken or run, so that a connector that stops waits a moment for each to say how it ended. */
   const startsGoing = new Set<Promise<void>>()
-  /** How many workspaces' apps are started at the same time: a start runs for as long as its agent's first turn does. */
-  const withStartSlot = places(3)
+  /** How many workspaces' apps are started at the same time: a start runs for as long as its agent's first turn does, and It's site says why one waits. */
+  const withStartSlot = places(STARTS_AT_ONCE)
   /** The folders the workspaces started here run in, the latest last, for the report of this machine's folders. */
   const startedFolders: { path: string; at: number }[] = []
   /** Whether a conversation that this connector is running for a workspace is this one: nothing reopens it beside that run. */
@@ -6958,7 +6962,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       unmoded: Date.now() < unmodedUntil,
     })
     await (async () => {
-      for (const [n, args] of tries.entries())
+      for (const [n, args] of tries.entries()) {
+        // A connector that is stopping has told It that its machine is going, and a report after that,
+        // from a look or an asking that was still under way, would say that the machine is there again
+        if (closing) return
         try {
           await call('mutation', api.machines.report, args)
           return
@@ -6975,6 +6982,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             unsaidUntil = Date.now() + 10 * 60_000
           } else plainUntil = Date.now() + 10 * 60_000
         }
+      }
     })().catch((err) => {
       // It refused this machine as nobody, even with a fresh token asked for: where the bridge
       // would give it none and said that it was revoked, the refusal carries that word. Found

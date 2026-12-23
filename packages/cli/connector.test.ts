@@ -56,7 +56,7 @@ const stand = vi.hoisted(() => ({
   fetchInstead: null as null | 'none' | Error,
   fetchHeld: null as null | Promise<void>,
   /** The newest version the releases name, where a test says. Undefined leaves it to the real look. */
-  latest: undefined as undefined | string | null,
+  latest: undefined as undefined | string | null | Promise<string>,
   restartWay: undefined as undefined | 'setup' | 'launcher' | 'by hand',
   /** Every time Codex's own command was started, and how the test ends it. */
   codex: [] as { args: string[]; env?: NodeJS.ProcessEnv; end: (err?: unknown) => void }[],
@@ -2622,10 +2622,11 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       const bin = mkdtempSync(path.join(os.tmpdir(), 'it-codex-bin-'))
       const folder = mkdtempSync(path.join(os.tmpdir(), 'it-held-'))
       made.push(bin, folder)
-      // The second run leaves a command in its group that carries no mark of it, and is killed: what it left cannot be told to be its own
+      // The second run leaves a command in its group that carries no mark of it, and is killed: what it left cannot be told to be its own.
+      // The command writes its own number only once it has shed the marks, and the run waits for that, so that the run is never over while what it left still carries them and would rightly be ended with it.
       writeFileSync(
         path.join(bin, 'codex'),
-        `#!/bin/sh\ncat > ${bin}/given\nenv -u IT_RUN -u IT_HARNESS -u IT_SESSION sleep 120 &\necho $! > ${bin}/pid\nkill -KILL $$\n`,
+        `#!/bin/sh\ncat > ${bin}/given\nenv -u IT_RUN -u IT_HARNESS -u IT_SESSION sh -c 'echo $$ > ${bin}/pid; exec sleep 120' &\nwhile [ ! -s ${bin}/pid ]; do sleep 0.01; done\nkill -KILL $$\n`,
         { mode: 0o755 },
       )
       process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
@@ -3285,6 +3286,23 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     stop = null
     expect(stand.calls.filter((c) => c.name === 'machines:stopping')).toHaveLength(1)
     expect(said.at(-1)).toBe('stopped')
+  })
+
+  test('once it has told It that its machine is going, a connector reports nothing more, whatever it was still waiting for: a report would say that the machine is there again', async () => {
+    standIn(true)
+    // What the newest version is, asked some seconds after it starts, is answered only once the connector has stopped
+    let answer: (version: string) => void = () => {}
+    stand.latest = new Promise((resolve) => (answer = resolve))
+    await start()
+    await pass(21)
+    await stop?.()
+    stop = null
+    answer('99.0.0')
+    await settled()
+    expect(said.some((line) => line.startsWith('It 99.0.0 is out'))).toBe(true)
+    const names = stand.calls.map((c) => c.name)
+    expect(names).toContain('machines:report')
+    expect(names.slice(names.indexOf('machines:stopping'))).not.toContain('machines:report')
   })
 
   test('a connector whose machine It no longer knows stops by itself, takes away what it wrote for the add-ons, and tells the service that ran it why it stopped (#426)', async () => {
@@ -9730,7 +9748,7 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     await until(() => stand.watching.has('machines:me'))
     stand.watching.get('machines:me')!({ wanted: ['codex', 'pi'] })
     // What it can start came from the looks it takes anyway, as it starts and as the person's choice of apps arrives: none was taken for it.
-    // Its own report is waited for, and not the first that comes: on a slow machine a connector of the test before can still be heard a moment
+    // The report made once the choice has arrived is waited for, and not the first that comes, which may be from before it
     const lastStarts = () => calls('machines:report').findLast((r) => Array.isArray(r.starts))?.starts
     await until(() => JSON.stringify(lastStarts()) === JSON.stringify(['codex', 'pi']), 10_000)
     await pause(1500)

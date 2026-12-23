@@ -1,25 +1,33 @@
 // The still pictures of pages that their cards on the grid show, and the drawing of them.
 //
-// A card runs nothing. It shows the picture of its page where the backend has one of the page as
-// it is now, at its newest version and the revision of its state, and its cover where it has none
-// (pictures.ts). Every screen of the person's that shows a grid is told of the same pictures, and
-// asks for the files of those its cards on the screen or near it show (still-files.ts).
+// A card runs nothing. It shows the newest picture of its page that the backend has, and its cover
+// where it has none (pictures.ts): one of the page as it is now, at its newest version and the
+// revision of its state, or else one of the page as it was, until a newer one is drawn. Every
+// screen of the person's that shows a grid is told of the same pictures, and asks for the files of
+// those its cards on the screen or near it show (still-files.ts).
 //
-// A picture is drawn here, in a browser where the person has the page open, and only while it is
-// open, in front and in view: never from the grid, never from a card under the pointer, and never
-// ahead of the page being opened. It is drawn by a still copy, which is It's own document and not
+// A picture is drawn here, in a browser where the person has the page open, while it is open, in
+// front and in view; and for a card on the grid, or near it, only where the machine It runs on
+// cannot draw the page (`Undrawn`). It is drawn by a still copy, which is It's own document and not
 // the page: it reads the page's first document as text, takes out of it everything that could run,
 // load from elsewhere or lead anywhere, puts in the page's kept state where the page says, and
 // draws what is left (packages/runtime/src/still.ts). None of the page's scripts run in it. It is
 // framed out of sight, given the kept state once, and taken away once it has drawn the picture,
 // said why it could not, had its time, or is no longer wanted: the page closed or put behind, the
 // tab hidden, the display locked, the pairing ended, or another showing of the page in its place.
-import { CHANNEL_VERSION, type PageToSite, PICTURE, type SiteToPage, STILL_SANDBOX, TAKES } from '@it/protocol'
+import { CHANNEL_VERSION, contentPort, type PageToSite, PICTURE, type SiteToPage, STILL_SANDBOX, TAKES } from '@it/protocol'
 import { useConvex, useQuery } from 'convex/react'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, displayKey, type Id, note, useBackendTakes } from './lib'
 import type { LiveState } from './live'
 import { StillFiles } from './still-files'
+
+/**
+ * Where pages are shown from: the port after the site's own, on the machine the site itself was
+ * reached at and by the same name, so that a page is reached wherever the site is.
+ */
+export const pagesPort = () => contentPort(Number(location.port) || (location.protocol === 'https:' ? 443 : 80))
+export const pages = () => `${location.protocol}//${location.hostname}:${pagesPort()}`
 
 type Scheme = 'light' | 'dark'
 interface Kept {
@@ -27,7 +35,10 @@ interface Kept {
   scheme: Scheme
   file: Id<'pictureFiles'>
   type: string
+  /** Whether it is of the page as it is now. A backend that gives only those says nothing of it. */
+  current?: boolean
 }
+const isCurrent = (k: Kept) => k.current !== false
 /**
  * Where this display stands with pictures: it shows and makes them (`on`), it shows and makes none,
  * being locked or with a backend from before them (`off`), or what there is is being asked for
@@ -52,14 +63,27 @@ const hearVisibility = (hear: () => void) => {
 }
 const useVisible = (): boolean => useSyncExternalStore(hearVisibility, () => document.visibilityState === 'visible')
 
-/** Of a page's pictures, the one drawn in the scheme this screen shows, or else the one there is, to be shown meanwhile. */
-const pick = (kept: Kept[] | undefined, scheme: Scheme): Kept | undefined => kept?.find((k) => k.scheme === scheme) ?? kept?.[0]
+/**
+ * Of a page's pictures, the one of the page as it is now, drawn in the scheme this screen shows or
+ * else in the other; and where there is none of the page as it is now, the one of it as it was, in
+ * the same order. What it shows now comes before how it is drawn. Exported for tests.
+ */
+export const pick = (kept: Kept[] | undefined, scheme: Scheme): Kept | undefined => {
+  const now = kept?.filter(isCurrent)
+  const from = now?.length ? now : kept
+  return from?.find((k) => k.scheme === scheme) ?? from?.[0]
+}
+
+/** Whether a picture of the page as it is now in this screen's scheme is kept: only that keeps a screen from drawing one, and any other is shown meanwhile. Exported for tests. */
+export const drawnNow = (kept: Kept[] | undefined, scheme: Scheme): boolean => kept?.some((k) => k.scheme === scheme && isCurrent(k)) === true
 
 interface Stills {
   mode: Mode
   /** The pictures known last, by page. */
   index: ReadonlyMap<string, Kept[]>
   files: StillFiles | null
+  /** Whether the backend lets a grid draw what the machine cannot. */
+  grid?: boolean
 }
 const NONE: ReadonlyMap<string, Kept[]> = new Map()
 /** Exported for tests, which give a card the pictures they mean it to have. */
@@ -72,7 +96,10 @@ export const StillsContext = createContext<Stills>({ mode: 'off', index: NONE, f
 export function StillsProvider({ children }: { children: ReactNode }) {
   const convex = useConvex()
   const takes = useBackendTakes(TAKES.stills)
-  const said = useQuery(api.pictures.index, takes ? { displayKey: displayKey() } : 'skip') as Kept[] | null | undefined
+  const grid = useBackendTakes(TAKES.gridStills)
+  // The pictures of pages as they were too, where the backend gives them, so that a card keeps the one it has until a newer one is drawn
+  const older = useBackendTakes(TAKES.stillsOlder)
+  const said = useQuery(api.pictures.index, takes ? { displayKey: displayKey(), ...(older ? { older } : {}) } : 'skip') as Kept[] | null | undefined
   const [files] = useState(
     () => new StillFiles((ids) => convex.query(api.pictures.files, { displayKey: displayKey(), files: ids as Id<'pictureFiles'>[] }), PICTURE.filesAtOnce),
   )
@@ -88,12 +115,12 @@ export function StillsProvider({ children }: { children: ReactNode }) {
   }, [mode, said])
   known.current = index
   // A locked display, or one whose backend says nothing of pictures, holds none. Otherwise what
-  // is no longer of a page as it is now is let go of, once what there is now is known
+  // is no longer a page's newest picture is let go of, once what there is now is known
   useEffect(() => {
     if (mode === 'off') files.clear()
     else if (mode === 'on') files.keepOnly(new Set([...index.values()].flat().map((k) => k.file as string)))
   }, [mode, index, files])
-  const value = useMemo(() => ({ mode, index, files }), [mode, index, files])
+  const value = useMemo(() => ({ mode, index, files, grid }), [mode, index, files, grid])
   return <StillsContext.Provider value={value}>{children}</StillsContext.Provider>
 }
 
@@ -168,13 +195,14 @@ function useDeviceWidth(el: { current: Element | null }, on: boolean): number {
 }
 
 /**
- * The still picture of a page as it is now, for its card, drawn on a canvas while the card is on
- * the screen or near it, and nothing where there is none. Its file is asked for only then, and
- * the card is drawn the moment it comes, whatever else is drawn again or not. A canvas that leaves
- * the screen gives back what it was drawn on, and one that has left is not drawn on.
+ * The newest still picture of a page, for its card, drawn on a canvas while the card is on the
+ * screen or near it, and nothing where there is none. Its file is asked for only then, and the
+ * card is drawn the moment it comes, whatever else is drawn again or not; the picture drawn before
+ * stays until then. A canvas that leaves the screen gives back what it was drawn on, and one that
+ * has left is not drawn on.
  */
 export function StillPicture({ artifactId }: { artifactId: string }) {
-  const { index, files } = useContext(StillsContext)
+  const { index, files, mode, grid } = useContext(StillsContext)
   const scheme = useScheme()
   const kept = pick(index.get(artifactId), scheme)
   const canvas = useRef<HTMLCanvasElement>(null)
@@ -193,12 +221,14 @@ export function StillPicture({ artifactId }: { artifactId: string }) {
   useEffect(() => {
     const el = canvas.current
     if (!el) return
-    if (!blob || across === 0) {
+    if (!file) {
       el.width = 0
       el.height = 0
       setDrawn(null)
       return
     }
+    // A newer picture on its way: the one drawn before is shown until it comes
+    if (!blob || across === 0) return
     let current = true
     // Decoded once, straight to as many points as the card has on the screen, and drawn on it as it is:
     // one resampling, and none by the browser after it. Never larger than a picture is drawn
@@ -218,14 +248,17 @@ export function StillPicture({ artifactId }: { artifactId: string }) {
     return () => {
       current = false
     }
-  }, [blob, across])
-  if (!kept) return null
-  const shown = drawn !== null && drawn === blob
+  }, [file, blob, across])
+  // One of the page as it was is shown until a newer one is drawn, here too where the machine cannot
+  const undrawn = grid && mode === 'on' && !(kept && isCurrent(kept)) && <Undrawn artifactId={artifactId as Id<'artifacts'>} scheme={scheme} />
+  if (!kept) return undrawn || null
+  const shown = drawn !== null
   return (
     <>
       {/* While the picture comes, the card shows the shape of a page and not only its name, which its link still says */}
       {!shown && <span className="card-still-wait" aria-hidden="true" />}
       <canvas ref={canvas} className="card-still" data-drawn={shown || undefined} />
+      {undrawn}
     </>
   )
 }
@@ -234,6 +267,82 @@ export function StillPicture({ artifactId }: { artifactId: string }) {
 
 /** One still copy is drawn at a time in a tab, whatever pages are open in it. */
 let drawing: Promise<unknown> = Promise.resolve()
+
+/** How long after a copy for one card the next may be drawn, so that a whole grid is drawn a card at a time and an open page never waits behind it. */
+const GRID_MS = 2200
+let nextForGrid = 0
+
+/** How long an answer from It is waited for before a card is left for later: what waits holds back every other copy in the tab. */
+const ANSWER_MS = 30_000
+const inTime = <T,>(asked: Promise<T>): Promise<T> => {
+  let late = 0
+  const over = new Promise<never>((_, refuse) => {
+    late = window.setTimeout(() => refuse(new Error('no answer in time')), ANSWER_MS)
+  })
+  return Promise.race([asked, over]).finally(() => clearTimeout(late))
+}
+
+/**
+ * A card with no picture of its page as it is now, on the grid. While it is on the screen or near it, the backend is asked
+ * whether the machine It runs on cannot draw its page as it is now (`pictures.wanted`), and only
+ * then is one drawn here, once for each version and state: by the still copy, which runs none of
+ * the page's scripts, so that a page whose look they make keeps its cover.
+ */
+function Undrawn({ artifactId, scheme }: { artifactId: Id<'artifacts'>; scheme: Scheme }) {
+  const convex = useConvex()
+  const mark = useRef<HTMLSpanElement>(null)
+  const near = useNear(mark, true)
+  const visible = useVisible()
+  const wanted = useQuery(api.pictures.wanted, near && visible ? { displayKey: displayKey(), artifactId } : 'skip')
+  const tried = useRef<string>(undefined)
+  useEffect(() => {
+    const key = `${artifactId}:${wanted}`
+    if (!wanted || tried.current === key) return
+    const stop = new AbortController()
+    const { signal } = stop
+    let timer = 0
+    let retry = 60_000
+    const attempt = () => {
+      drawing = drawing.then(async () => {
+        if (signal.aborted) return
+        const wait = nextForGrid - Date.now()
+        if (wait > 0) {
+          timer = window.setTimeout(attempt, wait)
+          return
+        }
+        // Nothing is asked of It while the connection to it is down, nor while this tab is writing to It, as for a page that is open
+        const line = convex.connectionState?.()
+        if (line && (!line.isWebSocketConnected || line.inflightMutations > 0)) {
+          timer = window.setTimeout(attempt, line.isWebSocketConnected ? 250 : 2000)
+          return
+        }
+        nextForGrid = Date.now() + GRID_MS
+        const page = { displayKey: displayKey(), artifactId }
+        try {
+          const copy = await inTime(convex.action(api.pictures.grid, page))
+          if (!copy || signal.aborted) return
+          const { ticket, version, revision, state } = copy
+          const came = await drawStill(`${pages()}/open/${ticket}`, { type: 'it:state', revision, state: JSON.parse(state) }, signal)
+          if (signal.aborted) return
+          if ('picture' in came)
+            await inTime(convex.mutation(api.pictures.keepGrid, { ...page, version, revision, scheme, bytes: await came.picture.arrayBuffer() }))
+          tried.current = key
+        } catch (err) {
+          // Refused or not reached: tried again later, and later still each time, while the card is still there
+          note('a picture of a page could not be drawn', err instanceof Error ? err.name : undefined)
+          if (!signal.aborted) timer = window.setTimeout(attempt, retry)
+          retry = Math.min(30 * 60_000, retry * 5)
+        }
+      })
+    }
+    attempt()
+    return () => {
+      stop.abort()
+      clearTimeout(timer)
+    }
+  }, [wanted, artifactId, scheme, convex])
+  return <span hidden ref={mark} />
+}
 
 /** What a still copy came to: the picture as a file, or why it drew none. */
 export type Drawn = { picture: Blob } | { why: string }
@@ -412,8 +521,7 @@ export function useStillMaker({
   const cannot = useRef(new Set<number>())
   const last = useRef(0)
   const every = useRef<number>(PICTURE.everyMs)
-  // Only a picture in this screen's own scheme keeps it from drawing one: the other is shown meanwhile
-  const has = index.get(artifactId)?.some((k) => k.scheme === scheme) === true
+  const has = drawnNow(index.get(artifactId), scheme)
   const wanted = active && mountId !== undefined && visible && mode !== 'off' && !has
   // `change` is no value used here: each change of the page's state is a reason to look again
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
@@ -443,10 +551,13 @@ export function useStillMaker({
       drawing = drawing.then(async () => {
         // Waited for another copy, and is no longer wanted
         if (stop.signal.aborted) return untried()
-        // Nothing is asked of It while the connection to it is down: the page is drawn once it is back
-        if (convex.connectionState?.().isWebSocketConnected === false) {
+        // Nothing is asked of It while the connection to it is down: the page is drawn once it is back.
+        // Nor while this tab is writing to It: where many tabs write what they show at once, the
+        // backend refuses a write by closing its tab's connection, which loses what was asked on it
+        const line = convex.connectionState?.()
+        if (line && (!line.isWebSocketConnected || line.inflightMutations > 0)) {
           untried()
-          timer = window.setTimeout(attempt, 2000)
+          timer = window.setTimeout(attempt, line.isWebSocketConnected ? 250 : 2000)
           return
         }
         try {

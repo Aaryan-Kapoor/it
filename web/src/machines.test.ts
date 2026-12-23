@@ -185,11 +185,18 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     expect(options('Codex')).toEqual([
       ['', 'Approve for me (default)'],
       ['full-access', 'Full Access (recommended)'],
-      ['approve-for-me', 'Approve for me'],
+      ['approve-for-me', 'Approve for me (default)'],
       ['ask', 'Ask for approval'],
       ['read-only', 'Read Only'],
     ])
     expect(pick('Codex')!.value).toBe('')
+    // What shows the starting value is not offered in the list beside the mode itself, which is offered once, marked as the default
+    expect([...pick('Codex')!.options].filter((o) => !o.hidden).map((o) => o.textContent)).toEqual([
+      'Full Access (recommended)',
+      'Approve for me (default)',
+      'Ask for approval',
+      'Read Only',
+    ])
     // A label names the app and is tied to the drop-down, as for any plain select
     const label = row('Codex').querySelector('.wake-modes label')!
     expect(label.textContent).toBe('How Codex is reopened')
@@ -223,7 +230,7 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     expect(options('Claude Code')).toEqual([
       ['', 'Auto (default)'],
       ['bypassPermissions', 'Bypass Permissions (recommended)'],
-      ['auto', 'Auto'],
+      ['auto', 'Auto (default)'],
       ['acceptEdits', 'Accept edits'],
       ['default', 'Manual'],
       ['dontAsk', 'Don’t Ask'],
@@ -334,6 +341,16 @@ describe('the offer to update to a newer It, for the counts of how It is used', 
     act(() => sender.unmount())
     senderHost.remove()
     ;(await import('./lib')).learnTakes([])
+  })
+
+  test.each([null, { state: 'failed', at: Date.now() }])('warns about active agents before updating a machine (%j)', async (upgrade) => {
+    machines = [machine({ latest: '0.1.40', runs: [{}, {}], upgrade })]
+    await shown()
+    expect(host.textContent).toContain('Updating now stops 2 agents that It started.')
+    const button = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Update anyway')!
+    expect(asked.some((a) => a.name === 'machines:upgrade')).toBe(false)
+    await act(async () => button.click())
+    expect(asked.filter((a) => a.name === 'machines:upgrade')).toHaveLength(1)
   })
 
   test('is counted as shown once, however often it is drawn, and as taken when Update is pressed', async () => {

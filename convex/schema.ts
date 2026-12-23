@@ -118,6 +118,9 @@ export default defineSchema({
     sessionId: v.string(),
     since: v.number(),
     endedAt: v.optional(v.number()),
+    // Where the turn was running when the machine's connector started again knowing nothing of
+    // it: It had stopped there, and the turn is taken to have ended then (`forgetTurns`)
+    cut: v.optional(v.boolean()),
   })
     .index('by_conversation', ['machineId', 'harness', 'sessionId'])
     .index('by_user', ['userId'])
@@ -462,6 +465,13 @@ export default defineSchema({
     stoppedThrough: v.optional(v.number()),
     /** Where that stop stands in the order the person's clicks and stops are written in, which is what tells what was done up to it. A page stopped before stops had a place has none. */
     stoppedSequence: v.optional(v.number()),
+    /**
+     * The call of this page's, or of the workspace this record is, that the person put away without
+     * answering it, in its agent's sentence, and when: its agent is told so with the next thing the
+     * person does or types for it (`actions.record`), and it is let go of then, or when its agent
+     * calls again or takes its call back.
+     */
+    callAway: v.optional(v.object({ sentence: v.string(), at: v.number() })),
     /** What the page's agent last said above the page, in its own words, and when. */
     said: v.optional(v.object({ text: v.string(), at: v.number() })),
     /**
@@ -475,6 +485,7 @@ export default defineSchema({
   })
     .index('by_user_slug', ['userId', 'slug'])
     .index('by_user_updated', ['userId', 'updatedAt'])
+    .index('by_pinned_updated', ['pinned', 'updatedAt'])
     .index('by_user_conversation', ['userId', 'session.harness', 'session.id'])
     // Whether any page still names a machine, which is what keeps a revoked machine's record
     .index('by_machine', ['machineId']),
@@ -723,6 +734,8 @@ export default defineSchema({
     workspaceId: v.optional(v.id('workspaces')),
     /** The call it answered, where the small page of a call sent it (attention.ts): the call's id, and its agent's sentence, kept with the action since the call is closed by it. */
     call: v.optional(v.object({ id: v.string(), sentence: v.string() })),
+    /** The call its agent made that the person put away without answering it, before they did this, in its agent's sentence: the agent is told it with this (`artifacts.callAway`). */
+    callPutAway: v.optional(v.object({ sentence: v.string() })),
     /**
      * Its place in the one order all of the person's clicks and stops are written in, on whatever
      * page (`seq` is its number on its own page): taken in the step that records it, so that a
@@ -853,6 +866,7 @@ export default defineSchema({
     .index('by_user_key', ['userId', 'key'])
     .index('by_user_client', ['userId', 'clientId'])
     .index('by_user_archived', ['userId', 'archivedAt', 'updatedAt'])
+    .index('by_pinned_archived_updated', ['pinned', 'archivedAt', 'updatedAt'])
     .index('by_conversation', ['machineId', 'harness', 'conversation']),
 
   // What a workspace's agent last said, and what it says it is doing now, each with when. One
@@ -976,9 +990,10 @@ export default defineSchema({
 
   // The still picture of a page that its card on the grid shows (pictures.ts): drawn from a fresh,
   // read-only copy of the page's newest version and its kept state, in a browser where the person
-  // had the page open, and shown only while the page is still at that version and that state. A
-  // page has one of each scheme at most. The picture itself is kept apart, so that a screen can
-  // be told which pictures there are without being sent any of them.
+  // had the page open, or on the machine It runs on, and shown until a newer one is drawn while the
+  // page is still the same conversation's. A page has one of each scheme at most. The picture
+  // itself is kept apart, so that a screen can be told which pictures there are without being sent
+  // any of them.
   pictures: defineTable({
     userId: v.id('users'),
     artifactId: v.id('artifacts'),
@@ -991,11 +1006,18 @@ export default defineSchema({
     type: v.union(v.literal('image/webp'), v.literal('image/jpeg'), v.literal('image/png')),
     size: v.number(),
     file: v.id('pictureFiles'),
+    /** What drew it: a still copy in a browser, or the machine It runs on. An earlier It said neither, and its picture is shown only while the page is as it was drawn. */
+    by: v.optional(v.union(v.literal('copy'), v.literal('machine'))),
+    /** The conversation that had the page when it was drawn (`ownerOf`): a picture is not shown of a page that is another's since. */
+    owner: v.optional(v.string()),
   })
     .index('by_artifact', ['artifactId'])
     // Whose they are, for a screen's grid
     .index('by_user', ['userId']),
   pictureFiles: defineTable({ userId: v.id('users'), bytes: v.bytes() }).index('by_user', ['userId']),
+  // The version and state of a page that the machine It runs on tried to draw and could not, the
+  // last of each page: a screen that shows its card may draw that one (pictures.ts)
+  undrawn: defineTable({ artifactId: v.id('artifacts'), version: v.number(), revision: v.number() }).index('by_artifact', ['artifactId']),
 
   notifications: defineTable({
     userId: v.id('users'),
@@ -1143,6 +1165,8 @@ export default defineSchema({
     addresses: v.array(v.string()),
     background: v.optional(v.boolean()),
     usage: v.optional(v.boolean()),
+    /** Whether the machine It runs on has something to draw the pictures of pages with (pictures.ts), and it starts. */
+    draws: v.optional(v.boolean()),
     /** Raised when reporting stops, so earlier notes cannot be collected while their deletion waits. */
     usageGeneration: v.optional(v.number()),
     /** Whether the door, being open to the network, answers the person's tailnet and nothing else. */

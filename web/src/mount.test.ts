@@ -683,7 +683,7 @@ describe('the frame around a page', () => {
     expect(calls.some((c) => c.fn === 'state:store')).toBe(false)
   })
 
-  test('a page’s channel says that it takes several stored values at once, that the site hosts embeds, opens the microphone and the camera for the page, passes it the microphone’s sound, opens its links and says when it has counted the page’s load, and what the page keeps goes to the backend as one write', async () => {
+  test('a page’s channel says that it takes several stored values at once, that the site hosts embeds, opens the microphone and the camera for the page, passes it the microphone’s sound, opens its links, takes the finder’s key and says when it has counted the page’s load, and what the page keeps goes to the backend as one write', async () => {
     const page = await show()
     await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
     // A page's script refuses to ask for the microphone or the camera, and opens its links itself, where the site does not say these: a site from before them would drop what it was sent
@@ -694,6 +694,7 @@ describe('the frame around a page', () => {
       media: true,
       sound: true,
       opens: true,
+      finds: true,
       loaded: false,
     })
     const port = page.ports()[0]!

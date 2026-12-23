@@ -10,7 +10,9 @@ let tourDone = false
 const asked = vi.fn()
 vi.mock('convex/react', () => ({
   useAction: () => async () => ({ revoked: true }),
-  useQuery: (fn: unknown) => {
+  // A query asked to be skipped asks nothing of the backend, as Convex's own does
+  useQuery: (fn: unknown, args?: unknown) => {
+    if (args === 'skip') return undefined
     asked(getFunctionName(fn as never))
     if (unavailable) throw new Error('Could not find public function for deletions:list')
     return receipts

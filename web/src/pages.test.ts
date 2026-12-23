@@ -67,6 +67,8 @@ const retriesAsked: { input: { artifactId: string; expectedSession?: string }; a
 const askedToRetry = (input: { artifactId: string; expectedSession?: string }) =>
   new Promise<{ retried: number }>((answer, refuse) => void retriesAsked.push({ input, answer: () => answer({ retried: 1 }), refuse }))
 const queries: { name: string; args: unknown }[] = []
+/** Whether the backend has answered what the page is yet. */
+let pageAnswered = true
 vi.mock('convex/react', () => ({
   useAction: () => async () => ({ revoked: true }),
   useConvex: () => client,
@@ -77,7 +79,15 @@ vi.mock('convex/react', () => ({
     if (name === 'artifacts:get') pageQueries.push(args)
     queries.push({ name, args })
     if (name === 'machines:list' && args !== 'skip') inventoryAsked()
-    return args === 'skip' ? undefined : { 'artifacts:get': PAGE, 'actions:forArtifact': recent, 'machines:list': machines, 'attention:open': openCalls }[name]
+    return args === 'skip'
+      ? undefined
+      : {
+          'artifacts:get': pageAnswered ? PAGE : undefined,
+          'artifacts:list': [{ slug: 'plan', title: 'Plan, as the grid has it' }],
+          'actions:forArtifact': recent,
+          'machines:list': machines,
+          'attention:open': openCalls,
+        }[name]
   },
 }))
 // The frame a page is shown in has tests of its own
@@ -415,15 +425,23 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { machineSeenAt: NOW, agent: 'pi', pending: 1 })
     recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null, parked: true, expiresAt: NOW - 60_000 + MONTH }]
     functions = 'current'
-    const asking = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    /** The site's own question, as it reads, and its answer: the button named for the step, or Cancel. */
+    const question = () => document.querySelector('.modal-panel.asking')?.textContent ?? null
+    const answer = (yes: boolean) =>
+      act(async () =>
+        [...document.querySelectorAll<HTMLButtonElement>('.modal-panel.asking .modal-actions button')]
+          .find((b) => (b.textContent === 'Cancel') !== yes)!
+          .click(),
+      )
     try {
       await shown()
       // Not asked of It until the person says yes
       await act(async () => buttons('Retry')[0]!.click())
-      expect(asking).toHaveBeenCalledWith(expect.stringMatching(/^Try again to hand this to Pi\? the laptop tries it/))
+      expect(question()).toMatch(/Try again to hand this to Pi\?the laptop tries it/)
+      await answer(false)
       expect(retriesAsked).toHaveLength(0)
-      asking.mockReturnValue(true)
       await act(async () => buttons('Retry')[0]!.click())
+      await answer(true)
       expect(retriesAsked.map((r) => r.input)).toEqual([{ artifactId: 'page-1', expectedSession: 'session-1' }])
       expect(buttons('Retry')).toHaveLength(0)
       // For the moment an answer usually takes, nothing more is said
@@ -988,6 +1006,25 @@ describe('what the page’s bar says of the last thing the person did', () => {
       { at: NOW - 60_000, delivery: 'handed_off', outcome: 'failed', route: 'addon', handedAt: NOW - 59_000, settledAt: NOW - 40_000 },
     ]
     Object.assign(PAGE, { answeredAt: NOW - 41_000 })
+    await shown()
+    expect(said()).toBe('Done')
+    Object.assign(PAGE, { answeredAt: 0 })
+  })
+
+  test('what the agent said it could not do after something later was done is said beside what became of that, which alone would read as all done', async () => {
+    // Pay, then Archive; the agent answers the archive first and then says the payment failed
+    recent = [
+      { at: NOW - 20_000, delivery: 'handed_off', outcome: 'succeeded', route: 'addon', handedAt: NOW - 19_000, settledAt: NOW - 10_000 },
+      { at: NOW - 21_000, delivery: 'handed_off', outcome: 'failed', route: 'addon', handedAt: NOW - 20_500, settledAt: NOW - 5_000 },
+    ]
+    Object.assign(PAGE, { answeredAt: 0 })
+    await shown()
+    expect(said()).toBe('Done. Claude Code could not do something else done here just before')
+    expect(host.querySelector('.page-nav .status')?.getAttribute('data-tone')).toBe('bad')
+    await act(async () => root.unmount())
+    host.remove()
+    // Once the agent has changed the page since, its answer is there
+    Object.assign(PAGE, { answeredAt: NOW - 1_000 })
     await shown()
     expect(said()).toBe('Done')
     Object.assign(PAGE, { answeredAt: 0 })
@@ -1744,6 +1781,13 @@ describe('the other pages that need the person, in a page’s bar', () => {
     expect(location.pathname).toBe('/p/other')
   })
 
+  test('count the call of the workspace that shows this page, which the page does not show, and lead to the workspace', async () => {
+    await withCalls([call('plan', NOW - 9000, 'wkey0000')])
+    expect(others()!.getAttribute('aria-label')).toBe('1 needs you')
+    await act(async () => others()!.click())
+    expect(location.pathname).toBe('/w/wkey0000')
+  })
+
   test('are not said where this page alone needs the person, or to a screen', async () => {
     await withCalls([call('plan', NOW)])
     expect(others()).toBeNull()
@@ -1752,6 +1796,20 @@ describe('the other pages that need the person, in a page’s bar', () => {
     await withCalls([call('other', NOW)], 'screen')
     expect(others()).toBeNull()
   })
+})
+
+test('while It is asked what the page is, the bar is there with the way back and the page’s name as the grid has it', async () => {
+  pageAnswered = false
+  try {
+    history.replaceState(null, '', '/p/plan')
+    await shown()
+    expect(host.querySelector('.page-nav .page-nav-title')?.textContent).toBe('Plan, as the grid has it')
+    expect(host.querySelector('main.page-view')?.getAttribute('aria-busy')).toBe('true')
+    await act(async () => host.querySelector<HTMLButtonElement>('.page-nav .back-btn')!.click())
+    expect(location.pathname).toBe('/')
+  } finally {
+    pageAnswered = true
+  }
 })
 
 describe('Escape on a page', () => {
@@ -1937,5 +1995,35 @@ describe('a page that is published again while it is on the screen', () => {
     Object.assign(PAGE, { version: 1 })
     await drawnAgain()
     expect([mounted.made, mounted.version]).toEqual([1, 1])
+  })
+})
+
+describe('how near It is to the most pages it keeps', () => {
+  /** What is said for so many pages, on Pages or in another view, or null where nothing is. */
+  const said = async (count: number | undefined, onPages: boolean) => {
+    const { PagesKept } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(PagesKept, { count, onPages })))
+    const text = host.querySelector('.notice')?.textContent ?? null
+    await act(async () => root.unmount())
+    host.remove()
+    return text
+  }
+
+  test('is said on Pages once it comes near, and once it is there, in every view, with what to do', async () => {
+    expect(await said(undefined, true)).toBeNull()
+    expect(await said(449, true)).toBeNull()
+    expect(await said(463, true)).toBe(
+      'It holds 463 of the 500 pages it keeps. Once it holds 500, an agent can make no new one until you delete some, from a card’s menu.',
+    )
+    expect(await said(463, false)).toBeNull()
+    const full =
+      'It holds 500 pages, the most it keeps, so an agent can make no new one, and one you start now cannot make its page. Delete pages you no longer need, from a card’s menu on Pages, to make room.'
+    expect(await said(500, true)).toBe(full)
+    expect(await said(500, false)).toBe(full)
+    // The test's own afterEach unmounts what it drew: something is left for it
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
   })
 })

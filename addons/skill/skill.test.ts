@@ -287,10 +287,23 @@ describe('the agent skill', () => {
     expect(more.page).toContain('in cmd write it in quotes with backslashes')
   })
 
-  test('tells an agent on Windows to give JSON as anywhere, never after `--%`, with what Codex refuses written as escapes, and not to pipe it there', () => {
+  test('tells an agent on Windows to give JSON in single quotes as anywhere but cmd, never after `--%`, with what Codex refuses written as escapes, and not to pipe it there', () => {
     expect(more.page).toContain('## On Windows')
-    expect(more.page).toContain(`JSON is given on Windows as everywhere, as in \`it.exe patch board '{"order":["c1"]}'\``)
+    expect(more.page).toContain(`JSON is given on Windows in single quotes, as everywhere but cmd: \`it.exe patch board '{"order":["c1"]}'\``)
     expect(more.page).toContain('keep `--%` out of it')
+    // How a backslash is written, what Windows PowerShell 5.1 is held to, the habits that avoid a refusal, and what `it set` changes without a word
+    expect(more.page).toContain('JSON itself writes a backslash inside a string as two')
+    expect(more.page).toContain('either reads the JSON exactly as written or refuses it and changes nothing')
+    expect(more.page).toContain('write the JSON with no space outside its strings')
+    expect(more.page).toContain('put every option before the JSON')
+    expect(more.page).toContain('never as `--state=\'{"a":1}\'`')
+    expect(more.page).toContain(
+      'The only JSON that can be read as something else has a first key that is empty or begins with a space, `}` or `\\"`, or is given to `--state` and has `--state` inside it',
+    )
+    expect(more.page).toContain('`\'"true"\'` is set as the boolean')
+    expect(more.page).toContain('text with a `"` in it arrives changed')
+    expect(more.page).toContain('text with no `"` in it and no `\\` at its end')
+    expect(more.page).toContain('anything else with `it patch`')
     expect(more.page).toContain('`\\u2014`')
     expect(more.page).toContain('`it.exe patch board --file ')
     expect(more.page).toContain('`--state-file "<path>"` on `it.exe create`')
@@ -456,9 +469,20 @@ describe('the agent skill', () => {
     expect(source('../../convex/workspaces.ts')).toContain("await endCallOn(ctx, page._id, 'stopped')")
     expect(source('../../convex/artifacts.ts')).toContain("for (const p of [a, ...pages]) await endCallOn(ctx, p._id, 'stopped')")
     expect(more.workspace).toContain('a call you had open is ended')
-    // What is typed leaves a call open, as the backend has it
-    expect(more.workspace).toContain('What they type while your call is open leaves it open.')
-    expect(more.attention).toContain('What the user types to you leaves it open.')
+    // What is typed leaves a call open, as the backend has it, and says so with how to take it back, in the words the program says it in
+    expect(more.workspace).toContain('What they type while your call is open leaves it open, and says so')
+    expect(more.attention).toContain('**What the user types to you leaves it open**')
+    expect(more.attention).toContain('`Your call "…" is still open`')
+    expect(more.attention).toContain('`with your call still open`')
+    expect(source('../../packages/protocol/src/index.ts')).toContain('is still open, as what they type leaves it: if this answers it, take it back with')
+    expect(source('../../packages/protocol/src/index.ts')).toContain(', with your call still open (')
+    // The user may put a call away unanswered, which the next thing they send says, in those words
+    expect(more.workspace).toContain('put your call away unanswered')
+    expect(more.attention).toContain('`Before this, they put away your call "…" without answering it`')
+    expect(more.attention).toContain('`after the user put your call away unanswered`')
+    expect(source('../../packages/protocol/src/index.ts')).toContain('after the user put your call away unanswered')
+    expect(more.attention).toContain('`"putAway": true`')
+    expect(source('../../convex/attention.ts')).toContain('return { withdrawn: false, putAway: true }')
   })
 
   test('says how to call for the user in the limits and the names the program keeps, with an example of a small page whose buttons answer the call', () => {
@@ -536,7 +560,7 @@ describe('the agent skill', () => {
 
   test('tells an agent what to do when no display took the page, and how to wait where nothing arrives by itself', () => {
     expect(skill).toMatch(
-      /If `shownOn` is empty and there is neither `notShown` nor `notShownOn`, .* give the user the `url`, and tell them that no display is paired\./,
+      /If `shownOn` is empty and there is neither `notShown` nor `notShownOn`, .* run `it site` yourself, give the user the `url` and the link it prints, tell them that no display was paired, and where it printed `"opened": true`, that a tab has opened on this computer\./,
     )
     // A display that was asked for by name and shows nothing is said of that display, and not of all of them
     expect(skill).toContain('Where the one display you named takes nothing now, the command is refused as `it notify` is')

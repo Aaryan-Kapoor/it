@@ -2,9 +2,10 @@
 // agent app on it and whether it runs as a T3 Code thread, its model and effort, how it asks, and
 // the folder. Each is the one the person chose here, or else the one this browser remembers, or
 // else where a start begins (`startingChoices`), and each choice made is remembered at once, so
-// that the composer and Settings always say the same. A choice that cannot be kept as it is asked
-// for is kept in the nearest way that can be started, and says so once, with a way back: a model
-// whose app is on another machine moves the run there, and a machine without the app starts another.
+// that the composer and Settings always say the same, in every tab of the browser. A choice that
+// cannot be kept as it is asked for is kept in the nearest way that can be started, and says so
+// once, with a way back: a model whose app is on another machine moves the run there, and a
+// machine without the app starts another.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { appName } from './appmark'
 import {
@@ -14,6 +15,7 @@ import {
   askingOf,
   askings,
   effortsOf,
+  FAVOURITES_KEPT,
   favourites,
   type MachineChoice,
   type ModelRow,
@@ -26,6 +28,7 @@ import {
 import {
   type AppChoice,
   appChoices,
+  CHOICES,
   choiceId,
   defaultMode,
   folderChoices,
@@ -64,6 +67,8 @@ export interface Choices {
   /** Whether the chosen machine is there to take a start now. */
   online: boolean
   app: AppChoice | null
+  /** The app chosen last on this machine, where it cannot be started there now and another is started instead. */
+  instead: AppChoice | null
   /** The apps of the model menu's side list. */
   rows: AppRow[]
   /** The model chosen, or nothing for the app's own default. */
@@ -111,6 +116,16 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
     },
     [],
   )
+  // Another tab of this browser made a choice, or starred a model: what was not chosen here follows it
+  useEffect(() => {
+    const stored = (e: StorageEvent) => {
+      if (e.key !== null && e.key !== CHOICES && e.key !== FAVOURITES_KEPT) return
+      setKept(remembered())
+      setStarred(favourites())
+    }
+    window.addEventListener('storage', stored)
+    return () => window.removeEventListener('storage', stored)
+  }, [])
 
   // What the person chose here, or else where a start begins
   const begins = useMemo(() => startingChoices(machines, kept, now), [machines, kept, now])
@@ -121,6 +136,8 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
     (machine === begins.machine ? begins.app : apps.find((a) => a.startable)) ??
     null
   const cid = app ? choiceId(app.harness, app.via) : ''
+  const keptApp = machine ? kept.app?.[machine.id] : undefined
+  const instead = (app && keptApp !== cid && apps.find((a) => !a.startable && choiceId(a.harness, a.via) === keptApp)) || null
   const folder = over.folder ?? (machine ? (kept.folder?.[machine.id] ?? machine.folders?.[0]?.path ?? '') : '')
   const offered = app ? modelsOffered(machine, app.harness, app.via) : null
   const chosenModel = offered?.models.find((x) => x.id === kept.model?.[cid]) ?? null
@@ -250,6 +267,7 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
     machine,
     online: machine ? machineOnline(machine, now) : false,
     app,
+    instead,
     rows: appRows(machines, machine, now),
     model: chosenModel ? { id: chosenModel.id, name: modelShort(chosenModel.label) } : null,
     effort,

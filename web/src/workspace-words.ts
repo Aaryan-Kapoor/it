@@ -7,10 +7,11 @@ import {
   ALIVE,
   type AttentionCall,
   type MessageFate,
-  type StartFailure,
+  STARTS_AT_ONCE,
   startModeOf,
   startModes,
   type WorkspaceFacts,
+  type WorkspaceFailure,
   type WorkspaceStatus,
   type WorkspaceWaitsOn,
   workspaceStatus,
@@ -42,7 +43,7 @@ export interface Workspace {
   folderPath: string
   mode: string | null
   status: WorkspaceStatus
-  failure: StartFailure | null
+  failure: WorkspaceFailure | null
   stopping: boolean
   facts: WorkspaceFacts
   said: { text: string; at: number } | null
@@ -84,6 +85,15 @@ export interface Workspace {
 
 /** The status as it stands now, by the clock of this browser: a machine that goes quiet says nothing of it, so it is worked out again as time passes. */
 export const statusNow = (w: Pick<Workspace, 'facts'>, now: number) => workspaceStatus(w.facts, now)
+
+/** What a workspace says while It cannot be reached from this browser: what it shows is what It last said. */
+export const OUT_OF_REACH = 'It cannot be reached just now, so this may be out of date'
+
+/**
+ * Whether its start waits for its machine to take it because the machine is running as many
+ * starts as it runs at once: it begins when one of them ends.
+ */
+export const queued = (facts: Pick<WorkspaceFacts, 'ahead'> | null | undefined): boolean => (facts?.ahead ?? 0) >= STARTS_AT_ONCE
 
 /** Whether the workspace's machine has been heard from lately. */
 export const machineOnline = (w: Pick<Workspace, 'machineSeenAt'>, now: number): boolean => w.machineSeenAt !== null && now - w.machineSeenAt < ALIVE.onlineMs
@@ -133,8 +143,12 @@ export function clockSince(w: Workspace, status: WorkspaceStatus): number | null
   return null
 }
 
-/** What the agent is doing, in a word, beside its name before the page: "is working", or "is starting" while it runs and has said nothing yet. */
-export function stateWord(status: WorkspaceStatus, waitsForYou: boolean, spoken = true): string {
+/**
+ * What the agent is doing, in a word, beside its name before the page: "is working", or "is
+ * starting" while it runs and has said nothing yet. One that failed is said as its failure has
+ * it (`FailureWords.state`), and one the person stopped as stopped: the two are not one word.
+ */
+export function stateWord(status: WorkspaceStatus, waitsForYou: boolean, spoken = true, failed: Pick<FailureWords, 'state'> | null = null): string {
   if (waitsForYou) return 'is waiting for you'
   switch (status) {
     case 'waiting':
@@ -143,8 +157,13 @@ export function stateWord(status: WorkspaceStatus, waitsForYou: boolean, spoken 
     case 'working':
       return spoken ? 'is working' : 'is starting'
     case 'failed':
+      return failed?.state ?? 'could not start'
     case 'stopped':
       return 'stopped'
+    case 'unreachable':
+      return 'is out of reach'
+    case 'cut':
+      return 'was cut off when It stopped'
     default:
       return 'has finished its turn'
   }
@@ -156,18 +175,23 @@ export function toneOf(status: WorkspaceStatus, waitsForYou: boolean): Tone {
   if (waitsForYou) return 'needs'
   if (status === 'working' || status === 'starting' || status === 'waiting') return 'working'
   if (status === 'failed') return 'failed'
-  if (status === 'stopped') return 'stopped'
+  if (status === 'stopped' || status === 'cut') return 'stopped'
   return 'idle'
 }
 
 /**
  * Whether there is something to stop: a run or a turn going on, or a start that is on its way,
- * whatever the seat's line says. An agent that called for the person may still be working.
+ * whatever the seat's line says. An agent that called for the person may still be working, and
+ * one whose machine has gone quiet may be too: It keeps the stop until the machine is back.
  */
-export const stoppable = (status: WorkspaceStatus): boolean => status === 'working' || status === 'starting' || status === 'waiting'
+export const stoppable = (status: WorkspaceStatus): boolean => status === 'working' || status === 'starting' || status === 'waiting' || status === 'unreachable'
 
-/** Whether the agent waits for the person: on a call it made, on its page, or on its words. */
-export const waitsForYou = (w: Pick<Workspace, 'waitsOn'>, _status?: WorkspaceStatus): boolean => w.waitsOn !== null
+/**
+ * Whether the agent waits for the person: on a call it made, and on nothing else. An agent that
+ * ended its turn without calling has finished, and is said to have, as its card on Pages says it,
+ * whatever it said or put on its page before it did.
+ */
+export const waitsForYou = (w: Pick<Workspace, 'waitsOn'>, _status?: WorkspaceStatus): boolean => w.waitsOn === 'call'
 
 /** One of the steps It knows of a start, as the conversation lists them before the agent has said anything. */
 export interface Step {
@@ -186,7 +210,8 @@ export const hasSpoken = (w: Pick<Workspace, 'doing' | 'said' | 'messages' | 'mi
 /**
  * The steps It knows of the start, each with how long after the person asked it came: that the
  * machine took it, that the app's run began, and how it ended. Once the agent has said something
- * they fold into one line.
+ * they fold into one line. What It cannot know of the agent now is a step of its own: that its
+ * machine is not answering, or that It stopped there while the agent was at work.
  */
 export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Step[] {
   const app = appName(w.harness)
@@ -197,7 +222,19 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
   const m = w.milestones
   const after = (at: number | null) => (at !== null ? { at: stepTime(at - m.asked) } : {})
   const asked = w.via === 't3' ? `Asked ${machine} to open a T3 Code thread for ${app}` : `Asked ${machine} to start ${app}`
-  if (hasSpoken(w) && status !== 'failed') return [{ kind: 'done', text: `Started on ${machine} in ${where}${inMode}`, ...after(m.began) }]
+  const unknown = (steps: Step[]): Step[] => {
+    if (status === 'unreachable') {
+      const seen = w.facts.machine.seenAt
+      steps.push({
+        kind: 'wait',
+        text: `${machine} is not answering${seen ? `, seen ${agoSaid(seen, now)}` : ''}. Whether ${app} is still at work there is not known`,
+      })
+    }
+    if (status === 'cut')
+      steps.push({ kind: 'bad', text: `It stopped on ${machine} while ${app} was at work, which ended it there. What you type carries the conversation on` })
+    return steps
+  }
+  if (hasSpoken(w) && status !== 'failed') return unknown([{ kind: 'done', text: `Started on ${machine} in ${where}${inMode}`, ...after(m.began) }])
   if (m.claimed === null && !m.ended && status !== 'stopped') {
     if (!machineOnline(w, now))
       return [
@@ -207,10 +244,20 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
           since: m.asked,
         },
       ]
+    if (queued(w.facts))
+      return [
+        {
+          kind: 'wait',
+          text: `Waiting for ${machine}, which starts ${NUMBERS[STARTS_AT_ONCE]} agents at a time and has ${NUMBERS[w.facts.ahead!] ?? w.facts.ahead} on their first turn. This one begins when one of them ends`,
+          since: m.asked,
+        },
+      ]
     return [{ kind: 'now', text: `Waiting for ${machine} to take the start`, since: m.asked }]
   }
   const steps: Step[] = [{ kind: 'done', text: asked, ...after(m.claimed) }]
-  if (m.began !== null) steps.push({ kind: 'done', text: `${app} started in ${where}${inMode}`, ...after(m.began) })
+  // A folder that could not be used is found after the start's run is noted, and the app was never begun in it
+  if (m.began !== null && !(status === 'failed' && w.failure === 'folder_gone'))
+    steps.push({ kind: 'done', text: `${app} started in ${where}${inMode}`, ...after(m.began) })
   if (status === 'failed') {
     const ended = m.ended
     steps.push({
@@ -224,6 +271,8 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
     steps.push({ kind: 'bad', text: 'You stopped it before it said anything', ...after(w.stoppedAt) })
     return steps
   }
+  // Only while it is on its way: a run that has ended waits for nothing
+  if (status !== 'working' && status !== 'starting' && status !== 'waiting') return unknown(steps)
   if (m.began === null) steps.push({ kind: 'now', text: `Starting ${app} in ${where}`, since: m.claimed ?? m.asked })
   else steps.push({ kind: 'now', text: `Waiting for ${app} to say what it is doing`, since: m.began })
   return steps
@@ -231,13 +280,15 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
 
 /**
  * The failure words of a workspace as the backend gives it, in its list or by itself: with how
- * long its app ran and its exit code where It knows them.
+ * long its app ran and its exit code where It knows them, whether its agent had said anything,
+ * and why its machine could not reopen it, in the machine's words, where that is the failure.
  */
 export function failureOf(
   w: Pick<Workspace, 'harness' | 'via' | 'machine' | 'folderPath' | 'mode' | 'failure'> & {
-    milestones?: { began: number | null; ended: { at: number; code: number | null } | null } | null
+    milestones?: { began: number | null; heard?: number | null; ended: { at: number; code: number | null } | null } | null
+    facts?: Pick<WorkspaceFacts, 'woke'> | null
   },
-  failure: StartFailure | null = w.failure,
+  failure: WorkspaceFailure | null = w.failure,
 ): FailureWords {
   const m = w.milestones
   return failureWords(failure ?? 'unknown', {
@@ -247,6 +298,8 @@ export function failureOf(
     mode: modeLabel(w.harness, w.mode),
     ranMs: m?.ended && m.began !== null ? m.ended.at - m.began : null,
     code: m?.ended?.code ?? null,
+    spoken: m?.heard !== null && m?.heard !== undefined,
+    why: w.facts?.woke?.why ?? null,
   })
 }
 
@@ -293,8 +346,12 @@ export function remedyLabel(r: Remedy, instead?: string): string {
  * sentences, from here: `happened` is what It knows happened, and `todo` what the person can do.
  */
 export interface FailureWords {
-  /** The workspace's own headline for any failure. */
+  /** The workspace's own headline for the failure. */
   headline: string
+  /** What the agent did, after the app's name, beside it in the workspace and the seat: "could not start". */
+  state: string
+  /** The few words in the corner of its card on Pages: "Could not start". */
+  mark: string
   happened: string
   todo: string
   /** The line in the start's steps, and in the picture of its conversation. */
@@ -308,20 +365,43 @@ export interface FailureWords {
 }
 
 /**
- * The words for each way a start can fail (`START_FAILURES`). It does not read what an agent app
- * prints, so where the reason is in the app, that is what is said, with where to look.
+ * The words for each way a workspace can fail (`START_FAILURES`, and `not_woken`). It does not
+ * read what an agent app prints, so where the reason is in the app, that is what is said, with
+ * where to look. An agent that had said something through It before its app stopped had begun,
+ * and is not said to have failed to start.
  */
 export function failureWords(
-  failure: StartFailure,
-  ctx: { app: string; machine: string; folder: string; mode: string | null; ranMs: number | null; code?: number | null },
+  failure: WorkspaceFailure,
+  ctx: {
+    app: string
+    machine: string
+    folder: string
+    mode: string | null
+    ranMs: number | null
+    code?: number | null
+    /** Whether its agent had said anything through It. */
+    spoken?: boolean
+    /** Why its machine could not reopen it, in the machine's words, for `not_woken`. */
+    why?: string | null
+  },
 ): FailureWords {
   const { app, machine, folder, mode } = ctx
-  const headline = failure === 'machine_gone' ? `${machine} was removed from It` : `${app} could not start this workspace`
-  const later = ctx.ranMs !== null && ctx.ranMs >= 0 ? ` ${secondsSaid(ctx.ranMs)} later` : ''
-  const code = ctx.code !== null && ctx.code !== undefined ? ` with code ${ctx.code}` : ''
+  const ran = ctx.ranMs !== null && ctx.ranMs >= 0 ? ctx.ranMs : null
+  const later = ran !== null ? ` ${secondsSaid(ran)} later` : ''
+  const code = ctx.code !== null && ctx.code !== undefined ? `, with code ${ctx.code}` : ''
   const terminal = `It does not read what an agent prints, so the reason is in ${app} itself. Running ${app} in that folder in a terminal on ${machine} shows it.`
-  const w = (happened: string, todo: string, step: string, short: string, remedies: Remedy[], showsInTerminal = false): FailureWords => ({
-    headline,
+  const w = (
+    happened: string,
+    todo: string,
+    step: string,
+    short: string,
+    remedies: Remedy[],
+    showsInTerminal = false,
+    said: { headline?: string; state?: string; mark?: string } = {},
+  ): FailureWords => ({
+    headline: said.headline ?? `${app} could not start this workspace`,
+    state: said.state ?? 'could not start',
+    mark: said.mark ?? 'Could not start',
     happened,
     todo,
     step,
@@ -331,11 +411,22 @@ export function failureWords(
   })
   switch (failure) {
     case 'exited':
+      // It had begun, and said so through It: what it said stands, and the conversation goes on with what is typed
+      if (ctx.spoken)
+        return w(
+          `${app} was at work on ${machine} and stopped with an error${ran !== null ? `, ${secondsSaid(ran)} after it began` : ''}${code}.`,
+          terminal,
+          `${app} stopped with an error${ran !== null ? ` after ${secondsSaid(ran)} of work` : ''}${code}`,
+          'it stopped with an error',
+          ['retry', 'other-app'],
+          true,
+          { headline: `${app} stopped with an error`, state: 'stopped with an error', mark: 'Stopped with an error' },
+        )
       return w(
-        `${app} started on ${machine} and stopped${code}${later}, before it said anything through It.`,
+        `${app} started on ${machine} and stopped${later}${code}, before it said anything through It.`,
         terminal,
-        `${app} stopped${code}${later}, before it said anything`,
-        code ? `its turn ended${code}` : 'it ended before it said anything',
+        `${app} stopped${later}${code}, before it said anything`,
+        ctx.code !== null && ctx.code !== undefined ? `its turn ended with code ${ctx.code}` : 'it ended before it said anything',
         ['retry', 'other-app', 'folder'],
         true,
       )
@@ -347,6 +438,7 @@ export function failureWords(
         'it finished without using It',
         ['retry', 'other-app'],
         true,
+        { headline: `${app} finished without using It`, state: 'finished without using It', mark: 'Never used It' },
       )
     case 'timed_out':
       return w(
@@ -356,6 +448,18 @@ export function failureWords(
         'it ran too long and was ended',
         ['retry', 'other-app'],
         true,
+        { headline: `${app} ran too long`, state: 'ran too long', mark: 'Ran too long' },
+      )
+    case 'not_woken':
+      // Its conversation is there, and what was sent waits for it: it is opened again by hand, as the page's bar says
+      return w(
+        `${machine} tried to reopen ${app}’s conversation for what you sent, and could not${ctx.why ? `: ${ctx.why.replace(/[.\s]+$/, '')}` : ''}.`,
+        `It does not try again until the conversation runs. Open it in ${app} yourself, and what you sent reaches it there.`,
+        `${app} could not be reopened`,
+        ctx.why ? ctx.why.replace(/[.\s]+$/, '') : 'it could not be reopened',
+        [],
+        true,
+        { headline: `${app} could not be reopened`, state: 'could not be reopened', mark: 'Could not reopen' },
       )
     case 'not_found':
       return w(
@@ -381,8 +485,16 @@ export function failureWords(
         'its folder could not be used',
         ['folder'],
       )
-    case 'unsupported':
     case 'invalid':
+      // Most often a folder that is no whole path there, which the machine's It refuses before anything runs
+      return w(
+        `${machine} could not make that start as it was given, as where its folder is not a whole path there, such as /home/ana/notes or C:\\Users\\Ana\\notes.`,
+        `Choose the folder again, by its whole path. Where the folder is whole, ${machine}’s It may be older than this one: update it, then try again.`,
+        `${machine} could not make that start as it was given`,
+        'it could not be made as it was given',
+        ['folder', 'retry', 'machines'],
+      )
+    case 'unsupported':
       return w(
         `${machine} could not make that start. Its It may be older than this one.`,
         `Update It on ${machine}, then try again.`,
@@ -453,6 +565,8 @@ export function failureWords(
         `${machine} was removed from It`,
         `${machine} was removed`,
         ['machine'],
+        false,
+        { headline: `${machine} was removed from It`, state: 'can no longer run', mark: 'Machine removed' },
       )
     default:
       return w(`${app} could not start, and It does not know why.`, terminal, `${app} could not start`, 'It does not know why', ['retry', 'other-app'], true)
@@ -466,6 +580,7 @@ export type Delivery =
   | { is: 'saved' }
   | { is: 'refused'; why: string }
   | { is: 'sent' }
+  | { is: 'busy' }
   | { is: 'waits' }
   | { is: 'with' }
   | { is: 'dropped' }
@@ -483,12 +598,14 @@ export function deliverySaid(d: Delivery, app: string): string {
       return `Not sent: ${d.why.replace(/[.\s]+$/, '')}`
     case 'sent':
       return 'Sent'
+    case 'busy':
+      return `Sent. ${app} is busy, and gets it when it is free`
     case 'waits':
       return `Waits until ${app} can listen`
     case 'with':
       return `With ${app}`
     case 'dropped':
-      return 'Not sent on: you stopped the agent first'
+      return `Not given to ${app}: you stopped it first`
   }
 }
 
@@ -501,8 +618,9 @@ export const LISTEN_MS = 3_000
 /**
  * Where one of the person's messages has got to, from what It keeps of it (`MessageFate`): sent,
  * with the agent once handed to its conversation, waiting until the agent can listen where It
- * holds it for that or its conversation is not running to take it, and dropped where a stop came
- * first. Nothing is said of one whose record It no longer keeps.
+ * holds it for that or its conversation is not running to take it, held for a turn that is
+ * running where it has waited past a moment beside it, as a click on a page is said to, and
+ * dropped where a stop came first. Nothing is said of one whose record It no longer keeps.
  */
 export function deliveryOf(fate: MessageFate | null, w: Pick<Workspace, 'bound'>, status: WorkspaceStatus, at: number, now: number): Delivery | undefined {
   switch (fate) {
@@ -516,7 +634,8 @@ export function deliveryOf(fate: MessageFate | null, w: Pick<Workspace, 'bound'>
       return { is: 'sent' }
     case 'waiting': {
       const listening = w.bound && (status === 'working' || status === 'starting')
-      return !listening && now - at > LISTEN_MS ? { is: 'waits' } : { is: 'sent' }
+      if (now - at <= LISTEN_MS) return { is: 'sent' }
+      return listening ? { is: 'busy' } : { is: 'waits' }
     }
     default:
       return undefined
@@ -607,7 +726,7 @@ export function foldedSteps(lines: { text: string; at: number }[]): string {
 }
 
 /** What the collapsed seat shows: which of its looks, and its line. */
-export type SeatKind = 'working' | 'needs' | 'call' | 'failed' | 'idle' | 'stopped'
+export type SeatKind = 'working' | 'call' | 'failed' | 'idle' | 'stopped' | 'unreachable' | 'cut'
 export interface SeatLine {
   kind: SeatKind
   /** The main words, said first and in full weight. */
@@ -618,27 +737,38 @@ export interface SeatLine {
 
 /**
  * The collapsed seat's look and line. A call its agent made comes first, in its sentence; then a
- * failure; then the agent at work, with its line; then a turn that ended waiting
- * for the person on the page, which says so in the agent's own words and repeats no button of the
- * page's; then the agent's last words.
+ * failure, in its own words; then the agent at work, with its line; then what It cannot know of
+ * it, as the page's bar would say it; then the agent's last words, quietly, as a turn that ended
+ * without a call is said everywhere.
  */
-export function seatLine(w: Workspace, status: WorkspaceStatus, now: number): SeatLine {
+export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, failure: WorkspaceFailure | null = w.failure): SeatLine {
   const app = appName(w.harness)
   if (w.call) return { kind: 'call', text: w.call.sentence }
-  if (status === 'failed') return { kind: 'failed', text: `${app} stopped`, after: failureOf(w).short }
+  if (status === 'failed') {
+    const words = failureOf(w, failure)
+    return { kind: 'failed', text: `${app} ${words.state}`, after: words.short }
+  }
   if (status === 'working' || status === 'starting' || status === 'waiting') {
     if (w.doing) return { kind: 'working', text: w.doing.text }
     if (status === 'waiting')
       return {
         kind: 'working',
-        text: machineOnline(w, now)
-          ? `Waiting for ${w.machine.name ?? 'its machine'} to start ${app}`
-          : `Waiting for ${w.machine.name ?? 'its machine'} to come online`,
+        text: !machineOnline(w, now)
+          ? `Waiting for ${w.machine.name ?? 'its machine'} to come online`
+          : queued(w.facts)
+            ? `Waiting for one of ${w.machine.name ?? 'its machine'}’s other starts to end`
+            : `Waiting for ${w.machine.name ?? 'its machine'} to start ${app}`,
       }
     if (status === 'starting') return { kind: 'working', text: `Starting ${app}` }
     return { kind: 'working', text: w.stopping ? 'Stopping' : `${app} is working` }
   }
-  if (w.waitsOn === 'page' && w.face) return { kind: 'needs', text: 'Waiting for you on the page', ...(w.said ? { after: w.said.text } : {}) }
+  if (status === 'unreachable')
+    return {
+      kind: 'unreachable',
+      text: w.stopping ? 'Asked to stop' : `${w.machine.name ?? 'Its machine'} is not answering`,
+      after: w.stopping ? `${w.machine.name ?? 'its machine'} is told when it is back` : `whether ${app} is still at work is not known`,
+    }
+  if (status === 'cut') return { kind: 'cut', text: 'Cut off when It stopped', after: 'type to carry on' }
   if (status === 'stopped') return { kind: 'stopped', text: 'Stopped', ...(w.said ? { after: w.said.text } : {}) }
   if (w.said) return { kind: 'idle', text: w.said.text, after: ageSaid(w.said.at, now) }
   return { kind: 'idle', text: `${app} has finished its turn` }
@@ -697,6 +827,19 @@ export function quoted(path: string, system: string | null): string {
 }
 
 /**
+ * A command that goes into a folder and then runs the app there, as the machine's shell takes it.
+ * On Windows the person may paste it into Windows PowerShell, PowerShell 7 or cmd, and no one line
+ * runs in all three: Windows PowerShell has no `&&`, and in PowerShell `cd` takes no `/d`. So it
+ * is two lines, each of which all three read alike: `pushd`, which changes the drive as well and
+ * is PowerShell's name for its own Push-Location, into the folder in double quotes, which keep
+ * spaces, `&` and the like from both; and then the app.
+ */
+function inFolder(folder: string, run: string, system: string | null): string {
+  if (system === 'win32') return `pushd "${folder.replace(/"/g, '')}"\n${run}`
+  return `cd ${quoted(folderSaid(folder), system).replace(/^'~\//, "~/'")} && ${run}`
+}
+
+/**
  * The command that continues the workspace's conversation in a terminal on its machine, as the
  * person would type it: into its folder, and the app's own way of resuming a conversation by its
  * id. Null where the conversation is not known, and for a conversation a T3 Code thread holds,
@@ -713,9 +856,7 @@ export function resumeCommand(harness: string, via: string | null, conversation:
     hermes: `hermes chat --resume ${id}`,
   }
   const run = app[harness]
-  if (!run) return null
-  const into = system === 'win32' ? `cd /d ${quoted(folder, system)}` : `cd ${quoted(folderSaid(folder), system).replace(/^'~\//, "~/'")}`
-  return `${into} && ${run}`
+  return run ? inFolder(folder, run, system) : null
 }
 
 /**
@@ -723,7 +864,6 @@ export function resumeCommand(harness: string, via: string | null, conversation:
  * start that failed before its agent said anything: Claude Code with the conversation id It chose.
  */
 export function startCommand(harness: string, folder: string, mode: string | null, system: string | null, session: string | null = null): string | null {
-  const into = system === 'win32' ? `cd /d ${quoted(folder, system)}` : `cd ${quoted(folderSaid(folder), system).replace(/^'~\//, "~/'")}`
   const chosen = startModeOf(harness, mode)
   const app: Record<string, string> = {
     'claude-code': `claude${chosen ? ` --permission-mode ${chosen}` : ''}${session ? ` --session-id ${session}` : ''}`,
@@ -732,7 +872,7 @@ export function startCommand(harness: string, folder: string, mode: string | nul
     opencode: 'opencode',
     hermes: 'hermes',
   }
-  return app[harness] ? `${into} && ${app[harness]}` : null
+  return app[harness] ? inFolder(folder, app[harness], system) : null
 }
 
 /** A command as the view shows it, with a long conversation id shortened: the whole of it is what is copied. */

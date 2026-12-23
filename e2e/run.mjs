@@ -82,6 +82,7 @@ import {
   namingsHeld,
   noConnectionTo,
   notAsked,
+  notificationsRanOutOfTime,
   notLetRead,
   notMade,
   open,
@@ -92,6 +93,7 @@ import {
   refusedWith,
   screenCode,
   showingOf,
+  showsItsView,
   under,
 } from './site.mjs'
 
@@ -110,6 +112,17 @@ function check(name, ok, detail = '') {
   console.log(verdict(name, ok, detail))
 }
 const section = (title) => console.log(`\n${title}`)
+/**
+ * Answers the site's own question before a step that cannot be taken back, as the person does,
+ * with the button named for the step, and gives back what it said: its title and its words.
+ */
+async function answerAsked(page, act) {
+  const box = page.locator('.modal-panel.asking')
+  await box.waitFor({ timeout: 15_000 })
+  const said = `${await box.locator('.modal-title').innerText()} ${await box.locator('.modal-lede').innerText()}`
+  await box.locator('.modal-actions').getByRole('button', { name: act, exact: true }).click()
+  return said
+}
 async function until(fn, ms = 10_000, every = 200) {
   const end = Date.now() + ms
   for (;;) {
@@ -323,12 +336,36 @@ function nowPairedOrClosed(b) {
   notPairedNow.delete(b)
   for (const whilst of b.notPaired) whilst.until = Math.min(whilst.until, Date.now())
 }
-/** What a browser may say while the door, or the whole service, is closed and opened again under a site that is open in it: that its live connection could not be made, and that a request to the site or to the pages could not. */
-const closedUnder = (site, itsPages, because) => [
+/** What the client of the live connection writes of a still copy of a page that was asked for on a connection that was then cut. */
+const STILL_LOST = /^\[CONVEX A\(pictures:still\)\] Connection lost while action was in flight$/
+/**
+ * What a browser may say while the door, or the whole service, is closed and opened again under a
+ * site that is open in it: that its live connection could not be made, that a request to the site or
+ * to the pages could not, and, as often as the run saw one go unanswered (`lost`), that a still copy
+ * it had asked for was lost.
+ */
+const closedUnder = (site, itsPages, because, lost) => [
+  { says: STILL_LOST, written: true, may: true, times: lost, because },
   { says: noConnectionTo(site), may: true, times: 20, because },
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${site}/`), may: true, times: 20, because },
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${itsPages}/`), may: true, times: 20, because },
 ]
+
+/**
+ * Whether a tab shows again, ready to use, the view that belongs to it (`showsItsView`): the
+ * site with its bar, signed in and registered, or the page at its address in a frame the site
+ * has called shown. For a page, the frame also has to hold It's script for that very page, as
+ * `pageIn` asks. That is what a tab whose query of its notifications the backend ran out of time
+ * on has to come back to by itself, after the site has loaded itself again.
+ */
+const siteBack = async (tab) => {
+  if ((await tab.evaluate(showsItsView).catch(() => false)) !== true) return false
+  const slug = /^\/p\/([^/]+)$/.exec(new URL(tab.url()).pathname)?.[1]
+  if (slug === undefined) return true
+  const frame = shownFrame(tab)
+  const id = await frame?.evaluate(() => (typeof window.It?.action === 'function' ? window.It.id : null)).catch(() => null)
+  return typeof id === 'string' && id === decodeURIComponent(slug)
+}
 
 const stackSent = path.join(STACK_LOGS, 'usage.received.jsonl')
 /** Every batch the stack's It has sent so far: each request is three lines, of which the third is what it carried. */
@@ -387,6 +424,12 @@ const backendLog = path.join(KEPT, 'backend.log')
 const backendSaid = []
 /** Every function the backend has run since the run began, by its name, with when: its own record says each, a question that only read something among them. */
 const backendRan = []
+/**
+ * Every function the backend ran that failed, by its name, the id of the request it ran for and
+ * what it failed with, as its own record says. That is what shows that a query the site wrote
+ * of as a failure was one the backend ran out of time on, and not something else.
+ */
+const backendFailed = []
 let backendFrom = Date.now()
 let backendKept = true
 let readingBackend = false
@@ -404,7 +447,10 @@ async function readBackend() {
     for (const e of entries ?? []) {
       if (typeof e.timestamp === 'number') backendRan.push({ ran: String(e.identifier ?? e.udfPath ?? ''), at: e.timestamp * 1000 })
       for (const line of e.logLines ?? []) text += `${e.identifier ?? e.udfPath ?? ''}: ${typeof line === 'string' ? line : JSON.stringify(line)}\n`
-      if (e.error) text += `${e.identifier ?? e.udfPath ?? ''}: failed: ${String(e.error).replace(/\n/g, ' ')}\n`
+      if (e.error) {
+        text += `${e.identifier ?? e.udfPath ?? ''}: failed: ${String(e.error).replace(/\n/g, ' ')}\n`
+        backendFailed.push({ ran: String(e.identifier ?? e.udfPath ?? ''), requestId: String(e.requestId ?? ''), error: String(e.error) })
+      }
     }
     if (text) {
       try {
@@ -1376,7 +1422,69 @@ try {
     await page.getByRole('button', { name: 'Pair this browser' }).click()
     check('a wrong code is refused, and the browser is told so', (await until(() => page.getByText(SAYS_NO).isVisible())) && !(await paired(page)))
   })
-  const pairs = await ownerAddress()
+  // An agent's `it site`, with no browser paired yet, opens the pairing address in a browser on
+  // this machine. The run names a stand-in for the system's opener, which writes down the words it
+  // was given, so that no real browser is opened. Where this machine is one It takes to have
+  // nobody at its screen, as a container or WSL is, nothing is to be opened.
+  const opener = path.join(tmp, 'opener.mjs')
+  const handedTo = path.join(tmp, 'opener-given.jsonl')
+  writeFileSync(
+    opener,
+    `import { appendFileSync } from 'node:fs'\nappendFileSync(${JSON.stringify(handedTo)}, JSON.stringify(process.argv.slice(2)) + '\\n')\n`,
+  )
+  const asAnAgent = {
+    CODEX_THREAD_ID: 'e2e-opens-a-browser',
+    IT_BROWSER_OPENER: JSON.stringify([process.execPath, opener]),
+    // A run in CI is still to be taken for a person's machine here, and one started over SSH for one with a person at it
+    ...Object.fromEntries(
+      ['CI', 'CONTINUOUS_INTEGRATION', 'GITHUB_ACTIONS', 'GITLAB_CI', 'BUILDKITE', 'CIRCLECI', 'TF_BUILD', 'JENKINS_URL', 'TEAMCITY_VERSION'].map((name) => [
+        name,
+        '',
+      ]),
+    ),
+    SSH_CONNECTION: '',
+    SSH_TTY: '',
+    SSH_CLIENT: '',
+    ...(process.platform === 'linux' ? { DISPLAY: ':0' } : {}),
+  }
+  const screenless =
+    process.platform === 'linux' &&
+    Boolean(
+      existsSync('/.dockerenv') ||
+        existsSync('/run/.containerenv') ||
+        process.env.container ||
+        process.env.WSL_DISTRO_NAME ||
+        /microsoft/i.test(os.release()) ||
+        process.env.CODESPACES ||
+        process.env.REMOTE_CONTAINERS ||
+        process.env.GITPOD_WORKSPACE_ID ||
+        process.env.CLOUD_SHELL,
+    )
+  const opening = await patiently(() => it(STACK.home, ['site'], { extraEnv: asAnAgent }))
+  const askedAgain = await patiently(() => it(STACK.home, ['site'], { extraEnv: asAnAgent }))
+  const openerGiven = () =>
+    existsSync(handedTo)
+      ? readFileSync(handedTo, 'utf8')
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      : []
+  if (!screenless) await until(() => openerGiven().length > 0, 10_000)
+  check(
+    screenless
+      ? 'an agent’s `it site` opens no browser where nobody is taken to be at the screen'
+      : 'an agent’s `it site`, with no browser paired, opens the pairing address once, handed to the opener as one word, and says so, and asked again at once it opens nothing',
+    screenless
+      ? opening.opened === undefined && openerGiven().length === 0
+      : opening.opened === true &&
+          askedAgain.opened === undefined &&
+          JSON.stringify(openerGiven()) === JSON.stringify([[opening.url]]) &&
+          typeof opening.tell === 'string' &&
+          opening.tell.includes('has just been opened at this url'),
+    JSON.stringify({ opened: [opening.opened, askedAgain.opened], handed: openerGiven().map((words) => words.length) }),
+  )
+  // The browser opens the address it was given, as the person's browser would
+  const pairs = screenless ? await ownerAddress() : opening.url
   await page.goto(pairs)
   check(
     'the address `it site` prints pairs the browser as the owner’s, and the code is gone from its address bar',
@@ -2059,8 +2167,18 @@ try {
     if (request.method() === 'POST' && request.url() === `${APP}/session/token`) tokensAsked += 1
   }
   one.context.on('request', tokenAsked)
+  // On a slow runner the same burst can also find the backend too busy to answer in time: the
+  // door says 502 or the backend 500 for a token, and the backend's limit of a second on a
+  // function fails a tab's query of its notifications. The site asks again for a token by
+  // itself, and a tab whose query failed loads itself again, so these are excused here, in
+  // these tabs: the failed query only where the backend's own record has it running out of
+  // time on that request, and only in a tab that is seen to come back from it. The failed query
+  // is excused in one more place, where a machine asks too fast.
   const toldToWait = during(one, [
     { says: refusedWith(429), of: exactly(`${APP}/session/token`), times: () => tokensAsked, may: true, because: 'forty tabs asked for tokens in batches' },
+    { says: refusedWith(502), of: exactly(`${APP}/session/token`), times: () => tokensAsked, may: true, because: 'the door found the backend busy' },
+    { says: refusedWith(500), of: exactly(`${APP}/session/token`), times: () => tokensAsked, may: true, because: 'the backend was too busy to make a token' },
+    notificationsRanOutOfTime(APP, { times: () => tokensAsked, because: 'the backend ran out of time on the notifications', failed: backendFailed }),
   ])
   for (let batch = 0; batch < 4; batch++) {
     const more = await Promise.all(Array.from({ length: 10 }, () => one.context.newPage()))
@@ -2095,6 +2213,10 @@ try {
       (await inShown(() => fetch('app.js').then((r) => r.status))) === 200,
     `${new Set(manyShown.filter(Boolean)).size} addresses; ${manyAlive.filter((status) => status === 200).length} answering`,
   )
+  // Before any of them is closed, each tab whose notifications the backend ran out of time on
+  // has to have come back by itself, as the site says it will
+  const manyNotBack = await toldToWait.backAgain(siteBack)
+  check('every tab whose notifications ran out of time while forty were opened came back by itself', manyNotBack === 0, `${manyNotBack} did not`)
   await Promise.all(many.map((tab) => tab.close()))
   toldToWait()
   one.context.off('request', tokenAsked)
@@ -3831,8 +3953,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   )
   check('and there is still the one frame', (await page.locator('.mount iframe').count()) === 1, String(await page.locator('.mount iframe').count()))
   // A version with a script more is another document: it takes the place of the one on the
-  // screen from behind it, and what the person had typed is carried over
-  await it(A, ['update', slug, '--html', styled('rgb(4, 5, 6)', '<script>window.five = true</script>')])
+  // screen from behind it, and what the person had typed is carried over. The keyboard stays in
+  // the field, though the new version's own script takes it as it loads
+  await frame3?.locator('#typed').press('Home')
+  await it(A, ['update', slug, '--html', styled('rgb(4, 5, 6)', '<input id="own"><script>window.five = true; document.querySelector("#own").focus()</script>')])
   const frame5 = await pageIn(page, { id: slug, version: 5 }).catch(() => undefined)
   const carriedOver = frame5
     ? await frame5
@@ -3850,6 +3974,22 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       (await page.locator('.mount iframe').count()) === 1,
     JSON.stringify(carriedOver),
   )
+  const keyboardIn = () =>
+    frame5
+      ?.evaluate(() => (document.hasFocus() ? `${document.activeElement?.id} at ${document.activeElement?.selectionStart}` : 'nowhere'))
+      .catch(() => undefined)
+  await until(async () => (await keyboardIn()) === 'typed at 0', 5000, 100)
+  const keptIn = await keyboardIn()
+  await page.keyboard.type('as was ')
+  const wentOn = await frame5
+    ?.locator('#typed')
+    .inputValue()
+    .catch(() => undefined)
+  check(
+    'and with the keyboard in the field it was in, where it was in it, so that the next words go there',
+    wentOn === 'as was typed before the page changed',
+    `the keyboard: ${keptIn}; the field: ${wentOn}`,
+  )
   const back = await it(A, ['rollback', slug, '1'])
   check(
     'rolling back shows the earlier version again',
@@ -3857,6 +3997,128 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       Boolean(await pageIn(page, { id: slug, version: 1 }).catch(() => undefined)) &&
       (await page.frameLocator('.mount iframe').locator('#approve').isVisible()),
   )
+
+  // ------------------------------------------------------------------
+  section('What was typed in a page, as it is opened again and as a new version of it comes')
+  {
+    const pages = []
+    const made = async (html, state = {}) => {
+      const typed = `typed-${pages.length}-${randomBytes(3).toString('hex')}`
+      pages.push(typed)
+      await it(A, ['create', marked('e2e typed in'), '--id', typed, '--html', html, '--state', JSON.stringify(state)])
+      return typed
+    }
+    /** What a person types or a page's state holds, with the mark that a log which repeats it is caught by. */
+    const words = (text) => `${text} ${PRIVATE_MARK}`
+    /** Goes to a page within the site, as a link in it does. */
+    const goTo = async (to) => {
+      await page.evaluate((path) => {
+        history.pushState(null, '', path)
+        dispatchEvent(new PopStateEvent('popstate'))
+      }, `/p/${to}`)
+      return await pageIn(page, { id: to })
+    }
+
+    // The page's own script begins anew with it, and knows nothing of what was in its fields
+    const FORM = await made(
+      `<label>Note <input id="note"></label><label>From <input id="from" data-it-bind="from"></label><label><input type="checkbox" id="ok"> Approve this</label>
+      <label>Item <select id="item"><option>None</option><option>Milk</option></select></label>`,
+      { from: words('Ana') },
+    )
+    const shows = (f) => f.evaluate(() => [window.note.value, document.querySelector('#from').value, window.ok.checked, window.item.value])
+    let frame = await goTo(FORM)
+    await until(async () => (await shows(frame))[1] === words('Ana'), 10_000)
+    const atFirst = await shows(frame)
+    await frame.locator('#note').fill(words('half a thought'))
+    await frame.locator('#ok').check()
+    // Come to first, as a person comes to a list, and chosen from by name: an arrow key only opens a list on a Mac
+    await frame.locator('#item').focus()
+    await frame.locator('#item').selectOption('Milk')
+    const changed = await shows(frame)
+    await new Promise((done) => setTimeout(done, 400))
+    await goTo(slug)
+    frame = await goTo(FORM)
+    await new Promise((done) => setTimeout(done, 1500))
+    const openedAgain = await shows(frame)
+    check(
+      'a page opened again, after another was in front, shows what the page itself shows, and nothing that was typed, ticked or chosen in it and not sent',
+      changed[0] === words('half a thought') &&
+        changed[2] === true &&
+        changed[3] === 'Milk' &&
+        String(openedAgain) === String(['', words('Ana'), false, 'None']) &&
+        String(atFirst) === String(openedAgain),
+      JSON.stringify({ atFirst, changed, openedAgain }),
+    )
+
+    // Where a page is published again while it is open, a dialog stays open, with what is typed in it
+    const BILL = await made(`<button id="o" onclick="d.showModal()">Pay</button><dialog id="d"><label>Amount <input id="x"></label></dialog>`)
+    frame = await goTo(BILL)
+    await frame.locator('#o').click()
+    await frame.locator('#x').fill('250.00')
+    await it(A, ['update', BILL, '--html', `<dialog id="d"><label>Amount <input id="x"></label></dialog><script>window.two = true</script>`])
+    frame = await pageIn(page, { id: BILL, version: 2 })
+    await until(async () => (await page.locator('.mount iframe').count()) === 1, 10_000)
+    const bill = await frame.evaluate(() => [window.d.open, window.x.value])
+    check(
+      'a dialog that is open as a new version of its page comes stays open, with what was typed in it',
+      String(bill) === 'true,250.00',
+      JSON.stringify(bill),
+    )
+
+    const rows = (items) => `${items.map((x) => `<div><input type="checkbox"> <span>${x}</span></div>`).join('')}<label>Also <input id="a"></label>`
+    const FILE = await made(rows(['Milk', 'Eggs', 'Tea']))
+    frame = await goTo(FILE)
+    await frame.locator('input').first().check()
+    await frame.locator('#a').fill(words('a cake'))
+    await it(A, ['update', FILE, '--html', rows(['Bread', 'Rice', 'Salt'])])
+    frame = await pageIn(page, { id: FILE, version: 2 })
+    const updated = await frame.evaluate(() => [document.querySelectorAll('input:checked').length, window.a.value])
+    check(
+      'a new version of an open page has the words typed in it, and no tick on the item that came into the place of the one ticked',
+      updated[0] === 0 && updated[1] === words('a cake'),
+      JSON.stringify(updated),
+    )
+
+    await goTo(slug)
+    for (const each of pages) await it(A, ['delete', each])
+  }
+
+  // On the narrowest phone the head of the window of calls has its two buttons whole, with the arrows between calls
+  {
+    const calling = []
+    for (const name of ['one', 'two']) {
+      const id = `calls-${name}-${randomBytes(3).toString('hex')}`
+      calling.push(id)
+      await it(A, ['create', marked('e2e a call'), '--id', id, '--html', '<h1>x</h1>'])
+      await it(A, ['attention', `Which one? ${PRIVATE_MARK}`, '--id', id])
+    }
+    const size = page.viewportSize()
+    // Within the site, as a link in it goes: loading it again would cut the connection the cards ask for their pictures on
+    const goTo = (to) =>
+      page.evaluate((path) => {
+        history.pushState(null, '', path)
+        dispatchEvent(new PopStateEvent('popstate'))
+      }, to)
+    await page.setViewportSize({ width: 320, height: 640 })
+    await goTo('/')
+    await page.locator('.pl-need').click()
+    await page.locator('.cw-pager').waitFor()
+    const buttons = await page.locator('.cw-later').evaluateAll((all) =>
+      all.map((b) => {
+        const [at, head] = [b.getBoundingClientRect(), b.closest('.cw-head').getBoundingClientRect()]
+        return { says: b.textContent, whole: b.scrollWidth <= b.clientWidth && at.left >= head.left && at.right <= head.right }
+      }),
+    )
+    check(
+      'at 320 pixels the window of calls has Later and Put away whole',
+      buttons.map((b) => b.says).join() === 'Later,Put away' && buttons.every((b) => b.whole),
+      JSON.stringify(buttons),
+    )
+    await page.setViewportSize(size)
+    await goTo(`/p/${slug}`)
+    await pageIn(page, { id: slug })
+    for (const id of calling) await it(A, ['delete', id])
+  }
 
   // ------------------------------------------------------------------
   section('Displays and notifications')
@@ -4526,12 +4788,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       /a code the machine/.test(await unseen.innerText()),
     JSON.stringify(itsRow),
   )
-  let saidBeforeEnding = ''
-  page.once('dialog', (d) => {
-    saidBeforeEnding = d.message()
-    void d.accept()
-  })
   await unseen.getByRole('button', { name: 'End' }).click()
+  const saidBeforeEnding = await answerAsked(page, 'End')
   check(
     'the owner ends it there, and from that moment its cookie earns no token and the token it holds is refused',
     (await until(async () => (await tokenWith(byScript.cookie)).status === 401)) &&
@@ -4547,7 +4805,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     'and what it let in goes with it: the site said first how many paired browsers and machines came from it, and the screen it paired and the machine it added are ended with it, at once',
     takenAlong.listed &&
       takenAlong.askedAbout === '401' &&
-      /^End this paired browser\? .* 1 paired browser and 1 machine came from it, and are ended with it\.$/.test(saidBeforeEnding) &&
+      /^End (this paired browser|“.*”)\? .* 1 paired browser and 1 machine came from it, and are ended with it\.$/.test(saidBeforeEnding) &&
       JSON.stringify(afterTheOwnersEnding) === JSON.stringify(allGone) &&
       (await answerTo('query', 'artifacts:list', {}, takenAlong.screen.token)) === 'unauthenticated',
     JSON.stringify({ along: takenAlong.along, askedAbout: takenAlong.askedAbout, said: saidBeforeEnding.slice(0, 300), afterTheOwnersEnding }),
@@ -4853,14 +5111,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     () => itsRowThere.getByRole('button', { name: 'Forget' }).isVisible(),
     20_000,
   )
-  let saidBeforeForgetting = ''
-  page.once('dialog', (d) => {
-    saidBeforeForgetting = d.message()
-    void d.accept()
-  })
   // Each of its two tabs learns that the pairing has ended, and the run asks as the site does until it has
   nowNotPaired(lateOne, 'the display of a browser with two tabs open was forgotten', { asks: 10 })
   await itsRowThere.getByRole('button', { name: 'Forget' }).click()
+  const saidBeforeForgetting = await answerAsked(page, 'Forget')
   const forgotten = {
     theScreenItPaired: await until(async () => ((await tokenWith(pairedByIt.cookie)).status === 401 ? 401 : undefined), 20_000),
     theBrowser: await until(async () => ((await sessionOf(tabTwo)).status === 401 ? 401 : undefined), 20_000),
@@ -5128,7 +5382,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
   // The door closes and opens again as the network is turned on, and as it is turned off. A
   // browser that has the site open then may find, for that moment, nothing to connect to
-  const doorMoved = [one, two].map((open_) => during(open_, closedUnder(APP, pages, 'the door was closed and opened under an open site')))
+  const doorMoved = [one, two].map((open_) => during(open_, closedUnder(APP, pages, 'the door was closed and opened under an open site', open_.stillsLost)))
   /**
    * What the showing's address answers once something answers there. The door stops answering
    * for a moment as it is opened to the network or closed to it, at the site's port and at the
@@ -5288,7 +5542,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     // The screen that was paired at the machine's address on the network finds nothing there
     // once the network is off, and goes on trying for as long as it is open
     const itsPages = near?.replace(/:(\d+)$/, (_, port) => `:${Number(port) + 1}`)
-    const closedToIt = four && during(four, closedUnder(near, itsPages, 'the network was turned off under a screen that reached It by it'))
+    const closedToIt = four && during(four, closedUnder(near, itsPages, 'the network was turned off under a screen that reached It by it', four.stillsLost))
     const offFrom = Date.now()
     turnedOff = mayOpen ? await it(A, ['network', 'off']).catch((e) => ({ failed: e.message })) : offAtFirst
     // That screen is closed once it has tried its address and said that nothing is there, or
@@ -5864,8 +6118,20 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const connectorR = startConnector(R, { IT_URL: way.origin })
   await awaited('the connector of the machine whose app is to be disconnected did not start', async () => reachable((await connectorOf(R)) ?? {}), 15_000)
   noteSecret('a connector’s token', connectorTokenIn(R))
-  /** The person chooses, or disconnects, Claude Code for that machine, as the owner's browser does. */
-  const claudeOnR = (on, asOwner) => answerTo('mutation', 'machines:toggle', { machineId: relayed.machine, harness: 'claude-code', on }, asOwner)
+  /**
+   * The person chooses, or disconnects, Claude Code for that machine, as the owner's browser does,
+   * and again where it was not taken: each conversation this run asks about below is written to the
+   * machine's record, and a choice made among many of them can lose its place to them every time
+   * the backend tries it.
+   */
+  const claudeOnR = async (on, asOwner) => {
+    let said
+    await until(async () => {
+      said = await answerTo('mutation', 'machines:toggle', { machineId: relayed.machine, harness: 'claude-code', on }, asOwner)
+      return said === 'answered'
+    }, 10_000)
+    return said
+  }
   const modR = addon(R, 'claude-code', sessionR)
   /** Whether the connector listens for a conversation that has never asked before and says now that it is there: it does while the app is chosen, and not once it has heard that it is not. */
   let neverSeen = 0
@@ -5945,16 +6211,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const itsOwnBrowser = await pairedByScript(await ownerAddress({ home: C }))
   const itsWaitingCode = await codeFrom(itsOwnBrowser, 'a machine')
   const asked = []
-  const answer = (d) => {
-    asked.push(d.message())
-    void d.accept()
-  }
-  page.on('dialog', answer)
   await page.goto(`${APP}/machines`)
   const box = page.locator('.panel', { hasText: BOX })
   await box.getByRole('button', { name: 'Revoke' }).click()
+  asked.push(await answerAsked(page, 'Revoke'))
   const revokedOnSite = await until(async () => (await box.getByRole('button', { name: 'Revoke' }).count()) === 0, 15_000)
-  page.off('dialog', answer)
   let lastSaid
   check(
     'a revoked machine can do nothing at once',
@@ -6007,11 +6268,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const toldOfTheScreen = toldItIsOver(theScreens)
   // The token the screen's session earned it a moment before it is forgotten, which has minutes left to run
   const screensToken = (await sessionOf(two.page)).token
-  page.once('dialog', (d) => d.accept())
   await page.goto(`${APP}/displays`)
   // Its one tab learns that its pairing has ended, and the run asks as the site does whether it has a session
   nowNotPaired(two, 'the screen’s display was forgotten from the owner’s browser', { asks: 6 })
   await page.locator('.row', { hasText: SCREEN }).getByRole('button', { name: 'Forget' }).click()
+  await answerAsked(page, 'Forget')
   check(
     'a display forgotten from another one is signed out where it stands, its page taken off the screen',
     await until(() => two.page.locator('.door').isVisible(), 30_000),
@@ -6186,7 +6447,6 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // answered there is lost when that connection is closed: the client says so as it reconnects,
   // and asks for the copy again a while later
   const stillsAsked = []
-  const STILL_LOST = /^\[CONVEX A\(pictures:still\)\] Connection lost while action was in flight$/
   const stillsLost = () => stillsAsked.filter((asked) => !asked.answered && silenced.has(asked.ws)).length
   const onTheWay = (m) => {
     try {
@@ -6372,10 +6632,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     JSON.stringify(exported).slice(0, 300),
   )
   const before = (await it(A, ['displays'])).length
-  page.once('dialog', (d) => d.accept())
   await page.goto(`${APP}/displays`)
   const forgetsItself = nowNotPaired(one, 'the owner’s browser forgot the display it is', { asks: 4 })
   await page.locator('.row', { hasText: 'This display' }).getByRole('button', { name: 'Forget' }).click()
+  await answerAsked(page, 'Forget')
   check('a display that is forgotten is signed out', await until(() => page.locator('.door').isVisible(), 20_000))
   // The browser has found out that it is not paired, and has done what it does about that:
   // had it been going to make itself a display again, it would have by now
@@ -6400,7 +6660,23 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // ------------------------------------------------------------------
   section('Limits')
   // Far more than a machine may ask in one go: some of it is done, and the rest is refused by name
-  const flood = await Promise.all(Array.from({ length: 24 }, () => refused(it(B, ['notify', `again and again ${PRIVATE_MARK}note`]))))
+  const ASKED_AT_ONCE = 24
+  // Each notice that is sent has every open site ask for its notifications again, while the
+  // backend is busy with the rest of what the machine asked. On a slow runner it can run out of
+  // its second on one of those queries, as it can refuse the machine itself as unavailable. So
+  // that is excused in every browser that is open, while the machine asks and no oftener than
+  // it asked, as it is while forty tabs are opened: each time where the backend's own record has
+  // it running out of time on that request, and in a tab that comes back from it by itself.
+  const askedTooFast = opened
+    .filter((b) => b.browser.isConnected())
+    .map((b) =>
+      during(b, [notificationsRanOutOfTime(APP, { times: ASKED_AT_ONCE, because: 'the backend ran out of time on the notifications', failed: backendFailed })]),
+    )
+  const flood = await Promise.all(Array.from({ length: ASKED_AT_ONCE }, () => refused(it(B, ['notify', `again and again ${PRIVATE_MARK}note`]))))
+  for (const over of askedTooFast) over()
+  // Before any tab is taken elsewhere, which would start it afresh, each that said so has come back
+  const floodNotBack = (await Promise.all(askedTooFast.map((over) => over.backAgain(siteBack)))).reduce((all, n) => all + n, 0)
+  check('every tab whose notifications ran out of time while a machine asked too fast came back by itself', floodNotBack === 0, `${floodNotBack} did not`)
   check(
     'a machine that asks too fast is told to slow down, by name, and what it asked within the limit is done',
     flood.includes('rate_limited') && flood.includes('ok') && flood.every((x) => x === 'ok' || x === 'rate_limited' || x === 'unavailable'),
@@ -6425,7 +6701,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     500,
   )
   // While the service is stopped there is nothing for the owner's browser to connect to
-  const serviceMoved = during(one, closedUnder(APP, pages, 'the service was stopped and started under an open site'))
+  const serviceMoved = during(
+    one,
+    closedUnder(APP, pages, 'the service was stopped and started under an open site', () => stillsAsked.filter((asked) => !asked.answered).length),
+  )
   askStack('start-again', STACK.pid)
   const startedAgain = await until(
     async () => {
@@ -6874,14 +7153,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   await page.goto(`${APP}/displays`)
   const endAllOthers = page.getByRole('button', { name: 'End all others' })
   await awaited('the Displays page did not offer to end all other browsers', () => endAllOthers.isEnabled(), 20_000)
-  let saidBeforeEndingAll = ''
-  page.once('dialog', (d) => {
-    saidBeforeEndingAll = d.message()
-    void d.accept()
-  })
   // The other browser learns that its pairing has ended, and the run asks as the site does until it has
   nowNotPaired(three, 'a browser was ended by another that ended all others', { asks: 6 })
   await endAllOthers.click()
+  const saidBeforeEndingAll = await answerAsked(page, 'End all others')
   const endedAllOthers = {
     theOtherBrowser: await until(async () => ((await sessionOf(three.page)).status === 401 ? 401 : undefined), 20_000),
     theMachineItAdded: await until(async () => {
@@ -7871,9 +8146,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       ? await until(
           async () =>
             (await callWindow.count()) === 0 ||
+            // The window may close between the two: its name is not waited for then, and it is looked at again
             (await callWindow
               .locator('.cw-name')
-              .innerText()
+              .innerText({ timeout: 1000 })
               .catch(() => pillTitle)) !== pillTitle,
           10_000,
           200,
@@ -8394,6 +8670,20 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     `${namedAtAll} namings; ${[...new Set(namedWrongly)].slice(0, 4).join('; ')}`,
   )
   const { own, neverSaid } = heldToAccount(opened)
+  // What was excused while forty tabs asked at once, so that a rise in it shows from run to run
+  console.log(
+    `  note  excused while forty tabs were opened: ${toldToWait
+      .times()
+      .map(({ because, said }) => `${said} times ${because}`)
+      .join('; ')}`,
+  )
+  console.log(
+    `  note  excused while a machine asked too fast: ${askedTooFast.reduce((all, over) => all + over.times()[0].said, 0)} times the backend ran out of time on the notifications`,
+  )
+  // Each of those was matched to a run the backend's own record says ran out of time on that very request
+  console.log(
+    `  note  the backend's own record has it running out of time on the notifications ${backendFailed.filter((run) => run.ran === 'notifications:list' && /^Function execution timed out\b/.test(run.error)).length} times in the whole run`,
+  )
   check('no browser reported an error of its own', opened.length >= 4 && own.length === 0, own.join(' | '))
   // And nothing is foreseen that does not happen: an excuse for what no browser said is one the
   // run does not need. The words are Chromium's, so it is asked where the run is made in that.

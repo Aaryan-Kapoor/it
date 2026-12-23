@@ -22,6 +22,8 @@ export interface News {
   live?: boolean
   /** A figure said large instead of a picture, such as how much faster something is. */
   figure?: string
+  /** Whether it is of what only the owner's browser has, as the pill: a screen is not told of it. */
+  owners?: boolean
 }
 
 /** The composer the pill grows into, with something written and every choice beside it. */
@@ -335,6 +337,7 @@ export const NEWS: News[] = [
     headline: 'Start an agent from Pages',
     sentence: 'Tap the pill, pick an agent and say what you need.',
     picture: ComposerPicture,
+    owners: true,
   },
   {
     id: 'calls',
@@ -342,6 +345,7 @@ export const NEWS: News[] = [
     sentence: 'When your agent needs a decision, answer from the pill without going back to the page.',
     picture: CoverPicture,
     live: true,
+    owners: true,
   },
   {
     id: 'look',
@@ -352,7 +356,7 @@ export const NEWS: News[] = [
   {
     id: 'speed',
     headline: 'Smoother scrolling',
-    sentence: 'Glide through your pages with lightweight previews.',
+    sentence: 'Cards show a still picture of each page, opened or not; a page drawn by its scripts needs a browser on the computer It runs on.',
     picture: GridPicture,
   },
   {
@@ -364,9 +368,16 @@ export const NEWS: News[] = [
 ]
 
 const hearers = new Set<(open: boolean) => void>()
+/**
+ * What the keys go back to when What's new closes: what opened it, or, where that was a row of a
+ * menu that closes as it is chosen, the button that opens the menu.
+ */
+let openedFrom: HTMLElement | null = null
 /** Opens What's new, wherever it is drawn. Counted here, where the person opens it, and never by what it shows (used.ts). */
 export function openWhatsNew(): void {
   used('news_open')
+  const at = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  openedFrom = at?.closest('[role="menu"]')?.parentElement?.querySelector<HTMLElement>('[aria-haspopup="menu"]') ?? at
   for (const fn of hearers) fn(true)
 }
 /** Whether What's new is open, and how to close it. */
@@ -379,8 +390,17 @@ export function useWhatsNew(): [boolean, () => void] {
   return [open, () => setOpen(false)]
 }
 
-/** What's new, one thing at a time: the arrows and its own buttons go from one to the next. */
-export function WhatsNew({ onClose, news = NEWS }: { onClose: () => void; news?: readonly News[] }) {
+/** What's new, one thing at a time: the arrows and its own buttons go from one to the next. A screen, which is not the owner's browser, is told only what is new for it. */
+export function WhatsNew({ onClose: close, news: all = NEWS, owner = true }: { onClose: () => void; news?: readonly News[]; owner?: boolean }) {
+  const news = owner ? all : all.filter((n) => !n.owners)
+  // Closed, the keys go back to what opened it where nothing else has them, once it has gone
+  const onClose = () => {
+    const back = openedFrom
+    close()
+    requestAnimationFrame(() => {
+      if (back?.isConnected && (document.activeElement === document.body || document.activeElement === null)) back.focus()
+    })
+  }
   const [at, setAt] = useState(0)
   const item = news[Math.min(at, news.length - 1)]
   const last = at >= news.length - 1

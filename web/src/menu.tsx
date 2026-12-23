@@ -1,6 +1,9 @@
 // A small menu by what opened it, or at the pointer: a few rows, each one thing to choose, large
 // enough to choose comfortably. The arrows move in it, Enter chooses, and Escape closes it, which
-// gives the keyboard back to whoever opened it.
+// gives the keyboard back to whoever opened it. It stays where it opened, and so closes when the
+// person scrolls what is under it, as a system's own menus do, rather than come to lie over
+// something else. A browser also scrolls by itself, to hold its place as another card comes into
+// the grid: nobody asked for that, and it closes nothing.
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react'
 import { Glyph } from './glyphs'
 
@@ -17,6 +20,9 @@ export interface MenuAt {
   y: number
   right?: boolean
 }
+
+/** How long after a wheel or a finger moved a scroll is still that one's. */
+const HAND_MS = 1000
 
 /**
  * `onClose` is told whether a row was chosen: closed with nothing chosen, the keyboard goes back
@@ -40,9 +46,20 @@ export function Menu({ at, rows, onClose, label }: { at: MenuAt; rows: MenuRow[]
     const left = () => onClose(false)
     document.addEventListener('pointerdown', away, true)
     window.addEventListener('blur', left)
+    let byHand = Number.NEGATIVE_INFINITY
+    const hand = () => {
+      byHand = performance.now()
+    }
+    const scrolled = () => performance.now() - byHand < HAND_MS && onClose(false)
+    document.addEventListener('wheel', hand, { capture: true, passive: true })
+    document.addEventListener('touchmove', hand, { capture: true, passive: true })
+    document.addEventListener('scroll', scrolled, true)
     return () => {
       document.removeEventListener('pointerdown', away, true)
       window.removeEventListener('blur', left)
+      document.removeEventListener('wheel', hand, true)
+      document.removeEventListener('touchmove', hand, true)
+      document.removeEventListener('scroll', scrolled, true)
     }
   }, [onClose])
   const keys = (e: KeyboardEvent) => {

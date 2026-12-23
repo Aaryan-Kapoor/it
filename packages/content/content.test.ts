@@ -85,10 +85,10 @@ const POLICY = `${SANDBOX}; frame-ancestors ${SITE}`
 /** What a still copy may load besides It's own script, word for word. */
 const STILL_POLICY = [
   "default-src 'none'",
-  "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
-  "font-src 'self' data: blob:",
-  "connect-src 'self' data: blob:",
+  `style-src 'self' http://localhost:${PAGES} 'unsafe-inline'`,
+  `img-src 'self' http://localhost:${PAGES} data: blob:`,
+  `font-src 'self' http://localhost:${PAGES} data: blob:`,
+  `connect-src 'self' http://localhost:${PAGES} data: blob:`,
   "media-src 'none'",
   "frame-src 'none'",
   "child-src 'none'",
@@ -1084,7 +1084,7 @@ describe('bytes', () => {
     // The page here has a script and no place for its state: its look is its script's, and nothing of it is given
     expect(given.json()).toEqual({ why: 'scripted' })
     const prefix = `u/${USER}/page3/1/`
-    await seedFiles(prefix, { 'index.html': '<h1 data-it-bind="t" onclick="go()">Plan</h1><script>go()</script>' })
+    await seedFiles(prefix, { 'index.html': '<h1 data-it-bind="t" onclick="go()">Plan</h1><script type="application/json">{}</script>' })
     const plain = await open({ k: 'still', p: prefix, a: 'page3', s: 'plain' })
     expect((await get(`${plain.at}/__it/still`)).json()).toEqual({
       tree: {

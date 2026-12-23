@@ -22,6 +22,7 @@ import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, internalQuery, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
 import { revokeLater } from './content'
 import { type Caller, ownSession, requireMachine, requireMachineOrOwner, requireOwner } from './lib/authz'
+import { endCall, MOST_OPEN } from './lib/calls'
 import { cookieFor } from './lib/cookie'
 import { sha256 } from './lib/hash'
 import { rateLimit, saidSeldom } from './lib/limits'
@@ -277,6 +278,15 @@ export async function revokeMachine(
       .withIndex('by_user', (q) => q.eq('userId', m.userId).eq('revoked', false))
       .take(QUOTA.machines)
     const heir = live.filter((x) => x.replaces === m._id).sort((a, b) => b.createdAt - a.createdAt || b._creationTime - a._creationTime)[0]
+    // With no computer to take its place, its agents are gone with it: a call one of them had open
+    // can reach none of them, and ends, so that nothing counts it as waiting for the person
+    if (!heir) {
+      const open = await ctx.db
+        .query('calls')
+        .withIndex('by_user_open', (q) => q.eq('userId', m.userId).eq('open', true))
+        .take(MOST_OPEN)
+      for (const c of open) if (c.machineId === m._id) await endCall(ctx, c, 'removed')
+    }
     if (heir) {
       await ctx.db.patch(m._id, { replacedBy: heir._id })
       // With the pages goes the mode chosen for each app's reopened conversations on this computer,

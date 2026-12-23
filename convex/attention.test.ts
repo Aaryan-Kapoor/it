@@ -3,8 +3,9 @@
 // call, be shown it and answer it; that one is open for a page at a time; how its small page is
 // declared, uploaded and checked before the call opens; that its answer is an action of its page,
 // marked as the call's, and ends it; what a stop, a hand-over and the cleanup do with it; and
-// what an export and an erasing take. The content service is stood in for by a stub that records
-// what the backend asked of it.
+// what an export and an erasing take; and, for every function that acts on a workspace, what a
+// paired screen may do there. The content service is stood in for by a stub that records what the
+// backend asked of it.
 import { ATTENTION, attentionFault, briefClick, type Click, describeClick, LIMITS, MESSAGE, START } from '@it/protocol'
 import { ConvexError } from 'convex/values'
 import { convexTest } from 'convex-test'
@@ -511,6 +512,176 @@ describe('a call for a page', () => {
   })
 })
 
+describe('a call the person puts away', () => {
+  /** What reaches the workspace's agent of what was typed to it, as its machine is offered it, in full and in short. */
+  const told = async (f: Awaited<ReturnType<typeof fixture>>, id: string) => {
+    const click = (await f.inbox()).clicks.find((c) => c.id === id)!
+    const as = { ...click, payload: JSON.parse(click.payload) } as Click
+    return { click, full: describeClick(as), brief: briefClick(as), hidden: describeClick(as, 0) }
+  }
+  const type = async (f: Awaited<ReturnType<typeof fixture>>, text: string, id: string) => {
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    return (await f.owner.mutation(api.workspaces.message, { key: f.key, text, displayKey: DISPLAY, clientActionId: id, replayUntil: until })).actionId
+  }
+
+  test('ends for every browser, sends nothing to its agent then, which may be closed, and tells it with the next thing typed to it, once', async () => {
+    const f = await fixture()
+    const call = await f.framed({ key: f.key })
+    const waitingBefore = await f.t.run(async (ctx) => (await ctx.db.query('actions').collect()).length)
+    expect(await f.owner.mutation(api.attention.putAway, { call: call.call })).toEqual({ putAway: true })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toBeNull()
+    expect(await f.owner.query(api.attention.open, {})).toEqual([])
+    expect(await f.calls()).toEqual([])
+    // Nothing is recorded for its agent, so nothing reopens it or waits on the workspace's card
+    expect(await f.t.run(async (ctx) => (await ctx.db.query('actions').collect()).length)).toBe(waitingBefore)
+    expect((await f.inbox()).clicks).toEqual([])
+    // Its small page is removed, as for a call taken back, and it cannot be answered or put away again
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${await f.ownRecord()}/c${call.call}/`)
+    expect(await code(f.answer(call.call))).toBe('conflict')
+    expect(await code(f.owner.mutation(api.attention.putAway, { call: call.call }))).toBe('conflict')
+    // The next thing typed to it says so, and is no answer
+    const first = await told(f, await type(f, 'Never mind, do the photos first', 'typed-after-01'))
+    expect(first.click.call).toBeUndefined()
+    expect(first.full).toContain(
+      `Before this, they put away your call ${JSON.stringify(SENTENCE)} without answering it: it is closed, and nothing was chosen in it, so do not take this for its answer.`,
+    )
+    expect(first.hidden).not.toContain('312 files')
+    expect(first.hidden).toContain('Before this, they put away your call without answering it')
+    expect(first.brief).toBe(
+      `[It] typed to you in It, after the user put your call away unanswered: Never mind, do the photos first [action ${first.click.id}]`,
+    )
+    // And the next after it does not
+    const second = await told(f, await type(f, 'And the music', 'typed-after-02'))
+    expect([second.full.includes('put away'), second.brief.includes('put your call away')]).toEqual([false, false])
+  })
+
+  test('its agent is told by `it attention --off`, where nothing was done for it since, and calling again is no news', async () => {
+    const f = await fixture()
+    const call = await f.framed({ key: f.key })
+    await f.owner.mutation(api.attention.putAway, { call: call.call })
+    expect(await f.laptop.mutation(api.attention.off, { key: f.key })).toEqual({ withdrawn: false, putAway: true })
+    expect(await f.laptop.mutation(api.attention.off, { key: f.key })).toEqual({ withdrawn: false })
+    // Put away, and called for again: what is typed then says nothing of the first
+    const again = await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Which folder?' })
+    await f.owner.mutation(api.attention.putAway, { call: again.call })
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Which folder, then?' })
+    const { full } = await told(f, await type(f, 'The big one', 'typed-after-03'))
+    expect(full).not.toContain('put away your call')
+    expect(full).toContain('Your call "Which folder, then?" is still open')
+  })
+
+  test('of a page, from any paired browser, as it is answered; of a workspace, from the owner’s own alone; and one replaced meanwhile leaves the new one open', async () => {
+    const f = await fixture()
+    const own = await f.framed({ key: f.key })
+    expect(await code(f.screen.mutation(api.attention.putAway, { call: own.call }))).toBe('forbidden')
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: own.call })
+    const bills = await f.laptop.action(api.attention.call, { slug: 'bills', conversation: { harness: 'codex', id: 'thread-9' }, sentence: 'Two bills' })
+    expect(await f.screen.mutation(api.attention.putAway, { call: bills.call })).toEqual({ putAway: true })
+    expect((await f.owner.query(api.artifacts.get, { slug: 'bills' })).call).toBeNull()
+    // Another call takes the place of the one in view before the press lands: the press finds it gone, and the new one stays
+    const second = await f.framed({ key: f.key }, 'Which folder?')
+    expect(await code(f.owner.mutation(api.attention.putAway, { call: own.call }))).toBe('conflict')
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: second.call })
+    // Two browsers at once: the first puts it away, the second finds it gone; an answer after it too
+    expect(await f.owner.mutation(api.attention.putAway, { call: second.call })).toEqual({ putAway: true })
+    expect(await code(f.owner.mutation(api.attention.putAway, { call: second.call }))).toBe('conflict')
+    expect(await code(f.answer(second.call))).toBe('conflict')
+  })
+
+  test('of a page is told with the next thing done or typed above that page, and with what is typed to the workspace that shows it', async () => {
+    const f = await fixture()
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan })
+    })
+    const call = await f.framed({ slug: 'plan' }, 'The plan is ready')
+    await f.owner.mutation(api.attention.putAway, { call: call.call })
+    const { full, brief } = await told(f, await type(f, 'Looks good', 'typed-after-04'))
+    expect(full).toContain('Before this, they put away your call "The plan is ready" without answering it')
+    expect(brief).toContain('after the user put your call away unanswered')
+    // Bills' call is another conversation's, put away from above its page: told with what is done there
+    const bills = await f.laptop.action(api.attention.call, { slug: 'bills', conversation: { harness: 'codex', id: 'thread-9' }, sentence: 'Two bills' })
+    await f.owner.mutation(api.attention.putAway, { call: bills.call })
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    const { actionId } = await f.owner.mutation(api.actions.message, {
+      artifactId: f.ids.bills,
+      displayKey: DISPLAY,
+      clientActionId: 'typed-above-b1',
+      text: 'Pay the first',
+      replayUntil: until,
+    })
+    const [click] = (await f.laptop.query(api.delivery.allWaiting, {})).filter((c) => c.id === actionId)
+    expect(briefClick({ ...click!, payload: JSON.parse(click!.payload) } as Click)).toBe(
+      `[It] "Bills" (bills), typed above it, after the user put your call away unanswered: Pay the first [action ${actionId}]`,
+    )
+  })
+
+  test('is never told with what the page sent by itself or its own script’s error', async () => {
+    const f = await fixture()
+    const call = await f.laptop.action(api.attention.call, { slug: 'bills', conversation: { harness: 'codex', id: 'thread-9' }, sentence: 'Two bills' })
+    await f.owner.mutation(api.attention.putAway, { call: call.call })
+    const page = await f.t.run((ctx) => ctx.db.get(f.ids.bills))
+    expect(page!.callAway).toMatchObject({ sentence: 'Two bills' })
+    const { actionId } = await f.owner.mutation(api.actions.submit, {
+      artifactId: f.ids.bills,
+      displayKey: DISPLAY,
+      replayUntil: (await f.owner.mutation(api.actions.replayGrant, {})).until,
+      envelope: { v: 1, clientActionId: 'tick-00000001', name: 'tick', payload: '{}', contentVersion: 2, attended: false },
+    })
+    expect((await f.t.run((ctx) => ctx.db.get(actionId as Id<'actions'>)))!.callPutAway).toBeUndefined()
+    expect((await f.t.run((ctx) => ctx.db.get(f.ids.bills)))!.callAway).toMatchObject({ sentence: 'Two bills' })
+  })
+})
+
+describe('what is typed while a call is open', () => {
+  test('leaves it open, and tells the agent so, with how to take it back: the workspace’s own, or the page’s by its id, as it stands when it is delivered', async () => {
+    const f = await fixture()
+    const own = await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE })
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    const { actionId } = await f.owner.mutation(api.workspaces.message, {
+      key: f.key,
+      text: 'Move them',
+      displayKey: DISPLAY,
+      clientActionId: 'typed-open-01',
+      replayUntil: until,
+    })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: own.call })
+    const offered = (await f.inbox()).clicks.find((c) => c.id === actionId)!
+    expect(offered.callOpen).toEqual({ sentence: SENTENCE })
+    const as = { ...offered, payload: JSON.parse(offered.payload) } as Click
+    expect(describeClick(as)).toContain(
+      `Your call ${JSON.stringify(SENTENCE)} is still open, as what they type leaves it: if this answers it, take it back with \`it attention --off\`.`,
+    )
+    expect(describeClick(as, 0)).toContain('Your call is still open')
+    expect(describeClick(as, 0)).not.toContain('312 files')
+    expect(briefClick(as)).toBe(
+      `[It] typed to you in It, with your call still open (\`it attention --off\` if this answers it): Move them [action ${actionId}]`,
+    )
+    // Taken back before it is delivered: nothing is said of it
+    await f.laptop.mutation(api.attention.off, { key: f.key })
+    expect((await f.inbox()).clicks.find((c) => c.id === actionId)!.callOpen).toBeUndefined()
+    // The page the workspace shows has a call open: named by its id
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan })
+    })
+    await f.laptop.action(api.attention.call, { slug: 'plan', conversation: f.conversation, sentence: 'The plan is ready' })
+    expect((await f.inbox()).clicks.find((c) => c.id === actionId)!.callOpen).toEqual({ sentence: 'The plan is ready', id: 'plan' })
+    // Done on a page, and not typed, it says nothing of a call
+    const bills = await f.laptop.action(api.attention.call, { slug: 'bills', conversation: { harness: 'codex', id: 'thread-9' }, sentence: 'Two bills' })
+    expect(bills.open).toBe(true)
+    const pressed = await f.owner.mutation(api.actions.submit, {
+      artifactId: f.ids.bills,
+      displayKey: DISPLAY,
+      replayUntil: (await f.owner.mutation(api.actions.replayGrant, {})).until,
+      envelope: { v: 1, clientActionId: 'press-00000001', name: 'pay', payload: '{}', contentVersion: 2, attended: true },
+    })
+    const [click] = (await f.laptop.query(api.delivery.allWaiting, {})).filter((c) => c.id === pressed.actionId)
+    expect(click!.callOpen).toBeUndefined()
+  })
+})
+
 describe('every call that is open', () => {
   test('is listed for the owner and said on its page’s card, however many pages have one', async () => {
     const f = await fixture()
@@ -581,12 +752,96 @@ describe('what a call is held to', () => {
   })
 })
 
+describe('a call whose workspace or machine is put away', () => {
+  test('ends when its workspace is archived, for the workspace and for the page it shows, and is not brought back with it', async () => {
+    const f = await fixture()
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan })
+    })
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'A word first' })
+    await f.framed({ slug: 'plan' }, 'The plan is ready')
+    expect(await f.owner.query(api.attention.open, {})).toHaveLength(2)
+    await f.owner.mutation(api.workspaces.archive, { key: f.key })
+    expect(await f.calls()).toEqual([])
+    expect(await f.owner.query(api.attention.open, {})).toEqual([])
+    // What told the person of them is put away with them
+    expect(await f.owner.query(api.notifications.list, { key: DISPLAY })).toEqual([])
+    // While it is archived its agent is told the person put it away, and calls for neither
+    expect(await code(f.laptop.action(api.attention.call, { key: f.key, sentence: 'Still there?' }))).toBe('conflict')
+    expect(await code(f.laptop.action(api.attention.call, { slug: 'plan', sentence: 'Still there?' }))).toBe('conflict')
+    // Brought back, it has none, and its agent may call again
+    await f.owner.mutation(api.workspaces.unarchive, { key: f.key })
+    expect(await f.owner.query(api.workspaces.get, { key: f.key })).toMatchObject({ call: null, waitsOn: null })
+    expect(await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Back again?' })).toMatchObject({ open: true })
+  })
+
+  test('that an It from before left open on an archived workspace, or on a removed machine, is counted nowhere', async () => {
+    const f = await fixture()
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'A word first' })
+    await f.laptop.action(api.attention.call, { slug: 'bills', sentence: 'The bills are sorted' })
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { archivedAt: Date.now() })
+    })
+    expect((await f.owner.query(api.attention.open, {})).map((c) => c.sentence)).toEqual(['The bills are sorted'])
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toBeNull()
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { revoked: true }))
+    expect(await f.owner.query(api.attention.open, {})).toEqual([])
+  })
+
+  test('ends when its machine is removed, and stays where the same computer joined again in its place', async () => {
+    const f = await fixture()
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'A word first' })
+    await f.laptop.action(api.attention.call, { slug: 'bills', sentence: 'The bills are sorted' })
+    await f.studio.action(api.attention.call, { slug: 'bills', sentence: 'Not mine' }).catch(() => {})
+    await f.owner.mutation(api.machines.revoke, { machineId: f.ids.laptop })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect(await f.calls()).toEqual([])
+    expect(await f.owner.query(api.attention.open, {})).toEqual([])
+    expect(await f.owner.query(api.workspaces.get, { key: f.key })).toMatchObject({ call: null, status: 'failed', failure: 'machine_gone' })
+    // The same computer, joined again in its place, has its pages and its workspace, and their calls with them
+    const g = await fixture()
+    const kept = await g.laptop.action(api.attention.call, { key: g.key, sentence: 'A word first' })
+    await g.t.run(async (ctx) => {
+      const was = (await ctx.db.get(g.ids.laptop))!
+      await ctx.db.insert('machines', { ...was, _id: undefined, _creationTime: undefined, name: 'laptop again', replaces: g.ids.laptop } as never)
+    })
+    await g.owner.mutation(api.machines.revoke, { machineId: g.ids.laptop })
+    await g.t.finishAllScheduledFunctions(vi.runAllTimers)
+    expect((await g.calls()).map((c) => c.key)).toEqual([kept.call])
+  })
+
+  test('stays when its agent’s run fails, and is said with the failure: it can still be answered', async () => {
+    const f = await fixture()
+    const made = await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Which week suits you?' })
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { ended: { at: Date.now() + 1, outcome: 'failed', failure: 'exited', code: 1 } })
+    })
+    expect(await f.owner.query(api.workspaces.get, { key: f.key })).toMatchObject({ status: 'failed', call: { id: made.call }, waitsOn: 'call' })
+    expect(await f.owner.query(api.attention.open, {})).toHaveLength(1)
+  })
+
+  test('made again as it stands is the call that is open: nothing is replaced, and the person is not told twice', async () => {
+    const f = await fixture()
+    const first = await f.framed({ key: f.key })
+    const again = await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE, html: HTML })
+    expect(again).toEqual({ call: first.call, open: true, replaced: false, workspace: f.key })
+    expect((await f.calls()).map((c) => c.key)).toEqual([first.call])
+    expect(await f.owner.query(api.notifications.list, { key: DISPLAY })).toHaveLength(1)
+    // Its sentence alone, or another small page, is another call, which takes its place
+    expect(await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE })).toMatchObject({ open: true, replaced: true })
+  })
+})
+
 describe('a workspace that goes', () => {
   test('to make room for another takes its own call with it, and the folder its small page is kept in', async () => {
     const f = await fixture()
     await f.framed({ key: f.key })
     const own = await f.ownRecord()
     await f.owner.mutation(api.workspaces.archive, { key: f.key })
+    // Archived, its call is put away already, its small page's folder with it
     await f.t.run(async (ctx) => {
       const [ws] = await ctx.db.query('workspaces').collect()
       for (let i = 0; i < LIMITS.workspaces - 1; i++)
@@ -611,7 +866,7 @@ describe('a workspace that goes', () => {
     await f.t.finishAllScheduledFunctions(vi.runAllTimers)
     expect(await f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect()).some((w) => w.key === f.key))).toBe(false)
     expect(await f.calls()).toEqual([])
-    expect(content.calls.filter((c) => c.op === 'delete').map((c) => c.body.prefix)).toContain(`u/${f.ids.user}/${own}/`)
+    expect(content.calls.filter((c) => c.op === 'delete').some((c) => String(c.body.prefix).startsWith(`u/${f.ids.user}/${own}/`))).toBe(true)
   })
 })
 
@@ -623,6 +878,45 @@ describe('what a call tells the person', () => {
     expect(tray).toMatchObject([{ text: 'The bills are sorted', slug: 'bills', buttons: [] }])
     expect(await f.owner.mutation(api.attention.seen, { call: call.call })).toEqual({ ended: true })
     expect(await f.owner.query(api.notifications.list, { key: DISPLAY })).toEqual([])
+    vi.clearAllTimers()
+  })
+
+  test('a notification leads to the workspace that shows what it speaks of, in the tray and in a push, and else to its page', async () => {
+    const f = await fixture()
+    const opened = async () =>
+      Object.fromEntries(
+        await Promise.all(
+          (await f.owner.query(api.notifications.list, { key: DISPLAY })).map(async (n) => [
+            n.text,
+            [n.workspace, (await f.t.query(internal.push._targets, { notificationId: n.id as Id<'notifications'>, now: Date.now() }))?.url],
+          ]),
+        ),
+      )
+    // The workspace shows the plan: its own call, a call for the plan and a word about it are opened there
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan })
+    })
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Which week suits you?' })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.notifications.send, { text: 'The plan is ready', slug: 'plan' })
+    vi.advanceTimersByTime(1000)
+    // A page that is no workspace's is opened as itself
+    await f.laptop.action(api.attention.call, { slug: 'bills', sentence: 'The bills are sorted' })
+    expect(await opened()).toEqual({
+      'Which week suits you?': [f.key, `/w/${f.key}`],
+      'The plan is ready': [f.key, `/w/${f.key}`],
+      'The bills are sorted': [null, '/p/bills'],
+    })
+    // The workspace moves on to another page: its own call, which its seat shows, is still opened there, and the word about the plan at the plan
+    await f.t.run(async (ctx) => {
+      const plan = (await ctx.db.get(f.ids.plan))!
+      const { _id, _creationTime, ...page } = plan
+      const id = await ctx.db.insert('artifacts', { ...page, slug: 'budget', title: 'The budget' })
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: id })
+    })
+    expect(await opened()).toMatchObject({ 'Which week suits you?': [f.key, `/w/${f.key}`], 'The plan is ready': [null, '/p/plan'] })
     vi.clearAllTimers()
   })
 
@@ -825,5 +1119,180 @@ describe('what a call counts for the counts of how It is used', () => {
     await f.framed({ slug: 'plan' })
     await f.owner.mutation(api.workspaces.stop, { key: f.key })
     expect((await ofCalls(f)).map((n) => n.name)).toEqual(['attention.requested', 'attention.requested', 'attention.requested'])
+  })
+})
+
+describe('what a paired screen may do to a workspace', () => {
+  type F = Awaited<ReturnType<typeof fixture>>
+  type As = F['owner']
+  /** What each browser's own display is called, and a grant to send what it saved. */
+  const displayOf = (f: F, as: As) => (as === f.screen ? SCREEN : DISPLAY)
+  const until = async (as: As) => (await as.mutation(api.actions.replayGrant, {})).until
+  const pageId = (f: F, slug: 'plan' | 'bills') => (slug === 'plan' ? f.ids.plan : f.ids.bills)
+  /** The workspace's conversation, `thread-3`, running because It reopened it, which is what Stop above its page stops. */
+  const reopened = async (f: F) => {
+    await f.laptop.mutation(api.machines.runBegan, { for: { harness: 'codex', id: 'thread-3' }, run: 'run-2', modes: ['codex'] })
+    return (await f.owner.query(api.artifacts.get, { slug: 'plan' })).run!.identity
+  }
+  /**
+   * Every public function that a screen's session may call and that acts on a workspace, its
+   * agent, its call, its files or its pages, with what the docs promise a screen there
+   * (what-it-protects.md, "Only your own browsers start an agent"): it may look, and press and
+   * tap on a workspace's page as on any page, and nothing else. `plan` is a page of the
+   * workspace's conversation, and `bills` one of another conversation's, which a screen uses as
+   * it always has. Each refusal is the screen's alone: the owner's browser is let do the same.
+   */
+  const rows: { what: string; screen: 'ok' | 'forbidden'; act: (f: F, as: As) => Promise<unknown> }[] = [
+    { what: 'list the workspaces', screen: 'ok', act: (_, as) => as.query(api.workspaces.list, {}) },
+    { what: 'list the archived ones', screen: 'ok', act: (_, as) => as.query(api.workspaces.archived, {}) },
+    { what: 'look at one', screen: 'ok', act: (f, as) => as.query(api.workspaces.get, { key: f.key }) },
+    {
+      what: 'press on its page',
+      screen: 'ok',
+      act: async (f, as) =>
+        as.mutation(api.actions.submit, {
+          artifactId: f.ids.plan,
+          displayKey: displayOf(f, as),
+          replayUntil: await until(as),
+          envelope: { v: 1, clientActionId: 'pressed-on-plan-1', name: 'pick', payload: '{}', contentVersion: 2, attended: true },
+        }),
+    },
+    {
+      what: 'keep its page’s state',
+      screen: 'ok',
+      act: (f, as) => as.mutation(api.state.store, { artifactId: f.ids.plan, changes: [{ key: 'bed', value: '2' }] }),
+    },
+    {
+      what: 'send files with a press on its page',
+      screen: 'ok',
+      act: async (f, as) =>
+        as.action(api.files.prepare, {
+          artifactId: f.ids.plan,
+          clientActionId: 'pressed-with-a-file',
+          files: [{ name: 'a.png', type: 'image/png', size: 10, sha256: 'd'.repeat(64) }],
+          replayUntil: await until(as),
+        }),
+    },
+    {
+      what: 'be shown the call of its page',
+      screen: 'ok',
+      act: async (f, as) => as.mutation(api.attention.show, { call: (await f.framed({ slug: 'plan' })).call, displayKey: displayOf(f, as) }),
+    },
+    {
+      what: 'answer the call of its page',
+      screen: 'ok',
+      act: async (f, as) => f.answer((await f.framed({ slug: 'plan' })).call, 'move', 'answer-plan-01', as),
+    },
+    { what: 'type above a page of another conversation', screen: 'ok', act: async (f, as) => typeAbove(f, as, 'bills') },
+    {
+      what: 'stop the agent of a page of another conversation',
+      screen: 'ok',
+      act: (f, as) => as.mutation(api.artifacts.stop, { artifactId: f.ids.bills, expectedRun: 'none' }),
+    },
+    {
+      what: 'start one',
+      screen: 'forbidden',
+      act: (f, as) =>
+        as.mutation(api.workspaces.start, {
+          machineId: f.ids.laptop,
+          harness: 'codex',
+          folder: '/home/ana/files',
+          prompt: 'And another',
+          displayKey: displayOf(f, as),
+          clientId: 'start-2-0000',
+        }),
+    },
+    {
+      what: 'type to its agent',
+      screen: 'forbidden',
+      act: async (f, as) =>
+        as.mutation(api.workspaces.message, {
+          key: f.key,
+          text: 'From the TV',
+          displayKey: displayOf(f, as),
+          clientActionId: 'typed-0000001',
+          replayUntil: await until(as),
+        }),
+    },
+    {
+      what: 'send files with what is typed to it',
+      screen: 'forbidden',
+      act: async (f, as) =>
+        as.action(api.files.prepare, {
+          workspace: f.key,
+          clientActionId: 'typed-with-a-file',
+          files: [{ name: 'a.png', type: 'image/png', size: 10, sha256: 'd'.repeat(64) }],
+          replayUntil: await until(as),
+        }),
+    },
+    { what: 'type above its page', screen: 'forbidden', act: async (f, as) => typeAbove(f, as, 'plan') },
+    { what: 'stop it', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.stop, { key: f.key }) },
+    {
+      what: 'stop its agent above its page',
+      screen: 'forbidden',
+      act: async (f, as) => as.mutation(api.artifacts.stop, { artifactId: f.ids.plan, expectedRun: await reopened(f) }),
+    },
+    {
+      what: 'be shown its own call',
+      screen: 'forbidden',
+      act: async (f, as) => as.mutation(api.attention.show, { call: (await f.framed({ key: f.key })).call, displayKey: displayOf(f, as) }),
+    },
+    { what: 'answer its own call', screen: 'forbidden', act: async (f, as) => f.answer((await f.framed({ key: f.key })).call, 'move', 'answer-own-001', as) },
+    {
+      what: 'end its own call by opening it',
+      screen: 'forbidden',
+      act: async (f, as) => as.mutation(api.attention.seen, { call: (await f.laptop.action(api.attention.call, { key: f.key, sentence: SENTENCE })).call }),
+    },
+    { what: 'try again what its page set aside', screen: 'forbidden', act: (f, as) => as.mutation(api.actions.retry, { artifactId: f.ids.plan }) },
+    { what: 'rename it', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.rename, { key: f.key, title: 'Mine now' }) },
+    { what: 'pin it', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.pin, { key: f.key }) },
+    { what: 'unpin it', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.unpin, { key: f.key }) },
+    { what: 'archive it', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.archive, { key: f.key }) },
+    { what: 'bring it back', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.unarchive, { key: f.key }) },
+    { what: 'choose the screen it goes to', screen: 'forbidden', act: (f, as) => as.mutation(api.workspaces.showOn, { key: f.key, displayId: null }) },
+    {
+      what: 'send its page to a screen',
+      screen: 'forbidden',
+      act: async (f, as) => {
+        const shown = (await f.t.run((ctx) => ctx.db.query('displays').collect())).find((d) => d.sessionId === f.ids.screen)!
+        return as.mutation(api.displays.showOn, { displayId: shown._id, slug: 'plan' })
+      },
+    },
+  ]
+  /** Words typed in the box above a page, as the site sends them. */
+  async function typeAbove(f: F, as: As, slug: 'plan' | 'bills') {
+    return as.mutation(api.actions.message, {
+      artifactId: pageId(f, slug),
+      displayKey: displayOf(f, as),
+      clientActionId: `typed-above-${slug}`,
+      text: 'From the television',
+      replayUntil: await until(as),
+    })
+  }
+
+  test.each(rows)('$what: $screen', async ({ screen, act }) => {
+    const f = await fixture()
+    expect(await code(act(f, f.screen))).toBe(screen)
+    if (screen === 'forbidden') expect(await code(act(f, f.owner))).toBe('ok')
+  })
+
+  test('a screen’s Stop above a workspace’s page changes nothing: the agent works on, its call stays open, and what waits for it is kept', async () => {
+    const f = await fixture()
+    const own = await f.framed({ key: f.key })
+    const { actionId } = await f.owner.mutation(api.workspaces.message, {
+      key: f.key,
+      text: 'And the photos too',
+      displayKey: DISPLAY,
+      clientActionId: 'typed-waits-01',
+      replayUntil: await until(f.owner),
+    })
+    const run = await reopened(f)
+    expect(await code(f.screen.mutation(api.artifacts.stop, { artifactId: f.ids.plan, expectedRun: run }))).toBe('forbidden')
+    expect((await f.owner.query(api.artifacts.get, { slug: 'plan' })).run).toMatchObject({ identity: run, stopping: false })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toMatchObject({ id: own.call })
+    expect((await f.t.run((ctx) => ctx.db.get(actionId as Id<'actions'>)))!.delivery).not.toBe('handed_off')
+    // The owner's own browser stops it there, as in the workspace
+    expect(await f.owner.mutation(api.artifacts.stop, { artifactId: f.ids.plan, expectedRun: run })).toEqual({ stopping: true })
+    expect((await f.owner.query(api.workspaces.get, { key: f.key })).call).toBeNull()
   })
 })

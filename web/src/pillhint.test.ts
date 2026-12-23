@@ -122,6 +122,23 @@ describe('the pill’s first word', () => {
     expect(localStorage.getItem('it.pillHint')).toBeNull()
   })
 
+  test('goes from this tab too when it is closed in another tab of the same browser', async () => {
+    await shown()
+    expect(hint()).not.toBeNull()
+    localStorage.setItem('it.pillHint', 'seen')
+    await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key: 'it.pillHint', newValue: 'seen' })))
+    expect(hint()).toBeNull()
+  })
+
+  test('says how much of the foot of the screen it stands over, for as long as it is there, so that what scrolls under it keeps clear of it', async () => {
+    const room = () => document.documentElement.style.getPropertyValue('--pl-note-h')
+    await shown()
+    // Its height, nothing in a stand-in browser, and the gap under it
+    expect(room()).toBe('12px')
+    await click(host.querySelector('[aria-label="Dismiss"]'))
+    expect(room()).toBe('')
+  })
+
   test('opens What’s new, which is then always at hand from the bar’s menu and not from the word', async () => {
     await shown()
     await click(button('What’s new'))
@@ -164,7 +181,7 @@ describe('What’s new', () => {
     expect(host.querySelectorAll('.wn-stage .wn-look-screen')).toHaveLength(3)
     await click(button('Next'))
     expect(title()).toBe('Smoother scrolling')
-    expect(line()).toBe('Glide through your pages with lightweight previews.')
+    expect(line()).toBe('Cards show a still picture of each page, opened or not; a page drawn by its scripts needs a browser on the computer It runs on.')
     // Each card a picture of its page, with its name under it and not in its place
     expect(host.querySelectorAll('.wn-speed .wn-speed-page')).toHaveLength(9)
     expect([...host.querySelectorAll('.wn-speed-page')].every((p) => p.textContent === '')).toBe(true)

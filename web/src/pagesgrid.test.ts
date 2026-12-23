@@ -196,6 +196,13 @@ const row = (label: string) => [...(menu()?.querySelectorAll('button') ?? [])].f
 const box = () => host.querySelector('.cp-words') as HTMLTextAreaElement | null
 const toasts = () => [...host.querySelectorAll('.toast')].map((t) => t.textContent)
 const click = (el: Element) => act(async () => (el as HTMLElement).click())
+/** The site's own question before a page is deleted, as it reads, where one is open. */
+const question = () => {
+  const asking = document.querySelector('.modal-panel.asking')
+  return asking && `${asking.querySelector('.modal-title')!.textContent} ${asking.querySelector('.modal-lede')!.textContent}`
+}
+const answer = (yes: boolean) =>
+  click([...document.querySelectorAll('.modal-panel.asking .modal-actions button')].find((b) => b.textContent === (yes ? 'Delete' : 'Cancel'))!)
 async function key(on: EventTarget, k: string, more: KeyboardEventInit = {}) {
   let event!: KeyboardEvent
   await act(async () => {
@@ -275,6 +282,24 @@ describe('the cards', () => {
     expect(opened).toEqual(['outage', 'brief'])
   })
 
+  test('a card pressed with Ctrl, ⌘ or Shift is left to the browser, which opens its link in a new tab or window', async () => {
+    const opened: string[] = []
+    await draw((p) => opened.push(p.slug))
+    const press = (el: Element, how: MouseEventInit) => {
+      const e = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...how })
+      act(() => void el.dispatchEvent(e))
+      return e.defaultPrevented
+    }
+    expect([
+      press(card('Outage note to customers'), { ctrlKey: true }),
+      press(card('Outage note to customers'), { metaKey: true }),
+      press(titleOf(card('Outage note to customers'))!, { shiftKey: true }),
+    ]).toEqual([false, false, false])
+    expect([opened, went]).toEqual([[], []])
+    expect(press(card('Outage note to customers'), {})).toBe(true)
+    expect(went).toEqual(['/p/outage'])
+  })
+
   test('every workspace and every page that is no workspace’s face is one card, which opens it, the pinned first', async () => {
     await draw()
     expect(names()).toEqual([
@@ -313,6 +338,8 @@ describe('the cards', () => {
     expect(item('Pull request 557').querySelector('.card-screen')).toBeNull()
     const pin = item('This morning’s brief').querySelector('.card-title > .card-pin')
     expect(pin!.getAttribute('aria-label')).toBe('Pinned')
+    // A pin, and not a dot, which says a card finished
+    expect(pin!.querySelector('svg')).not.toBeNull()
     expect(item('This morning’s brief').querySelector('.card-title')!.firstElementChild).toBe(pin)
     expect(item('Outage note to customers').querySelector('.card-pin')).toBeNull()
   })
@@ -469,20 +496,59 @@ describe('a card’s tray', () => {
 
   test('deletes a page only once the person has said yes, and archives a workspace, with Undo', async () => {
     await draw()
-    const asks: string[] = []
-    vi.stubGlobal('confirm', (words: string) => {
-      asks.push(words)
-      return asks.length > 1
-    })
     await click(action('Outage note to customers', 'Delete'))
-    expect(calls('artifacts:remove')).toEqual([])
+    expect(question()).toBe('Delete “Outage note to customers”? It will leave every display.')
+    await answer(false)
+    expect([question(), calls('artifacts:remove')]).toEqual([null, []])
     await click(action('Outage note to customers', 'Delete'))
-    expect(asks).toEqual(['Delete “Outage note to customers”? It will leave every display.', 'Delete “Outage note to customers”? It will leave every display.'])
-    expect(calls('artifacts:remove')).toEqual([{ artifactId: 'id-outage' }])
-    vi.unstubAllGlobals()
+    await answer(true)
+    expect([question(), calls('artifacts:remove')]).toEqual([null, [{ artifactId: 'id-outage' }]])
     await click(action('Three days in Lisbon', 'Archive'))
     expect(calls('workspaces:archive')).toEqual([{ key: LISBON.key }])
     expect(toasts()).toContain('Archived “Three days in Lisbon”.Undo')
+  })
+
+  test('a card archived or deleted with the pointer leaves its place empty until the pointer moves, so that the next card’s tray does not come under it', async () => {
+    await draw()
+    const items = () =>
+      [...host.querySelectorAll('.grid > li')].map((li) => (li.classList.contains('grid-gap') ? 'gap' : li.querySelector('.card-title')?.textContent))
+    const before = items()
+    const at = before.indexOf('Three days in Lisbon')
+    const press = (el: Element, x: number, y: number) =>
+      act(async () => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y })))
+    const point = (x: number, y: number) =>
+      act(async () => void document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: y })))
+    await press(action('Three days in Lisbon', 'Archive'), 300, 200)
+    expect(calls('workspaces:archive')).toEqual([{ key: LISBON.key }])
+    data['workspaces:list'] = [NOTES, PR, RUNS]
+    await draw()
+    // Every other card where it was, and nothing in its place to press
+    expect(items()).toEqual(before.map((name, i) => (i === at ? 'gap' : name)))
+    // The browser says the pointer moved where only the cards moved under it: they stay
+    await point(300, 200)
+    expect(items()[at]).toBe('gap')
+    // The pointer moved: the cards close up
+    await point(330, 200)
+    expect(items()).toEqual(before.filter((name) => name !== 'Three days in Lisbon'))
+    // Deleted the same way, once the person has said yes
+    const outage = items().indexOf('Outage note to customers')
+    await press(action('Outage note to customers', 'Delete'), 500, 400)
+    await answer(true)
+    data['artifacts:list'] = PAGES.filter((p) => p.slug !== 'outage')
+    await draw()
+    expect(items()[outage]).toBe('gap')
+    // The pointer rests where the question was answered, and not where the card was pressed
+    await point(640, 420)
+    await point(641, 421)
+    expect(items()[outage]).toBe('gap')
+    await point(660, 420)
+    expect(items()).not.toContain('gap')
+    // From the keyboard, which rests on no other card, they close up at once
+    await point(0, 0)
+    await click(action('Release notes for version 50', 'Archive'))
+    data['workspaces:list'] = [PR, RUNS]
+    await draw()
+    expect(items()).not.toContain('gap')
   })
 })
 
@@ -771,6 +837,39 @@ describe('a card’s menu', () => {
     expect(calls('workspaces:unarchive')).toEqual([{ key: LISBON.key }])
   })
 
+  test('closes when the person scrolls the grid under it, rather than come to lie over another card, and not when the browser moves the grid by itself as a card comes', async () => {
+    await draw()
+    await ask(card('Three days in Lisbon'))
+    expect(menu()).not.toBeNull()
+    await act(async () => void host.dispatchEvent(new Event('scroll')))
+    expect(menu()).not.toBeNull()
+    await act(async () => {
+      host.dispatchEvent(new Event('wheel'))
+      host.dispatchEvent(new Event('scroll'))
+    })
+    expect(menu()).toBeNull()
+    expect(calls('workspaces:archive')).toEqual([])
+  })
+
+  test('a name half typed is not kept when the grid is hidden, as when an agent brings a page up, and is still being typed when it is back', async () => {
+    await draw()
+    await ask(card('Three days in Lisbon'))
+    await click(row('Rename'))
+    const input = host.querySelector('input.card-title') as HTMLInputElement
+    await typeIn(input, 'Holiday in Rome wi')
+    // The grid hidden: the field is no longer seen, and loses the keys
+    input.checkVisibility = () => false
+    await act(async () => input.blur())
+    expect(calls('workspaces:rename')).toEqual([])
+    input.checkVisibility = () => true
+    expect(host.querySelector('input.card-title')).toBe(input)
+    // Back, the person goes on, and leaves the field for something else, which keeps the name
+    input.focus()
+    await typeIn(input, 'Holiday in Rome with the kids')
+    await act(async () => input.blur())
+    expect(calls('workspaces:rename')).toEqual([{ key: LISBON.key, title: 'Holiday in Rome with the kids' }])
+  })
+
   test('Escape in the field leaves a workspace’s name as it was', async () => {
     await draw()
     await ask(card('Three days in Lisbon'))
@@ -786,19 +885,18 @@ describe('a card’s menu', () => {
     await draw()
     await ask(card('Outage note to customers'))
     expect(rows()).toEqual(['Copy link', 'Pin', 'Delete'])
-    const asks: string[] = []
-    vi.stubGlobal('confirm', (words: string) => {
-      asks.push(words)
-      return asks.length > 1
-    })
     await click(row('Delete'))
-    // Declined, nothing is deleted
-    expect(calls('artifacts:remove')).toEqual([])
+    expect(question()).toBe('Delete “Outage note to customers”? It will leave every display.')
+    // Declined, nothing is deleted, and the keys are back on the card
+    await answer(false)
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(r))
+    })
+    expect([calls('artifacts:remove'), document.activeElement]).toEqual([[], card('Outage note to customers')])
     await ask(card('Outage note to customers'))
     await click(row('Delete'))
-    expect(asks).toEqual(['Delete “Outage note to customers”? It will leave every display.', 'Delete “Outage note to customers”? It will leave every display.'])
+    await answer(true)
     expect(calls('artifacts:remove')).toEqual([{ artifactId: 'id-outage' }])
-    vi.unstubAllGlobals()
     // Once the keys are back on the card the first menu was closed over
     await act(async () => {
       await new Promise((r) => requestAnimationFrame(r))
@@ -812,6 +910,25 @@ describe('a card’s menu', () => {
     })
     expect(menu()).toBeNull()
     expect(document.activeElement).toBe(card('This morning’s brief'))
+  })
+
+  test('a card deleted or archived with the keys hands them to the card that comes into its place, or else the one before it', async () => {
+    await draw()
+    const order = names()
+    const after = (title: string) => order[order.indexOf(title) + 1]
+    // From its menu, asked for with the keys
+    const outage = after('Outage note to customers')!
+    card('Outage note to customers').focus()
+    await act(async () => void card('Outage note to customers').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    await click(row('Delete'))
+    await answer(true)
+    expect(calls('artifacts:remove')).toEqual([{ artifactId: 'id-outage' }])
+    expect(titleOf(document.activeElement!)?.textContent).toBe(outage)
+    // From its tray, with the keys
+    const last = order.at(-1)!
+    action(last, 'Archive').focus()
+    await click(action(last, 'Archive'))
+    expect(titleOf(document.activeElement!)?.textContent).toBe(order.at(-2))
   })
 })
 
@@ -881,6 +998,17 @@ describe('what starts an agent', () => {
     expect(working.textContent).toBe('2 working')
     await click(working)
     expect(filter('Working').getAttribute('aria-pressed')).toBe('true')
+    expect(names()).toEqual(['Test run time', 'Release notes for version 50'])
+  })
+
+  test('the count shows every card it counts, with a filter by agent app taken off', async () => {
+    data['workspaces:list'] = [LISBON, { ...NOTES, harness: 'codex' }, PR, RUNS]
+    await draw()
+    await click(filter('Claude Code'))
+    const working = host.querySelector('.pl-working') as HTMLElement
+    expect(working.textContent).toBe('2 working')
+    await click(working)
+    expect([filter('Working').getAttribute('aria-pressed'), filter('Claude Code').getAttribute('aria-pressed')]).toEqual(['true', 'false'])
     expect(names()).toEqual(['Test run time', 'Release notes for version 50'])
   })
 

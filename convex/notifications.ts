@@ -9,9 +9,11 @@ import { type MutationCtx, mutation, type QueryCtx, query } from './_generated/s
 import { madeAt, record } from './actions'
 import { aim, nameOf, targetOf } from './lib/aim'
 import { artifactBySlug, type Browser, displayByKey, findDisplay, requireBrowser, requireMachine } from './lib/authz'
+import { openCall } from './lib/calls'
 import { counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
+import { workspaceOf } from './lib/workspace'
 import { button } from './schema'
 import { revisionNow } from './state'
 
@@ -150,6 +152,21 @@ async function broadcastsFor(ctx: QueryCtx, userId: Id<'users'>, display: Doc<'d
   return out
 }
 
+/**
+ * The workspace a notification about a page is opened in, as its key, or null where the page is
+ * opened as itself. A notification leads where what it speaks of is shown: to the workspace that
+ * shows the page now, and to the workspace whose own call it told of, which the workspace's seat
+ * shows whichever page it shows. A page its workspace has moved on from is opened as itself, as
+ * the call of such a page is (`attention.open`).
+ */
+export async function shownIn(ctx: QueryCtx, n: Doc<'notifications'>, page: Doc<'artifacts'>): Promise<string | null> {
+  if (!page.machineId || !page.session) return null
+  const ws = await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id)
+  if (!ws || ws.held) return null
+  if (ws.face === page._id) return ws.key
+  return (await openCall(ctx, ws.page))?.notificationId === n._id ? ws.key : null
+}
+
 /** The tray: what this display should show, newest first. */
 export const list = query({
   args: { key: v.string() },
@@ -168,21 +185,24 @@ export const list = query({
           .take(TRAY)
       : []
     const recent = [...(display ? await broadcastsFor(ctx, user._id, display) : []), ...forThis].sort((a, b) => b.createdAt - a.createdAt)
-    const slugs = new Map<string, string | null>()
+    const pages = new Map<string, Doc<'artifacts'> | null>()
     const out = []
     for (const n of recent) {
       if (out.length >= TRAY) break
       if (display && !isFor(n, display)) continue
       if (!display && n.displayId === undefined) continue
-      if (n.artifactId && !slugs.has(n.artifactId)) slugs.set(n.artifactId, (await ctx.db.get(n.artifactId))?.slug ?? null)
+      if (n.artifactId && !pages.has(n.artifactId)) pages.set(n.artifactId, await ctx.db.get(n.artifactId))
+      const page = n.artifactId ? (pages.get(n.artifactId) ?? null) : null
       // What was sent about a page that has since been deleted is shown no more. Deleting the
       // page puts away its notices in bounded steps. Until those finish, none offers a
       // button that can answer nothing.
-      if (n.artifactId && slugs.get(n.artifactId) === null) continue
+      if (n.artifactId && page === null) continue
       out.push({
         id: n._id,
         text: n.text,
-        slug: n.artifactId ? (slugs.get(n.artifactId) ?? null) : null,
+        slug: page?.slug ?? null,
+        // Where it is opened: the workspace that shows what it speaks of, or else its page
+        workspace: page ? await shownIn(ctx, n, page) : null,
         sticky: n.sticky,
         buttons: n.buttons ?? [],
         at: n.createdAt,

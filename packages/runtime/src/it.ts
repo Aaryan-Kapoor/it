@@ -9,6 +9,7 @@ import {
   type ActionEnvelope,
   type ActionProgress,
   CHANNEL_VERSION,
+  isFindKey,
   isStoreKey,
   jsonText,
   LIMITS,
@@ -23,9 +24,10 @@ import {
 import { embeds } from './embeds'
 import { tallness } from './height'
 import { keysLeft } from './keys'
-import { carried, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
+import { carried, keepsKeyboard, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
 import { seat } from './seat'
 import { answerView } from './view'
+import { followTyped, type Typed } from './typed'
 
 interface Config {
   app: string
@@ -88,7 +90,7 @@ let channel = 0
  * answer would wait for ever. A site open on a screen since before It was updated is one, since
  * nothing reloads it.
  */
-let siteDoes: { media: boolean; sound: boolean; opens: boolean; loaded: boolean } | null = null
+let siteDoes: { media: boolean; sound: boolean; opens: boolean; loaded: boolean; finds: boolean } | null = null
 /** What a page is told where the site that framed it does not do what it asked of the microphone or the camera. */
 const RELOAD_FOR_MEDIA = 'Reload It in this browser to use the microphone and camera: It was updated while it was open here.'
 /** What opens the microphone or the camera, which such a site would never answer: each is refused there instead. */
@@ -401,7 +403,9 @@ function receive(message: SiteToPage): void {
   } else if (message.type === 'it:leaving') {
     let carry: unknown = null
     try {
-      carry = carried(document)
+      // With what the person typed of it, for the next document to go on following, but for a great deal of it
+      const stands = typed.standing()
+      carry = { ...carried(document, message.keyboard === true), ...(JSON.stringify(stands).length < 100_000 ? { typed: stands } : {}) }
     } catch {}
     send({ type: 'it:carry', requestId: message.requestId, carry })
   } else if (message.type === 'it:arrive') arrive(message.requestId, message.carry)
@@ -411,6 +415,8 @@ function receive(message: SiteToPage): void {
       (answer) => send({ type: 'it:viewed', requestId: message.requestId, ...answer }),
       () => send({ type: 'it:viewed', requestId: message.requestId, ok: false, why: 'failed' }),
     )
+  // What came may have the page's script clear a field, or close a dialog
+  typed.soon()
 }
 
 // ---------- a newer version of the page (live.ts) ----------
@@ -426,6 +432,7 @@ const loaded = (): Promise<void> =>
 void loaded().then(() => noteAsLoaded(document))
 // And every shadow root the page's script makes, from before any of its scripts has run: a closed one is found nowhere else
 noteShadowRoots(window)
+keepsKeyboard(window)
 
 /**
  * Becomes the version the site names, where this document stands. Answers null when it has, and
@@ -462,6 +469,26 @@ async function advance(to: Extract<SiteToPage, { type: 'it:version' }>): Promise
   return why
 }
 
+// The key that opens It's finder from anywhere on the site is pressed here, where the site cannot
+// hear it. It is told to a site that says it takes it, heard last, once the page's own listeners
+// have had it and not used it, and the browser is kept from taking it for its own search
+addEventListener('keydown', (e) => {
+  if (!siteDoes?.finds || framesCall || !port || !e.isTrusted || e.defaultPrevented || e.isComposing || !isFindKey(e)) return
+  e.preventDefault()
+  post(port, { type: 'it:find' })
+})
+
+// What the person types and chooses is told to the site at once, unasked, and again as it stands
+// no longer (typed.ts). The site keeps the last of it in its tab, for the person to copy where the
+// page is deleted under them: by then this document is gone, and cannot be asked. Not in the small
+// page of a call, which is shown afresh for each call.
+const typed = followTyped(window, (stands, typing) => {
+  if (!port || framesCall) return
+  try {
+    post(port, { type: 'it:carry', carry: { typed: stands }, ...(typing ? {} : { still: true }) })
+  } catch {}
+})
+
 /** How long a document made ready behind another waits for its pictures and its lettering before it says it is to be seen. */
 const ARRIVE_MS = 1200
 
@@ -475,7 +502,8 @@ let toBeSeen = false
  * Puts back what the document before this one was carrying, once this one has drawn itself, and
  * says when it is to be seen. The site may bring what was carried a second time, with what the
  * person did in the old document meanwhile: it is the last that is put back, and at once where
- * this document has already said it is to be seen.
+ * this document has already said it is to be seen. Behind another, it takes no keyboard before its
+ * window is given it.
  */
 function arrive(requestId: string, carry: unknown): void {
   const again = arriving
@@ -483,7 +511,9 @@ function arrive(requestId: string, carry: unknown): void {
   brought = carry
   const put = () => {
     try {
-      putBack(document, brought)
+      putBack(document, brought, true)
+      typed.goOn((brought as { typed?: Typed } | null)?.typed)
+      typed.say()
     } catch {}
   }
   if (toBeSeen) {
@@ -695,6 +725,7 @@ function store(key: string, value: unknown): Promise<unknown> {
   } catch (err) {
     return Promise.reject(err)
   }
+  typed.used(value)
   return new Promise((resolve, reject) => {
     // Taken as it is now: a change the page makes to it afterwards is not what was set
     const setting: Setting = { text, value: JSON.parse(text), answers: [{ resolve, reject }] }
@@ -804,6 +835,7 @@ window.addEventListener('message', (e) => {
     sound: e.data.sound === true,
     opens: e.data.opens === true,
     loaded: typeof e.data.loaded === 'boolean',
+    finds: e.data.finds === true,
   }
   // Where the frame's load reached the site before this document's hello, the site has counted it already
   loadedHere = e.data.loaded === true && document.readyState === 'complete'
@@ -1244,6 +1276,29 @@ function onTheWay(e: Event, capture: boolean, sends = true): void {
     e.preventDefault()
     openedBySite(to.href)
   }
+  // A link to one of the page's own files that asks for it to be downloaded: a browser takes
+  // `download` only from a link of the document's own origin, which a page's own files are not
+  // (SANDBOX), and would show the file in the page's place. So the file is fetched from here and
+  // handed to the browser to download, and the page stays as it was
+  if (to && link.hasAttribute('download') && (to.protocol === 'http:' || to.protocol === 'https:') && to.origin === home) {
+    e.preventDefault()
+    void downloaded(to, link.getAttribute('download') ?? '')
+  }
+}
+/** Downloads one of the page's own files under the name its link gives, or else the file's own. */
+async function downloaded(to: URL, named: string): Promise<void> {
+  try {
+    const answer = await fetch(to.href)
+    if (!answer.ok) throw new Error(`the file answered ${answer.status}`)
+    const kept = URL.createObjectURL(await answer.blob())
+    const a = document.createElement('a')
+    a.href = kept
+    a.download = named.trim() || decodeURIComponent(to.pathname.split('/').pop() ?? '') || 'download'
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(kept), 60_000)
+  } catch (err) {
+    console.warn(`[It] ${to.pathname.split('/').pop()} could not be downloaded: ${err instanceof Error ? err.message : 'it did not arrive'}`)
+  }
 }
 /** What hears links followed: in the window, before the page's handlers and after them, and in a root, after the handlers there. Each is one function, so that putting it back where it is already does nothing. */
 const followedBefore = (e: Event) => onTheWay(e, true)
@@ -1607,6 +1662,7 @@ function action(name: string, data?: unknown, sending?: Sending): Promise<unknow
   // What the person was looking at is as it was when they acted, not when the action leaves
   const at = { clientActionId: id(), contentVersion: versionNow, baseStateRevision: revision }
   const carried = data ?? {}
+  typed.used(carried)
   const post = (payload: unknown) => {
     const envelope: ActionEnvelope = { v: 1, ...at, name, payload }
     return ask({ type: 'it:action', requestId: id(), envelope }).then((result) =>

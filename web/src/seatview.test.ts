@@ -6,9 +6,10 @@
 // typed since.
 import { SANDBOX, TAKES, type WorkspaceFacts } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
-import { act, createElement } from 'react'
+import { act, createElement, type FunctionComponent, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import type { SeatProps } from './workspace-seat'
 
 /** What the site asked of the backend for a call: the showings it asked for, by the call's id. */
 const shown: string[] = []
@@ -86,7 +87,7 @@ let root: Root
 let host: HTMLElement
 const stopped: number[] = []
 let send: (text: string, files: File[]) => Promise<boolean> = async () => true
-async function seat(over: Record<string, unknown> = {}) {
+async function seat(over: Record<string, unknown> = {}, as?: (seat: FunctionComponent<SeatProps>) => FunctionComponent<SeatProps>) {
   const { Seat } = await import('./workspace-seat')
   const { allowedFor } = await import('./workspace-words')
   const props = {
@@ -135,16 +136,17 @@ async function seat(over: Record<string, unknown> = {}) {
     now: NOW,
     ...over,
   }
-  await act(async () => root.render(createElement(Seat, props as never)))
+  await act(async () => root.render(createElement(as ? as(Seat) : Seat, props as never)))
 }
 const box = () => host.querySelector('textarea') as HTMLTextAreaElement
-async function type(text: string) {
-  const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+async function type(text: string, into: HTMLTextAreaElement | HTMLInputElement = box()) {
+  const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(into), 'value')!.set!
   await act(async () => {
-    set.call(box(), text)
-    box().dispatchEvent(new Event('input', { bubbles: true }))
+    set.call(into, text)
+    into.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
+const press = (on: Element, key: string) => act(async () => void on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
 
 beforeEach(async () => {
   shown.length = 0
@@ -268,6 +270,61 @@ describe('what is being typed to a workspace', () => {
   })
 })
 
+test('more than a message takes is kept whole in the box, said to be too long, and not sent until it is shortened', async () => {
+  const sent: string[] = []
+  send = async (t) => {
+    sent.push(t)
+    return true
+  }
+  await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
+  const log = `${'worker 62 processed batch 43\n'.repeat(220)}ERROR: the disk is full`
+  await type(log)
+  expect([box().value, box().maxLength]).toEqual([log, -1])
+  expect(host.querySelector('.ws-box-refused')?.textContent).toBe(
+    `This is ${log.length.toLocaleString('en')} characters, and a message is at most 4,000. Shorten it to send it.`,
+  )
+  await act(async () => box().form!.requestSubmit())
+  expect(sent).toEqual([])
+  expect(box().value).toBe(log)
+  await type(log.slice(-3000))
+  expect(host.querySelector('.ws-box-refused')).toBeNull()
+  await act(async () => box().form!.requestSubmit())
+  expect(sent).toEqual([log.slice(-3000)])
+})
+
+describe('a message sent while another is on its way', () => {
+  const sent: string[] = []
+  beforeEach(() => {
+    sent.length = 0
+    // It cannot be reached: what is sent waits, kept in this browser, until It can be
+    send = (t) => {
+      sent.push(t)
+      return new Promise(() => {})
+    }
+  })
+  const enter = () => act(async () => void box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+
+  test('goes at once after it, and the box is free for the next', async () => {
+    await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
+    await type('Use the staging database')
+    await enter()
+    await type('and do not touch production')
+    await enter()
+    expect(sent).toEqual(['Use the staging database', 'and do not touch production'])
+    expect(box().value).toBe('')
+  })
+
+  test('waits where what is sent starts the agent again, which is one start', async () => {
+    await seat({ open: true, line: { kind: 'failed', text: 'Did not start', after: 'Try again' }, w: { ...W, call: null, waitsOn: null } })
+    await type('Use the staging database')
+    await enter()
+    await type('and do not touch production')
+    await enter()
+    expect(sent).toEqual(['Use the staging database'])
+    expect(box().value).toBe('and do not touch production')
+  })
+})
+
 describe('an agent that called for the person and works on', () => {
   const stops = () => [...host.querySelectorAll('button')].filter((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''))
   test('is offered one Stop in each look of the seat, whatever its line says, and none once nothing runs', async () => {
@@ -289,6 +346,31 @@ describe('an agent that called for the person and works on', () => {
     expect(stops()).toHaveLength(0)
     await seat({ working: false, open: true })
     expect(stops()).toHaveLength(0)
+  })
+})
+
+describe('an agent whose machine is not answering', () => {
+  const stops = () => [...host.querySelectorAll('button')].filter((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''))
+  test('is said so in each look of the seat, as the page’s bar says it, quietly, and is offered Stop for when the machine is back', async () => {
+    const { seatLine } = await import('./workspace-words')
+    const w = { ...W, call: null, waitsOn: null }
+    const line = seatLine(w as never, 'unreachable', NOW)
+    await seat({ w, tone: 'idle', line, working: true })
+    expect(host.querySelector('.ws-cap-line')!.textContent).toBe('studio is not answering · whether Claude Code is still at work is not known')
+    expect(host.querySelector('.ws-seat--cap.is-unreachable')).not.toBeNull()
+    expect(stops()).toHaveLength(1)
+    await seat({ w, tone: 'idle', line, working: true, open: true })
+    expect(host.querySelector('.ws-p-state')!.textContent).toContain('studio is not answering · whether Claude Code is still at work is not known')
+    expect(host.querySelector('.ws-p-state .ws-sdot')!.getAttribute('data-s')).toBe('idle')
+    expect(stops()).toHaveLength(1)
+  })
+
+  test('that finished its turn without a call is not said to be waiting for the person, open or closed', async () => {
+    const { seatLine } = await import('./workspace-words')
+    const w = { ...W, call: null, waitsOn: 'page' as const, said: { text: 'The plan is up', at: NOW } }
+    await seat({ w, tone: 'idle', line: seatLine(w as never, 'idle', NOW), open: true })
+    expect(host.querySelector('.ws-p-state')!.textContent).toContain('Claude Code has finished its turn')
+    expect(host.textContent).not.toContain('Waiting for you')
   })
 })
 
@@ -340,7 +422,7 @@ describe('a call its agent made, in the seat', () => {
     await settle()
     expect(frame()).toBeNull()
     expect(shown).toEqual([])
-    expect(host.querySelector('.call-elsewhere')!.textContent).toBe('Answer on your phone or at your desk.')
+    expect(host.querySelector('.call-elsewhere')!.textContent).toBe('This screen shows the question. A browser paired as yours answers it.')
   })
 
   test('one that ended when the view was opened is kept in sight until it is put away', async () => {
@@ -349,5 +431,469 @@ describe('a call its agent made, in the seat', () => {
     expect(host.querySelector('.call-seen span')!.textContent).toBe(CALL.sentence)
     await act(async () => (host.querySelector('.call-seen button') as HTMLButtonElement).click())
     expect(put).toBe(1)
+  })
+})
+
+describe('renaming the workspace from its seat', () => {
+  const renamed: string[] = []
+  const sent: string[] = []
+  /** The seat as the view holds it: Rename in its menu opens it and asks for the name at once. */
+  let Held: FunctionComponent<SeatProps> | null = null
+  const held = (Seat: FunctionComponent<SeatProps>) =>
+    (Held ??= (props: SeatProps) => {
+      const [renaming, setRenaming] = useState(true)
+      return createElement(Seat, { ...props, renaming, setRenaming })
+    })
+  const field = () => host.querySelector('input.ws-rename') as HTMLInputElement | null
+  const name = () => host.querySelector('.ws-title-btn') as HTMLButtonElement | null
+  async function opened(over: Record<string, unknown> = {}) {
+    const { allowedFor } = await import('./workspace-words')
+    const w = { ...W, call: null, waitsOn: null, ...(over.w as object) }
+    await seat(
+      {
+        open: true,
+        line: { kind: 'idle', text: 'Done' },
+        w,
+        menu: { w, allowed: allowedFor('owner'), open: false, onOpen: () => {}, onRename: (t: string) => void renamed.push(t) },
+      },
+      held,
+    )
+  }
+  beforeEach(() => {
+    Held = null
+    renamed.length = 0
+    sent.length = 0
+    send = async (t) => {
+      sent.push(t)
+      return true
+    }
+  })
+
+  test('the seat opened by Rename gives the keyboard to the name, which Enter keeps, and nothing goes to the agent', async () => {
+    await opened()
+    expect(document.activeElement).toBe(field())
+    expect(field()!.value).toBe('Q4 numbers')
+    // Chosen whole, so that what is typed takes its place
+    expect([field()!.selectionStart, field()!.selectionEnd]).toEqual([0, 'Q4 numbers'.length])
+    await type('Q4 for the board', field()!)
+    await press(field()!, 'Enter')
+    expect(renamed).toEqual(['Q4 for the board'])
+    expect(sent).toEqual([])
+    expect(box().value).toBe('')
+    // The keyboard is given back to the name, where the field was
+    expect(field()).toBeNull()
+    expect(document.activeElement).toBe(name())
+  })
+
+  test('Escape, and a name left empty, leave the name as it was', async () => {
+    await opened()
+    await type('Something else', field()!)
+    await press(field()!, 'Escape')
+    expect(field()).toBeNull()
+    expect(document.activeElement).toBe(name())
+    await act(async () => name()!.click())
+    await type('   ', field()!)
+    await press(field()!, 'Enter')
+    expect(renamed).toEqual([])
+    expect(sent).toEqual([])
+  })
+
+  test('a name the agent gives meanwhile is shown while nothing is typed, and is not put back when the field is left', async () => {
+    await opened()
+    await opened({ w: { title: 'Board pack' } })
+    expect(field()!.value).toBe('Board pack')
+    await act(async () => box().focus())
+    expect(field()).toBeNull()
+    expect(renamed).toEqual([])
+    // What the person typed is theirs, whatever the agent names it meanwhile
+    await act(async () => name()!.click())
+    await type('Mine', field()!)
+    await opened({ w: { title: 'Board pack, final' } })
+    expect(field()!.value).toBe('Mine')
+    await press(field()!, 'Enter')
+    expect(renamed).toEqual(['Mine'])
+  })
+})
+
+describe('the seat’s menu', () => {
+  const view = { width: 1280, height: 800 }
+  test('opens the other way where a page placed the seat with no room for it the way it was laid, and stays within the window', async () => {
+    const { menuFit } = await import('./workspace-seat')
+    // A seat placed at the page's top: the menu laid upward would be above the window
+    expect(menuFit({ top: -329, left: 60, width: 284, height: 339 }, { top: 16, bottom: 156 }, view)).toEqual({ flip: 'down', most: null, dx: 0 })
+    // At the bottom, as the seat floats, it opens upward as it is laid
+    expect(menuFit({ top: 300, left: 900, width: 284, height: 339 }, { top: 647, bottom: 784 }, view)).toEqual({ flip: null, most: null, dx: 0 })
+    // In a short window with no room either way, it keeps the side with more and scrolls there
+    expect(menuFit({ top: -200, left: 900, width: 284, height: 339 }, { top: 150, bottom: 290 }, { width: 1280, height: 420 })).toEqual({
+      flip: null,
+      most: 134,
+      dx: 0,
+    })
+    // Hanging past the window's left edge from a seat placed against it, it is moved in
+    expect(menuFit({ top: 200, left: -20, width: 284, height: 339 }, { top: 560, bottom: 680 }, view)).toEqual({ flip: null, most: null, dx: 28 })
+  })
+})
+
+describe('the conversation in the open seat', () => {
+  const said = (n: number, who: 'agent' | 'person' = 'agent') =>
+    Array.from({ length: n }, (_, i) => ({ id: `m${i}`, who: i === 0 ? ('person' as const) : who, text: `Line ${i}`, at: NOW + i }))
+  const body = () => host.querySelector('.ws-p-body') as HTMLElement
+  /** The body as laid out, which a stand-in browser does not lay out: this tall, in a window this tall. */
+  const laid = (tall: number) => {
+    Object.defineProperty(body(), 'scrollHeight', { value: tall, configurable: true })
+    Object.defineProperty(body(), 'clientHeight', { value: 300, configurable: true })
+  }
+  const scrolled = (top: number) =>
+    act(async () => {
+      body().scrollTop = top
+      body().dispatchEvent(new Event('scroll'))
+    })
+  const open = (conversation: unknown[]) => seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null }, conversation })
+
+  test('keeps the newest in view however tall it is while the person is at the bottom, and leaves them where they read back', async () => {
+    await open(said(2))
+    laid(1000)
+    await open(said(3))
+    expect(body().scrollTop).toBe(1000)
+    // Read back: what the agent says next leaves the person where they are
+    await scrolled(200)
+    laid(1600)
+    await open(said(4))
+    expect(body().scrollTop).toBe(200)
+    // Back at the bottom, a message far taller than the window is followed all the same
+    await scrolled(1300)
+    laid(2500)
+    await open(said(5))
+    expect(body().scrollTop).toBe(2500)
+    // What the person sends brings them to the bottom from anywhere
+    await scrolled(500)
+    laid(2600)
+    await open([...said(5), { id: 'mine', who: 'person', text: 'And the June file', at: NOW + 9 }])
+    expect(body().scrollTop).toBe(2600)
+  })
+})
+
+describe('the agent’s lines of what it was doing', () => {
+  const m = (id: string, who: 'person' | 'agent', at: number, delivery?: { is: 'saved' }) => ({ id, who, text: id, at, ...(delivery ? { delivery } : {}) })
+  const d = (text: string, at: number) => ({ text, at })
+  const order = (told: ({ said: { id: string } } | { doing: { text: string }[] })[]) =>
+    told.map((t) => ('said' in t ? t.said.id : `[${t.doing.map((l) => l.text).join(', ')}]`))
+
+  test('stand among the messages where each came, a run of them with no message between kept together', async () => {
+    const { toldInOrder } = await import('./workspace-seat')
+    const said = [
+      m('Plan the party', 'person', 0),
+      m('Leeds is 95 a head.', 'agent', 30),
+      m('Move the drinks', 'person', 40),
+      m('Drinks are at the bar.', 'agent', 70),
+    ]
+    const lines = [d('Pricing Leeds', 10), d('Reading the menu', 20), d('Moving the drinks', 50), d('Checking the bar', 70)]
+    expect(order(toldInOrder(said, lines))).toEqual([
+      'Plan the party',
+      '[Pricing Leeds, Reading the menu]',
+      'Leeds is 95 a head.',
+      'Move the drinks',
+      '[Moving the drinks]',
+      'Drinks are at the bar.',
+      // Heard in the same moment as a message, after it
+      '[Checking the bar]',
+    ])
+  })
+
+  test('are never put after what this browser still holds, which is the person’s newest whatever its own clock says', async () => {
+    const { toldInOrder } = await import('./workspace-seat')
+    // This browser's clock is a minute behind It's
+    const said = [m('Plan the party', 'person', 60_000), m('Leeds is 95 a head.', 'agent', 90_000), m('And Bolton?', 'person', 45_000, { is: 'saved' })]
+    expect(order(toldInOrder(said, [d('Pricing Leeds', 70_000), d('Pricing Bolton', 100_000)]))).toEqual([
+      'Plan the party',
+      '[Pricing Leeds]',
+      'Leeds is 95 a head.',
+      '[Pricing Bolton]',
+      'And Bolton?',
+    ])
+  })
+
+  test('are folded in the open seat where each run came, after the agent’s words as after the person’s', async () => {
+    const said = [m('Plan the party', 'person', NOW), m('Leeds is 95 a head.', 'agent', NOW + 30), m('Bolton is 104 a head.', 'agent', NOW + 60)]
+    await seat({
+      open: true,
+      line: { kind: 'idle', text: 'Done' },
+      w: { ...W, call: null, waitsOn: null },
+      conversation: said,
+      doings: [d('Pricing Leeds', NOW + 10), d('Pricing Bolton', NOW + 40), d('Checking the coach', NOW + 50)],
+    })
+    const rows = [...host.querySelectorAll('.ws-p-body > *')].map((r) =>
+      r.matches('.ws-m-trace') ? `[${[...r.querySelectorAll('div span')].map((s) => s.textContent).join(', ')}]` : r.firstChild?.textContent,
+    )
+    expect(rows).toEqual(['Plan the party', '[Pricing Leeds]', 'Leeds is 95 a head.', '[Pricing Bolton, Checking the coach]', 'Bolton is 104 a head.'])
+  })
+})
+
+describe('a stop asked while It cannot be reached', () => {
+  test('is not said to be stopping, nor asked again, until It has it', async () => {
+    await seat({ open: true, working: true, line: { kind: 'working', text: 'Migrating' }, stopAsked: true, w: { ...W, call: null, waitsOn: null } })
+    const stop = host.querySelector('.ws-p-state .ws-stopb') as HTMLButtonElement
+    expect(stop.textContent?.trim()).toBe('Stop')
+    expect(stop.disabled).toBe(true)
+    // It has it, and says the run is being stopped
+    await seat({ open: true, working: true, line: { kind: 'working', text: 'Migrating' }, w: { ...W, call: null, waitsOn: null, stopping: true } })
+    expect((host.querySelector('.ws-p-state .ws-stopb') as HTMLButtonElement).textContent?.trim()).toBe('Stopping…')
+  })
+
+  test('is said to be on its way, with the tab to keep open, once it has been for longer than an answer takes, and no longer once It has it', async () => {
+    const { useStopSending } = await import('./workspace')
+    const { SENDING_SAID_MS } = await import('./pages')
+    let sending: boolean[] = []
+    const Probe = ({ asked, stopping }: { asked: boolean; stopping: boolean }) => {
+      sending.push(useStopSending(asked, stopping))
+      return null
+    }
+    vi.useFakeTimers()
+    try {
+      await act(async () => root.render(createElement(Probe, { asked: true, stopping: false })))
+      expect(sending.at(-1)).toBe(false)
+      await act(async () => void vi.advanceTimersByTime(SENDING_SAID_MS + 10))
+      expect(sending.at(-1)).toBe(true)
+      await act(async () => root.render(createElement(Probe, { asked: true, stopping: true })))
+      expect(sending.at(-1)).toBe(false)
+      // Answered at once, nothing was said at all
+      sending = []
+      await act(async () => root.render(createElement(Probe, { asked: false, stopping: false })))
+      await act(async () => root.render(createElement(Probe, { asked: true, stopping: false })))
+      await act(async () => root.render(createElement(Probe, { asked: false, stopping: true })))
+      await act(async () => void vi.advanceTimersByTime(SENDING_SAID_MS + 10))
+      expect(sending.every((s) => !s)).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+test('Stop names its keys as this system writes them', async () => {
+  // The stand-in browser is no Mac
+  await seat({ working: true, w: { ...W, call: null, waitsOn: null }, line: { kind: 'working', text: 'Migrating' } })
+  expect(host.querySelector('.ws-stopx')!.getAttribute('title')).toBe('Stop (Ctrl .)')
+  await seat({ working: true, open: true, w: { ...W, call: null, waitsOn: null }, line: { kind: 'working', text: 'Migrating' } })
+  expect(host.querySelector('.ws-stopb')!.getAttribute('title')).toBe('Stop (Ctrl .)')
+})
+
+test('Copy the command shows the copy icon, and not the link of Copy link', async () => {
+  const { allowedFor } = await import('./workspace-words')
+  const w = { ...W, call: null, waitsOn: null }
+  await seat({
+    open: true,
+    w,
+    line: { kind: 'idle', text: 'Done' },
+    menu: { w, allowed: allowedFor('owner'), open: true, onOpen: () => {}, conversation: 'c0ffee00-0000-4000-8000-000000000000' },
+  })
+  const row = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('.ws-menu [role="menuitem"]')].find((b) => b.textContent?.includes(name))!
+  await act(async () => row('Continue in a terminal').click())
+  expect(row('Copy the command').querySelector('svg')!.innerHTML).not.toBe(row('Copy link').querySelector('svg')!.innerHTML)
+  expect(row('Copy the command').querySelector('svg rect')).not.toBeNull()
+})
+
+test('words in a language written from right to left are laid out from the right', async () => {
+  await seat({
+    open: true,
+    w: { ...W, call: null, waitsOn: null },
+    line: { kind: 'idle', text: 'Done' },
+    conversation: [
+      { id: 'a', who: 'person', text: 'שלום', at: NOW },
+      { id: 'b', who: 'agent', text: 'הכנתי את הדוח.', at: NOW + 1 },
+    ],
+  })
+  expect(host.querySelector('.ws-m-you')!.getAttribute('dir')).toBe('auto')
+  expect(host.querySelector('.ws-m-agent')!.getAttribute('dir')).toBe('auto')
+})
+
+test('closed with the keyboard, the open seat gives the keyboard to the button that opens it again', async () => {
+  const w = { ...W, call: null, waitsOn: null }
+  await seat({ open: true, w, line: { kind: 'idle', text: 'Done' } })
+  box().focus()
+  await seat({ open: false, w, line: { kind: 'idle', text: 'Done' } })
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Open the conversation')
+  // And where it is placed on the page
+  await seat({ open: true, w, line: { kind: 'idle', text: 'Done' } })
+  box().focus()
+  await seat({ open: false, w, line: { kind: 'idle', text: 'Done' }, placement: { placed: true, style: {} } })
+  expect(document.activeElement?.getAttribute('aria-label')).toBe('Open the conversation')
+})
+
+test('the seat’s menu is moved through with the arrows, Home and End', async () => {
+  const { allowedFor } = await import('./workspace-words')
+  const w = { ...W, call: null, waitsOn: null }
+  await seat({ w, line: { kind: 'idle', text: 'Done' }, menu: { w, allowed: allowedFor('owner'), open: true, onOpen: () => {} } })
+  const menu = host.querySelector('.ws-menu') as HTMLElement
+  const rows = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  const key = (k: string) =>
+    act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })))
+  // The keyboard goes into the menu a frame after it opens
+  await act(async () => void (await new Promise((r) => requestAnimationFrame(r))))
+  expect(document.activeElement).toBe(rows[0])
+  await key('ArrowDown')
+  expect(document.activeElement).toBe(rows[1])
+  await key('End')
+  expect(document.activeElement).toBe(rows.at(-1))
+  await key('ArrowDown')
+  expect(document.activeElement).toBe(rows[0])
+  await key('ArrowUp')
+  expect(document.activeElement).toBe(rows.at(-1))
+  await key('Home')
+  expect(document.activeElement).toBe(rows[0])
+})
+
+test('the open seat’s box takes the keyboard at the end of what was typed already, so that typing goes on from there', async () => {
+  const w = { ...W, call: null, waitsOn: null }
+  const { changeDraft } = await import('./attach')
+  changeDraft(W.key, () => ({ text: 'Keep the budget under 500', files: [], failed: null }))
+  await seat({ open: true, w, line: { kind: 'idle', text: 'Done' } })
+  expect(document.activeElement).toBe(box())
+  expect([box().selectionStart, box().selectionEnd]).toEqual([25, 25])
+})
+
+test('a message says the day it was sent where that was not today', async () => {
+  const { timeOf } = await import('./workspace-seat')
+  const now = new Date(2026, 11, 15, 10, 0).getTime()
+  const at = (d: number, h: number) => new Date(2026, 11, d, h, 21).getTime()
+  const time = (h: number) => new Date(2026, 11, 15, h, 21).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()
+  expect(timeOf(at(15, 3), now)).toBe(time(3))
+  expect(timeOf(at(14, 15), now)).toBe(`yesterday, ${time(15)}`)
+  expect(timeOf(at(11, 15), now)).toBe(`${new Date(at(11, 15)).toLocaleDateString(undefined, { weekday: 'short' })}, ${time(15)}`)
+  expect(timeOf(at(1, 15), now)).toBe(`${new Date(at(1, 15)).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, ${time(15)}`)
+})
+
+describe('on a phone', () => {
+  /** The window as a phone's: its media queries match. */
+  const phone = (on: boolean) => {
+    if (on) window.matchMedia = ((query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {} })) as never
+    else delete (window as { matchMedia?: unknown }).matchMedia
+  }
+  beforeEach(() => {
+    phone(true)
+    localStorage.removeItem('it.seatCorner')
+  })
+  afterEach(() => phone(false))
+  const rest = () => host.querySelector('.ws-rest-b') as HTMLButtonElement
+  const said = () => document.getElementById(rest().getAttribute('aria-describedby')!)?.textContent
+  const idle = { w: { ...W, call: null, waitsOn: null }, line: { kind: 'idle', text: 'Here is the plan' }, tone: 'idle' }
+
+  test('the seat at rest is a round button in the bottom right corner, named for what it opens and described by how the agent stands, which opens the seat', async () => {
+    const opened: boolean[] = []
+    await seat({ ...idle, working: true, line: { kind: 'working', text: 'Reading the files' }, tone: 'working', onOpen: (o: boolean) => void opened.push(o) })
+    expect(host.querySelector('.ws-seat--cap')).toBeNull()
+    expect(host.querySelector('.ws-seat--button')!.getAttribute('data-corner')).toBe('br')
+    expect(rest().getAttribute('aria-label')).toBe('Open the conversation with Claude Code')
+    expect(rest().getAttribute('data-s')).toBe('working')
+    expect(said()).toBe('Reading the files')
+    // Stop and the way to Pages are in the seat it opens, and not over the page
+    expect(host.querySelector('.ws-stopx, .ws-cap-home')).toBeNull()
+    await act(async () => rest().click())
+    expect(opened).toEqual([true])
+    await seat({ ...idle, open: true, working: true, line: { kind: 'working', text: 'Reading the files' } })
+    expect(host.querySelector('.ws-seat--open .ws-stopb')).not.toBeNull()
+    expect(host.querySelector('.ws-seat--open .ws-p-home')).not.toBeNull()
+  })
+
+  test('a page that says where the seat goes has it there, as on a computer', async () => {
+    await seat({ ...idle, placement: { placed: true, style: {} } })
+    expect(host.querySelector('.ws-seat--placed')).not.toBeNull()
+    expect(rest()).toBeNull()
+  })
+
+  test('a call with a small page is shown whole beside the button, under the shield while the seat settles, and one that is its sentence says it there', async () => {
+    await seat({ settling: true })
+    await act(async () => void (await new Promise((r) => setTimeout(r, 20))))
+    const section = host.querySelector('.ws-seat--button')!
+    expect(section.querySelector('.call .call-sentence')!.textContent).toBe(CALL.sentence)
+    expect(section.querySelector('.call iframe')).not.toBeNull()
+    expect(section.querySelector('.ws-shield')).not.toBeNull()
+    expect(rest().getAttribute('data-s')).toBe('needs')
+    expect(said()).toBe(`Needs you. ${CALL.sentence}`)
+    // Its sentence alone, beside the button, which opens the seat
+    const opened: boolean[] = []
+    await seat({ w: { ...W, call: { ...CALL, framed: false } }, onOpen: (o: boolean) => void opened.push(o) })
+    expect(host.querySelector('.ws-rest-sentence')!.textContent).toBe(CALL.sentence)
+    expect(host.querySelector('.ws-rest-away')).toBeNull()
+    await act(async () => (host.querySelector('.ws-rest-sentence') as HTMLButtonElement).click())
+    expect(opened).toEqual([true])
+    // One that ended as the view was opened stays beside it until it is put away
+    let put = 0
+    await seat({ ...idle, seenCall: { ...CALL, framed: false }, onPutAway: () => void put++ })
+    expect(host.querySelector('.ws-rest-sentence')!.textContent).toBe(CALL.sentence)
+    await act(async () => (host.querySelector('.ws-rest-away') as HTMLButtonElement).click())
+    expect(put).toBe(1)
+  })
+
+  test('a finger moves the button to the corner it lets go of it nearest, which this browser keeps, and the move opens nothing', async () => {
+    const opened: boolean[] = []
+    host.className = 'ws'
+    host.getBoundingClientRect = () => ({ left: 0, top: 0, width: 390, height: 844, right: 390, bottom: 844, x: 0, y: 0, toJSON: () => ({}) })
+    const props = { ...idle, onOpen: (o: boolean) => void opened.push(o) }
+    await seat(props)
+    const finger = (type: string, x: number, y: number) =>
+      act(async () => void rest().dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y })))
+    // A finger that hardly moves presses it
+    await finger('pointerdown', 350, 730)
+    await finger('pointermove', 354, 733)
+    await finger('pointerup', 354, 733)
+    await act(async () => rest().click())
+    expect(opened).toEqual([true])
+    await finger('pointerdown', 350, 730)
+    await finger('pointermove', 200, 400)
+    expect(host.querySelector<HTMLElement>('.ws-seat--button')!.style.translate).toBe('-150px -330px')
+    await finger('pointermove', 40, 120)
+    await finger('pointerup', 40, 120)
+    await act(async () => rest().click())
+    expect(opened).toEqual([true])
+    expect(host.querySelector<HTMLElement>('.ws-seat--button')!.style.translate).toBe('')
+    expect(host.querySelector('.ws-seat--button')!.getAttribute('data-corner')).toBe('tl')
+    expect(localStorage.getItem('it.seatCorner')).toBe('tl')
+    // Drawn afresh, it is where it was left
+    act(() => root.unmount())
+    root = createRoot(host)
+    await seat(props)
+    expect(host.querySelector('.ws-seat--button')!.getAttribute('data-corner')).toBe('tl')
+  })
+
+  test('steps aside while the person types in the page with the keyboard up, unless a call is to be answered there', async () => {
+    const face = document.body.appendChild(document.createElement('div'))
+    face.className = 'ws-face'
+    const frame = face.appendChild(document.createElement('iframe'))
+    const tall = window.innerHeight
+    const resize = (h: number) =>
+      act(async () => {
+        for (const on of [window, globalThis]) Object.defineProperty(on, 'innerHeight', { value: h, configurable: true })
+        window.dispatchEvent(new Event('resize'))
+      })
+    try {
+      await seat(idle)
+      frame.focus()
+      await resize(tall)
+      expect(rest()).not.toBeNull()
+      // The keyboard comes up over the page's own field
+      await resize(Math.round(tall * 0.55))
+      expect(rest()).toBeNull()
+      // What the agent says is still said aloud meanwhile
+      expect(host.querySelector('.ws-seat--button [role="status"]')!.textContent).toBe('Here is the plan')
+      // A call to be answered is shown all the same
+      await seat({ w: W })
+      expect(host.querySelector('.ws-seat--button .call')).not.toBeNull()
+      expect(rest()).not.toBeNull()
+      // The keyboard goes, and the button is back
+      await seat(idle)
+      await resize(tall)
+      expect(rest()).not.toBeNull()
+    } finally {
+      for (const on of [window, globalThis]) Object.defineProperty(on, 'innerHeight', { value: tall, configurable: true })
+      face.remove()
+    }
+  })
+
+  test('the corner a point is nearest', async () => {
+    const { nearestCorner } = await import('./workspace-seat')
+    expect(nearestCorner(380, 800, 390, 844)).toBe('br')
+    expect(nearestCorner(10, 800, 390, 844)).toBe('bl')
+    expect(nearestCorner(380, 10, 390, 844)).toBe('tr')
+    expect(nearestCorner(10, 10, 390, 844)).toBe('tl')
   })
 })

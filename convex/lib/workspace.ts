@@ -21,6 +21,13 @@ export const pageSlugOf = (key: string): string => `.${key}`
 /** The workspace's id, from its own record. */
 export const keyOfPage = (page: Doc<'artifacts'>): string | null => (page.workspace !== undefined && page.slug.startsWith('.') ? page.slug.slice(1) : null)
 
+/** The page a workspace shows, where its conversation has opened one and still has it. */
+export async function faceOf(ctx: QueryCtx, ws: Doc<'workspaces'>): Promise<Doc<'artifacts'> | null> {
+  const face = ws.face ? await ctx.db.get(ws.face) : null
+  if (!face || face.currentVersion === undefined || face.machineId !== ws.machineId) return null
+  return face.session?.harness === ws.harness && face.session.id === ws.conversation ? face : null
+}
+
 /** The workspace a conversation on a machine is bound to, where it is one's. */
 export async function workspaceOf(ctx: QueryCtx, machineId: Id<'machines'>, harness: string, conversation: string): Promise<Doc<'workspaces'> | null> {
   return ctx.db
@@ -132,6 +139,26 @@ export async function faceOnBinding(ctx: MutationCtx, ws: Doc<'workspaces'>) {
   if (!last) return
   const d = ws.showOn !== undefined ? await ctx.db.get(ws.showOn) : null
   await showFace(ctx, ws, last, d && d.showing?.artifactId === last._id ? [d._id] : [])
+}
+
+/**
+ * A page is being removed. Where it is the page a workspace shows, the workspace shows the page
+ * its conversation opened last of those it still has, as when it was bound, or none where it has
+ * none left: the workspace does not go back to its words while one of its pages is there.
+ */
+export async function faceGoes(ctx: MutationCtx, page: Doc<'artifacts'>) {
+  if (!page.machineId || !page.session || page.workspace !== undefined) return
+  const ws = await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id)
+  if (!ws || ws.face !== page._id || ws.conversation === undefined) return
+  const pages = await ctx.db
+    .query('artifacts')
+    .withIndex('by_user_conversation', (q) => q.eq('userId', ws.userId).eq('session.harness', ws.harness).eq('session.id', ws.conversation))
+    .take(QUOTA.artifacts)
+  let last: Doc<'artifacts'> | null = null
+  for (const p of pages)
+    if (p._id !== page._id && p.machineId === ws.machineId && p.workspace === undefined && p.currentVersion !== undefined && p.openedAt !== undefined)
+      if (!last || p.openedAt > (last.openedAt ?? 0)) last = p
+  await ctx.db.patch(ws._id, { face: last?._id })
 }
 
 /**

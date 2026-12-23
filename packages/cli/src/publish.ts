@@ -771,10 +771,11 @@ export async function publish(input: {
         done.version === 1 || input.take ? `This ${NOUN.one} was given to` : `This ${NOUN.one} was published from`,
         'publish it again with --take, and with IT_HARNESS and IT_SESSION set to your own app and conversation.',
       )
-      // The page stays another conversation's, the one that made it: said, with what to do about it,
-      // or the agent tells its person to click and then never hears of it
+      // The page stays another conversation's: the one that made it, or one that took it over since,
+      // even from this one. Said as the one that has it, with what to do about it, or the agent tells
+      // its person to click and then never hears of it
       const stays = done.elsewhere
-        ? `What is done on this ${NOUN.one} goes to another conversation, the one that made it, and not to this one. If the person is to be answered here, publish it again with --take.`
+        ? `What is done on this ${NOUN.one} goes to another conversation, the one that has it now, and not to this one. If the person is to be answered here, publish it again with --take.`
         : done.took
           ? `This ${NOUN.one} was another conversation’s, and is this one’s now: what is done on it comes here.`
           : claimed === 'took'

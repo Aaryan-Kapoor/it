@@ -9,7 +9,7 @@ import { TAKES } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
-import { FilesSent } from './attach'
+import { changeDraft, draftOf, FilesSent } from './attach'
 import { copy, Mark } from './brand'
 import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
@@ -21,7 +21,7 @@ import { ownerOf } from './media'
 import { Mounts } from './mount'
 import { say } from './notifications'
 import { refusedClick, refusedLately, thisSession } from './outbox'
-import { ActionStatus, RefusedClick, RefusedLately, type Turn, useUnreachable } from './pages'
+import { ActionStatus, RefusedClick, RefusedLately, SENDING_SAID_MS, type Turn, useUnreachable } from './pages'
 import { progressFor } from './progress'
 import type { PageConnection } from './readiness'
 import { useSeat } from './seat'
@@ -41,7 +41,22 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { I, type MenuProps, openSearch, Rename, Seat, SeatMenu, seatClock, TypeBox, Who } from './workspace-seat'
+import {
+  I,
+  type MenuProps,
+  menuKeys,
+  openSearch,
+  Seat,
+  SeatMenu,
+  STOP_KEY,
+  seatClock,
+  Title,
+  TypeBox,
+  timeOf,
+  toldInOrder,
+  useNewest,
+  Who,
+} from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -51,6 +66,7 @@ import {
   type FailureWords,
   failureOf,
   hasSpoken,
+  OUT_OF_REACH,
   type Remedy,
   resumeCommand,
   type Said,
@@ -68,7 +84,7 @@ import {
 
 /** What the remedies of a failed start are asked of before the workspace is there, which is nothing. */
 const NO_WORKSPACE: Again = { key: '', title: '', harness: '', via: null, machine: { id: '', name: null }, folderPath: '', mode: null }
-const NO_FAILURE: FailureWords = { headline: '', happened: '', todo: '', step: '', short: '', remedies: [], showsInTerminal: false }
+const NO_FAILURE: FailureWords = { headline: '', state: '', mark: '', happened: '', todo: '', step: '', short: '', remedies: [], showsInTerminal: false }
 
 /** The workspace at `/w/<key>`. */
 export function WorkspaceView({ workspaceKey }: { workspaceKey: string }) {
@@ -90,7 +106,7 @@ class NoSuchBoundary extends Component<{ children: ReactNode }, { gone: boolean 
     if (!this.state.gone) return this.props.children
     return (
       <main className="ws ws-gone" role="alert">
-        <p>There is no such workspace. It may have been made room for, or this link is for another It.</p>
+        <p>There is no such workspace. It may have been removed to make room for a new one, since It keeps five hundred, or this link is for another It.</p>
         <button type="button" onClick={() => navigate('/')}>
           Back to Pages
         </button>
@@ -128,8 +144,12 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     if (!w) return
     // A workspace that has its page when it is opened shows it at once, with no change
     if (phase === null) setPhase(hasFace ? 'page' : 'forming')
-    else if (phase === 'forming' && hasFace) setPhase('changing')
-    else if (phase !== 'forming' && !hasFace) setPhase('forming')
+    else if (phase === 'forming' && hasFace) {
+      setPhase('changing')
+      // The box the person is typing in goes with the conversation: the seat opens with what they
+      // typed, and its box takes the keyboard as it appears, so that what they type goes on there
+      if (document.activeElement?.closest('.ws-dock')) setSeatOpen(true)
+    } else if (phase !== 'forming' && !hasFace) setPhase('forming')
   }, [w, hasFace, phase])
 
   const [seatOpen, setSeatOpen] = useState(false)
@@ -137,6 +157,23 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const [renaming, setRenaming] = useState(false)
   const [seatShown, setSeatShown] = useState(false)
   const [focusDock, setFocusDock] = useState(0)
+  // What was typed to the agent in the bar of the page it shows, at the page's own address, and not
+  // sent, is the workspace's, as the page is: it goes into the workspace's box, after anything
+  // typed there, and the seat opens with it
+  const pageId = page?.id
+  useEffect(() => {
+    if (!pageId || !allowed.type) return
+    const was = `page ${user} ${pageId}`
+    const typed = draftOf(was)
+    if (!typed.text.trim() && !typed.files.length && !typed.failed) return
+    changeDraft(wkey, (d) => ({
+      text: [d.text, typed.text].filter((t) => t.trim()).join('\n\n'),
+      files: [...d.files, ...typed.files],
+      failed: d.failed ?? typed.failed,
+    }))
+    changeDraft(was, () => ({ text: '', files: [], failed: null }))
+    setSeatOpen(true)
+  }, [pageId, user, wkey, allowed.type])
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
 
@@ -244,13 +281,15 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const lastEscape = useRef(0)
   const statusNow = status
   const stop = useCallback(() => {
-    if (!w || !allowed.stop) return
+    // Not asked a second time while one is on its way
+    if (!w || !allowed.stop || controls.stopping) return
     used('stop_pressed')
     void controls.stop({ key: w.key }).then(
       (r) => r.stopping || say(NOTHING_TO_STOP),
       (err) => say(refusal(err).message, 'error'),
     )
   }, [w, allowed.stop, controls])
+  const stopSending = useStopSending(controls.stopping, w?.stopping === true)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
@@ -260,6 +299,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         if (escapeLeavesFullscreen() || document.querySelector('.modal-overlay, .finder-overlay, .notif-panel')) return
         if (seatOpen) {
           setSeatOpen(false)
+          return
+        }
+        // Escape in the box to type in is no way out: twice, it would leave what is being typed
+        if (typingHere) {
+          lastEscape.current = 0
           return
         }
         if (performance.now() - lastEscape.current < 900) navigate('/')
@@ -297,9 +341,12 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const app = appName(w.harness)
   const waits = waitsForYou(w, statusNow)
   const tone = toneOf(statusNow, waits)
-  const since = clockSince(w, statusNow)
+  // While It cannot be reached nothing here is new: no clock runs on, and the seat's line says so
+  const since = unreachable ? null : clockSince(w, statusNow)
   const clock = seatClock(since, now)
-  const line = seatLine(w, statusNow, now)
+  const said = seatLine(w, statusNow, now, failure)
+  const line = unreachable ? { ...said, after: OUT_OF_REACH } : said
+  const lineSaid = stopSending && line.kind === 'working' ? { ...line, text: STOP_SENDING } : line
   const conversationId = w.conversation
 
   const remedy = (r: Remedy, typed?: string, files?: File[]) => remedies.run(r, typed, files).catch((err) => say(refusal(err).message, 'error'))
@@ -307,8 +354,9 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const onSend = async (text: string, files: File[] = []): Promise<boolean> => {
     // A start that failed before its conversation began has nothing for a message to go to: it is started again, with what was typed added
     if (typingStartsAgain(w, statusNow)) {
-      // With files, the composer is opened with all of it, to be started from there, since a start again from here sends no file
-      await remedy(files.length ? 'edit' : 'retry', text, files)
+      // With files, the composer is opened with all of it, to be started from there, since a start again from here sends no file;
+      // and so it is where starting it again as it was would fail as it did, as in a folder that cannot be used
+      await remedy(againBy(failed, files.length > 0), text, files)
       return true
     }
     return typing.send(text, files)
@@ -350,6 +398,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
 
   const notices = page ? (
     <div className="ws-p-notes">
+      {unreachable && (
+        <span className="ws-note" role="status">
+          {OUT_OF_REACH}.
+        </span>
+      )}
       {faulted && (
         <span className="ws-note" data-tone="bad" role="alert" title={faulted.message}>
           This page has an error in it, so it may not send what you do. {faulted.agentTold ? 'It has been sent to your agent' : 'Tell your agent'}:{' '}
@@ -431,6 +484,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
             onSend={onSend}
             onStop={stop}
             stopAsked={controls.stopping}
+            stopSending={stopSending}
             remedies={remedies.list}
             onRemedy={(r) => void remedy(r)}
             remedying={remedies.busy}
@@ -443,6 +497,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
             system={machine?.system ?? null}
             conversationId={conversationId}
             changing={phase === 'changing'}
+            unreachable={unreachable}
           />
         </div>
       )}
@@ -451,7 +506,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         <Seat
           w={w}
           tone={tone}
-          line={line}
+          line={lineSaid}
           clock={line.kind === 'working' ? clock : null}
           working={stoppable(statusNow)}
           allowed={allowed}
@@ -488,6 +543,26 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   )
 }
 
+/** What is said of a stop that has not reached It yet, as a page's bar says it, short enough for the closed seat's one line. */
+const STOP_SENDING = 'Sending the stop. Keep this tab open'
+
+/**
+ * Whether a stop asked from the workspace is to be said to be on its way, with the tab to keep
+ * open. A stop is It's to keep, and It has it only once It has answered: until then it is in this
+ * tab alone, and lost with it. As on a page, that is said once it has been on its way for longer
+ * than an answer takes, so that no sentence comes and goes with each answer, and the agent is said
+ * to be stopping only once It says so.
+ */
+export function useStopSending(asked: boolean, stopping: boolean): boolean {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    if (!asked) return setLate(false)
+    const timer = setTimeout(() => setLate(true), SENDING_SAID_MS)
+    return () => clearTimeout(timer)
+  }, [asked])
+  return asked && late && !stopping
+}
+
 /** What of the seat's box is looked at for whether it moved by itself: its height, and the edges it is laid from. */
 const seatEdges = (r: DOMRect): string => `${r.right} ${r.bottom} ${r.height}`
 
@@ -507,7 +582,10 @@ interface FormingProps {
   setRenaming: (on: boolean) => void
   onSend: (text: string, files?: File[]) => Promise<boolean>
   onStop: () => void
+  /** Whether a stop asked here is on its way to It, which has not answered. */
   stopAsked: boolean
+  /** Whether that stop has been on its way for longer than an answer takes, and the person is to keep the tab open. */
+  stopSending: boolean
   remedies: { r: Remedy; label: string }[]
   onRemedy: (r: Remedy) => void
   remedying: boolean
@@ -520,6 +598,20 @@ interface FormingProps {
   system: string | null
   conversationId: string | null
   changing: boolean
+  /** Whether It has not been reachable for a few seconds: what is shown may be out of date. */
+  unreachable: boolean
+}
+
+/**
+ * What starts a failed start again when the person types to it: Try again, which starts it as it
+ * was with what they typed added; or, with files, or where as it was it would only fail again (a
+ * folder that cannot be used, what was asked being too long), the composer filled in with it all,
+ * at what the failure's own first remedy changes.
+ */
+function againBy(failed: FailureWords | null, files: boolean): Remedy {
+  const first = failed?.remedies[0]
+  if (!first || first === 'retry') return files ? 'edit' : 'retry'
+  return first === 'machines' ? 'edit' : first
 }
 
 /** The conversation before the agent has a page, over the field the page will be made of. */
@@ -556,34 +648,44 @@ function Forming(p: FormingProps) {
     if (doingAt) fieldOf.current?.ripple(1)
   }, [doingAt])
   // New words keep the newest in view, where the person was already at the bottom
-  const count = p.conversation.length + (w.doing ? 1 : 0) + (w.call ? 1 : 0)
-  useEffect(() => {
-    void count
-    const s = scroller.current
-    if (s && s.scrollHeight - s.scrollTop - s.clientHeight < 240) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' })
-  }, [count])
+  useNewest(scroller, p.conversation, true)
 
   const firstSaid = p.conversation.find((m) => m.first)
-  const rest = p.conversation.filter((m) => !m.first)
-  // The lines before the one it is on now: the one it is on is said large, and once only
-  const before = w.doing ? p.doings.filter((d) => d.at < (w.doing?.at ?? 0)) : p.doings
-  const past = (w.doing && before[before.length - 1]?.text === w.doing.text ? before.slice(0, -1) : before).slice(-4)
+  const lastWords = p.conversation.findLast((m) => m.who === 'agent')
+  const working = status === 'working' || status === 'starting' || status === 'waiting'
+  // The lines before the one it is on now: the one it is on is said large, and once only, while it
+  // works. Once it is not at work, the last of them is done with, and is one of the lines before
+  const current = working ? w.doing : null
+  const before = current
+    ? p.doings.filter((d) => d.at < current.at)
+    : w.doing && !p.doings.some((d) => d.at === w.doing?.at)
+      ? [...p.doings, w.doing]
+      : p.doings
+  const past = (current && before[before.length - 1]?.text === current.text ? before.slice(0, -1) : before).slice(-4)
+  // Its lines among its words and the person's, each where it came, the one it is on now with them
+  const told = toldInOrder(
+    p.conversation.filter((m) => !m.first),
+    current ? [...past, current] : past,
+  )
   const clockMs =
     status === 'failed' && w.facts.ended
       ? w.facts.ended.at - w.createdAt
       : (() => {
-          const s = clockSince(w, status)
+          const s = p.unreachable ? null : clockSince(w, status)
           return s === null ? null : now - s
         })()
-  const working = status === 'working' || status === 'starting' || status === 'waiting'
   const startsAgain = typingStartsAgain(w, status)
+  // Starting it again as it was, or opening a new start with what is typed, where as it was it would fail again
+  const again = startsAgain ? againBy(p.failed, false) : null
   const placeholder = waits
     ? 'Or answer in your own words…'
-    : status === 'failed'
+    : again === 'retry'
       ? `Say something, and It starts ${app} again with it…`
-      : working
-        ? `Tell ${app} something while it works…`
-        : `Tell ${app} something…`
+      : again
+        ? `Say something to start ${app} again with…`
+        : working
+          ? `Tell ${app} something while it works…`
+          : `Tell ${app} something…`
 
   return (
     <>
@@ -593,7 +695,7 @@ function Forming(p: FormingProps) {
         <div className="ws-convo-in">
           {firstSaid && (
             <div className="ws-you-said">
-              <p>{firstSaid.text}</p>
+              <p dir="auto">{firstSaid.text}</p>
               <FilesSent files={firstSaid.files} />
               <small>
                 You, {timeOf(firstSaid.at)}
@@ -608,50 +710,60 @@ function Forming(p: FormingProps) {
             <div className="ws-agent-col">
               <div className="ws-agent-head">
                 <b>{app}</b>
-                <span>{stateWord(status, waits, hasSpoken(w))}</span>
+                {/* How it stands is said aloud as it changes, as the seat over a page says it */}
+                <span role="status">{stateWord(status, waits, hasSpoken(w), p.failed)}</span>
                 {clockMs !== null && <span className="ws-agent-clock">{clockOf(clockMs)}</span>}
               </div>
+              {p.unreachable && (
+                <p className="ws-note" role="status">
+                  {OUT_OF_REACH}.
+                </p>
+              )}
               <div className="ws-steps">
                 {steps.map((s) => (
                   <div key={s.text} className={`ws-step is-${s.kind}`}>
                     {s.kind === 'done' ? I.check() : s.kind === 'bad' ? I.x() : <span className="ws-spin" />}
                     <span>{s.text}</span>
-                    <span className="ws-step-t">{s.since !== undefined ? clockOf(now - s.since) : (s.at ?? '')}</span>
+                    <span className="ws-step-t">{s.since !== undefined ? (p.unreachable ? '' : clockOf(now - s.since)) : (s.at ?? '')}</span>
                   </div>
                 ))}
               </div>
-              {(past.length > 0 || w.doing) && (
-                <div className="ws-doing">
-                  {past.map((d) => (
-                    <div key={`${d.at}:${d.text}`} className="ws-doing-past">
-                      {I.check()}
-                      <span>{d.text}</span>
-                    </div>
-                  ))}
-                  {w.doing && (
-                    <div key={w.doing.at} className={`ws-doing-now${working ? '' : ' is-still'}`} role="status" aria-live="polite">
-                      <i />
-                      <span className={working ? 'ws-shimmer' : undefined}>{w.doing.text}</span>
-                    </div>
-                  )}
-                </div>
-              )}
-              {rest.map((m) =>
-                m.who === 'agent' ? (
-                  <p key={m.id} className="ws-words">
-                    {m.text}
+              {told.map((t) =>
+                'doing' in t ? (
+                  <div key={`doing-${t.doing[0]!.at}`} className="ws-doing">
+                    {t.doing.map((d) =>
+                      d === current ? (
+                        <div key={d.at} className="ws-doing-now" role="status" aria-live="polite">
+                          <i />
+                          <span className="ws-shimmer">{d.text}</span>
+                        </div>
+                      ) : (
+                        <div key={`${d.at}:${d.text}`} className="ws-doing-past">
+                          {I.check()}
+                          <span>{d.text}</span>
+                        </div>
+                      ),
+                    )}
+                  </div>
+                ) : t.said.who === 'agent' ? (
+                  <p key={t.said.id} className="ws-words" dir="auto">
+                    {t.said.text}
                   </p>
                 ) : (
-                  <div key={m.id} className="ws-you-said ws-you-said--later">
-                    {m.text && <p>{m.text}</p>}
-                    <FilesSent files={m.files} />
+                  <div key={t.said.id} className="ws-you-said ws-you-said--later">
+                    {t.said.text && <p dir="auto">{t.said.text}</p>}
+                    <FilesSent files={t.said.files} />
                     <small>
-                      You, {timeOf(m.at)}
-                      {m.delivery && <span className={`ws-delivery is-${m.delivery.is}`}> · {deliverySaid(m.delivery, app)}</span>}
+                      You, {timeOf(t.said.at)}
+                      {t.said.delivery && <span className={`ws-delivery is-${t.said.delivery.is}`}> · {deliverySaid(t.said.delivery, app)}</span>}
                     </small>
                   </div>
                 ),
               )}
+              {/* What it says is said aloud as it comes, with its name, as a page says it */}
+              <span className="sr-only" role="status">
+                {lastWords ? `${app}: ${lastWords.text}` : ''}
+              </span>
               {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-q" />}
               {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
               {status === 'failed' && <FailCard {...p} />}
@@ -661,19 +773,34 @@ function Forming(p: FormingProps) {
       </div>
       {p.allowed.type ? (
         <div className="ws-dock">
-          <TypeBox app={app} draftKey={w.key} onSend={p.onSend} placeholder={placeholder} className="ws-dock-in" focusKey={p.focusDock}>
-            {working && p.allowed.stop && (
-              <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title="Stop (⌘.)">
-                {I.stop()} <span>{p.stopAsked || w.stopping ? 'Stopping…' : 'Stop'}</span>
+          <TypeBox
+            app={app}
+            draftKey={w.key}
+            onSend={p.onSend}
+            placeholder={placeholder}
+            className="ws-dock-in"
+            focusKey={p.focusDock}
+            startsAgain={startsAgain}
+          >
+            {stoppable(status) && p.allowed.stop && (
+              <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title={`Stop (${STOP_KEY})`}>
+                {I.stop()} <span>{w.stopping ? 'Stopping…' : 'Stop'}</span>
               </button>
             )}
           </TypeBox>
           <div className="ws-dock-note">
-            {startsAgain || status === 'failed' ? (
+            {p.stopSending ? (
+              <span role="status">{STOP_SENDING}</span>
+            ) : again === 'retry' ? (
               'Typing here starts it again, with what you type added.'
+            ) : again ? (
+              'What you type here goes into a new start, which you can change before it begins.'
             ) : (
               <>
-                <span className="ws-dock-say">When {app} opens its page, the page takes this window and this conversation moves to its corner.</span>{' '}
+                {/* A page it may open is said while it works: one that ended its turn without one has made none */}
+                {working && (
+                  <span className="ws-dock-say">When {app} opens its page, the page takes this window and this conversation moves to its corner.</span>
+                )}{' '}
                 <OpensOn w={w} />
               </>
             )}
@@ -683,7 +810,7 @@ function Forming(p: FormingProps) {
         <div className="ws-dock ws-dock--screen">
           <div className="ws-dock-screen">
             <Who w={w} tone={tone} />
-            <span>{w.doing && working ? w.doing.text : `${app} ${stateWord(status, waits)}`}</span>
+            <span>{w.doing && working ? w.doing.text : `${app} ${stateWord(status, waits, true, p.failed)}`}</span>
           </div>
         </div>
       )}
@@ -745,7 +872,7 @@ function OpensOn({ w }: { w: Workspace }) {
         {chosen ? 'Change' : 'Open it on a screen as well'}
       </button>
       {open && (
-        <span className="ws-menu ws-opens-pop" role="menu" aria-label="Where its page opens">
+        <span className="ws-menu ws-opens-pop" role="menu" aria-label="Where its page opens" onKeyDown={menuKeys}>
           <button type="button" role="menuitem" className={`ws-mi${chosen ? '' : ' is-on'}`} onClick={() => pick(null)}>
             {I.screen()}
             <span>Here only</span>
@@ -797,28 +924,10 @@ function Corner(p: FormingProps) {
         </span>
       </a>
       <div className="ws-corner-title">
-        {p.renaming ? (
-          <Rename
-            title={w.title}
-            onDone={(t) => {
-              p.setRenaming(false)
-              if (t !== null) p.menu.onRename(t)
-            }}
-          />
-        ) : (
-          <b>
-            {p.allowed.rename ? (
-              <button type="button" className="ws-title-btn" title="Rename" onClick={() => p.setRenaming(true)}>
-                {w.title}
-              </button>
-            ) : (
-              w.title
-            )}
-          </b>
-        )}
+        <Title w={w} allowed={p.allowed} renaming={p.renaming} setRenaming={p.setRenaming} onRename={p.menu.onRename} />
         <small>
           <AppMark harness={w.harness} via={w.via} size={12} />
-          {[appChoiceName(w.harness, w.via), w.machine.name, w.folder].filter(Boolean).join(' · ')}
+          <span className="ws-where">{[appChoiceName(w.harness, w.via), w.machine.name, w.folder].filter(Boolean).join(' · ')}</span>
         </small>
       </div>
       <span className="ws-sp" />
@@ -866,10 +975,10 @@ function FailCard(p: FormingProps) {
       </p>
       {command && (
         <div className="ws-copy">
-          <span>$</span>
+          <span>{p.system === 'win32' ? '>' : '$'}</span>
           <code title={command}>{shortened(command)}</code>
           <button type="button" onClick={async () => say((await copy(command)) ? 'Command copied' : 'Copy failed')}>
-            {I.link(12)} Copy
+            {I.copy(12)} Copy
           </button>
         </div>
       )}
@@ -886,5 +995,3 @@ function FailCard(p: FormingProps) {
     </div>
   )
 }
-
-const timeOf = (at: number) => new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()

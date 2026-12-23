@@ -10,17 +10,28 @@
   position: fixed;
 }
 .site .pl-dock[data-shape="room"] {
-  top: calc(var(--header-h) + 32px);
+  top: calc(var(--bar-h, var(--header-h)) + 32px);
 }
-/* Wherever the pill floats, the foot of what is under it, the grid or the first screen of someone
-   with no pages, can be scrolled clear of it. A browser that cannot tell where the pill is gives
-   the grid that room alone */
+/* Wherever the pill floats, the foot of what is under it, the grid or what someone with no pages
+   is shown, can be scrolled clear of it, and of its first-use note while that stands over it
+   (edges.ts), and the keys bring what they move to clear of it too. A browser that cannot tell
+   where the pill is gives the grid that room alone */
 .site:has(.pl-dock) {
-  padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px));
+  --foot-room: calc(110px + var(--pl-note-h, 0px) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: var(--foot-room);
+  scroll-padding-bottom: var(--foot-room);
 }
-/* The first screen is a screen of its own over the site, and keeps its foot clear of the pill itself */
+/* The first screen is a screen of its own over the site, and ends above the pill and its note: at
+   the top or scrolled, nothing of it is ever under them, and what does not fit is scrolled to */
 .site:has(.pl-dock) .hello {
-  padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px));
+  bottom: var(--foot-room);
+  /* What goes on below its foot fades out there, and is not cut off as if it ended */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent);
+}
+/* The things to ask for, once the tour is over, scroll clear of them as the grid does */
+.site:has(.pl-dock) .starters {
+  padding-bottom: var(--foot-room);
+  scroll-padding-bottom: var(--foot-room);
 }
 @supports not selector(:has(*)) {
   main.grid-view--pill {
@@ -77,6 +88,14 @@
   box-shadow: inset 0 0 0 1.5px var(--wait);
 }
 
+/* The card that has the keys is ringed, over the edge that the pointer, the keys in its tray or a
+   call give a card, so that it is told from the one under the pointer */
+.page-card[data-state] .card-preview:focus-visible::after {
+  box-shadow:
+    inset 0 0 0 2px var(--ring),
+    inset 0 0 0 4px color-mix(in oklab, var(--bg) 70%, transparent);
+}
+
 /* A workspace's agent's latest words, where it has no picture yet: the oldest go out of sight at the top first */
 .card-words {
   position: absolute;
@@ -90,6 +109,12 @@
   color: var(--fg-muted);
   font-size: 12px;
   line-height: 1.45;
+}
+/* The tray comes up over the words' foot, under the pointer or the keys: they make room above it */
+.page-card:hover .card-words,
+.page-card:focus-within .card-words,
+.page-card.is-menu-open .card-words {
+  padding-bottom: 50px;
 }
 /* Each of its lines is two rows at most. Cut by its height and not by a clamp, which would put the caret on a row of its own */
 .card-words > span {
@@ -172,11 +197,6 @@
 }
 
 /* The white dot before a name: something came of it since the person last opened it */
-/* Pinned and finished unseen: the one dot drawn is the unseen one */
-.card-pin[data-quiet] {
-  width: 0;
-  margin-right: 0;
-}
 .card-unseen {
   display: inline-block;
   width: 7px;
@@ -196,6 +216,25 @@
 }
 .card-screen svg {
   flex: none;
+}
+/* A pin before the name of a pinned card, unlike the dot that says it finished */
+.card-title .card-pin {
+  width: auto;
+  height: auto;
+  margin-right: 5px;
+  background: none;
+  color: var(--fg-muted);
+  vertical-align: -1px;
+}
+.card-title .card-pin svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+}
+
+/* The place of a card that has just left, kept until the pointer moves: a cell of the grid with nothing in it to see or press */
+.grid-gap {
+  visibility: hidden;
 }
 
 /* An archived card offers to come back, where another has its tray */
@@ -238,11 +277,11 @@
 .grid-more {
   grid-column: 1 / -1;
 }
+/* Lined up with the grid and drawn as a filter over it is, pressed too */
 .grid-archived {
-  margin-left: -12px;
   padding: 5px 12px;
   border: 1px solid transparent;
-  border-radius: var(--r-pill);
+  border-radius: var(--r-sm);
   background: none;
   color: var(--fg-muted);
   font-size: 12.5px;
@@ -257,8 +296,12 @@
   background: var(--interactive);
 }
 .grid-archived[aria-pressed="true"] {
-  background: var(--fg);
-  color: var(--bg);
+  color: var(--fg);
+  font-weight: 600;
+  background: var(--seg-on);
+  box-shadow:
+    inset 0 0 0 1px var(--seg-on-line),
+    var(--shadow-raised);
 }
 
 /* A menu: a few rows by what opened it, each large enough to choose comfortably */
@@ -313,8 +356,31 @@
   .page-card:focus-within .card-state {
     max-width: calc(100% - 18px);
   }
+  .page-card:not(.is-menu-open):hover .card-words,
+  .page-card:not(.is-menu-open):focus-within .card-words {
+    padding-bottom: 34px;
+  }
   .menu-pop button {
     height: 48px;
     font-size: 15px;
+  }
+}
+
+/* With the system's own colours forced, as Windows High Contrast does, what is said only in a fill
+   or a shadow is not drawn: the row of a card's menu that has the keys is given an outline, a
+   card its edge, and the dots that say a state, and that a card finished unseen, are drawn in the
+   system's colour of text */
+@media (forced-colors: active) {
+  .menu-pop button:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .card-preview::after {
+    border: 1px solid CanvasText;
+  }
+  .grid-dot,
+  .card-unseen {
+    forced-color-adjust: none;
+    background: CanvasText;
   }
 }

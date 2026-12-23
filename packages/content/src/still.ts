@@ -6,9 +6,12 @@
 // The still copy (packages/runtime/src/still.ts) makes the elements itself, in its own document,
 // whose policy every load they make is held to.
 //
-// A page whose look its scripts make cannot be drawn so: one with scripts and no place for its
-// kept state (`data-it-bind`, `data-it-show`), a canvas, a video, a frame, an embedded object, or
-// an element that only a script defines. Each is said by why, and nothing of it is given.
+// A page whose look its scripts make, or may change, cannot be drawn so: one with a script that
+// runs, a canvas, a video, a frame, an embedded object, or an element that only a script defines.
+// A place for its kept state (`data-it-bind`, `data-it-show`) does not make a page with scripts one
+// that can be: what its scripts put beside it would be missing, and the picture would show the page
+// as it is before they run, an empty "Loading…" and all. Each is said by why, and nothing of it is
+// given. The machine It runs on draws such a page where it can (packages/cli/src/serve/offline.ts).
 import { parse } from 'parse5'
 
 /** A node of what is given: text, or an element by its name, its namespace where it is not HTML's, its attributes and what is in it. */
@@ -40,6 +43,12 @@ const DROPPED = new Set([
 ])
 /** What makes a page one whose look its scripts make. */
 const ACTIVE = new Set(['canvas', 'video', 'iframe', 'frame', 'object', 'embed'])
+/**
+ * The types of a script that a browser runs: none, JavaScript under any of its names, and a module.
+ * Any other is a block of data, which runs nothing. Said with what follows a `;` too, which is more
+ * than a browser runs, so that a page is taken for one with scripts rather than drawn without them.
+ */
+const RUNS = /^(|module|(text|application)\/(x-)?(java|ecma)script|text\/javascript1\.[0-5]|text\/(jscript|livescript))$/
 /** Attributes that name an address, which are kept only where it is one of the page's own files. */
 const ADDRESSES = new Set([
   'src',
@@ -100,9 +109,8 @@ export function prepareStill(html: string): Prepared {
   const doc = parse(html) as unknown as Parsed
   const root = doc.childNodes?.find((n) => n.tagName === 'html')
   if (!root) return { why: 'large' }
-  // Whether the page has scripts, and a place for its state, and anything that makes it one whose look its scripts make
+  // Whether the page has scripts, and anything else that makes it one whose look its scripts make
   let scripts = false
-  let binds = false
   let elements = 0
   let refused: Prepared | null = null
   const look = (n: Parsed, depth: number) => {
@@ -113,15 +121,17 @@ export function prepareStill(html: string): Prepared {
       refused = { why: 'large' }
       return
     }
-    if (n.tagName === 'script') scripts = true
+    // A script that runs, or one that runs by itself as the page loads; one that waits for the person, as a click's, changes nothing before then
+    const type = n.attrs?.find((a) => a.name === 'type')?.value
+    if (n.tagName === 'script' && RUNS.test((type ?? '').split(';')[0]!.trim().toLowerCase())) scripts = true
+    if (n.attrs?.some((a) => a.name === 'onload')) scripts = true
     if (ACTIVE.has(n.tagName)) refused = { why: 'active' }
     else if (n.tagName.includes('-') && n.namespaceURI === HTML) refused = { why: 'custom' }
-    if (n.attrs?.some((a) => a.name === 'data-it-bind' || a.name === 'data-it-show')) binds = true
     for (const c of n.childNodes ?? []) look(c, depth + 1)
   }
   look(root, 0)
   if (refused) return refused
-  if (scripts && !binds) return { why: 'scripted' }
+  if (scripts) return { why: 'scripted' }
   const made = (n: Parsed): StillNode | null => {
     if (n.nodeName === '#text') return n.value ?? ''
     const name = n.tagName

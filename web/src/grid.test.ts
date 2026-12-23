@@ -26,8 +26,10 @@ vi.mock('convex/react', () => ({
   useAction: () => async () => null,
   useConvex: () => ({}),
   useMutation: (fn: unknown) => async (args: unknown) => void asked.push({ name: getFunctionName(fn as never), args }),
-  useQuery: () => undefined,
+  useQuery: (fn: unknown, args: unknown) => (args === 'skip' ? undefined : queried[getFunctionName(fn as never)]),
 }))
+/** What the queries the grid watches say, by function: nothing, unless a test says. */
+const queried: Record<string, unknown> = {}
 vi.mock('./session', () => ({ useSession: () => ({ service: undefined }) }))
 vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -64,6 +66,16 @@ const enter = (el: HTMLElement) =>
     el.focus()
     el.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 0 }))
   })
+/** The site's own question before a step that cannot be taken back, as it reads, where one is open. */
+const question = () => {
+  const box = document.querySelector('.modal-panel.asking')
+  return box && `${box.querySelector('.modal-title')!.textContent} ${box.querySelector('.modal-lede')!.textContent}`
+}
+/** Its answer, from the keyboard, which starts on Cancel: Enter there, or on the button named for the step. */
+const answer = async (yes: boolean) => {
+  expect(document.activeElement?.textContent).toBe('Cancel')
+  await enter([...document.querySelectorAll<HTMLButtonElement>('.modal-panel.asking .modal-actions button')].find((b) => (b.textContent === 'Cancel') !== yes)!)
+}
 
 beforeEach(() => {
   vi.spyOn(Date, 'now').mockReturnValue(NOW)
@@ -143,10 +155,11 @@ describe('the actions it opens', () => {
   test.each(['Copy link', 'Pin', 'Delete'])(
     'pressed from the keyboard, %s gives the focus back to the button that opened them, which they hide on closing',
     async (name) => {
-      vi.spyOn(window, 'confirm').mockReturnValue(false)
       await grid()
       await openFromKeyboard('Plan')
       await enter(action('Plan', name))
+      // Delete asks first, and is answered no
+      if (name === 'Delete') await answer(false)
       expect(open('Plan')).toBe(false)
       expect(document.activeElement).toBe(more('Plan'))
     },
@@ -172,19 +185,94 @@ describe('the actions it opens', () => {
     expect(open('List')).toBe(false)
   })
 
-  test('delete a page only once the person has said yes to the same question the desktop asks, and close either way', async () => {
+  test('delete a page only once the person has said yes to the same question the desktop asks, in the site’s own dialog, and close either way', async () => {
     await grid()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     await press(more('Plan'))
     await press(action('Plan', 'Delete'))
-    expect(confirm).toHaveBeenCalledWith('Delete “Plan”? It will leave every display.')
+    expect(question()).toBe('Delete “Plan”? It will leave every display.')
+    await answer(false)
     expect(asked).toEqual([])
     expect(open('Plan')).toBe(false)
-    confirm.mockReturnValue(true)
     await press(more('Plan'))
     await press(action('Plan', 'Delete'))
+    await answer(true)
+    expect(question()).toBeNull()
     expect(asked).toEqual([{ name: 'artifacts:remove', args: { artifactId: 'plan' } }])
     expect(open('Plan')).toBe(false)
+  })
+})
+
+describe('the keys on a screen’s grid', () => {
+  test('an arrow pressed with nothing in hand goes to the first card, and the arrows then move from card to card', async () => {
+    await grid([card('plan', 'Plan'), card('list', 'List'), card('bills', 'Bills')], false)
+    const covers = () => [...host.querySelectorAll<HTMLElement>('.card-preview')]
+    // The stand-in browser lays nothing out: three cards in a row, as a wide screen has them
+    covers().forEach((el, i) => {
+      el.getBoundingClientRect = () => ({
+        left: i * 300,
+        top: 0,
+        width: 280,
+        height: 200,
+        right: i * 300 + 280,
+        bottom: 200,
+        x: i * 300,
+        y: 0,
+        toJSON: () => ({}),
+      })
+    })
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    const key = (k: string) =>
+      act(async () => void (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })))
+    await key('ArrowDown')
+    expect(document.activeElement).toBe(covers()[0])
+    await key('ArrowRight')
+    expect(document.activeElement).toBe(covers()[1])
+    await key('ArrowRight')
+    await key('ArrowLeft')
+    expect(document.activeElement).toBe(covers()[1])
+  })
+})
+
+describe('the names on a screen’s grid', () => {
+  test('a page a workspace shows goes by the workspace’s name, and any other page by its own', async () => {
+    const { learnTakes } = await import('./lib')
+    const { TAKES } = await import('@it/protocol')
+    learnTakes([TAKES.workspaces])
+    queried['workspaces:list'] = [
+      { key: 'wkitchen000000000000', title: 'Kitchen plan' },
+      { key: 'wgarden0000000000000', title: 'Garden plan' },
+    ]
+    try {
+      await grid(
+        [
+          { ...card('plan-1', 'The plan'), workspace: 'wkitchen000000000000', face: true },
+          { ...card('plan-2', 'The plan'), workspace: 'wgarden0000000000000', face: true },
+          { ...card('notes', 'Notes'), workspace: 'wgarden0000000000000' },
+        ] as never,
+        false,
+      )
+      expect([...host.querySelectorAll('.card-title')].map((t) => t.textContent).sort()).toEqual(['Garden plan', 'Kitchen plan', 'Notes'])
+    } finally {
+      delete queried['workspaces:list']
+      learnTakes([])
+    }
+  })
+})
+
+describe('the search on a screen’s grid', () => {
+  test('finds a page by its name, its id, its agent app or its machine, as the owner’s does', async () => {
+    const pages = [card('plan', 'Plan'), { ...card('list', 'List'), agent: 'codex', machine: 'the studio' }]
+    const { Grid } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const found = async (query: string) => {
+      await act(async () => root.render(createElement(Grid, { pages, owner: false, query, onQuery: () => {} })))
+      return [...host.querySelectorAll('.page-card .card-title')].map((t) => t.textContent)
+    }
+    expect(await found('plan')).toEqual(['Plan'])
+    expect(await found('codex')).toEqual(['List'])
+    expect(await found('studio')).toEqual(['List'])
+    expect(await found('claude')).toEqual(['Plan'])
   })
 })
 

@@ -385,11 +385,18 @@
   height: 2px;
   background: var(--fg);
 }
+/* Before any of it has gone, a short bar, which moves where motion is welcome: the start is under way */
+.cp-att-bar[data-reading] {
+  width: 30%;
+  opacity: 0.5;
+}
+/* The words give up room before anything else where the window is too short for all of the
+   composer, and scroll: what is under them stays in reach */
 .cp-words {
-  flex: none;
+  flex: 0 1 auto;
   display: block;
   width: 100%;
-  min-height: 92px;
+  min-height: 76px;
   padding: 18px 80px 6px 20px;
   border: 0;
   outline: 0;
@@ -515,6 +522,7 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  flex-wrap: wrap;
   min-height: 46px;
   padding: 8px 14px 9px;
   border-top: 1px solid var(--line);
@@ -548,6 +556,12 @@
 .cp-w[data-other] {
   font-weight: 650;
 }
+/* A name too long for the row is cut at its end, and never drawn over what is beside it */
+.cp-cut {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .cp-w--path {
   max-width: 340px;
   font-family: var(--mono);
@@ -566,6 +580,15 @@
   display: flex;
   align-items: center;
   gap: 4px;
+}
+/* Where the row has no room for all it holds, the screen goes onto a line of its own, at the right */
+.cp-show {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+}
+.cp-label {
+  flex: none;
 }
 .cp-note {
   gap: 8px;
@@ -729,6 +752,14 @@
   gap: 1px;
   font-variant-numeric: tabular-nums;
 }
+/* An answer that waits for It to be reached, said for as long as it waits, cut where the head is narrow */
+.cw-wait {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-muted);
+  text-overflow: ellipsis;
+}
 .cw-gap {
   flex: 1;
 }
@@ -755,15 +786,23 @@
 .cw-pager [aria-disabled="true"] svg {
   opacity: 0.28;
 }
+/* As wide as its words: the name gives way before it */
 .cw-later {
+  flex: none;
   width: auto;
   padding: 0 10px;
   color: var(--fg);
   font: inherit;
 }
+/* Two words, which the narrow head of a phone keeps on one line */
+.cw-away {
+  white-space: nowrap;
+}
 /* Under the head, the small page of the call in view, on its agent's own ground, which comes in
    as the page draws it: nothing of the site's is painted under it first. The others that are
-   framed lie under it, out of sight and out of reach, so that the window knows the tallest */
+   framed lie under it, out of sight and out of reach, so that the window knows the tallest. They
+   are clear rather than hidden: a browser draws no frame of a page it holds hidden, and one never
+   drawn never says how tall it is */
 .cw-body {
   position: relative;
   flex: none;
@@ -772,11 +811,11 @@
 .cw-page {
   position: absolute;
   inset: 0;
-  visibility: hidden;
+  opacity: 0;
   pointer-events: none;
 }
 .cw-page[data-in] {
-  visibility: visible;
+  opacity: 1;
   pointer-events: auto;
 }
 .cw-page .call-frame {
@@ -791,9 +830,11 @@
 .cw-page .call-failed {
   padding: 22px 24px;
 }
-/* One that has only just come takes no press yet, and one that was answered takes none again */
+/* One that has only just come takes no press yet, and one that was answered takes none again.
+   Nor does one under files dragged over Pages, which are dropped on Pages and not into the call */
 .cw[data-fresh] .cw-page,
-.cw[data-sent] .cw-page {
+.cw[data-sent] .cw-page,
+.pl[data-drop] .cw-page {
   pointer-events: none;
 }
 .cw[data-sent] .cw-body {
@@ -943,6 +984,19 @@
   outline: 0;
   border-color: var(--line-strong);
 }
+/* What a menu says of what is in the way, in a line of its own, which takes no room while it says nothing */
+.pop-said {
+  flex: none;
+  margin: 0;
+  padding: 6px 12px 8px;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
+.pop-said:empty {
+  padding: 0;
+}
 /* The switch that runs the app as a T3 Code thread, under the machines */
 .pop-switch {
   display: flex;
@@ -1038,12 +1092,20 @@
   opacity: 0.45;
   cursor: default;
 }
+/* What is true of an app at its edge gives up its room before the app's name does */
 .pop-side-b small {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   margin-left: auto;
+  overflow: hidden;
   color: var(--fg-faint);
   font-size: 12px;
   font-weight: 400;
+  text-overflow: ellipsis;
+}
+.pop-side-b > span:not(.cp-mk):not(:only-of-type) {
+  flex-shrink: 0;
+  max-width: 100%;
 }
 .pop-main {
   display: flex;
@@ -1164,8 +1226,6 @@
 }
 .starts-name {
   margin: 0 0 8px;
-  color: var(--fg-muted);
-  font-size: 13px;
 }
 .starts-row {
   display: flex;
@@ -1221,6 +1281,14 @@
   }
   .pop--sheet {
     animation: sheet-in 0.2s var(--ease-out) both;
+  }
+  .cp-att-bar[data-reading] {
+    animation: cp-reading 0.9s var(--ease-swift) infinite alternate;
+  }
+}
+@keyframes cp-reading {
+  to {
+    left: 70%;
   }
 }
 /* Where stillness is asked for the site makes every transition all but instant, which would still
@@ -1299,6 +1367,9 @@
   .cw-open {
     min-width: 44px;
     height: 44px;
+  }
+  .cw-later {
+    padding: 0 5px;
   }
   .cw-plain {
     padding: 20px 18px 22px;
@@ -1524,10 +1595,40 @@
   outline: 2px solid var(--fg);
   outline-offset: 2px;
 }
+/* Where the window is short, or a phone's, the note is one line, so that the first step of the
+   first screen is in view over it. What's new is in the bar's menu there. */
+@media (max-height: 800px), (max-width: 520px) {
+  .pl-hint {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: max-content;
+    max-width: calc(100% - 28px);
+    padding: 6px 6px 6px 16px;
+    border-radius: 22px;
+  }
+  .pl-hint p {
+    margin: 0;
+  }
+  .pl-hint-rest,
+  .pl-hint-more {
+    display: none;
+  }
+  .pl-hint-row {
+    gap: 4px;
+  }
+  .pl-hint-x {
+    position: static;
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+  }
+}
 
 /* Where a finger types, a field's words are the size a phone does not zoom into */
 @media (pointer: coarse) {
   .pop-field,
+  .pop-field.pop-mono,
   .pop-search input {
     font-size: 16px;
   }

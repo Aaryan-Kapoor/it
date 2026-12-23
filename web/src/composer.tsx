@@ -4,17 +4,18 @@
 // asks, and send. Under the box is a thin row: the machine and the folder it runs in, and the
 // screen it is shown on. What is attached sits as chips over the words. Enter starts, Shift and
 // Enter is a new line, and Ctrl or ⌘ and Enter starts and opens the new page; Enter with nothing
-// written shakes the pill, and with no agent app on any machine it says how to connect one. Tab goes round what is in the composer while it is open. A start that
-// is refused says why here, and the composer stays open with the words. The start that is on its
-// way is kept apart from the composer that sent it, which is drawn afresh each time it opens:
-// closed and opened again before the answer, it is the same start still on its way, and never a
-// second one.
+// written shakes the pill, and with no agent app on any machine it says how to connect one. With
+// something else in the way it opens the choice that puts it right, which says why. Tab goes round
+// what is in the composer while it is open. A start that is refused says why here, and the
+// composer stays open with the words. The start that is on its way is kept apart from the composer
+// that sent it, which is drawn afresh each time it opens: closed and opened again before the
+// answer, it is the same start still on its way, and never a second one.
 import { TAKES } from '@it/protocol'
 import { useConvex } from 'convex/react'
-import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { type Picked, Thumb, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
-import { folderShort, PASTE_AS_FILE, screenChoices } from './composer-data'
+import { appsOffSaid, folderShort, PASTE_AS_FILE, screenChoices, startBlocked, startsInstead } from './composer-data'
 import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, PlusMenu, ShowMenu } from './composer-menus'
 import { Glyph } from './glyphs'
 import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
@@ -38,16 +39,19 @@ export function pastedFile(text: string): File {
  * composer: one may be closed, and another opened, before a start is answered. `id` is one id for
  * one start, kept until it is answered, so that a start sent twice after a lost answer is the same
  * start. It is kept to what was asked with it: changed afterwards, what is sent is another start,
- * which the backend must not take for the first. `said` is why a start was refused, and the words
- * it was refused for, which it is said beside and beside no others.
+ * which the backend must not take for the first. `text` is the words of the start on its way, and
+ * `files` how many files go with it. `said` is why a start was refused, and the words it was
+ * refused for, which it is said beside and beside no others.
  */
 interface Sending {
   id: { asked: string; clientId: string } | null
   busy: boolean
+  text: string | null
+  files: number
   going: StartGoing | null
   said: { of: string; text: string } | null
 }
-let sending: Sending = { id: null, busy: false, going: null, said: null }
+let sending: Sending = { id: null, busy: false, text: null, files: 0, going: null, said: null }
 const sendingHearers = new Set<() => void>()
 const hearSending = (fn: () => void) => {
   sendingHearers.add(fn)
@@ -59,6 +63,11 @@ const send = (change: Partial<Sending>) => {
 }
 // What a start was asked with and refused for is the person's own: it goes when this browser lets go of what it keeps for them
 whenLetGo(() => send({ id: null, going: null, said: null }))
+
+/** The words of the start that is on its way from this tab, which the pill at rest says are starting, or nothing. */
+export function useStarting(): string | null {
+  return useSyncExternalStore(hearSending, () => (sending.busy ? sending.text : null))
+}
 
 /** What a start that was made had sent, and whether the composer that sent it is still the one open. */
 export interface Sent {
@@ -118,13 +127,16 @@ export function Composer({
   const takesFiles = useBackendTakes(TAKES.workspaceFiles)
   const takesShow = useBackendTakes(TAKES.startShowOn)
   const [menu, setMenu] = useState<MenuName | null>(null)
-  const { busy, going, said: refused } = useSyncExternalStore(hearSending, () => sending)
+  /** Why Start opened the menu that is open rather than starting, which that menu says until it closes. */
+  const [blocked, setBlocked] = useState<string | null>(null)
+  const { busy, going, files: goingFiles, said: refused } = useSyncExternalStore(hearSending, () => sending)
   const [filled, setFilled] = useState<string | null>(opened?.note ?? null)
   /** Whether a start was asked for where no machine has an agent app to start, which the composer then says how to mend. */
   const [noApp, setNoApp] = useState(false)
   const field = useRef<HTMLTextAreaElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const anchors = useRef<Partial<Record<MenuName, HTMLElement | null>>>({})
+  const named = useId()
   /** Whether this composer is the one that is open, which one that sent a start may no longer be when the start is answered. */
   const alive = useRef(true)
   useEffect(() => {
@@ -152,11 +164,16 @@ export function Composer({
     f?.setSelectionRange(f.value.length, f.value.length)
   }, [])
 
-  // The words grow with what is in them, to about eight lines, and then scroll
+  // The words grow with what is in them, to about eight lines, and then scroll. With more room they
+  // fill the sheet, and the height they were given in the small size goes
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured again whenever the text or the room changes
   useLayoutEffect(() => {
     const f = field.current
-    if (!f || big) return
+    if (!f) return
+    if (big) {
+      f.style.height = ''
+      return
+    }
     f.style.height = 'auto'
     const style = getComputedStyle(f)
     const line = Number.parseFloat(style.lineHeight) || 25.5
@@ -166,9 +183,13 @@ export function Composer({
 
   const closeMenu = (refocus: boolean) => {
     setMenu(null)
+    setBlocked(null)
     if (refocus) field.current?.focus({ preventScroll: true })
   }
-  const toggle = (name: MenuName) => setMenu((was) => (was === name ? null : name))
+  const toggle = (name: MenuName) => {
+    setMenu((was) => (was === name ? null : name))
+    setBlocked(null)
+  }
 
   // ---------- starting ----------
   const go = async (open: boolean) => {
@@ -180,18 +201,21 @@ export function Composer({
       used('start_no_app')
       return setNoApp(true)
     }
-    // What is in the way is shown where it is chosen
-    if (!c.machine || !c.online) return setMenu('machine')
-    if (!c.app) return setMenu('model')
+    // What is in the way is shown where it is chosen, and said there. The folder's menu says itself what a folder is for
+    if (!c.machine || !c.online || !c.app) {
+      const why = startBlocked(c.machine, c.app, now)
+      setBlocked(why?.text ?? null)
+      return setMenu(why?.menu ?? 'machine')
+    }
     if (!c.folder) return setMenu('folder')
     // Counted as it is sent, and as refused below where it is: what became of a start that was made is the backend's to count
     used('start_pressed')
-    send({ busy: true, said: null })
-    setMenu(null)
-    c.quiet()
     const files = takesFiles ? att.files.map((p) => p.file) : []
     // What this start sends: once it is made, only that is cleared, and what was typed or added meanwhile stays
     const sentText = text
+    send({ busy: true, text: sentText, files: files.length, said: null })
+    setMenu(null)
+    c.quiet()
     const sentFiles = takesFiles ? att.files.map((p) => p.id) : []
     const ask = {
       machineId: c.machine.id as Id<'machines'>,
@@ -230,7 +254,7 @@ export function Composer({
         },
       })
     } finally {
-      send({ busy: false })
+      send({ busy: false, text: null })
     }
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -260,7 +284,7 @@ export function Composer({
   else if (noApp && !c.app)
     note = {
       tone: 'wait',
-      text: (
+      text: appsOffSaid(c.machine) ?? (
         <>
           No agent app is connected yet. Install one and run <code>it setup</code>, or add a machine that has one. What you wrote stays here.
         </>
@@ -268,29 +292,48 @@ export function Composer({
       act: { label: 'Open Machines', run: () => navigate('/machines') },
     }
   else if (refusedFiles) note = { tone: 'wait', text: refusedFiles, act: { label: 'Got it', run: () => onRefusedFiles(null) } }
-  else if (going?.waiting) note = { tone: 'wait', text: 'It cannot be reached just now. The files go as soon as it can be, and the start with them.' }
+  else if (going?.waiting)
+    note = {
+      tone: 'wait',
+      text: goingFiles
+        ? 'It cannot be reached just now. The files go as soon as it can be, and the start with them.'
+        : 'It cannot be reached just now. The start goes as soon as it can be.',
+    }
   else if (filled) note = { tone: 'wait', text: filled }
+  else if (c.instead && c.app && c.machine)
+    note = { tone: 'wait', text: startsInstead(c.instead, c.app, c.machine.name), act: { label: 'Open Machines', run: () => navigate('/machines') } }
 
   const sent = going && !going.waiting ? going.sent : undefined
+  // A choice is named by its kind and then by what is chosen, as its words say it: a reader of the
+  // screen hears both, and a voice that says the words on it presses it. The plus has no choice in it
   const control = (name: MenuName, className: string, label: string, inner: ReactNode, more: { lit?: boolean; danger?: boolean; other?: boolean } = {}) => (
-    <button
-      type="button"
-      className={className}
-      ref={(el) => {
-        anchors.current[name] = el
-      }}
-      data-menu={name}
-      aria-haspopup="menu"
-      aria-expanded={menu === name}
-      aria-label={label}
-      data-lit={more.lit ? '' : undefined}
-      data-danger={more.danger ? '' : undefined}
-      data-other={more.other ? '' : undefined}
-      onClick={() => toggle(name)}
-    >
-      {inner}
-      {name !== 'plus' && <Glyph name="down" size={13} className="cp-down" />}
-    </button>
+    <>
+      {name !== 'plus' && (
+        <span hidden id={`${named}${name}-kind`}>
+          {label}:
+        </span>
+      )}
+      <button
+        type="button"
+        id={`${named}${name}`}
+        className={className}
+        ref={(el) => {
+          anchors.current[name] = el
+        }}
+        data-menu={name}
+        aria-haspopup="menu"
+        aria-expanded={menu === name}
+        aria-label={name === 'plus' ? label : undefined}
+        aria-labelledby={name === 'plus' ? undefined : `${named}${name}-kind ${named}${name}`}
+        data-lit={more.lit ? '' : undefined}
+        data-danger={more.danger ? '' : undefined}
+        data-other={more.other ? '' : undefined}
+        onClick={() => toggle(name)}
+      >
+        {inner}
+        {name !== 'plus' && <Glyph name="down" size={13} className="cp-down" />}
+      </button>
+    </>
   )
   const notice = c.notice && (
     <span className="cp-note" role="status">
@@ -300,7 +343,7 @@ export function Composer({
       </button>
     </span>
   )
-  const menuProps = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, onClose: closeMenu }
+  const menuProps = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, said: blocked, onClose: closeMenu }
 
   return (
     <div
@@ -365,7 +408,14 @@ export function Composer({
                   <Glyph name="x" size={12} />
                 </button>
               )}
-              {sent !== undefined && <i className="cp-att-bar" style={{ width: `${Math.round(Math.min(1, sent) * 100)}%` }} />}
+              {/* Before any of it has gone, while the files are read and the start is asked for, the bar moves */}
+              {sent !== undefined && (
+                <i
+                  className="cp-att-bar"
+                  data-reading={sent === 0 ? '' : undefined}
+                  style={sent === 0 ? undefined : { width: `${Math.round(Math.min(1, sent) * 100)}%` }}
+                />
+              )}
             </span>
           ))}
       </div>
@@ -426,7 +476,7 @@ export function Composer({
       {phone && notice && <div className="cp-note-row">{notice}</div>}
       <div className="cp-where">
         {!phone && <Glyph name="server" size={14} className="cp-wg" />}
-        {control('machine', 'cp-w', 'Machine', machineSaid(c, now), { lit: c.lit === 'machine' })}
+        {control('machine', 'cp-w', 'Machine', <span className="cp-cut">{machineSaid(c, now)}</span>, { lit: c.lit === 'machine' })}
         {control(
           'folder',
           'cp-w cp-w--path',
@@ -441,7 +491,7 @@ export function Composer({
           <span className="cp-show">
             {!phone && <Glyph name="display" size={14} className="cp-wg" />}
             <span className="cp-label">Show on</span>
-            {control('show', 'cp-w', 'Show on', shown?.name ?? 'this screen', { other: showId !== null })}
+            {control('show', 'cp-w', 'Show on', <span className="cp-cut">{shown?.name ?? 'this screen'}</span>, { other: showId !== null })}
           </span>
         )}
       </div>

@@ -1,13 +1,26 @@
 // The site: pairing, this display's registration, and the frame around everything else.
 
-import { isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
+import { isFindKey, isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
 import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
-import { Activity, Component, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  Activity,
+  Component,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { version } from '../package.json'
 import { askTwice } from './backend'
 import { IconGuide, IconMore, Mark } from './brand'
 import { stayedOn } from './composer-data'
 import { Copyable } from './dialog'
+import { barEdge, noticesEdge } from './edges'
 import { Finder } from './finder'
 import { leaveFullscreen } from './fullscreen'
 import { noteOpen, PagesGrid } from './grid'
@@ -44,6 +57,7 @@ import {
   usePath,
   useStored,
   wasErasedHere,
+  watchErased,
 } from './lib'
 import { Machines } from './machines'
 import { forgetGrants } from './media'
@@ -63,7 +77,7 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, Grid, PageView, wasShown } from './pages'
+import { type Card, Grid, PagesKept, PageView, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
@@ -73,6 +87,7 @@ import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { StillsProvider } from './stills'
+import { UpdateBar, UpdateTop } from './update'
 import { pageTiming, useUsedSender } from './used'
 import { doAsked, readAsked, type Said } from './view'
 import { TourDialog, useTourOpens } from './welcome'
@@ -85,6 +100,14 @@ export function App() {
   // Whose clicks may be sent from this browser right now: the person it is paired for, and
   // nobody else's. Which session of theirs it is goes with it, for whatever is begun under one
   outboxBelongsTo(paired ? user : null, paired ? session : null, loaded)
+  // A tab that was paired and did not sign itself out was signed out from elsewhere: said on the
+  // pairing screen it comes to, so that whoever is at it knows why the page went. Judged before
+  // anything below lets go of this tab's own leaving
+  if (paired) endedHere = 'paired'
+  else if (loaded && endedHere === 'paired') {
+    endedHere = (isLeaving() && !forgottenHere) || wasErasedHere() ? null : 'elsewhere'
+    forgottenHere = false
+  }
   // Leaving is one session's doing. When the browser turns out to be under another (it was
   // paired again in another tab meanwhile), whoever is here now did not ask to leave
   const under = useRef(session)
@@ -217,35 +240,46 @@ const waitFirst = (seconds: number): string =>
  * leave nothing for the screen it was made for. It is used when the person says this browser is
  * that screen. A browser that is paired already is shown it under the bar, and may decline.
  */
-function ScreenOffered({ onDecline }: { onDecline?: () => void }) {
+function ScreenOffered({ onDecline, already }: { onDecline?: () => void; already?: string | null }) {
   const { wait } = useSession()
   const [busy, setBusy] = useState(false)
   return (
     <div className={onDecline ? 'notice' : 'offer'} role="status">
-      <span>This address pairs one screen, once. Use it here only if this browser is that screen.</span>
+      {/* A browser that is a screen already is most likely not the screen the address was sent to: it is told so, and leaving the code for that one comes first */}
+      <span>
+        {onDecline
+          ? `This browser is already ${already ? `the screen “${already}”` : 'a screen of It'}. This address pairs one other screen, once: leave it for that screen, unless this browser is to be paired again.`
+          : 'This address pairs one screen, once. Use it here only if this browser is that screen.'}
+      </span>
       {wait !== null && !busy && (
         <span className="error" role="alert">
           {waitFirst(wait)}
         </span>
       )}
+      {onDecline && (
+        <button type="button" disabled={busy} onClick={onDecline}>
+          Leave it for the other screen
+        </button>
+      )}
       <button
         type="button"
+        className={onDecline ? 'link' : undefined}
         disabled={busy}
         onClick={() => {
           setBusy(true)
           void pairAsScreen().finally(() => setBusy(false))
         }}
       >
-        {busy ? 'Pairing…' : 'Make this browser a screen of It'}
+        {busy ? 'Pairing…' : onDecline ? 'Pair this browser again' : 'Make this browser a screen of It'}
       </button>
-      {onDecline && (
-        <button type="button" className="link" disabled={busy} onClick={onDecline}>
-          Not now
-        </button>
-      )}
     </div>
   )
 }
+
+/** Whether this tab was paired, and then whether its pairing ended by something done elsewhere: in another tab, or another of the person's browsers. */
+let endedHere: 'paired' | 'elsewhere' | null = null
+/** This display was found forgotten from another browser, and this tab is signing itself out for it. */
+let forgottenHere = false
 
 /** What a browser that is not paired shows: the command that gets a code, and where to put the code. */
 function NotPaired() {
@@ -253,7 +287,7 @@ function NotPaired() {
   // Signing out went ahead before it was confirmed that pages open on this display had stopped
   // working. They will, as soon as that is confirmed; until then the person is told the truth.
   const [note] = useState(() => {
-    const had = sessionStorage.getItem('it.signout.note') === '1'
+    const had = sessionStorage.getItem('it.signout.note')
     sessionStorage.removeItem('it.signout.note')
     return had
   })
@@ -262,7 +296,8 @@ function NotPaired() {
   // Opened with a screen's code, it offers that alone, and the owner's way in only when asked for
   const [asOwner, setAsOwner] = useState(false)
   const screenOnly = code === 'screen' && !asOwner
-  const erased = wasErasedHere()
+  // Heard of from another tab too, which erased everything while this one was open
+  const erased = useSyncExternalStore(watchErased, wasErasedHere)
   return (
     <main className="door">
       <div className="door-card">
@@ -270,9 +305,14 @@ function NotPaired() {
           <Mark />
         </h1>
         <p className="door-line">Connect this browser</p>
-        {note && (
+        {note === '1' && (
           <p className="door-note" role="status">
             This browser is signed out. A page that was open on this display may go on working for a moment yet; close its tab to be sure.
+          </p>
+        )}
+        {note !== '1' && endedHere === 'elsewhere' && (
+          <p className="door-note" role="status">
+            This browser was signed out from another tab or another of your browsers, as when this display is forgotten there. Pair it again to use it.
           </p>
         )}
         {erased && (
@@ -292,7 +332,9 @@ function NotPaired() {
               <span className="door-n">1</span>
               <div className="door-step">
                 <h2>Run this on the computer where It is installed</h2>
-                <Copyable prompt text={erased ? 'it setup && it site' : 'it site'} />
+                {/* After an erasing, two commands, one after the other: joined with &&, they were one line that Windows PowerShell refuses whole */}
+                {erased && <Copyable prompt text="it setup" />}
+                <Copyable prompt text="it site" />
               </div>
             </li>
             <li>
@@ -619,10 +661,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const closeTour = useCallback(() => setTour(false), [])
   // What's new, opened from the bar's More menu or from the pill's first word, and by nothing else
   const [news, closeNews] = useWhatsNew()
-  // The finder opens on its key from anywhere on the site but a dialog
+  // The finder opens on its key from anywhere on the site but a dialog, a page included, whose script tells the site of the key (mount.tsx)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() !== 'k' || !(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return
+      if (!isFindKey(e)) return
       // Not over a dialog, which keeps the keyboard to itself: Tab in the finder would go to the dialog under it
       if (document.querySelector('[role="dialog"]')) {
         e.preventDefault()
@@ -846,6 +888,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               })
             return again(0)
           }
+          forgottenHere = true
           startLeaving()
           abandonOutbox(user)
           // If signing out does not work, the site starts again: registering is then refused, and
@@ -861,25 +904,48 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     }
   }, [display, convex, key, user])
 
-  // An agent asked for a page to be brought up here. What counts as new is anything after the
-  // request this display had already seen when it loaded, so no clock is compared with another.
-  // Remembered in this tab only, so a browser that is paired again starts afresh
+  // An agent, or the person from another screen, asked for a page to be brought up here. What
+  // counts as new is anything after the request this browser last took up, so no clock is
+  // compared with another. Kept for every tab of the browser and from one visit to the next, so
+  // that one asked while the site was closed here comes up when it is next opened, as the person
+  // and the agent were told; one taken up already, or asked before another, does not. A browser
+  // that has taken up none, as one paired a moment ago, takes what was asked before it as seen
   const shownKey = `it.shownAt.${user}`
-  const shownAt = useRef<number | null>(sessionStorage.getItem(shownKey) === null ? null : Number(sessionStorage.getItem(shownKey)))
+  const shownAt = useRef<number | null>(localStorage.getItem(shownKey) === null ? null : Number(localStorage.getItem(shownKey)))
+  /** Whether what was asked onto this display before the site was opened is still to be looked at. */
+  const opening = useRef(true)
   useEffect(() => {
     if (display === undefined || display === null) return
     const showing = display.showing
+    // Another tab may have taken up a later one meanwhile: what is kept only goes forward
+    const taken = (at: number) => localStorage.setItem(shownKey, String(Math.max(at, Number(localStorage.getItem(shownKey) ?? 0))))
     if (shownAt.current === null) {
       shownAt.current = showing?.at ?? 0
-      sessionStorage.setItem(shownKey, String(shownAt.current))
+      taken(shownAt.current)
       return
     }
-    if (!showing || showing.at <= shownAt.current) return
+    // The site was opened at something else than its first view, by a link or a notification: that is
+    // what the person asked for now, and an older request does not take them from it
+    if (opening.current && !['/', '/pages'].includes(location.pathname)) {
+      opening.current = false
+      if (showing) shownAt.current = Math.max(shownAt.current, showing.at)
+      return taken(shownAt.current)
+    }
+    if (!showing || showing.at <= shownAt.current) {
+      opening.current = false
+      return
+    }
+    // Not before the pages are known, which say whether it is a workspace's page, to be shown as that
+    if (pages === undefined) return
+    opening.current = false
     shownAt.current = showing.at
-    sessionStorage.setItem(shownKey, String(showing.at))
+    taken(showing.at)
     // The tour's dialog is the way to ask an agent for the tour, and what an agent brings up
     // after it is most often that tour: left open, it would lie over the page it asked for
     setTour(false)
+    // The page asked for is already in front at its own address: nothing moves, and the version
+    // that comes is taken where it stands, with what the person has typed in it
+    if (location.pathname === `/p/${encodeURIComponent(showing.slug)}`) return
     // The page a workspace shows is shown as that workspace, with its agent's seat, and the workspace
     // already open stays as it is. Another of the workspace's pages is shown as itself
     const asked = pages?.find((p) => p.slug === showing.slug) as { workspace?: string | null; face?: boolean } | undefined
@@ -1019,6 +1085,12 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     if (owners && path === '/pages') navigate('/', true)
   }, [owners, path])
+  // The page a workspace shows is at the workspace's address, in the owner's browser on a display that is not locked
+  const holding = useOneAddress(path, pages, owner && display !== undefined && lockedTo === undefined, workspaces)
+  // An address with a slash at its end, as some apps add to a link they pass on, is the address without it
+  useEffect(() => {
+    if (path.length > 1 && path.endsWith('/')) navigate(path.replace(/\/+$/, '') || '/', true)
+  }, [path])
 
   if (leaving) return <Splash note="Signing out…" />
   if (stillIn)
@@ -1067,6 +1139,15 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
         <Displays thisDisplay={display?.id} />
       ) : path === '/settings' ? (
         <Settings user={user} owner={owner} display={display ?? null} onSignOut={signOut} starting={owners} />
+      ) : !showing && !KNOWN.includes(path) && !path.endsWith('/') ? (
+        // An address that is none of the site's is said to be that, as a page that is not there is
+        <main className="empty" role="alert">
+          <h2>No such {NOUN.one}</h2>
+          <p className="muted">This address is not one of It’s.</p>
+          <button type="button" className="primary" onClick={() => navigate('/')}>
+            Back to your {NOUN.many}
+          </button>
+        </main>
       ) : (
         <>
           {/* A screen that was given an address of the owner's is shown its pages, and told why */}
@@ -1074,7 +1155,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             <p className="notice" role="status">
               <span>
                 This browser is paired as a screen, which can open every page and answer on it. {path === '/machines' ? 'Machines' : 'Displays'} is shown in a
-                browser paired as yours: run `it site` where It runs to pair one.
+                browser paired as yours: run <code>it site</code> where It runs to pair one.
               </span>
             </p>
           )}
@@ -1083,6 +1164,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       )}
     </Guard>
   )
+  const barHere = owner && onPages && lockedTo === undefined
   const notices = (
     <>
       <ServiceNotice />
@@ -1090,7 +1172,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       <ReloadNotice slug={slug ?? undefined} />
       <GivenUp user={user} />
       {code === 'owner' && <CodeForAnotherScreen />}
-      {code === 'screen' && <ScreenOffered onDecline={codeSeen} />}
+      {code === 'screen' && <ScreenOffered onDecline={codeSeen} already={display?.name ?? null} />}
+      {owner && <PagesKept count={pages?.length} onPages={!showing && (path === '/' || path === '/pages')} />}
     </>
   )
   return (
@@ -1102,6 +1185,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             <Guard key={path} shown={slug}>
               {workspace && isWorkspaceId(workspace) ? (
                 <WorkspaceView workspaceKey={workspace} />
+              ) : slug && holding ? (
+                // Not drawn as a page until it is known whether it is a workspace's, which is shown as that
+                <main className="page-view" role="status" aria-busy="true" />
               ) : slug ? (
                 <PageView opening={takeOpening} slug={slug} user={user} owner={owner} display={display ?? null} />
               ) : null}
@@ -1124,20 +1210,30 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
                   : null
               }
               onTour={() => setTour(true)}
+              barHere={barHere}
             />
-            {!showing && notices}
+            {/* Over the first screen, which is drawn over the site, and measured, so that it begins under them */}
+            {!showing && (
+              <div ref={noticesEdge} className="site-notices">
+                {notices}
+                {barHere && <UpdateBar empty={!listed?.length} />}
+              </div>
+            )}
             {view}
           </Site>
         </Activity>
       )}
       {/* A display locked to a page is offered no other page to find */}
       {finding && listed && lockedTo === undefined && <Finder pages={listed} onClose={closeFinder} />}
-      {tour && <TourDialog onClose={closeTour} />}
-      {news && <WhatsNew onClose={closeNews} />}
+      {tour && <TourDialog owner={owner} onClose={closeTour} />}
+      {news && <WhatsNew onClose={closeNews} owner={owner} />}
       <Toasts />
     </div>
   )
 }
+
+/** The addresses of the site's own views, beside a page's and a workspace's. */
+const KNOWN = ['/', '/pages', '/machines', '/displays', '/settings']
 
 /** Everything of the site but a page that is shown: it scrolls under its own bar, which draws a line once something has passed under it. */
 function Site({ children }: { children: ReactNode }) {
@@ -1171,6 +1267,7 @@ function TopBar({
   search,
   onSignOut,
   onTour,
+  barHere,
 }: {
   display: DisplayView | null
   owner: boolean
@@ -1180,6 +1277,8 @@ function TopBar({
   search: Search | null
   onSignOut: () => void
   onTour: () => void
+  /** Whether the bar that says a newer It is out has its place over the grid below. */
+  barHere: boolean
 }) {
   const convex = useConvex()
   const path = usePath()
@@ -1191,12 +1290,35 @@ function TopBar({
     () => convex.connectionState().isWebSocketConnected,
   )
   const box = useRef<HTMLDivElement>(null)
+  const more = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!menu) return
     const away = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setMenu(false)
     document.addEventListener('mousedown', away)
     return () => document.removeEventListener('mousedown', away)
   }, [menu])
+  // The menu takes the keys as a menu does (menu.tsx): its first item has them once it opens, the
+  // arrows move among its items, and Escape or Tab closes it and gives them back to More
+  useEffect(() => {
+    if (menu) list.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
+  }, [menu])
+  const menuKeys = (e: ReactKeyboardEvent) => {
+    const all = [...(list.current?.querySelectorAll<HTMLElement>('button') ?? [])]
+    const n = all.indexOf(document.activeElement as HTMLElement)
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      all[(n + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus()
+    } else if (e.key === 'Home' || e.key === 'End') {
+      e.preventDefault()
+      all[e.key === 'Home' ? 0 : all.length - 1]?.focus()
+    } else if (e.key === 'Escape' || e.key === 'Tab') {
+      e.preventDefault()
+      e.stopPropagation()
+      setMenu(false)
+      more.current?.focus()
+    }
+  }
   const tab = (href: string, label: string) => (
     <a
       className="grid-chip"
@@ -1211,7 +1333,8 @@ function TopBar({
     </a>
   )
   return (
-    <header className="bar grid-header">
+    // Measured, for what is placed under it: it takes more than one row on a narrower window
+    <header ref={barEdge} className="bar grid-header">
       <div className="grid-brand">
         <a
           className="mark grid-title"
@@ -1259,53 +1382,57 @@ function TopBar({
           </button>
         </span>
       )}
-      <div className={`grid-meta${live ? ' online' : ''}`}>
-        {newer(service?.version, version) && <Updated to={service?.version as string} />}
-        {display && <Reminders display={display} />}
-        {search && count !== undefined && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
-        <span className="grid-meta-live" role="status">
-          <span className="live-dot" />
-          {/* The word shown is drawn by the stylesheet; this one is there to be said, and changes as the connection does */}
-          <span className="sr-only">{live ? 'Connected' : 'Offline'}</span>
-        </span>
-      </div>
-      <div className="grid-actions">
-        <Bell />
-        {/* The tour, which is worth taking, by its name where the bar has room for it */}
-        {!locked && (
-          <button type="button" className="grid-icon-btn grid-tour" title="Take the tour" aria-label="Take the tour" onClick={onTour}>
-            <IconGuide />
-            <span className="grid-tour-word" aria-hidden="true">
-              Tour
-            </span>
-          </button>
-        )}
-        <div className="menu" ref={box}>
-          <button
-            type="button"
-            className="icon grid-icon-btn"
-            aria-haspopup="menu"
-            aria-expanded={menu}
-            aria-label="More"
-            title="More"
-            onClick={() => setMenu(!menu)}
-          >
-            <IconMore />
-          </button>
-          {menu && (
-            // biome-ignore lint/a11y/useKeyWithClickEvents: the items themselves are buttons
-            <div className="menu-list" role="menu" onClick={() => setMenu(false)}>
-              <button type="button" role="menuitem" onClick={openWhatsNew}>
-                What’s new
-              </button>
-              <button type="button" role="menuitem" onClick={() => navigate('/settings')}>
-                Settings
-              </button>
-              <button type="button" role="menuitem" onClick={onSignOut}>
-                Sign out
-              </button>
-            </div>
+      {/* How things stand and the few buttons are one end of the bar, and go to a second row together where the first has no room for them */}
+      <div className="grid-end">
+        <div className={`grid-meta${live ? ' online' : ''}`}>
+          {newer(service?.version, version) && <Updated to={service?.version as string} />}
+          {display && <Reminders display={display} />}
+          {search && count !== undefined && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
+          <span className="grid-meta-live" role="status">
+            <span className="live-dot" />
+            {/* The word shown is drawn by the stylesheet; this one is there to be said, and changes as the connection does */}
+            <span className="sr-only">{live ? 'Connected' : 'Offline'}</span>
+          </span>
+        </div>
+        <div className="grid-actions">
+          {owner && !locked && path !== '/machines' && <UpdateTop barHere={barHere} empty={!count} />}
+          <Bell />
+          {/* The tour, which is worth taking, by its name where the bar has room for it */}
+          {!locked && (
+            <button type="button" className="grid-icon-btn grid-tour" title="Take the tour" aria-label="Take the tour" onClick={onTour}>
+              <IconGuide />
+              <span className="grid-tour-word" aria-hidden="true">
+                Tour
+              </span>
+            </button>
           )}
+          <div className="menu" ref={box}>
+            <button
+              ref={more}
+              type="button"
+              className="icon grid-icon-btn"
+              aria-haspopup="menu"
+              aria-expanded={menu}
+              aria-label="More"
+              title="More"
+              onClick={() => setMenu(!menu)}
+            >
+              <IconMore />
+            </button>
+            {menu && (
+              <div ref={list} className="menu-list" role="menu" onClick={() => setMenu(false)} onKeyDown={menuKeys}>
+                <button type="button" role="menuitem" onClick={openWhatsNew}>
+                  What’s new
+                </button>
+                <button type="button" role="menuitem" onClick={() => navigate('/settings')}>
+                  Settings
+                </button>
+                <button type="button" role="menuitem" onClick={onSignOut}>
+                  Sign out
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </header>
@@ -1369,13 +1496,14 @@ function Reminders({ display }: { display: DisplayView }) {
           <button type="submit" disabled={!name.trim()}>
             Save
           </button>
-          {error && <span className="error">{error}</span>}
+          {error && <span className="error name-refused">{error}</span>}
         </form>
       ) : (
         <button
           type="button"
           className={display.named ? 'chip' : 'chip ask'}
-          title={display.named ? 'Rename this display' : 'Agents send pages to a display by its name'}
+          // A long name is cut short in the bar, and is whole here
+          title={display.named ? `${display.name}. Rename this display` : 'Agents send pages to a display by its name'}
           onClick={() => {
             setName(display.named ? display.name : '')
             setEditing(true)
@@ -1408,6 +1536,42 @@ function Reminders({ display }: { display: DisplayView }) {
       )}
     </div>
   )
+}
+
+/**
+ * The page a workspace shows has one address in a browser paired as the owner's: the workspace's.
+ * Come to at its own address, by the link its agent gave or any other way, it is shown at the
+ * workspace's in its place, with no step of its own in the history, so that what is typed to the
+ * agent and what it answers are in the one conversation. That is decided once, as the address is
+ * come to and as soon as the pages are known, and the page is not drawn before: a page that a
+ * workspace comes to show while it is open at its own address stays as it is, with what was typed
+ * in it. What was typed to the page's agent in its bar and not sent is the workspace's then
+ * (workspace.tsx). A display locked to the page keeps to it, a screen opens the page as
+ * itself, and so does a backend that does not say which page a workspace shows; a page the
+ * workspace has moved on from is its own. Says whether the view waits for that to be decided.
+ */
+function useOneAddress(
+  path: string,
+  pages: readonly { id: string; slug: string; workspace?: string | null; face?: boolean }[] | undefined,
+  on: boolean,
+  workspaces: boolean,
+): boolean {
+  const decided = useRef<string | null>(null)
+  const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
+  const asked = on && slug !== undefined && decided.current !== path
+  const page = asked ? pages?.find((p) => p.slug === slug) : undefined
+  const face = page?.face && page.workspace && isWorkspaceId(page.workspace) ? page.workspace : null
+  // A backend that says which page a workspace shows has workspaces, which the site may not have
+  // heard yet: the workspace is shown once it has
+  const waits = asked && (pages === undefined || (face !== null && !workspaces))
+  const to = asked && !waits ? face : null
+  useLayoutEffect(() => {
+    if (slug === undefined) decided.current = null
+    if (!asked || waits) return
+    decided.current = path
+    if (to) navigate(`/w/${to}`, true)
+  })
+  return waits || to !== null
 }
 
 /** The owner's pages and the views beside them: a page an agent brings up for something the person started and stayed on Pages for does not take them away from any of these. */
@@ -1536,6 +1700,9 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
   override render() {
     if (!this.state.error) return this.props.children
     if (this.state.asking) return <Splash note="Connecting…" />
+    // On its way out by its own doing, as when everything was just erased here: what it is refused
+    // meanwhile is no fault, and nothing is said of one before the screen that says how to pair
+    if (isLeaving()) return <Splash />
     return (
       <main className="splash" role="alert">
         <span className="mark">
@@ -1598,7 +1765,7 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
       this.retry()
     }, wait)
   }
-  /** A page that was on this screen and is there no more was taken away: the screen goes back to the person's pages. */
+  /** A page that was on this screen and is there no more was taken away: the screen goes back to the person's pages, and says why. */
   private gone(): boolean {
     const { shown } = this.props
     return shown !== undefined && wasShown.has(shown) && refusal(this.state.error).code === 'not_found'
@@ -1606,8 +1773,8 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
   override componentDidUpdate() {
     if (!this.state.error) this.retries = 0
     if (this.state.error && this.gone()) {
-      wasShown.delete(this.props.shown!)
       navigate('/')
+      sayDeleted(this.props.shown!)
     }
   }
   override render() {
