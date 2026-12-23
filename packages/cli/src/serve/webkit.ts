@@ -6,13 +6,13 @@
 // WebKit is walled in before it is given any page: a list of rules blocks every address but the
 // page's own; what no such list covers, WebRTC and connections made ahead of a request, is turned
 // off; and every connection is sent to a proxy that is nowhere, which WebKit takes from macOS 14.
-// Where one of these walls cannot be put up it draws nothing, and an older Mac with no other
+// Where one of these walls cannot be put up, or does not stand when it is tried, it draws nothing, and an older Mac with no other
 // browser has nothing to draw with. It keeps nothing of a page. The policy and the sandboxed frame
 // that hold a page in Chrome hold it here (offline.ts), and keep it from opening a window or an app
 // for a link. Each page is drawn in a process of its own.
 import { type ChildProcess, spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { ACROSS, answers, DOWN, HOLDER, LOAD_MS, type Open, type PageToDraw } from './offline'
+import { ACROSS, type Asked, answers, DOWN, type Given, HOLDER, LOAD_MS, listening, type Open, type PageToDraw, WallsDown } from './offline'
 
 export const OSASCRIPT = '/usr/bin/osascript'
 /** Where a page drawn here is. A scheme of It's own is the only kind WebKit lets a program answer for. */
@@ -92,11 +92,13 @@ const preferences = $.WKPreferences.alloc.init
 preferences.fraudulentWebsiteWarningEnabled = false
 preferences.setValueForKey($(false), 'peerConnectionEnabled')
 if (Number(ObjC.unwrap(preferences.valueForKey('peerConnectionEnabled'))) !== 0) throw Error('WebRTC is on')
-const ahead = ObjC.unwrap($.WKPreferences._features).filter((one) => ObjC.unwrap(one.key).startsWith('LinkPreconnect'))
-if (!ahead.length) throw Error('no way to turn off connections made ahead')
-for (const one of ahead) {
+// Everything that could reach out by itself and that a still picture has no use for, by WebKit's own names, which say how each begins
+const unwanted = /^(LinkPreconnect|LinkDNSPrefetch|DNSPrefetching|LinkPrefetch|LinkPreload|SpeculationRules|WebTransport|SpeechSynthesis|SpeechRecognition|WebRTC|PeerConnection|MediaDevices|ScreenCapture|BeaconAPI|BackgroundFetch|Push|ServiceWorker|SharedWorker|Notification|WebShare|MediaSource|ManagedMediaSource|EncryptedMedia|WirelessPlayback|RemotePlayback|WebAuthentication|WebXR|Geolocation|Contact|ApplePay)/
+const off = ObjC.unwrap($.WKPreferences._features).filter((one) => unwanted.test(ObjC.unwrap(one.key)))
+if (!off.some((one) => ObjC.unwrap(one.key) === 'LinkPreconnect')) throw Error('no way to turn off connections made ahead')
+for (const one of off) {
   preferences._setEnabledForFeature(false, one)
-  if (preferences._isEnabledForFeature(one)) throw Error('connections are made ahead')
+  if (Number(preferences._isEnabledForFeature(one)) !== 0) throw Error(ObjC.unwrap(one.key) + ' is on')
 }
 const size = $.NSMakeRect(0, 0, ${ACROSS}, ${DOWN})
 let window, view
@@ -168,10 +170,10 @@ class Helper {
   private readonly child: ChildProcess
   readonly ended: Promise<void>
 
-  constructor() {
+  constructor(source: string) {
     const { HOME, TMPDIR } = process.env
     const env = { HOME, TMPDIR, PATH: '/usr/bin:/bin', LANG: 'en_US.UTF-8' }
-    const child = spawn(OSASCRIPT, ['-l', 'JavaScript', '-e', helper()], { stdio: ['pipe', 'pipe', 'pipe'], env })
+    const child = spawn(OSASCRIPT, ['-l', 'JavaScript', '-e', source], { stdio: ['pipe', 'pipe', 'pipe'], env })
     this.child = child
     this.ended = new Promise((resolve) => {
       const over = (how: unknown) => {
@@ -223,34 +225,71 @@ class Helper {
   }
 }
 
+/** A page of It's own that asks this machine for something in each way one of the walls is for, and says whether all of it was refused. */
+const walls = (tcp: number) => `<!doctype html><link rel="preconnect" href="http://127.0.0.1:${tcp}"><script>
+const gone = ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport', 'speechSynthesis', 'SharedWorker'].every((name) => !(name in window))
+const socket = () => new Promise((done) => {
+  const one = new WebSocket('ws://127.0.0.1:${tcp}/')
+  one.onopen = () => done(false)
+  one.onerror = () => done(true)
+})
+Promise.all([fetch('http://127.0.0.1:${tcp}/', { mode: 'no-cors' }).then(() => false, () => true), socket().catch(() => true)])
+  .then((refused) => fetch('/' + (gone && refused.every(Boolean) ? 'stand' : 'fall')))
+</script>`
+
+/** For tests alone: a helper with something of it changed, given its page's files another way, and taken as it is. */
+interface Changed {
+  source?: (helper: string) => string
+  answers?: typeof answers
+  proved?: boolean
+}
+
 /** WebKit, to draw with. Each page is opened in a helper of its own, and the one for the next is started as it is asked for. */
 export class WebKit {
-  private constructor(private helper: Helper | null) {}
+  private helper: Helper | null = null
+  private constructor(private readonly changed: Changed) {}
 
-  /** Throws where a helper does not come up with its walls, with why. */
-  static async start(): Promise<WebKit> {
-    return new WebKit(await WebKit.up())
+  /** Throws where a helper does not come up with its walls, with why, or where one of them does not stand, which is tried each time in a helper of its own. */
+  static async start(changed: Changed = {}): Promise<WebKit> {
+    const webkit = new WebKit(changed)
+    if (!changed.proved) await webkit.prove()
+    return webkit
   }
 
-  private static async up(): Promise<Helper> {
-    const helper = new Helper()
-    const late = setTimeout(() => helper.end(), UP_MS)
-    await helper.heard().finally(() => clearTimeout(late))
-    return helper
+  private async up(files: (asked: Asked) => Promise<Given | null>): Promise<Helper> {
+    const source = helper()
+    const up = new Helper(this.changed.source?.(source) ?? source)
+    this.helper = up
+    const late = setTimeout(() => up.end(), UP_MS)
+    await up.heard().finally(() => clearTimeout(late))
+    up.files = files
+    return up
+  }
+
+  private async prove(): Promise<void> {
+    const ports = await listening()
+    let said = ''
+    const headers = { 'content-type': 'text/html', 'access-control-allow-origin': '*' }
+    try {
+      const up = await this.up(async ({ url }) => {
+        said = url.slice(ORIGIN.length + 1)
+        return { status: 200, headers, body: said === HOLDER ? walls(ports.tcp) : '' }
+      })
+      await up.ask({ open: `${ORIGIN}/${HOLDER}`, show: 'dark' })
+      for (let waited = 0; waited < 2000 && said === HOLDER; waited += 100) await up.ask({ wait: 100 })
+      await up.ask({ wait: 200 })
+    } finally {
+      ports.close()
+      await this.end()
+    }
+    if (said !== 'stand' || ports.came()) throw new WallsDown('refused, as it could let a page reach the network here')
   }
 
   async open(page: PageToDraw, scheme: 'light' | 'dark'): Promise<Open> {
-    const helper = this.helper ?? (await WebKit.up())
-    this.helper = helper
-    helper.files = answers(page, ORIGIN)
-    const close = async () => {
-      this.helper = null
-      helper.end()
-      await helper.ended
-    }
+    const helper = await this.up((this.changed.answers ?? answers)(page, ORIGIN))
     const shoot = async (width: number, png: boolean) => Buffer.from(await helper.ask({ width, png }), 'base64')
     await helper.ask({ open: `${ORIGIN}/${HOLDER}`, show: scheme }).catch(async (err) => {
-      await close()
+      await this.end()
       throw err
     })
     return {
@@ -258,12 +297,14 @@ export class WebKit {
       show: async (scheme) => void (await helper.ask({ show: scheme })),
       glance: () => shoot(ACROSS / 4, true),
       shoot: (width) => shoot(width, false),
-      close,
+      close: () => this.end(),
     }
   }
 
   async end(): Promise<void> {
-    this.helper?.end()
-    await this.helper?.ended
+    const up = this.helper
+    this.helper = null
+    up?.end()
+    await up?.ended
   }
 }

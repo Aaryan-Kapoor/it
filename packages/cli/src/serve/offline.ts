@@ -659,9 +659,12 @@ export interface PageToDraw {
 /**
  * The policy each of the page's files is given under: a sandbox that lets its scripts run and
  * nothing else, as the site's frame does with less, and nothing loaded from or sent anywhere but
- * its own address, by any means a page has to reach out, sockets and WebTransport among them.
+ * its own address, by any means a page has to reach out, sockets and WebTransport among them. No
+ * worker of a page's is one written into an address, which WebKit gives no policy of the page's; and
+ * WebKit is given no sound or film, whose playlists the system would follow by itself.
  */
-const pagePolicy = (origin: string) => `sandbox allow-scripts; default-src ${origin} data: blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'`
+const pagePolicy = (origin: string) =>
+  `sandbox allow-scripts; default-src ${origin} data: blob: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src ${origin} blob:${origin === ORIGIN ? '' : "; media-src 'none'"}`
 /** The policy of the document It frames the page in, which is It's own. */
 const holderPolicy = (origin: string) => `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src ${origin}`
 /** Where that document is. A page's own file of that name is never given in its place. */

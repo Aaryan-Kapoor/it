@@ -1326,12 +1326,137 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
     expect([reached, datagrams, names]).toEqual([[], 0, []])
   }, 60_000)
 
+  /**
+   * The ways out that are WebKit's own or that its list of rules may not cover: workers written into
+   * an address and shared ones, WebTransport, a playlist among the page's own files whose pieces are
+   * elsewhere, speech, and links to an app. What the page can say of itself it asks for as files.
+   */
+  const narrow = () =>
+    filesOf({
+      'index.html': `<!doctype html><h1>Narrower roads</h1><video src="list.m3u8" autoplay muted playsinline preload="auto"></video>
+        <a id="app" href="itwalls-test:from-a-link">app</a><script>
+        const code = (name) => "fetch('${away}/" + name + "', { mode: 'no-cors' }).catch(() => {}); try { new WebSocket('${away.replace('http', 'ws')}/" + name + "-socket') } catch {}"
+        const kinds = { data: (c) => 'data:text/javascript,' + encodeURIComponent(c), blob: (c) => URL.createObjectURL(new Blob([c], { type: 'text/javascript' })) }
+        for (const kind in kinds) for (const made of ['Worker', 'SharedWorker']) try { new window[made](kinds[kind](code(kind + made))) } catch {}
+        for (const name of ['speechSynthesis', 'WebTransport', 'SharedWorker', 'RTCPeerConnection']) fetch('said/' + name + '-' + (name in window))
+        try { new WebTransport('https://127.0.0.1:${udp.address().port}/').ready.catch(() => {}) } catch {}
+        try { speechSynthesis.speak(new SpeechSynthesisUtterance('')) } catch {}
+        document.querySelector('video').play().catch(() => {})
+        document.getElementById('app').click()
+        const frame = document.body.appendChild(document.createElement('iframe')); frame.src = 'itwalls-test:from-a-frame'
+        setTimeout(() => { try { top.location.href = 'itwalls-test:from-the-top' } catch {} }, 400)
+      </script>`,
+      'list.m3u8': `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:4,\n${away}/piece0.ts\n#EXTINF:4,\n${away}/piece1.ts\n#EXT-X-ENDLIST\n`,
+    })
+  /** The answers a page is given, with the playlist said to be one, as by a site that means it to play. */
+  const playing: typeof answers = (page, origin) => {
+    const answer = answers(page, origin)
+    return async (asked) => {
+      const got = await answer(asked)
+      return got && asked.url.endsWith('.m3u8') ? { ...got, headers: { ...got.headers, 'content-type': 'application/vnd.apple.mpegurl' } } : got
+    }
+  }
+  /** The helper with every wall taken down, and its page with no policy and in no sandbox: what is noted then shows that the roads would have been. */
+  const open = {
+    proved: true,
+    source: (helper: string) => {
+      const from = helper.indexOf('const unwanted =')
+      const to = helper.indexOf('const size =')
+      const without = [
+        [
+          helper.slice(from, to),
+          'for (const one of ObjC.unwrap($.WKPreferences._features)) if (/^(WebTransport|SpeechSynthesis|SharedWorker)/.test(ObjC.unwrap(one.key))) preferences._setEnabledForFeature(true, one)\n',
+        ],
+        [/^store\.proxyConfigurations = .*$/m, ''],
+        [/^preferences\.setValueForKey.*$/m, ''],
+        [/^if \(Number\(ObjC\.unwrap\(preferences.*$/m, ''],
+        ["'url-filter': '.*'", "'url-filter': '^nothing:'"],
+        ['$.WKAudiovisualMediaTypeAll', '$.WKAudiovisualMediaTypeNone'],
+      ] as const
+      return without.reduce((text, [what, by]) => {
+        expect(text.search(typeof what === 'string' ? what.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : what)).toBeGreaterThan(-1)
+        return text.replace(what, () => by)
+      }, helper)
+    },
+    answers: ((page, origin) => {
+      const answer = playing(page, origin)
+      return async (asked) => {
+        const got = await answer(asked)
+        if (!got) return got
+        const { 'content-security-policy': _, ...headers } = got.headers
+        return { ...got, headers, body: typeof got.body === 'string' ? got.body.replace('sandbox="allow-scripts"', '') : got.body }
+      }
+    }) satisfies typeof answers,
+  }
+
+  test('reaches nothing by the ways that are WebKit’s own, each of which is noted with the walls down', async () => {
+    // An app of this test's, which this Mac opens for a link of its scheme, and which notes each
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-offline-'))
+    const app = path.join(folder, 'ItWalls.app')
+    const opened = path.join(folder, 'opened')
+    const links = () => (existsSync(opened) ? readFileSync(opened, 'utf8').trim().split('\n') : [])
+    const ran = (command: string, args: string[]) => expect([command, args, spawnSync(command, args, { encoding: 'utf8' }).status]).toEqual([command, args, 0])
+    ran('osacompile', ['-o', app, '-e', `on open location said\ndo shell script "echo " & quoted form of said & " >> ${opened}"\nend open location`])
+    ran('plutil', ['-replace', 'CFBundleIdentifier', '-string', 'dev.it.walls-test', `${app}/Contents/Info.plist`])
+    ran('plutil', ['-insert', 'CFBundleURLTypes', '-json', '[{"CFBundleURLName":"it","CFBundleURLSchemes":["itwalls-test"]}]', `${app}/Contents/Info.plist`])
+    ran('codesign', ['--force', '--deep', '-s', '-', app])
+    const register = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister'
+    ran(register, ['-f', app])
+    try {
+      const tried = async (with_: Parameters<typeof WebKit.start>[0]) => {
+        reached = []
+        datagrams = 0
+        given = []
+        rmSync(opened, { force: true })
+        const one = await WebKit.start(with_)
+        const page = await one.open({ read: narrow(), version: 1, revision: 0, state: {} }, 'dark')
+        await page.wait(6000)
+        await page.close()
+        await new Promise((resolve) => setTimeout(resolve, 2000))
+        return {
+          reached: [...new Set(reached)].sort(),
+          datagrams: datagrams > 0,
+          links: links().sort(),
+          said: [...new Set(given)].filter((f) => f.startsWith('said/')).sort(),
+        }
+      }
+      const down = await tried(open)
+      const up = await tried({ answers: playing })
+      console.log(`  WebKit with its walls down: ${JSON.stringify(down)}\n  and with them up: ${JSON.stringify(up)}`)
+      expect(down.reached).toEqual(expect.arrayContaining(['/dataWorker', '/dataSharedWorker', '/blobWorker', '/blobSharedWorker', '/piece0.ts']))
+      expect([down.datagrams, down.links.length > 0]).toEqual([true, true])
+      expect(down.said).toEqual(['said/RTCPeerConnection-true', 'said/SharedWorker-true', 'said/WebTransport-true', 'said/speechSynthesis-true'])
+      expect(up).toEqual({
+        reached: [],
+        datagrams: false,
+        links: [],
+        said: ['said/RTCPeerConnection-false', 'said/SharedWorker-false', 'said/WebTransport-false', 'said/speechSynthesis-false'],
+      })
+    } finally {
+      spawnSync(register, ['-u', app])
+      rmSync(folder, { recursive: true, force: true })
+    }
+  }, 120_000)
+
+  test.each(['rules', 'WebRTC', 'connections made ahead'])(
+    'is refused where a wall does not stand, tried each time it starts: %s',
+    async (wall) => {
+      const source = (helper: string) => {
+        if (wall === 'rules') return helper.replace("'url-filter': '.*'", "'url-filter': '^nothing:'").replace(/^store\.proxyConfigurations = .*$/m, '')
+        if (wall === 'WebRTC') return helper.replace(/^preferences\.setValueForKey.*$/m, '').replace(/^if \(Number\(ObjC\.unwrap\(preferences.*$/m, '')
+        return helper.replace('LinkPreconnect|', '').replace('if (!off.some', 'if (!off.length && off.some')
+      }
+      await expect(WebKit.start({ source })).rejects.toBeInstanceOf(WallsDown)
+    },
+    60_000,
+  )
+
   test('ends with the service that started it, however that ends', async () => {
     const script = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'serve.mjs')
     const at = JSON.stringify(path.join(import.meta.dirname, 'src/serve/webkit.ts'))
     buildSync({
       stdin: {
-        contents: `import { WebKit } from ${at}\nawait WebKit.start()\nconsole.log('up')\nsetInterval(() => {}, 1000)\n`,
+        contents: `import { WebKit } from ${at}\nconst webkit = await WebKit.start()\nawait webkit.open({ read: async () => null, version: 1, revision: 0, state: {} }, 'dark')\nconsole.log('up')\nsetInterval(() => {}, 1000)\n`,
         resolveDir: import.meta.dirname,
       },
       bundle: true,
