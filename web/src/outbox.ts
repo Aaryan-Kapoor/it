@@ -981,8 +981,8 @@ async function lineOpen(line: Line): Promise<void> {
 
 // What an earlier tab left here unsent, or another tab of this browser is sending, goes before
 // what was done on the page after it, for no longer than what is before it in this tab. What was
-// waited for as long as that holds up nothing any more, nor does what It met trouble with: it is
-// tried again later, and what is behind it goes meanwhile.
+// waited for as long as that holds up nothing any more: it is tried again later, and what is
+// behind it goes meanwhile.
 const holdsUpNothing = new Set<string>()
 /**
  * The clicks kept here for a page that go before one made at `at`. Of those that this tab is
@@ -1006,11 +1006,11 @@ function soonerOrLater(ms: number): Promise<void> {
     const timer = setTimeout(done, ms)
   })
 }
-/** How often in a row the files of a click kept here could not be brought to It for want of a connection. */
-const cutOff = new Map<string, number>()
+/** How often in a row each click kept here has met trouble as it was sent again: no connection for its files, say, or the backend's. */
+const troubles = new Map<string, number>()
 /** Forgets what is known so of clicks that are kept here no more. */
 function tidyPassed(): void {
-  for (const key of cutOff.keys()) if (localStorage.getItem(key) === null) cutOff.delete(key)
+  for (const key of troubles.keys()) if (localStorage.getItem(key) === null) troubles.delete(key)
   for (const key of holdsUpNothing) if (localStorage.getItem(key) === null) holdsUpNothing.delete(key)
 }
 /** When a click is made, later than every one made in this tab before it: two made in one millisecond keep their order. */
@@ -1096,7 +1096,7 @@ const sending = new Set<string>()
  * when a refused message expires (`expires`) has nothing to send, and is no reason to leave a
  * click another tab left behind until then.
  */
-const retry = new Map<string, { timer: ReturnType<typeof setTimeout>; wait: number; expires?: true }>()
+const retry = new Map<string, { timer: ReturnType<typeof setTimeout>; expires?: true }>()
 
 // Whose clicks may be sent right now: the person this browser is paired for. Sending stops the
 // moment that is someone else, or nobody: a click is only ever sent as the person who made it.
@@ -1818,8 +1818,8 @@ const draining = new Map<string, { again: boolean }>()
  * closed or the connection went, and so never got an answer. It carries on until there is
  * nothing left, waiting when told "not now", and stops at once if the browser is paired for
  * someone else. A click that cannot be sent for a reason that says nothing about the click (the
- * backend is in trouble, say) is stepped past, so that it does not hold up the ones behind it,
- * and everything still left is tried again a while later, by itself.
+ * backend is in trouble, say) is tried again a while later, by itself. It holds up what was done
+ * after it on its page for so long and no longer (`IN_FRONT_MS`), and nothing on another.
  */
 export async function drain(convex: ConvexReactClient, user: string): Promise<void> {
   dropOld()
@@ -1835,10 +1835,6 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
   const mine = () => stillPairedFor(user, pairing)
   const pending = retry.get(user)
   if (pending) clearTimeout(pending.timer)
-  // How long the last wait for trouble was, which the next one doubles. A wait for a refused
-  // message to expire was not a wait for trouble, and says nothing of how long to wait now.
-  const waited = pending && !pending.expires ? pending.wait : undefined
-  let met = false
   /** How long until the first of the clicks that were passed by may be looked at again. Nothing, when none was. */
   let fresh = 0
   const sooner = (wait: number) => {
@@ -1848,8 +1844,6 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
     // Clicks passed by, and until when: one that another tab holds, or that is too fresh, is
     // looked at again once that is over, and one that met trouble not again in this sending
     const stepped = new Map<string, number>()
-    // How often each click has met trouble in this sending
-    const troubles = new Map<string, number>()
     const passedBy = (key: string) => (stepped.get(key) ?? 0) > Date.now()
     // Pages that said "not now", and until when. Their clicks wait their time, in the order they
     // were made, and the clicks for every other page are sent meanwhile: one page that is always
@@ -1928,23 +1922,15 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
         const outcome = shared
           ? await shared.request(key, { ifAvailable: true }, async (lock) => (lock ? replay(convex, user, key) : 'busy'))
           : await replay(convex, user, key)
-        if (outcome === 'away') {
-          // Only the way to It was cut: tried again soon, and what was made after it waits for it as for any
-          const tries = (cutOff.get(key) ?? 0) + 1
-          cutOff.set(key, tries)
-          const wait = Math.min(1000 * 2 ** (tries - 1), 60_000)
-          stepped.set(key, Date.now() + wait)
-          sooner(wait)
-        } else if (outcome === 'trouble') {
-          // Left for a while and tried again, a little longer each time: trouble passes, and a
-          // click must not wait on it for as long as some other page is being told to slow down
+        if (outcome === 'trouble') {
+          // Left for a moment and tried again, a little longer each time: trouble passes, as where
+          // the site has only just been opened. What was made on the page after it waits for it
+          // meanwhile, for as long as it does for any, and a click of another page does not
           const tries = (troubles.get(key) ?? 0) + 1
           troubles.set(key, tries)
-          stepped.set(key, Date.now() + Math.min(5000 * 2 ** (tries - 1), 60_000))
-          met = true
-          // It is something about this one click, as far as is known here: what was made after it goes meanwhile
-          holdsUpNothing.add(key)
-          changed()
+          const wait = Math.min(1000 * 2 ** (tries - 1), 300_000)
+          stepped.set(key, Date.now() + wait)
+          sooner(wait)
         } else if (outcome === 'busy') {
           stepped.set(key, Date.now() + 5000)
           sooner(5000)
@@ -1963,8 +1949,8 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
   if (!mine()) return
   if (state.again) return drain(convex, user)
   // Whatever is still here when the sending stops, for whatever reason, is tried again later:
-  // as soon as a click left to its page is old enough, and otherwise less and less often, for
-  // a display nobody is standing at
+  // as soon as a click left to its page is old enough, or one that met trouble has waited, which
+  // it does longer each time, for a display nobody is standing at
   const remaining = entries(user)
   if (remaining.every(([, e]) => e.refused)) {
     retry.delete(user)
@@ -1972,12 +1958,11 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
       // Refused messages expire without being sent again, even if this tab stays open.
       const expires = Math.min(...remaining.map(([, e]) => e.at + MAX_AGE_MS + 1))
       const wait = Math.max(1, Math.min(MAX_AGE_MS, expires - Date.now()))
-      retry.set(user, { wait, timer: setTimeout(() => void drain(convex, user), wait), expires: true })
+      retry.set(user, { timer: setTimeout(() => void drain(convex, user), wait), expires: true })
     }
     return
   }
-  const wait = met || !fresh ? Math.min((waited ?? 2500) * 2, 300_000) : fresh + 100
-  retry.set(user, { wait: met || !fresh ? wait : (waited ?? 2500), timer: setTimeout(() => void drain(convex, user), wait) })
+  retry.set(user, { timer: setTimeout(() => void drain(convex, user), fresh ? fresh + 100 : 5000) })
 }
 
 /**
@@ -2021,10 +2006,10 @@ export function recoverLeftovers(convex: ConvexReactClient, user: string): () =>
 /**
  * Sends one kept click again, as the person it belongs to. Says what became of it: 'done' when
  * it is kept no more (accepted, refused for good, or already gone), a number of milliseconds
- * to wait when told to slow down, 'away' when its files could not be brought to It, 'trouble'
+ * to wait when told to slow down, 'trouble'
  * when it should be left for later, and 'stop' when the browser is paired for someone else.
  */
-async function replay(convex: ConvexReactClient, user: string, key: string): Promise<'done' | 'away' | 'trouble' | 'stop' | number> {
+async function replay(convex: ConvexReactClient, user: string, key: string): Promise<'done' | 'trouble' | 'stop' | number> {
   const pairing = thisPairing()
   const mine = () => stillPairedFor(user, pairing)
   let entry: Entry
@@ -2069,8 +2054,6 @@ async function replay(convex: ConvexReactClient, user: string, key: string): Pro
     }
     // Told to slow down: waited out, and the same click is tried again
     if (refusal(err).code === 'rate_limited') return Math.min(waitFor(err), 60_000)
-    // Its files, which go by requests of their own, could not be sent for want of a connection
-    if (entry.files?.length && refusal(err).code === 'unavailable') return 'away'
     // Not paired at this moment, the backend in trouble, the page's queue full, or
     // something about this one entry: it waits, and the ones behind it are tried
     return 'trouble'

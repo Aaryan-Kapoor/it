@@ -55,14 +55,14 @@ function byId(answers: Record<string, unknown | Error>) {
  * kept here, as that sending, to be sent later. It is refused for now while the outbox at once
  * tries again what it keeps, and that try is let finish, so that the test's own sending is the next.
  */
-async function leftBehind(id: string) {
+async function leftBehind(id: string, page = 'page1') {
   const busy = {
     mutation: vi.fn((fn: unknown) =>
       getFunctionName(fn as never) === 'actions:replayGrant' ? Promise.resolve({ until: Date.now() + 6 * 86400_000 }) : Promise.reject(refuse('unavailable')),
     ),
     connectionState: () => ({ isWebSocketConnected: true }),
   } as never
-  await expect(submit(busy, 'alice', 'page1', envelope(id), () => false)).rejects.toBeInstanceOf(ConvexError)
+  await expect(submit(busy, 'alice', page, envelope(id), () => false)).rejects.toBeInstanceOf(ConvexError)
   await new Promise((resolve) => setTimeout(resolve, 50))
 }
 let connected = true
@@ -136,11 +136,11 @@ describe('the outbox', () => {
 
   test('a click a page of this tab sent, kept here and sent later, is remembered by how it ended: accepted, as the action It made of it, or refused for good, with why', async () => {
     await leftBehind('click-0095')
-    await leftBehind('click-0096')
+    await leftBehind('click-0096', 'page3')
     expect(outcomeOf('alice', 'page1', 'click-0095')).toBeUndefined()
     await drain(byId({ 'click-0095': { actionId: 'a95' }, 'click-0096': refuse('invalid') }), 'alice')
     expect(outcomeOf('alice', 'page1', 'click-0095')).toEqual({ actionId: 'a95' })
-    expect(outcomeOf('alice', 'page1', 'click-0096')).toEqual({ refused: 'invalid' })
+    expect(outcomeOf('alice', 'page3', 'click-0096')).toEqual({ refused: 'invalid' })
     expect(outcomeOf('alice', 'page2', 'click-0095')).toBeUndefined()
     // And nothing is said of a click kept here that no page of this tab sent, such as one from before the site was opened
     keep('alice', 'click-0094')
@@ -772,9 +772,17 @@ describe('the outbox', () => {
 
   test('one page can hold only part of what the browser keeps, so it cannot crowd out the others', async () => {
     for (let i = 0; i < 99; i++) keep('alice', `old-${String(i).padStart(5, '0')}`, Date.now() - 60_000, 'page1')
-    // A page has room for a hundred, more than It takes from a page at once. It is in trouble with those left from before
+    // A page has room for a hundred, more than It takes from a page at once. It is in trouble with those left from before,
+    // which are waited for as long as anything is
     const old = Object.fromEntries(Array.from({ length: 99 }, (_, i) => [`old-${String(i).padStart(5, '0')}`, new Error('Server Error')]))
-    expect(await submit(byId({ ...old, 'click-0029': { actionId: 'p1' } }), 'alice', 'page1', envelope('click-0029'))).toEqual({ actionId: 'p1' })
+    vi.useFakeTimers()
+    try {
+      const last = submit(byId({ ...old, 'click-0029': { actionId: 'p1' } }), 'alice', 'page1', envelope('click-0029'))
+      await vi.advanceTimersByTimeAsync(IN_FRONT_MS + 1000)
+      expect(await last).toEqual({ actionId: 'p1' })
+    } finally {
+      vi.useRealTimers()
+    }
     keep('alice', 'old-00099', Date.now() - 60_000, 'page1')
     // With It there, the page is told it sends faster than It takes clicks, and its bar counts the click as one that came too fast
     await expect(submit(backend([]).client, 'alice', 'page1', envelope('click-0030'))).rejects.toThrow(/sends faster than It takes clicks/)
@@ -821,21 +829,29 @@ describe('the outbox', () => {
     expect(stored()).toEqual([])
   })
 
-  test('a click that cannot be sent just now does not hold up the ones behind it, and is tried again by itself', async () => {
+  test('a click that cannot be sent just now is tried again by itself, and what was done after it on its page waits for it, for half a minute at most', async () => {
     vi.useFakeTimers()
     try {
       keep('alice', 'click-0060', Date.now() - 63_000)
       keep('alice', 'click-0061', Date.now() - 62_000)
-      const b = backend([new Error('Server Error'), { actionId: 'a61' }, { actionId: 'a60' }])
-      await drain(b.client, 'alice')
-      expect(b.calls.map((c) => c.envelope.clientActionId)).toEqual(['click-0060', 'click-0061'])
-      expect(stored()).toEqual(['it.outbox.alice.page1.click-0060'])
-      // Nobody reloads the site or reconnects: it is tried again all the same
-      await vi.advanceTimersByTimeAsync(6000)
-      expect(b.calls.map((c) => c.envelope.clientActionId)).toEqual(['click-0060', 'click-0061', 'click-0060'])
+      const b = backend([new Error('Server Error'), { actionId: 'a60' }, { actionId: 'a61' }])
+      void drain(b.client, 'alice')
+      // Nobody reloads the site or reconnects: it is tried again all the same, a moment later, and its order is kept
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(b.calls.map((c) => c.envelope.clientActionId)).toEqual(['click-0060', 'click-0060', 'click-0061'])
       expect(stored()).toEqual([])
+      // One that goes on failing holds up nothing for good
+      keep('alice', 'click-0062', Date.now() - 63_000)
+      keep('alice', 'click-0063', Date.now() - 62_000)
+      const bad = byId({ 'click-0062': new Error('Server Error') })
+      void drain(bad, 'alice')
+      await vi.advanceTimersByTimeAsync(IN_FRONT_MS - 2000)
+      expect(stored()).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(stored()).toEqual(['it.outbox.alice.page1.click-0062'])
     } finally {
       vi.useRealTimers()
+      outboxBelongsTo(null)
     }
   })
 
