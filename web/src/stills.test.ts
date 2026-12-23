@@ -2,11 +2,12 @@
 // channel and everything it was heard by, as soon as it is no longer wanted or has had its time,
 // and nothing it says is taken from then on.
 import { PICTURE } from '@it/protocol'
+import { ConvexProvider } from 'convex/react'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { StillFiles } from './still-files'
-import { drawnNow, drawStill, pick, StillPicture, StillsContext } from './stills'
+import { drawnNow, drawStill, pick, StillPicture, StillsContext, useStillMaker } from './stills'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -72,6 +73,43 @@ describe('a still copy', () => {
     other.remove()
     stop.abort()
     await drawn
+  })
+})
+
+describe('the picture of the page that is open', () => {
+  test('is asked for once this tab is not writing to It, since a write the backend refuses closes the connection and loses what was asked on it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const line = { isWebSocketConnected: true, inflightMutations: 1 }
+    const asked: number[] = []
+    const convex = {
+      connectionState: () => line,
+      action: async () => {
+        asked.push(line.inflightMutations)
+        throw new Error('none here')
+      },
+    }
+    const live = { whole: () => STATE, listen: () => () => {} }
+    const Maker = () => {
+      useStillMaker({ artifactId: 'page1' as never, version: 1, mountId: 'mount1', pagesAt: 'about:blank', live: live as never, active: true })
+      return null
+    }
+    const root = createRoot(document.createElement('div'))
+    const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    await act(async () =>
+      root.render(
+        createElement(
+          ConvexProvider,
+          { client: convex as never },
+          createElement(StillsContext.Provider, { value: { mode: 'on', index: new Map(), files: null } }, createElement(Maker)),
+        ),
+      ),
+    )
+    await later(PICTURE.quietMs + 5000)
+    expect(asked).toEqual([])
+    line.inflightMutations = 0
+    await later(300)
+    expect(asked).toEqual([0])
+    await act(async () => root.unmount())
   })
 })
 

@@ -462,10 +462,13 @@ export function useStillMaker({
       drawing = drawing.then(async () => {
         // Waited for another copy, and is no longer wanted
         if (stop.signal.aborted) return untried()
-        // Nothing is asked of It while the connection to it is down: the page is drawn once it is back
-        if (convex.connectionState?.().isWebSocketConnected === false) {
+        // Nothing is asked of It while the connection to it is down: the page is drawn once it is back.
+        // Nor while this tab is writing to It: where many tabs write what they show at once, the
+        // backend refuses a write by closing its tab's connection, which loses what was asked on it
+        const line = convex.connectionState?.()
+        if (line && (!line.isWebSocketConnected || line.inflightMutations > 0)) {
           untried()
-          timer = window.setTimeout(attempt, 2000)
+          timer = window.setTimeout(attempt, line.isWebSocketConnected ? 250 : 2000)
           return
         }
         try {
