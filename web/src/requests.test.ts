@@ -47,7 +47,7 @@ test.each(['message', 'answer'] as const)('%s survives tab closure and replays i
   vi.setSystemTime(Date.now() + 20_000)
   box = await import('./outbox')
   box.outboxBelongsTo('person', 'session')
-  if (kind === 'message') expect(box.pendingMessage('person', 'page')?.text).toBe('Keep this request')
+  if (kind === 'message') expect(box.pendingMessages('person', 'page')[0]?.text).toBe('Keep this request')
   else expect(box.pendingAnswer('notification')).toBe('approve')
   const second = backend(async (_name, args) => {
     expect(args).toEqual(accepted[0])
@@ -76,7 +76,7 @@ test('a saved grant is never renewed after a backward clock change or a permanen
   })
   await box.drain(second.client, 'person')
   expect(second.mutation).toHaveBeenCalledTimes(1)
-  expect(box.pendingMessage('person', 'page')).toEqual({ id: 'typed-original', text: 'Keep my words', refused: 'Too old to retry safely.' })
+  expect(box.pendingMessages('person', 'page')[0]).toMatchObject({ id: 'typed-original', text: 'Keep my words', refused: 'Too old to retry safely.' })
   await box.drain(second.client, 'person')
   expect(second.mutation).toHaveBeenCalledTimes(1)
 })
@@ -119,7 +119,7 @@ test('storage failure during grant persistence dispatches nothing under an unrec
   await expect(box.message(client.client, 'person', 'page', 'typed-original', 'Keep my words')).rejects.toThrow(/could not be saved/)
   await flush()
   expect(dispatch).not.toHaveBeenCalled()
-  expect(box.pendingMessage('person', 'page')).toMatchObject({ id: 'typed-original', text: 'Keep my words' })
+  expect(box.pendingMessages('person', 'page')[0]).toMatchObject({ id: 'typed-original', text: 'Keep my words' })
 })
 
 test.each(['message', 'page'])('a saved %s survives a failed grant write and is sent when storage has room again', async (kind) => {
@@ -244,10 +244,10 @@ test('a refused message expires in an open tab without being sent again', async 
   })
   await expect(box.message(client.client, 'person', 'page', 'typed-expired', 'Keep for one week')).rejects.toThrow()
   await flush()
-  expect(box.pendingMessage('person', 'page')?.refused).toBe('Refused')
+  expect(box.pendingMessages('person', 'page')[0]?.refused).toBe('Refused')
   const calls = client.mutation.mock.calls.length
   await vi.advanceTimersByTimeAsync(7 * DAY + 1)
   expect(saved()).toEqual([])
-  expect(box.pendingMessage('person', 'page')).toBeNull()
+  expect(box.pendingMessages('person', 'page')).toEqual([])
   expect(client.mutation).toHaveBeenCalledTimes(calls)
 })

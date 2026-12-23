@@ -120,6 +120,47 @@ describe('the box a person types to a page’s agent in', () => {
     expect(box()!.value).toBe('')
   })
 
+  test('a second message sent with Enter while the first is on its way is said to wait above the box, and goes once the first has been taken', async () => {
+    await shown()
+    const enter = () => act(async () => void box()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    const waiting = () => [...host.querySelectorAll('.page-talk-mine--held .page-talk-text')].map((p) => p.textContent)
+    const said = () => messageMutation.mock.calls.map((c) => c[1].text)
+    await act(async () => opener().click())
+    await type('Add a soup')
+    await enter()
+    await type('And something sweet')
+    await enter()
+    expect(box()!.value).toBe('')
+    expect(waiting()).toEqual(['Add a soup', 'And something sweet'])
+    expect(said()).toEqual(['Add a soup'])
+    await act(async () => answer!.accept({ actionId: 'a1' }))
+    await tick()
+    expect(waiting()).toEqual(['And something sweet'])
+    expect(said()).toEqual(['Add a soup', 'And something sweet'])
+    await act(async () => answer!.accept({ actionId: 'a2' }))
+    await tick()
+    expect(waiting()).toEqual([])
+    // Both are the person's own, sent, until the agent answers
+    expect([...host.querySelectorAll('.page-talk-mine .page-talk-text')].map((p) => p.textContent)).toEqual(['Add a soup', 'And something sweet'])
+  })
+
+  test('one It is not there to take is not put back in the box, and is said to wait until it goes by itself', async () => {
+    await shown()
+    await act(async () => opener().click())
+    await type('Add a soup')
+    await act(async () => send().click())
+    await act(async () => answer!.refuse(new ConvexError({ code: 'unavailable', message: 'Not now.' })))
+    expect(box()!.value).toBe('')
+    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('Add a soupSaved here, not sent yet')
+    expect(host.querySelector('.page-talk .error')).toBeNull()
+    const id = messageMutation.mock.calls[0]![1].clientActionId
+    await tick()
+    await act(async () => answer!.accept({ actionId: 'a1' }))
+    await tick()
+    expect(messageMutation.mock.calls.map((c) => c[1].clientActionId)).toEqual([id, id])
+    expect(host.querySelector('.page-talk-mine--held')).toBeNull()
+  })
+
   test('a draft edited away and back to the words on their way stays in the box and is sent as a message of its own', async () => {
     await shown()
     await act(async () => opener().click())

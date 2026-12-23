@@ -36,7 +36,7 @@ import {
   message,
   onItsWayUntil,
   outboxChanges,
-  pendingMessage,
+  pendingMessages,
   REFUSED_SAID_MS,
   type Refused,
   refusedClick,
@@ -1110,38 +1110,38 @@ function Talk({
   const convex = useConvex()
   const now = useNow()
   useSyncExternalStore(watchOutbox, outboxChanges)
-  const restored = pendingMessage(user, artifactId)
+  // Everything typed here that this browser still keeps, the oldest first: on its way, waiting for
+  // what was sent before it or for It to be back, or refused, which is said until another is sent
+  const kept = pendingMessages(user, artifactId)
+  const refused = kept.find((m) => m.refused)
   // What is typed here is kept in this tab for the page, as the composer's and a workspace's are:
   // it is there again when the page is, after Back, Escape, another page brought up over it or a
   // page opened from the finder, and goes when the browser lets go of what it keeps for the person
   const [draft, change] = useDraft(`page ${user} ${artifactId}`)
   const text = draft.text
   const setText = useCallback((typed: string) => change((d) => ({ ...d, text: typed })), [change])
-  const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const box = useRef<HTMLTextAreaElement>(null)
   const peek = useRef<HTMLElement>(null)
   const edits = useRef(0)
-  // One id for what is in the box until it has been taken, so that sending it twice over a
-  // connection that dropped is one message. Not `randomUUID`, which a browser offers only to a
-  // site it reached securely
-  const id = useRef(fresh())
-  const pendingDraft = useRef<{ id: string; edits: number } | null>(null)
+  // Which message the box holds the words of, where those were put back in it, and what had been
+  // typed by then. One that could be neither kept nor sent goes again under the same id, so that
+  // sending it twice over a connection that dropped is one message
+  const boxHolds = useRef<{ id: string; edits: number; text: string; again: boolean } | null>(null)
   useEffect(() => {
     // Words It refused are put back in the box to be mended, and only where it is empty: what was
     // typed since is never written over. Words still on their way are said above the box instead
-    if (restored?.refused && pendingDraft.current?.id !== restored.id && edits.current === 0 && !sending && !text) {
-      setText(restored.text)
-      id.current = restored.id
-      pendingDraft.current = { id: restored.id, edits: edits.current }
+    if (refused && boxHolds.current?.id !== refused.id && edits.current === 0 && !text) {
+      setText(refused.text)
+      boxHolds.current = { id: refused.id, edits: edits.current, text: refused.text, again: false }
     }
-    if (!restored && !sending && pendingDraft.current !== null) {
-      if (edits.current === pendingDraft.current.edits) setText('')
-      pendingDraft.current = null
+    const held = boxHolds.current
+    if (held && !held.again && !kept.some((m) => m.id === held.id)) {
+      if (edits.current === held.edits) setText('')
+      boxHolds.current = null
       setError('')
-      id.current = fresh()
     }
-  }, [restored, sending, text, setText])
+  }, [kept, refused, text, setText])
   // The line a person closed stays closed, in this tab: the next thing the agent says is another line
   const closedKey = `it.said.${artifactId}`
   const [closed, setClosed] = useState(() => Number(sessionStorage.getItem(closedKey) ?? 0))
@@ -1154,7 +1154,7 @@ function Talk({
   const [tucked, setTucked] = useState(false)
   // What the person sent last, said under the agent's line, and above the line the agent says
   // next, which answers it: the answer does not stand alone
-  const [lastSent, setLastSent] = useState<{ text: string; answered: boolean } | null>(null)
+  const [lastSent, setLastSent] = useState<{ texts: string[]; answered: boolean } | null>(null)
   const lineAt = line?.at ?? null
   // Whether a call is open now, as a new line comes: it is read there and not passed in, since a new line is what this answers to
   const callingNow = useRef(calling)
@@ -1255,38 +1255,40 @@ function Talk({
       </>
     )
   const tooLong = text.length > LIMITS.messageText
+  // Said above the box, but for refused words that are in it to be mended
+  const above = kept.filter((m) => !m.refused || m.text !== text)
   const send = async () => {
     const typed = text.trim()
-    if (!typed || sending || tooLong) return
-    const sent = edits.current
-    if (restored?.refused) {
-      dismissMessage(user, artifactId, restored.id)
-      pendingDraft.current = null
-      id.current = fresh()
-    }
-    pendingDraft.current = { id: id.current, edits: sent }
-    setSending(true)
+    if (!typed || tooLong) return
+    const held = boxHolds.current
+    boxHolds.current = null
+    if (refused) dismissMessage(user, artifactId, refused.id)
+    const id = held?.again && held.text === typed ? held.id : fresh()
     setError('')
     // The box is emptied as the message goes: it is kept in this browser until It has it, and
     // said above the box meanwhile, so that what is typed next is a message of its own and not
-    // one written onto it, while It cannot be reached as much as while it can
+    // one written onto it, while It cannot be reached as much as while it can. That one goes
+    // after this one, as everything done on a page does (outbox.ts)
     setText('')
     try {
-      await message(convex, user, artifactId, id.current, typed)
-      id.current = fresh()
-      setLastSent({ text: typed, answered: false })
+      await message(convex, user, artifactId, id, typed)
+      setLastSent((sent) => ({ texts: [...(sent && !sent.answered ? sent.texts : []), typed].slice(-5), answered: false }))
     } catch (err) {
-      if (!pendingMessage(user, artifactId)) pendingDraft.current = null
+      const still = pendingMessages(user, artifactId).find((m) => m.id === id)
+      // Kept, and sent again by itself: said above the box, and not put back to be sent a second time
+      if (still && !still.refused) return
       // Not sent: the words are put back to be mended, where nothing has been typed since
-      change((d) => (d.text ? d : { ...d, text: typed }))
+      change((d) => {
+        if (d.text) return d
+        boxHolds.current = { id, edits: edits.current, text: typed, again: !still }
+        return { ...d, text: typed }
+      })
       setError(refusal(err).message)
-    } finally {
-      setSending(false)
     }
   }
   /** What the person sent, as their own bubble. */
-  const sentBubble = (sent: string) => (
-    <p className="page-talk-mine">
+  const sentBubble = (sent: string, i: number) => (
+    <p className="page-talk-mine" key={i}>
       <span className="page-talk-text">{sent}</span>
       <small>Sent</small>
     </p>
@@ -1381,17 +1383,17 @@ function Talk({
           </button>
         </header>
         <div className="page-talk-thread">
-          {lastSent?.answered && sentBubble(lastSent.text)}
+          {lastSent?.answered && lastSent.texts.map(sentBubble)}
           {bubble(false)}
-          {lastSent && !lastSent.answered && sentBubble(lastSent.text)}
-          {/* A message kept in this browser until It has it, as the person's own bubble with how it stands */}
-          {restored && restored.text !== text && (
-            <p className="page-talk-mine page-talk-mine--held">
-              <span className="page-talk-text">{restored.text}</span>
-              <small>{restored.refused ? 'Not sent' : 'Saved here, not sent yet'}</small>
+          {lastSent && !lastSent.answered && lastSent.texts.map(sentBubble)}
+          {/* Each message kept in this browser until It has it, as the person's own bubble with how it stands */}
+          {above.map((m) => (
+            <p className="page-talk-mine page-talk-mine--held" key={m.id}>
+              <span className="page-talk-text">{m.text}</span>
+              <small>{m.refused ? 'Not sent' : 'Saved here, not sent yet'}</small>
             </p>
-          )}
-          {!line && lastSent === null && !restored && mayType && (
+          ))}
+          {!line && lastSent === null && !kept.length && mayType && (
             <p className="page-talk-hint">{`${name} gets what you type here, with what you do on the page.`}</p>
           )}
           {!mayType && (
@@ -1433,28 +1435,22 @@ function Talk({
                 onClose()
               }}
             />
-            <button
-              type="submit"
-              className="page-talk-send"
-              disabled={sending || (restored !== null && !restored.refused) || !text.trim() || tooLong}
-              aria-label="Send"
-              title="Send (enter)"
-            >
+            <button type="submit" className="page-talk-send" disabled={!text.trim() || tooLong} aria-label="Send" title="Send (enter)">
               <IconSend />
             </button>
-            {restored && restored.text !== text && <span className="sr-only" role="status">{`Saved message: ${restored.text}`}</span>}
+            {above.length > 0 && <span className="sr-only" role="status">{`Saved message: ${above.at(-1)!.text}`}</span>}
             {/* That it went is said aloud as well as shown, from a region that is there before it */}
             <span className="sr-only" role="status">
-              {lastSent !== null && !lastSent.answered && !restored ? `Sent: ${lastSent.text}` : ''}
+              {lastSent !== null && !lastSent.answered && !kept.length ? `Sent: ${lastSent.texts.at(-1)}` : ''}
             </span>
             {tooLong && (
               <span className="error" role="alert">
                 {tooLongSaid(text.length)}
               </span>
             )}
-            {(error || restored?.refused) && (
+            {(error || refused?.refused) && (
               <span className="error" role="alert">
-                {error || restored?.refused}
+                {error || refused?.refused}
               </span>
             )}
           </form>

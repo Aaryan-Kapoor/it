@@ -1189,11 +1189,6 @@ export const unsaved = (user: string, artifactId: string) => unkept.get(unkeptKe
 /** Whether automatic recovery would interrupt a request still waiting for confirmation. */
 export const anyUnsaved = hasPending
 
-/** A pending typed message, including one restored after closing the tab. */
-export function pendingMessage(user: string, artifactId: string): { id: string; text: string; refused?: string } | null {
-  const entry = entries(user).find(([, e]) => e.artifactId === artifactId && e.operation?.kind === 'message')?.[1]
-  return entry?.operation?.kind === 'message' ? { id: entry.envelope.clientActionId, text: entry.operation.text, refused: entry.refused } : null
-}
 export function pendingAnswer(id: string): string | null {
   if (!pairedFor) return null
   const entry = entries(pairedFor).find(([, e]) => e.operation?.kind === 'answer' && e.operation.id === id && !e.refused)?.[1]
