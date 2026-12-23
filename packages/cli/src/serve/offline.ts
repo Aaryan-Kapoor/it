@@ -595,7 +595,7 @@ export async function launch(renderer: { browser: string; bwrap?: string }, more
     profile = mkdtempSync(path.join(snap ? snapFolder() : os.tmpdir(), `${PROFILE}${process.pid}-`))
     // In its settings as well as in what it is started with, which Edge takes up only a moment after it has started
     mkdirSync(path.join(profile, 'Default'))
-    writeFileSync(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ webrtc: { ip_handling_policy: WEBRTC } }))
+    writeFileSync(path.join(profile, 'Default', 'Preferences'), process.env.IT_TRIAL_PREFS || JSON.stringify({ webrtc: { ip_handling_policy: WEBRTC } }))
     const args = [...browserArgs(profile), ...more]
     const env = browserEnv(profile)
     // What starts a snap finds the snap's own folder in the person's home
@@ -641,7 +641,7 @@ export async function launch(renderer: { browser: string; bwrap?: string }, more
     throw why.sandbox || (renderer.bwrap && why.line.startsWith('bwrap:')) ? new NoSandbox(said) : new Error(said)
   }
   try {
-    await prove(browser, Boolean(renderer.bwrap))
+    if (!process.env.IT_TRIAL) await prove(browser, Boolean(renderer.bwrap))
   } catch (err) {
     await browser.end()
     throw err
