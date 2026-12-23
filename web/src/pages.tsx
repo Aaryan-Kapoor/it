@@ -1197,7 +1197,14 @@ function Talk({
       clearTimeout(later)
     }
   }, [open, lineAt, hearTyping])
-  const waiting = !open && tucked && lineAt !== null
+  // Read in the box, it is back in the bubble once the box is closed, with nothing left waiting in it
+  const [read, setRead] = useState(0)
+  useEffect(() => {
+    if (!open || lineAt === null) return
+    setRead(lineAt)
+    setTucked(true)
+  }, [open, lineAt])
+  const waiting = !open && tucked && lineAt !== null && lineAt !== read
   useEffect(() => onWaiting(waiting), [waiting, onWaiting])
   // Escape from anywhere on the site's part puts a line that is out back into the bubble, as it does from within it, and the page stays
   const out = !open && !tucked && lineAt !== null

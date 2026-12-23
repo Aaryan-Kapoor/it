@@ -435,6 +435,18 @@ describe('what a page’s agent said above the page', () => {
       // Not put away for good: the box has it
       await act(async () => waiting.click())
       expect(line()).toBe('Bigger now.')
+      // Read there, it does not wait any more once the box is closed, nor come out over the page
+      const named = () => [...host.querySelectorAll('button')].filter((b) => b.getAttribute('aria-label')?.includes('a new line waits')).length
+      expect(named()).toBe(0)
+      await act(async () => opener().click())
+      expect([box(), line(), named(), host.querySelectorAll('[data-waiting]').length]).toEqual([null, null, 0, 0])
+      // The next line is another: it comes out, and waits in its turn
+      page = { ...page, said: { text: 'And blue.', at: NOW - 30_000 } }
+      await drawnAgain()
+      expect(line()).toBe('And blue.')
+      frame.focus()
+      await act(async () => void window.dispatchEvent(new Event('blur')))
+      expect([line(), named()]).toEqual([null, 1])
     } finally {
       frame.remove()
     }
