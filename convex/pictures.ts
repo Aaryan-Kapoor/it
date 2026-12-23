@@ -183,10 +183,10 @@ async function keepPicture(
   } else await ctx.db.insert('pictures', now)
   // An earlier It's still copy may have drawn the markup of a page that its scripts change: once
   // the machine has drawn the page, such a picture in the other scheme goes too, as any does that
-  // the machine's now stands for
+  // the machine's now stands for: but none of the page as it was changed since this one was drawn
   if (by === 'machine')
     for (const p of all)
-      if (p !== before && (both || p.by === undefined)) {
+      if (p !== before && (both || p.by === undefined) && (p.version !== version || p.revision <= revision)) {
         await ctx.db.delete(p.file)
         await ctx.db.delete(p._id)
       }

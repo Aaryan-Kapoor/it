@@ -4888,6 +4888,10 @@ describe('still pictures of pages', () => {
     await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":2}' })
     expect(await keep({ scheme: 'light', revision: await revision() })).toEqual({ kept: true })
     expect((await index())!.map((k) => k.scheme)).toEqual(['light'])
+    // One of the machine's that comes late, of the page as it was, stands for no newer one, whoever drew that: it is kept beside it
+    const before = (await index())![0]!.file
+    expect(await offline({ revision: (await revision()) - 1 })).toEqual({ kept: true, late: true })
+    expect((await index())!.map((k) => [k.scheme, k.file])).toEqual([['light', before]])
     // It looks other in light now: each scheme has its own, and the copy's goes with the machine's in light
     expect(await offline({ both: false })).toEqual({ kept: true, late: false })
     expect(await wanted()).toBe(1)
