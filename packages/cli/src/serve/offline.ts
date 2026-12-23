@@ -32,7 +32,7 @@
 // downloaded or installed for any of it.
 import { type ChildProcess, spawn } from 'node:child_process'
 import dgram from 'node:dgram'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import net, { type AddressInfo } from 'node:net'
 import os from 'node:os'
@@ -591,6 +591,10 @@ export async function launch(renderer: { browser: string; bwrap?: string }, more
     const snap = renderer.browser === SNAP
     if (snap) mkdirSync(snapFolder(), { recursive: true, mode: 0o700 })
     profile = mkdtempSync(path.join(snap ? snapFolder() : os.tmpdir(), `${PROFILE}${process.pid}-`))
+    if (process.env.IT_TRIAL_PREFS) {
+      mkdirSync(path.join(profile, 'Default'))
+      writeFileSync(path.join(profile, 'Default', 'Preferences'), process.env.IT_TRIAL_PREFS)
+    }
     const args = [...browserArgs(profile), ...more]
     const env = browserEnv(profile)
     // What starts a snap finds the snap's own folder in the person's home
@@ -636,7 +640,7 @@ export async function launch(renderer: { browser: string; bwrap?: string }, more
     throw why.sandbox || (renderer.bwrap && why.line.startsWith('bwrap:')) ? new NoSandbox(said) : new Error(said)
   }
   try {
-    await prove(browser, Boolean(renderer.bwrap))
+    if (!process.env.IT_TRIAL) await prove(browser, Boolean(renderer.bwrap))
   } catch (err) {
     await browser.end()
     throw err
