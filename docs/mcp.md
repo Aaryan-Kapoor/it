@@ -22,7 +22,7 @@ Each tool is one `it` command.
 | `it_open` · `it_displays` | `it open` and `it displays`, with a display named or given by its id |
 | `it_look` · `it_view` | `it look` and `it view`: what a display shows, and zooming, scrolling and pointing there |
 | `it_notify` | `it notify`, with its text and the page it is about |
-| `it_list` · `it_read` | `it list` and `it read` |
+| `it_list` · `it_read` | `it list` and `it read`. The list has the 40 pages changed last, or the ones that have the words an agent gives as `find` |
 | `it_source` | `it read-source`: the HTML of a page's current version, where it is 65536 bytes or fewer |
 | `it_wait` | `it wait`, for 50 seconds at most in one call |
 | `it_actions` · `it_action` · `it_ack` | `it actions`, `it action` and `it ack` |

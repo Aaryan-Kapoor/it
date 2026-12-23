@@ -67,6 +67,8 @@ interface Tool {
   kept?: boolean
   /** The words of the command, and what is piped to it. */
   words: (input: Json) => { words: string[]; stdin?: string; ms?: number; plain?: boolean }
+  /** What is kept of what the command printed, where all of it is more than an agent should have to read. */
+  keeps?: (input: Json, printed: string) => string
   /** What is handed back in place of what the command printed. */
   says?: (printed: string) => string
 }
@@ -158,6 +160,33 @@ What is not the same for you:
 
 /** The skill as an agent with tools is given it: what is different for it first, and the skill without the lines that name it to an agent app. */
 const guide = (printed: string): string => GUIDE_FOR_TOOLS + printed.replace(/^---\n[\s\S]*?\n---\n+/, '')
+
+/** How many pages a list has where the agent asks for no number, and at the most. A person has hundreds, and what a tool hands back is read whole. */
+const LISTED = 40
+const LISTED_MOST = 200
+/** The pages an agent asked for, of all that `it list` printed, with what tells one from another. */
+function listed(input: Json, printed: string): string {
+  let all: Json[]
+  try {
+    all = JSON.parse(printed) as Json[]
+  } catch {
+    return printed
+  }
+  if (!Array.isArray(all)) return printed
+  const words = String(input.find ?? '')
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+  const found = all.filter((p) => {
+    const said = `${p.id} ${p.title ?? ''} ${p.agent ?? ''}`.toLowerCase()
+    return words.every((w) => said.includes(w))
+  })
+  const pages = found.slice(0, (input.most as number | undefined) ?? LISTED).map(({ id, title, agent, updatedAt, pending }) => ({
+    ...{ id, title, agent, updatedAt },
+    ...(Number(pending) > 0 ? { pending } : {}),
+  }))
+  return JSON.stringify({ pages, found: found.length, of: all.length })
+}
 
 /** The tools, each one command of `it` as the agent skill describes it. */
 export const TOOLS: readonly Tool[] = [
@@ -420,11 +449,19 @@ export const TOOLS: readonly Tool[] = [
   },
   {
     name: 'it_list',
-    title: 'List the pages',
-    description: 'Lists the pages there are.',
-    inputSchema: object({}),
+    title: 'Find a page',
+    description: `Lists the pages there are, the one changed last first: the id, title and agent of each. Give \`find\` where the person names a page ("my workout page"), and it lists those whose title, id or agent has every one of the words. \`of\` says how many there are in all.`,
+    inputSchema: object({
+      find: { type: 'string', description: 'Words of its title, its id or its agent.' },
+      most: { type: 'integer', minimum: 1, maximum: LISTED_MOST, description: `The most to list. Left out, ${LISTED}.` },
+    }),
     reads: true,
-    words: () => ({ words: ['list'] }),
+    words: (input) => {
+      word(input, 'find', false)
+      if (whole(input, 'most', LISTED_MOST) === 0) throw new Refused('`most` is at least 1.')
+      return { words: ['list'] }
+    },
+    keeps: listed,
   },
   {
     name: 'it_read',
@@ -660,7 +697,8 @@ export function serveMcp(opts: McpOptions): { stop: () => void } {
       // Another conversation's page goes on being shown as that one's, unless this one takes it
       const label = tool.name === 'it_create' || (publishes && (given as Json).take === true) ? opts.agent?.() : undefined
       const words = label ? [asked.words[0]!, `--agent=${label}`, ...asked.words.slice(1)] : asked.words
-      const ran = await run(words, { stdin: asked.stdin, signal: stopping.signal, ms: asked.ms ?? COMMAND_MS, ...(asked.plain ? { plain: true } : {}) })
+      const whole = await run(words, { stdin: asked.stdin, signal: stopping.signal, ms: asked.ms ?? COMMAND_MS, ...(asked.plain ? { plain: true } : {}) })
+      const ran = tool.keeps && whole.code === 0 && !whole.cut ? { ...whole, stdout: tool.keeps(given as Json, whole.stdout) } : whole
       if (!stopping.signal.aborted)
         return ok(
           result(

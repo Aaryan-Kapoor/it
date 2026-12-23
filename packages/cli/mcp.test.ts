@@ -128,6 +128,7 @@ const CALLS: [string, Json, string[], string?][] = [
   ['it_view', { do: 'home' }, ['view', '--', 'home']],
   ['it_notify', { text: 'Ready', id: 'plan', on: 'Kitchen' }, ['notify', '--id=plan', '--on=Kitchen', '--', 'Ready']],
   ['it_list', {}, ['list']],
+  ['it_list', { find: 'workout plan', most: 5 }, ['list']],
   ['it_read', { id: 'plan' }, ['read', '--', 'plan']],
   ['it_source', { id: 'plan' }, ['read-source', '--', 'plan']],
   ['it_wait', { id: 'plan', timeout: 5 }, ['wait', '--id=plan', '--timeout=5']],
@@ -160,6 +161,37 @@ describe('what publishing a page says', () => {
       { code: 0, stdout: '{"id":"plan"}', stderr: '' },
     ])
       expect(published(other, 'all', true)).toEqual(other)
+  })
+})
+
+describe('a list of pages', () => {
+  const pages = Array.from({ length: 60 }, (_, n) => ({
+    id: `page-${n}`,
+    title: `Page ${n}`,
+    agent: 'codex',
+    updatedAt: 1000 - n,
+    pending: 0,
+    order: [n],
+    session: { harness: 'codex', id: 'x' },
+  }))
+  pages[50] = { ...pages[50]!, id: 'workout', title: 'My Workout plan', agent: 'dot', pending: 2 }
+  const list = async (args: Json) => {
+    const c = client(async () => ({ code: 0, stdout: JSON.stringify(pages), stderr: '' }))
+    const { result } = await c.ask('tools/call', { name: 'it_list', arguments: args })
+    expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent)
+    return result.structuredContent
+  }
+  it('has the newest few, with what tells one from another and how many there are, and those a person names by some words', async () => {
+    const all = await list({})
+    expect([all.pages.length, all.found, all.of]).toEqual([40, 60, 60])
+    expect(all.pages[0]).toEqual({ id: 'page-0', title: 'Page 0', agent: 'codex', updatedAt: 1000 })
+    expect(await list({ find: 'plan  WORKOUT' })).toEqual({
+      pages: [{ id: 'workout', title: 'My Workout plan', agent: 'dot', updatedAt: 950, pending: 2 }],
+      found: 1,
+      of: 60,
+    })
+    expect((await list({ find: 'page', most: 3 })).pages.map((p: Json) => p.id)).toEqual(['page-0', 'page-1', 'page-2'])
+    expect(await list({ find: 'nothing' })).toEqual({ pages: [], found: 0, of: 60 })
   })
 })
 
