@@ -1102,9 +1102,15 @@ export function startOffline({
       if (!browser) {
         try {
           browser = await startUp(renderer)
+          // Stopped while it was starting, when there was no browser yet to end: it is ended now, and nothing is drawn
+          if (stopped) {
+            await endBrowser()
+            return false
+          }
           notStarted = 0
           await tell(true)
         } catch (err) {
+          if (stopped) return false
           // The page is left as it is, and no browser is started for a while, longer each time
           notStarted += 1
           const wait = RETRY_MS[Math.min(notStarted, RETRY_MS.length) - 1]!

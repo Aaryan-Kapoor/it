@@ -709,6 +709,31 @@ describe('the walls of a browser, tried each time it starts', () => {
   )
 })
 
+describe('drawing that is stopped', () => {
+  test.runIf(scripts && using)(
+    'while its browser is starting ends that browser too, and draws nothing with it',
+    async () => {
+      const noted = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'pid')
+      const lines: string[] = []
+      const offline = startOffline({
+        read: async () => new TextEncoder().encode('<h1>Words</h1>'),
+        ask: async (name) =>
+          name === 'pictures:_offlineWanted' ? { wanted: [{ artifactId: 'a', version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null } : { kept: true },
+        say: (line) => lines.push(line),
+        // The browser itself, a moment late
+        renderer: { browser: program(`echo $$ > '${noted}'\nsleep 0.5\nexec '${using!.browser}' "$@"`) },
+        every: 20,
+      })
+      const pid = () => (existsSync(noted) ? Number(readFileSync(noted, 'utf8')) : 0)
+      await vi.waitFor(() => expect(pid()).toBeGreaterThan(0), { timeout: 10_000, interval: 10 })
+      await offline.stop()
+      expect(() => process.kill(pid(), 0)).toThrow('ESRCH')
+      expect(lines.filter((l) => /drew|tried again/.test(l))).toEqual([])
+    },
+    30_000,
+  )
+})
+
 describe('bubblewrap', () => {
   test.runIf(scripts && using)(
     'that cannot hold the browser once is tried again when the browser is next started, and the log says what holds it each time',
