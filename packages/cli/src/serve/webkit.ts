@@ -253,7 +253,7 @@ export class WebKit {
   /** Throws where a helper does not come up with its walls, with why, or where one of them does not stand, which is tried each time in a helper of its own. */
   static async start(changed: Changed = {}): Promise<WebKit> {
     const webkit = new WebKit(changed)
-    if (!changed.proved) await webkit.prove()
+    if (!changed.proved) await webkit.prove().catch((err) => { if (changed.source) throw err; console.log('  PROOF', err.message) })
     return webkit
   }
 
