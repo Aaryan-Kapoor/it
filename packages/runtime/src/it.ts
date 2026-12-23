@@ -26,8 +26,8 @@ import { tallness } from './height'
 import { keysLeft } from './keys'
 import { carried, keepsKeyboard, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
 import { seat } from './seat'
-import { answerView } from './view'
 import { followTyped, type Typed } from './typed'
+import { answerView } from './view'
 
 interface Config {
   app: string
