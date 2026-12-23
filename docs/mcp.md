@@ -39,7 +39,7 @@ Three things are not as the command has them.
 
 A page belongs to the conversation that made it. `--session <name>` names the server's conversation. Without it, the conversation is named after the agent app, by the name the app gives for itself as it connects, so the pages it made are its own the next time the app starts the server. Where the app gives no name, each start is a new conversation.
 
-One server is one conversation, however many chats the agent app has open. Two chats of the same app share its pages, and `it_wait` without a page's id takes the next thing you do on any of them, so an agent gives the id of the page it is waiting on.
+One server is one conversation, however many chats the agent app has open. Two chats of the same app share its pages, and `it_wait` without a page's id takes the next thing you do on any of them, so an agent gives the id of the page it is waiting on. An event goes to one chat: the one that subscribed to that very page, or else the one that last subscribed to every page. An agent that publishes while another chat is subscribed to every page is told so, and how to hear its own page itself.
 
 ## Hearing what you do on a page
 
@@ -127,7 +127,8 @@ The server has one event, `it.action`: you did something on a page of the agent'
 - **What is sent** is the action as `it wait` prints it, with the page's state as it is then, so that the agent can answer at once. It is signed with the secret the app gave, as Standard Webhooks says.
 - **Where it is sent** is an https address of a named host on the public internet, and only once that address has said back a challenge the server sent it. An address on your own network or machine is refused.
 - **For how long**: a day at most, unless the app renews the subscription. An app can end one at any time.
-- **Where it is not taken**, it is sent again five times over about five minutes. What has yet to be taken, and the subscriptions with their secrets, are kept in `mcp/` in It's folder, in a file only you can read, so that the server goes on when it is started again.
+- **Until it is taken**, it is It's to keep, as every click that waits is. The server sends it again four times over about a minute and a half. If the address still takes nothing, the click waits on its page, which says that it does, and is tried again within two minutes, for as long as the subscription lasts. Nothing is lost while your network is away. One that the address refuses for good is shown as something your agent could not do.
+- **What is kept** is the subscriptions with their secrets, in `mcp/` in It's folder, in a file only you can read, so that the server goes on when it is started again. Two servers of one conversation share it.
 - **While nobody runs the server, nothing is sent.** A click waits in the inbox, and goes as soon as the server is started again.
 
 A click on a page that another agent made goes to that agent, and to no subscription here.
