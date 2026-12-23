@@ -7,23 +7,23 @@
 // long as it stands in the page, each field with what it showed before that and the words beside
 // it. A field has it back only where the fresh document shows what the field showed then, beside
 // the same words, and nothing of it was sent or saved: that is in the page's state, or done with.
+// Nothing is put into a dialog, nor where the person cannot see it: whom a page's dialog was opened
+// for is in its script, which begins anew. Where any of this cannot be told, nothing comes back.
 import { type Field, fieldsOf, itemOf, NOT_CARRIED, rowOf, secret, words } from './live'
 
 interface TypedField {
   /** The name the field is found again by, and how many there are of a name that is not its own. */
   name: string
   of: number
-  /** The words that say which field it is: its label, its item in a list, the heading over it. */
-  at: string
+  /** The words that say which field it is: its label, its item in a list, the heading over it. Null where there are none. */
+  at: string | null
   /** What it showed before the person changed it, where that is known, and what they made of it. */
   was: string | null
   now?: string
   /** Whether it is typed in, and not ticked or chosen. */
   text?: true
-  /** The page has sent or saved it since. */
+  /** The page has sent or saved it since, or it is in a dialog: it is not put back. */
   used?: true
-  /** In a dialog that was open: `true` where it was open over the page. */
-  dialog?: boolean
 }
 export interface Typed {
   fields: TypedField[]
@@ -52,40 +52,62 @@ function before(el: Element): string {
   return ''
 }
 const radios = (el: Field): HTMLInputElement[] =>
-  Array.from(el.ownerDocument.querySelectorAll<HTMLInputElement>('input[type=radio]')).filter(
-    (r) => r === el || (r.name !== '' && r.name === el.name && r.form === el.form),
-  )
+  el.name
+    ? (Array.from(el.ownerDocument.getElementsByName(el.name)) as HTMLInputElement[]).filter((r) => r.type === 'radio' && r.form === el.form)
+    : [el as HTMLInputElement]
 
-/** The words a field is known by. They are read again where it is put back, and are to be the same. */
-function at(el: Field, of: number): string {
-  const over = Array.from(el.ownerDocument.querySelectorAll('h1,h2,h3,h4,h5,h6,legend')).filter((h) => h.compareDocumentPosition(el) & 4)
-  const own = ticks(el) ? itemOf(el) : [...Array.from(el.labels ?? [], words), el.getAttribute('aria-label'), el.getAttribute('placeholder')].join(' ')
-  // A question over its choices, and one of several boxes with no names, are told by the words before them
-  const led = el.type === 'radio' ? before(radios(el)[0] ?? el) : of > 1 && isText(el) ? before(el) : ''
-  return [own, rowOf(el), led, words(over.at(-1))].join('\n')
+/** The words a field has of its own. */
+const own = (el: Field): string => (ticks(el) ? itemOf(el) : Array.from(el.labels ?? [], words).join(' ') || el.getAttribute('aria-label') || '')
+/**
+ * How the fields of a document as it is now are told apart: gives the words one is known by, which
+ * are read again where it is put back and are to be the same, or null where nothing says what it is.
+ */
+function known(fields: Iterable<Field>): (el: Field) => string | null {
+  let heads: Element[] | undefined
+  let owned: Map<string, number> | undefined
+  return (el) => {
+    const mine = own(el)
+    if (!owned) {
+      owned = new Map()
+      for (const each of fields) if (each.type !== 'radio') owned.set(own(each), (owned.get(own(each)) ?? 0) + 1)
+    }
+    // With no words of its own, or with those of another too, as each row's "Quantity" is, it is
+    // told by the words before it, as a question is over its choices
+    const alone = mine !== '' && (owned.get(mine) ?? 0) < 2
+    const led = el.type === 'radio' ? before(radios(el)[0] ?? el) : alone ? '' : before(el.labels?.[0] ?? el)
+    if (!mine && !led) return null
+    const beside = alone || el.nextSibling?.nodeType !== 3 ? '' : words(el.nextSibling)
+    heads ??= Array.from(el.ownerDocument.querySelectorAll('h1,h2,h3,h4,h5,h6,legend')).reverse()
+    const over = heads.find((h) => h.compareDocumentPosition(el) & 4)
+    return [mine, el.getAttribute('placeholder') ?? '', rowOf(el), led, beside, words(over)].join('\n')
+  }
 }
+/** A choice of a list by its value and its words: a value may be no more than its place in the list. */
+const choice = (o: HTMLOptionElement): string => `${o.value}\n${o.text}`
 /** What a field shows, as words that can be compared. */
 function shows(el: Field): string {
-  if (el.localName === 'select') return JSON.stringify(Array.from((el as HTMLSelectElement).options).flatMap((o) => (o.selected ? [o.value] : [])))
+  if (el.localName === 'select') return JSON.stringify(Array.from((el as HTMLSelectElement).options).flatMap((o) => (o.selected ? [choice(o)] : [])))
   if (!ticks(el)) return el.value
   if (el.type === 'checkbox') return String((el as HTMLInputElement).checked)
   const on = radios(el).find((r) => r.checked)
   return on ? `${on.value} ${itemOf(on)}` : ''
 }
-const openIn = (el: Element): HTMLDialogElement | null => el.closest<HTMLDialogElement>('dialog')
-const isModal = (dialog: Element): boolean => {
-  try {
-    return dialog.matches(':modal')
-  } catch {
-    return false
-  }
+const dialogOf = (el: Element): Element | null => el.closest('dialog,[role=dialog],[role=alertdialog],[aria-modal=true]')
+/** Whether a dialog a field was in has been closed since. */
+const shut = (el: Element): boolean => (el.closest('dialog') as HTMLDialogElement | null)?.open === false
+/** The numbers that something typed may be sent as: `1,250.00` as 1250, and an amount as its cents. Few letters go with one, as in `250 EUR`. */
+function numbers(typed: string): number[] {
+  if (!/\d/.test(typed) || typed.replace(/[^\p{L}]/gu, '').length > 3) return []
+  const plain = typed.trim().replace(/(?!^)-/g, '')
+  const all = [plain.replace(/[^\d.-]/g, ''), plain.replace(/[^\d,-]/g, '').replace(',', '.')].map(Number).filter(Number.isFinite)
+  return [...all, ...all.map((n) => Math.round(n * 100))]
 }
 /** Everything in what a page sends or saves, as words. */
 function leaves(data: unknown): string[] {
   const out: string[] = []
   try {
-    JSON.stringify(data, (key, value) => {
-      if (key) out.push(key)
+    JSON.stringify(data, function (this: unknown, key, value) {
+      if (key && !Array.isArray(this)) out.push(key)
       if (value === null || typeof value !== 'object') out.push(String(value))
       return value
     })
@@ -162,10 +184,11 @@ export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) =
     win.addEventListener(kind, () => check())
   }
 
-  const nowOf = (el: Field) => `${made.get(el)?.used}\n${openIn(el)?.open}\n${shows(el)}`
+  const nowOf = (el: Field) => `${made.get(el)?.used}\n${shut(el)}\n${shows(el)}`
   /** What stands of what the person made. */
   function standing(): Typed {
     const { fields, counts } = fieldsOf(doc)
+    const at = known(fields.values())
     told = new Map()
     const out = new Map<string, TypedField>()
     for (const [name, el] of fields) {
@@ -175,7 +198,7 @@ export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) =
       if (!m) {
         // A page that draws itself again puts another field in the place of the one there was
         const had = toldOf.get(name)
-        if (!had || had.now !== shows(el) || had.at !== at(el, of)) continue
+        if (!had || had.now !== shows(el) || had.at !== at(el)) continue
         m = { was: had.was, now: had.now, used: had.used === true }
         made.set(el, m)
       }
@@ -185,18 +208,16 @@ export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) =
         come(el)
         continue
       }
-      const dialog = openIn(el)
-      if (m.now === null || m.now === m.was || m.now.length > TEXT || (dialog && !dialog.open)) continue
+      if (m.now === null || m.now === m.was || m.now.length > TEXT || shut(el)) continue
       told.set(el, nowOf(el))
       out.set(name, {
         name,
         of,
-        at: at(el, of),
+        at: at(el),
         was: m.was,
         now: m.now,
         ...(isText(el) ? { text: true as const } : {}),
-        ...(m.used ? { used: true as const } : {}),
-        ...(dialog ? { dialog: isModal(dialog) } : {}),
+        ...(m.used || dialogOf(el) ? { used: true as const } : {}),
       })
     }
     toldOf = out
@@ -244,42 +265,37 @@ export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) =
         if (!m || m.used || m.now === null) continue
         const typed = shows(el).trim()
         found ??= leaves(data)
-        if (isText(el) && !(typed && found.some((leaf) => leaf.trim() === typed || (typed.length > 2 && leaf.includes(typed))))) continue
+        const amounts = numbers(typed)
+        const isIn = (leaf: string) =>
+          leaf.trim() === typed || (typed.length > 2 && leaf.includes(typed)) || (leaf.trim() !== '' && amounts.includes(Number(leaf)))
+        if (isText(el) && !(typed && found.some(isIn))) continue
         m.used = true
       }
       check()
     },
-    /**
-     * Puts back what stood in the document that was here before, wherever it is still to be
-     * finished, and opens a dialog for it where it may. Gives the names of the fields that have it.
-     */
-    putBack(typed: unknown, opens: boolean): Set<string> {
+    /** Puts back what stood in the document that was here before, wherever it is still to be finished. Gives the names of the fields that have it. */
+    putBack(typed: unknown): Set<string> {
       const back = new Set<string>()
       const list = (typed as Partial<Typed> | null)?.fields
       const { fields, counts } = fieldsOf(doc)
+      const at = known(fields.values())
       for (const f of Array.isArray(list) ? list.slice(0, MOST) : []) {
         const el = fields.get(String(f?.name))
         if (!el || !taken(el) || f.used || typeof f.was !== 'string' || typeof f.now !== 'string') continue
         if (!f.name.startsWith('#') && counts[f.name.slice(0, f.name.lastIndexOf('|'))] !== f.of) continue
-        if (f.at !== at(el, f.of) || f.was !== shows(el)) continue
-        const dialog = openIn(el)
-        if (dialog && !dialog.open && !opens) continue
+        if (typeof f.at !== 'string' || f.at !== at(el) || f.was !== shows(el)) continue
+        if (dialogOf(el) || el.checkVisibility?.() === false) continue
         const was = shows(el)
         if (el.localName === 'select') {
           const values: unknown = JSON.parse(f.now)
           const options = Array.from((el as HTMLSelectElement).options)
-          if (!Array.isArray(values) || !values.every((value) => options.some((o) => o.value === value))) continue
-          for (const o of options) o.selected = values.includes(o.value)
+          if (!Array.isArray(values) || !values.every((value) => options.some((o) => choice(o) === value))) continue
+          for (const o of options) o.selected = values.includes(choice(o))
         } else if (el.type === 'radio') (el as HTMLInputElement).checked = true
         else if (el.type === 'checkbox') (el as HTMLInputElement).checked = f.now === 'true'
         else el.value = f.now
         made.set(el, { was, now: shows(el), used: false })
         back.add(f.name)
-        if (dialog && !dialog.open)
-          try {
-            if (f.dialog) dialog.showModal()
-            else dialog.show()
-          } catch {}
       }
       return back
     },

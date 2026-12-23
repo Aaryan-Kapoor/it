@@ -4002,7 +4002,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   section('Coming back to a page')
   // What the person typed in a page and did not send is there when they come back to it in the
   // tab, after another page was in front. What they sent, cleared or finished is not, nor is
-  // anything put over what the page has come to show meanwhile
+  // anything put over what the page has come to show meanwhile, or under another name than it was
+  // typed for
   {
     const pages = []
     const made = async (html, state = {}) => {
@@ -4011,6 +4012,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       await it(A, ['create', marked('e2e coming back'), '--id', back, '--html', html, '--state', JSON.stringify(state)])
       return back
     }
+    /** What a person types or a page's state holds, with the mark that a log which repeats it is caught by. */
+    const words = (text) => `${text} ${PRIVATE_MARK}`
     /** Goes to a page within the site, as a link in it does. */
     const goTo = async (p, to) => {
       await p.evaluate((path) => {
@@ -4030,77 +4033,138 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     await other.goto(`${APP}/p/${slug}`)
 
     const NOTE = await made(
-      `<p data-it-bind="clock"></p><textarea id="note"></textarea><input id="free"><script>
+      `<p data-it-bind="clock"></p><label>Note <textarea id="note"></textarea></label><label>Idea <input id="free"></label><script>
         note.oninput = () => It.store.set('note', note.value)
         It.onState(() => { if (document.activeElement !== note) note.value = It.store.get('note') || '' })
       </script>`,
-      { clock: 'one' },
+      { clock: words('one') },
     )
     let frame = await goTo(page, NOTE)
-    await frame.locator('#note').fill('as it was')
-    await frame.locator('#free').fill('half a thought')
-    await until(async () => (await it(A, ['state', NOTE])).state?._page?.note === 'as it was', 10_000)
+    await frame.locator('#note').fill(words('as it was'))
+    await frame.locator('#free').fill(words('half a thought'))
+    await until(async () => (await it(A, ['state', NOTE])).state?._page?.note === words('as it was'), 10_000)
     await elsewhere()
-    await (await goTo(other, NOTE)).evaluate(() => window.It.store.set('note', 'as it is now'))
-    await it(A, ['set', NOTE, 'clock', 'two'])
+    await (await goTo(other, NOTE)).evaluate((now) => window.It.store.set('note', now), words('as it is now'))
+    await it(A, ['set', NOTE, 'clock', `two ${PRIVATE_MARK}`])
     frame = await again(NOTE)
     const cameBack = await frame.evaluate(() => [document.querySelector('p').textContent, window.note.value, window.free.value])
-    check('a note another tab has rewritten meanwhile is as it was rewritten', cameBack[1] === 'as it is now', JSON.stringify(cameBack))
+    check('a note another tab has rewritten meanwhile is as it was rewritten', cameBack[1] === words('as it is now'), JSON.stringify(cameBack))
     check(
       'and words that were not sent are there, though the page’s state has moved on',
-      cameBack[2] === 'half a thought' && cameBack[0] === 'two',
+      cameBack[2] === words('half a thought') && cameBack[0] === words('two'),
       JSON.stringify(cameBack),
     )
 
-    // Left at once, before anything the page says could have been waited for
+    // A dialog is opened for someone, which only the page's script knew, and that begins anew
     const BILL = await made(
-      `<button id="o" onclick="d.showModal()">Pay</button><dialog id="d"><input id="x"><button id="pay" onclick="It.action('pay', { amount: Number(x.value) }); d.close()">Pay</button></dialog>`,
+      `<button id="o" onclick="to = 'Bo'; who.textContent = 'Pay ' + to; d.showModal()">Pay Bo</button>
+      <dialog id="d"><p id="who"></p><label>Amount <input id="x"></label><button id="pay" onclick="It.action('pay', { amount: parseFloat(x.value) }).then(() => d.close())">Pay</button></dialog><script>let to</script>`,
     )
+    const bill = () => frame.evaluate(() => [window.d.open, window.x.value])
     frame = await goTo(page, BILL)
     await frame.locator('#o').click()
-    await frame.locator('#x').fill('250')
+    await frame.locator('#x').fill('250.00')
     await elsewhere()
     frame = await again(BILL)
-    const unpaid = await frame.evaluate(() => [window.d.open, window.x.value])
-    check('an amount not paid yet is there, in its dialog', unpaid[0] === true && unpaid[1] === '250', JSON.stringify(unpaid))
-    await frame.locator('#pay').click()
-    await elsewhere()
-    frame = await again(BILL)
-    const paid = await frame.evaluate(() => [window.d.open, window.x.value])
-    check('and once it is paid it is not, and nor is the dialog', paid[0] === false && paid[1] === '', JSON.stringify(paid))
+    const unpaid = await bill()
+    check('a dialog is not opened for the person again, and what was typed in it is not put in it', String(unpaid) === 'false,', JSON.stringify(unpaid))
+    // Where the page is published again while it is open, the dialog stays, with what is typed in it
+    await frame.evaluate(() => window.d.close())
+    await frame.locator('#o').click()
+    await frame.locator('#x').fill('250.00')
+    await it(A, ['update', BILL, '--html', `<dialog id="d"><label>Amount <input id="x"></label></dialog><script>window.two = true</script>`])
+    frame = await pageIn(page, { id: BILL, version: 2 })
+    await until(async () => (await page.locator('.mount iframe').count()) === 1, 10_000)
+    const updatedBill = await bill()
+    check(
+      'and one that is open as a new version of its page comes stays open, with what was typed in it',
+      String(updatedBill) === 'true,250.00',
+      JSON.stringify(updatedBill),
+    )
 
-    const LIST = await made(
-      `<ul id="l"></ul><script>It.onState((s) => {
+    // Boxes and lists that the page draws from its state, each known only by the words before it or by its place
+    const drawn = (each) =>
+      `<div id="l"></div><script>It.onState((s) => {
         const items = JSON.stringify(s.items)
         if (l.dataset.items === items) return
         l.dataset.items = items
-        l.innerHTML = (s.items || []).map((x) => '<li><label><input type="checkbox"> ' + x + '</label></li>').join('')
-      })</script>`,
-      { items: ['Milk', 'Eggs', 'Tea'] },
+        l.innerHTML = (s.items || []).map((x, i) => ${each}).join('')
+      })</script>`
+    const ASKED = await made(drawn(`'<div><p>' + x + '</p><textarea id="a' + i + '" placeholder="Your answer"></textarea></div>'`), {
+      items: [words('What is your name?')],
+    })
+    const answer = () => frame.locator('#a0').inputValue()
+    frame = await goTo(page, ASKED)
+    await frame.locator('#a0').fill(words('Ana'))
+    await elsewhere()
+    frame = await again(ASKED)
+    const sameQuestion = await answer()
+    await elsewhere()
+    await it(A, ['set', ASKED, 'items', `["What is the budget? ${PRIVATE_MARK}"]`])
+    frame = await again(ASKED)
+    const otherQuestion = await answer()
+    check(
+      'an answer comes back under its own question, and not under another in its place',
+      sameQuestion === words('Ana') && otherQuestion === '',
+      JSON.stringify({ sameQuestion, otherQuestion }),
     )
-    const ticked = (f) => f.evaluate(() => [...document.querySelectorAll('input:checked')].map((i) => i.parentElement.textContent.trim()).join())
+
+    const PICK = await made(
+      `<label>Item <select id="s"></select></label><script>It.onState((s) => {
+        const items = JSON.stringify(s.items)
+        const list = document.querySelector('#s')
+        if (list.dataset.items === items) return
+        list.dataset.items = items
+        list.innerHTML = '<option value="">None</option>' + (s.items || []).map((x, i) => '<option value="' + i + '">' + x + '</option>').join('')
+      })</script>`,
+      { items: ['Milk', 'Eggs', 'Tea'].map(words) },
+    )
+    const picked = () => frame.evaluate(() => document.querySelector('#s').selectedOptions[0]?.text)
+    frame = await goTo(page, PICK)
+    // With the keys, as a person comes to a list before choosing from it
+    await frame.locator('#s').focus()
+    for (let n = 0; n < 2; n++) await page.keyboard.press('ArrowDown')
+    await elsewhere()
+    frame = await again(PICK)
+    const samePick = await picked()
+    await elsewhere()
+    await it(A, ['set', PICK, 'items', `["Bread ${PRIVATE_MARK}","Rice ${PRIVATE_MARK}","Salt ${PRIVATE_MARK}"]`])
+    frame = await again(PICK)
+    const otherPick = await picked()
+    check(
+      'a choice from a list comes back where the list still has it, and none is made from another list',
+      samePick === words('Eggs') && otherPick === 'None',
+      JSON.stringify({ samePick, otherPick }),
+    )
+
+    const LIST = await made(drawn(`'<label><input type="checkbox"> ' + x + '</label>'`), { items: ['Milk', 'Eggs', 'Tea'].map(words) })
+    const ticked = () => frame.evaluate(() => [...document.querySelectorAll('input:checked')].map((i) => i.parentElement.textContent.trim()).join())
     frame = await goTo(page, LIST)
     await frame.getByLabel('Milk').check()
     await elsewhere()
     frame = await again(LIST)
-    const same = await ticked(frame)
+    const same = await ticked()
     await elsewhere()
-    await it(A, ['set', LIST, 'items', '["Bread","Rice","Salt"]'])
+    await it(A, ['set', LIST, 'items', `["Bread ${PRIVATE_MARK}","Rice ${PRIVATE_MARK}","Salt ${PRIVATE_MARK}"]`])
     frame = await again(LIST)
-    const another = await ticked(frame)
-    check('a tick comes back on the item it was put on, and on none of another list', same === 'Milk' && another === '', JSON.stringify({ same, another }))
+    const another = await ticked()
+    check(
+      'a tick comes back on the item it was put on, and on none of another list',
+      same === words('Milk') && another === '',
+      JSON.stringify({ same, another }),
+    )
     // The same where the page is published again while it is open, with another list in its file
-    const rows = (items) => `${items.map((x) => `<div><input type="checkbox"> <span>${x}</span></div>`).join('')}<input id="a">`
+    const rows = (items) => `${items.map((x) => `<div><input type="checkbox"> <span>${x}</span></div>`).join('')}<label>Also <input id="a"></label>`
     const FILE = await made(rows(['Milk', 'Eggs', 'Tea']))
     frame = await goTo(page, FILE)
     await frame.locator('input').first().check()
-    await frame.locator('#a').fill('and a cake')
+    await frame.locator('#a').fill(words('a cake'))
     await it(A, ['update', FILE, '--html', rows(['Bread', 'Rice', 'Salt'])])
     frame = await pageIn(page, { id: FILE, version: 2 })
     const updated = await frame.evaluate(() => [document.querySelectorAll('input:checked').length, window.a.value])
     check(
       'nor does a new version of an open page have a tick on another item, and it has the words',
-      updated[0] === 0 && updated[1] === 'and a cake',
+      updated[0] === 0 && updated[1] === words('a cake'),
       JSON.stringify(updated),
     )
     await frame.evaluate(() => {
@@ -4113,10 +4177,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     check('words the page has cleared since a new version of it came do not come back', cleared === '', JSON.stringify(cleared))
 
     const CHAT = await made(
-      `<form id="f" onsubmit="event.preventDefault(); It.action('say', { text: box.value }); box.value = ''"><input id="box" autocomplete="off"><button>Send</button></form>`,
+      `<form id="f" onsubmit="event.preventDefault(); It.action('say', { text: box.value }); box.value = ''"><label>Message <input id="box" autocomplete="off"></label><button>Send</button></form>`,
     )
     frame = await goTo(page, CHAT)
-    await frame.locator('#box').fill('Good morning')
+    await frame.locator('#box').fill(words('Good morning'))
     // As long as a person takes to send what they typed, and then away at once
     await new Promise((done) => setTimeout(done, 400))
     await frame.locator('#box').press('Enter')
@@ -4136,8 +4200,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     for (const name of ['one', 'two']) {
       const id = `calls-${name}-${randomBytes(3).toString('hex')}`
       calling.push(id)
-      await it(A, ['create', marked(`e2e a call ${name}`), '--id', id, '--html', '<h1>x</h1>'])
-      await it(A, ['attention', 'Which one?', '--id', id])
+      await it(A, ['create', marked('e2e a call'), '--id', id, '--html', '<h1>x</h1>'])
+      await it(A, ['attention', `Which one? ${PRIVATE_MARK}`, '--id', id])
     }
     const size = page.viewportSize()
     // Within the site, as a link in it goes: loading it again would cut the connection the cards ask for their pictures on

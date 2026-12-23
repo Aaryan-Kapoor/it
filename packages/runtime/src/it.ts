@@ -568,7 +568,7 @@ function comeBack(requestId: string, carry: unknown): void {
   const put = () => {
     try {
       const last = carry as { typed?: Typed; focus?: [string] } | null
-      const back = typed.putBack(last?.typed, !watch(document))
+      const back = typed.putBack(last?.typed)
       putBack(document, { ...last, fields: [], dialogs: [], focus: last?.focus && back.has(last.focus[0]) ? last.focus : undefined })
       typed.say()
     } catch {}

@@ -3246,7 +3246,8 @@ describe('a newer version of the page', () => {
     const $ = (p: { w: any }, q: string) => p.w.document.querySelector(q)
 
     test('words not sent are put back where the page shows what it showed before them, and not over anything newer', async () => {
-      const body = '<h1>Note</h1><p data-it-bind="clock"></p><textarea id="note" data-it-bind="note"></textarea><input id="free">'
+      const body =
+        '<h1>Note</h1><p data-it-bind="clock"></p><label>Note <textarea id="note" data-it-bind="note"></textarea></label><label>Idea <input id="free"></label>'
       const old = shown(body)
       typeIn(old.p, $(old.p, '#note'), 'old words')
       typeIn(old.p, $(old.p, '#free'), 'half a thought')
@@ -3267,7 +3268,7 @@ describe('a newer version of the page', () => {
     })
 
     test('nothing the page has sent or saved since it was typed is put back, whether or not it was cleared', async () => {
-      const body = '<input id="box"><input id="other"><input type="checkbox" id="tick" aria-label="Milk">'
+      const body = '<input id="box" aria-label="Message"><input id="other" aria-label="Idea"><input type="checkbox" id="tick" aria-label="Milk">'
       for (const sends of [
         (It: any) => void It.action('say', { text: 'Good morning' }),
         (It: any) => void It.store.set('note', { all: ['they said: Good morning'] }),
@@ -3283,8 +3284,7 @@ describe('a newer version of the page', () => {
     })
 
     test('what was typed after the page last saved the field is put back over what was saved, and over nothing else', async () => {
-      const body = '<input id="note">'
-      const old = shown(body)
+      const old = shown('<input id="note" aria-label="Note">')
       typeIn(old.p, $(old.p, '#note'), 'Dear')
       void old.p.It.store.set('note', 'Dear')
       typeIn(old.p, $(old.p, '#note'), 'Dear Ana')
@@ -3292,13 +3292,14 @@ describe('a newer version of the page', () => {
         ['Dear', 'Dear Ana'],
         ['Dear Leo', 'Dear Leo'],
       ] as const) {
-        const next = await back(last(old.port), `<input id="note" value="${kept}">`)
+        const next = await back(last(old.port), `<input id="note" aria-label="Note" value="${kept}">`)
         expect($(next.p, '#note').value).toBe(shows)
       }
     })
 
     test('what is typed in a field the page has emptied since the last of it was sent is put back', async () => {
-      const old = shown('<input id="box">')
+      const body = '<input id="box" aria-label="Message">'
+      const old = shown(body)
       const box = $(old.p, '#box')
       typeIn(old.p, box, 'Good morning')
       void old.p.It.action('say', { text: 'Good morning' })
@@ -3307,27 +3308,75 @@ describe('a newer version of the page', () => {
       // As a field that has the keyboard still is changed, with no word of the person coming to it
       box.value = 'And a question'
       box.dispatchEvent(new old.p.w.Event('input', { bubbles: true }))
-      expect($((await back(last(old.port), '<input id="box">')).p, '#box').value).toBe('And a question')
+      expect($((await back(last(old.port), body)).p, '#box').value).toBe('And a question')
     })
 
-    test('nothing in a dialog that has been closed since is, and what was being typed in an open one is, in it', async () => {
-      const body = '<dialog id="d"><input id="x"></dialog>'
-      const dialogs = (w: any) => {
-        w.HTMLDialogElement.prototype.showModal = function () {
-          this.open = true
-        }
+    test('nothing is put into a dialog, and none is opened, though it was open and its words not sent', async () => {
+      for (const body of [
+        '<dialog id="d"><label>Amount <input id="x"></label></dialog>',
+        '<div role="dialog" id="d"><label>Amount <input id="x"></label></div>',
+      ]) {
+        const opened: string[] = []
+        const old = shown(body)
+        if ('open' in $(old.p, '#d')) $(old.p, '#d').open = true
+        typeIn(old.p, $(old.p, '#x'), '250')
+        // Told all the same, for the person to copy where the page itself is deleted
+        expect(last(old.port).typed.fields).toMatchObject([{ now: '250', used: true }])
+        const next = await back(last(old.port), body, {}, (w) => {
+          for (const opens of ['show', 'showModal']) w.HTMLDialogElement.prototype[opens] = () => opened.push(opens)
+        })
+        expect([opened, Boolean($(next.p, '#d').open), $(next.p, '#x').value]).toEqual([[], false, ''])
       }
-      const old = shown(body, dialogs)
-      $(old.p, '#d').open = true
-      typeIn(old.p, $(old.p, '#x'), '250')
-      const open = last(old.port)
-      open.typed.fields[0].dialog = true
-      const next = await back(open, body, {}, dialogs)
-      expect([$(next.p, '#d').open, $(next.p, '#x').value]).toEqual([true, '250'])
-      $(old.p, '#d').open = false
-      await old.p.advance(150)
-      const closed = await back(last(old.port), body, {}, dialogs)
-      expect([$(closed.p, '#d').open, $(closed.p, '#x').value]).toEqual([false, ''])
+    })
+
+    test('a box is known by its label, or by the words before it, and has nothing back where they are others or there are none', async () => {
+      const typedIn = async (from: string, to: string, state = {}) => {
+        const old = shown(from)
+        typeIn(old.p, $(old.p, '.b'), 'Ana')
+        return [...(await back(last(old.port), to, state)).p.w.document.querySelectorAll('.b')].map((b: any) => b.value)
+      }
+      const asks = (q: string) => `<div><p>${q}</p><textarea class="b" id="a0" placeholder="Your answer"></textarea></div>`
+      expect(await typedIn(asks('What is your name?'), asks('What is your name?'))).toEqual(['Ana'])
+      expect(await typedIn(asks('What is your name?'), asks('What is the budget?'))).toEqual([''])
+      // A placeholder alone says too little, and what is beside no words at all says nothing
+      for (const bare of ['<input class="b" id="a">', '<input class="b" id="a" placeholder="Name">']) expect(await typedIn(bare, bare)).toEqual([''])
+      // With a label the words before it may change
+      const labelled = (clock: string) => `<p>${clock}</p><label>Note <input class="b" id="n"></label>`
+      expect(await typedIn(labelled('one'), labelled('two'))).toEqual(['Ana'])
+      // But not where each row has the same label
+      const rows = (items: string[]) => items.map((x, i) => `<div><b>${x}</b> <label for="q${i}">Quantity</label> <input class="b" id="q${i}"></div>`).join('')
+      expect(await typedIn(rows(['Milk', 'Eggs']), rows(['Milk', 'Rice']))).toEqual(['Ana', ''])
+      expect(await typedIn(rows(['Milk', 'Eggs']), rows(['Cream', 'Milk']))).toEqual(['', ''])
+    })
+
+    test('a choice of a list comes back by its value and its words, since a value may be only its place', async () => {
+      const list = (items: string[]) =>
+        `<label>Item <select id="s"><option value="">None</option>${items.map((x, i) => `<option value="${i}">${x}</option>`).join('')}</select></label>`
+      const old = shown(list(['Milk', 'Eggs']))
+      typeIn(old.p, $(old.p, '#s'), '1')
+      const picked = async (items: string[]) => $((await back(last(old.port), list(items))).p, '#s').selectedOptions[0].text
+      expect(await picked(['Milk', 'Eggs', 'Tea'])).toBe('Eggs')
+      expect(await picked(['Bread', 'Rice'])).toBe('None')
+      expect(await picked(['Eggs', 'Milk'])).toBe('None')
+    })
+
+    test('an amount sent as a number is known as what was typed, however it was written, and another number is not', async () => {
+      const body = '<input id="x" aria-label="Amount">'
+      for (const [typed, sent, stays] of [
+        ['250.00', 250, false],
+        ['1,250', 1250, false],
+        ['1.250,00', 1250, false],
+        ['€12.50', 1250, false],
+        ['555 0100', '5550100', false],
+        ['250.00', 25, true],
+        ['about 3 of them', 3, true],
+        ['1', ['a', 'b'], true],
+      ] as const) {
+        const old = shown(body)
+        typeIn(old.p, $(old.p, '#x'), typed)
+        void old.p.It.action('pay', { amount: sent })
+        expect([typed, sent, $((await back(last(old.port), body)).p, '#x').value]).toEqual([typed, sent, stays ? typed : ''])
+      }
     })
 
     test('a tick is put back on the item it was put on, and on no other in its place, and a choice only under its question', async () => {
