@@ -1479,11 +1479,10 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
     async (wall) => {
       const source = (helper: string) => {
         if (wall === 'rules') return helper.replace("'url-filter': '.*'", "'url-filter': '^nothing:'").replace(/^store\.proxyConfigurations = .*$/m, '')
-        if (wall === 'WebRTC')
-          return helper
-            .replace('WebRTC|PeerConnection|', '')
-            .replace(/^preferences\.setValueForKey.*$/m, '')
-            .replace(/^if \(Number\(ObjC\.unwrap\(preferences.*$/m, '')
+        return helper
+          .replace('WebRTC|PeerConnection|', '')
+          .replace(/^preferences\.setValueForKey.*$/m, '')
+          .replace(/^if \(Number\(ObjC\.unwrap\(preferences.*$/m, '')
       }
       await expect(WebKit.start({ source })).rejects.toBeInstanceOf(WallsDown)
     },
