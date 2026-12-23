@@ -619,6 +619,8 @@ export function startOffline({
         try {
           browser = await launch(renderer)
           notStarted = 0
+          // Stopped while it was starting, when there was no browser yet to end: nothing is drawn, and it is ended now
+          if (stopped) return false
         } catch (err) {
           // A machine that does not let the browser's own sandbox run inside bubblewrap draws nothing here, now or later
           if (err instanceof NoSandboxInside) {
