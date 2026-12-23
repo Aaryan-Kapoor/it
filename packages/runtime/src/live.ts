@@ -695,8 +695,11 @@ export function putBack(doc: Document, carry: unknown, behind = false): void {
     const el = field(name) as HTMLInputElement | null
     if (el && el.localName === kind && el.localName !== 'select' && !NOT_TYPED_IN.has(kindOf(el))) {
       const hold = () => {
-        holding?.()
         el.focus({ preventScroll: true })
+        // Safari lets no script put the keyboard in a field of a frame the person has done nothing
+        // in yet, as this one is: what still waits then waits for their next key
+        if (doc.activeElement !== el) return
+        holding?.()
         try {
           if (typeof from === 'number' && typeof to === 'number' && !secret(el)) el.setSelectionRange(from, to)
         } catch {}
@@ -712,13 +715,19 @@ export function putBack(doc: Document, carry: unknown, behind = false): void {
         const stop = () => {
           win.removeEventListener('focus', hold)
           doc.removeEventListener('pointerdown', stop, true)
-          doc.removeEventListener('keydown', stop, true)
+          win.removeEventListener('keydown', key, true)
           holding = null
+        }
+        // A key pressed with the keyboard in no field is meant for the one they were typing in: that
+        // is given the keyboard before the key does anything, and the key then does it there
+        const key = () => {
+          if (doc.hasFocus() && (doc.activeElement ?? doc.body) === doc.body) hold()
+          holding?.()
         }
         holding = stop
         win.addEventListener('focus', hold)
         doc.addEventListener('pointerdown', stop, true)
-        doc.addEventListener('keydown', stop, true)
+        win.addEventListener('keydown', key, true)
       }
     }
   }
