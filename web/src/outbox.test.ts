@@ -1695,6 +1695,15 @@ describe('what is done on one page reaches It in the order it was done', () => {
     }
   })
 
+  test('a deadline this tab was given a short while ago is every click’s, and is not asked for again by each', async () => {
+    outboxBelongsTo('alice', 'session-quick')
+    const b = taking()
+    for (const n of [1, 2, 3]) await send(b.client, `click-granted-${n}`)
+    const { calls } = vi.mocked((b.client as { mutation: Mock }).mutation).mock
+    expect(calls.filter(([fn]) => getFunctionName(fn as never) === 'actions:replayGrant')).toHaveLength(1)
+    expect(new Set(calls.flatMap(([, a]) => (a.envelope ? [a.replayUntil] : []))).size).toBe(1)
+  })
+
   test('where one is refused for now with others on their way behind it, they go again after it, one at a time', async () => {
     learnTakes(['actions.inOrder'])
     try {
@@ -2176,9 +2185,9 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
       judged(b.client, 'click-files-0002', { payload: '{"photo":{"file":1}}' }, [new Blob(['a photo'], { type: 'image/jpeg' })])
       judged(b.client, 'click-large-0002', { payload: '"'.repeat(31 * 1024) })
       await settle()
-      // Both are kept, and their deadlines came back while they were judged, and neither went as the tab closed
+      // Both are kept, and the deadline for both came back while they were judged, and neither went as the tab closed
       expect(stored().sort()).toEqual(['it.outbox.alice.page1.click-files-0002', 'it.outbox.alice.page1.click-large-0002'])
-      expect(await granted(b.client)).toHaveLength(2)
+      expect(await granted(b.client)).toHaveLength(1)
       closing()
       expect(sent).toEqual([])
       expect(kept('click-files-0002')?.replayUntil).toBeUndefined()
@@ -2249,7 +2258,7 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
       const large = judged(b.client, 'click-large-0003', { payload: '"'.repeat(31 * 1024) })
       await settle()
       const asked = [...b.given]
-      expect(asked).toHaveLength(2)
+      expect(asked).toHaveLength(1)
       hidden()
       expect(sent).toEqual([])
       // The browser freezes the hidden tab before the judging is done, and wakes it six and a half days later, within the week a click is kept for

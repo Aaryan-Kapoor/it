@@ -408,14 +408,19 @@ const replayOf = (e: Entry): { expectedSession?: string; replayUntil?: number } 
 type Grant = { until: number; asked?: ClockReading }
 /**
  * The grant of a deadline until which a click may be sent again: the one this tab keeps in memory
- * for a click this browser would not store, or a new one being asked of the backend, with both of
- * the tab's clocks as it was asked.
+ * for a click this browser would not store, or the last it was given where that was certainly asked
+ * for a short while ago (`askedLately`), or a new one being asked of the backend, with both of the
+ * tab's clocks as it was asked.
  */
 function grantFor(convex: ConvexReactClient, key: string): Grant | { pending: Promise<{ until: number }>; asked: ClockReading } {
   const saved = memoryGrants.get(key)
   if (!saved && localStorage.getItem(key) === null && memoryGrants.size >= MAX)
     throw new Error('Too many requests could not be saved. Keep this tab open and retry them before sending more.')
   if (saved?.session === session) return { until: saved.until }
+  // The backend gives one deadline to all it is asked for on one day. So one this tab was given
+  // a short while ago is as good as another: with quick presses, asking for each was half of
+  // what went over the connection, and every click waited for its own to come back
+  if (lastGrant?.session === session && askedLately(lastGrant)) return { until: lastGrant.until, asked: lastGrant.asked }
   const asked = readClocks()
   return { pending: convex.mutation(api.actions.replayGrant, {}), asked }
 }
