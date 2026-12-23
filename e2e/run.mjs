@@ -4184,6 +4184,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         await new Promise((done) => setTimeout(done, 50))
       }
       if (![...saw].some(Boolean)) moved.push({ width, said: 'nothing' })
+      // The press is held for a few seconds after the page was opened. Deleted before it went, the
+      // page would leave a press given up, and the word of that over the site pushes the next page down
+      await awaited('a press on a narrow screen did not arrive', async () => (await it(A, ['actions', '--id', still])).length === 1, 20_000)
       await it(A, ['delete', still])
     }
     check('what the bar says of a press on a narrow screen does not move the page', moved.length === 0, JSON.stringify(moved.slice(0, 4)))
