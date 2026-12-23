@@ -34,8 +34,8 @@
 // downloaded or installed for any of it.
 import { type ChildProcess, spawn } from 'node:child_process'
 import dgram from 'node:dgram'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, statSync } from 'node:fs'
+import { readdir, rm } from 'node:fs/promises'
 import net, { type AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -327,23 +327,41 @@ export function browserEnv(profile: string, platform: NodeJS.Platform = process.
   return { HOME: profile, TMPDIR: profile, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8' }
 }
 
+/** How long an ended browser's profile is tried to be removed for, and how often: on Windows a file cannot be while what had it open is still ending. */
+const CLEAR_MS = 30_000
+const CLEAR_EVERY_MS = 200
+
 /**
- * Removes the profiles left by a service that is gone, as one that was killed leaves its own: its
- * browser went with it, and its profile is taken away when the next one starts.
+ * Removes a folder, and tries again for this long while something in it cannot be removed yet, or it
+ * is there again a moment later, as where what is ending still writes to it. The waiting is done
+ * here: `rm` has settings for it, and Bun, which the standalone program runs under, passes over them
+ * and gives up at once.
  */
-export function sweepProfiles(folder: string = os.tmpdir(), alive: (pid: number) => boolean = isAlive): void {
-  let names: string[]
-  try {
-    names = readdirSync(folder)
-  } catch {
-    return
+export async function removeFolder(folder: string, ms: number = CLEAR_MS): Promise<void> {
+  let gone = false
+  for (const until = performance.now() + ms; ; ) {
+    await rm(folder, { recursive: true, force: true }).catch(() => {})
+    const before = gone
+    gone = !existsSync(folder)
+    if ((gone && before) || performance.now() >= until) return
+    await new Promise((resolve) => setTimeout(resolve, CLEAR_EVERY_MS))
   }
-  for (const name of names) {
-    const pid = new RegExp(`^${PROFILE}(\\d+)-`).exec(name)?.[1]
-    if (pid === undefined || alive(Number(pid))) continue
-    try {
-      rmSync(path.join(folder, name), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
-    } catch {}
+}
+
+/** The profiles of the browsers of this service that have not ended. */
+const inUse = new Set<string>()
+
+/**
+ * Removes the profiles that nothing uses any more, each tried once: those of a service that is gone,
+ * as one that was killed leaves its own, and those of this service's own browsers that have ended.
+ * One of a browser that runs, or of another service that does, is left alone.
+ */
+export async function sweepProfiles(folder: string = os.tmpdir(), alive: (pid: number) => boolean = isAlive): Promise<void> {
+  for (const name of await readdir(folder).catch(() => [])) {
+    const pid = Number(new RegExp(`^${PROFILE}(\\d+)-`).exec(name)?.[1])
+    const at = path.join(folder, name)
+    if (!pid || (pid === process.pid ? inUse.has(at) : alive(pid))) continue
+    await removeFolder(at, 0)
   }
 }
 function isAlive(pid: number): boolean {
@@ -629,6 +647,7 @@ export async function launch(
     const snap = renderer.browser === SNAP
     if (snap) mkdirSync(snapFolder(), { recursive: true, mode: 0o700 })
     profile = mkdtempSync(path.join(snap ? snapFolder() : os.tmpdir(), `${PROFILE}${process.pid}-`))
+    inUse.add(profile)
     const args = [...browserArgs(profile), ...more]
     const env = browserEnv(profile)
     // What starts a snap finds the snap's own folder in the person's home
@@ -650,7 +669,10 @@ export async function launch(
   // Its profile goes once it has: what it ran is ending meanwhile, and is waited for a moment
   if (profile) {
     const folder = profile
-    browser.cleared = browser.ended.then(() => rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })).catch(() => {})
+    browser.cleared = browser.ended.then(() => {
+      inUse.delete(folder)
+      return removeFolder(folder)
+    })
   }
   let waited: NodeJS.Timeout | undefined
   const up = await Promise.race([
@@ -1036,12 +1058,15 @@ export function startOffline({
   every?: number
 }): { stop(): Promise<void>; idle(): Promise<void> } {
   const nothing = 'why' in renderer
+  /** What a service that was killed left behind, and what a browser of this one did, taken away as the service starts and before each browser does. */
+  const sweep = async () => {
+    await sweepProfiles()
+    await sweepProfiles(snapFolder())
+  }
   // Turned off where it is run is said by whoever turned it off, and nothing more is said of it
   if (!nothing) {
     say(`pictures: drawn on this machine where a page needs it, in ${browserName(renderer.browser)}`)
-    // What a service that was killed left behind
-    sweepProfiles()
-    sweepProfiles(snapFolder())
+    void sweep()
   } else if (renderer.why !== 'turned_off') say(`pictures: not drawn on this machine (${renderer.why})`)
   /** Whether there is something to draw with, as the backend was last told: where there is not, a grid may draw what it can. */
   let told: boolean | null = null
@@ -1066,6 +1091,7 @@ export function startOffline({
   /** Starts the browser: in bubblewrap where there is one, tried again each time, and without it that once where it cannot hold the browser. */
   const startUp = async (made: { browser: string; bwrap?: string }): Promise<Browser | WebKit> => {
     let without = ''
+    void sweep()
     const up = await start(made, begin).catch((err) => {
       if (!(err instanceof NoSandbox) || !made.bwrap || stopped) throw err
       without = `, as bubblewrap could not hold it: ${err.message}`

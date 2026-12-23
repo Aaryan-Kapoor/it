@@ -27,6 +27,7 @@ import {
   findRenderer,
   launch,
   NoSandbox,
+  removeFolder,
   sandboxArgs,
   startOffline,
   sweepProfiles,
@@ -34,6 +35,13 @@ import {
   whyNotStarted,
 } from './src/serve/offline'
 import { OSASCRIPT, WebKit } from './src/serve/webkit'
+
+/** What stands in for `rm`, for a test. */
+const refusing = vi.hoisted(() => ({ rm: null as typeof import('node:fs/promises').rm | null }))
+vi.mock('node:fs/promises', async (real) => {
+  const fs = await real<typeof import('node:fs/promises')>()
+  return { ...fs, rm: (...asked: Parameters<typeof fs.rm>) => (refusing.rm ?? fs.rm)(...asked) }
+})
 
 // Every other test runs with pictures turned off; these are about them
 const renderer = findRenderer({ ...process.env, IT_OFFLINE_PICTURES: undefined })
@@ -242,12 +250,37 @@ describe('what draws pictures on this machine', () => {
     })
   })
 
-  test('takes away the profiles a service that is gone left, and only those', () => {
+  test('takes away the profiles a service that is gone left, and only those', async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-offline-'))
-    for (const name of ['it-pictures-111-a', 'it-pictures-222-b', 'it-pictures-x-c', 'other-333-d']) mkdirSync(path.join(folder, name))
-    sweepProfiles(folder, (pid) => pid === 222)
+    // The last is this service's own, of a browser that has ended
+    for (const name of ['it-pictures-111-a', 'it-pictures-222-b', 'it-pictures-x-c', 'other-333-d', `it-pictures-${process.pid}-e`])
+      mkdirSync(path.join(folder, name))
+    await sweepProfiles(folder, (pid) => pid === 222)
     expect(readdirSync(folder).sort()).toEqual(['it-pictures-222-b', 'it-pictures-x-c', 'other-333-d'])
     rmSync(folder, { recursive: true, force: true })
+  })
+
+  test('takes away a profile once what still has a file of it open has let go, as a browser that is ending does for a moment on Windows', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-offline-'))
+    writeFileSync(path.join(folder, 'held'), 'x')
+    // `rm` as the standalone program has it, which passes over `maxRetries`: refused at once, for as long as the file is
+    // held; and once gone it is written to once more, by a process that is ending
+    const held = Date.now() + 700
+    let written = false
+    const { rm } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    refusing.rm = async (at, how) => {
+      if (Date.now() < held) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+      await rm(at, how)
+      if (written) return
+      written = true
+      setTimeout(() => mkdirSync(folder), 50)
+    }
+    try {
+      await removeFolder(folder)
+      expect(existsSync(folder)).toBe(false)
+    } finally {
+      refusing.rm = null
+    }
   })
 
   test('runs it with every namespace its own, ended with the service, the system read only, and nothing of the person’s', () => {
@@ -931,6 +964,23 @@ describe('a page in a browser an organisation manages', () => {
       outside.close()
     }
   }, 60_000)
+})
+
+describe('the profile of a browser', () => {
+  test.runIf(using)(
+    'is left alone while the browser runs, and is gone once it has ended',
+    async () => {
+      const mine = () => readdirSync(os.tmpdir()).filter((name) => name.startsWith(`it-pictures-${process.pid}-`))
+      const before = mine()
+      const browser = await launch({ browser: using!.browser })
+      const made = mine().filter((name) => !before.includes(name))
+      await sweepProfiles()
+      expect([made.length, mine().filter((name) => made.includes(name))]).toEqual([1, made])
+      await browser.end()
+      expect(mine().filter((name) => made.includes(name))).toEqual([])
+    },
+    30_000,
+  )
 })
 
 describe('drawing that is stopped while a page is read', () => {
@@ -1892,7 +1942,7 @@ describe.skipIf(!using)('a browser started for pictures with no sandbox around i
       expect(processesOf(profile)).toEqual([])
       // The profile of a service that was killed is there until the next one starts, which takes it away
       expect(profilesOf(child.pid!)).toEqual([profile])
-      sweepProfiles()
+      await sweepProfiles()
       expect(profilesOf(child.pid!)).toEqual([])
       rmSync(path.dirname(script), { recursive: true, force: true })
     },
