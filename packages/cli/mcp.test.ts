@@ -140,18 +140,26 @@ const CALLS: [string, Json, string[], string?][] = [
 
 describe('what publishing a page says', () => {
   const ran = { code: 0, stdout: JSON.stringify({ id: 'plan', url: 'http://x', arrives: { byItself: false, next: 'run `it wait`' } }), stderr: '' }
-  const arrives = (subscribed: boolean, can: boolean) => JSON.parse(published(ran, subscribed, can).stdout).arrives
+  const arrives = (covered: 'page' | 'all' | undefined, can: boolean) => JSON.parse(published(ran, covered, can, 'plan').stdout).arrives
   it('tells this agent how what is done on it arrives here, and leaves a failure as it is', () => {
-    expect(arrives(true, true)).toEqual({ byItself: true, next: expect.stringContaining('End your turn') })
-    expect(arrives(false, true)).toEqual({ byItself: false, next: expect.stringMatching(/subscribe now to `it.action`.*`it_wait`/) })
-    expect(arrives(false, false).next).toMatch(/^Call `it_wait`/)
-    expect(JSON.parse(published(ran, true, true).stdout)).toMatchObject({ id: 'plan', url: 'http://x' })
+    // Another chat may be the one that subscribed to every page: it is told how to hear this one itself
+    expect(arrives('all', true)).toEqual({
+      byItself: true,
+      next: expect.stringMatching(/If that was you, end your turn.*If it was not, subscribe now to `it.action` with `page` "plan"/),
+    })
+    expect(arrives('page', true)).toEqual({
+      byItself: true,
+      next: expect.stringMatching(/^What the person does on this page wakes the chat that subscribed to it/),
+    })
+    expect(arrives(undefined, true)).toEqual({ byItself: false, next: expect.stringMatching(/subscribe now to `it.action`.*`it_wait`/) })
+    expect(arrives(undefined, false).next).toMatch(/^Call `it_wait`/)
+    expect(JSON.parse(published(ran, 'all', true).stdout)).toMatchObject({ id: 'plan', url: 'http://x' })
     for (const other of [
       { code: 1, stdout: ran.stdout, stderr: '' },
       { code: 0, stdout: 'not json', stderr: '' },
       { code: 0, stdout: '{"id":"plan"}', stderr: '' },
     ])
-      expect(published(other, true, true)).toEqual(other)
+      expect(published(other, 'all', true)).toEqual(other)
   })
 })
 

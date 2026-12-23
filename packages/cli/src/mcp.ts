@@ -148,7 +148,7 @@ What is not the same for you:
 
 - A page is one HTML document, given as \`html\`. There is no \`--file\` and no \`--dir\`, so its styles, its scripts and any small picture go inside the document.
 - \`it set\` is \`it_patch\` with the key in the object.
-- If your app can subscribe to this server's events, subscribe once to \`it.action\` with no \`page\`, as soon as you have a page. Whatever the person then does on any page of yours wakes you, with the page's state in the event, and you never call \`it_wait\`. Answer with one \`it_patch\` that has the event's \`id\` as \`ack\`: it changes the page and marks the action as handled in one call, and the person is waiting for it, so do not read the page first.
+- If your app can subscribe to this server's events, subscribe once to \`it.action\` with no \`page\`, as soon as you have a page. Whatever the person then does on any page of yours wakes you, with the page's state in the event, and you never call \`it_wait\`. Where another chat of your app has done that, \`arrives\` says so as you publish: subscribe with the page's id as \`page\`, and what is done on that page wakes your chat and not the other. Answer with one \`it_patch\` that has the event's \`id\` as \`ack\`: it changes the page and marks the action as handled in one call, and the person is waiting for it, so do not read the page first.
 - If it cannot, nothing a person does on a page arrives by itself, whatever \`arrives\` says. Call \`it_wait\` with the page's \`id\` after you publish, and again each time it returns \`{"timedOut": true}\`. It waits ${WAIT_MOST} seconds at most.
 - When the person talks about what is on a screen ("zoom in on the chart", "scroll down", "which one do you mean?"), use \`it_view\`, which takes a thing by the name they called it. \`it_look\` says what the screen shows, where a name is not enough.
 - \`it_open\` shows a page and leaves it with the conversation that made it. Give \`take\` only where the person asked you to take that page over.
@@ -534,17 +534,28 @@ export function result(ran: Ran, says?: (printed: string) => string): Json {
   }
 }
 
+/** What a subscription covers: this very page, or every page of the conversation. */
+type Covered = 'page' | 'all' | undefined
+/**
+ * How to hear what is done on a page that a subscription covers. Which chat of the agent app asked
+ * for the subscription is not known here, only that one did: the chat knows whether it was itself.
+ */
+const heardBy = (covered: 'page' | 'all', page?: string): string =>
+  covered === 'page'
+    ? 'What the person does on this page wakes the chat that subscribed to it. If that was you, end your turn: there is nothing to wait for.'
+    : `What the person does here wakes the chat that subscribed to every page. If that was you, end your turn: there is nothing to wait for. If it was not, subscribe now to \`it.action\` with \`page\` ${page === undefined ? 'as the id of the page you wait for' : `"${page}"`}, and it wakes you instead.`
+
 /**
  * What publishing a page said, with how what is done on it reaches this agent: the command tells
  * of add-ons and of `it wait`, and neither is this agent's.
  */
-export function published(ran: Ran, subscribed: boolean, canSubscribe: boolean): Ran {
+export function published(ran: Ran, covered: Covered, canSubscribe: boolean, page?: string): Ran {
   if (ran.code !== 0) return ran
   try {
     const said = JSON.parse(ran.stdout) as Json
     if (!said.arrives) return ran
-    said.arrives = subscribed
-      ? { byItself: true, next: 'You are subscribed, so what the person does on this page wakes you. End your turn.' }
+    said.arrives = covered
+      ? { byItself: true, next: heardBy(covered, page) }
       : {
           byItself: false,
           next: `${canSubscribe ? 'If your app can subscribe to this server’s events, subscribe now to `it.action` with no `page`: then what the person does on any page of yours wakes you. If it cannot, call' : 'Call'} \`it_wait\` with this page’s \`id\`, or nothing the person does here reaches you.`,
@@ -626,6 +637,7 @@ export function serveMcp(opts: McpOptions): { stop: () => void } {
     if (running.size >= RUNNING_MOST) return ok(said('busy', `No more than ${RUNNING_MOST} tools run at once. Call again when one has answered.`))
     const stopping = new AbortController()
     running.set(id, stopping)
+    opts.events?.awake()
     try {
       // What is done there is sent to the client by itself, and a wait beside that would only take it away from there
       if (tool.kept && opts.events) {
@@ -638,7 +650,7 @@ export function serveMcp(opts: McpOptions): { stop: () => void } {
             content: [
               {
                 type: 'text',
-                text: 'You are subscribed to what the person does here, so it wakes you by itself. End your turn: there is nothing to wait for.',
+                text: heardBy(covered, typeof page === 'string' ? page : undefined),
               },
             ],
             structuredContent: { subscribed: true },
@@ -651,7 +663,10 @@ export function serveMcp(opts: McpOptions): { stop: () => void } {
       const ran = await run(words, { stdin: asked.stdin, signal: stopping.signal, ms: asked.ms ?? COMMAND_MS, ...(asked.plain ? { plain: true } : {}) })
       if (!stopping.signal.aborted)
         return ok(
-          result(publishes ? published(ran, (await opts.events?.covers(String((given as Json).id))) === true, opts.events !== undefined) : ran, tool.says),
+          result(
+            publishes ? published(ran, await opts.events?.covers(String((given as Json).id)), opts.events !== undefined, String((given as Json).id)) : ran,
+            tool.says,
+          ),
         )
       // A call the client gave up is not answered. What the command had taken by then is kept for the next call
       const took = tool.kept && ran.code === 0 ? actionOn(ran.stdout) : undefined
@@ -730,7 +745,9 @@ export function serveMcp(opts: McpOptions): { stop: () => void } {
         const { events } = opts
         if (!events) break
         try {
-          return ok(method === 'events/list' ? events.list() : method === 'events/subscribe' ? await events.subscribe(params) : events.unsubscribe(params))
+          return ok(
+            method === 'events/list' ? events.list() : method === 'events/subscribe' ? await events.subscribe(params) : await events.unsubscribe(params),
+          )
         } catch (err) {
           if (!(err instanceof EventRefused)) throw err
           return fail(err.code, err.message, err.data)
@@ -860,14 +877,14 @@ export function runner(session: () => string, program: string[] = self(), e: Nod
   const follow: Follow = (page, line, ended) => {
     let child: ChildProcess
     try {
-      child = spawn(program[0]!, [...program.slice(1), 'wait', ...(page === null ? [] : [`--id=${page}`]), '--follow'], {
+      child = spawn(program[0]!, [...program.slice(1), 'wait', ...(page === null ? [] : [`--id=${page}`]), '--follow', '--confirm'], {
         env: conversationEnv(session(), e),
-        stdio: ['ignore', 'pipe', 'ignore'],
+        stdio: ['pipe', 'pipe', 'ignore'],
         windowsHide: true,
       })
     } catch {
       queueMicrotask(ended)
-      return () => {}
+      return { say: () => {}, stop: () => {} }
     }
     let over = false
     const finish = () => {
@@ -878,9 +895,16 @@ export function runner(session: () => string, program: string[] = self(), e: Nod
     createInterface({ input: child.stdout!, crlfDelay: Number.POSITIVE_INFINITY }).on('line', line)
     child.on('error', finish)
     child.on('close', finish)
-    return () => {
-      over = true
-      child.kill()
+    // It may have ended with a word still on its way to it: what that was about is offered again
+    child.stdin!.on('error', () => {})
+    return {
+      say: (id, outcome) => void (child.stdin!.writable && child.stdin!.write(`${JSON.stringify({ id, outcome })}\n`)),
+      stop: () => {
+        over = true
+        // The end of its input ends it, once it has read the last words and given back what it still holds
+        child.stdin!.end()
+        setTimeout(() => child.kill(), 5_000).unref()
+      },
     }
   }
   return { run, follow }

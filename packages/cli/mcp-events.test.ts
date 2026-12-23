@@ -2,13 +2,13 @@
 // signed, what is sent, and what happens where the other end does not take it. The clicks and the
 // address are stood in for, and the clock is the test's own.
 import { createHmac } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { type Run, serveMcp } from './src/mcp'
-import { callback, EVENT, EVENT_MOST, EventRefused, Events, eventOf, isPublic, LASTS_MS, STATE_SENT_MOST } from './src/mcp-events'
+import { AGAIN_MS, callback, EVENT, EVENT_MOST, EventRefused, Events, eventOf, isPublic, LASTS_MS, REST_MS, STATE_SENT_MOST } from './src/mcp-events'
 
 type Json = Record<string, any>
 const URL_ = 'https://hooks.example.com/mcp/abc'
@@ -27,9 +27,9 @@ afterEach(() => {
 })
 
 /** A server's events with a page `plan` of its own and a page `theirs` of another conversation's. `answers` is what the address answers each event with. */
-function events(answers: (n: number) => number = () => 200, says: (challenge: string) => unknown = (challenge) => ({ challenge })) {
+function events(answers: (n: number, url: string) => number = () => 200, says: (challenge: string) => unknown = (challenge) => ({ challenge })) {
   const posted: { url: string; headers: Record<string, string>; body: Json; raw: string }[] = []
-  const listeners: { page: string | null; line: (text: string) => void; ended: () => void; stopped: boolean }[] = []
+  const listeners: { page: string | null; line: (text: string) => void; ended: () => void; stopped: boolean; told: string[] }[] = []
   const notes: Json[] = []
   const state = { json: { step: 1 } as unknown, revision: 4 }
   const run: Run = async (words) => {
@@ -47,17 +47,20 @@ function events(answers: (n: number) => number = () => 200, says: (challenge: st
     session: () => ({ harness: 'mcp', id: 'dot' }),
     run,
     follow: (page, line, ended) => {
-      const one = { page, line, ended, stopped: false }
+      const one = { page, line, ended, stopped: false, told: [] as string[] }
       listeners.push(one)
-      return () => {
-        one.stopped = true
+      return {
+        say: (id, outcome) => void one.told.push(`${id} ${outcome}`),
+        stop: () => {
+          one.stopped = true
+        },
       }
     },
     post: async (url, headers, raw) => {
       const body = JSON.parse(raw) as Json
       posted.push({ url, headers, body, raw })
       if (body.type === 'verification') return { status: 200, body: JSON.stringify(says(body.challenge)) }
-      return { status: answers(posted.filter((p) => p.body.eventId).length), body: '' }
+      return { status: answers(posted.filter((p) => p.body.eventId).length, url), body: '' }
     },
     note: (what) => notes.push(what),
   })
@@ -107,9 +110,13 @@ describe('a subscription', () => {
       cursor: null,
       data: { id: 'a1', page: 'plan', title: 'Plan', action: 'approve', data: { plan: 'B' }, at: 1_790_000_000_000, state: { step: 1 }, revision: 4 },
     })
-    // Once, however often it is heard while it stands
+    // It is told that the click was handed over once the address has taken it
+    expect(listeners[0]!.told).toEqual(['a1 taken'])
+    // Once, however often it is heard while it stands: It is told again, and the address is not
     await vi.advanceTimersByTimeAsync(600_000)
-    expect(sent()).toHaveLength(1)
+    listeners[0]!.line(click('a1'))
+    await settled()
+    expect([sent().length, listeners[0]!.told]).toEqual([1, ['a1 taken', 'a1 taken']])
   })
 
   test('is refused where the address does not say the challenge back, and nothing is ever sent there', async () => {
@@ -172,35 +179,71 @@ describe('a subscription', () => {
   test('ends when it runs out or is ended, and the clicks are then left for whoever waits', async () => {
     const { e, sent, listeners } = events()
     await e.subscribe(asking({ ttlMs: 60_000 }))
-    expect(await e.covers()).toBe(true)
+    expect(await e.covers()).toBe('all')
     await vi.advanceTimersByTimeAsync(61_000)
-    expect([await e.covers(), listeners[0]!.stopped]).toEqual([false, true])
+    expect([await e.covers(), listeners[0]!.stopped]).toEqual([undefined, true])
+    // With its secret, which is in no file once it has run out
+    expect(readFileSync(path.join(folder, 'mcp', 'dot.json'), 'utf8')).not.toContain('whsec')
     await e.subscribe(asking())
-    e.unsubscribe(asking())
-    e.unsubscribe(asking())
+    await e.unsubscribe(asking())
+    await e.unsubscribe(asking())
     expect(listeners[1]!.stopped).toBe(true)
     listeners[1]!.line(click('a1'))
     await settled()
     expect(sent()).toEqual([])
   })
 
-  test('to one page hears that page alone, and one to every page takes its place without hearing a click twice', async () => {
+  test('to one page hears that page alone, and beside one to every page it is the one that is sent what is done there', async () => {
     const { e, sent, listeners } = events()
-    const one = asking({ arguments: { page: 'plan' } })
-    await e.subscribe(one)
+    const to = (url: string, page?: string) => asking({ arguments: page ? { page } : {}, delivery: { mode: 'webhook', url, secret: SECRET } })
+    await e.subscribe(to('https://hooks.example.com/b', 'plan'))
     expect(listeners.map((l) => l.page)).toEqual(['plan'])
-    expect([await e.covers(), await e.covers('plan'), await e.covers('theirs')]).toEqual([false, true, false])
-    await e.subscribe(asking())
+    expect([await e.covers(), await e.covers('plan'), await e.covers('theirs')]).toEqual([undefined, 'page', undefined])
+    await e.subscribe(to('https://hooks.example.com/a'))
     expect(listeners.map((l) => [l.page, l.stopped])).toEqual([
       ['plan', true],
       [null, false],
     ])
-    expect([await e.covers(), await e.covers('theirs')]).toEqual([true, false])
+    expect([await e.covers(), await e.covers('plan'), await e.covers('theirs')]).toEqual(['all', 'page', undefined])
     listeners[1]!.line(click('a1', { page: 'another' }))
     listeners[1]!.line(click('a2'))
     await settled()
-    // Both subscriptions asked for what is done on `plan`
-    expect(sent().map((p) => p.body.eventId)).toEqual(['a1', 'a2', 'a2'])
+    // Two chats of an agent app: a click wakes one of them, and never both
+    expect(sent().map((p) => [p.body.eventId, p.url.at(-1)])).toEqual([
+      ['a1', 'a'],
+      ['a2', 'b'],
+    ])
+    // Of two to every page the later is sent it, whichever was renewed last, and the earlier once that one has ended
+    await vi.advanceTimersByTimeAsync(1)
+    await e.subscribe(to('https://hooks.example.com/c'))
+    await e.subscribe(to('https://hooks.example.com/a'))
+    listeners[1]!.line(click('a3', { page: 'another' }))
+    await settled()
+    await e.unsubscribe(to('https://hooks.example.com/c'))
+    listeners[1]!.line(click('a4', { page: 'another' }))
+    await settled()
+    expect(sent().map((p) => p.url.at(-1))).toEqual(['a', 'b', 'c', 'a'])
+  })
+
+  test('made with one server of the conversation is another’s as well, and neither writes over the other’s', async () => {
+    const [one, two] = [events(), events()]
+    one.e.load()
+    two.e.load()
+    const at = (url: string) => asking({ delivery: { mode: 'webhook', url, secret: SECRET } })
+    await Promise.all([one.e.subscribe(at('https://hooks.example.com/a')), two.e.subscribe(at('https://hooks.example.com/b'))])
+    const kept = () => JSON.parse(readFileSync(path.join(folder, 'mcp', 'dot.json'), 'utf8')).subscriptions.map((s: Json) => s.url.at(-1))
+    expect(kept().sort()).toEqual(['a', 'b'])
+    await one.e.unsubscribe(at('https://hooks.example.com/b'))
+    await two.e.unsubscribe(at('https://hooks.example.com/a'))
+    expect(kept()).toEqual([])
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect([...one.listeners, ...two.listeners].every((l) => l.stopped)).toBe(true)
+    // One that only the other was asked for is listened for here too, a moment later
+    await two.e.subscribe(at('https://hooks.example.com/a'))
+    await vi.advanceTimersByTimeAsync(2_000)
+    one.listeners.at(-1)!.line(click('a1'))
+    await settled()
+    expect(one.sent().map((p) => p.url)).toEqual(['https://hooks.example.com/a'])
   })
 })
 
@@ -227,44 +270,95 @@ describe('what is sent', () => {
     expect(JSON.stringify(notes)).not.toMatch(/approve|example|whsec/)
   })
 
-  test('is given up where it is refused for good, and after six tries', async () => {
-    for (const [status, tries] of [
-      [410, 1],
-      [413, 1],
-      [400, 1],
-      [500, 6],
-    ] as const) {
-      const { e, sent, listeners } = events(() => status)
-      await e.subscribe(asking())
-      listeners[0]!.line(click('a1'))
-      await vi.advanceTimersByTimeAsync(3_600_000)
-      expect([status, sent().length]).toEqual([status, tries])
-      e.stop()
-      rmSync(path.join(folder, 'mcp'), { recursive: true, force: true })
+  test('is It’s until it is taken: an address that cannot be reached is left alone for a while, and the click waits and is sent later', async () => {
+    let there = false
+    const { e, sent, listeners } = events(() => (there ? 200 : 503))
+    await e.subscribe(asking())
+    listeners[0]!.line(click('a1'))
+    const round = AGAIN_MS.reduce((a, b) => a + b, 0)
+    await vi.advanceTimersByTimeAsync(round - 1)
+    expect([sent().length, listeners[0]!.stopped]).toEqual([AGAIN_MS.length, false])
+    // Nothing listens while it is left alone, so that the page says that the click waits, and nobody is told that it was handed over
+    await vi.advanceTimersByTimeAsync(1)
+    expect([sent().length, listeners.length, listeners[0]!.stopped, listeners[0]!.told]).toEqual([AGAIN_MS.length + 1, 1, true, []])
+    expect(await e.covers()).toBe(undefined)
+    // Then one try, and left alone for longer each time that comes to nothing, up to a limit: for as long as the subscription stands
+    let tries = sent().length
+    for (const ms of [REST_MS[0], 60_000, REST_MS[1], REST_MS[1], REST_MS[1]]) {
+      await vi.advanceTimersByTimeAsync(ms - 1)
+      expect(sent()).toHaveLength(tries)
+      await vi.advanceTimersByTimeAsync(1)
+      const last = listeners.at(-1)!
+      expect(last.stopped).toBe(false)
+      last.line(click('a1'))
+      await settled()
+      expect([sent().length, last.stopped]).toEqual([++tries, true])
     }
+    // The client asks for something, so it is there again: tried at once, and the click is taken
+    there = true
+    e.awake()
+    listeners.at(-1)!.line(click('a1'))
+    await settled()
+    expect([sent().length, listeners.at(-1)!.told]).toEqual([tries + 1, ['a1 taken']])
+    expect(new Set(sent().map((p) => p.body.eventId))).toEqual(new Set(['a1']))
   })
 
-  test('goes on after the server was started again, with the click that had not been taken, and the file is the person’s alone', async () => {
+  test('that is refused for good is said to have failed, and an address that is no more ends its subscription', async () => {
+    const first = events(() => 413)
+    await first.e.subscribe(asking())
+    first.listeners[0]!.line(click('a1'))
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect([first.sent().length, first.listeners[0]!.told, await first.e.covers()]).toEqual([1, ['a1 failed'], 'all'])
+    first.e.stop()
+    rmSync(path.join(folder, 'mcp'), { recursive: true, force: true })
+    // The click then goes to whoever else subscribed
+    const { e, sent, listeners } = events((_n, url) => (url.endsWith('/gone') ? 410 : 200))
+    await e.subscribe(asking())
+    await vi.advanceTimersByTimeAsync(1)
+    await e.subscribe(asking({ delivery: { mode: 'webhook', url: 'https://hooks.example.com/gone', secret: SECRET } }))
+    listeners[0]!.line(click('a1'))
+    await settled()
+    expect([sent().map((p) => p.url), listeners[0]!.told]).toEqual([['https://hooks.example.com/gone', URL_], ['a1 taken']])
+    await e.unsubscribe(asking())
+    expect(await e.covers()).toBe(undefined)
+  })
+
+  test('is not sent once It says that it is held here no more, and is sent when it is offered again', async () => {
+    const { e, sent, listeners } = events((n) => (n === 1 ? 503 : 200))
+    await e.subscribe(asking())
+    listeners[0]!.line(click('a1'))
+    await settled()
+    listeners[0]!.line('{"lost":"a1"}')
+    await vi.advanceTimersByTimeAsync(100_000)
+    expect(sent()).toHaveLength(1)
+    listeners[0]!.line(click('a1'))
+    await settled()
+    expect([sent().length, listeners[0]!.told]).toEqual([2, ['a1 taken']])
+  })
+
+  test('goes on after the server was started again, and the file is the person’s alone', async () => {
     const before = events(() => 503)
     await before.e.subscribe(asking())
-    before.listeners[0]!.line(click('a1'))
+    before.listeners[0]!.line(click('the-click'))
     await settled()
     before.e.stop()
     expect(before.listeners[0]!.stopped).toBe(true)
     const file = path.join(folder, 'mcp', 'dot.json')
     if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
+    // Nothing of what the person did is in it: a click that was not taken is It's still
+    expect(readFileSync(file, 'utf8')).not.toContain('the-click')
     const after = events()
     after.e.load()
     expect(after.listeners.map((l) => l.page)).toEqual([null])
-    await vi.advanceTimersByTimeAsync(2_000)
+    after.listeners[0]!.line(click('a1'))
+    await settled()
     expect(after.sent().map((p) => p.body.eventId)).toEqual(['a1'])
-    expect(JSON.parse(readFileSync(file, 'utf8')).waiting).toEqual([])
+    after.e.stop()
     // One that is not as it was written is begun afresh, and said so
     writeFileSync(file, '{')
     const torn = events()
     torn.e.load()
     expect([torn.listeners, torn.notes]).toEqual([[], [{ events: 'unread' }]])
-    expect(existsSync(file)).toBe(true)
   })
 
   test('a listener that ends is started again, later each time it ends at once, and not once it is not wanted', async () => {
@@ -281,7 +375,7 @@ describe('what is sent', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(listeners).toHaveLength(3)
     listeners[2]!.ended()
-    e.unsubscribe(asking())
+    await e.unsubscribe(asking())
     await vi.advanceTimersByTimeAsync(60_000)
     expect(listeners).toHaveLength(3)
   })
@@ -363,6 +457,10 @@ test('a client finds the event, subscribes, is told not to wait, and one that as
   expect((await on.ask('tools/call', { name: 'it_wait', arguments: {} })).result.structuredContent).toEqual({ timedOut: true })
   expect((await on.ask('events/subscribe', asking())).result).toMatchObject({ id: expect.any(String), resultType: 'complete' })
   expect((await on.ask('tools/call', { name: 'it_wait', arguments: { id: 'plan' } })).result.structuredContent).toEqual({ subscribed: true })
+  // It cannot tell which chat asked for the subscription, so it says how the other one is to hear the page
+  expect((await on.ask('tools/call', { name: 'it_wait', arguments: { id: 'plan' } })).result.content[0].text).toMatch(
+    /If that was you, end your turn.*If it was not, subscribe now to `it.action` with `page` "plan"/,
+  )
   expect(on.ran).toHaveLength(1)
   expect((await on.ask('events/subscribe', asking({ name: 'no' }))).error.code).toBe(-32602)
   expect((await on.ask('events/unsubscribe', asking())).result).toMatchObject({ resultType: 'complete' })
