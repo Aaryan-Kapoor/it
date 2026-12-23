@@ -86,6 +86,7 @@ import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { StillsProvider } from './stills'
+import { tabBelongsTo } from './tab'
 import { UpdateBar, UpdateTop } from './update'
 import { pageTiming, useUsedSender } from './used'
 import { TourDialog, useTourOpens } from './welcome'
@@ -98,6 +99,8 @@ export function App() {
   // Whose clicks may be sent from this browser right now: the person it is paired for, and
   // nobody else's. Which session of theirs it is goes with it, for whatever is begun under one
   outboxBelongsTo(paired ? user : null, paired ? session : null, loaded)
+  // And whose is what the tab keeps through a reload
+  if (loaded) tabBelongsTo(paired ? user : null, paired ? session : null)
   // A tab that was paired and did not sign itself out was signed out from elsewhere: said on the
   // pairing screen it comes to, so that whoever is at it knows why the page went. Judged before
   // anything below lets go of this tab's own leaving
