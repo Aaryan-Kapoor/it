@@ -19,6 +19,11 @@ export const TAKES = {
    * that does not take it refuses the whole call.
    */
   madeAt: 'actions.madeAt',
+  /**
+   * Several clicks and typed messages taken in one call, in their order (`actions.together`): what
+   * the site sends as a tab closes, where calls made side by side would arrive in any order.
+   */
+  actionsTogether: 'actions.together',
   /** The inbox asked for the conversations held in threads of T3 Code, each with since when, and nothing made before that read for them. */
   inboxHeld: 'delivery.inboxPage.held',
   /**
@@ -443,6 +448,8 @@ export const LIMITS = {
   /** How many of them one write of the page's may change: the script in a page sends more as several. */
   storeKeysAtOnce: 500,
   actionPayloadBytes: 32 * 1024,
+  /** How many actions one call may carry as a tab closes: as many as a browser keeps unsent for one page. */
+  actionsTogether: 100,
   /**
    * One file sent with an action, beside what it carries. Less than a page's file may be: a
    * browser reads the whole of it to make its checksum, and keeps a copy of it until It has it.

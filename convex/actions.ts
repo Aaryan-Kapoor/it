@@ -1,5 +1,5 @@
 import { FAULT, LIMITS, MESSAGE, PROTOCOL_VERSION, parseJson, QUOTA, RETENTION, START } from '@it/protocol'
-import { v } from 'convex/values'
+import { ConvexError, type ObjectType, v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
@@ -430,96 +430,129 @@ export async function replayAllowed(ctx: MutationCtx, c: Browser, artifactId: Id
     fail('conflict', 'This saved request is too old to retry safely. Check what your agent received before sending it again.')
 }
 
+const clickArgs = {
+  artifactId: v.id('artifacts'),
+  displayKey: v.string(),
+  replayUntil: v.optional(v.number()),
+  expectedSession: v.optional(v.string()),
+  /** When the person made it, by the backend's clock as the browser knew it, and how far out that can be (see `madeAt`). */
+  madeAt: v.optional(v.number()),
+  madeWithin: v.optional(v.number()),
+  /** The files the action carries beside its data, taken for it beforehand (files.ts). */
+  attachment: v.optional(v.id('attachments')),
+  envelope: v.object({
+    v: v.number(),
+    clientActionId: v.string(),
+    name: v.string(),
+    /** JSON text: a page may use any keys it likes. */
+    payload: v.string(),
+    contentVersion: v.number(),
+    baseStateRevision: v.optional(v.number()),
+    attended: v.optional(v.boolean()),
+  }),
+}
+async function takeClick(
+  ctx: MutationCtx,
+  { artifactId, displayKey, envelope, replayUntil, expectedSession, attachment, madeAt: said, madeWithin }: ObjectType<typeof clickArgs>,
+) {
+  const c = await requireBrowser(ctx, expectedSession)
+  if (envelope.v !== PROTOCOL_VERSION) fail('invalid', 'This page speaks a version of the protocol the site does not.')
+  const artifact = await ownArtifact(ctx, c.user._id, artifactId)
+  // Which display it was made on is noted when that display is registered. A click is the
+  // person's own whether or not it is: a display's record can be let go to make room while
+  // its tab sleeps, and what the person did there before must not be lost for that.
+  await replayAllowed(ctx, c, artifactId, envelope.clientActionId, replayUntil)
+  const display = await findDisplay(ctx, c, displayKey)
+  const { actionId, duplicate } = await record(ctx, artifact, {
+    ...envelope,
+    ...(display ? { displayId: display._id } : {}),
+    ...(attachment ? { attachment } : {}),
+    madeAt: madeAt(c, said, madeWithin),
+  })
+  // Counted: that something was sent from a page, and from what kind of screen. Never its name or what it carried
+  if (!duplicate) await counted(ctx, 'answer.sent', { screen: display?.screen ?? 'computer', from: 'page' })
+  return { actionId }
+}
 /** A person acted on a page. The site sends this on the page's behalf, as the browser it is paired as. */
-export const submit = mutation({
-  args: {
-    artifactId: v.id('artifacts'),
-    displayKey: v.string(),
-    replayUntil: v.optional(v.number()),
-    expectedSession: v.optional(v.string()),
-    /** When the person made it, by the backend's clock as the browser knew it, and how far out that can be (see `madeAt`). */
-    madeAt: v.optional(v.number()),
-    madeWithin: v.optional(v.number()),
-    /** The files the action carries beside its data, taken for it beforehand (files.ts). */
-    attachment: v.optional(v.id('attachments')),
-    envelope: v.object({
-      v: v.number(),
-      clientActionId: v.string(),
-      name: v.string(),
-      /** JSON text: a page may use any keys it likes. */
-      payload: v.string(),
-      contentVersion: v.number(),
-      baseStateRevision: v.optional(v.number()),
-      attended: v.optional(v.boolean()),
-    }),
-  },
-  handler: async (ctx, { artifactId, displayKey, envelope, replayUntil, expectedSession, attachment, madeAt: said, madeWithin }) => {
-    const c = await requireBrowser(ctx, expectedSession)
-    if (envelope.v !== PROTOCOL_VERSION) fail('invalid', 'This page speaks a version of the protocol the site does not.')
-    const artifact = await ownArtifact(ctx, c.user._id, artifactId)
-    // Which display it was made on is noted when that display is registered. A click is the
-    // person's own whether or not it is: a display's record can be let go to make room while
-    // its tab sleeps, and what the person did there before must not be lost for that.
-    await replayAllowed(ctx, c, artifactId, envelope.clientActionId, replayUntil)
-    const display = await findDisplay(ctx, c, displayKey)
-    const { actionId, duplicate } = await record(ctx, artifact, {
-      ...envelope,
-      ...(display ? { displayId: display._id } : {}),
-      ...(attachment ? { attachment } : {}),
-      madeAt: madeAt(c, said, madeWithin),
-    })
-    // Counted: that something was sent from a page, and from what kind of screen. Never its name or what it carried
-    if (!duplicate) await counted(ctx, 'answer.sent', { screen: display?.screen ?? 'computer', from: 'page' })
-    return { actionId }
-  },
-})
+export const submit = mutation({ args: clickArgs, handler: takeClick })
 
+const messageArgs = {
+  artifactId: v.id('artifacts'),
+  displayKey: v.string(),
+  clientActionId: v.string(),
+  text: v.string(),
+  replayUntil: v.optional(v.number()),
+  expectedSession: v.optional(v.string()),
+  /** When the person sent it, by the backend's clock as the browser knew it, and how far out that can be (see `madeAt`). */
+  madeAt: v.optional(v.number()),
+  madeWithin: v.optional(v.number()),
+}
+async function takeMessage(
+  ctx: MutationCtx,
+  { artifactId, displayKey, clientActionId, text, replayUntil, expectedSession, madeAt: said, madeWithin }: ObjectType<typeof messageArgs>,
+) {
+  const c = await requireBrowser(ctx, expectedSession)
+  const artifact = await ownArtifact(ctx, c.user._id, artifactId)
+  // Only the owner's own browsers type to a workspace's agent, here as in the workspace itself:
+  // a page of a workspace's conversation, whenever it was made, takes words from no screen
+  const screen = c.session.role !== 'owner'
+  if (screen && (await workspaceOfPage(ctx, artifact)) !== null) fail('forbidden', 'Only a browser paired with `it site` can type to a workspace’s agent.')
+  const typed = text.trim()
+  if (!typed) fail('invalid', 'There is nothing to send.')
+  if (typed.length > LIMITS.messageText) fail('limit', `A message is at most ${LIMITS.messageText} characters.`)
+  if (artifact.currentVersion === undefined) fail('invalid', 'This page has nothing published yet.')
+  await replayAllowed(ctx, c, artifactId, clientActionId, replayUntil)
+  const display = await findDisplay(ctx, c, displayKey)
+  const { actionId, duplicate } = await record(ctx, artifact, {
+    ...(display ? { displayId: display._id } : {}),
+    clientActionId,
+    name: MESSAGE,
+    payload: JSON.stringify({ text: typed }),
+    contentVersion: artifact.currentVersion,
+    // Typed on the site itself, where no page's script can type
+    attended: true,
+    typed: true,
+    ...(screen ? { screenTyped: true } : {}),
+    madeAt: madeAt(c, said, madeWithin),
+  })
+  // Counted: that something was typed to an agent above a page, and from what kind of screen. Never the words
+  if (!duplicate) await counted(ctx, 'answer.sent', { screen: display?.screen ?? 'computer', from: 'message' })
+  return { actionId }
+}
 /**
  * A person typed something to a page's agent, in the box the site has above the page. It is
  * kept and delivered as anything done on the page is, under a name of the site's own, so that
  * its agent is told it as the person's words. Nothing in a page can call this: a page has no
  * session of the browser's, and reaches It only through what the site sends for it.
  */
-export const message = mutation({
+export const message = mutation({ args: messageArgs, handler: takeMessage })
+
+/**
+ * Several clicks on pages and messages typed above them at once, taken in the order they are given
+ * in. The site sends so what a tab still held as it closed. What It refuses is answered with null,
+ * for the browser to send by itself and hear why; one refused for now stops those after it, which
+ * then come after it as they were made.
+ */
+export const together = mutation({
   args: {
-    artifactId: v.id('artifacts'),
-    displayKey: v.string(),
-    clientActionId: v.string(),
-    text: v.string(),
-    replayUntil: v.optional(v.number()),
-    expectedSession: v.optional(v.string()),
-    /** When the person sent it, by the backend's clock as the browser knew it, and how far out that can be (see `madeAt`). */
-    madeAt: v.optional(v.number()),
-    madeWithin: v.optional(v.number()),
+    calls: v.array(
+      v.union(v.object({ kind: v.literal('submit'), args: v.object(clickArgs) }), v.object({ kind: v.literal('message'), args: v.object(messageArgs) })),
+    ),
   },
-  handler: async (ctx, { artifactId, displayKey, clientActionId, text, replayUntil, expectedSession, madeAt: said, madeWithin }) => {
-    const c = await requireBrowser(ctx, expectedSession)
-    const artifact = await ownArtifact(ctx, c.user._id, artifactId)
-    // Only the owner's own browsers type to a workspace's agent, here as in the workspace itself:
-    // a page of a workspace's conversation, whenever it was made, takes words from no screen
-    const screen = c.session.role !== 'owner'
-    if (screen && (await workspaceOfPage(ctx, artifact)) !== null) fail('forbidden', 'Only a browser paired with `it site` can type to a workspace’s agent.')
-    const typed = text.trim()
-    if (!typed) fail('invalid', 'There is nothing to send.')
-    if (typed.length > LIMITS.messageText) fail('limit', `A message is at most ${LIMITS.messageText} characters.`)
-    if (artifact.currentVersion === undefined) fail('invalid', 'This page has nothing published yet.')
-    await replayAllowed(ctx, c, artifactId, clientActionId, replayUntil)
-    const display = await findDisplay(ctx, c, displayKey)
-    const { actionId, duplicate } = await record(ctx, artifact, {
-      ...(display ? { displayId: display._id } : {}),
-      clientActionId,
-      name: MESSAGE,
-      payload: JSON.stringify({ text: typed }),
-      contentVersion: artifact.currentVersion,
-      // Typed on the site itself, where no page's script can type
-      attended: true,
-      typed: true,
-      ...(screen ? { screenTyped: true } : {}),
-      madeAt: madeAt(c, said, madeWithin),
-    })
-    // Counted: that something was typed to an agent above a page, and from what kind of screen. Never the words
-    if (!duplicate) await counted(ctx, 'answer.sent', { screen: display?.screen ?? 'computer', from: 'message' })
-    return { actionId }
+  handler: async (ctx, { calls }) => {
+    if (calls.length > LIMITS.actionsTogether) fail('limit', `At most ${LIMITS.actionsTogether} actions are taken at once.`)
+    const said: ({ actionId: Id<'actions'> } | null)[] = []
+    for (const one of calls) {
+      try {
+        said.push(one.kind === 'submit' ? await takeClick(ctx, one.args) : await takeMessage(ctx, one.args))
+      } catch (err) {
+        // Refused before anything of it was written. Anything else that goes wrong undoes them all
+        if (!(err instanceof ConvexError)) throw err
+        said.push(null)
+        if (!['invalid', 'not_found', 'conflict', 'forbidden'].includes((err.data as { code?: string }).code ?? '')) break
+      }
+    }
+    return said
   },
 })
 

@@ -427,8 +427,8 @@ describe('a click with files', () => {
       'Too many files are still waiting to be sent from this tab.',
     )
     expect(unsaved('alice', 'page1')).toBe(1)
-    // A click with no files is not held back by them
-    expect(await submit(b.client, 'alice', 'page1', envelope('click-memory-3'))).toEqual({ actionId: 'a1' })
+    // A click on another page is not held back by them, as one on this page is for a while, to come after them (outbox.test.ts)
+    expect(await submit(b.client, 'alice', 'page2', envelope('click-memory-3'))).toEqual({ actionId: 'a1' })
   })
 
   test('clicks with files sent at once each take their place before their files are kept, so that together they cannot go past what a page may have waiting', async () => {
