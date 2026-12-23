@@ -2224,20 +2224,25 @@ input.card-title::selection {
   /* Gives way long before the title does, where the two do not both fit */
   flex-shrink: 100;
   min-width: 0;
+  /* One line of whole words: a part that does not fit goes to the next line, which is not seen,
+     how long ago first, and then the machine */
+  flex-wrap: wrap;
+  align-content: flex-start;
+  line-height: 1.5;
+  max-height: 1.5em;
   overflow: hidden;
+}
+/* Holds the first line, so that the first part goes too where it does not fit */
+.page-nav-meta::before {
+  content: "";
+  width: 0;
 }
 
 .page-nav-meta > span:not(.page-nav-meta-dot) {
   white-space: nowrap;
 }
-/* Where the words beside the title do not all fit, they are cut short with an ellipsis, how long ago first */
 .page-nav-meta-part {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.page-nav-meta-part:last-child {
-  flex-shrink: 100;
+  flex: none;
 }
 
 /* Set in the line of the words it parts, on the middle of their small letters */

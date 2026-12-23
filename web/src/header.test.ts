@@ -50,4 +50,9 @@ describe('the bar above a page', () => {
     // The words beside the title give way before the title does
     expect(own('.page-nav-meta')).toContain('flex-shrink: 100;')
   })
+  test('what stands beside the title is whole words on one line, and a part that does not fit is not there', () => {
+    // Cut short each with an ellipsis, they read "Cod… · stu…"
+    expect(own('.page-nav-meta')).toMatch(/flex-wrap: wrap;[\s\S]*line-height: 1\.5;[\s\S]*max-height: 1\.5em;[\s\S]*overflow: hidden;/)
+    expect(own('.page-nav-meta-part')).toContain('flex: none;')
+  })
 })
