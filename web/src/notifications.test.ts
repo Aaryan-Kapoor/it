@@ -5,13 +5,15 @@ import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 /** What the backend says of the notifications, which a test changes as the backend would. */
 let notes: Record<string, unknown>[]
 /** What the backend answers a choice with: nothing, until the test lets it. */
 let answer: { accept: () => void; refuse: (why: unknown) => void } | null
 const asked: string[] = []
+/** What each mutation the site asked for was given. */
+const given: { name: string; args: unknown }[] = []
 vi.mock('convex/react', () => ({
   useAction: () => async () => ({ revoked: true }),
   useConvex: () => ({
@@ -23,17 +25,20 @@ vi.mock('convex/react', () => ({
     },
     connectionState: () => ({ isWebSocketConnected: true }),
   }),
-  useMutation: (fn: unknown) => () => {
+  useMutation: (fn: unknown) => (args: unknown) => {
     const name = getFunctionName(fn as never)
     asked.push(name)
+    given.push({ name, args })
     return name === 'notifications:answer'
       ? new Promise<null>((accept, refuse) => {
           answer = { accept: () => accept(null), refuse }
         })
       : Promise.resolve(null)
   },
-  useQuery: () => notes,
+  useQuery: (fn: unknown) => (getFunctionName(fn as never) === 'displays:mine' ? mine : notes),
 }))
+/** This display, as the backend says it is. */
+let mine: { lockedTo: { slug: string } | null } | undefined
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 let root: Root
@@ -69,6 +74,7 @@ beforeEach(async () => {
   ]
   answer = null
   asked.length = 0
+  given.length = 0
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
 })
@@ -161,4 +167,196 @@ test('closing and reopening the tray restores the pending choice without allowin
   notes = [{ ...notes[0], answer: 'ok' }]
   await drawn()
   expect(host.querySelector('.notif-item [role="status"]')?.textContent).toBe('Sent to your agent: Fine')
+})
+
+test('one about a page that a workspace shows is opened in the workspace, from the tray and from its toast, and one about any other page at the page, as from an older backend', async () => {
+  const note = (id: string, slug: string, workspace?: string | null) => ({
+    id,
+    text: `About ${slug}`,
+    slug,
+    ...(workspace === undefined ? {} : { workspace }),
+    sticky: false,
+    buttons: [],
+    at: Date.now(),
+    seen: true,
+    answer: null,
+  })
+  notes = [note('note-1', 'plan', 'wkey0000aaaaaaaaaaaa'), note('note-2', 'bills', null), note('note-3', 'old')]
+  await drawn()
+  const opened: string[] = []
+  for (const i of [0, 1, 2]) {
+    await act(async () => bell().click())
+    await act(async () => host.querySelectorAll<HTMLButtonElement>('.notif-open')[i]!.click())
+    opened.push(location.pathname)
+  }
+  expect(opened).toEqual(['/w/wkey0000aaaaaaaaaaaa', '/p/bills', '/p/old'])
+  // A toast, for one that comes while the site is open
+  const { Toasts } = await import('./notifications')
+  notes = []
+  await act(async () => root.render(createElement(Toasts)))
+  notes = [{ ...note('note-4', 'plan', 'wkey0000aaaaaaaaaaaa'), at: Date.now() + 1000 }]
+  await act(async () => root.render(createElement(Toasts)))
+  await act(async () => host.querySelector<HTMLElement>('.toast')!.click())
+  expect(location.pathname).toBe('/w/wkey0000aaaaaaaaaaaa')
+  history.replaceState(null, '', '/')
+})
+
+test('what is shown over the screen is put away at once, as Escape over a page does, which then has nothing more to put away', async () => {
+  const { Toasts, putAwayToasts, say } = await import('./notifications')
+  notes = []
+  await act(async () => root.render(createElement(Toasts)))
+  notes = [{ id: 'note-9', text: 'Your agent finished', slug: 'plan', sticky: true, buttons: [], at: Date.now() + 1000, seen: false, answer: null }]
+  await act(async () => {
+    say('Link copied')
+    root.render(createElement(Toasts))
+  })
+  expect(host.querySelectorAll('.toast').length).toBe(2)
+  let put = false
+  await act(async () => {
+    put = putAwayToasts()
+  })
+  expect([put, host.querySelectorAll('.toast').length]).toEqual([true, 0])
+  expect(putAwayToasts()).toBe(false)
+})
+
+test('on a display locked to a page, a notification about another page offers no way to it, and one about that page does', async () => {
+  const note = (id: string, slug: string) => ({
+    id,
+    text: `About ${slug}`,
+    slug,
+    workspace: null,
+    sticky: false,
+    buttons: [],
+    at: Date.now(),
+    seen: true,
+    answer: null,
+  })
+  mine = { lockedTo: { slug: 'gym' } }
+  try {
+    notes = [note('note-1', 'review'), note('note-2', 'gym')]
+    await drawn()
+    await act(async () => bell().click())
+    expect([...host.querySelectorAll('.notif-item')].map((i) => i.querySelector('.notif-open') !== null)).toEqual([false, true])
+  } finally {
+    mine = undefined
+  }
+})
+
+test('Clear all puts away all there was when it was pressed, the older ones too as they come up into the tray, and nothing that came after', async () => {
+  const note = (n: number, at: number) => ({ ...notes[0], id: `note-${n}`, text: `Night note ${n}`, sticky: false, buttons: [], at })
+  // The tray holds the newest of them; two older ones wait behind
+  notes = [note(4, 400), note(3, 300)]
+  await drawn()
+  await act(async () => bell().click())
+  await act(async () => button('Clear all').click())
+  const dismissed = () => given.filter((g) => g.name === 'notifications:dismiss').map((g) => (g.args as { ids: string[] }).ids)
+  expect(dismissed()).toEqual([['note-4', 'note-3']])
+  // Those go, and the older come up, with one that has just arrived
+  notes = [note(5, 500), note(2, 200), note(1, 100)]
+  await drawn()
+  expect(dismissed()).toEqual([
+    ['note-4', 'note-3'],
+    ['note-2', 'note-1'],
+  ])
+  // Asked for once each, however often the tray is drawn before they go
+  await drawn()
+  expect(dismissed()).toHaveLength(2)
+})
+
+describe('a notice over the screen', () => {
+  /** A notification that has just arrived, which goes by itself unless it asks something or is marked to stay. */
+  const arriving = (id: string, at: number, more: Record<string, unknown> = {}) => ({
+    id,
+    text: `The words of ${id}`,
+    slug: null,
+    sticky: false,
+    buttons: [],
+    at,
+    seen: false,
+    answer: null,
+    ...more,
+  })
+  const shown = () => [...host.querySelectorAll('.toast:not(.toast--own) .toast-text')].map((t) => t.textContent)
+  const stack = () => host.querySelector('.toast-stack')!
+  /** Draws the notices as the site does, with what the backend says now. */
+  const toasts = async () => {
+    const { Toasts } = await import('./notifications')
+    await act(async () => root.render(createElement(Toasts)))
+  }
+  const later = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    // Nothing is there when the site loads: what arrives after is shown
+    notes = []
+  })
+  afterEach(() => vi.useRealTimers())
+
+  test('waits behind a menu the person opened, its time to go waiting with it, and is there to be read once the menu closes', async () => {
+    await toasts()
+    notes = [arriving('n1', 10)]
+    await toasts()
+    expect(shown()).toEqual(['The words of n1'])
+    await later(2_000)
+    // The bar's menu opens: the notice is kept from being drawn over it, and from taking a press meant for it
+    const menu = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'menu-list' }))
+    await act(async () => {})
+    expect(stack().hasAttribute('data-waiting')).toBe(true)
+    await later(30_000)
+    expect(shown()).toEqual(['The words of n1'])
+    menu.remove()
+    await act(async () => {})
+    expect(stack().hasAttribute('data-waiting')).toBe(false)
+    // It has the rest of its time, and no more
+    await later(5_900)
+    expect(shown()).toEqual(['The words of n1'])
+    await later(200)
+    expect(shown()).toEqual([])
+  })
+
+  test('goes after its own time, whatever arrives or goes meanwhile', async () => {
+    await toasts()
+    notes = [arriving('n1', 10)]
+    await toasts()
+    await later(3_000)
+    notes = [arriving('n2', 20), arriving('n1', 10)]
+    await toasts()
+    await later(5_000)
+    expect(shown()).toEqual(['The words of n2'])
+    await later(3_000)
+    expect(shown()).toEqual([])
+  })
+
+  test('of more than three at once, the newest three are shown, and an older one that goes by itself is not brought up after they have gone; one that asks something waits its turn', async () => {
+    await toasts()
+    notes = [5, 4, 3, 2, 1].map((n) => arriving(`n${n}`, n, n === 1 ? { buttons: [{ label: 'Fine', action: 'ok' }] } : {}))
+    await toasts()
+    expect(shown()).toEqual(['The words of n5', 'The words of n4', 'The words of n3'])
+    await later(8_100)
+    expect(shown()).toEqual(['The words of n1'])
+  })
+
+  test('the site’s own words with something to do stay while the keys or the pointer are on them', async () => {
+    const { say } = await import('./notifications')
+    await toasts()
+    await act(async () => say('Archived', 'info', { label: 'Undo', run: () => {} }))
+    const undo = () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Undo')
+    await act(async () => undo()!.focus())
+    await later(20_000)
+    expect(undo()).toBeDefined()
+    await act(async () => undo()!.blur())
+    await later(6_900)
+    expect(undo()).toBeDefined()
+    await later(200)
+    expect(undo()).toBeUndefined()
+    // And the pointer
+    await act(async () => say('Archived', 'info', { label: 'Undo', run: () => {} }))
+    await act(
+      async () =>
+        void undo()!
+          .closest('.toast')!
+          .dispatchEvent(new PointerEvent('pointerover', { bubbles: true })),
+    )
+    await later(20_000)
+    expect(undo()).toBeDefined()
+  })
 })

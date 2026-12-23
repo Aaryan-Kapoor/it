@@ -19,12 +19,17 @@ import type { OpenCall } from './calls-data'
 const NOW = Date.now()
 /** What the site asked of the backend, each with what it was asked with. */
 const asked: { fn: string; args: Record<string, any> }[] = []
+/** Whether It can be reached, and, while it cannot, what lets an answer through once it can. */
+let online = true
+let through: (() => void) | null = null
 const client = {
-  connectionState: () => ({ isWebSocketConnected: true }),
+  connectionState: () => ({ isWebSocketConnected: online }),
   query: vi.fn(async () => undefined),
   mutation: vi.fn(async (fn: unknown, args: Record<string, any>) => {
     const name = getFunctionName(fn as never)
     asked.push({ fn: name, args })
+    if ((name === 'attention:answer' || name === 'attention:putAway') && !online) await new Promise<void>((r) => (through = r))
+    if (name === 'attention:putAway') return { putAway: true }
     if (name === 'attention:answer') return { actionId: 'action-1' }
     return { mountId: `mount-of-${args.call}`, version: 3 }
   }),
@@ -47,11 +52,14 @@ vi.mock('convex/react', () => ({
 }))
 const went: string[] = []
 let takes = true
+/** Whether the backend puts a call away, which an older one does not, though it takes calls. */
+let putsAway = true
+const taken = (form: string) => takes && (form !== 'attention.putAway' || putsAway)
 vi.mock('./lib', async (original) => ({
   ...(await original<typeof import('./lib')>()),
   displayKey: () => 'a-display-key-000001',
-  useBackendTakes: () => takes,
-  backendTakes: () => takes,
+  useBackendTakes: taken,
+  backendTakes: taken,
   navigate: (to: string) => void went.push(to),
 }))
 let role: 'owner' | 'screen' = 'owner'
@@ -109,7 +117,8 @@ const count = () => host.querySelector<HTMLButtonElement>('.pl-need')
 const win = () => host.querySelector<HTMLElement>('.cw')
 const name = () => win()?.querySelector('.cw-name')?.textContent ?? null
 const place = () => win()?.querySelector('.cw-place')?.textContent ?? null
-const later = () => win()?.querySelector<HTMLButtonElement>('.cw-later') ?? null
+const later = () => win()?.querySelector<HTMLButtonElement>('.cw-later:not(.cw-away)') ?? null
+const away = () => win()?.querySelector<HTMLButtonElement>('.cw-away') ?? null
 const arrows = () => [...(win()?.querySelectorAll<HTMLButtonElement>('.cw-pager button') ?? [])]
 const body = () => win()!.querySelector('.cw-body') as HTMLElement
 /** The frames of the window, by the call each is of, as its showing was asked for. */
@@ -168,6 +177,9 @@ beforeEach(() => {
   went.length = 0
   calls = THREE()
   takes = true
+  putsAway = true
+  online = true
+  through = null
   role = 'owner'
   localStorage.clear()
   sessionStorage.clear()
@@ -418,6 +430,23 @@ describe('answering', () => {
     expect(frameOf('a')).toBeNull()
   })
 
+  test('sent while It cannot be reached, says so in the head and to a screen reader until It is, and then says Sent', async () => {
+    const { CALL_WAITS } = await import('./call')
+    await drawn()
+    await opened()
+    const port = await tall('a', 200)
+    online = false
+    await send(port, answer())
+    expect(win()!.querySelector('.cw-wait')!.textContent).toBe(CALL_WAITS)
+    expect(win()!.querySelector('[role="status"]')!.textContent).toBe(CALL_WAITS)
+    expect(win()!.dataset.sent).toBeUndefined()
+    online = true
+    await act(async () => through?.())
+    await arrived(() => win()?.dataset.sent === 'true')
+    expect(win()!.querySelector('.cw-wait')).toBeNull()
+    expect(win()!.querySelector('.cw-sent')!.textContent).toBe('Sent')
+  })
+
   test('the call after an answer is the first of the queue, wherever in it the answered one was', async () => {
     await drawn()
     await opened()
@@ -545,6 +574,52 @@ describe('a call that ends from elsewhere', () => {
   })
 })
 
+describe('Put away', () => {
+  test('beside Later, ends the call for every browser: It is asked to put it away, the head says so for most of a second as it says Sent, and the next call comes', async () => {
+    await drawn()
+    await opened()
+    expect([later()!.textContent, away()!.textContent]).toEqual(['Later', 'Put away'])
+    // The two say how they differ, to the pointer and to a screen reader
+    expect(later()!.title).toBe('Show it after the others, in this browser. It still needs you')
+    expect(away()!.getAttribute('aria-description')).toBe('Close it unanswered. Its agent is told you put it away')
+    await act(async () => away()!.click())
+    expect(asked.filter((a) => a.fn === 'attention:putAway').map((a) => a.args.call)).toEqual(['a'])
+    await arrived(() => win()?.dataset.sent === 'true')
+    expect(win()!.querySelector('.cw-sent')!.textContent).toBe('Put away')
+    expect(win()!.querySelector('[role="status"]')!.textContent).toBe('Put away')
+    expect([later(), away()]).toEqual([null, null])
+    // Nothing is kept of it in this browser, as Later keeps what it put off
+    expect(localStorage.getItem('it.calls.later')).toBeNull()
+    await nowOpen(THREE().filter((c) => c.id !== 'a'))
+    await after(900)
+    expect([name(), place()]).toEqual(['Page b', '1 of 2'])
+    expect(away()).not.toBeNull()
+  })
+
+  test('pressed while It cannot be reached, says so in the head and to a screen reader until It is, keeps the call in view, and then says Put away', async () => {
+    const { PUT_AWAY_WAITS } = await import('./call')
+    await drawn()
+    await opened()
+    online = false
+    await act(async () => away()!.click())
+    expect(win()!.querySelector('.cw-wait')!.textContent).toBe(PUT_AWAY_WAITS)
+    expect(win()!.querySelector('[role="status"]')!.textContent).toBe(PUT_AWAY_WAITS)
+    expect([name(), win()!.dataset.sent, away()]).toEqual(['Page a', undefined, null])
+    online = true
+    await act(async () => through?.())
+    await arrived(() => win()?.dataset.sent === 'true')
+    expect(win()!.querySelector('.cw-wait')).toBeNull()
+    expect(win()!.querySelector('.cw-sent')!.textContent).toBe('Put away')
+  })
+
+  test('is not offered by a backend that puts no call away, where Later is as it was', async () => {
+    putsAway = false
+    await drawn()
+    await opened()
+    expect([later()!.textContent, away()]).toEqual(['Later', null])
+  })
+})
+
 describe('Later', () => {
   test('puts the call at the back and shows the next, in this browser alone', async () => {
     await drawn()
@@ -633,6 +708,18 @@ describe('the keys, and where they are', () => {
     expect(pill().dataset.shape).toBe('rest')
     expect(count()!.textContent).toBe('3 need you')
     expect(document.activeElement).toBe(count())
+  })
+
+  test('a letter typed on the count, where Escape leaves them, opens the composer with that letter, as it does on the pill’s words', async () => {
+    await drawn()
+    await opened()
+    await press('Escape')
+    expect(document.activeElement).toBe(count())
+    const typed = await press('h')
+    expect(typed.defaultPrevented).toBe(true)
+    await after(0)
+    expect(pill().dataset.shape).toBe('composer')
+    expect(host.querySelector<HTMLTextAreaElement>('.cp-words')!.value).toBe('h')
   })
 
   test('Escape closes it from wherever under the bar the keys are, but not from a field, which keeps the key', async () => {

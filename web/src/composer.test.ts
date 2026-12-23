@@ -22,8 +22,10 @@ const call = async (fn: unknown, args: Record<string, unknown>) => {
   asked.push({ name, args })
   return answer(name, args)
 }
+/** Whether the stand-in backend can be reached. */
+let online = true
 vi.mock('convex/react', () => ({
-  useConvex: () => ({ mutation: call, action: call, query: call }),
+  useConvex: () => ({ mutation: call, action: call, query: call, connectionState: () => ({ isWebSocketConnected: online }) }),
   useMutation: (fn: unknown) => (args: Record<string, unknown>) => call(fn, args),
   useQuery: () => undefined,
 }))
@@ -159,6 +161,16 @@ async function field(text: string) {
   return f
 }
 const kept = () => JSON.parse(localStorage.getItem('it.start.choices') ?? '{}')
+/** A control's name as a reader of the screen and a voice have it: the words of what `aria-labelledby` names, in turn, or else its `aria-label`. */
+const nameOf = (el: Element) => {
+  const by = el.getAttribute('aria-labelledby')
+  return by
+    ? by
+        .split(' ')
+        .map((id) => document.getElementById(id)?.textContent ?? '')
+        .join(' ')
+    : el.getAttribute('aria-label')
+}
 /** Files dropped anywhere on the page, as a browser gives them. */
 async function drop(files: File[]) {
   const dataTransfer = { types: ['Files'], files, items: files.map(() => ({ webkitGetAsEntry: () => ({ isDirectory: false }) })), dropEffect: 'none' }
@@ -183,6 +195,7 @@ beforeEach(async () => {
   started.length = 0
   localStorage.clear()
   takes = true
+  online = true
   history.replaceState(null, '', '/')
   answer = async () => ({ key: 'wabcdefghijklmnop' })
   // The draft is kept for as long as the tab is open, so each test lets go of the one before
@@ -437,7 +450,7 @@ describe('how it moves', () => {
     expect(starts()).toHaveLength(0)
   })
 
-  test('each menu opens 8 pixels above the control that opened it, or under it where there is no room above', async () => {
+  test('each menu opens 8 pixels above the control that opened it, or under it where there is no room above, and closes as the page scrolls its control away', async () => {
     drawn()
     const tall = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!
     const wide = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!
@@ -460,6 +473,27 @@ describe('how it moves', () => {
       at(control('machine'), 40, 100, 80)
       await click(control('machine'))
       expect([pop()!.style.left, pop()!.style.top]).toEqual(['40px', `${100 + 36 + 6}px`])
+      // A scroll in it, or one that leaves its control where it is, closes nothing
+      await act(async () => void pop()!.dispatchEvent(new Event('scroll')))
+      await act(async () => void document.body.dispatchEvent(new Event('scroll')))
+      expect(pop()).not.toBeNull()
+      // The glass that grows into the composer is scrolled by the browser as it clips: its control is on its way, and the menu goes with it
+      const glass = control('machine')!.closest<HTMLElement>('.pl')!
+      glass.style.overflowY = 'hidden'
+      at(control('machine'), 100, 100, 80)
+      await act(async () => void glass.dispatchEvent(new Event('scroll')))
+      expect(pop()?.style.left).toBe('100px')
+      // And the grid under the composer moves none of its controls as it scrolls, though they are on their way meanwhile
+      const dock = glass.closest<HTMLElement>('.pl-dock')!
+      dock.style.position = 'absolute'
+      at(control('machine'), 120, 100, 80)
+      await act(async () => void document.body.dispatchEvent(new Event('scroll')))
+      expect(pop()).not.toBeNull()
+      dock.style.position = ''
+      // One that takes its control away closes it, which would hang over something else
+      at(control('machine'), 40, 300, 80)
+      await act(async () => void document.body.dispatchEvent(new Event('scroll')))
+      expect(pop()).toBeNull()
     } finally {
       Object.defineProperty(HTMLElement.prototype, 'offsetHeight', tall)
       Object.defineProperty(HTMLElement.prototype, 'offsetWidth', wide)
@@ -541,8 +575,8 @@ describe('the composer’s keys', () => {
       const all = [...composer()!.querySelectorAll<HTMLElement>('button, textarea')]
       const first = all[0]!
       const last = all.at(-1)!
-      expect(first.getAttribute('aria-label')).toBe('More room')
-      expect(last.getAttribute('aria-label')).toBe('Show on')
+      expect(nameOf(first)).toBe('More room')
+      expect(nameOf(last)).toBe('Show on: this screen')
       act(() => last.focus())
       const out = await key(last, 'Tab')
       expect(out.defaultPrevented).toBe(true)
@@ -580,6 +614,19 @@ describe('the composer’s keys', () => {
     expect(composer()).toBeNull()
   })
 
+  test('with more room the words fill the sheet, and are given their height again in the small size', async () => {
+    await shown()
+    await open()
+    const tall = vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get').mockReturnValue(120)
+    await type('one\ntwo\nthree\nfour')
+    expect(area().style.height).toBe('120px')
+    await click(host.querySelector('[aria-label="More room"]'))
+    expect(area().style.height).toBe('')
+    await click(host.querySelector('[aria-label="Less room"]'))
+    expect(area().style.height).toBe('120px')
+    tall.mockRestore()
+  })
+
   test('a press on what is behind it closes it, and a press that closed a menu closes nothing else', async () => {
     await shown()
     await open()
@@ -598,11 +645,11 @@ describe('the composer’s keys', () => {
 })
 
 describe('what the composer lays out', () => {
-  test('the box row is the plus, the model, how it asks and send, and the thin row the machine, the folder and the screen', async () => {
+  test('the box row is the plus, the model, how it asks and send, and the thin row the machine, the folder and the screen, each named with what is chosen', async () => {
     await shown()
     await open()
-    expect([...host.querySelectorAll('.cp-row button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Add', 'Model', 'How it asks', 'Start'])
-    expect([...host.querySelectorAll('.cp-where button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Machine', 'Folder', 'Show on'])
+    expect([...host.querySelectorAll('.cp-row button')].map(nameOf)).toEqual(['Add', 'Model: Claude Code’s default', 'How it asks: Auto', 'Start'])
+    expect([...host.querySelectorAll('.cp-where button')].map(nameOf)).toEqual(['Machine: studio', 'Folder: ~/code/it-site', 'Show on: this screen'])
     expect(control('model')!.textContent).toBe('Claude Code’s default')
     expect(control('asks')!.textContent).toBe('Auto')
     expect(control('machine')!.textContent).toBe('studio')
@@ -757,6 +804,21 @@ describe('the model', () => {
     // The star again takes it away
     await click(row('Opus 5.5').parentElement!.querySelector('.pop-star'))
     expect(rows().map((r) => r.textContent)).toEqual(['GPT-6.2-Sol'])
+  })
+
+  test('where the app chosen last is switched off for It on its machine, it says that another starts instead, and the menu says the app is off', async () => {
+    localStorage.setItem('it.start.choices', JSON.stringify({ app: { m1: 'codex' } }))
+    await shown([{ ...machine, wanted: ['claude-code', 'pi', 'hermes'] }])
+    await open()
+    expect(control('model')!.textContent).toBe('Claude Code’s default')
+    const note = host.querySelector('.cp-said') as HTMLElement
+    expect(note.querySelector('span')!.textContent).toBe('Codex is off for It on studio, so Claude Code starts instead.')
+    expect(note.querySelector('button')!.textContent).toBe('Open Machines')
+    await click(control('model'))
+    expect(side('Codex').textContent).toBe('Codexoff')
+    // Claude Code chosen, nothing more is said of it
+    await click(row('Claude Code’s default'))
+    expect(host.querySelector('.cp-said')).toBeNull()
   })
 
   test('a model whose app is on another machine moves the run there, lights the machine and says so once, with Undo', async () => {
@@ -923,6 +985,11 @@ describe('the machine', () => {
     await type('Make me a dashboard')
     await key(area(), 'Enter')
     expect(starts()).toHaveLength(0)
+    // It says why, in the menu where the person is looking, and to a reader of the screen at once
+    const why = pop()!.querySelector('.pop-said')!
+    expect(why.textContent).toBe('tower is offline. Start It there, or choose another machine.')
+    expect(why.getAttribute('role')).toBe('alert')
+    expect(pop()!.getAttribute('aria-describedby')).toBe(why.id)
     expect(rows().map(said)).toEqual([
       ['studio', null],
       ['tower', 'offline'],
@@ -958,6 +1025,18 @@ describe('with no agent app', () => {
     expect(location.pathname).toBe('/machines')
   })
 
+  test('where the apps are only switched off for It, it says so, and where to turn one on', async () => {
+    await shown([{ ...machine, wanted: [] }])
+    await open()
+    await type('Water the plants')
+    await key(area(), 'Enter')
+    expect(starts()).toHaveLength(0)
+    expect(note()!.querySelector('span')!.textContent).toBe(
+      'Claude Code, Codex and Hermes Agent are off for It on studio. Turn one on under Machines. What you wrote stays here.',
+    )
+    expect(note()!.querySelector('button')!.textContent).toBe('Open Machines')
+  })
+
   test('where another machine can start one, Enter opens the models as before, and says nothing of connecting one', async () => {
     localStorage.setItem('it.start.choices', JSON.stringify({ machine: 'm4' }))
     await shown([{ ...bare, id: 'm4', name: 'attic' }, laptop])
@@ -968,6 +1047,11 @@ describe('with no agent app', () => {
     expect(starts()).toHaveLength(0)
     expect(note()).toBeNull()
     expect(side('OpenCode')).not.toBeNull()
+    expect(pop()!.querySelector('[role="alert"]')!.textContent).toBe('No agent app can be started on attic. Choose one on another machine.')
+    // Opened by hand, it has nothing to say of why
+    await key(document.activeElement!, 'Escape')
+    await click(control('model'))
+    expect(pop()!.querySelector('.pop-said')).toBeNull()
   })
 })
 
@@ -1006,14 +1090,57 @@ describe('the folder', () => {
     expect(document.activeElement).toBe(f)
   })
 
-  test('with no folder yet the control says so, and Enter opens the folders', async () => {
+  const hint = () => pop()!.querySelector('.pop-said') as HTMLElement
+
+  test('with no folder yet the control says so, and Enter opens the folders, which say what one is for to the eye and to the field', async () => {
     await shown([{ ...machine, folders: [] }])
     await open()
     expect(control('folder')!.textContent).toBe('no folder')
     await type('go')
     await key(area(), 'Enter')
     expect(starts()).toHaveLength(0)
-    expect(pop()!.querySelector('input')!.getAttribute('aria-label')).toBe('Path')
+    const f = pop()!.querySelector('input')!
+    expect(f.getAttribute('aria-label')).toBe('Path')
+    expect(document.activeElement).toBe(f)
+    expect(hint().textContent).toBe('Choose the folder Claude Code works in, or type its whole path. It makes the folder if it is not there yet.')
+    expect(hint().getAttribute('role')).toBe('status')
+    expect(f.getAttribute('aria-describedby')).toBe(hint().id)
+    expect(pop()!.getAttribute('aria-describedby')).toBe(hint().id)
+  })
+
+  test('a path that is not whole on that machine is offered nothing and is told how to write one, as its system does', async () => {
+    await shown([{ ...machine, system: 'win32', folders: [] }])
+    await open()
+    await click(control('folder'))
+    let f = await field('projects\\lisbon')
+    expect(rows()).toHaveLength(0)
+    expect(hint().textContent).toBe('Type the whole path, such as C:\\Users\\you\\projects\\lisbon')
+    await key(f, 'Enter')
+    expect(control('folder')!.textContent).toBe('no folder')
+    // A stroke alone is no whole path on Windows, and a drive's root keeps its own
+    await field('/srv/site')
+    expect(rows()).toHaveLength(0)
+    f = await field('C:\\')
+    expect(rows().map((r) => r.textContent)).toEqual(['C:\\'])
+    expect(hint().textContent).toBe('Choose the folder Claude Code works in, or type its whole path. It makes the folder if it is not there yet.')
+    await key(f, 'Enter')
+    expect(control('folder')!.textContent).toBe('C:\\')
+    // Chosen, the menu has nothing to say until what is typed is in the way
+    await click(control('folder'))
+    expect(hint().textContent).toBe('')
+    await field('lisbon')
+    expect(hint().textContent).toBe('Type the whole path, such as C:\\Users\\you\\lisbon')
+  })
+
+  test('on a machine of another system, a path is whole from its root', async () => {
+    await shown([{ ...machine, system: 'darwin', folders: [] }])
+    await open()
+    await click(control('folder'))
+    await field('C:\\code')
+    expect(rows()).toHaveLength(0)
+    expect(hint().textContent).toBe('Type the whole path, such as /Users/you/projects')
+    await field('/Users/ana/lisbon/')
+    expect(rows().map((r) => r.textContent)).toEqual(['/Users/ana/lisbon'])
   })
 })
 
@@ -1078,6 +1205,26 @@ describe('what is remembered', () => {
     expect(control('asks')!.textContent).toBe('Asks to run')
     expect(control('machine')!.textContent).toBe('studio')
     expect(control('folder')!.textContent).toBe('/srv/site')
+  })
+
+  test('a choice made in another tab of this browser is the one here, where nothing was chosen here', async () => {
+    await shown()
+    await open()
+    expect(control('folder')!.textContent).toBe('~/code/it-site')
+    // The other tab keeps it, and the browser tells this one
+    await act(async () => {
+      localStorage.setItem('it.start.choices', JSON.stringify({ folder: { m1: '/srv/elsewhere' } }))
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.start.choices' }))
+    })
+    expect(control('folder')!.textContent).toBe('/srv/elsewhere')
+    // One chosen here stays this tab's own
+    await click(control('folder'))
+    await key(await field('/srv/mine'), 'Enter')
+    await act(async () => {
+      localStorage.setItem('it.start.choices', JSON.stringify({ folder: { m1: '/srv/other' } }))
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.start.choices' }))
+    })
+    expect(control('folder')!.textContent).toBe('/srv/mine')
   })
 })
 
@@ -1144,6 +1291,20 @@ describe('what goes with it', () => {
     expect(started).toEqual([['wabcdefghijklmnop', false]])
     await open()
     expect(chips()).toEqual([])
+  })
+
+  test('a start with files is seen to be under way from the moment it is pressed, before any of them has gone', async () => {
+    let make = () => {}
+    answer = async (name) => (name === 'workspaces:start' ? new Promise((ok) => (make = () => ok({ key: 'wabcdefghijklmnop' }))) : undefined)
+    await shown()
+    await drop([new File(['x'.repeat(4096)], 'video.bin')])
+    await type('Cut the video')
+    await key(area(), 'Enter')
+    // The files are read, and the start asked for, with nothing sent yet
+    expect(host.querySelector('.cp-att')!.hasAttribute('data-sending')).toBe(true)
+    expect(host.querySelector('.cp-att-bar')!.hasAttribute('data-reading')).toBe(true)
+    await act(async () => make())
+    await settle()
   })
 
   test('a file larger than a message may carry, or one too many, is said at once, and the rest stay', async () => {
@@ -1301,7 +1462,9 @@ describe('a start', () => {
     await type('Show the Q4 numbers')
     await key(area(), 'Enter')
     await key(area(), 'Escape')
-    expect(restName()).toBe('Draft: Show the Q4 numbers')
+    // Kept, and said to be starting: they are no draft
+    expect(restName()).toBe('Starting: Show the Q4 numbers')
+    expect(restSays()).toBe('StartingShow the Q4 numbers')
     // The composer drawn afresh knows the start is on its way, and sends the kept words no second time
     await open()
     expect(composer()!.hasAttribute('data-busy')).toBe(true)
@@ -1314,6 +1477,23 @@ describe('a start', () => {
     expect(started).toEqual([['wabcdefghijklmnop', false]])
     expect(composer()).toBeNull()
     expect(restSays()).toBe('Make something new')
+  })
+
+  test('pressed while It cannot be reached, it says so, and goes when It can be', async () => {
+    const held = slow()
+    online = false
+    await shown()
+    await open()
+    await type('Sort the photos')
+    await key(area(), 'Enter')
+    const note = host.querySelector('.cp-said') as HTMLElement
+    expect(note.getAttribute('role')).toBe('status')
+    expect(note.textContent).toBe('It cannot be reached just now. The start goes as soon as it can be.')
+    expect(starts()).toHaveLength(1)
+    online = true
+    await act(async () => held.make())
+    await settle()
+    expect(started).toEqual([['wabcdefghijklmnop', false]])
   })
 
   test('answered after the composer was closed and something else written, it leaves those words and the composer as they are, and what is sent next is another start', async () => {

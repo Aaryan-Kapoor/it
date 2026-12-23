@@ -2,10 +2,10 @@
 // they survive a reload; a new one shows as a toast; all of them wait in the tray. The site's
 // own short words ("Link copied") are shown in the same place, and are kept nowhere.
 import { useConvex, useMutation, useQuery } from 'convex/react'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type FocusEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { IconBell, IconX } from './brand'
 import { useStill } from './call'
-import { ago, api, displayKey, type Id, navigate, refusal, useNow } from './lib'
+import { ago, api, displayKey, type Id, navigate, refusal, useNow, usePath } from './lib'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
 import { NOT_SECURE, notSecure } from './push'
@@ -14,6 +14,8 @@ interface Note {
   id: string
   text: string
   slug: string | null
+  /** The workspace it is opened in, which shows what it speaks of. An older backend says nothing of one. */
+  workspace?: string | null
   sticky: boolean
   buttons: { label: string; action: string }[]
   at: number
@@ -21,6 +23,16 @@ interface Note {
   answer: string | null
 }
 const TOAST_MS = 8_000
+/** Where a notification is opened: in the workspace that shows what it speaks of, and else at its page. */
+const openNote = (n: Note) => navigate(n.workspace ? `/w/${n.workspace}` : `/p/${n.slug}`)
+/**
+ * Whether a notification leads anywhere on this display: to its page, and nowhere else on a display
+ * locked to another page, which keeps to that page and is offered no way to one it cannot open.
+ */
+function useLeads(): (n: Note) => boolean {
+  const lockedTo = (useQuery(api.displays.mine, { key: displayKey() }) as { lockedTo?: { slug: string } | null } | null | undefined)?.lockedTo?.slug
+  return (n) => n.slug !== null && (lockedTo === undefined || (n.slug === lockedTo && !n.workspace))
+}
 
 // ---------- the site's own words ----------
 
@@ -34,6 +46,8 @@ interface Said {
   text: string
   tone: 'info' | 'error'
   action?: SaidAction
+  /** How long it is shown for, counted only while it can be seen and nobody is at it. */
+  ms: number
 }
 let said: Said[] = []
 let nextId = 1
@@ -51,9 +65,8 @@ const unsay = (id: number) => {
  */
 export function say(text: string, tone: Said['tone'] = 'info', action?: SaidAction): void {
   const id = nextId++
-  said = [...said, { id, text, tone, ...(action ? { action } : {}) }]
+  said = [...said, { id, text, tone, ...(action ? { action } : {}), ms: action ? 7000 : tone === 'error' ? 6000 : 2600 }]
   tell()
-  setTimeout(() => unsay(id), action ? 7000 : tone === 'error' ? 6000 : 2600)
 }
 const watchSaid = (fn: () => void) => {
   hearers.add(fn)
@@ -131,57 +144,166 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
 /** A notification's words cut to a few, to name a button that belongs to it */
 const short = (text: string) => (text.length > 60 ? `${text.slice(0, 57).trimEnd()}…` : text)
 
+/** Puts away what is shown over the screen, by Toasts while it is there. */
+let toPutAway: (() => boolean) | null = null
+/** Puts away the notifications and words shown over the screen, as Escape over a page does. Says whether there were any. */
+export const putAwayToasts = (): boolean => toPutAway?.() ?? false
+
+/**
+ * What the person opens over the screen, which notices wait behind: the window of calls, the
+ * large composer and the composer's menus, the bar's menu and tray, a card's menu, the seat's
+ * menus, the finder and the dialogs. Drawn over what was just opened, a notice took the press
+ * meant for it: Settings in the bar's menu opened the notice's page instead.
+ */
+const OPENED = [
+  '.pl[data-shape="window"]',
+  '.pl[data-shape="room"]',
+  '.pop',
+  '.menu-list',
+  '.menu-pop',
+  '.ws-menu',
+  '.notif-panel',
+  '.finder-overlay',
+  '.modal-overlay',
+].join(', ')
+
+/** Whether what the person left open is out of sight with the site's own views, which are kept as they were under a page. */
+const underAPage = (el: Element): boolean => el.closest<HTMLElement>('.site')?.style.display === 'none'
+
+/**
+ * Whether something the person opened is over the screen now: looked for again as anything is
+ * opened, closed or changes its shape, and as another address is gone to.
+ */
+function useOpened(): boolean {
+  const [opened, setOpened] = useState(false)
+  const path = usePath()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what is in sight is another at another address
+  useEffect(() => {
+    const look = () => setOpened([...document.querySelectorAll(OPENED)].some((el) => !underAPage(el)))
+    look()
+    const watch = new MutationObserver(look)
+    watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-shape'] })
+    return () => watch.disconnect()
+  }, [path])
+  return opened
+}
+
+/**
+ * Calls `go` once `ms` have gone by while `running`, where `ms` is not null. The time it is held
+ * does not count: what goes by itself is given all of its time to be read once it can be.
+ */
+function useTimeToGo(ms: number | null, running: boolean, go: () => void): void {
+  const left = useRef(ms)
+  const going = useRef(go)
+  going.current = go
+  useEffect(() => {
+    const now = left.current
+    if (now === null || !running) return
+    const from = Date.now()
+    const timer = setTimeout(() => going.current(), now)
+    return () => {
+      clearTimeout(timer)
+      left.current = Math.max(0, now - (Date.now() - from))
+    }
+  }, [running])
+}
+
+/** Whether the pointer or the keys are on a notice, which holds it where it is until they leave. */
+function useHeld() {
+  const [pointer, setPointer] = useState(false)
+  const [keys, setKeys] = useState(false)
+  return {
+    held: pointer || keys,
+    on: {
+      onPointerEnter: () => setPointer(true),
+      onPointerLeave: () => setPointer(false),
+      onFocus: () => setKeys(true),
+      onBlur: (e: FocusEvent<HTMLElement>) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setKeys(false)
+      },
+    },
+  }
+}
+
+/** How many notices are shown at once; one that goes by itself and is pushed past them is left to the tray. */
+const AT_ONCE = 3
+
 /** New notifications, shown over whatever is on screen. */
 export function Toasts() {
   const notes = useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined
   const own = useSyncExternalStore(watchSaid, () => said)
+  const opened = useOpened()
   // A toast is for what arrives while the site is open. Whatever was already there when it
   // loaded is in the tray; "already there" is the newest one at that moment, so no clock of
   // this browser's is compared with the backend's.
   const since = useRef<number | null>(null)
   if (notes !== undefined && since.current === null) since.current = notes.reduce((newest, n) => Math.max(newest, n.at), 0)
   const [gone, setGone] = useState<Set<string>>(new Set())
-  const fresh = (notes ?? []).filter((n) => since.current !== null && n.at > since.current && !gone.has(n.id) && !n.answer).slice(0, 3)
+  const waiting = (notes ?? []).filter((n) => since.current !== null && n.at > since.current && !gone.has(n.id) && !n.answer)
+  const fresh = waiting.slice(0, AT_ONCE)
   const hide = (id: string) => setGone((g) => new Set(g).add(id))
-
-  // One that asks nothing goes away by itself; one with buttons, or marked to stay, waits
-  const passing = fresh
+  // One that goes by itself and has been pushed past those shown by newer ones is not shown once
+  // they have gone: an older word coming up after the newer had gone said what was no longer so.
+  // One with buttons, or marked to stay, waits for its turn
+  const passed = waiting
+    .slice(AT_ONCE)
     .filter((n) => !n.sticky && n.buttons.length === 0)
     .map((n) => n.id)
     .join(',')
   useEffect(() => {
-    if (!passing) return
-    const timers = passing.split(',').map((id) => setTimeout(() => setGone((g) => new Set(g).add(id)), TOAST_MS))
-    return () => timers.forEach(clearTimeout)
-  }, [passing])
+    if (passed) setGone((g) => new Set([...g, ...passed.split(',')]))
+  }, [passed])
+
+  const shownIds = fresh.map((n) => n.id).join(',')
+  useEffect(() => {
+    const away = () => {
+      if (!shownIds && !own.length) return false
+      if (shownIds) setGone((g) => new Set([...g, ...shownIds.split(',')]))
+      for (const s of own) unsay(s.id)
+      return true
+    }
+    toPutAway = away
+    return () => {
+      if (toPutAway === away) toPutAway = null
+    }
+  }, [shownIds, own])
 
   // The region is there while nothing is in it, so that what comes into it is said: one made with its words already in it is often not
   return (
-    <div className="toasts toast-stack" aria-live="polite">
+    <div className="toasts toast-stack" aria-live="polite" data-waiting={opened || undefined}>
       {own.map((s) => (
-        <div
-          key={`own-${s.id}`}
-          className={`toast toast--own${s.tone === 'error' ? ' toast--error' : ''}${s.action ? ' toast--act' : ''}`}
-          role={s.tone === 'error' ? 'alert' : 'status'}
-        >
-          <p className="toast-text">{s.text}</p>
-          {s.action && (
-            <button
-              type="button"
-              className="toast-btn toast-own-act"
-              onClick={() => {
-                unsay(s.id)
-                s.action?.run()
-              }}
-            >
-              {s.action.label}
-            </button>
-          )}
-        </div>
+        <Own key={`own-${s.id}`} s={s} waiting={opened} />
       ))}
       {fresh.map((n, i) => (
-        <Toast key={n.id} n={n} place={placeOf(own.length, fresh, i)} onHide={() => hide(n.id)} />
+        <Toast key={n.id} n={n} place={placeOf(own.length, fresh, i)} waiting={opened} onHide={() => hide(n.id)} />
       ))}
+    </div>
+  )
+}
+
+/** The site's own few words, which go by themselves once they have been there to be read. */
+function Own({ s, waiting }: { s: Said; waiting: boolean }) {
+  const { held, on } = useHeld()
+  useTimeToGo(s.ms, !waiting && !held, () => unsay(s.id))
+  return (
+    <div
+      className={`toast toast--own${s.tone === 'error' ? ' toast--error' : ''}${s.action ? ' toast--act' : ''}`}
+      role={s.tone === 'error' ? 'alert' : 'status'}
+      {...on}
+    >
+      <p className="toast-text">{s.text}</p>
+      {s.action && (
+        <button
+          type="button"
+          className="toast-btn toast-own-act"
+          onClick={() => {
+            unsay(s.id)
+            s.action?.run()
+          }}
+        >
+          {s.action.label}
+        </button>
+      )}
     </div>
   )
 }
@@ -216,18 +338,23 @@ function Settling({ on }: { on: boolean }) {
 }
 
 /** A new notification, over whatever is on screen: pressed, it opens its page where it has one. */
-function Toast({ n, place, onHide }: { n: Note; place: string; onHide: () => void }) {
+function Toast({ n, place, waiting, onHide }: { n: Note; place: string; waiting: boolean; onHide: () => void }) {
   const box = useRef<HTMLDivElement>(null)
   const settling = !useStill(box, `${n.id} ${place}`)
+  const leads = useLeads()(n)
+  // One that asks nothing goes away by itself, its time its own; one with buttons, or marked to stay, waits
+  const { held, on } = useHeld()
+  useTimeToGo(n.sticky || n.buttons.length > 0 ? null : TOAST_MS, !waiting && !held, onHide)
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the same notification is reachable from the tray
     // biome-ignore lint/a11y/noStaticElementInteractions: see above
     <div
       ref={box}
       className="toast"
-      data-link={Boolean(n.slug)}
+      data-link={leads}
+      {...on}
       onClick={() => {
-        if (n.slug) navigate(`/p/${n.slug}`)
+        if (leads) openNote(n)
         onHide()
       }}
     >
@@ -252,13 +379,14 @@ function Toast({ n, place, onHide }: { n: Note; place: string; onHide: () => voi
 function TrayItem({ n, place, now, onOpen, onDismiss }: { n: Note; place: string; now: number; onOpen: () => void; onDismiss: () => void }) {
   const box = useRef<HTMLLIElement>(null)
   const settling = !useStill(box, `${n.id} ${place}`)
+  const leads = useLeads()(n)
   return (
     <li ref={box} className={`note notif-item${n.answer !== null ? ' notif-item--done' : ''}`}>
       <Settling on={settling} />
       <Body n={n} kind="notif-item" />
       <div className="note-foot">
         <span className="notif-item-meta">{ago(n.at, now)}</span>
-        {n.slug && (
+        {leads && (
           <button type="button" className="link notif-open" onClick={onOpen}>
             Open page<span className="sr-only">{`: ${short(n.text)}`}</span>
           </button>
@@ -300,6 +428,19 @@ export function Bell({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     if (open && unseenIds) void seen({ key: displayKey(), ids: unseenIds.split(',') as Id<'notifications'>[] }).catch(() => {})
   }, [open, unseenIds, seen])
+  // Clear all is all there was when it was pressed: the tray holds the newest few dozen, and what
+  // was older comes up into it as those go, to be put away in its turn. Each is asked for once
+  const cleared = useRef<{ upTo: number; asked: Set<string> } | null>(null)
+  const older = (notes ?? [])
+    .filter((n) => cleared.current !== null && n.at <= cleared.current.upTo && !cleared.current.asked.has(n.id))
+    .map((n) => n.id)
+    .join(',')
+  useEffect(() => {
+    if (!older || !cleared.current) return
+    const ids = older.split(',')
+    for (const id of ids) cleared.current.asked.add(id)
+    void dismiss({ key: displayKey(), ids: ids as Id<'notifications'>[] }).catch(() => {})
+  }, [older, dismiss])
   // A click anywhere else closes it, and so does Escape. Closed with the keyboard in it, the
   // keyboard goes to the bell: what it was on is gone, and it would otherwise be left nowhere
   const box = useRef<HTMLDivElement>(null)
@@ -349,7 +490,9 @@ export function Bell({ compact = false }: { compact?: boolean }) {
                 onClick={() => {
                   // What the keyboard was on goes, and the tray it was in stays
                   panel.current?.focus()
-                  void dismiss({ key: displayKey(), ids: (notes ?? []).map((n) => n.id as Id<'notifications'>) })
+                  const all = notes ?? []
+                  cleared.current = { upTo: Math.max(...all.map((n) => n.at)), asked: new Set(all.map((n) => n.id)) }
+                  void dismiss({ key: displayKey(), ids: all.map((n) => n.id as Id<'notifications'>) })
                 }}
               >
                 Clear all
@@ -372,7 +515,7 @@ export function Bell({ compact = false }: { compact?: boolean }) {
                 now={now}
                 onOpen={() => {
                   setOpen(false)
-                  navigate(`/p/${n.slug}`)
+                  openNote(n)
                 }}
                 onDismiss={() => void dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })}
               />

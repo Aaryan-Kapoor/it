@@ -11,12 +11,13 @@
 //
 // The pill grows into the window, and the window grows again as it learns how tall its tallest
 // call is. An answer says Sent for most of a second and brings the next call, and the keys stay in
-// the window as it does. Later puts a call at the back of the queue, in this browser alone.
+// the window as it does; one sent while It cannot be reached says so until It is. Later puts a call at the back of the queue, in this browser alone.
+// Put away ends a call unanswered, for every browser, and its agent is told: it says so as Sent does.
 // Nothing behind the window is dimmed, and Escape closes it with every call still counted.
 import { TAKES } from '@it/protocol'
 import { useQuery } from 'convex/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { CallFrame, useStill } from './call'
+import { CALL_WAITS, CallFrame, PUT_AWAY_SAYS, PUT_AWAY_WAITS, usePutAway, useStill } from './call'
 import {
   framedOf,
   hrefOf,
@@ -96,10 +97,20 @@ export function useQueue(on = true): { queue: OpenCall[]; later: string[]; putOf
 
 // ── The count ───────────────────────────────────────────────────────────────────────────────────
 
-/** The count at the pill's end: how many pages need the person, which opens the window. */
-export function CallCount({ n, onOpen, ref }: { n: number; onOpen: () => void; ref?: React.Ref<HTMLButtonElement> }) {
+/** The count at the pill's end: how many pages need the person, which opens the window. `onKeyDown` hears a key pressed on it. */
+export function CallCount({
+  n,
+  onOpen,
+  onKeyDown,
+  ref,
+}: {
+  n: number
+  onOpen: () => void
+  onKeyDown?: (e: React.KeyboardEvent<HTMLButtonElement>) => void
+  ref?: React.Ref<HTMLButtonElement>
+}) {
   return (
-    <button ref={ref} type="button" className="pl-n pl-need" aria-expanded={false} aria-label={needSaid(n)} onClick={onOpen}>
+    <button ref={ref} type="button" className="pl-n pl-need" aria-expanded={false} aria-label={needSaid(n)} onClick={onOpen} onKeyDown={onKeyDown}>
       <i aria-hidden="true" />
       <b>
         {n}
@@ -143,8 +154,12 @@ export function CallWindow({
   onClose: (keys: boolean) => void
 }) {
   const [at, setAt] = useState<string>(() => queue[0]?.id ?? '')
-  /** The call that was answered here, kept in view while the head says Sent, though it is open no more. */
+  /** The call that was answered or put away here, kept in view while the head says so, though it is open no more. */
   const [sent, setSent] = useState<OpenCall | null>(null)
+  /** Whether that was its being put away, and not its answer. */
+  const [sentAway, setSentAway] = useState(false)
+  /** The call whose answer was sent while It could not be reached, and waits for It. */
+  const [waiting, setWaiting] = useState<string | null>(null)
   const [heights, setHeights] = useState<Record<string, number>>({})
   const tell = useCallback((id: string, tall: number) => setHeights((was) => (was[id] === tall ? was : { ...was, [id]: tall })), [])
   const viewHeight = useViewHeight()
@@ -206,6 +221,7 @@ export function CallWindow({
     const then = setTimeout(() => {
       const next = nextUp(now.current.queue, now.current.later, sent.id)
       setSent(null)
+      setSentAway(false)
       if (next) setAt(next.id)
       else close()
     }, SENT_MS)
@@ -226,6 +242,18 @@ export function CallWindow({
     onLater(at)
     if (next) setAt(next.id)
     else close()
+  }
+  // Put away, for good: once It has it, the head says so as it says Sent, and the next call comes.
+  // While It cannot be reached the call stays in view and says that it waits for It
+  const away = usePutAway(shown ?? { id: '', sentence: '', at: 0, framed: false })
+  const putAwayNow = () => {
+    const c = inQueue
+    if (!c || sent) return
+    void away.putAway().then((gone) => {
+      if (!gone) return
+      setSentAway(true)
+      setSent(c)
+    })
   }
 
   // Escape closes the window, from wherever the keys are but a field or a menu of something else.
@@ -287,9 +315,11 @@ export function CallWindow({
         {answered && (
           <span className="cw-sent">
             <Glyph name="check" size={13} />
-            Sent
+            {sentAway ? 'Put away' : 'Sent'}
           </span>
         )}
+        {!answered && waiting === shown.id && <span className="cw-wait">{CALL_WAITS}</span>}
+        {!answered && away.waiting && <span className="cw-wait">{PUT_AWAY_WAITS}</span>}
         <span className="cw-gap" />
         {!answered && queue.length > 1 && place >= 0 && (
           <span className="cw-pager">
@@ -304,9 +334,21 @@ export function CallWindow({
             </button>
           </span>
         )}
-        {!answered && (
-          <button type="button" className="cw-later" onClick={putOffNow}>
+        {/* Later keeps it, behind the others and in this browser alone; Put away ends it, and its agent hears of it */}
+        {!answered && !away.away && (
+          <button type="button" className="cw-later" title="Show it after the others, in this browser. It still needs you" onClick={putOffNow}>
             Later
+          </button>
+        )}
+        {!answered && !away.away && away.offered && (
+          <button
+            type="button"
+            className="cw-later cw-away"
+            title={`Put away: ${PUT_AWAY_SAYS.toLowerCase()}`}
+            aria-description={PUT_AWAY_SAYS}
+            onClick={putAwayNow}
+          >
+            Put away
           </button>
         )}
       </header>
@@ -326,6 +368,7 @@ export function CallWindow({
                 // An arrow or Escape pressed in the small page, which it left alone, does what it does in the window
                 onKey={(key) => (key === 'Escape' ? close(true) : step(key === 'ArrowRight' ? 1 : -1))}
                 onHeight={(tall) => tell(id, tall)}
+                onWaiting={(waits) => setWaiting((was) => (waits ? id : was === id ? null : was))}
               />
             </div>
           )
@@ -340,7 +383,15 @@ export function CallWindow({
         )}
       </div>
       <span className="sr-only" role="status">
-        {answered ? 'Sent' : `${needSaid(queue.length)}. ${place + 1} of ${queue.length}: ${shown.name}. ${shown.sentence}`}
+        {answered
+          ? sentAway
+            ? 'Put away'
+            : 'Sent'
+          : away.waiting
+            ? PUT_AWAY_WAITS
+            : waiting === shown.id
+              ? CALL_WAITS
+              : `${needSaid(queue.length)}. ${place + 1} of ${queue.length}: ${shown.name}. ${shown.sentence}`}
       </span>
     </section>
   )
@@ -348,16 +399,21 @@ export function CallWindow({
 
 // ── On an opened page ───────────────────────────────────────────────────────────────────────────
 
+/** How many other pages need the person, said, and the first of them, in the owner's own browser: `mine` picks the calls of what is open. Nothing where none does. */
+export function useOthersNeed(mine: (c: OpenCall) => boolean): ReturnType<typeof othersNeed> {
+  const { role } = useSession()
+  const open = useOpenCalls(role === 'owner')
+  const [later] = useLater()
+  return open ? othersNeed(open, mine, later) : null
+}
+
 /**
  * In the bar of an opened page or workspace: how many other pages need the person, which leads
  * to the first of them. `mine` picks the calls of the page that is open. On a phone it is the
  * dot and the number.
  */
 export function OthersNeed({ mine, className }: { mine: (c: OpenCall) => boolean; className?: string }) {
-  const { role } = useSession()
-  const open = useOpenCalls(role === 'owner')
-  const [later] = useLater()
-  const others = open ? othersNeed(open, mine, later) : null
+  const others = useOthersNeed(mine)
   if (!others) return null
   const [n, ...words] = others.said.split(' ')
   return (

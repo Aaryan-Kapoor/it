@@ -204,8 +204,8 @@ export async function saidSeldom(ctx: MutationCtx, what: string): Promise<boolea
   return true
 }
 
-/** Refuses when the person already has as many of something as there may be. */
-export function quota(have: number, max: number, what: string, who?: string): void {
+/** Refuses when the person already has as many of something as there may be, with what to do about it where that is said. */
+export function quota(have: number, max: number, what: string, who?: string, todo?: string): void {
   if (have >= max) log('quota.reached', { what, who, have, max }, 'warn')
-  if (have >= max) fail('limit', `It already has the most ${what} it can have (${max}).`)
+  if (have >= max) fail('limit', `It already has the most ${what} it can have (${max}).${todo ? ` ${todo}` : ''}`)
 }

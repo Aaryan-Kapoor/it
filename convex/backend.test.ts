@@ -824,7 +824,15 @@ describe('what a paired screen may do, and what it may not', () => {
     expect(before.length).toBe(QUOTA.displays)
     // A screen with no display of its own has none to let go, and is refused as it would be were every display in use
     const another = await browserOf(t, 'alice', 'screen')
-    expect(await code(another.browser.mutation(api.displays.register, { key: 'alice-screen-key-002', userAgent: 'x' }))).toBe('limit')
+    const refused = await another.browser.mutation(api.displays.register, { key: 'alice-screen-key-002', userAgent: 'x' }).then(
+      () => null,
+      (e) => e,
+    )
+    expect(refusalCode(refused)).toBe('limit')
+    // And is told what can be done, which is the owner's to do
+    expect(String(refused)).toContain(
+      `It already has the most displays it can have (${QUOTA.displays}). Ask the person whose It this is to forget a display they no longer use, under Displays, and then try again.`,
+    )
     await settle(t)
     expect(await displays()).toEqual(before)
     expect(content.calls.filter((c) => c.op === 'revoke')).toEqual([])
@@ -1217,6 +1225,33 @@ describe('publishing', () => {
     } finally {
       delete process.env[STORAGE.pages.setting]
     }
+  })
+
+  test('with the most pages It keeps, a new page is refused, and the agent is told what the person and it can do to make room', async () => {
+    const t = backend()
+    const { user } = await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    await t.run(async (ctx) => {
+      for (let i = 0; i < QUOTA.artifacts; i++)
+        await ctx.db.insert('artifacts', {
+          userId: user as never,
+          slug: `kept-${i}`,
+          title: 'x',
+          currentVersion: 1,
+          lastVersion: 1,
+          bytes: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        })
+    })
+    const refused = await m.as.action(api.publish.begin, { slug: 'one-more', title: 'x', files: page }).then(
+      () => null,
+      (e) => e,
+    )
+    expect(refusalCode(refused)).toBe('limit')
+    expect(String(refused)).toContain(
+      `It already has the most pages it can have (${QUOTA.artifacts}). Tell the user, who can delete pages they no longer need from a card’s menu on Pages, or delete pages of yours that are done with \`it delete <id>\`.`,
+    )
   })
 
   test('only so many publishes may be in progress at once, and an abandoned one for the same page is cleared by the next', async () => {
@@ -4625,7 +4660,9 @@ describe('still pictures of pages', () => {
     const p = await publish(m, 'plan')
     const key = displayKey('alice')
     const { mountId } = await alice.browser.action(api.mounts.openPage, { artifactId: p.artifactId, displayKey: key })
-    const index = () => alice.browser.query(api.pictures.index, { displayKey: key })
+    const index = Object.assign(() => alice.browser.query(api.pictures.index, { displayKey: key }), {
+      older: () => alice.browser.query(api.pictures.index, { displayKey: key, older: true }),
+    })
     const keep = (extra: Record<string, unknown> = {}) =>
       alice.browser.mutation(api.pictures.keep, { mountId, version: 1, revision: 0, scheme: 'dark' as const, bytes: PNG, ...extra })
     const revision = async () => (await m.as.query(api.state.get, { slug: 'plan' })).revision
@@ -4685,6 +4722,93 @@ describe('still pictures of pages', () => {
     const files = await alice.browser.query(api.pictures.files, { displayKey: key, files: kept.map((k) => k.file) })
     expect(files.map((f) => new Uint8Array(f.bytes)[0])).toEqual([0x89, 0x89])
     expect(await alice.browser.query(api.pictures.files, { displayKey: key, files: [one!.file] })).toEqual([])
+  })
+
+  test('a screen that asks for older pictures too is told of the newest there is, until a newer one is drawn', async () => {
+    const { m, index, keep, revision } = await opened()
+    const older = async () => ((await index.older()) ?? []).map((k) => [k.file, k.current])
+    expect(await keep({ revision: await revision() })).toEqual({ kept: true })
+    const [first] = (await index())!
+    expect(await older()).toEqual([[first!.file, true]])
+    // The page's state changed: the picture stays, as of the page as it was, and a screen that does not ask for older ones is told of none
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":2}' })
+    expect(await older()).toEqual([[first!.file, false]])
+    expect(await index()).toEqual([])
+    // Published again: the same
+    await publish(m, 'plan')
+    expect(await older()).toEqual([[first!.file, false]])
+    // A newer one drawn takes its place
+    expect(await keep({ version: 2, revision: await revision() })).toEqual({ kept: true })
+    const [second] = (await index())!
+    expect(second!.file).not.toBe(first!.file)
+    expect(await older()).toEqual([[second!.file, true]])
+  })
+
+  test('no older picture is shown of a page that another conversation has now, or whose version was taken back, or that an earlier It kept', async () => {
+    const { t, m, p, index, keep, revision } = await opened()
+    const older = async () => ((await index.older()) ?? []).map((k) => k.current)
+    expect(await keep({ revision: await revision() })).toEqual({ kept: true })
+    // Another conversation takes the page: the picture of the page as it is now is still the page, and an older one is not
+    await m.as.mutation(api.artifacts.take, { slug: 'plan', session: { harness: 'codex', id: 'thread-2' } })
+    expect(await older()).toEqual([true])
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":2}' })
+    expect(await older()).toEqual([])
+    // Drawn again under the conversation that has it now, then taken back to its first version: forgotten
+    await publish(m, 'plan')
+    expect(await keep({ version: 2, revision: await revision() })).toEqual({ kept: true })
+    expect(await older()).toEqual([true])
+    await m.as.mutation(api.artifacts.rollback, { slug: 'plan', version: 1 })
+    expect(await older()).toEqual([])
+    expect(await t.run(async (ctx) => [(await ctx.db.query('pictures').collect()).length, (await ctx.db.query('pictureFiles').collect()).length])).toEqual([
+      0, 0,
+    ])
+    // One an earlier It kept says neither who drew it nor whose the page was: shown only while the page is as it was drawn
+    const now = await revision()
+    await t.run(async (ctx) => {
+      const a = (await ctx.db.get(p.artifactId as Id<'artifacts'>))!
+      const file = await ctx.db.insert('pictureFiles', { userId: a.userId, bytes: PNG })
+      await ctx.db.insert('pictures', {
+        userId: a.userId,
+        artifactId: a._id,
+        scheme: 'dark',
+        version: 1,
+        revision: now,
+        at: 0,
+        type: 'image/png',
+        size: 12,
+        file,
+      })
+    })
+    expect(await older()).toEqual([true])
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":3}' })
+    expect(await older()).toEqual([])
+  })
+
+  test('the machine’s picture of a page takes the place of a still copy’s of the page as it is now, and not the other way', async () => {
+    const { t, p, index, keep, revision } = await opened()
+    const offline = () => t.mutation(internal.pictures._keepOffline, { artifactId: p.artifactId, version: 1, revision: 0, scheme: 'dark' as const, bytes: PNG })
+    expect(await revision()).toBe(0)
+    expect(await keep()).toEqual({ kept: true })
+    const [copy] = (await index())!
+    // A still copy's picture of the page as it is now is what the machine would draw: it is not asked for
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
+    expect(await offline()).toEqual({ kept: true })
+    const [machine] = (await index())!
+    expect(machine!.file).not.toBe(copy!.file)
+    // Neither a copy nor the machine draws over the machine's own
+    expect(await keep()).toEqual({ kept: false })
+    expect(await offline()).toEqual({ kept: false })
+    // One an earlier It's still copy kept may be of the markup of a page its scripts change: the machine is asked to draw it, and its own takes its place
+    expect(await keep({ scheme: 'light' })).toEqual({ kept: true })
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query('pictures').collect()) await ctx.db.patch(row._id, { by: undefined, owner: undefined })
+    })
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted.map((w) => w.artifactId)).toEqual([p.artifactId])
+    expect(await offline()).toEqual({ kept: true })
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
+    // And the one it kept in the other scheme goes with it, file and all
+    expect((await index())!.map((k) => k.scheme)).toEqual(['dark'])
+    expect(await t.run(async (ctx) => (await ctx.db.query('pictureFiles').collect()).length)).toBe(1)
   })
 
   test('what is no picture, or too large a one, is refused', async () => {
@@ -5022,6 +5146,7 @@ describe('displays and machines', () => {
         'workspaces.start',
         'workspaces.pin',
         'attention.call',
+        'attention.putAway',
         'displays.screens',
         'displays.showOn',
         'workspaces.archived',
@@ -5031,6 +5156,7 @@ describe('displays and machines', () => {
         'mounts.advance',
         'delivery.receipts',
         'displays.used',
+        'pictures.index.older',
       ],
       now: expect.any(Number),
     })
@@ -5991,11 +6117,14 @@ describe('whether a turn of a page’s conversation is running, as its machine s
     // Its add-on went quiet in the middle of the turn: nothing is known of that one conversation
     await m.as.mutation(api.turns.say, { for: SESSION })
     expect([await turn('plan'), (await turn('other'))?.endedAt, (await turn('elsewhere'))?.endedAt]).toEqual([null, null, null])
-    // The machine's connector starts, and knows of none of its turns. Another machine's are as they were
+    // The machine's connector starts, and knows of none of its turns. Another machine's are as they were.
+    // Those it said were running are kept as cut off then, for their workspaces, and are nothing to a page
     await m.as.mutation(api.turns.say, { for: SESSION, running: true })
     await m.as.mutation(api.turns.say, {})
     expect([await turn('plan'), await turn('other'), (await turn('elsewhere'))?.endedAt]).toEqual([null, null, null])
-    expect((await turns(t)).map((row) => row.machineId)).toEqual([desktop.id])
+    const left = await turns(t)
+    expect(left.filter((row) => row.machineId === desktop.id)).toHaveLength(1)
+    expect(left.filter((row) => row.machineId !== desktop.id).every((row) => row.cut === true && row.endedAt !== undefined)).toBe(true)
   })
 
   test('a machine that is revoked takes what it said with it, and so does one that gives up its own access', async () => {

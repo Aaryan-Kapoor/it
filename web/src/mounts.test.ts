@@ -346,7 +346,7 @@ describe('a page published again while it is on the screen', () => {
   test('the keyboard goes with the person, from the frame it was in to the one that takes its place', async () => {
     await render(1)
     const old = frames()[0]!
-    await documentIn(old, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'x' }) })
+    const doc = await documentIn(old, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'x' }) })
     newest = 2
     await render(2)
     await settled()
@@ -360,6 +360,38 @@ describe('a page published again while it is on the screen', () => {
     await settled()
     expect(frames()).toEqual([fresh])
     expect(given).toBe(1)
+    // The document that leaves is told it has the keyboard
+    expect(doc.asks('it:leaving')).toMatchObject([{ keyboard: true }, { keyboard: true }])
+  })
+
+  test('a page made ready behind another gives back the keyboard its script takes, to the frame in front or to what the person has moved to', async () => {
+    await render(1)
+    const old = frames()[0]!
+    await documentIn(old, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'x' }) })
+    newest = 2
+    await render(2)
+    await settled()
+    const fresh = frames()[1]!
+    for (const frame of [old, fresh]) frame.tabIndex = 0
+    old.focus()
+    await settled(40)
+    fresh.focus()
+    await settled(40)
+    expect(document.activeElement).toBe(old)
+    const box = document.body.appendChild(document.createElement('textarea'))
+    box.focus()
+    await settled(40)
+    fresh.focus()
+    await settled(40)
+    expect(document.activeElement).toBe(box)
+    // In front, it is the page's own to put where it likes
+    await documentIn(fresh)
+    await settled()
+    expect(frames()).toEqual([fresh])
+    fresh.focus()
+    await settled(40)
+    expect(document.activeElement).toBe(fresh)
+    box.remove()
   })
 
   test('the document is not asked where the backend says the version is to be shown afresh, nor where either side does not take it', async () => {
@@ -562,5 +594,28 @@ describe('a page published again in its workspace, under its agent’s seat', ()
     expect(spot.place()).toMatchObject(at(400, 300))
     expect(measured.at(-1)).toBe(frames()[0])
     expect(next.heard.filter((m) => m.type === 'it:seat').at(-1)).toEqual({ type: 'it:seat', shown: true })
+  })
+})
+
+describe('a page shown again in the tab after another took its place', () => {
+  test('is given nothing of what was typed in it before, which is there only for the person to copy, until the browser lets go of it', async () => {
+    const { typedIn } = await import('./mount')
+    await render(1)
+    const doc = await documentIn(frames()[0]!)
+    const field = (now: string, more = {}) => ({ name: '#a', at: null, was: '', now, ...more })
+    await doc.send({ type: 'it:carry', carry: { typed: { fields: [field('Ana ', { text: true }), field('true')] } } })
+    expect(typedIn('alice', 'page1')).toBe('Ana')
+    // Another page takes its place, and it comes back
+    await act(async () => root.render(createElement('div')))
+    await render(1)
+    const again = await documentIn(frames()[0]!)
+    await settled()
+    expect([again.asks('it:arrive'), asked('mounts:handsOn')]).toEqual([[], []])
+    await again.send({ type: 'it:carry', still: true, carry: { typed: { fields: [] } } })
+    expect(typedIn('alice', 'page1')).toBe('')
+    await again.send({ type: 'it:carry', carry: { typed: { fields: [field('Bo', { text: true })] } } })
+    const { forgetAll } = await import('./lib')
+    forgetAll('alice')
+    expect(typedIn('alice', 'page1')).toBe('')
   })
 })

@@ -1,10 +1,11 @@
-import { LIMITS, MESSAGE, PROTOCOL_VERSION, parseJson, QUOTA, RETENTION, START } from '@it/protocol'
+import { FAULT, LIMITS, MESSAGE, PROTOCOL_VERSION, parseJson, QUOTA, RETENTION, START } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
 import { ref, resolveArtifact } from './artifacts'
 import { type Browser, findDisplay, ownArtifact, requireBrowser, requireCaller, requireOwner } from './lib/authz'
+import { takeAway } from './lib/calls'
 import { counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
@@ -130,6 +131,10 @@ export async function record(
               .first()
           )?.title ?? '')
   const now = Date.now()
+  // A call its agent made that the person put away unanswered is told with the first thing they do
+  // or type for that agent after it: never with an answer to a call, which is to a call made since,
+  // nor with what the page sent, or said of its own script, with no sign of anyone at it
+  const away = input.call || input.name === FAULT || input.attended === false ? null : await takeAway(ctx, artifact)
   // Its number on the page, read and written under the page's record: two clicks recorded at
   // once on one page touch the same record, so one of them is run again after the other, and the
   // one committed later always has the higher number (`delivery.waitingPage` reads by it)
@@ -157,6 +162,7 @@ export async function record(
     ...to,
     ...(attachment ? { attachment: attachment._id, files: attachment.files } : {}),
     ...(input.call ? { call: input.call } : {}),
+    ...(away ? { callPutAway: away } : {}),
   })
   if (attachment) await ctx.db.patch(attachment._id, { actionId })
   await ctx.db.patch(artifact._id, { waiting: (artifact.waiting ?? 0) + 1, actionSeq: seq })

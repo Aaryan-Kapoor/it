@@ -6,6 +6,7 @@ import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
 import { removeLater } from '../content'
 import { log } from './log'
+import { workspaceOf } from './workspace'
 
 /**
  * Where the content service keeps the small page of one call: a folder of its own beside its
@@ -38,15 +39,16 @@ async function untell(ctx: MutationCtx, c: Doc<'calls'>): Promise<void> {
 }
 
 /**
- * A call goes: answered, taken back, replaced by another, stopped, seen where it was its sentence
- * alone, or never opened because its small page did not arrive. Its record goes, the
+ * A call goes: answered, put away by the person unanswered, taken back, replaced by another, stopped, seen where it was its sentence
+ * alone, never opened because its small page did not arrive, put away with its workspace when the
+ * person archives it, or gone with its machine when the person removes that. Its record goes, the
  * notification that told of it is put away, and its small page's bytes are removed by the
  * content service, a second time later where a grant to upload them may still be good.
  */
 export async function endCall(
   ctx: MutationCtx,
   c: Doc<'calls'>,
-  why: 'answered' | 'off' | 'replaced' | 'stopped' | 'seen' | 'handed' | 'unsent',
+  why: 'answered' | 'away' | 'off' | 'replaced' | 'stopped' | 'seen' | 'handed' | 'unsent' | 'archived' | 'removed',
 ): Promise<void> {
   await ctx.db.delete(c._id)
   await untell(ctx, c)
@@ -82,4 +84,34 @@ export async function forgetCalls(ctx: MutationCtx, artifactId: Id<'artifacts'>)
     await ctx.db.delete(c._id)
     await untell(ctx, c)
   }
+}
+
+/**
+ * The records whose call the person may have put away that a click on `page` is told of: the
+ * page's own, and the other of a workspace's two, its own record and the page it shows, since
+ * what is typed to a workspace and what is done on its page reach the one conversation.
+ */
+async function awayWith(ctx: QueryCtx, page: Doc<'artifacts'>): Promise<Doc<'artifacts'>[]> {
+  const ws =
+    page.workspace !== undefined
+      ? await ctx.db.get(page.workspace)
+      : page.machineId && page.session
+        ? await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id)
+        : null
+  const other = ws ? (ws.page === page._id ? ws.face : ws.face === page._id ? ws.page : undefined) : undefined
+  const also = other ? await ctx.db.get(other) : null
+  return [page, ...(also ? [also] : [])]
+}
+
+/**
+ * The call the person put away unanswered that a click on `page` is the first word after, for its
+ * agent to be told it with the click, in its agent's sentence: the last one put away, where there
+ * is one. It is let go of as it is told, so that it is told with this click alone.
+ */
+export async function takeAway(ctx: MutationCtx, page: Doc<'artifacts'>): Promise<{ sentence: string } | null> {
+  const put = (await awayWith(ctx, page)).filter((p) => p.callAway !== undefined)
+  if (!put.length) return null
+  for (const p of put) await ctx.db.patch(p._id, { callAway: undefined })
+  const last = put.sort((a, b) => b.callAway!.at - a.callAway!.at)[0]!
+  return { sentence: last.callAway!.sentence }
 }

@@ -455,9 +455,20 @@ describe('the agent skill', () => {
     expect(source('../../convex/workspaces.ts')).toContain("await endCallOn(ctx, page._id, 'stopped')")
     expect(source('../../convex/artifacts.ts')).toContain("for (const p of [a, ...pages]) await endCallOn(ctx, p._id, 'stopped')")
     expect(more.workspace).toContain('a call you had open is ended')
-    // What is typed leaves a call open, as the backend has it
-    expect(more.workspace).toContain('What they type while your call is open leaves it open.')
-    expect(more.attention).toContain('What the user types to you leaves it open.')
+    // What is typed leaves a call open, as the backend has it, and says so with how to take it back, in the words the program says it in
+    expect(more.workspace).toContain('What they type while your call is open leaves it open, and says so')
+    expect(more.attention).toContain('**What the user types to you leaves it open**')
+    expect(more.attention).toContain('`Your call "…" is still open`')
+    expect(more.attention).toContain('`with your call still open`')
+    expect(source('../../packages/protocol/src/index.ts')).toContain('is still open, as what they type leaves it: if this answers it, take it back with')
+    expect(source('../../packages/protocol/src/index.ts')).toContain(', with your call still open (')
+    // The user may put a call away unanswered, which the next thing they send says, in those words
+    expect(more.workspace).toContain('put your call away unanswered')
+    expect(more.attention).toContain('`Before this, they put away your call "…" without answering it`')
+    expect(more.attention).toContain('`after the user put your call away unanswered`')
+    expect(source('../../packages/protocol/src/index.ts')).toContain('after the user put your call away unanswered')
+    expect(more.attention).toContain('`"putAway": true`')
+    expect(source('../../convex/attention.ts')).toContain('return { withdrawn: false, putAway: true }')
   })
 
   test('says how to call for the user in the limits and the names the program keeps, with an example of a small page whose buttons answer the call', () => {

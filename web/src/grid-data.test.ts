@@ -202,6 +202,67 @@ describe('the cards', () => {
     expect(c['w:wstop']).toMatchObject({ state: 'rest', mark: 'Stopped' })
   })
 
+  test('each failure is said in its own words in the corner, as the workspace says it', () => {
+    const heard = { asked: NOW - 30 * MIN, claimed: null, began: NOW - 29 * MIN, bound: null, heard: NOW - 20 * MIN, ended: null }
+    const c = byKey(
+      cards(
+        [],
+        [
+          ws('werr', { milestones: heard, facts: facts({ ended: { at: NOW - 5 * MIN, outcome: 'failed', failure: 'exited' } }) }),
+          ws('wgone', { facts: facts({ machine: { seenAt: null, off: false, revoked: true } }) }),
+          ws('wwoke', { facts: facts({ turn: { since: NOW - HOUR, endedAt: NOW - HOUR }, woke: { at: NOW - MIN, why: 'Codex exited with 1' } }) }),
+        ],
+      ),
+    )
+    expect([c['w:werr']?.mark, c['w:wgone']?.mark, c['w:wwoke']?.mark]).toEqual(['Stopped with an error', 'Machine removed', 'Could not reopen'])
+  })
+
+  test('a call its agent made needs the person though its run failed since: it can still be answered', () => {
+    const call = { id: 'q', sentence: 'Which week suits you?', at: NOW - MIN, framed: true }
+    const [c] = cards([], [ws('wq', { call, facts: facts({ ended: { at: NOW - 5_000, outcome: 'failed', failure: 'exited' } }) })])
+    expect(c).toMatchObject({ state: 'needs', sentence: 'Which week suits you?' })
+    expect(inFilter(c!, 'needs')).toBe(true)
+  })
+
+  test('one whose machine is not answering is neither at work nor finished, and one cut off when It stopped says so', () => {
+    const quiet = facts({ machine: { seenAt: NOW - ALIVE.onlineMs - 5_000, off: false, revoked: false }, turn: { since: NOW - HOUR, endedAt: null } })
+    const ended = {
+      asked: NOW - HOUR,
+      claimed: null,
+      began: null,
+      bound: null,
+      heard: null,
+      ended: { at: NOW - MIN, outcome: 'ok', failure: null, code: null },
+    }
+    const c = byKey(
+      cards(
+        [],
+        [
+          ws('wquiet', { facts: quiet, milestones: ended, said: { text: 'Reading', at: NOW - MIN } }),
+          ws('wcut', { facts: facts({ turn: { since: NOW - HOUR, endedAt: NOW - MIN, cut: true } }) }),
+        ],
+      ),
+    )
+    expect(c['w:wquiet']).toMatchObject({ state: 'rest', mark: 'Not answering', unseen: false })
+    expect(c['w:wcut']).toMatchObject({ state: 'rest', mark: 'Cut off' })
+  })
+
+  test('a start that waits for the starts its machine runs at once is not at work yet', () => {
+    const [c] = cards([], [ws('wq', { facts: facts({ start: 'pending', bound: false, ahead: 3 }) })])
+    expect(c).toMatchObject({ state: 'rest', mark: 'Waiting to start' })
+    expect(cards([], [ws('wq', { facts: facts({ start: 'pending', bound: false, ahead: 1 }) })])[0]).toMatchObject({ state: 'working', mark: 'Working' })
+  })
+
+  test('the page an archived workspace shows is put away with it, and is no card or finding of its own', () => {
+    // The backend lists no archived workspace, and says of its page that it is that workspace's face
+    const pages = [page('plan', { workspace: 'wold', face: true }), page('notes', { workspace: 'wold' }), page('mine', { workspace: 'wa', face: true })]
+    const listed = [ws('wa', { face: { slug: 'mine', title: 'Page mine', version: 1 } })]
+    expect(cards(pages, listed).map((c) => c.key)).toEqual(['w:wa', 'p:notes'])
+    expect(findable(pages, listed).map((x) => x.href)).toEqual(['/w/wa', '/p/notes'])
+    // Without the workspaces, as a screen that lists none has it, the pages are what there is
+    expect(findable(pages, undefined).map((x) => x.href)).toEqual(['/p/plan', '/p/notes', '/p/mine'])
+  })
+
   test('the line under a card names the other screen that shows it, or that it is to be shown on', () => {
     const tv = screen({ id: 'd-tv', name: 'TV' })
     const here = screen({ id: 'd-here', name: 'Desk', here: true, shows: { slug: 'plan', title: 'Plan', workspace: null } })

@@ -89,13 +89,29 @@ describe('what a workspace says of its state', () => {
     expect(stateWord('working', false, false)).toBe('is starting')
     expect(stateWord('working', false, true)).toBe('is working')
     expect(stateWord('waiting', false)).toBe('is starting')
-    expect(stateWord('failed', false)).toBe('stopped')
     expect(stateWord('idle', false)).toBe('has finished its turn')
   })
 
-  test('it waits for the person on a call, on its page or on its words, and says so first', () => {
+  test('one that failed is said as its failure has it, and not as one the person stopped', () => {
+    expect(stateWord('stopped', false)).toBe('stopped')
+    expect(stateWord('failed', false)).toBe('could not start')
+    const words = failureWords('exited', { app: 'Codex', machine: 'studio', folder: '~/x', mode: null, ranMs: 9000, code: 101, spoken: true })
+    expect(stateWord('failed', false, true, words)).toBe('stopped with an error')
+    expect(toneOf('failed', false)).toBe('failed')
+  })
+
+  test('what It cannot know of the agent is said as that: its machine not answering, or It stopping while it worked', () => {
+    expect(stateWord('unreachable', false)).toBe('is out of reach')
+    expect(stateWord('cut', false)).toBe('was cut off when It stopped')
+    // Neither is amber, and neither is at work; Stop is kept for a machine that is not answering
+    expect([toneOf('unreachable', false), toneOf('cut', false)]).toEqual(['idle', 'stopped'])
+    expect([stoppable('unreachable'), stoppable('cut')]).toEqual([true, false])
+  })
+
+  test('it waits for the person on a call alone, and says so first: one that finished its turn has finished', () => {
     expect(waitsForYou(ws({ waitsOn: 'call' }))).toBe(true)
-    expect(waitsForYou(ws({ waitsOn: 'page' }))).toBe(true)
+    expect(waitsForYou(ws({ waitsOn: 'page' }))).toBe(false)
+    expect(waitsForYou(ws({ waitsOn: 'words' }))).toBe(false)
     expect(waitsForYou(ws({ waitsOn: null }))).toBe(false)
     expect(stateWord('working', true)).toBe('is waiting for you')
     expect(toneOf('working', true)).toBe('needs')
@@ -142,7 +158,47 @@ describe('the steps of a start', () => {
     const w = ws({ status: 'failed', failure: 'exited', milestones: { ...ws().milestones, ended } })
     const last = stepsOf(w, 'failed', NOW).at(-1)!
     expect(last.kind).toBe('bad')
-    expect(last.text).toBe('Claude Code stopped with code 1 two seconds later, before it said anything')
+    expect(last.text).toBe('Claude Code stopped two seconds later, with code 1, before it said anything')
+  })
+
+  test('a run that has ended waits for nothing: no step goes on counting', () => {
+    const ended = { at: NOW - 59_000, outcome: 'ok' as const, failure: null, code: 0 }
+    const w = ws({ milestones: { ...ws().milestones, ended } })
+    const steps = stepsOf(w, 'idle', NOW)
+    expect(steps.map((s) => s.kind)).toEqual(['done', 'done'])
+    expect(steps.some((s) => s.since !== undefined)).toBe(false)
+  })
+
+  test('a folder that could not be used is not said to have had the app started in it', () => {
+    const ended = { at: NOW - 60_000, outcome: 'failed' as const, failure: 'folder_gone', code: null }
+    const w = ws({ status: 'failed', failure: 'folder_gone', milestones: { ...ws().milestones, ended } })
+    expect(stepsOf(w, 'failed', NOW).map((s) => s.text)).toEqual(['Asked studio to start Claude Code', 'That folder could not be used on studio'])
+  })
+
+  test('a machine not answering, and It stopping while the agent worked, are steps of their own, after what the agent said too', () => {
+    const spoken = ws({ milestones: { ...ws().milestones, heard: NOW - 50_000 }, doing: { text: 'Reading', at: NOW - 50_000 } })
+    const away = stepsOf({ ...spoken, facts: { ...FACTS, machine: { seenAt: NOW - 180_000, off: false, revoked: false } } }, 'unreachable', NOW)
+    expect(away.map((s) => [s.kind, s.text])).toEqual([
+      ['done', 'Started on studio in ~/notes/money, in Auto'],
+      ['wait', 'studio is not answering, seen 3 min ago. Whether Claude Code is still at work there is not known'],
+    ])
+    expect(stepsOf(spoken, 'cut', NOW).at(-1)).toEqual({
+      kind: 'bad',
+      text: 'It stopped on studio while Claude Code was at work, which ended it there. What you type carries the conversation on',
+    })
+  })
+
+  test('a start that waits for the others its machine runs at once says so, and the time it has waited', () => {
+    const waiting = ws({ milestones: { asked: NOW - 5000, claimed: null, began: null, bound: null, heard: null, ended: null } })
+    expect(stepsOf({ ...waiting, facts: { ...FACTS, start: 'pending', ahead: 2 } }, 'waiting', NOW)[0]!.text).toBe('Waiting for studio to take the start')
+    expect(stepsOf({ ...waiting, facts: { ...FACTS, start: 'pending', ahead: 3 } }, 'waiting', NOW)[0]).toEqual({
+      kind: 'wait',
+      text: 'Waiting for studio, which starts three agents at a time and has three on their first turn. This one begins when one of them ends',
+      since: NOW - 5000,
+    })
+    expect(seatLine({ ...waiting, facts: { ...FACTS, start: 'pending', ahead: 3 } }, 'waiting', NOW).text).toBe(
+      'Waiting for one of studio’s other starts to end',
+    )
   })
 
   test('a T3 Code start is asked of T3 Code', () => {
@@ -152,7 +208,7 @@ describe('the steps of a start', () => {
 
 describe('why a start failed', () => {
   test('every failure code has a headline, a sentence of what happened and one of what to do, a step, and words for the seat', () => {
-    for (const code of START_FAILURES) {
+    for (const code of [...START_FAILURES, 'not_woken' as const]) {
       const words = failureWords(code, { app: 'Codex', machine: 'studio', folder: '~/x', mode: 'Auto', ranMs: 2000, code: 1 })
       expect(words.headline.length, code).toBeGreaterThan(10)
       // A sentence each, which may begin with a machine's own name in its own case
@@ -160,18 +216,46 @@ describe('why a start failed', () => {
       expect(words.todo, code).toMatch(/^[A-Z].*\.$/)
       expect(words.step, code).not.toMatch(/\.$/)
       expect(words.short.length, code).toBeGreaterThan(3)
+      expect(words.state, code).toMatch(/^[a-z]/)
+      expect(words.mark, code).toMatch(/^[A-Z].{3,22}$/)
     }
   })
 
   test('where the reason is in the app, it says that It does not read what an agent prints, and where to look', () => {
     const words = failureWords('exited', { app: 'Claude Code', machine: 'studio', folder: '~/notes/money', mode: 'Auto', ranMs: 2000, code: 1 })
     expect(`${words.happened} ${words.todo}`).toBe(
-      'Claude Code started on studio and stopped with code 1 two seconds later, before it said anything through It. It does not read what an agent prints, so the reason is in Claude Code itself. Running Claude Code in that folder in a terminal on studio shows it.',
+      'Claude Code started on studio and stopped two seconds later, with code 1, before it said anything through It. It does not read what an agent prints, so the reason is in Claude Code itself. Running Claude Code in that folder in a terminal on studio shows it.',
     )
-    expect(words.step).toBe('Claude Code stopped with code 1 two seconds later, before it said anything')
+    expect(words.step).toBe('Claude Code stopped two seconds later, with code 1, before it said anything')
+    expect([words.headline, words.state, words.mark]).toEqual(['Claude Code could not start this workspace', 'could not start', 'Could not start'])
     expect(words.showsInTerminal).toBe(true)
     expect(words.short).toBe('its turn ended with code 1')
     expect(failureWords('not_found', { app: 'Pi', machine: 'studio', folder: '~', mode: null, ranMs: null }).remedies).toContain('machines')
+  })
+
+  test('an agent that had said something and then stopped with an error had begun, and is not said to have failed to start', () => {
+    const words = failureWords('exited', { app: 'Codex', machine: 'studio', folder: '~/x', mode: null, ranMs: 9000, code: 101, spoken: true })
+    expect([words.headline, words.state, words.mark]).toEqual(['Codex stopped with an error', 'stopped with an error', 'Stopped with an error'])
+    expect(words.happened).toBe('Codex was at work on studio and stopped with an error, nine seconds after it began, with code 101.')
+    expect(words.step).toBe('Codex stopped with an error after nine seconds of work, with code 101')
+    expect(words.remedies).not.toContain('folder')
+  })
+
+  test('a conversation its machine could not reopen says why, in the machine’s words, and how to reach it', () => {
+    const words = failureWords('not_woken', { app: 'Codex', machine: 'studio', folder: '~/x', mode: null, ranMs: null, why: 'Codex exited with 1.' })
+    expect(words.happened).toBe('studio tried to reopen Codex’s conversation for what you sent, and could not: Codex exited with 1.')
+    expect(words.todo).toBe('It does not try again until the conversation runs. Open it in Codex yourself, and what you sent reaches it there.')
+    expect([words.state, words.mark, words.short]).toEqual(['could not be reopened', 'Could not reopen', 'Codex exited with 1'])
+    // Starting it again afresh would leave its conversation behind: the command that carries it on is given instead
+    expect([words.remedies, words.showsInTerminal]).toEqual([[], true])
+    const w = ws({ status: 'failed', failure: 'not_woken', facts: { ...FACTS, woke: { at: NOW, why: 'Codex exited with 1' } } })
+    expect(seatLine(w, 'failed', NOW)).toEqual({ kind: 'failed', text: 'Claude Code could not be reopened', after: 'Codex exited with 1' })
+  })
+
+  test('a machine that was removed, or an agent that never used It, is said as that, and not as a start that could not start', () => {
+    const ctx = { app: 'Codex', machine: 'Den', folder: '~/x', mode: null, ranMs: null }
+    expect([failureWords('machine_gone', ctx).headline, failureWords('machine_gone', ctx).mark]).toEqual(['Den was removed from It', 'Machine removed'])
+    expect([failureWords('never_joined', ctx).headline, failureWords('never_joined', ctx).mark]).toEqual(['Codex finished without using It', 'Never used It'])
   })
 
   test('a start cut off as its app was being started says that it may never have begun, and offers Try again', () => {
@@ -183,8 +267,16 @@ describe('why a start failed', () => {
   })
 
   test('there is something to stop while a run or a turn goes on or a start is on its way, whatever the agent waits on', () => {
-    expect(['working', 'starting', 'waiting'].every((s) => stoppable(s as never))).toBe(true)
-    expect(['idle', 'failed', 'stopped'].some((s) => stoppable(s as never))).toBe(false)
+    expect(['working', 'starting', 'waiting', 'unreachable'].every((s) => stoppable(s as never))).toBe(true)
+    expect(['idle', 'failed', 'stopped', 'cut'].some((s) => stoppable(s as never))).toBe(false)
+  })
+
+  test('a start its machine could not make as it was given points to its folder first, and to an older It only after', () => {
+    const words = failureWords('invalid', { app: 'Codex', machine: 'studio', folder: 'C:', mode: null, ranMs: null })
+    expect(words.happened).toBe(
+      'studio could not make that start as it was given, as where its folder is not a whole path there, such as /home/ana/notes or C:\\Users\\Ana\\notes.',
+    )
+    expect(words.remedies[0]).toBe('folder')
   })
 
   test('a thread T3 Code refused to open says so, and offers the app by itself', () => {
@@ -208,12 +300,18 @@ describe('where what the person typed has got to', () => {
     expect(deliveryOf('held', ws(), 'working', NOW, NOW)).toEqual({ is: 'waits' })
     expect(deliveryOf('dropped', ws(), 'working', NOW, NOW)).toEqual({ is: 'dropped' })
     expect(deliveryOf(null, ws(), 'working', NOW, NOW)).toBeUndefined()
+    expect(deliverySaid({ is: 'dropped' }, 'Claude Code')).toBe('Not given to Claude Code: you stopped it first')
   })
 
   test('one offered to a conversation that is not running waits until the agent can listen, after a moment', () => {
     expect(deliveryOf('waiting', ws(), 'idle', NOW - 1000, NOW)).toEqual({ is: 'sent' })
     expect(deliveryOf('waiting', ws(), 'idle', NOW - 10_000, NOW)).toEqual({ is: 'waits' })
-    expect(deliveryOf('waiting', ws(), 'working', NOW - 10_000, NOW)).toEqual({ is: 'sent' })
+  })
+
+  test('one held for a turn that is running says the agent gets it when it is free, as a click on its page does, and not that it has it', () => {
+    expect(deliveryOf('waiting', ws(), 'working', NOW - 1000, NOW)).toEqual({ is: 'sent' })
+    expect(deliveryOf('waiting', ws(), 'working', NOW - 10_000, NOW)).toEqual({ is: 'busy' })
+    expect(deliverySaid({ is: 'busy' }, 'Claude Code')).toBe('Sent. Claude Code is busy, and gets it when it is free')
   })
 
   test('what this browser still holds is shown at once as the person’s, sending, saved or refused', () => {
@@ -237,18 +335,35 @@ describe('where what the person typed has got to', () => {
 })
 
 describe('the seat', () => {
-  test('a call its agent made comes first, then a failure, then the agent at work, then waiting on the page', () => {
+  test('a call its agent made comes first, then a failure, then the agent at work, then what is not known, then its last words', () => {
     const call = { id: 'q', sentence: 'May I write it?', at: NOW, framed: true }
     expect(seatLine(ws({ call, waitsOn: 'call' }), 'working', NOW)).toEqual({ kind: 'call', text: 'May I write it?' })
-    expect(seatLine(ws({ failure: 'exited' }), 'failed', NOW).kind).toBe('failed')
+    // A call outlives the run's failure: it can still be answered
+    expect(seatLine(ws({ call, waitsOn: 'call', failure: 'exited' }), 'failed', NOW).kind).toBe('call')
+    expect(seatLine(ws({ failure: 'exited' }), 'failed', NOW)).toEqual({
+      kind: 'failed',
+      text: 'Claude Code could not start',
+      after: 'it ended before it said anything',
+    })
     expect(seatLine(ws({ doing: { text: 'Matching rows', at: NOW } }), 'working', NOW)).toEqual({ kind: 'working', text: 'Matching rows' })
+    expect(seatLine(ws(), 'unreachable', NOW)).toEqual({
+      kind: 'unreachable',
+      text: 'studio is not answering',
+      after: 'whether Claude Code is still at work is not known',
+    })
+    expect(seatLine(ws(), 'cut', NOW)).toEqual({ kind: 'cut', text: 'Cut off when It stopped', after: 'type to carry on' })
+    expect(seatLine(ws({ said: { text: 'Done', at: NOW - 240_000 } }), 'idle', NOW)).toEqual({ kind: 'idle', text: 'Done', after: '4 min' })
+  })
+
+  test('a turn that ended on its page without a call is said quietly, in the agent’s last words, and not as waiting for the person', () => {
     const face = { slug: 'looks', title: 'Three looks', version: 1 }
     expect(seatLine(ws({ face, waitsOn: 'page', said: { text: 'Pick one on the page', at: NOW } }), 'idle', NOW)).toEqual({
-      kind: 'needs',
-      text: 'Waiting for you on the page',
-      after: 'Pick one on the page',
+      kind: 'idle',
+      text: 'Pick one on the page',
+      after: 'now',
     })
-    expect(seatLine(ws({ said: { text: 'Done', at: NOW - 240_000 } }), 'idle', NOW)).toEqual({ kind: 'idle', text: 'Done', after: '4 min' })
+    expect(toneOf('idle', waitsForYou(ws({ face, waitsOn: 'page' })))).toBe('idle')
+    expect(stateWord('idle', waitsForYou(ws({ waitsOn: 'words' })))).toBe('has finished its turn')
   })
 
   test('only the owner’s own browsers type to it, stop it, answer, rename, pin, archive or send it to a screen', () => {
@@ -286,7 +401,14 @@ describe('continuing in a terminal', () => {
   test('a folder with spaces is quoted for the machine’s shell, and on Windows the drive goes with it', () => {
     expect(resumeCommand('codex', null, 'c1', '/home/sam/My Notes', 'linux')).toBe("cd ~/'My Notes' && codex resume c1")
     expect(resumeCommand('codex', null, 'c1', "/srv/it's", 'linux')).toBe("cd '/srv/it'\\''s' && codex resume c1")
-    expect(resumeCommand('codex', null, 'c1', 'C:\\Work\\My Notes', 'win32')).toBe('cd /d "C:\\Work\\My Notes" && codex resume c1')
+  })
+
+  test('on Windows it is two lines that Windows PowerShell, PowerShell 7 and cmd each run alike, into the folder on its drive', () => {
+    expect(resumeCommand('codex', null, 'c1', 'C:\\Work\\My Notes', 'win32')).toBe('pushd "C:\\Work\\My Notes"\ncodex resume c1')
+    expect(resumeCommand('claude-code', null, 'c1', "D:\\R&D's (old)", 'win32')).toBe('pushd "D:\\R&D\'s (old)"\nclaude --resume c1')
+    expect(startCommand('codex', 'C:\\x', null, 'win32')).toBe('pushd "C:\\x"\ncodex')
+    // No line joins two commands in a way one of the three shells refuses
+    for (const line of resumeCommand('codex', null, 'c1', 'C:\\a b', 'win32')!.split('\n')) expect(line).not.toMatch(/&&|;|\/d\b/)
   })
 
   test('there is none without a conversation, nor for one a T3 Code thread holds, nor for an app It does not know', () => {

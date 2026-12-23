@@ -16,7 +16,7 @@ import { sha256 } from './lib/hash'
 import { rateLimit } from './lib/limits'
 import { kind, log } from './lib/log'
 import { mint } from './lib/signing'
-import { isFor } from './notifications'
+import { isFor, shownIn } from './notifications'
 
 export const subscribe = mutation({
   args: { key: v.string(), endpoint: v.string(), p256dh: v.string(), auth: v.string() },
@@ -94,18 +94,19 @@ export const _targets = internalQuery({
       .query('displays')
       .withIndex('by_user', (q) => q.eq('userId', n.userId))
       .take(50)
-    const slug = artifact?.slug
     const already = new Set<string>(n.pushedTo ?? [])
     const targets = []
     for (const d of displays) {
       if (!d.push || d.agentsOff || already.has(d._id) || !isFor(n, d) || openNow(d, await seenOf(ctx, d), now)) continue
       if (await paired(ctx, d)) targets.push({ displayId: d._id, push: d.push })
     }
+    // Where it is opened, as the tray opens it: the workspace that shows what it speaks of, or else its page
+    const workspace = artifact ? await shownIn(ctx, n, artifact) : null
     return {
       id: n._id,
       body: n.text,
       // A path, and never a whole address: the display opens it at whatever address it reaches the site by
-      url: slug ? `/p/${slug}` : '/',
+      url: workspace ? `/w/${workspace}` : artifact ? `/p/${artifact.slug}` : '/',
       targets,
     }
   },

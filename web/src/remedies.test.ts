@@ -111,7 +111,7 @@ describe('a failed start, as its workspace offers to put it right', () => {
     answers['workspaces:start'] = { key: 'wagainaaaaaaaaaaaaaa' }
     await shown()
     expect(host.querySelector('.happened')!.textContent).toBe(
-      'Claude Code started on studio and stopped with code 1 a second later, before it said anything through It.',
+      'Claude Code started on studio and stopped a second later, with code 1, before it said anything through It.',
     )
     expect(host.querySelector('.todo')!.textContent).toContain('The file sent with the first try, sketch.png, cannot be sent again.')
     expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Try again', 'Start it with Codex instead', 'Change the folder'])

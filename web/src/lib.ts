@@ -1,6 +1,6 @@
 // Small things the whole site shares: the backend's functions, this browser's display key,
 // where a page is shown, the address bar, and how a refusal from the backend reads.
-import { BackendClock, type ClockReading } from '@it/protocol'
+import { BackendClock, CLOCK_TRIP_MS, type ClockReading } from '@it/protocol'
 import { ConvexError } from 'convex/values'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { hasPending, watchPending } from './pending'
@@ -211,13 +211,38 @@ export function letGoElsewhere(e: StorageEvent): boolean {
   return true
 }
 
-// That this tab has just had everything erased, for the screen it then shows to say so. Kept in
-// the tab's memory and nowhere else: it is said once, to the person who asked for it.
+// That everything was erased from this browser, for the screen that says how to pair to say what
+// to run first: to set It up again, which `it site` alone does not do. It is in the memory of
+// each tab until the browser is paired again, and in the browser's storage only for the moment in
+// which the other tabs are told, as a letting go is: once everything was erased, nothing is left there.
+const ERASED = 'it.erased'
 let erased = false
-export const noteErased = () => {
-  erased = true
+const erasedHearers = new Set<() => void>()
+const tellErased = (is: boolean): void => {
+  erased = is
+  try {
+    localStorage.setItem(ERASED, is ? '1' : '0')
+    localStorage.removeItem(ERASED)
+  } catch {}
 }
-export const wasErasedHere = () => erased
+window.addEventListener('storage', (e: StorageEvent) => {
+  if (e.key !== ERASED || e.newValue === null) return
+  erased = e.newValue === '1'
+  for (const fn of [...erasedHearers]) fn()
+})
+/** Everything was erased here. The browser's other tabs are told where the browser is still the erased person's (`shared`). */
+export const noteErased = (shared = true): void => {
+  if (shared) tellErased(true)
+  else erased = true
+}
+export const wasErasedHere = (): boolean => erased
+/** The browser has been paired again: what was said of an erasing is said no more, in any of its tabs. */
+export const erasedNoMore = (): void => tellErased(false)
+/** Tells whoever asks when another tab says that everything was erased, or no more. */
+export const watchErased = (fn: () => void): (() => void) => {
+  erasedHearers.add(fn)
+  return () => void erasedHearers.delete(fn)
+}
 
 // ---------- starting again ----------
 
@@ -364,7 +389,11 @@ export const learnClock = (serverNow: number, trip?: { sent: ClockReading; back:
     skew = Date.now() - serverNow
     return
   }
-  skew = trip.back.wall - (serverNow + (trip.back.mono - trip.sent.mono) / 2)
+  // Not from an answer that took longer than a clock can be told by, as one asked as the line went
+  // and answered once it was back: its middle is no time the backend said it at, and the time
+  // judged by it ran ahead by half the outage
+  const took = trip.back.mono - trip.sent.mono
+  if (took >= 0 && took <= CLOCK_TRIP_MS) skew = trip.back.wall - (serverNow + took / 2)
   if (clock.learn(serverNow, trip.sent, trip.back)) for (const learned of [...clockLearned]) learned()
 }
 /** What is told each time the backend's clock is learned from a heartbeat. */

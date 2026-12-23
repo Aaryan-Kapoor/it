@@ -484,10 +484,11 @@ describe('the whole site, paired, on plain http', () => {
     await key(document.activeElement!, 'Escape')
     expect(host.querySelector('.finder-input')).toBeNull()
 
-    // The tour's sentence, copied
+    // What the tour's button offers, copied: with no agent app connected on the machine, the
+    // command that connects one, since nothing said to an agent could bring the tour
     await press('Take the tour')
     await press('Copy', host.querySelector('.modal-panel')!)
-    expect(copied).toEqual(['Give me the It tour.'])
+    expect(copied).toEqual(['it setup'])
     expect(host.querySelector('.modal-panel .copyable-btn')?.textContent).toBe('Copied')
     await key(document, 'Escape')
     expect(host.querySelector('.modal-panel')).toBeNull()

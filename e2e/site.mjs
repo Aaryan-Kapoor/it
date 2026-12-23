@@ -222,8 +222,28 @@ export async function launch({ kind = BROWSER, context: contextOptions = {} } = 
       tab: m.page() ?? undefined,
     })
   })
+  // Each asking for a still copy of a page, with whether it was answered on the connection it went
+  // out on. One that was not is lost as that connection is cut: the client writes that as an error
+  // of its own, and the site asks for the copy again a while later
+  const stillsAsked = new Set()
+  context.on('page', (tab) =>
+    tab.on('websocket', (ws) => {
+      const here = new Map()
+      const read = ({ payload }, what) => (typeof payload === 'string' && payload.includes(what) ? JSON.parse(payload) : undefined)
+      ws.on('framesent', (frame) => {
+        const asked = read(frame, '"pictures:still"')
+        if (asked?.type !== 'Action') return
+        here.set(asked.requestId, asked)
+        stillsAsked.add(asked)
+      })
+      ws.on('framereceived', (frame) => {
+        const answer = read(frame, '"ActionResponse"')
+        if (answer) stillsAsked.delete(here.get(answer.requestId))
+      })
+    }),
+  )
   const page = await context.newPage()
-  return { browser, context, page, problems, said, leaked, unanswered, exchanges }
+  return { browser, context, page, problems, said, leaked, unanswered, exchanges, stillsLost: () => stillsAsked.size }
 }
 
 // ---------- when a browser names a session ----------

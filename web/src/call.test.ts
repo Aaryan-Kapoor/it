@@ -16,12 +16,17 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 const asked: { fn: string; args: Record<string, any> }[] = []
 /** What the backend answers the next answer with, in place of taking it. */
 let refuse: unknown
+/** Whether It can be reached, and, while it cannot, what lets an answer through once it can. */
+let online = true
+let through: (() => void) | null = null
 const client = {
-  connectionState: () => ({ isWebSocketConnected: true }),
+  connectionState: () => ({ isWebSocketConnected: online }),
   mutation: vi.fn(async (fn: unknown, args: Record<string, any>) => {
     const name = getFunctionName(fn as never)
     asked.push({ fn: name, args })
-    if (name === 'attention:answer' && refuse) throw refuse
+    if ((name === 'attention:answer' || name === 'attention:putAway') && !online) await new Promise<void>((r) => (through = r))
+    if ((name === 'attention:answer' || name === 'attention:putAway') && refuse) throw refuse
+    if (name === 'attention:putAway') return { putAway: true }
     if (name === 'attention:answer') return { actionId: 'action-1' }
     return { mountId: `mount-${asked.filter((a) => a.fn === name).length}`, version: 3 }
   }),
@@ -39,6 +44,12 @@ vi.mock('convex/react', () => ({
     if (seenFails) throw new Error('offline')
     return { ended: true }
   },
+}))
+/** Whether the backend puts a call away, which an older one does not. */
+let putsAway = true
+vi.mock('./lib', async (original) => ({
+  ...(await original<typeof import('./lib')>()),
+  useBackendTakes: (form: string) => form !== 'attention.putAway' || putsAway,
 }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -101,6 +112,9 @@ beforeEach(() => {
   seenAsked.length = 0
   seenFails = false
   refuse = undefined
+  putsAway = true
+  online = true
+  through = null
   answered = 0
   localStorage.clear()
   localStorage.setItem('it.display', 'a-display-key-000001')
@@ -389,6 +403,93 @@ describe('a call as it is shown', () => {
     expect([card().dataset.fresh, card().dataset.answered]).toEqual(['true', undefined])
     await wait(CALL_STILL_MS + 50)
     expect(card().dataset.fresh).toBeUndefined()
+  })
+
+  test('answered while It cannot be reached, says so at its head until It is, and then says Sent', async () => {
+    const { CallCard, CALL_WAITS } = await import('./call')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(CallCard, { call: CALL } as never)))
+    const since = () => host.querySelector('.call-since')!.textContent
+    await arrived(() => frame() !== null)
+    const { port } = await greeted()
+    online = false
+    await send(port, action('delete'))
+    expect(since()).toBe('Waiting for It')
+    expect(host.querySelector('.call-since')!.getAttribute('title')).toBe(CALL_WAITS)
+    online = true
+    await act(async () => through?.())
+    await arrived(() => since() === 'Sent')
+  })
+})
+
+describe('putting a call away', () => {
+  const draw = async (props: Record<string, unknown> = {}) => {
+    const { CallCard } = await import('./call')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(CallCard, { call: CALL, ...props } as never)))
+  }
+  const cross = () => host.querySelector<HTMLButtonElement>('.call-put-away')
+  const since = () => host.querySelector('.call-since')!.textContent
+  const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))))
+  const putAways = () => asked.filter((a) => a.fn === 'attention:putAway').map((a) => a.args.call)
+
+  test('is a cross at its head that takes no press while it has only just come; pressed, It is asked, the head says Put away, and its small page takes nothing more', async () => {
+    const { CALL_STILL_MS, PUT_AWAY_SAYS } = await import('./call')
+    await draw()
+    expect([cross()!.getAttribute('aria-label'), cross()!.getAttribute('aria-description')]).toEqual(['Put away', PUT_AWAY_SAYS])
+    // Just come onto the screen: a press meant for what was there before puts nothing away
+    expect(cross()!.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => cross()!.click())
+    expect(putAways()).toEqual([])
+    await wait(CALL_STILL_MS + 50)
+    await act(async () => cross()!.click())
+    expect(putAways()).toEqual([CALL.id])
+    expect(since()).toBe('Put away')
+    expect((host.querySelector('.call') as HTMLElement).dataset.away).toBe('true')
+    expect(cross()).toBeNull()
+  })
+
+  test('while It cannot be reached, says so at its head until It is, and then Put away', async () => {
+    const { CALL_STILL_MS, PUT_AWAY_WAITS } = await import('./call')
+    await draw()
+    await wait(CALL_STILL_MS + 50)
+    online = false
+    await act(async () => cross()!.click())
+    expect(since()).toBe('Waiting for It')
+    expect(host.querySelector('.call-since')!.getAttribute('title')).toBe(PUT_AWAY_WAITS)
+    online = true
+    await act(async () => through?.())
+    await arrived(() => since() === 'Put away')
+  })
+
+  test('answered, put away or taken back elsewhere first, is gone with nothing said; refused for another reason, it is open again', async () => {
+    const { CALL_STILL_MS } = await import('./call')
+    await draw()
+    await wait(CALL_STILL_MS + 50)
+    refuse = new ConvexError({ code: 'conflict', message: 'That call is no longer open.', closed: true })
+    await act(async () => cross()!.click())
+    await wait(10)
+    expect(since()).toBe('Put away')
+    act(() => root.unmount())
+    host.remove()
+    await draw()
+    await wait(CALL_STILL_MS + 50)
+    refuse = new ConvexError({ code: 'limit', message: 'Too many.' })
+    await act(async () => cross()!.click())
+    await arrived(() => cross() !== null)
+    expect(since()).not.toBe('Put away')
+  })
+
+  test('is offered nowhere this browser cannot answer the call, and by no backend that puts none away', async () => {
+    await draw({ shows: false })
+    expect(cross()).toBeNull()
+    act(() => root.unmount())
+    host.remove()
+    putsAway = false
+    await draw()
+    expect(cross()).toBeNull()
   })
 })
 

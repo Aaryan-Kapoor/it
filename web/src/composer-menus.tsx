@@ -5,13 +5,13 @@
 // be chosen is dim, with what is true of it at its row's edge. A choice made closes its menu and
 // gives the keys back, an effort as much as a model, and in the model's menu the arrows to the
 // left and right change the effort.
-import { type KeyboardEvent, type ReactNode, useState } from 'react'
-import { AppMark } from './appmark'
+import { type KeyboardEvent, type ReactNode, useId, useState } from 'react'
+import { AppMark, appName } from './appmark'
 import type { Choices } from './composer-choices'
 import { type Asking, defaultName, favouriteRows, isFavourite, type ModelRow, machineState, modelRows, modelsFound, screenChoices } from './composer-data'
 import { Glyph, type GlyphName } from './glyphs'
 import { Pop, type PopRow, PopRows, usePhone } from './pop'
-import { effortLabel, looksLikePath, type ScreenRow } from './start-data'
+import { effortLabel, looksLikePath, type ScreenRow, wholePathLike } from './start-data'
 
 /** A menu of the composer, by what it chooses. */
 export type MenuName = 'model' | 'asks' | 'machine' | 'folder' | 'show' | 'plus'
@@ -21,7 +21,22 @@ interface MenuProps {
   anchor: HTMLElement | null
   /** Opened under its control, as Settings has them. */
   below?: boolean
+  /** Why Start opened it rather than starting, said at its top until it closes. */
+  said?: string | null
   onClose: (refocus: boolean) => void
+}
+
+/**
+ * What a menu says, in a line of its own: why Start opened it, or what is in the way of what is
+ * typed in it. A reader of the screen hears it as the menu opens, and again as it changes: it is
+ * kept in its place while it says nothing, so that what it comes to say is heard.
+ */
+function MenuSaid({ id, text, alert = false }: { id: string; text: ReactNode; alert?: boolean }) {
+  return (
+    <p id={id} className="pop-said" role={alert ? 'alert' : 'status'}>
+      {text}
+    </p>
+  )
 }
 
 /** An agent app's mark in its small box, as it stands before a model's name. */
@@ -60,8 +75,9 @@ export function machineSaid(c: Choices, now: number): string {
 
 const FAVOURITES = '★'
 
-export function ModelMenu({ c, anchor, below, onClose }: MenuProps) {
+export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
   const phone = usePhone()
+  const why = useId()
   const [view, setView] = useState<string>(c.app?.harness ?? FAVOURITES)
   const [q, setQ] = useState('')
   const typed = q.trim()
@@ -108,7 +124,7 @@ export function ModelMenu({ c, anchor, below, onClose }: MenuProps) {
     if (next && next !== c.effort) c.chooseEffort(next)
   }
   return (
-    <Pop anchor={anchor} below={below} label="Model" className="pop--model" onClose={onClose} onKey={turn}>
+    <Pop anchor={anchor} below={below} label="Model" className="pop--model" describedBy={said ? why : undefined} onClose={onClose} onKey={turn}>
       <div className="pop-side">
         {side(
           FAVOURITES,
@@ -131,6 +147,7 @@ export function ModelMenu({ c, anchor, below, onClose }: MenuProps) {
         )}
       </div>
       <div className="pop-main">
+        {said && <MenuSaid id={why} text={said} alert />}
         <label className="pop-field pop-search">
           <Glyph name="search" size={15} />
           <input
@@ -212,7 +229,8 @@ export function AsksMenu({ c, anchor, below, onClose }: MenuProps) {
 
 // ---------- the machine ----------
 
-export function MachineMenu({ c, anchor, below, onClose }: MenuProps) {
+export function MachineMenu({ c, anchor, below, said, onClose }: MenuProps) {
+  const why = useId()
   const rows: PopRow[] = c.machineRows.map((m) => ({
     key: m.id,
     label: m.name,
@@ -225,7 +243,8 @@ export function MachineMenu({ c, anchor, below, onClose }: MenuProps) {
     },
   }))
   return (
-    <Pop anchor={anchor} below={below} label="Machine" onClose={onClose}>
+    <Pop anchor={anchor} below={below} label="Machine" describedBy={said ? why : undefined} onClose={onClose}>
+      {said && <MenuSaid id={why} text={said} alert />}
       <PopRows rows={rows} />
       {c.t3Offered && (
         <div className="pop-switch">
@@ -241,13 +260,27 @@ export function MachineMenu({ c, anchor, below, onClose }: MenuProps) {
 
 export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
   const [q, setQ] = useState('')
+  const hint = useId()
   const typed = q.trim()
   const all = c.folders.map((f) => f.path)
   if (c.folder && !all.includes(c.folder)) all.unshift(c.folder)
   const shown = typed ? all.filter((p) => p.toLowerCase().includes(typed.toLowerCase())) : all
-  // What is typed as a path of its own is offered as the folder to use
-  const want = typed.replace(/[\\/]+$/, '') || typed
-  const own = looksLikePath(q) && (want.length > 1 || want === '~') && !all.includes(want) ? want : null
+  // What is typed as a whole path on that machine is offered as the folder to use, without the
+  // strokes at its end but one that is its root's (`C:\`)
+  const system = c.machine?.system
+  const want = typed.replace(/([^\\/:])[\\/]+$/, '$1')
+  const whole = looksLikePath(typed, system)
+  const own = whole && (want.length > 1 || want === '~') && !all.includes(want) ? want : null
+  // Where no folder is chosen yet, it says what one is for; where what is typed is no whole path and matches none, how to write one
+  const app = c.app ? appName(c.app.harness) : 'the agent'
+  const said =
+    typed && !whole && !shown.length ? (
+      <>
+        Type the whole path, such as <bdi className="pop-mono">{wholePathLike(typed, system)}</bdi>
+      </>
+    ) : !c.folder ? (
+      `Choose the folder ${app} works in, or type its whole path. It makes the folder if it is not there yet.`
+    ) : null
   const choose = (path: string) => {
     c.chooseFolder(path)
     onClose(true)
@@ -261,13 +294,14 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
     run: () => choose(p),
   }))
   return (
-    <Pop anchor={anchor} below={below} label="Folder" onClose={onClose}>
+    <Pop anchor={anchor} below={below} label="Folder" describedBy={hint} onClose={onClose}>
       <input
         className="pop-field pop-mono"
         type="text"
         value={q}
         placeholder="Path"
         aria-label="Path"
+        aria-describedby={hint}
         spellCheck={false}
         autoComplete="off"
         autoCapitalize="off"
@@ -280,6 +314,7 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
           choose(first)
         }}
       />
+      <MenuSaid id={hint} text={said} />
       <PopRows rows={rows} />
     </Pop>
   )

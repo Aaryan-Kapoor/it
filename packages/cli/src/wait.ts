@@ -35,6 +35,10 @@ export interface Listed {
   workspace?: string
   /** The call it answers, in the agent's own sentence, where the small page of a call sent it (`it attention`). */
   call?: { sentence: string }
+  /** Typed while a call of the agent's was open, which what is typed leaves open: its sentence, and the page's id where it is a page's. */
+  callOpen?: { sentence: string; id?: string }
+  /** Done after the person put a call of the agent's away unanswered, in its sentence. */
+  callPutAway?: { sentence: string }
 }
 /** A click as this program prints it for an agent. */
 export const printed = (c: Listed) => ({
@@ -72,6 +76,9 @@ export const printed = (c: Listed) => ({
           answer: `They typed this in the box above the ${NOUN.one} and are looking at that ${NOUN.one}, not at the chat: answer there, by changing the ${NOUN.one} or with \`it say ${c.artifact} "…"\`.`,
         }
       : {}),
+  // A call of the agent's that the person put away unanswered before this, and one still open as they typed it, with how to take it back
+  ...(c.callPutAway ? { yourCallWasPutAway: c.callPutAway.sentence } : {}),
+  ...(c.callOpen ? { yourCallIsOpen: c.callOpen.sentence, takeItBackWith: `it attention --off${c.callOpen.id ? ` --id ${c.callOpen.id}` : ''}` } : {}),
   // Which version of the page, and which revision of its state, the person was looking at
   ...(c.version === undefined ? {} : { version: c.version }),
   ...(c.stateRevision === undefined ? {} : { stateRevision: c.stateRevision }),
