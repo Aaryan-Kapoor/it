@@ -308,7 +308,8 @@ function NotPaired() {
             This browser is signed out. A page that was open on this display may go on working for a moment yet; close its tab to be sure.
           </p>
         )}
-        {note !== '1' && endedHere === 'elsewhere' && (
+        {/* Not where everything was erased, which is why it was signed out and is said below */}
+        {note !== '1' && !erased && endedHere === 'elsewhere' && (
           <p className="door-note" role="status">
             This browser was signed out from another tab or another of your browsers, as when this display is forgotten there. Pair it again to use it.
           </p>

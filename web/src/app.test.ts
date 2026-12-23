@@ -2046,6 +2046,8 @@ describe('erasing everything', () => {
     })
     const commands = () => [...host.querySelectorAll('.copyable-text')].map((c) => c.textContent)
     expect(host.textContent).toContain('Everything It held is being erased.')
+    // And that alone: not also that it was signed out from elsewhere, to be paired again as it was
+    expect(host.querySelectorAll('.door-note')).toHaveLength(1)
     expect(commands()).toEqual(['it setup', 'it site'])
     expect(localStorage.getItem('it.erased')).toBeNull()
     // Paired again in another tab, it is said no more
