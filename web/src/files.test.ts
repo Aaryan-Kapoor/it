@@ -269,6 +269,22 @@ describe('a click with files', () => {
     expect(bytes.held.size).toBe(0)
   })
 
+  test('left by a tab that has gone, and not sent for want of a connection for its files, it still goes before what is done after it', async () => {
+    const b = it()
+    let there = true
+    b.state.door = () => 'offline'
+    const done = submit(b.client, 'alice', 'page1', envelope('click-files-06'), () => there, undefined, [photo(300)])
+    await vi.waitFor(() => expect(b.state.prepared.length).toBeGreaterThan(0))
+    there = false
+    await expect(done).rejects.toBeInstanceOf(ConvexError)
+    const next = submit(b.client, 'alice', 'page1', envelope('click-after-07'))
+    await new Promise((r) => setTimeout(r, 300))
+    expect(b.state.submitted).toEqual([])
+    b.state.door = () => 200
+    await next
+    expect(b.state.submitted.map((c) => (c.envelope as Sent).clientActionId)).toEqual(['click-files-06', 'click-after-07'])
+  })
+
   test('is not sent and not kept where its files are no longer kept in this browser', async () => {
     const b = it()
     const key = 'it.outbox.alice.page1.click-files-05'

@@ -981,8 +981,8 @@ async function lineOpen(line: Line): Promise<void> {
 
 // What an earlier tab left here unsent, or another tab of this browser is sending, goes before
 // what was done on the page after it, for no longer than what is before it in this tab. What was
-// waited for as long as that holds up nothing any more, nor does what met trouble: it is tried
-// again later, and what is behind it goes meanwhile.
+// waited for as long as that holds up nothing any more, nor does what It met trouble with: it is
+// tried again later, and what is behind it goes meanwhile.
 const holdsUpNothing = new Set<string>()
 /**
  * The clicks kept here for a page that go before one made at `at`. Of those that this tab is
@@ -1006,8 +1006,11 @@ function soonerOrLater(ms: number): Promise<void> {
     const timer = setTimeout(done, ms)
   })
 }
-/** Forgets which clicks hold up nothing, of those that are kept here no more. */
+/** How often in a row the files of a click kept here could not be brought to It for want of a connection. */
+const cutOff = new Map<string, number>()
+/** Forgets what is known so of clicks that are kept here no more. */
 function tidyPassed(): void {
+  for (const key of cutOff.keys()) if (localStorage.getItem(key) === null) cutOff.delete(key)
   for (const key of holdsUpNothing) if (localStorage.getItem(key) === null) holdsUpNothing.delete(key)
 }
 /** When a click is made, later than every one made in this tab before it: two made in one millisecond keep their order. */
@@ -1925,14 +1928,21 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
         const outcome = shared
           ? await shared.request(key, { ifAvailable: true }, async (lock) => (lock ? replay(convex, user, key) : 'busy'))
           : await replay(convex, user, key)
-        if (outcome === 'trouble') {
+        if (outcome === 'away') {
+          // Only the way to It was cut: tried again soon, and what was made after it waits for it as for any
+          const tries = (cutOff.get(key) ?? 0) + 1
+          cutOff.set(key, tries)
+          const wait = Math.min(1000 * 2 ** (tries - 1), 60_000)
+          stepped.set(key, Date.now() + wait)
+          sooner(wait)
+        } else if (outcome === 'trouble') {
           // Left for a while and tried again, a little longer each time: trouble passes, and a
           // click must not wait on it for as long as some other page is being told to slow down
           const tries = (troubles.get(key) ?? 0) + 1
           troubles.set(key, tries)
           stepped.set(key, Date.now() + Math.min(5000 * 2 ** (tries - 1), 60_000))
           met = true
-          // What was made after it goes meanwhile
+          // It is something about this one click, as far as is known here: what was made after it goes meanwhile
           holdsUpNothing.add(key)
           changed()
         } else if (outcome === 'busy') {
@@ -2011,10 +2021,10 @@ export function recoverLeftovers(convex: ConvexReactClient, user: string): () =>
 /**
  * Sends one kept click again, as the person it belongs to. Says what became of it: 'done' when
  * it is kept no more (accepted, refused for good, or already gone), a number of milliseconds
- * to wait when told to slow down, 'trouble' when it should be left for later, and 'stop' when
- * the browser is paired for someone else.
+ * to wait when told to slow down, 'away' when its files could not be brought to It, 'trouble'
+ * when it should be left for later, and 'stop' when the browser is paired for someone else.
  */
-async function replay(convex: ConvexReactClient, user: string, key: string): Promise<'done' | 'trouble' | 'stop' | number> {
+async function replay(convex: ConvexReactClient, user: string, key: string): Promise<'done' | 'away' | 'trouble' | 'stop' | number> {
   const pairing = thisPairing()
   const mine = () => stillPairedFor(user, pairing)
   let entry: Entry
@@ -2059,6 +2069,8 @@ async function replay(convex: ConvexReactClient, user: string, key: string): Pro
     }
     // Told to slow down: waited out, and the same click is tried again
     if (refusal(err).code === 'rate_limited') return Math.min(waitFor(err), 60_000)
+    // Its files, which go by requests of their own, could not be sent for want of a connection
+    if (entry.files?.length && refusal(err).code === 'unavailable') return 'away'
     // Not paired at this moment, the backend in trouble, the page's queue full, or
     // something about this one entry: it waits, and the ones behind it are tried
     return 'trouble'
