@@ -181,7 +181,7 @@ describe('What’s new', () => {
     expect(host.querySelectorAll('.wn-stage .wn-look-screen')).toHaveLength(3)
     await click(button('Next'))
     expect(title()).toBe('Smoother scrolling')
-    expect(line()).toBe('Cards show a still picture of a page once you have opened it; a page drawn by its scripts gets one only where It runs on Linux.')
+    expect(line()).toBe('Cards show a still picture of each page, opened or not; a page drawn by its scripts needs a browser on the computer It runs on.')
     // Each card a picture of its page, with its name under it and not in its place
     expect(host.querySelectorAll('.wn-speed .wn-speed-page')).toHaveLength(9)
     expect([...host.querySelectorAll('.wn-speed-page')].every((p) => p.textContent === '')).toBe(true)
