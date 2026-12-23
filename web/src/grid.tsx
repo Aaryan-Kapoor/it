@@ -14,6 +14,7 @@ import { useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { copy, IconLink, IconMore, IconPin } from './brand'
 import { noteStayed, stayKept } from './composer-data'
+import { useAsk } from './dialog'
 import { Glyph } from './glyphs'
 import {
   arranged,
@@ -102,11 +103,12 @@ export function PagesGrid({
   /** The card of what was just started, which gets the keys once the grid has it. */
   const [fresh, setFresh] = useState<string | null>(null)
   /**
-   * The place of a card that left the grid by a press on its tray, with where that press was. It
+   * The place of a card that left the grid by a press on its tray, with where that press was, or
+   * null where the pointer has gone on to answer the question asked first and rests there. It
    * is kept empty until the pointer moves, so that the cards after it do not close up under a
    * pointer at rest, with the same button of the next card's tray under it for a second press.
    */
-  const [gap, setGap] = useState<{ key: string; at: number; x: number; y: number; for: string } | null>(null)
+  const [gap, setGap] = useState<{ key: string; at: number; from: [number, number] | null; for: string } | null>(null)
 
   const organize = useMutation(api.artifacts.organize)
   const remove = useMutation(api.artifacts.remove)
@@ -115,6 +117,7 @@ export function PagesGrid({
   const archive = useMutation(api.workspaces.archive)
   const unarchive = useMutation(api.workspaces.unarchive)
   const failed = (err: unknown) => say(refusal(err).message, 'error')
+  const [ask, asking] = useAsk()
 
   const ready = pages !== undefined && list !== undefined
   const all = useMemo(() => (ready ? cardsOf(pages, list, screens, now, seen) : []), [ready, pages, list, screens, now, seen])
@@ -148,6 +151,9 @@ export function PagesGrid({
     held.current.order = got.order
     return got.cards
   }, [ready, all, filter, app, query, sort, liveFirst, drawnFor])
+  /** The cards as they lie now, for what goes on once a question asked over them is answered. */
+  const laidNow = useRef({ shown, drawnFor })
+  laidNow.current = { shown, drawnFor }
 
   // The keys are on the card that was open, once the grid is back and has it
   const hasCards = shown.length > 0
@@ -217,7 +223,11 @@ export function PagesGrid({
   useEffect(() => {
     if (!gap) return
     // The browser says a pointer moved where it was only the cards that moved under it: only a move away from where it was counts
-    const moved = (e: PointerEvent) => Math.hypot(e.clientX - gap.x, e.clientY - gap.y) > 4 && setGap(null)
+    let from = gap.from
+    const moved = (e: PointerEvent) => {
+      from ??= [e.clientX, e.clientY]
+      if (Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) setGap(null)
+    }
     document.addEventListener('pointermove', moved)
     return () => document.removeEventListener('pointermove', moved)
   }, [gap])
@@ -260,21 +270,23 @@ export function PagesGrid({
     const { key, title } = c.workspace!
     archive({ key }).then(() => sayArchived(title, () => unarchive({ key })), failed)
   }
-  const deleteIt = (c: GridCard): boolean => {
-    if (!confirm(`Delete “${c.title}”? It will leave every display.`)) return false
+  const deleteIt = async (c: GridCard): Promise<boolean> => {
+    if (!(await ask({ title: `Delete “${c.title}”?`, said: 'It will leave every display.', act: 'Delete', danger: true }))) return false
     void remove({ artifactId: c.page!.id as Id<'artifacts'> }).catch(failed)
     return true
   }
   /** A card leaves the grid with the keys on it: they go to the card that comes into its place, or else the one before it. */
   const handOn = (c: GridCard) => {
+    const { shown } = laidNow.current
     const at = shown.findIndex((s) => s.key === c.key)
     const next = shown[at + 1] ?? shown[at - 1]
     if (at >= 0 && next) cardEl(grid.current, next.key)?.focus()
   }
   /** A card leaves the grid by a press of a pointer that can rest over the next: its place is kept until the pointer moves. */
-  const keepPlace = (c: GridCard, e: { detail: number; clientX: number; clientY: number; nativeEvent: Event }) => {
+  const keepPlace = (c: GridCard, e: { detail: number; clientX: number; clientY: number; nativeEvent: Event }, asked = false) => {
     if (e.detail === 0 || (e.nativeEvent as PointerEvent).pointerType === 'touch') return
-    setGap({ key: c.key, at: shown.findIndex((s) => s.key === c.key), x: e.clientX, y: e.clientY, for: drawnFor })
+    const { shown, drawnFor } = laidNow.current
+    setGap({ key: c.key, at: shown.findIndex((s) => s.key === c.key), from: asked ? null : [e.clientX, e.clientY], for: drawnFor })
   }
   const canPin = (c: GridCard) => !c.workspace || pins
   const rowsFor = (c: GridCard, keys: boolean): MenuRow[] => [
@@ -307,8 +319,8 @@ export function PagesGrid({
         }
       : {
           label: 'Delete',
-          run: () => {
-            if (!deleteIt(c)) backTo(c.key)
+          run: async () => {
+            if (!(await deleteIt(c))) backTo(c.key)
             else if (keys) handOn(c)
           },
         },
@@ -501,10 +513,10 @@ export function PagesGrid({
                               className="card-action card-action--danger"
                               title="Delete"
                               aria-label="Delete"
-                              onClick={(e) => {
+                              onClick={async (e) => {
                                 const from = e.currentTarget
-                                if (deleteIt(c)) {
-                                  keepPlace(c, e)
+                                if (await deleteIt(c)) {
+                                  keepPlace(c, e, true)
                                   if (e.detail === 0) handOn(c)
                                 }
                                 closeTray(from)
@@ -544,6 +556,7 @@ export function PagesGrid({
         />
       )}
       {cardMenu && menuCard && <Menu label={menuCard.title} at={cardMenu.at} onClose={closeCardMenu} rows={rowsFor(menuCard, cardMenu.keys)} />}
+      {asking}
     </>
   )
 }
