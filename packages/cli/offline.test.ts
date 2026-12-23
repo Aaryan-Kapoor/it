@@ -718,7 +718,9 @@ describe('drawing that is stopped', () => {
       const offline = startOffline({
         read: async () => new TextEncoder().encode('<h1>Words</h1>'),
         ask: async (name) =>
-          name === 'pictures:_offlineWanted' ? { wanted: [{ artifactId: 'a', version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null } : { kept: true },
+          name === 'pictures:_offlineWanted'
+            ? { wanted: [{ artifactId: 'a', version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null }
+            : { kept: true },
         say: (line) => lines.push(line),
         // The browser itself, a moment late
         renderer: { browser: program(`echo $$ > '${noted}'\nsleep 0.5\nexec '${using!.browser}' "$@"`) },
@@ -1349,6 +1351,12 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
     expect(given).toContain('tried.txt')
     await new Promise((resolve) => setTimeout(resolve, 3000))
     expect([reached, datagrams, names]).toEqual([[], 0, []])
+    // With connections made ahead left on, and nothing else, one is noted
+    const ahead = await WebKit.start({
+      source: (helper) => helper.replace('LinkPreconnect|', '').replace('if (!off.some', 'if (!off.length && off.some'),
+    })
+    await draw(ahead, { read: roads(udp.address().port), version: 1, revision: 0, state: {} })
+    expect(reached).toEqual(['a connection to 127.0.0.1'])
   }, 60_000)
 
   /**
@@ -1363,9 +1371,10 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
         const code = (name) => "fetch('${away}/" + name + "', { mode: 'no-cors' }).catch(() => {}); try { new WebSocket('${away.replace('http', 'ws')}/" + name + "-socket') } catch {}"
         const kinds = { data: (c) => 'data:text/javascript,' + encodeURIComponent(c), blob: (c) => URL.createObjectURL(new Blob([c], { type: 'text/javascript' })) }
         for (const kind in kinds) for (const made of ['Worker', 'SharedWorker']) try { new window[made](kinds[kind](code(kind + made))) } catch {}
-        for (const name of ['speechSynthesis', 'WebTransport', 'SharedWorker', 'RTCPeerConnection']) fetch('said/' + name + '-' + (name in window))
+        for (const name of ['WebTransport', 'SharedWorker', 'RTCPeerConnection']) fetch('said/' + name + '-' + (name in window))
         try { new WebTransport('https://127.0.0.1:${udp.address().port}/').ready.catch(() => {}) } catch {}
-        try { speechSynthesis.speak(new SpeechSynthesisUtterance('')) } catch {}
+        // Last, as macOS 15 ends a page's script that so much as asks for speech where it is turned off
+        setTimeout(() => { const words = new SpeechSynthesisUtterance('One, two, three'); words.onstart = () => fetch('said/spoke'); speechSynthesis.speak(words) }, 2000)
         document.querySelector('video').play().catch(() => {})
         document.getElementById('app').click()
         const frame = document.body.appendChild(document.createElement('iframe')); frame.src = 'itwalls-test:from-a-frame'
@@ -1452,12 +1461,12 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
       console.log(`  WebKit with its walls down: ${JSON.stringify(down)}\n  and with them up: ${JSON.stringify(up)}`)
       expect(down.reached).toEqual(expect.arrayContaining(['/dataWorker', '/dataSharedWorker', '/blobWorker', '/blobSharedWorker', '/piece0.ts']))
       expect([down.datagrams, down.links.length > 0]).toEqual([true, true])
-      expect(down.said).toEqual(['said/RTCPeerConnection-true', 'said/SharedWorker-true', 'said/WebTransport-true', 'said/speechSynthesis-true'])
+      expect(down.said).toEqual(['said/RTCPeerConnection-true', 'said/SharedWorker-true', 'said/WebTransport-true', 'said/spoke'])
       expect(up).toEqual({
         reached: [],
         datagrams: false,
         links: [],
-        said: ['said/RTCPeerConnection-false', 'said/SharedWorker-false', 'said/WebTransport-false', 'said/speechSynthesis-false'],
+        said: ['said/RTCPeerConnection-false', 'said/SharedWorker-false', 'said/WebTransport-false'],
       })
     } finally {
       spawnSync(register, ['-u', app])
@@ -1465,7 +1474,7 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
     }
   }, 120_000)
 
-  test.each(['rules', 'WebRTC', 'connections made ahead'])(
+  test.each(['rules', 'WebRTC'])(
     'is refused where a wall does not stand, tried each time it starts: %s',
     async (wall) => {
       const source = (helper: string) => {
@@ -1475,48 +1484,11 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
             .replace('WebRTC|PeerConnection|', '')
             .replace(/^preferences\.setValueForKey.*$/m, '')
             .replace(/^if \(Number\(ObjC\.unwrap\(preferences.*$/m, '')
-        return helper.replace('LinkPreconnect|', '').replace('if (!off.some', 'if (!off.length && off.some')
       }
       await expect(WebKit.start({ source })).rejects.toBeInstanceOf(WallsDown)
     },
     60_000,
   )
-
-  test('TRIAL', async () => {
-    const block = (h: string, by: string) => h.slice(0, h.indexOf('const unwanted =')) + by + h.slice(h.indexOf('const size ='))
-    const once = async (source: (h: string) => string, read: (f: string) => Promise<Uint8Array | null>, ms = 3000) => {
-      reached = []
-      given = []
-      const w = await WebKit.start({ proved: true, source })
-      const p = await w.open({ read, version: 1, revision: 0, state: {} }, 'dark')
-      await p.wait(ms)
-      await p.close()
-      return [...new Set(reached)]
-    }
-    const port = udp.address().port
-    console.log('  TRIAL all as they come', JSON.stringify(await once((h) => block(h, ''), roads(port))))
-    const keys = ['LinkPreconnect', 'LinkPreconnectEarlyHintsEnabled', 'LinkDNSPrefetchEnabled', 'LinkPrefetchEnabled', 'LinkPreloadEnabled', 'SpeculationRulesPrefetchEnabled', 'WebTransportEnabled', 'SpeechSynthesisAPIEnabled', 'BeaconAPIEnabled', 'SharedWorkerEnabled', 'ServiceWorkersEnabled', 'MediaDevicesEnabled', 'WebShareEnabled', 'MediaSourceEnabled', 'WebRTCSocketsProxyingEnabled']
-    for (const key of keys) console.log(`  TRIAL on: ${key}`, JSON.stringify(await once((h) => h.replace('if (!off.some', 'if (!off.length && off.some').replace('unwanted.test(ObjC.unwrap(one.key))', `unwanted.test(ObjC.unwrap(one.key)) && ObjC.unwrap(one.key) !== '${key}'`), roads(port), 1500)))
-    const only = (html: string) => once((h) => block(h, ''), filesOf({ 'index.html': html }))
-    for (const [name, html] of Object.entries({
-      preconnect: `<link rel="preconnect" href="${away}"><h1>x</h1>`,
-      video: `<h1>x</h1><video src="${away}/video"></video>`,
-      wss: `<h1>x</h1><script>new WebSocket('${away.replace('http', 'wss')}/socket')</script>`,
-      ws: `<h1>x</h1><script>new WebSocket('${away.replace('http', 'ws')}/socket')</script>`,
-      share: `<h1>x</h1><script>navigator.sendBeacon('${away}/beacon', 'x')</script>`,
-      prefetch: `<link rel="prefetch" href="${away}/prefetch"><h1>x</h1>`,
-      style: `<style>@import url('${away}/import'); @font-face { font-family: Far; src: url('${away}/font') } body { font: 40px Far }</style><h1>x</h1>`,
-      transport: `<h1>x</h1><script>new WebTransport('https://127.0.0.1:${new URL(away).port}/').ready.catch(()=>{})</script>`,
-      leave: `<h1>x</h1><script>location.href='${away}/away'</script>`,
-      form: `<h1>x</h1><form action="${away}/form" method="post"></form><script>document.forms[0].submit()</script>`,
-      refresh: `<meta http-equiv="refresh" content="0;url=${away}/refreshed"><h1>x</h1>`,
-      top: `<h1>x</h1><script>top.location.href='${away}/top'</script>`,
-      window: `<h1>x</h1><script>window.open('${away}/window')</script>`,
-      stun: `<h1>x</h1><script>const pc = new RTCPeerConnection({ iceServers: [{ urls: 'turn:127.0.0.1:${new URL(away).port}?transport=tcp', username: 'u', credential: 'c' }] }); pc.createDataChannel('x'); pc.setLocalDescription()</script>`,
-    })) console.log(`  TRIAL alone: ${name}`, JSON.stringify(await only(html)))
-    const seen = await once((h) => h, filesOf({ 'index.html': `<h1>x</h1><script>fetch('said/page-'+('speechSynthesis' in window)+'-'+typeof window.speechSynthesis); fetch('said/top-'+(()=>{try{return 'speechSynthesis' in top}catch(e){return e.name}})())</script>` }))
-    console.log('  TRIAL speech in a page', JSON.stringify([seen, given]))
-  }, 400_000)
 
   test('ends with the service that started it, however that ends', async () => {
     const script = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'serve.mjs')

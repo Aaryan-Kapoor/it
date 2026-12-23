@@ -226,8 +226,8 @@ class Helper {
 }
 
 /** A page of It's own that asks this machine for something in each way one of the walls is for, and says which it was given, if any. */
-const walls = (tcp: number) => `<!doctype html><link rel="preconnect" href="http://127.0.0.1:${tcp}"><script>
-const there = ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport', 'speechSynthesis', 'SharedWorker'].filter((name) => name in window)
+const walls = (tcp: number) => `<!doctype html><script>
+const there = ['RTCPeerConnection', 'webkitRTCPeerConnection', 'WebTransport', 'SharedWorker'].filter((name) => name in window)
 const given = (what, asked) => asked.then(() => there.push(what), () => {})
 const socket = () => new Promise((done, refused) => {
   const one = new WebSocket('ws://127.0.0.1:${tcp}/')
@@ -235,7 +235,7 @@ const socket = () => new Promise((done, refused) => {
   one.onerror = refused
 })
 Promise.all([given('a request', fetch('http://127.0.0.1:${tcp}/', { mode: 'no-cors' })), given('a socket', socket())])
-  .then(() => setTimeout(() => fetch('/said/' + there.join('-')), 500))
+  .then(() => fetch('/said/' + there.join('-')))
 </script>`
 
 /** For tests alone: a helper with something of it changed, given its page's files another way, and taken as it is. */
@@ -253,7 +253,7 @@ export class WebKit {
   /** Throws where a helper does not come up with its walls, with why, or where one of them does not stand, which is tried each time in a helper of its own. */
   static async start(changed: Changed = {}): Promise<WebKit> {
     const webkit = new WebKit(changed)
-    if (!changed.proved) await webkit.prove().catch((err) => { if (changed.source) throw err; console.log('  PROOF', err.message) })
+    if (!changed.proved) await webkit.prove()
     return webkit
   }
 
