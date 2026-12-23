@@ -1077,6 +1077,8 @@ interface Wanted {
   revision: number
   prefix: string
   state: string
+  /** Whether its card shows a still copy's picture of it meanwhile. */
+  copied?: boolean
 }
 
 /**
@@ -1207,6 +1209,8 @@ export function startOffline({
     if (!said) return false
     cursor = said.cursor
     let attempted = false
+    /** Whether a page came that has no picture at all of it as it is now. */
+    let bare = false
     for (const w of said.wanted) {
       if (stopped) return false
       const key = `${w.artifactId}:${w.version}:${w.revision}`
@@ -1215,6 +1219,7 @@ export function startOffline({
       // A page drawn a moment ago waits its turn, however it has changed since
       if ((paced.get(w.artifactId)?.at ?? 0) > Date.now()) continue
       attempted = true
+      bare ||= !w.copied
       // A page too large to read quickly is drawn by neither kind of copy, and one not read now is tried again later
       const html = await read(w.prefix, 'index.html', 2 * 1024 * 1024).catch(() => null)
       if (!html) {
@@ -1278,16 +1283,16 @@ export function startOffline({
        * handed over at all. A picture of the page's state as it was a moment ago is kept where
        * nothing newer is, and the page is drawn again later all the same.
        */
-      const keep = async (picture: Buffer, scheme: 'light' | 'dark'): Promise<boolean | null> => {
+      const keep = async (picture: Buffer, scheme: 'light' | 'dark', both?: boolean): Promise<boolean | null> => {
         const bytes = picture.buffer.slice(picture.byteOffset, picture.byteOffset + picture.byteLength)
-        const answer = (await ask('pictures:_keepOffline', { artifactId: w.artifactId, version: w.version, revision: w.revision, scheme, bytes }).catch(
+        const answer = (await ask('pictures:_keepOffline', { artifactId: w.artifactId, version: w.version, revision: w.revision, scheme, both, bytes }).catch(
           () => null,
         )) as { kept: boolean; late?: boolean } | null
         if (answer && (!answer.kept || answer.late)) late = true
         return answer ? answer.kept : null
       }
       const came = await drawIn('dark')
-      const kept = 'picture' in came && !stopped ? await keep(came.picture, 'dark') : false
+      const kept = 'picture' in came && !stopped ? await keep(came.picture, 'dark', !came.light) : false
       // A page that looks other in light is drawn so too, for a screen set to light, while it is still as it was drawn
       let light = ''
       if ('picture' in came && came.light && kept && !stopped) {
@@ -1304,6 +1309,9 @@ export function startOffline({
       const said = 'picture' in came ? (kept ? (late ? 'kept, of a state since changed' : 'kept') : kept === null ? 'not handed over' : 'not kept') : came.why
       say(`pictures: drew a page here in ${Date.now() - began} ms (${said}${light})`)
     }
+    // Pages that all had a picture already are drawn a few at a time, with the wait between looks after them, so that a
+    // library of them, as there may be once It is updated, does not keep the computer busy until it is through
+    if (attempted && !bare) return false
     // More where some were given, or where every page has not been come to yet
     return attempted || said.cursor !== null
   }

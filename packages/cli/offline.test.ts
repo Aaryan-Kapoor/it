@@ -1457,6 +1457,51 @@ describe.skipIf(!using)('the service drawing pictures on this machine', () => {
     expect(lines.join('\n')).not.toMatch(/p7q|k3z|s9m|b2x|Plain words|Either way/)
   }, 60_000)
 
+  test('draws pages whose cards already show a still copy’s picture a few at a time, with a wait after them, and those with none at all at once', async () => {
+    // A library as an update may find it: every page has a copy's picture, 12 come at each look, and one page with none is made meanwhile
+    const drawn: string[] = []
+    /** How long after the last picture was kept each look came. */
+    const looks: number[] = []
+    let last = 0
+    const came = (id: string, copied: boolean) => ({
+      artifactId: id,
+      version: 1,
+      revision: 0,
+      prefix: `u/a/${id}/1/`,
+      state: '{}',
+      ...(copied ? { copied } : {}),
+    })
+    const offline = startOffline({
+      read: async () => new TextEncoder().encode('<!doctype html><body style="background:#036;color:#fff"><h1>Words</h1><p>And more</p>'),
+      ask: async (name, args) => {
+        if (name === 'pictures:_keepOffline') {
+          drawn.push(args.artifactId as string)
+          last = Date.now()
+          return { kept: true }
+        }
+        if (name !== 'pictures:_offlineWanted') return null
+        looks.push(Date.now() - last)
+        const n = looks.length
+        return {
+          wanted: n === 1 ? [came('old-1', true), came('old-2', true)] : n === 2 ? [came('new', false), came('old-3', true)] : [],
+          cursor: n < 3 ? `${n}` : null,
+        }
+      },
+      say: () => {},
+      renderer,
+      every: 3000,
+    })
+    try {
+      await vi.waitFor(() => expect(looks.length).toBeGreaterThanOrEqual(3), { timeout: 60_000, interval: 50 })
+    } finally {
+      await offline.stop()
+    }
+    expect(drawn).toEqual(['old-1', 'old-2', 'new', 'old-3'])
+    // After the two that had one, the wait between looks; after the look that gave the page with none, no wait
+    expect(looks[1]!).toBeGreaterThan(2900)
+    expect(looks[2]!).toBeLessThan(2500)
+  }, 90_000)
+
   test('draws a page that changes as fast as it is drawn only every so often, and less often each time, and the others meanwhile', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
     // `busy` is at a new revision of its state at every asking, and what is drawn of it is always kept as of its state as it was, late; `calm` is drawn once and kept

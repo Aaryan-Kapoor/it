@@ -30,6 +30,19 @@ const LOADS_MS = 3000
 
 const within = <T>(p: Promise<T>, ms: number): Promise<T | undefined> => Promise.race([p, new Promise<undefined>((done) => setTimeout(done, ms))])
 
+/**
+ * Puts everything that moves in as the page opens where it comes to rest, as a page that fades in is
+ * nearly empty at first. What never ends, or moves as the page is scrolled, is left as it is.
+ */
+function settle(): void {
+  for (const moving of document.getAnimations()) {
+    if (moving.timeline !== document.timeline) continue
+    try {
+      moving.finish()
+    } catch {}
+  }
+}
+
 /** Lays the prepared page out in this document, and draws its top as a screen first shows it, `width` by `height`. */
 async function draw(root: Element, width: number, height: number, across: number): Promise<ImageBitmap> {
   document.replaceChild(root, document.documentElement)
@@ -47,6 +60,7 @@ async function draw(root: Element, width: number, height: number, across: number
   await within(Promise.all(pictures), LOADS_MS)
   await within(document.fonts.ready, LOADS_MS)
   await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))
+  settle()
   // What draws the picture copies the elements it draws into documents of its own, which load
   // what a stylesheet imports as they take it in, under no policy. So every stylesheet is put in
   // the head first, where it applies all the same, and only the body is drawn: no stylesheet is

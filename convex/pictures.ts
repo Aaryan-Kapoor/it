@@ -137,9 +137,10 @@ const ownerOf = (a: Doc<'artifacts'>): string => JSON.stringify([a.machineId ?? 
 
 /**
  * Keeps a picture of a page in place of the one kept before in the same scheme, where the page is
- * still at the version and the revision of its state the picture is of, and no picture of the page
- * as it is now is kept in that scheme already. The machine's picture of a page runs its scripts,
- * and takes the place of a still copy's of the page as it is now, which runs none. The machine's
+ * still at the version and the revision of its state the picture is of. The machine's picture of a
+ * page runs its scripts and is drawn once the page is done with moving: it takes the place of any
+ * other of the page as it is now, and where it is the picture for both schemes (`both`) of the one
+ * in the other scheme too. A still copy's takes the place of none of the page as it is now. The machine's
  * picture of a page whose state changed again while it was drawn is kept too, as one of the page
  * as it was, where no newer one is kept in that scheme: a page that changes as fast as it is drawn
  * has a picture all the same, and is drawn again later. Whether it was kept.
@@ -147,7 +148,7 @@ const ownerOf = (a: Doc<'artifacts'>): string => JSON.stringify([a.machineId ?? 
 async function keepPicture(
   ctx: MutationCtx,
   artifact: Doc<'artifacts'>,
-  { version, revision, scheme: drawnIn, bytes }: { version: number; revision: number; scheme: 'light' | 'dark'; bytes: ArrayBuffer },
+  { version, revision, scheme: drawnIn, bytes, both }: { version: number; revision: number; scheme: 'light' | 'dark'; bytes: ArrayBuffer; both?: boolean },
   by: 'copy' | 'machine',
 ): Promise<boolean> {
   const type = typeOf(new Uint8Array(bytes))
@@ -159,8 +160,8 @@ async function keepPicture(
     .withIndex('by_artifact', (q) => q.eq('artifactId', artifact._id))
     .take(4)
   const before = all.find((p) => p.scheme === drawnIn)
-  if (before && before.version === version && (before.revision > revision || (before.revision === revision && (by === 'copy' || before.by === 'machine'))))
-    return false
+  const standing = by === 'copy' ? (all.find((p) => p.both && p.version === version) ?? before) : before
+  if (standing?.version === version && (standing.revision > revision || (standing.revision === revision && by === 'copy'))) return false
   const file = await ctx.db.insert('pictureFiles', { userId: artifact.userId, bytes })
   const now = {
     userId: artifact.userId,
@@ -173,6 +174,7 @@ async function keepPicture(
     size: bytes.byteLength,
     file,
     by,
+    ...(both ? { both } : {}),
     owner: ownerOf(artifact),
   }
   if (before) {
@@ -180,10 +182,11 @@ async function keepPicture(
     await ctx.db.replace(before._id, now)
   } else await ctx.db.insert('pictures', now)
   // An earlier It's still copy may have drawn the markup of a page that its scripts change: once
-  // the machine has drawn the page, such a picture in the other scheme goes too
+  // the machine has drawn the page, such a picture in the other scheme goes too, as any does that
+  // the machine's now stands for
   if (by === 'machine')
     for (const p of all)
-      if (p !== before && p.by === undefined) {
+      if (p !== before && (both || p.by === undefined)) {
         await ctx.db.delete(p.file)
         await ctx.db.delete(p._id)
       }
@@ -224,8 +227,10 @@ async function pinnedPages(ctx: QueryCtx) {
 }
 
 /**
- * Pages with no picture of them as they are now that this It drew, each with where its version's
- * files are, its newest version, and its kept state and revision. Look first at the pins and the
+ * Pages with no picture of them as they are now that the machine drew, each with where its version's
+ * files are, its newest version, and its kept state and revision. One that has a still copy's
+ * picture meanwhile is among them, and is said to be (`copied`), as a card already shows it and it
+ * can wait for the others. Look first at the pins and the
  * pages changed last. Also look through every page in turn, a few at a time, so that even a page
  * outside both groups comes through. The answer says where to go on from (`cursor`), or null to
  * begin again with the newest. What the service has tried it says (`skip`), and is not given again.
@@ -235,7 +240,7 @@ export const _offlineWanted = internalQuery({
   handler: async (ctx, { most, skip = [], cursor = null }) => {
     const passed = new Set(skip)
     const looked = new Set<string>()
-    const out: { artifactId: Id<'artifacts'>; version: number; revision: number; prefix: string; state: string }[] = []
+    const out: { artifactId: Id<'artifacts'>; version: number; revision: number; prefix: string; state: string; copied?: true }[] = []
     const consider = async (a: Doc<'artifacts'>) => {
       if (looked.has(a._id) || a.currentVersion === undefined) return
       looked.add(a._id)
@@ -246,10 +251,20 @@ export const _offlineWanted = internalQuery({
         .query('pictures')
         .withIndex('by_artifact', (q) => q.eq('artifactId', a._id))
         .take(4)
-      // One an earlier It's still copy drew may be of the markup of a page that its scripts change, which is drawn here again
-      if (kept.some((p) => p.version === a.currentVersion && p.revision === revision && p.by !== undefined)) return
+      // A still copy may have been drawn while the page was still fading in, and an earlier It's of the markup of a page that
+      // its scripts change: what it shows is drawn here again, in either scheme
+      const now = kept.filter((p) => p.version === a.currentVersion && p.revision === revision)
+      const copied = now.some((p) => p.by !== 'machine')
+      if (now.length && !copied) return
       const { state } = await wholeState(ctx, a._id)
-      out.push({ artifactId: a._id, version: a.currentVersion, revision, prefix: prefixOf(a.userId, a._id, a.currentVersion), state: JSON.stringify(state) })
+      out.push({
+        artifactId: a._id,
+        version: a.currentVersion,
+        revision,
+        prefix: prefixOf(a.userId, a._id, a.currentVersion),
+        state: JSON.stringify(state),
+        ...(copied ? { copied } : {}),
+      })
     }
     // The pins share the service's allowance with recent changes. Leave a place for the newest change whenever there is room for both.
     const limit = Math.min(Math.max(1, most), OFFLINE_RECENT)
@@ -278,7 +293,7 @@ export const _offlineWanted = internalQuery({
  * again later.
  */
 export const _keepOffline = internalMutation({
-  args: { artifactId: v.id('artifacts'), version: v.number(), revision: v.number(), scheme, bytes: v.bytes() },
+  args: { artifactId: v.id('artifacts'), version: v.number(), revision: v.number(), scheme, both: v.optional(v.boolean()), bytes: v.bytes() },
   handler: async (ctx, { artifactId, ...picture }) => {
     const artifact = await ctx.db.get(artifactId)
     if (!artifact) return { kept: false }
@@ -417,12 +432,16 @@ export const index = query({
       .withIndex('by_user', (q) => q.eq('userId', c.user._id))
       .collect()
     const out: { artifactId: Id<'artifacts'>; scheme: 'light' | 'dark'; file: Id<'pictureFiles'>; type: string; current: boolean }[] = []
+    const kept = new Set(all.map((p) => `${p.artifactId}:${p.scheme}`))
     for (const p of all) {
       const artifact = await ctx.db.get(p.artifactId)
       if (!artifact || artifact.userId !== c.user._id || artifact.currentVersion === undefined) continue
       const current = artifact.currentVersion === p.version && (await revisionNow(ctx, p.artifactId)) === p.revision
       if (!current && (older !== true || p.by === undefined || p.owner !== ownerOf(artifact))) continue
       out.push({ artifactId: p.artifactId, scheme: p.scheme, file: p.file, type: p.type, current })
+      // The picture for both schemes is given as the one of the other too, so that no screen draws one of its own in its place
+      const other = p.scheme === 'dark' ? 'light' : 'dark'
+      if (p.both && !kept.has(`${p.artifactId}:${other}`)) out.push({ artifactId: p.artifactId, scheme: other, file: p.file, type: p.type, current })
     }
     return out
   },

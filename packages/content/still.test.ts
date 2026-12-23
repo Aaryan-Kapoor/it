@@ -107,6 +107,20 @@ const PAGES = (away: string): Record<string, { files: Record<string, string | Bu
     },
     state: {},
   },
+  // A page that comes in as it opens, a part at a time, over seconds: kept where it ends, kept there from the start, and
+  // left as it is without its animation; and one that never ends
+  entering: {
+    files: {
+      'index.html': `<!doctype html><style>
+        body { margin: 0; background: rgb(255, 255, 255) } div { position: absolute; top: 0; width: 320px; height: 400px; background: rgb(255, 0, 0) }
+        @keyframes up { from { opacity: 0; transform: translateY(900px) } to { opacity: 1; transform: none } }
+        @keyframes pulse { from { background: rgb(0, 0, 255) } to { background: rgb(0, 0, 250) } }
+        #a { left: 0; opacity: 0; animation: up 20s ease 5s forwards } #b { left: 320px; animation: up 20s both } #c { left: 640px; animation: up 20s backwards }
+        #d { left: 960px; animation: pulse 1s infinite alternate }
+      </style><body><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></body>`,
+    },
+    state: {},
+  },
   // A page far longer than a screen: only its top is drawn
   long: {
     files: {
@@ -273,6 +287,20 @@ describe.each(BROWSERS)('a still copy of a page, as %s draws it', (_name, type) 
       const { said } = await draw('drawn')
       expect(said).toEqual({ ok: false, why: 'scripted' })
       expect(reached).toEqual([])
+    },
+    60_000,
+  )
+
+  test.skipIf(!here(type))(
+    'draws a page that fades or slides in as it opens where it comes to rest, and not nearly empty',
+    async () => {
+      const { said } = await draw('entering', [
+        [100, 100],
+        [300, 100],
+        [500, 100],
+        [700, 100],
+      ])
+      expect(said.colours?.map((c, i) => near(c, i < 3 ? [255, 0, 0] : [0, 0, 255]))).toEqual([true, true, true, true])
     },
     60_000,
   )
