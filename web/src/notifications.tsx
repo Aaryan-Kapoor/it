@@ -5,7 +5,7 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type FocusEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { IconBell, IconX } from './brand'
 import { useStill } from './call'
-import { ago, api, displayKey, type Id, navigate, refusal, useNow } from './lib'
+import { ago, api, displayKey, type Id, navigate, refusal, useNow, usePath } from './lib'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
 import { NOT_SECURE, notSecure } from './push'
@@ -167,16 +167,24 @@ const OPENED = [
   '.modal-overlay',
 ].join(', ')
 
-/** Whether something the person opened is over the screen now: looked for again as anything is opened, closed or changes its shape. */
+/** Whether what the person left open is out of sight with the site's own views, which are kept as they were under a page. */
+const underAPage = (el: Element): boolean => el.closest<HTMLElement>('.site')?.style.display === 'none'
+
+/**
+ * Whether something the person opened is over the screen now: looked for again as anything is
+ * opened, closed or changes its shape, and as another address is gone to.
+ */
 function useOpened(): boolean {
   const [opened, setOpened] = useState(false)
+  const path = usePath()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what is in sight is another at another address
   useEffect(() => {
-    const look = () => setOpened(document.querySelector(OPENED) !== null)
+    const look = () => setOpened([...document.querySelectorAll(OPENED)].some((el) => !underAPage(el)))
     look()
     const watch = new MutationObserver(look)
     watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-shape'] })
     return () => watch.disconnect()
-  }, [])
+  }, [path])
   return opened
 }
 

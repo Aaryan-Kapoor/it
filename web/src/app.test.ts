@@ -1381,6 +1381,37 @@ describe('the owner, where It has workspaces', () => {
     })
   })
 
+  test('a tray or a menu left open on Pages holds up no notice while a page is over it, and does again once the person is back', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['notifications:list'] = []
+    await start('/')
+    const { navigate } = await import('./lib')
+    const go = (path: string) =>
+      act(async () => {
+        navigate(path)
+        await tick()
+      })
+    const waits = () => host.querySelector('.toast-stack')!.hasAttribute('data-waiting')
+    for (const [button, opens] of [
+      ['.grid-actions .notif-btn', '.notif-panel'],
+      ['[aria-label="More"]', '.menu-list'],
+    ]) {
+      await act(async () => {
+        host.querySelector<HTMLElement>(button!)!.click()
+        await tick()
+      })
+      expect([opens, host.querySelector(opens!) !== null, waits()]).toEqual([opens, true, true])
+      await go(`/p/${PAGES[0]!.slug}`)
+      expect([opens, waits()]).toEqual([opens, false])
+      await go('/')
+      expect([opens, waits()]).toEqual([opens, host.querySelector(opens!) !== null])
+      await act(async () => {
+        document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+        await tick()
+      })
+    }
+  })
+
   test('a page asked onto a screen while its site was closed comes up when the site is next opened there, and one it took up before does not', async () => {
     cookie = CODES.screencode0000000002!
     watched['artifacts:list'] = [{ ...PAGES[0]!, slug: 'board', title: 'A scoreboard' }]
