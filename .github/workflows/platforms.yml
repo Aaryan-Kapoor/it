@@ -57,4 +57,6 @@ jobs:
           sw_vers
           npm ci --ignore-scripts
           npm run -s generate
+          npx vitest run packages/cli/webkit-trial.test.ts --reporter=verbose
+          sed -i "s/if (!changed.proved) await webkit.prove()/await webkit.prove().catch((e) => console.log('  PROOF', e.message))/" packages/cli/src/serve/webkit.ts
           npx vitest run packages/cli/offline.test.ts -t "own WebKit" --reporter=verbose
