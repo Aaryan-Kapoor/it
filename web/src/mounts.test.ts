@@ -346,7 +346,7 @@ describe('a page published again while it is on the screen', () => {
   test('the keyboard goes with the person, from the frame it was in to the one that takes its place', async () => {
     await render(1)
     const old = frames()[0]!
-    await documentIn(old, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'x' }) })
+    const doc = await documentIn(old, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'x' }) })
     newest = 2
     await render(2)
     await settled()
@@ -356,10 +356,43 @@ describe('a page published again while it is on the screen', () => {
     const fresh = frames()[1]!
     let given = 0
     fresh.focus = () => void given++
-    await documentIn(fresh)
+    const next = await documentIn(fresh)
     await settled()
     expect(frames()).toEqual([fresh])
     expect(given).toBe(1)
+    // The document that leaves is told it has the keyboard, and the one behind it that it is behind and has not
+    expect(doc.asks('it:leaving')).toMatchObject([{ keyboard: true }, { keyboard: true }])
+    expect(next.asks('it:arrive')).toMatchObject([{ behind: true }])
+  })
+
+  test('a page made ready behind another gives back the keyboard its script takes, to the frame in front or to what the person has moved to', async () => {
+    await render(1)
+    const old = frames()[0]!
+    await documentIn(old, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'x' }) })
+    newest = 2
+    await render(2)
+    await settled()
+    const fresh = frames()[1]!
+    for (const frame of [old, fresh]) frame.tabIndex = 0
+    old.focus()
+    await settled(40)
+    fresh.focus()
+    await settled(40)
+    expect(document.activeElement).toBe(old)
+    const box = document.body.appendChild(document.createElement('textarea'))
+    box.focus()
+    await settled(40)
+    fresh.focus()
+    await settled(40)
+    expect(document.activeElement).toBe(box)
+    // In front, it is the page's own to put where it likes
+    await documentIn(fresh)
+    await settled()
+    expect(frames()).toEqual([fresh])
+    fresh.focus()
+    await settled(40)
+    expect(document.activeElement).toBe(fresh)
+    box.remove()
   })
 
   test('the document is not asked where the backend says the version is to be shown afresh, nor where either side does not take it', async () => {

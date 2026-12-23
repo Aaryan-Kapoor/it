@@ -1466,12 +1466,13 @@ export function Mount({
               }
             }
             const carry = await take()
-            await askPage.current?.({ type: 'it:arrive', carry: carry === null ? null : JSON.parse(carry) }, SETTLE_MS)
+            await askPage.current?.({ type: 'it:arrive', carry: carry === null ? null : JSON.parse(carry), behind: true }, SETTLE_MS)
             // The document in front was in use all the while this one made itself ready. What it
             // carries is asked for once more, at the very last, and this one is put in front in
             // the same breath: its document puts that back as it is seen, and nothing waits on it
             const since = live ? await take() : null
-            if (live && since !== null && since !== carry) void askPage.current?.({ type: 'it:arrive', carry: JSON.parse(since) }, SETTLE_AGAIN_MS)
+            if (live && since !== null && since !== carry)
+              void askPage.current?.({ type: 'it:arrive', carry: JSON.parse(since), behind: true }, SETTLE_AGAIN_MS)
             if (live) whenSettled.current?.()
           })()
       }
@@ -1577,7 +1578,8 @@ export function Mount({
         new Promise<false>((done) => setTimeout(() => done(false), HANDS_ON_MS)),
       ])
       if (may !== true || mountNow.current !== from) return null
-      const answer = await askPage.current?.({ type: 'it:leaving' }, LEAVING_MS)
+      const keyboard = frame.current !== null && document.activeElement === frame.current
+      const answer = await askPage.current?.({ type: 'it:leaving', ...(keyboard ? { keyboard: true as const } : {}) }, LEAVING_MS)
       return answer?.type === 'it:carry' ? answer.carry : null
     }
     leaving.current = ask
@@ -1784,6 +1786,23 @@ export function Mounts(
     const timer = setTimeout(promote, BEHIND_MS)
     return () => clearTimeout(timer)
   }, [waiting, promote])
+  // A page's own script can take the keyboard as it loads, and browsers let one in a frame behind
+  // another do so, from under the person. It is given back to what had it, wherever that is
+  useEffect(() => {
+    if (!waiting) return
+    let had = document.activeElement
+    let next = 0
+    const look = () => {
+      const now = document.activeElement
+      if (now instanceof HTMLElement && now.closest('.mount')?.hasAttribute('data-behind')) {
+        now.blur()
+        if (had instanceof HTMLElement) had.focus({ preventScroll: true })
+      } else had = now
+      next = requestAnimationFrame(look)
+    }
+    look()
+    return () => cancelAnimationFrame(next)
+  }, [waiting])
   const onStale = useCallback(() => {
     setLayers((now) => (now.length === 1 ? [now[0] as number, made.current++] : now))
   }, [])

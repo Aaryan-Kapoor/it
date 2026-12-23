@@ -24,7 +24,7 @@ import {
 import { embeds } from './embeds'
 import { tallness } from './height'
 import { keysLeft } from './keys'
-import { carried, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
+import { carried, keepsKeyboard, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
 import { seat } from './seat'
 
 interface Config {
@@ -401,10 +401,10 @@ function receive(message: SiteToPage): void {
   } else if (message.type === 'it:leaving') {
     let carry: unknown = null
     try {
-      carry = carried(document)
+      carry = carried(document, message.keyboard === true)
     } catch {}
     send({ type: 'it:carry', requestId: message.requestId, carry })
-  } else if (message.type === 'it:arrive') arrive(message.requestId, message.carry)
+  } else if (message.type === 'it:arrive') arrive(message.requestId, message.carry, message.behind === true)
 }
 
 // ---------- a newer version of the page (live.ts) ----------
@@ -420,6 +420,7 @@ const loaded = (): Promise<void> =>
 void loaded().then(() => noteAsLoaded(document))
 // And every shadow root the page's script makes, from before any of its scripts has run: a closed one is found nowhere else
 noteShadowRoots(window)
+keepsKeyboard(window)
 
 /**
  * Becomes the version the site names, where this document stands. Answers null when it has, and
@@ -504,15 +505,16 @@ let toBeSeen = false
  * Puts back what the document before this one was carrying, once this one has drawn itself, and
  * says when it is to be seen. The site may bring what was carried a second time, with what the
  * person did in the old document meanwhile: it is the last that is put back, and at once where
- * this document has already said it is to be seen.
+ * this document has already said it is to be seen. `behind` another, it takes no keyboard before
+ * its window is given it.
  */
-function arrive(requestId: string, carry: unknown): void {
+function arrive(requestId: string, carry: unknown, behind: boolean): void {
   const again = arriving
   arriving = true
   brought = carry
   const put = () => {
     try {
-      putBack(document, brought)
+      putBack(document, brought, behind)
     } catch {}
   }
   if (toBeSeen) {

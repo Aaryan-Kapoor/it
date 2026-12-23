@@ -5,7 +5,7 @@
 
 import { JSDOM } from 'jsdom'
 import { describe, expect, test, vi } from 'vitest'
-import { carried, HALF_DONE, noteAsLoaded, putBack, restyle } from './src/live'
+import { carried, HALF_DONE, keepsKeyboard, noteAsLoaded, putBack, restyle } from './src/live'
 
 const page = (body: string, head = '') => `<!doctype html><html><head>${head}</head><body>${body}</body></html>`
 /** A document open in a browser, loaded from `html`, with It in it as the content service puts it. */
@@ -552,6 +552,10 @@ describe('what a document carries to the one that takes its place', () => {
     // The person has gone elsewhere, to the conversation say: the field still stands as the last one they were in
     old.hasFocus = () => false
     expect(carried(old).focus).toBeUndefined()
+    // Another window is in use, and the site says that this page has the keyboard in its own
+    expect(carried(old, true).focus).toEqual(['#t', 'input', 0, 0])
+    $(old, '#t').blur()
+    expect(carried(old, true).focus).toBeUndefined()
   })
 
   test('and is put back only on such a field, whatever the document before this one said', () => {
@@ -597,6 +601,68 @@ describe('what a document carries to the one that takes its place', () => {
     $(clicked, '#b').focus()
     clicked.defaultView!.dispatchEvent(new (Event(clicked))('focus'))
     expect(clicked.activeElement).toBe($(clicked, '#b'))
+  })
+
+  test('a document made ready behind another takes no keyboard from it, a dialog it opens again included, until its window is given it', () => {
+    const doc = used(page('<input id="a"><dialog id="d"><input id="x"><input id="who"></dialog>'))
+    const Event = (doc.defaultView as Window & typeof globalThis).Event
+    let front = false
+    doc.hasFocus = () => front
+    const dialog = $<HTMLDialogElement>(doc, '#d')
+    // As a browser does, which puts the keyboard on the first thing in it that takes one
+    dialog.showModal = () => {
+      dialog.open = true
+      if (!dialog.inert) $(doc, '#x').focus()
+    }
+    dialog.close = () => {
+      dialog.open = false
+    }
+    const carry = (at: number) => ({ v: 3, counts: {}, fields: [['#who', 'value', 'Hello']], dialogs: [['#d', true]], focus: ['#who', 'input', at, at] })
+    let taken = 0
+    doc.addEventListener('focusin', () => taken++)
+    // Given twice, as the site does, with what the person did meanwhile
+    putBack(doc, carry(2), true)
+    putBack(doc, carry(3), true)
+    expect([dialog.open, Boolean(dialog.inert), taken, doc.activeElement]).toEqual([true, false, 0, doc.body])
+    front = true
+    doc.defaultView!.dispatchEvent(new Event('focus'))
+    const who = $<HTMLInputElement>(doc, '#who')
+    expect([doc.activeElement === who, who.value, who.selectionStart]).toEqual([true, 'Hello', 3])
+    // What came last may come once the window has been given the keyboard
+    putBack(doc, carry(4), true)
+    expect([doc.activeElement === who, who.selectionStart]).toEqual([true, 4])
+  })
+
+  test('a field the browser let go of as another frame took the keyboard has it again where it is given back at once, and not later', () => {
+    const now = vi.spyOn(Date, 'now')
+    try {
+      for (const [after, back] of [
+        [40, true],
+        [900, false],
+      ] as const) {
+        const doc = used(page('<input id="a">'))
+        const win = doc.defaultView as Window & typeof globalThis
+        keepsKeyboard(win)
+        $(doc, '#a').focus()
+        now.mockReturnValue(1000)
+        $(doc, '#a').blur()
+        now.mockReturnValue(1000 + after)
+        win.dispatchEvent(new win.Event('focus'))
+        expect(doc.activeElement === $(doc, '#a')).toBe(back)
+      }
+    } finally {
+      now.mockRestore()
+    }
+  })
+
+  test('nor one the person has left by the time it is in front', () => {
+    const doc = used(page('<input id="a">'))
+    const Event = (doc.defaultView as Window & typeof globalThis).Event
+    doc.hasFocus = () => false
+    putBack(doc, { v: 3, counts: {}, focus: ['#a', 'input', 0, 0] }, true)
+    putBack(doc, { v: 3, counts: {} }, true)
+    doc.defaultView!.dispatchEvent(new Event('focus'))
+    expect(doc.activeElement).toBe(doc.body)
   })
 
   test('a password is not carried though the page shows it as plain text since, nor how far along it the keyboard was', () => {

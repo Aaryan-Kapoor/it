@@ -2438,10 +2438,18 @@ export type SiteToPage =
    * Answered with `it:advanced`. Sent only to a document that said `live` in its hello.
    */
   | { type: 'it:version'; requestId: string; version: number; styles: [string, string][]; changed: string[] }
-  /** Another document of the page is about to take this one's place. Answered with `it:carry`. */
-  | { type: 'it:leaving'; requestId: string }
-  /** What the document this one takes the place of was carrying, to be put back here. Answered with `it:settled`. */
-  | { type: 'it:arrive'; requestId: string; carry: unknown }
+  /**
+   * Another document of the page is about to take this one's place. Answered with `it:carry`.
+   * `keyboard` says that the page has the keyboard on the site, which this document cannot see for
+   * itself while the browser's window is not the one in use.
+   */
+  | { type: 'it:leaving'; requestId: string; keyboard?: true }
+  /**
+   * What the document this one takes the place of was carrying, to be put back here. Answered with
+   * `it:settled`. `behind` says that the other is still in front and in use, so that this one takes
+   * no keyboard until its window is given it.
+   */
+  | { type: 'it:arrive'; requestId: string; carry: unknown; behind?: true }
 
 /** The key in a page's state that belongs to the page itself (It.store). */
 export const STORE_KEY = '_page'

@@ -421,7 +421,8 @@ export function noteAsLoaded(doc: Document): void {
   }).observe(doc, { subtree: true, childList: true, attributes: true, attributeFilter: ['type'], attributeOldValue: true })
 }
 
-export function carried(doc: Document): Carry {
+/** What a document is carrying. `keyboard` says that it has the keyboard on the site, where the document itself cannot tell. */
+export function carried(doc: Document, keyboard = false): Carry {
   const win = doc.defaultView as Window
   const { fields, counts } = fieldsOf(doc)
   const carry: Carry = { v: 3, scroll: [win.scrollX, win.scrollY], scrolls: [], fields: [], counts, open: [] }
@@ -465,7 +466,7 @@ export function carried(doc: Document): Carry {
   // Where the keyboard is, if it is in this document at all: a field the person left for somewhere else is not gone back to
   const held = doc.activeElement
   const name = held ? nameOf.get(held) : undefined
-  if (held && name !== undefined && doc.hasFocus() && !NOT_TYPED_IN.has(kindOf(held as Field)) && held.localName !== 'select') {
+  if (held && name !== undefined && (keyboard || doc.hasFocus()) && !NOT_TYPED_IN.has(kindOf(held as Field)) && held.localName !== 'select') {
     let from: number | null = null
     let to: number | null = null
     try {
@@ -482,6 +483,25 @@ export function carried(doc: Document): Carry {
     if (el.currentTime > 0 && media.length < 16) media.push([wayTo(el), el.currentTime, el.paused])
   if (media.length) carry.media = media
   return carry
+}
+
+/** How soon a window is given the keyboard back where another frame's script had taken it: sooner than a person leaves a page and comes back. */
+const BACK_MS = 250
+/**
+ * Keeps the keyboard in its field where a script in another frame takes it and the site gives it
+ * back at once, as with a newer version of the page made ready behind this one (web/src/mount.tsx).
+ * The browser lets go of the field as the keyboard is taken, and gives it to the window alone.
+ */
+export function keepsKeyboard(win: Window): void {
+  const doc = win.document
+  let left: { el: Element; at: number } | null = null
+  doc.addEventListener('focusout', (e) => {
+    left = { el: e.target as Element, at: Date.now() }
+  })
+  win.addEventListener('focus', () => {
+    if (!left || Date.now() - left.at > BACK_MS || doc.activeElement !== doc.body || !left.el.isConnected) return
+    ;(left.el as HTMLElement).focus({ preventScroll: true })
+  })
 }
 
 /** Documents the person has done something in since they were put in front: nothing more is put back in one, over what they did there. */
@@ -513,11 +533,16 @@ const undone = new WeakMap<Document, (() => void)[]>()
  * cleared, shut or left in the old document is not left behind in this one. Once the person has
  * clicked, typed or scrolled in this document, nothing more is put back in it: what they do here
  * is not written over by what they did in the one before.
+ *
+ * `behind` says that the document before is still in front and in use. The browser would let this
+ * one take the keyboard from under the person as they type there, so it takes none until its
+ * window is given it.
  */
-export function putBack(doc: Document, carry: unknown): void {
+export function putBack(doc: Document, carry: unknown, behind = false): void {
   const c = carry as Partial<Carry> | null
   if (!c || typeof c !== 'object' || c.v !== 3) return
   const win = doc.defaultView as Window
+  const waits = behind && !doc.hasFocus()
   watch(doc)
   if (touched.has(doc)) return
   for (const back of (undone.get(doc) ?? []).reverse()) {
@@ -621,11 +646,16 @@ export function putBack(doc: Document, carry: unknown): void {
   for (const [way, modal] of list(c.dialogs)) {
     const el = find(way, 'dialog') as HTMLDialogElement | null
     if (!el || el.open) continue
+    // Opening it puts the keyboard on the first thing in it, but not while nothing in it takes one
+    const was = el.inert
+    if (waits) el.inert = true
     try {
       if (modal === true) el.showModal()
       else el.show()
     } catch {
       continue
+    } finally {
+      if (waits) el.inert = was
     }
     undo.push(() => {
       if (el.open) el.close()
@@ -644,14 +674,14 @@ export function putBack(doc: Document, carry: unknown): void {
           if (typeof from === 'number' && typeof to === 'number' && !secret(el)) el.setSelectionRange(from, to)
         } catch {}
       }
-      hold()
+      if (!waits) hold()
       // Where the person has left the field in the old document by the next time, the keyboard is not left waiting in it here
       undo.push(() => {
         if (doc.activeElement === el) el.blur()
       })
       // A document made ready behind another cannot take the keyboard yet: it does as its window is given it,
       // unless the person has by then put it somewhere themselves
-      if (doc.activeElement !== el) {
+      if (waits || doc.activeElement !== el) {
         const stop = () => {
           win.removeEventListener('focus', hold)
           doc.removeEventListener('pointerdown', stop, true)
