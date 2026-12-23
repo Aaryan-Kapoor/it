@@ -139,8 +139,10 @@ const ownerOf = (a: Doc<'artifacts'>): string => JSON.stringify([a.machineId ?? 
  * Keeps a picture of a page in place of the one kept before in the same scheme, where the page is
  * still at the version and the revision of its state the picture is of, and no picture of the page
  * as it is now is kept in that scheme already. The machine's picture of a page runs its scripts,
- * and takes the place of a still copy's of the page as it is now, which runs none. Whether it was
- * kept.
+ * and takes the place of a still copy's of the page as it is now, which runs none. The machine's
+ * picture of a page whose state changed again while it was drawn is kept too, as one of the page
+ * as it was, where no newer one is kept in that scheme: a page that changes as fast as it is drawn
+ * has a picture all the same, and is drawn again later. Whether it was kept.
  */
 async function keepPicture(
   ctx: MutationCtx,
@@ -150,13 +152,15 @@ async function keepPicture(
 ): Promise<boolean> {
   const type = typeOf(new Uint8Array(bytes))
   if (bytes.byteLength > PICTURE.bytes || !type) fail('invalid', 'That is no picture It keeps.')
-  if (artifact.currentVersion !== version || (await revisionNow(ctx, artifact._id)) !== revision) return false
+  const atNow = await revisionNow(ctx, artifact._id)
+  if (artifact.currentVersion !== version || revision > atNow || (revision < atNow && by === 'copy')) return false
   const all = await ctx.db
     .query('pictures')
     .withIndex('by_artifact', (q) => q.eq('artifactId', artifact._id))
     .take(4)
   const before = all.find((p) => p.scheme === drawnIn)
-  if (before && before.version === version && before.revision === revision && (by === 'copy' || before.by === 'machine')) return false
+  if (before && before.version === version && (before.revision > revision || (before.revision === revision && (by === 'copy' || before.by === 'machine'))))
+    return false
   const file = await ctx.db.insert('pictureFiles', { userId: artifact.userId, bytes })
   const now = {
     userId: artifact.userId,
@@ -268,7 +272,11 @@ export const _offlineWanted = internalQuery({
   },
 })
 
-/** Keeps a picture the service drew of a page, where the page is still as it was drawn. */
+/**
+ * Keeps a picture the service drew of a page, where the page is still at the version it was drawn
+ * of, and says whether its state had changed again meanwhile (`late`), for the service to draw it
+ * again later.
+ */
 export const _keepOffline = internalMutation({
   args: { artifactId: v.id('artifacts'), version: v.number(), revision: v.number(), scheme, bytes: v.bytes() },
   handler: async (ctx, { artifactId, ...picture }) => {
@@ -276,7 +284,7 @@ export const _keepOffline = internalMutation({
     if (!artifact) return { kept: false }
     const kept = await keepPicture(ctx, artifact, picture, 'machine')
     if (kept) log('picture.kept', { userId: artifact.userId, artifactId, version: picture.version, bytes: picture.bytes.byteLength, by: 'machine' })
-    return { kept }
+    return { kept, late: (await revisionNow(ctx, artifactId)) !== picture.revision }
   },
 })
 

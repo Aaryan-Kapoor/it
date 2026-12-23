@@ -4841,19 +4841,19 @@ describe('still pictures of pages', () => {
     const [copy] = (await index())!
     // A still copy's picture of the page as it is now is what the machine would draw: it is not asked for
     expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
-    expect(await offline()).toEqual({ kept: true })
+    expect(await offline()).toEqual({ kept: true, late: false })
     const [machine] = (await index())!
     expect(machine!.file).not.toBe(copy!.file)
     // Neither a copy nor the machine draws over the machine's own
     expect(await keep()).toEqual({ kept: false })
-    expect(await offline()).toEqual({ kept: false })
+    expect(await offline()).toEqual({ kept: false, late: false })
     // One an earlier It's still copy kept may be of the markup of a page its scripts change: the machine is asked to draw it, and its own takes its place
     expect(await keep({ scheme: 'light' })).toEqual({ kept: true })
     await t.run(async (ctx) => {
       for (const row of await ctx.db.query('pictures').collect()) await ctx.db.patch(row._id, { by: undefined, owner: undefined })
     })
     expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted.map((w) => w.artifactId)).toEqual([p.artifactId])
-    expect(await offline()).toEqual({ kept: true })
+    expect(await offline()).toEqual({ kept: true, late: false })
     expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
     // And the one it kept in the other scheme goes with it, file and all
     expect((await index())!.map((k) => k.scheme)).toEqual(['dark'])
@@ -4895,8 +4895,8 @@ describe('still pictures of pages', () => {
     ])
   })
 
-  test('the service is told of the pages with no picture of them as they are now, with their state, and keeps what it draws only of the page as it is', async () => {
-    const { t, m, p, keep, revision } = await opened()
+  test('the service is told of the pages with no picture of them as they are now, with their state, and keeps what it draws of the version it is at, of its state as it was too where nothing newer is kept', async () => {
+    const { t, m, p, keep, revision, index } = await opened()
     await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":5}' })
     const { wanted } = await t.query(internal.pictures._offlineWanted, { most: 3 })
     expect(wanted).toEqual([
@@ -4904,13 +4904,19 @@ describe('still pictures of pages', () => {
     ])
     // What it has tried it says, and is not given again
     expect((await t.query(internal.pictures._offlineWanted, { most: 3, skip: [`${p.artifactId}:1:${await revision()}`] })).wanted).toEqual([])
-    // Drawn before the page changed: not kept. Drawn of it as it is: kept, and the page is wanted no more
+    // Drawn of a version the page is not at: not kept. Drawn before its state changed: kept as of the page as it was, where
+    // nothing newer is, and said to be late, and the page is still wanted. Drawn of it as it is: kept, and wanted no more
     const offline = (extra: Record<string, unknown> = {}) =>
       t.mutation(internal.pictures._keepOffline, { artifactId: p.artifactId, version: 1, revision: 0, scheme: 'dark' as const, bytes: PNG, ...extra })
-    expect(await offline()).toEqual({ kept: false })
-    expect(await offline({ version: 2, revision: await revision() })).toEqual({ kept: false })
-    expect(await offline({ revision: await revision() })).toEqual({ kept: true })
+    expect(await offline({ version: 2, revision: await revision() })).toEqual({ kept: false, late: false })
+    expect(await offline()).toEqual({ kept: true, late: true })
+    expect(await index.older()).toEqual([expect.objectContaining({ scheme: 'dark', current: false })])
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toHaveLength(1)
+    expect(await offline({ revision: await revision() })).toEqual({ kept: true, late: false })
     expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
+    // And never one of the page as it was over one of it as it is
+    expect(await offline()).toEqual({ kept: false, late: true })
+    expect(await index()).toEqual([expect.objectContaining({ scheme: 'dark', current: true })])
     // One a browser drew in the other scheme is kept beside it, as any is
     expect(await keep({ revision: await revision(), scheme: 'light' })).toEqual({ kept: true })
     // A page deleted since: nothing is kept, and nothing is wanted
