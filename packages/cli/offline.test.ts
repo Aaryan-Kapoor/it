@@ -667,6 +667,16 @@ describe('the walls of a browser, tried each time it starts', () => {
     30_000,
   )
 
+  test.runIf(scripts && using)(
+    'stand by its settings alone, before it has taken up what it was started with',
+    async () => {
+      // The same browser, told nothing of WebRTC as it starts
+      const untold = program(`for said in "$@"; do shift; case "$said" in --webrtc-*) ;; *) set -- "$@" "$said" ;; esac; done\nexec '${using!.browser}' "$@"`)
+      await (await launch({ browser: untold })).end()
+    },
+    30_000,
+  )
+
   test.runIf(scripts)(
     'refuse one in which they cannot be tried',
     async () => {
@@ -1140,6 +1150,7 @@ const roads = (udpPort: number) => {
             () => new WebTransport('https://127.0.0.1:${udpPort}/transport'),
             async () => {
               const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${udpPort}' }, { urls: 'stun:named.example:3478' }, { urls: 'turn:127.0.0.1:${new URL(away).port}?transport=tcp', username: 'u', credential: 'c' }] })
+              pc.onicecandidate = (e) => e.candidate && fetch('address.txt')
               pc.createDataChannel('x'); await pc.setLocalDescription(await pc.createOffer())
             },
             async () => {
@@ -1230,6 +1241,8 @@ describe.skipIf(everyBrowser.length === 0)('a page behind the browser’s own wa
       const came = await draw(browser, { read: roads(udp.address().port), version: 1, revision: 0, state: {} })
       expect('picture' in came).toBe(true)
       expect(given).toContain('tried.txt')
+      // Nor is it given an address of this machine's by WebRTC
+      expect(given).not.toContain('address.txt')
       await new Promise((resolve) => setTimeout(resolve, 1500))
     } finally {
       stop()

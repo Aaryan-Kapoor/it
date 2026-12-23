@@ -247,6 +247,8 @@ export function sandboxArgs(browser: string): string[] {
  * requests and a page's connections to this machine among them.
  */
 const NOWHERE = 'http://nowhere.invalid:9'
+/** What a browser is told of WebRTC: to go through that proxy or not at all. */
+const WEBRTC = 'disable_non_proxied_udp'
 
 /**
  * What the browser is started with: no window and no sound, a profile that goes with it, nothing of
@@ -281,7 +283,7 @@ export function browserArgs(profile: string): string[] {
     '--host-resolver-rules=MAP * ~NOTFOUND',
     `--proxy-server=${NOWHERE}`,
     '--proxy-bypass-list=<-loopback>',
-    '--webrtc-ip-handling-policy=disable_non_proxied_udp',
+    `--webrtc-ip-handling-policy=${WEBRTC}`,
     '--disable-quic',
     '--disable-features=MediaRouter,DialMediaRouteProvider,WebRtcHideLocalIpsWithMdns',
     `--window-size=${ACROSS},${DOWN}`,
@@ -591,10 +593,9 @@ export async function launch(renderer: { browser: string; bwrap?: string }, more
     const snap = renderer.browser === SNAP
     if (snap) mkdirSync(snapFolder(), { recursive: true, mode: 0o700 })
     profile = mkdtempSync(path.join(snap ? snapFolder() : os.tmpdir(), `${PROFILE}${process.pid}-`))
-    if (process.env.IT_TRIAL_PREFS) {
-      mkdirSync(path.join(profile, 'Default'))
-      writeFileSync(path.join(profile, 'Default', 'Preferences'), process.env.IT_TRIAL_PREFS)
-    }
+    // In its settings as well as in what it is started with, which Edge takes up only a moment after it has started
+    mkdirSync(path.join(profile, 'Default'))
+    writeFileSync(path.join(profile, 'Default', 'Preferences'), JSON.stringify({ webrtc: { ip_handling_policy: WEBRTC } }))
     const args = [...browserArgs(profile), ...more]
     const env = browserEnv(profile)
     // What starts a snap finds the snap's own folder in the person's home
@@ -640,7 +641,7 @@ export async function launch(renderer: { browser: string; bwrap?: string }, more
     throw why.sandbox || (renderer.bwrap && why.line.startsWith('bwrap:')) ? new NoSandbox(said) : new Error(said)
   }
   try {
-    if (!process.env.IT_TRIAL) await prove(browser, Boolean(renderer.bwrap))
+    await prove(browser, Boolean(renderer.bwrap))
   } catch (err) {
     await browser.end()
     throw err
