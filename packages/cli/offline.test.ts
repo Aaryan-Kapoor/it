@@ -664,7 +664,7 @@ describe('the walls of a browser, tried each time it starts', () => {
       await expect(refusing).rejects.toBeInstanceOf(WallsDown)
       await expect(refusing).rejects.toThrow(why)
     },
-    30_000,
+    60_000,
   )
 
   test.runIf(using)(
@@ -688,7 +688,7 @@ describe('the walls of a browser, tried each time it starts', () => {
         await browser.end()
       }
     },
-    30_000,
+    60_000,
   )
 
   test.runIf(scripts)(
@@ -698,7 +698,7 @@ describe('the walls of a browser, tried each time it starts', () => {
       const mute = program(`head -c 1 <&3 >/dev/null\nprintf '{"id":1,"result":{}}\\0' >&4\nexec cat <&3 >/dev/null`)
       await expect(launch({ browser: mute })).rejects.toThrow(/its walls could not be tried in time/)
     },
-    30_000,
+    60_000,
   )
 
   test.runIf(scripts && using)(
@@ -719,7 +719,7 @@ describe('the walls of a browser, tried each time it starts', () => {
         every: 100,
       })
       try {
-        await vi.waitFor(() => expect(asked).toContain('pictures:_offlineDraws false'), { timeout: 20_000, interval: 100 })
+        await vi.waitFor(() => expect(asked).toContain('pictures:_offlineDraws false'), { timeout: 40_000, interval: 100 })
         await new Promise((resolve) => setTimeout(resolve, 500))
       } finally {
         await offline.stop()
@@ -729,7 +729,7 @@ describe('the walls of a browser, tried each time it starts', () => {
         'pictures: Chrome was refused, as it could let a page reach the network here (WebRTC offered an address) (tried again in 1 min)',
       )
     },
-    30_000,
+    60_000,
   )
 })
 

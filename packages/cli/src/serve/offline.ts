@@ -496,8 +496,11 @@ export async function listening(): Promise<{ port: number; came(): boolean; clos
   return { port: (server.address() as AddressInfo).port, came: () => came, close: () => void server.close() }
 }
 
-/** How long a wall has to show that it stands. */
-const PROVE_MS = 5000
+/** How long a browser has to start, its walls have to show that they stand, and WebRTC has of that, in all and each time it is asked: long, as a slow or busy machine takes long. */
+const START_MS = 30_000
+const PROVE_MS = 15_000
+const SILENT_MS = 10_000
+const ASKED_MS = 5000
 
 /**
  * Waits until WebRTC offers a blank page no address, and throws where it goes on doing so or does
@@ -516,10 +519,10 @@ async function silent(browser: Browser, sessionId: string): Promise<void> {
     pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && say('none')
     pc.createDataChannel('')
     pc.setLocalDescription()
-    setTimeout(say, ${inside ? 500 : 2000}, '${inside ? 'none' : 'untold'}')
+    setTimeout(say, ${inside ? 500 : ASKED_MS}, '${inside ? 'none' : 'untold'}')
   })`
   let last: unknown
-  for (const end = Date.now() + PROVE_MS - 1000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) {
+  for (const end = Date.now() + SILENT_MS; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) {
     const said = (await browser.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)) as {
       result?: { value?: unknown }
     }
@@ -628,7 +631,7 @@ export async function launch(renderer: { browser: string; bwrap?: string }, more
       () => false,
     ),
     new Promise<boolean>((resolve) => {
-      waited = setTimeout(() => resolve(false), 15_000)
+      waited = setTimeout(() => resolve(false), START_MS)
     }),
   ])
   clearTimeout(waited)
